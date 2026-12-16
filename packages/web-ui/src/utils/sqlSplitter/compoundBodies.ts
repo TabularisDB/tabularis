@@ -5,8 +5,9 @@
 // outside strings and comments. The SQLite and PostgreSQL bodies do not nest,
 // but both may hold `CASE … END` expressions, so those are counted and their
 // END does not close the body. A MySQL body nests `BEGIN … END` blocks and
-// closes its flow control with `END IF`, `END LOOP`, `END WHILE`,
-// `END REPEAT` and `END CASE`.
+// `CASE … END CASE` statements, closes its other flow control with `END IF`,
+// `END LOOP`, `END WHILE` and `END REPEAT`, and may use `begin` and `end` as
+// column names.
 
 import type {DialectOptions} from './index';
 
@@ -19,12 +20,20 @@ export interface CompoundBodyState {
     parenDepth: number;
     inBody: boolean;
     caseDepth: number;
-    /** Open `BEGIN … END` blocks of a MySQL body; 0 for the other bodies. */
-    blockDepth: number;
+    /**
+     * Open constructs of a MySQL body, innermost last: `BEGIN` blocks, `CASE`
+     * statements (`CASE_STATEMENT`) and `CASE … END` expressions (`CASE`).
+     * Empty for the other bodies.
+     */
+    readonly open: string[];
+    /** A MySQL body is at the start of a statement, where a block can open or end. */
+    atStatementStart: boolean;
+    /** The first word of the current statement in a MySQL body. */
+    statementWord: string;
 }
 
-// Enough for `CREATE DEFINER = user@host PROCEDURE`.
-const LEADING_WORDS = 6;
+// Enough for `CREATE OR REPLACE DEFINER = user@host AGGREGATE FUNCTION`.
+const LEADING_WORDS = 10;
 const WORD_RE = /[A-Za-z_][A-Za-z0-9_$]*/y;
 const WORD_CHAR_RE = /[A-Za-z0-9_$]/;
 
@@ -35,7 +44,9 @@ export function createCompoundBodyState(): CompoundBodyState {
         parenDepth: 0,
         inBody: false,
         caseDepth: 0,
-        blockDepth: 0,
+        open: [],
+        atStatementStart: false,
+        statementWord: '',
     };
 }
 
@@ -51,7 +62,9 @@ export function resetCompoundBodyState(state: CompoundBodyState): void {
     state.parenDepth = 0;
     state.inBody = false;
     state.caseDepth = 0;
-    state.blockDepth = 0;
+    state.open.length = 0;
+    state.atStatementStart = false;
+    state.statementWord = '';
 }
 
 /** `CREATE [TEMP | TEMPORARY] TRIGGER`. */
@@ -99,31 +112,59 @@ function isCreateStoredProgram(leading: ReadonlyArray<string>): boolean {
 }
 
 const FLOW_CONTROL_ENDS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT']);
+// Words after which a MySQL body starts a new statement.
+const STATEMENT_OPENERS = new Set(['BEGIN', 'THEN', 'ELSE', 'DO', 'REPEAT', 'LOOP']);
 
-/** The upper-cased word after `position`, past whitespace, or ''. */
+/** The upper-cased word after `position`, past whitespace and comments, or ''. */
 function nextWord(source: string, position: number): string {
     let index = position;
-    while (index < source.length && /\s/.test(source[index])) index++;
+    while (index < source.length) {
+        if (/\s/.test(source[index])) index++;
+        else if (source.startsWith('/*', index)) {
+            const close = source.indexOf('*/', index + 2);
+            index = close === -1 ? source.length : close + 2;
+        } else if (source.startsWith('--', index) || source[index] === '#') {
+            const newline = source.indexOf('\n', index);
+            index = newline === -1 ? source.length : newline + 1;
+        } else break;
+    }
     WORD_RE.lastIndex = index;
     const match = WORD_RE.exec(source);
     return match ? match[0].toUpperCase() : '';
 }
 
-/** One word inside a MySQL stored program body. */
+/**
+ * One word inside a MySQL stored program body. A block opens or ends only at
+ * the start of a statement; elsewhere `begin` and `end` are names
+ * (`SELECT start, end FROM shifts`).
+ */
 function onRoutineBodyWord(
     source: string,
     end: number,
     word: string,
     state: CompoundBodyState,
 ): void {
-    if (word === 'BEGIN') state.blockDepth++;
-    // The CASE of `END CASE` closes a statement; it was counted at its start.
-    else if (word === 'CASE' && state.previous !== 'END') state.caseDepth++;
-    else if (word === 'END') {
+    const open = state.open;
+    const atStart = state.atStatementStart;
+    if (atStart) state.statementWord = word;
+    // A block starts a statement, or is the body of
+    // `DECLARE … HANDLER FOR SQLEXCEPTION BEGIN … END`.
+    const opensBlock =
+        atStart || (state.statementWord === 'DECLARE' && state.previous !== 'DECLARE');
+    if (word === 'BEGIN' && opensBlock) open.push('BEGIN');
+    // The CASE of `END CASE` closes a statement; it was opened at its start.
+    else if (word === 'CASE' && state.previous !== 'END') {
+        open.push(opensBlock ? 'CASE_STATEMENT' : 'CASE');
+    } else if (word === 'END') {
         const next = nextWord(source, end);
+        const innermost = open[open.length - 1];
         if (FLOW_CONTROL_ENDS.has(next)) return;
-        if (state.caseDepth > 0) state.caseDepth--;
-        else if (next !== 'CASE' && --state.blockDepth === 0) state.inBody = false;
+        if (next === 'CASE' ? innermost === 'CASE_STATEMENT' : innermost === 'CASE') {
+            open.pop();
+        } else if (next !== 'CASE' && innermost === 'BEGIN' && atStart) {
+            open.pop();
+            if (open.length === 0) state.inBody = false;
+        }
     }
 }
 
@@ -144,23 +185,36 @@ export function onBodyCharacter(
         if (ch === '(') state.parenDepth++;
         else if (ch === ')') state.parenDepth = Math.max(0, state.parenDepth - 1);
         state.previous = '';
+        // `;` ends a statement and a label (`lbl:`, not `:=`) starts one.
+        if (ch === ';' || (ch === ':' && source[position + 1] !== '=')) {
+            state.atStatementStart = true;
+        } else if (!/\s/.test(ch)) state.atStatementStart = false;
         return;
     }
     const before = position > 0 ? source[position - 1] : '';
     if (WORD_CHAR_RE.test(before)) return;
     WORD_RE.lastIndex = position;
     const match = WORD_RE.exec(source);
-    if (!match) return;
-    if (before === '.') {
+    if (!match) {
+        state.atStatementStart = false;
+        return;
+    }
+    // Field and variable names: `new.end`, `@end`, `@@autocommit`.
+    if (before === '.' || before === '@') {
         state.previous = '';
+        state.atStatementStart = false;
         return;
     }
 
     const word = match[0].toUpperCase();
     if (state.leading.length < LEADING_WORDS) state.leading.push(word);
 
-    if (state.inBody && state.blockDepth > 0) {
+    if (state.inBody && state.open.length > 0) {
         onRoutineBodyWord(source, position + word.length, word, state);
+        // The THEN and ELSE of a CASE expression are followed by a value.
+        state.atStatementStart =
+            STATEMENT_OPENERS.has(word) &&
+            !((word === 'THEN' || word === 'ELSE') && state.open[state.open.length - 1] === 'CASE');
     } else if (state.inBody) {
         if (word === 'CASE') state.caseDepth++;
         else if (word === 'END') {
@@ -185,7 +239,11 @@ export function onBodyCharacter(
     ) {
         state.inBody = true;
         state.caseDepth = 0;
-        state.blockDepth = 1;
+        state.open.length = 0;
+        state.open.push('BEGIN');
+        state.atStatementStart = true;
+        state.previous = word;
+        return;
     }
     state.previous = word;
 }

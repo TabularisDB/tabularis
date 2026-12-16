@@ -96,6 +96,8 @@ function collectSegments(sql: string, options: DialectOptions, batchOnly: boolea
                         (bodies !== null && isInsideBody(bodies) && state.delimiter === ';'))
                 ) {
                     if (blocks !== null) onStatementDelimiter(blocks);
+                    // A MySQL body starts its next statement after the `;`.
+                    if (bodies !== null) onBodyCharacter(sql, position, options, bodies);
                     position += token.length;
                     state.lineLeading = false;
                     break;

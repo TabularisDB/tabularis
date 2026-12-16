@@ -166,6 +166,34 @@ describe('compound statement bodies', () => {
             ]);
         });
 
+        it('reads begin and end as names outside the start of a statement', () => {
+            for (const body of [
+                'CASE WHEN x THEN BEGIN SELECT 1; END; END CASE; SELECT 2;',
+                'SET @end = NOW(); SET @begin = 1; SELECT @end - @begin;',
+                'SELECT start, end FROM shifts; SELECT begin FROM shifts;',
+                'DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; END; SELECT 1;',
+                'IF x THEN SELECT 1; END /* if */ IF; SELECT 2;',
+                'SET x = CASE WHEN a THEN CASE WHEN b THEN 1 ELSE 2 END ELSE 3 END;',
+                'SELECT CASE WHEN a THEN begin END FROM t;',
+                'DECLARE CONTINUE HANDLER FOR SQLEXCEPTION CASE WHEN a THEN SET x = 1; END CASE;',
+            ]) {
+                const procedure = `CREATE PROCEDURE p() BEGIN ${body} END`;
+                expect(splitQueries(`${procedure}; SELECT 3`, 'mysql')).toEqual([
+                    procedure,
+                    'SELECT 3',
+                ]);
+            }
+        });
+
+        it('reads long routine headers', () => {
+            const procedure =
+                'CREATE OR REPLACE DEFINER = root@localhost PROCEDURE p() BEGIN SELECT 1; SELECT 2; END';
+            expect(splitQueries(`${procedure}; SELECT 3`, 'mysql')).toEqual([
+                procedure,
+                'SELECT 3',
+            ]);
+        });
+
         it('still splits transactions and routines without a BEGIN body', () => {
             expect(splitQueries('BEGIN; SELECT 1; COMMIT;', 'mysql')).toEqual([
                 'BEGIN',
