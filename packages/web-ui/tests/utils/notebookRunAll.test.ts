@@ -443,6 +443,107 @@ describe('notebookRunAll', () => {
         });
     });
 
+    describe('row count checks', () => {
+        const twoRows = {kind: 'success', result: {...cachedResult, rows: [[1], [2]]}} as const;
+
+        it('reports a failed check apart from SQL errors, without stopping the run', async () => {
+            const cells = [
+                makeCell({id: 'orphans', rowCountCheck: {kind: 'zero'}}),
+                makeCell({id: 'use', content: 'SELECT * FROM {{cell_1}}'}),
+                makeCell({id: 'some', rowCountCheck: {kind: 'atLeastOne'}}),
+            ];
+            const execute = vi.fn(async () => twoRows);
+            const result = await executeNotebookPlan(plan(cells), {
+                stopOnError: true,
+                readCells: () => cells,
+                execute,
+            });
+            expect(execute).toHaveBeenCalledTimes(3);
+            expect(result).toMatchObject({succeeded: 3, failed: 0, blocked: 0, errors: []});
+            expect(result.checks).toEqual([
+                {
+                    cellId: 'orphans',
+                    cellIndex: 0,
+                    check: {kind: 'zero'},
+                    verdict: {status: 'failed', observed: 2},
+                },
+                {
+                    cellId: 'some',
+                    cellIndex: 2,
+                    check: {kind: 'atLeastOne'},
+                    verdict: {status: 'passed', observed: 2},
+                },
+            ]);
+        });
+
+        it('leaves a check inconclusive when a referenced cell loaded only part of its rows', async () => {
+            const cells = [
+                makeCell({id: 'big'}),
+                makeCell({
+                    id: 'orphans',
+                    content: 'SELECT * FROM {{cell_1}}',
+                    rowCountCheck: {kind: 'zero'},
+                }),
+            ];
+            const result = await executeNotebookPlan(plan(cells), {
+                stopOnError: false,
+                readCells: () => cells,
+                execute: async ({cell}: {cell: NotebookCell}) =>
+                    cell.id === 'big'
+                        ? {kind: 'success', result: {...cachedResult, rows: [[1]], truncated: true}}
+                        : {kind: 'success', result: {...cachedResult, rows: []}},
+            });
+            expect(result.checks).toMatchObject([
+                {cellId: 'orphans', verdict: {status: 'inconclusive', reason: 'partialInput'}},
+            ]);
+        });
+
+        it('judges the expectation the cell has when its result arrives', async () => {
+            const cells = [makeCell({id: 'a', rowCountCheck: {kind: 'zero'}})];
+            let live = cells;
+            const execute = vi.fn(async () => {
+                live = [{...cells[0], rowCountCheck: {kind: 'exactly', count: 2}}];
+                return twoRows;
+            });
+            const result = await executeNotebookPlan(plan(cells), {
+                stopOnError: false,
+                readCells: () => live,
+                execute,
+            });
+            expect(result.changedCells).toEqual([]);
+            expect(result.checks).toMatchObject([
+                {cellId: 'a', verdict: {status: 'passed', observed: 2}},
+            ]);
+        });
+
+        it('checks nothing for a cell whose SQL failed or that has no check', async () => {
+            const cells = [
+                makeCell({id: 'broken', rowCountCheck: {kind: 'zero'}}),
+                makeCell({id: 'plain'}),
+            ];
+            const result = await executeNotebookPlan(plan(cells), {
+                stopOnError: false,
+                readCells: () => cells,
+                execute: async ({cell}: {cell: NotebookCell}) =>
+                    cell.id === 'broken' ? {kind: 'failed', error: 'boom', sent: true} : success,
+            });
+            expect(result).toMatchObject({failed: 1, succeeded: 1, checks: []});
+        });
+
+        it('does not check a disabled cell, which Run All skips', async () => {
+            const cells = [
+                makeCell({id: 'on'}),
+                makeCell({id: 'off', isDisabled: true, rowCountCheck: {kind: 'zero'}}),
+            ];
+            const result = await executeNotebookPlan(plan(cells), {
+                stopOnError: false,
+                readCells: () => cells,
+                execute: async () => twoRows,
+            });
+            expect(result).toMatchObject({succeeded: 1, checks: []});
+        });
+    });
+
     describe('findDisabledPrerequisites', () => {
         it('follows result aliases, directly and through another cell', () => {
             const cells = [

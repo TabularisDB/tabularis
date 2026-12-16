@@ -6,6 +6,8 @@ import {
     type PlannedCell,
 } from './notebookExecutionPlan';
 import {extractCellReferences} from './notebookVariables';
+import {findCellsWithPartialInputs} from './notebookDependencies';
+import {evaluateRowCountCheck, isPartialResult} from './notebookRowCountCheck';
 import type {DialectInput} from './sqlSplitter';
 
 const activeNotebooks = new Set<string>();
@@ -74,6 +76,7 @@ export function createRunAllResult(
         errors: [],
         blockedCells: [],
         changedCells: [],
+        checks: [],
     };
 }
 
@@ -151,9 +154,12 @@ export async function executeNotebookPlan(
         stopOnError,
         readCells,
         execute,
+        dialect,
     }: {
         stopOnError: boolean;
         readCells: () => NotebookCell[];
+        /** The connection's SQL syntax, to read references as the cells do. */
+        dialect?: DialectInput;
         execute: (
             node: PlannedCell,
             inputs: NotebookCell[],
@@ -206,6 +212,26 @@ export async function executeNotebookPlan(
                 summary.executed++;
                 summary.succeeded++;
                 inputs[node.index] = {...node.cell, result: outcome.result, error: undefined};
+                // The expectation as it is now, so the summary agrees with the cell's badge.
+                // A failed check is not an SQL error: dependents still run.
+                const check = readCells().find((cell) => cell.id === node.cell.id)?.rowCountCheck;
+                if (check) {
+                    summary.checks.push({
+                        ...location(node.index),
+                        check,
+                        verdict: evaluateRowCountCheck(
+                            check,
+                            outcome.result,
+                            node.cell.content,
+                            findCellsWithPartialInputs(
+                                inputs,
+                                [node.cell.id],
+                                (cell) => isPartialResult(cell.result),
+                                dialect,
+                            ).size > 0,
+                        ),
+                    });
+                }
                 continue;
             }
 
@@ -236,7 +262,12 @@ export async function executeNotebookPlan(
         }
     }
 
-    for (const list of [summary.errors, summary.blockedCells, summary.changedCells]) {
+    for (const list of [
+        summary.errors,
+        summary.blockedCells,
+        summary.changedCells,
+        summary.checks,
+    ]) {
         list.sort((a, b) => a.cellIndex - b.cellIndex);
     }
     return summary;

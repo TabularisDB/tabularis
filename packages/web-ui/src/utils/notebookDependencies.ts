@@ -195,3 +195,72 @@ export function inspectCellDependencies(
         cycle: cycle ? cycle.map((i) => identity(cells, i)) : null,
     };
 }
+
+/**
+ * Ids of the given cells whose output was built, at any level, from a
+ * referenced cell that loaded only part of its rows: a reference reads the
+ * loaded rows, so the output may differ from a run on the whole result.
+ */
+export function findCellsWithPartialInputs(
+    cells: NotebookCell[],
+    cellIds: Iterable<string>,
+    isPartial: (cell: NotebookCell) => boolean,
+    dialect?: DialectInput,
+): Set<string> {
+    const memo = new Map<number, boolean>();
+    // Whether the output of cell `index` was built from fewer rows than exist.
+    const partial = (index: number): boolean => {
+        const known = memo.get(index);
+        if (known !== undefined) return known;
+        memo.set(index, false);
+        const value = isPartial(cells[index]) || validEdges(cells, index, dialect).some(partial);
+        memo.set(index, value);
+        return value;
+    };
+    const ids = new Set(cellIds);
+    const found = new Set<string>();
+    cells.forEach((cell, index) => {
+        if (!ids.has(cell.id) || cell.type !== 'sql') return;
+        if (validEdges(cells, index, dialect).some(partial)) found.add(cell.id);
+    });
+    return found;
+}
+
+/**
+ * Ids of the given cells whose output was built from a referenced cell that
+ * changed since: one that ran again later, or whose own output is outdated.
+ * References are followed through every level; a reference cycle, which the
+ * notebook refuses to run, ends the walk instead of looping.
+ */
+export function findCellsWithOutdatedInputs(
+    cells: NotebookCell[],
+    cellIds: Iterable<string>,
+    isOwnOutputOutdated: (cell: NotebookCell) => boolean,
+    dialect?: DialectInput,
+): Set<string> {
+    const ranAt = (index: number) => cells[index].history?.[0]?.timestamp ?? 0;
+    const memo = new Map<number, boolean>();
+    // Whether the output of cell `index` no longer reflects its own inputs.
+    const outdated = (index: number): boolean => {
+        const known = memo.get(index);
+        if (known !== undefined) return known;
+        memo.set(index, false);
+        const value =
+            isOwnOutputOutdated(cells[index]) ||
+            validEdges(cells, index, dialect).some(
+                (input) => ranAt(input) > ranAt(index) || outdated(input),
+            );
+        memo.set(index, value);
+        return value;
+    };
+    const ids = new Set(cellIds);
+    const found = new Set<string>();
+    cells.forEach((cell, index) => {
+        if (!ids.has(cell.id) || cell.type !== 'sql' || !cell.history?.length) return;
+        const inputs = validEdges(cells, index, dialect);
+        if (inputs.some((input) => ranAt(input) > ranAt(index) || outdated(input))) {
+            found.add(cell.id);
+        }
+    });
+    return found;
+}

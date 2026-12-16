@@ -27,7 +27,13 @@ import {
     removeCellFromCells,
     clearCellOutputs,
     hasCellOutputs,
+    isCellOutputOutdated,
 } from '@/utils/notebook';
+import {
+    findCellsWithOutdatedInputs,
+    findCellsWithPartialInputs,
+} from '@/utils/notebookDependencies';
+import {isPartialResult} from '@/utils/notebookRowCountCheck';
 import {
     computeAutoScrollSpeed,
     createCellDragPreview,
@@ -436,6 +442,32 @@ function NotebookContent({
         }
         return set;
     }, [executedParamsByCell, currentParamsSignature]);
+    // Only a row count check needs to know that a referenced cell changed since
+    // the cell ran, so notebooks without checks skip the walk.
+    const notebookCells = notebook?.cells;
+    const inputOutdatedCellIds = useMemo(() => {
+        const all = notebookCells ?? [];
+        const checked = all.filter((cell) => cell.rowCountCheck).map((cell) => cell.id);
+        if (checked.length === 0) return outdatedCellIds;
+        const upstream = findCellsWithOutdatedInputs(
+            all,
+            checked,
+            (cell) => isCellOutputOutdated(cell, outdatedCellIds.has(cell.id)),
+            sqlDialect,
+        );
+        return new Set([...outdatedCellIds, ...upstream]);
+    }, [notebookCells, outdatedCellIds, sqlDialect]);
+    const inputPartialCellIds = useMemo(() => {
+        const all = notebookCells ?? [];
+        const checked = all.filter((cell) => cell.rowCountCheck).map((cell) => cell.id);
+        if (checked.length === 0) return new Set<string>();
+        return findCellsWithPartialInputs(
+            all,
+            checked,
+            (cell) => isPartialResult(cell.result),
+            sqlDialect,
+        );
+    }, [notebookCells, sqlDialect]);
 
     const updateNotebook = useCallback(
         (
@@ -723,6 +755,7 @@ function NotebookContent({
                 const result = await executeNotebookPlan(plan, {
                     stopOnError: state.stopOnError ?? false,
                     readCells,
+                    dialect: sqlDialect,
                     execute: async (node, inputs, checkBeforeSend): Promise<CellRunOutcome> => {
                         const {cell, sql, schema} = node;
                         const {id} = cell;
@@ -1565,6 +1598,8 @@ function NotebookContent({
                                     cells={cells}
                                     index={index}
                                     totalCells={cells.length}
+                                    isInputOutdated={inputOutdatedCellIds.has(cell.id)}
+                                    isInputPartial={inputPartialCellIds.has(cell.id)}
                                     onUpdate={(partial) => updateCell(cell.id, partial)}
                                     onDelete={() => {
                                         if (canDelete && !actionPending)

@@ -7,6 +7,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotebookCellWrapper} from '@/components/notebook/NotebookCellWrapper';
 import {duplicateCell} from '@/utils/notebook';
 import type {SqlCellEditor} from '@/components/notebook/SqlCellEditor';
+import type {SqlCellResult} from '@/components/notebook/SqlCellResult';
 import type {VisualExplainViewProps} from '@/components/explain/VisualExplainView';
 
 vi.mock('@/hooks/useTabularisClient', () => import('../../support/tauriBackedHooks'));
@@ -50,7 +51,11 @@ vi.mock('@/components/notebook/SqlCellEditor', () => ({
         />
     ),
 }));
-vi.mock('@/components/notebook/SqlCellResult', () => ({SqlCellResult: () => null}));
+vi.mock('@/components/notebook/SqlCellResult', () => ({
+    SqlCellResult: ({onRowCountCheckChange}: ComponentProps<typeof SqlCellResult>) => (
+        <button onClick={() => onRowCountCheckChange?.({kind: 'zero'})}>Expect no rows</button>
+    ),
+}));
 vi.mock('@/components/explain/VisualExplainView', () => ({
     VisualExplainView: (props: VisualExplainViewProps) => (
         <section data-testid="explain-view">
@@ -665,5 +670,18 @@ describe('NotebookCellWrapper result alias', () => {
             />,
         );
         expect(screen.queryByRole('button', {name: 'editor.notebook.alias.add'})).toBeNull();
+    });
+});
+
+describe('NotebookCellWrapper row count check', () => {
+    it('stores a changed expectation on the cell without running anything', async () => {
+        mockInvoke.mockReset();
+        const props = makeProps();
+        render(<NotebookCellWrapper {...props} />);
+        await settle();
+        fireEvent.click(screen.getByRole('button', {name: 'Expect no rows'}));
+        expect(props.onUpdate).toHaveBeenCalledWith({rowCountCheck: {kind: 'zero'}});
+        expect(props.onRun).not.toHaveBeenCalled();
+        expect(mockInvoke).not.toHaveBeenCalled();
     });
 });

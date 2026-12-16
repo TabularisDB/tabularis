@@ -206,6 +206,8 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
             canDuplicate,
             checkAlias,
             getReferenceSuggestions,
+            isInputOutdated,
+            isInputPartial,
         }: ComponentProps<typeof NotebookCellWrapper>) => {
             fixtures.checkAlias.set(cell.id, checkAlias);
             fixtures.suggestions.set(cell.id, getReferenceSuggestions);
@@ -220,6 +222,8 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
                     data-connection={connectionId}
                     data-loading={!!cell.isLoading}
                     data-disabled={!!cell.isDisabled}
+                    data-input-outdated={!!isInputOutdated}
+                    data-input-partial={!!isInputPartial}
                 >
                     <output data-testid={`explain-${cell.id}`}>
                         {JSON.stringify(explainQuery ?? null)}
@@ -801,6 +805,92 @@ describe('NotebookView', () => {
                 expect(screen.getByRole('button', {name: 'Run All'})).toBeEnabled();
             },
         );
+    });
+
+    describe('row count checks', () => {
+        it('reports the check in the run summary and marks it outdated when its input runs again', async () => {
+            let now = 1_000;
+            const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 10));
+            // An empty SELECT comes back without column names, as SQLite and MySQL send it.
+            const empty: QueryResult = {columns: [], rows: [], affected_rows: 0};
+            mockInvoke.mockImplementation(async (_command, args) =>
+                (args as {query: string}).query.includes('customer_id IS NULL')
+                    ? empty
+                    : sourceResult,
+            );
+            renderNotebook({
+                cells: [
+                    sqlCell('invoices', 'SELECT id, label FROM people'),
+                    sqlCell('orphans', 'SELECT * FROM {{cell_1}} WHERE customer_id IS NULL', {
+                        rowCountCheck: {kind: 'zero'},
+                    }),
+                ],
+            });
+            const orphans = () => screen.getByTestId('cell-orphans');
+            await click('Run All');
+            await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2));
+            await waitFor(() =>
+                expect(summary().checks).toEqual([
+                    {
+                        cellId: 'orphans',
+                        cellIndex: 1,
+                        check: {kind: 'zero'},
+                        verdict: {status: 'passed', observed: 0},
+                    },
+                ]),
+            );
+            expect(summary()).toMatchObject({succeeded: 2, failed: 0});
+            expect(orphans()).toHaveAttribute('data-input-outdated', 'false');
+
+            await click('Run invoices');
+            await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(3));
+            await waitFor(() => expect(orphans()).toHaveAttribute('data-input-outdated', 'true'));
+            // Running the check again clears it, with its input reused from the cache.
+            await click('Run orphans');
+            await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(4));
+            await waitFor(() => expect(orphans()).toHaveAttribute('data-input-outdated', 'false'));
+
+            // An edited input is outdated and is not reused: running the check
+            // runs the input first, so the check is current again.
+            fireEvent.change(screen.getByRole('textbox', {name: 'SQL invoices'}), {
+                target: {value: 'SELECT id, label FROM people WHERE id > 1'},
+            });
+            await waitFor(() => expect(orphans()).toHaveAttribute('data-input-outdated', 'true'));
+            await click('Run orphans');
+            await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(6));
+            await waitFor(() => expect(orphans()).toHaveAttribute('data-input-outdated', 'false'));
+            clock.mockRestore();
+        });
+
+        it('leaves a check inconclusive when its input loaded only part of its rows', async () => {
+            mockInvoke.mockImplementation(async (_command, args) =>
+                (args as {query: string}).query.includes('customer_id IS NULL')
+                    ? {columns: [], rows: [], affected_rows: 0}
+                    : {...sourceResult, truncated: true},
+            );
+            renderNotebook({
+                cells: [
+                    sqlCell('invoices', 'SELECT id, label FROM people'),
+                    sqlCell('orphans', 'SELECT * FROM {{cell_1}} WHERE customer_id IS NULL', {
+                        rowCountCheck: {kind: 'zero'},
+                    }),
+                ],
+            });
+            await click('Run All');
+            await waitFor(() =>
+                expect(summary().checks).toMatchObject([
+                    {cellId: 'orphans', verdict: {status: 'inconclusive', reason: 'partialInput'}},
+                ]),
+            );
+            expect(screen.getByTestId('cell-orphans')).toHaveAttribute(
+                'data-input-partial',
+                'true',
+            );
+            expect(screen.getByTestId('cell-invoices')).toHaveAttribute(
+                'data-input-partial',
+                'false',
+            );
+        });
     });
 
     describe('shared execution plans', () => {
