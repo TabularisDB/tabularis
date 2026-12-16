@@ -651,8 +651,7 @@ describe('Connections driver filter', () => {
     const card = (id: string) =>
         document.querySelector(`[data-connection-id="${id}"]`) as HTMLElement | null;
 
-    const filterTrigger = () =>
-        screen.getByRole('button', {name: 'connections.filterByDriver'});
+    const filterTrigger = () => screen.getByRole('button', {name: 'connections.filterByDriver'});
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -689,12 +688,7 @@ describe('Connections driver filter', () => {
         fireEvent.click(filterTrigger());
 
         const options = screen.getAllByRole('option').map((opt) => opt.textContent);
-        expect(options).toEqual([
-            'connections.allDrivers',
-            'DuckDB',
-            'PostgreSQL',
-            'SQLite',
-        ]);
+        expect(options).toEqual(['connections.allDrivers', 'DuckDB', 'PostgreSQL', 'SQLite']);
     });
 
     it('filters by exact driver and hides groups without matching connections', () => {
@@ -802,7 +796,7 @@ describe('Connections driver filter', () => {
         expect(card('sq-2')).not.toBeNull();
     });
 
-    it('suports opening and selecting a driver option with ArrowDown and Enter', () => {
+    it('supports opening and selecting a driver option with ArrowDown and Enter', () => {
         mocks.connections = [
             makeConnection('my-1', 'Analytics MySQL', 'mysql'),
             makeConnection('pg-1', 'Primary PG', 'postgres'),
@@ -813,9 +807,7 @@ describe('Connections driver filter', () => {
         const trigger = filterTrigger();
         fireEvent.keyDown(trigger, {key: 'ArrowDown'});
 
-        const listbox = screen.getByRole('listbox', {
-            name: 'connections.filterByDriver',
-        });
+        const listbox = screen.getByRole('listbox', {name: 'connections.filterByDriver'});
         fireEvent.keyDown(listbox, {key: 'ArrowDown'});
         fireEvent.keyDown(listbox, {key: 'Enter'});
 
@@ -825,4 +817,3 @@ describe('Connections driver filter', () => {
         expect(card('pg-1')).toBeNull();
     });
 });
-
