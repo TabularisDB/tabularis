@@ -76,7 +76,7 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
     }
     for name in names {
         let mut parts: Vec<&Index> = indexes.iter().filter(|i| i.name == name).collect();
-        if parts.iter().any(|i| i.is_expression || i.is_partial) {
+        if parts.iter().any(|i| i.is_expression || i.is_partial || i.prefix_length.is_some()) {
             continue;
         }
         parts.sort_by_key(|i| i.seq_in_index);
