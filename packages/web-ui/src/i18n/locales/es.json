@@ -3409,6 +3409,8 @@
     "rowModeSkip": "Insertar filas nuevas, omitir filas cuya clave existe",
     "matchKey": "Emparejar filas por",
     "matchKeyOption": "Clave ({{columns}})",
+    "matchKeyPlaceholder": "Elige una clave",
+    "matchKeyGone": "La clave elegida ya no existe en esta tabla. Elige una clave para importar.",
     "keyNotMapped": "Asigna la(s) columna(s) clave {{columns}} para emparejar filas",
     "successByKey": "{{inserted}} insertadas, {{updated}} actualizadas, {{skipped}} omitidas en \"{{table}}\"",
     "sheetLabel": "Hoja"

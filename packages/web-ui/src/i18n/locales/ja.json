@@ -3495,6 +3495,8 @@
     "rowModeSkip": "新しい行を挿入し、キーが存在する行はスキップ",
     "matchKey": "行の照合キー",
     "matchKeyOption": "キー ({{columns}})",
+    "matchKeyPlaceholder": "キーを選択",
+    "matchKeyGone": "選択したキーはこのテーブルにもうありません。インポートするにはキーを選んでください。",
     "keyNotMapped": "行を照合するにはキー列 {{columns}} をマッピングしてください",
     "successByKey": "\"{{table}}\" に {{inserted}} 件挿入、{{updated}} 件更新、{{skipped}} 件スキップ",
     "sheetLabel": "シート"

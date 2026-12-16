@@ -3670,6 +3670,8 @@
     "rowModeSkip": "إدراج الصفوف الجديدة وتخطي الصفوف التي يوجد مفتاحها",
     "matchKey": "مطابقة الصفوف حسب",
     "matchKeyOption": "المفتاح ({{columns}})",
+    "matchKeyPlaceholder": "اختر مفتاحًا",
+    "matchKeyGone": "المفتاح المختار لم يعد موجودًا في هذا الجدول. اختر مفتاحًا للاستيراد.",
     "keyNotMapped": "اربط عمود (أعمدة) المفتاح {{columns}} لمطابقة الصفوف",
     "successByKey": "تم إدراج {{inserted}} وتحديث {{updated}} وتخطي {{skipped}} في \"{{table}}\""
   },

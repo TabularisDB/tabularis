@@ -3546,6 +3546,8 @@
     "rowModeSkip": "Chèn hàng mới, bỏ qua hàng có khóa đã tồn tại",
     "matchKey": "Khớp hàng theo",
     "matchKeyOption": "Khóa ({{columns}})",
+    "matchKeyPlaceholder": "Chọn khóa",
+    "matchKeyGone": "Khóa đã chọn không còn trong bảng này. Hãy chọn một khóa để nhập.",
     "keyNotMapped": "Ánh xạ cột khóa {{columns}} để khớp hàng",
     "successByKey": "Đã chèn {{inserted}}, cập nhật {{updated}}, bỏ qua {{skipped}} trong \"{{table}}\"",
     "sheetLabel": "Trang tính"

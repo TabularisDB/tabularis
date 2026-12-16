@@ -3569,6 +3569,8 @@
     "rowModeSkip": "Inserir linhas novas, pular linhas cuja chave existe",
     "matchKey": "Corresponder linhas por",
     "matchKeyOption": "Chave ({{columns}})",
+    "matchKeyPlaceholder": "Escolha uma chave",
+    "matchKeyGone": "A chave escolhida não existe mais nesta tabela. Escolha uma chave para importar.",
     "keyNotMapped": "Mapeie a(s) coluna(s) de chave {{columns}} para corresponder as linhas",
     "successByKey": "{{inserted}} inseridas, {{updated}} atualizadas, {{skipped}} puladas em \"{{table}}\"",
     "sheetLabel": "Planilha"

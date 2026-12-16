@@ -3508,6 +3508,8 @@
     "rowModeSkip": "Inserisci le righe nuove, salta quelle la cui chiave esiste",
     "matchKey": "Abbina le righe per",
     "matchKeyOption": "Chiave ({{columns}})",
+    "matchKeyPlaceholder": "Scegli una chiave",
+    "matchKeyGone": "La chiave scelta non esiste più in questa tabella. Scegli una chiave per importare.",
     "keyNotMapped": "Mappa la/e colonna/e chiave {{columns}} per abbinare le righe",
     "successByKey": "{{inserted}} inserite, {{updated}} aggiornate, {{skipped}} saltate in \"{{table}}\"",
     "sheetLabel": "Foglio"

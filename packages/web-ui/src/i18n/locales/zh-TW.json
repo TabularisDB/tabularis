@@ -3513,6 +3513,8 @@
         "rowModeSkip": "插入新資料列，略過鍵已存在的資料列",
         "matchKey": "比對資料列依據",
         "matchKeyOption": "鍵 ({{columns}})",
+        "matchKeyPlaceholder": "選擇鍵",
+        "matchKeyGone": "所選的鍵已不在此資料表中。請選擇一個鍵再匯入。",
         "keyNotMapped": "請對應鍵欄位 {{columns}} 以比對資料列",
         "successByKey": "在「{{table}}」中插入 {{inserted}} 列、更新 {{updated}} 列、略過 {{skipped}} 列",
         "sheetLabel": "工作表"

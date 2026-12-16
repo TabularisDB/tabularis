@@ -3472,6 +3472,8 @@
     "rowModeSkip": "Neue Zeilen einfügen, Zeilen mit vorhandenem Schlüssel überspringen",
     "matchKey": "Zeilen abgleichen über",
     "matchKeyOption": "Schlüssel ({{columns}})",
+    "matchKeyPlaceholder": "Schlüssel wählen",
+    "matchKeyGone": "Der gewählte Schlüssel existiert in dieser Tabelle nicht mehr. Wähle einen Schlüssel, um zu importieren.",
     "keyNotMapped": "Ordne die Schlüsselspalte(n) {{columns}} zu, um Zeilen abzugleichen",
     "successByKey": "{{inserted}} eingefügt, {{updated}} aktualisiert, {{skipped}} übersprungen in \"{{table}}\"",
     "sheetLabel": "Tabellenblatt"

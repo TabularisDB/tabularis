@@ -3576,6 +3576,8 @@
     "rowModeSkip": "Sisipkan baris baru, lewati baris yang kuncinya sudah ada",
     "matchKey": "Cocokkan baris berdasarkan",
     "matchKeyOption": "Kunci ({{columns}})",
+    "matchKeyPlaceholder": "Pilih kunci",
+    "matchKeyGone": "Kunci yang dipilih sudah tidak ada di tabel ini. Pilih kunci untuk mengimpor.",
     "keyNotMapped": "Petakan kolom kunci {{columns}} untuk mencocokkan baris",
     "successByKey": "{{inserted}} disisipkan, {{updated}} diperbarui, {{skipped}} dilewati di \"{{table}}\""
   },

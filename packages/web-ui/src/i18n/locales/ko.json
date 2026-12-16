@@ -3458,6 +3458,8 @@
     "rowModeSkip": "새 행은 삽입, 키가 있는 행은 건너뛰기",
     "matchKey": "행 매칭 기준",
     "matchKeyOption": "키 ({{columns}})",
+    "matchKeyPlaceholder": "키 선택",
+    "matchKeyGone": "선택한 키가 이 테이블에 더 이상 없습니다. 가져오려면 키를 선택하세요.",
     "keyNotMapped": "행을 매칭하려면 키 열 {{columns}}을(를) 매핑하세요",
     "successByKey": "\"{{table}}\"에 {{inserted}}개 삽입, {{updated}}개 업데이트, {{skipped}}개 건너뜀",
     "sheetLabel": "시트"
