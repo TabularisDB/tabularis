@@ -1,4 +1,4 @@
-use crate::application::AuthorizationLevel;
+use crate::application::{AuthenticatedPrincipal, AuthorizationLevel};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -15,6 +15,7 @@ pub const SESSION_COOKIE_NAME: &str = "tabularis_session";
 pub const CSRF_HEADER_NAME: &str = "x-tabularis-csrf";
 pub const PROXY_SECRET_HEADER_NAME: &str = "x-tabularis-proxy-secret";
 pub const PROXY_USER_HEADER_NAME: &str = "x-tabularis-user";
+pub const PROXY_TENANT_HEADER_NAME: &str = "x-tabularis-tenant";
 pub(crate) const MAX_SESSIONS: usize = 1024;
 
 #[derive(Clone, Debug)]
@@ -152,6 +153,7 @@ struct SessionRecord {
     expires_at: Instant,
     authorization: AuthorizationLevel,
     remote: bool,
+    principal: Option<AuthenticatedPrincipal>,
 }
 
 type TokenHash = [u8; 32];
@@ -172,6 +174,7 @@ pub struct AuthenticatedSession {
     pub csrf_token: String,
     authorization: AuthorizationLevel,
     remote: bool,
+    principal: Option<AuthenticatedPrincipal>,
 }
 
 impl LocalSessionSecurity {
@@ -332,7 +335,7 @@ impl LocalSessionSecurity {
             return None;
         }
         state.bootstrap = None;
-        self.issue_session(&mut state, now).ok()
+        self.issue_session(&mut state, now, None).ok()
     }
 
     pub(crate) fn login_client(&self, peer: Option<IpAddr>, forwarded_for: Option<&str>) -> IpAddr {
@@ -364,7 +367,24 @@ impl LocalSessionSecurity {
             return Err(AuthenticationError::InvalidCredentials);
         }
         let mut state = self.lock_state();
-        self.issue_session(&mut state, Instant::now())
+        self.issue_session(&mut state, Instant::now(), None)
+    }
+
+    pub fn authenticate_proxy_with_principal(
+        &self,
+        candidate: &str,
+        user: &str,
+        tenant: &str,
+    ) -> Result<(IssuedSession, AuthenticatedPrincipal), AuthenticationError> {
+        if !self.proxy_authentication() {
+            return Err(AuthenticationError::UnsupportedMode);
+        }
+        let Some(principal) = self.verify_proxy_request_with_tenant(candidate, user, tenant) else {
+            return Err(AuthenticationError::InvalidCredentials);
+        };
+        let mut state = self.lock_state();
+        let issued = self.issue_session(&mut state, Instant::now(), Some(principal.clone()))?;
+        Ok((issued, principal))
     }
 
     /// Authenticate the gateway on every request without issuing or extending a session.
@@ -375,6 +395,35 @@ impl LocalSessionSecurity {
         let valid_user =
             !user.is_empty() && user.len() <= 256 && !user.chars().any(char::is_control);
         valid_user && hash_token(candidate) == expected
+    }
+
+    /// Authenticate the gateway and validate `(tenant_id, user_id)` in tenant scope mode.
+    pub(crate) fn verify_proxy_request_with_tenant(
+        &self,
+        candidate: &str,
+        user: &str,
+        tenant: &str,
+    ) -> Option<AuthenticatedPrincipal> {
+        let Authentication::Proxy(expected) = self.inner.authentication else {
+            return None;
+        };
+        if hash_token(candidate) != expected {
+            return None;
+        }
+        AuthenticatedPrincipal::new(tenant, user).ok()
+    }
+
+    pub fn session_ids_for_principal(&self, principal: &AuthenticatedPrincipal) -> Vec<Uuid> {
+        let now = Instant::now();
+        let state = self.lock_state();
+        state
+            .sessions
+            .iter()
+            .filter_map(|(hash, session)| {
+                (session.expires_at > now && session.principal.as_ref() == Some(principal))
+                    .then_some(session_id(*hash))
+            })
+            .collect()
     }
 
     pub fn authenticate(&self, cookie_value: &str) -> Option<AuthenticatedSession> {
@@ -392,6 +441,7 @@ impl LocalSessionSecurity {
             csrf_token: session.csrf_token.clone(),
             authorization: session.authorization,
             remote: session.remote,
+            principal: session.principal.clone(),
         })
     }
 
@@ -480,13 +530,14 @@ impl LocalSessionSecurity {
         }
 
         state.login_attempts.remove(&client);
-        self.issue_session(&mut state, now)
+        self.issue_session(&mut state, now, None)
     }
 
     fn issue_session(
         &self,
         state: &mut SecurityState,
         now: Instant,
+        principal: Option<AuthenticatedPrincipal>,
     ) -> Result<IssuedSession, AuthenticationError> {
         if state
             .sessions
@@ -507,6 +558,7 @@ impl LocalSessionSecurity {
                 expires_at: now + self.inner.config.session_ttl,
                 authorization: self.inner.authorization,
                 remote: self.inner.remote,
+                principal,
             },
         );
 
@@ -558,6 +610,10 @@ impl AuthenticatedSession {
     }
     pub(crate) fn event_scope(&self) -> Uuid {
         session_id(self.token_hash)
+    }
+
+    pub fn principal(&self) -> Option<&AuthenticatedPrincipal> {
+        self.principal.as_ref()
     }
 
     pub fn authorization(&self) -> AuthorizationLevel {

@@ -1,0 +1,115 @@
+use super::*;
+use crate::models::{ConnectionParams, DatabaseSelection};
+
+#[test]
+fn classifies_core_command_categories() {
+    assert_eq!(access(RpcCommand::IsDebugMode), TenantAccess::AllowSession);
+    assert_eq!(
+        access(RpcCommand::GetConnections),
+        TenantAccess::CatalogueFiltered
+    );
+    assert_eq!(
+        access(RpcCommand::Connection(
+            ConnectionRpcCommand::GetConnectionsWithGroups
+        )),
+        TenantAccess::CatalogueFiltered
+    );
+    assert_eq!(
+        access(RpcCommand::Query(QueryRpcCommand::Execute)),
+        TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
+    );
+    assert_eq!(
+        access(RpcCommand::Query(QueryRpcCommand::PluginReadOnly)),
+        TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
+    );
+    assert_eq!(
+        access(RpcCommand::Query(QueryRpcCommand::GetServerNow)),
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::DatabaseTransfer(
+            DatabaseTransferRpcCommand::PlanTableTransfer
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
+    );
+    assert_eq!(
+        access(RpcCommand::DatabaseTransfer(
+            DatabaseTransferRpcCommand::Capabilities
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::DatabaseTransfer(
+            DatabaseTransferRpcCommand::PreviewTableImport
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::DatabaseObject(
+            DatabaseObjectRpcCommand::GetDbPrivilegeCatalog
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::DatabaseObject(
+            DatabaseObjectRpcCommand::GetDbUsers
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::DatabaseObject(
+            DatabaseObjectRpcCommand::ListServerSessions
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::Productivity(
+            ProductivityRpcCommand::GetSavedQueries
+        )),
+        TenantAccess::DenyFailClosed
+    );
+    assert_eq!(
+        access(RpcCommand::Notebook(NotebookRpcCommand::List)),
+        TenantAccess::DenyFailClosed
+    );
+    assert_eq!(
+        access(RpcCommand::UiState(UiStateRpcCommand::Set)),
+        TenantAccess::DenyFailClosed
+    );
+    assert_eq!(
+        access(RpcCommand::Ai(AiRpcCommand::GetProviders)),
+        TenantAccess::DenyFailClosed
+    );
+    assert_eq!(
+        access(RpcCommand::Operational(OperationalRpcCommand::GetLogs)),
+        TenantAccess::DenyFailClosed
+    );
+}
+
+#[tokio::test]
+async fn resolves_effective_database_with_override_or_default() {
+    let params = ConnectionParams {
+        driver: "postgres".into(),
+        database: DatabaseSelection::Single("app_prod".into()),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        resolve_effective_databases(&params, None, None).await,
+        vec![Some("app_prod".into())]
+    );
+    assert_eq!(
+        resolve_effective_databases(&params, Some("postgres"), None).await,
+        vec![Some("postgres".into())]
+    );
+    // A non-empty override (including whitespace-only strings) is authorized verbatim
+    // rather than falling back to the saved default database.
+    assert_eq!(
+        resolve_effective_databases(&params, Some("  "), None).await,
+        vec![Some("  ".into())]
+    );
+    assert_eq!(
+        resolve_effective_databases(&params, Some(""), None).await,
+        vec![Some("app_prod".into())]
+    );
+}
