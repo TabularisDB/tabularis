@@ -2677,8 +2677,14 @@
   .border-transparent {
     border-color: transparent;
   }
+  .border-y-strong {
+    border-block-color: var(--color-strong);
+  }
   .border-t-accent-primary {
     border-top-color: var(--color-accent-primary);
+  }
+  .border-r-strong {
+    border-right-color: var(--color-strong);
   }
   .border-l-accent-error {
     border-left-color: var(--color-accent-error);

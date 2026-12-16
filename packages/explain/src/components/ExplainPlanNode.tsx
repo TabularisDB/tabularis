@@ -54,7 +54,7 @@ export const ExplainPlanNodeComponent = memo(({data}: NodeProps<ExplainPlanNodeT
     return (
         <div
             className={clsx(
-                'bg-elevated border border-strong rounded shadow-xl min-w-[260px] max-w-[300px] overflow-hidden transition-all',
+                'bg-elevated border border-y-strong border-r-strong rounded shadow-xl min-w-[260px] max-w-[300px] overflow-hidden transition-all',
                 'border-l-4',
                 costStyle.border,
                 isSelected && 'ring-2 ring-accent-info/70 border-accent-info/70',
