@@ -705,6 +705,10 @@ pub struct Index {
     /// index in PostgreSQL and SQLite).
     #[serde(default)]
     pub is_partial: bool,
+    /// Prefix length in characters/bytes when the index covers only a
+    /// leading prefix of the column (e.g. `UNIQUE (code(3))` in MySQL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_length: Option<i32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

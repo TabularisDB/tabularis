@@ -317,6 +317,7 @@ pub async fn get_indexes(
                 seq_in_index: seqno,
                 is_expression,
                 is_partial: partial > 0,
+                prefix_length: None,
             });
         }
     }
