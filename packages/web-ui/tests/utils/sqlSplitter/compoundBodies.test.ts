@@ -123,4 +123,73 @@ describe('compound statement bodies', () => {
             expect(splitQueries(`${fn}; SELECT 1`, 'postgres')).toEqual([fn, 'SELECT 1']);
         });
     });
+
+    describe('MySQL stored program bodies', () => {
+        it('keeps a procedure body in one statement without DELIMITER', () => {
+            const procedure =
+                'CREATE PROCEDURE add_two(IN a INT)\nBEGIN\n  INSERT INTO t VALUES (a);\n  INSERT INTO t VALUES (a + 1);\nEND';
+            expect(splitQueries(`${procedure};\nCALL add_two(1);`, 'mysql')).toEqual([
+                procedure,
+                'CALL add_two(1)',
+            ]);
+        });
+
+        it('handles triggers, events, functions and DEFINER clauses', () => {
+            for (const head of [
+                'CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW',
+                'CREATE DEFINER=`root`@`localhost` TRIGGER t AFTER UPDATE ON a FOR EACH ROW',
+                'CREATE DEFINER = root@localhost PROCEDURE p()',
+                'CREATE DEFINER=CURRENT_USER() FUNCTION f() RETURNS INT DETERMINISTIC',
+                'CREATE EVENT e ON SCHEDULE EVERY 1 HOUR DO',
+                'CREATE OR REPLACE PROCEDURE p()',
+            ]) {
+                const sql = `${head} BEGIN DELETE FROM b; DELETE FROM c; END; SELECT 1`;
+                expect(splitQueries(sql, 'mysql')).toHaveLength(2);
+            }
+        });
+
+        it('follows nested blocks, labels and flow control', () => {
+            const procedure =
+                'CREATE PROCEDURE p(n INT) outer_block: BEGIN\n' +
+                '  DECLARE i INT DEFAULT 0;\n' +
+                '  IF n > 0 THEN SET i = 1; ELSEIF n < 0 THEN SET i = -1; END IF;\n' +
+                '  CASE i WHEN 1 THEN SELECT 1; ELSE SELECT 0; END CASE;\n' +
+                "  SET @s = CASE WHEN n > 0 THEN 'pos' ELSE 'neg' END;\n" +
+                '  WHILE i < n DO SET i = i + 1; END WHILE;\n' +
+                '  REPEAT SET i = i - 1; UNTIL i <= 0 END REPEAT;\n' +
+                '  l: LOOP LEAVE l; END LOOP l;\n' +
+                '  BEGIN DECLARE j INT; SET j = 1; END;\n' +
+                'END outer_block';
+            expect(splitQueries(`${procedure};\nSELECT 2;`, 'mysql')).toEqual([
+                procedure,
+                'SELECT 2',
+            ]);
+        });
+
+        it('still splits transactions and routines without a BEGIN body', () => {
+            expect(splitQueries('BEGIN; SELECT 1; COMMIT;', 'mysql')).toEqual([
+                'BEGIN',
+                'SELECT 1',
+                'COMMIT',
+            ]);
+            expect(
+                splitQueries(
+                    'CREATE FUNCTION f() RETURNS INT DETERMINISTIC RETURN 1; SELECT f();',
+                    'mysql',
+                ),
+            ).toEqual(['CREATE FUNCTION f() RETURNS INT DETERMINISTIC RETURN 1', 'SELECT f()']);
+            expect(
+                splitQueries('CREATE TABLE t (`begin` INT, event INT); SELECT 1;', 'mysql'),
+            ).toHaveLength(2);
+        });
+
+        it('keeps splitting on a DELIMITER set by the script', () => {
+            const sql =
+                'DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END//\nDELIMITER ;\nSELECT 3;';
+            expect(splitQueries(sql, 'mysql')).toEqual([
+                'CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END',
+                'SELECT 3',
+            ]);
+        });
+    });
 });

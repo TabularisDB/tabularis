@@ -1,9 +1,12 @@
 // Statement bodies whose `;` belong to the statement: SQLite's
-// `CREATE TRIGGER … BEGIN … END` and PostgreSQL's SQL-standard
-// `BEGIN ATOMIC … END` function and procedure bodies. The splitter feeds it
-// every word and punctuation character outside strings and comments. Neither
-// body nests, but both may hold `CASE … END` expressions, so those are counted
-// and their END does not close the body.
+// `CREATE TRIGGER … BEGIN … END`, PostgreSQL's SQL-standard
+// `BEGIN ATOMIC … END` function and procedure bodies, and MySQL stored
+// program bodies. The splitter feeds it every word and punctuation character
+// outside strings and comments. The SQLite and PostgreSQL bodies do not nest,
+// but both may hold `CASE … END` expressions, so those are counted and their
+// END does not close the body. A MySQL body nests `BEGIN … END` blocks and
+// closes its flow control with `END IF`, `END LOOP`, `END WHILE`,
+// `END REPEAT` and `END CASE`.
 
 import type {DialectOptions} from './index';
 
@@ -16,14 +19,24 @@ export interface CompoundBodyState {
     parenDepth: number;
     inBody: boolean;
     caseDepth: number;
+    /** Open `BEGIN … END` blocks of a MySQL body; 0 for the other bodies. */
+    blockDepth: number;
 }
 
-const LEADING_WORDS = 4;
+// Enough for `CREATE DEFINER = user@host PROCEDURE`.
+const LEADING_WORDS = 6;
 const WORD_RE = /[A-Za-z_][A-Za-z0-9_$]*/y;
 const WORD_CHAR_RE = /[A-Za-z0-9_$]/;
 
 export function createCompoundBodyState(): CompoundBodyState {
-    return {leading: [], previous: '', parenDepth: 0, inBody: false, caseDepth: 0};
+    return {
+        leading: [],
+        previous: '',
+        parenDepth: 0,
+        inBody: false,
+        caseDepth: 0,
+        blockDepth: 0,
+    };
 }
 
 /** True while a `;` belongs to an open body. */
@@ -38,6 +51,7 @@ export function resetCompoundBodyState(state: CompoundBodyState): void {
     state.parenDepth = 0;
     state.inBody = false;
     state.caseDepth = 0;
+    state.blockDepth = 0;
 }
 
 /** `CREATE [TEMP | TEMPORARY] TRIGGER`. */
@@ -56,6 +70,61 @@ function isCreateRoutine(leading: ReadonlyArray<string>): boolean {
     if (leading[0] !== 'CREATE') return false;
     const next = leading[1] === 'OR' && leading[2] === 'REPLACE' ? leading[3] : leading[1];
     return next === 'FUNCTION' || next === 'PROCEDURE';
+}
+
+const STORED_PROGRAMS = new Set(['PROCEDURE', 'FUNCTION', 'TRIGGER', 'EVENT']);
+// Words after CREATE that name another kind of object.
+const OTHER_OBJECTS = new Set([
+    'TABLE',
+    'VIEW',
+    'INDEX',
+    'DATABASE',
+    'SCHEMA',
+    'USER',
+    'ROLE',
+    'SERVER',
+]);
+
+/**
+ * MySQL `CREATE [DEFINER = …] PROCEDURE | FUNCTION | TRIGGER | EVENT`, with
+ * MariaDB's `OR REPLACE` and `AGGREGATE`.
+ */
+function isCreateStoredProgram(leading: ReadonlyArray<string>): boolean {
+    if (leading[0] !== 'CREATE') return false;
+    for (const word of leading.slice(1)) {
+        if (STORED_PROGRAMS.has(word)) return true;
+        if (OTHER_OBJECTS.has(word)) return false;
+    }
+    return false;
+}
+
+const FLOW_CONTROL_ENDS = new Set(['IF', 'LOOP', 'WHILE', 'REPEAT']);
+
+/** The upper-cased word after `position`, past whitespace, or ''. */
+function nextWord(source: string, position: number): string {
+    let index = position;
+    while (index < source.length && /\s/.test(source[index])) index++;
+    WORD_RE.lastIndex = index;
+    const match = WORD_RE.exec(source);
+    return match ? match[0].toUpperCase() : '';
+}
+
+/** One word inside a MySQL stored program body. */
+function onRoutineBodyWord(
+    source: string,
+    end: number,
+    word: string,
+    state: CompoundBodyState,
+): void {
+    if (word === 'BEGIN') state.blockDepth++;
+    // The CASE of `END CASE` closes a statement; it was counted at its start.
+    else if (word === 'CASE' && state.previous !== 'END') state.caseDepth++;
+    else if (word === 'END') {
+        const next = nextWord(source, end);
+        if (FLOW_CONTROL_ENDS.has(next)) return;
+        if (state.caseDepth > 0) state.caseDepth--;
+        else if (next !== 'CASE' && --state.blockDepth === 0) state.inBody = false;
+    }
 }
 
 /**
@@ -90,7 +159,9 @@ export function onBodyCharacter(
     const word = match[0].toUpperCase();
     if (state.leading.length < LEADING_WORDS) state.leading.push(word);
 
-    if (state.inBody) {
+    if (state.inBody && state.blockDepth > 0) {
+        onRoutineBodyWord(source, position + word.length, word, state);
+    } else if (state.inBody) {
         if (word === 'CASE') state.caseDepth++;
         else if (word === 'END') {
             if (state.caseDepth > 0) state.caseDepth--;
@@ -106,6 +177,15 @@ export function onBodyCharacter(
     ) {
         state.inBody = true;
         state.caseDepth = 0;
+    } else if (
+        options.routineBodies &&
+        state.parenDepth === 0 &&
+        word === 'BEGIN' &&
+        isCreateStoredProgram(state.leading)
+    ) {
+        state.inBody = true;
+        state.caseDepth = 0;
+        state.blockDepth = 1;
     }
     state.previous = word;
 }
