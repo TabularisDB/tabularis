@@ -2493,6 +2493,10 @@
       "runCell": "Zelle ausführen",
       "execution": {
         "runAffected": "Betroffene Zellen ausführen",
+        "runAbove": "Zellen darüber ausführen (ohne diese Zelle)",
+        "runBelow": "Zellen darunter ausführen (ohne diese Zelle)",
+        "noneAbove": "Keine aktivierten SQL-Zellen über dieser Zelle",
+        "noneBelow": "Keine aktivierten SQL-Zellen unter dieser Zelle",
         "busy": "Das Notebook wird bereits ausgeführt.",
         "complete": "Notebook-Ausführung abgeschlossen",
         "preflightFailed": "Notebook-Ausführung vor dem Start von SQL abgebrochen",
@@ -2503,6 +2507,7 @@
         "duplicate": "{{cell}}: {{reference}} ist der Alias mehrerer Zellen.",
         "disabled": "{{cell}} benötigt {{reference}}, aber diese Zelle ist deaktiviert. Aktiviere sie und versuche es erneut.",
         "unsupported": "{{cell}}: {{reference}} kann nicht verwendet werden: Der Treiber dieser Verbindung gibt keinen SQL-Dialekt an, daher kann kein Zellergebnis in seine Abfrage eingefügt werden.",
+        "outsideRange": "{{cell}} benötigt {{prerequisite}}, die außerhalb der ausgeführten Zellen liegt und kein aktuelles Ergebnis hat. Führe zuerst {{prerequisite}} aus oder nutze „Alle ausführen“.",
         "guardDenied": "Die Abfrage wurde nicht freigegeben.",
         "unconfirmedWrite": "Das Ergebnis des Schreibvorgangs ist unklar. Prüfe die Datenbank, bevor du diese Zelle erneut ausführst.",
         "blockedBy": "wurde blockiert durch",

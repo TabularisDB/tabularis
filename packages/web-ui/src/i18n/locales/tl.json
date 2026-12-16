@@ -2518,6 +2518,10 @@
       "runCell": "Patakbuhin ang Cell",
       "execution": {
         "runAffected": "Patakbuhin ang mga apektadong cell",
+        "runAbove": "Patakbuhin ang mga cell sa itaas (hindi kasama ang cell na ito)",
+        "runBelow": "Patakbuhin ang mga cell sa ibaba (hindi kasama ang cell na ito)",
+        "noneAbove": "Walang naka-enable na SQL cell sa itaas ng cell na ito",
+        "noneBelow": "Walang naka-enable na SQL cell sa ibaba ng cell na ito",
         "busy": "May kasalukuyang tumatakbong notebook run.",
         "complete": "Tapos na ang pagpapatakbo ng notebook",
         "preflightFailed": "Itinigil ang pagpapatakbo ng notebook bago magpatakbo ng SQL",
@@ -2528,6 +2532,7 @@
         "duplicate": "{{cell}}: Ang {{reference}} ay alias ng higit sa isang cell.",
         "disabled": "Kailangan ng {{cell}} ang {{reference}}, na naka-disable. I-enable ito at subukang muli.",
         "unsupported": "{{cell}}: Hindi magagamit ang {{reference}}: hindi nagdedeklara ng SQL dialect ang driver ng koneksyong ito, kaya hindi maidaragdag sa query nito ang resulta ng cell.",
+        "outsideRange": "Kailangan ng {{cell}} ang {{prerequisite}}, na nasa labas ng mga cell na pinapatakbo at walang kasalukuyang resulta. Patakbuhin muna ang {{prerequisite}}, o gamitin ang Patakbuhin Lahat.",
         "guardDenied": "Hindi inaprubahan ang query.",
         "unconfirmedWrite": "Hindi nakumpirma ang resulta ng pagsusulat. Suriin ang database bago muling patakbuhin ang cell na ito.",
         "blockedBy": "ay naharang dahil sa",

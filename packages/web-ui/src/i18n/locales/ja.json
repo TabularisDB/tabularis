@@ -2498,6 +2498,10 @@
       "runCell": "セルを実行",
       "execution": {
         "runAffected": "影響を受けるセルを実行",
+        "runAbove": "上のセルを実行 (このセルを除く)",
+        "runBelow": "下のセルを実行 (このセルを除く)",
+        "noneAbove": "このセルより上に有効な SQL セルはありません",
+        "noneBelow": "このセルより下に有効な SQL セルはありません",
         "busy": "ノートブックはすでに実行中です。",
         "complete": "ノートブックの実行が完了しました",
         "preflightFailed": "SQL を実行する前にノートブックの実行を中止しました",
@@ -2508,6 +2512,7 @@
         "duplicate": "{{cell}}: {{reference}} は複数のセルのエイリアスです。",
         "disabled": "{{cell}} の前提セル {{reference}} が無効です。有効にしてから再試行してください。",
         "unsupported": "{{cell}}: {{reference}} は使えません: この接続のドライバーは SQL 方言を宣言していないため、セルの結果をクエリに追加できません。",
+        "outsideRange": "{{cell}} には {{prerequisite}} が必要ですが、実行範囲の外にあり、最新の結果がありません。先に {{prerequisite}} を実行するか、すべて実行を使ってください。",
         "guardDenied": "クエリは承認されませんでした。",
         "unconfirmedWrite": "書き込みの結果を確認できませんでした。このセルを再実行する前にデータベースを確認してください。",
         "blockedBy": "をブロックした前提セル:",

@@ -4,7 +4,10 @@ import {findCellsByAlias} from './notebookAlias';
 import {extractCellReferences, type CellReferenceToken} from './notebookVariables';
 import type {SqlSyntax} from './sqlSyntax';
 
-export type NotebookRunRequest = {mode: 'all'} | {mode: 'cell' | 'affected'; cellId: string};
+export type NotebookRunRequest =
+    {mode: 'all'} | {mode: 'cell' | 'affected' | 'above' | 'below'; cellId: string};
+
+export type NotebookRunRange = 'above' | 'below';
 
 export interface PlannedCell {
     cell: NotebookCell;
@@ -21,6 +24,8 @@ export interface PlannedCell {
 export type PlanIssue =
     | {kind: 'self'; index: number}
     | {kind: 'cycle'; path: number[]}
+    /** Run above/below: a target reads a cell outside the range that would have to run. */
+    | {kind: 'outsideRange'; index: number; prerequisite: number}
     | {
           kind: 'missing' | 'duplicate' | 'disabled' | 'unsupported';
           index: number;
@@ -41,6 +46,23 @@ type PlanResult =
 
 function isSqlCell(cell: NotebookCell): boolean {
     return cell.type === 'sql' && cell.content.trim() !== '';
+}
+
+/** The non-empty SQL cells strictly before or after `index`, disabled ones included. */
+function rangeIndices(cells: NotebookCell[], index: number, range: NotebookRunRange): number[] {
+    const indices: number[] = [];
+    const [start, end] = range === 'above' ? [0, index] : [index + 1, cells.length];
+    for (let i = start; i < end; i++) if (isSqlCell(cells[i])) indices.push(i);
+    return indices;
+}
+
+/** Whether Run above or Run below from the cell at `index` has an enabled SQL cell to run. */
+export function hasNotebookRangeTargets(
+    cells: NotebookCell[],
+    index: number,
+    range: NotebookRunRange,
+): boolean {
+    return rangeIndices(cells, index, range).some((i) => !cells[i].isDisabled);
 }
 
 // Only numeric literals with optional aliases. Even a plain projection may
@@ -138,6 +160,12 @@ export function buildNotebookExecutionPlan({
     const targets = new Set<number>();
     if (request.mode === 'all') {
         for (const index of nodes.keys()) targets.add(index);
+    } else if (request.mode === 'above' || request.mode === 'below') {
+        // Disabled cells in the range are targets so the summary counts them as skipped.
+        const index = snapshot.findIndex((cell) => cell.id === request.cellId);
+        if (index >= 0) {
+            for (const target of rangeIndices(snapshot, index, request.mode)) targets.add(target);
+        }
     } else {
         const index = snapshot.findIndex((cell) => cell.id === request.cellId);
         if (nodes.has(index) && !snapshot[index].isDisabled) {
@@ -241,6 +269,21 @@ export function buildNotebookExecutionPlan({
         ) {
             required.add(index);
         }
+    }
+
+    // A range runs only its own cells. An input outside it must already have a
+    // usable output; otherwise name it rather than run more than was asked.
+    if (request.mode === 'above' || request.mode === 'below') {
+        for (const index of targets) {
+            const node = nodes.get(index)!;
+            if (node.cell.isDisabled) continue;
+            for (const prerequisite of node.prerequisites) {
+                if (!targets.has(prerequisite) && required.has(prerequisite)) {
+                    issues.push({kind: 'outsideRange', index, prerequisite});
+                }
+            }
+        }
+        if (issues.length > 0) return {kind: 'invalid', issues, targetCount: targets.size};
     }
 
     // Topological order, with the earliest document position winning among ready cells.

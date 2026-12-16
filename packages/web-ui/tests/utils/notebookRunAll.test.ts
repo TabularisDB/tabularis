@@ -377,6 +377,70 @@ describe('notebookRunAll', () => {
             });
             expect(result).toMatchObject({total: 1, executed: 0, succeeded: 0, blocked: 1});
         });
+
+        it('runs only a Run below range, stops on error and leaves other outputs alone', async () => {
+            const kept = {columns: ['n'], rows: [[7]], affected_rows: 0};
+            const cells = [
+                makeCell({id: 'setup', result: kept}),
+                makeCell({id: 'chosen', result: kept}),
+                makeCell({id: 'first', content: 'SELECT * FROM {{cell_1}}'}),
+                makeCell({id: 'broken', content: 'SELECT nope'}),
+                makeCell({id: 'last', content: 'SELECT 3'}),
+            ];
+            const executed: string[] = [];
+            const result = await executeNotebookPlan(
+                plan(cells, {mode: 'below', cellId: 'chosen'}),
+                {
+                    stopOnError: true,
+                    readCells: () => cells,
+                    execute: async ({cell}, inputs) => {
+                        executed.push(cell.id);
+                        if (cell.id === 'first') expect(inputs[0].result).toBe(kept);
+                        return cell.id === 'broken'
+                            ? {kind: 'failed', error: 'no such column', sent: true}
+                            : success;
+                    },
+                },
+            );
+            expect(executed).toEqual(['first', 'broken']);
+            expect(result).toMatchObject({
+                mode: 'below',
+                total: 3,
+                executed: 2,
+                succeeded: 1,
+                failed: 1,
+                skipped: 1,
+                errors: [{cellId: 'broken', cellIndex: 3, error: 'no such column'}],
+            });
+            expect(cells[0].result).toBe(kept);
+            expect(cells[1].result).toBe(kept);
+        });
+
+        it('stops a Run above range when the run is cancelled', async () => {
+            const cells = [
+                makeCell({id: 'a'}),
+                makeCell({id: 'b', content: 'SELECT 2'}),
+                makeCell({id: 'c', content: 'SELECT 3'}),
+                makeCell({id: 'chosen', content: 'SELECT 4'}),
+            ];
+            let cancelled = false;
+            const executed: string[] = [];
+            const result = await executeNotebookPlan(
+                plan(cells, {mode: 'above', cellId: 'chosen'}),
+                {
+                    stopOnError: false,
+                    // The view reads no cells once its run is aborted.
+                    readCells: () => (cancelled ? [] : cells),
+                    execute: async ({cell}) => {
+                        executed.push(cell.id);
+                        cancelled = true;
+                        return success;
+                    },
+                },
+            );
+            expect(executed).toEqual(['a']);
+            expect(result).toMatchObject({mode: 'above', total: 3, executed: 1, skipped: 2});
+        });
     });
 
     describe('findDisabledPrerequisites', () => {

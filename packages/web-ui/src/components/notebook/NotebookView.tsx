@@ -670,6 +670,12 @@ function NotebookContent({
                                 path: issue.path.map(cellLabel).join(' → '),
                             });
                         }
+                        if (issue.kind === 'outsideRange') {
+                            return t('editor.notebook.execution.outsideRange', {
+                                cell: cellLabel(issue.index),
+                                prerequisite: cellLabel(issue.prerequisite),
+                            });
+                        }
                         if (issue.kind === 'self') {
                             return t('editor.notebook.execution.self', {
                                 cell: cellLabel(issue.index),
@@ -1578,6 +1584,8 @@ function NotebookContent({
                                     onRunAffected={() =>
                                         runPlan({mode: 'affected', cellId: cell.id})
                                     }
+                                    onRunAbove={() => runPlan({mode: 'above', cellId: cell.id})}
+                                    onRunBelow={() => runPlan({mode: 'below', cellId: cell.id})}
                                     isRunBusy={isExecuting}
                                     runDisabled={actionPending}
                                     onDuplicate={() => duplicateCell(cell.id)}
