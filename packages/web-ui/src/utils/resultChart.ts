@@ -1,4 +1,5 @@
 import type {QueryResult} from '@/types/editor';
+import {contrastRatio, TEXT_CONTRAST} from '@/utils/themeContrast';
 
 /** Which presentation a result panel shows. */
 export type ResultView = 'grid' | 'chart';
@@ -86,6 +87,8 @@ export interface ResultChartConfig {
      * moves columns keeps plotting the same ones.
      */
     columns: readonly string[];
+    /** Bar charts: print each bar's value at its end. */
+    showValues?: boolean;
 }
 
 /**
@@ -298,9 +301,10 @@ export function reconcileResultChartConfig(
         moved ? remapColumn(index, config.columns, result.columns) : index;
     const type = config.type;
 
+    const showValues = config.showValues;
     const fallback = () => {
         const defaults = buildDefaultResultChartConfig(result);
-        return defaults ? {...defaults, type} : null;
+        return defaults ? {...defaults, type, showValues} : null;
     };
 
     const labelIndex = remap(config.labelIndex);
@@ -319,7 +323,7 @@ export function reconcileResultChartConfig(
         const valueIndex = pickDefaultValueColumn(result, numeric, labelIndex);
         // X holds the only numeric column: start over rather than plot nothing.
         if (valueIndex === undefined) return fallback();
-        return {type, labelIndex, valueIndices: [valueIndex], columns: result.columns};
+        return {type, labelIndex, valueIndices: [valueIndex], columns: result.columns, showValues};
     }
 
     if (
@@ -329,7 +333,7 @@ export function reconcileResultChartConfig(
     ) {
         return config;
     }
-    return {type, labelIndex, valueIndices, columns: result.columns};
+    return {type, labelIndex, valueIndices, columns: result.columns, showValues};
 }
 
 /**
@@ -687,9 +691,71 @@ export function getBarCategoryGap(
     plotWidth: number,
     categories: number,
     seriesCount: number,
+    barGap = BAR_GAP,
 ): number | string {
     if (plotWidth <= 0 || categories <= 0 || seriesCount <= 0) return '10%';
     const band = plotWidth / categories;
-    const group = seriesCount * MAX_BAR_SIZE + (seriesCount - 1) * BAR_GAP;
+    const group = seriesCount * MAX_BAR_SIZE + (seriesCount - 1) * barGap;
     return Math.max(band * 0.1, (band - group) / 2);
+}
+
+/** Approximate width of one character of a bar value label (10px tabular digits). */
+const VALUE_LABEL_CHAR_WIDTH = 6;
+/** Space kept between neighbouring value labels. */
+const VALUE_LABEL_GAP = 4;
+
+/** Width the widest bar value label needs, with the space kept beside it. */
+export function getBarValueLabelWidth(
+    data: readonly ResultChartPoint[],
+    seriesKeys: readonly string[],
+    locale: string,
+): number {
+    let widest = 0;
+    for (const point of data) {
+        for (const key of seriesKeys) {
+            if (typeof point[key] !== 'number') continue;
+            widest = Math.max(widest, formatChartValue(point[key], locale).length);
+        }
+    }
+    return widest * VALUE_LABEL_CHAR_WIDTH + VALUE_LABEL_GAP;
+}
+
+/**
+ * `barGap` that spreads the bars of one category so the centres of
+ * neighbouring bars are a label width apart (bars are `MAX_BAR_SIZE` wide
+ * when the labels fit).
+ */
+export function getBarValueLabelGap(labelWidth: number): number {
+    return Math.max(BAR_GAP, labelWidth - MAX_BAR_SIZE);
+}
+
+/**
+ * Whether bar value labels can be drawn without overlapping: each category
+ * band holds one label per series, and with several series the spread-out
+ * group of bars still leaves the band's usual 10% margins, so its bars keep
+ * their full width and their label spacing.
+ * False until the plot width is known.
+ */
+export function barValueLabelsFit(
+    plotWidth: number,
+    categories: number,
+    seriesCount: number,
+    labelWidth: number,
+): boolean {
+    if (plotWidth <= 0 || categories <= 0 || seriesCount <= 0) return false;
+    const band = plotWidth / categories;
+    const group = seriesCount * MAX_BAR_SIZE + (seriesCount - 1) * getBarValueLabelGap(labelWidth);
+    return seriesCount * labelWidth <= band && (seriesCount === 1 || group <= band * 0.8);
+}
+
+/**
+ * Bar value label colour: the series colour when it reads as text on the
+ * chart surface (WCAG AA), otherwise the theme's text colour.
+ */
+export function getBarValueLabelColor(
+    seriesColor: string,
+    surface: string,
+    fallback: string,
+): string {
+    return (contrastRatio(seriesColor, surface) ?? 0) >= TEXT_CONTRAST ? seriesColor : fallback;
 }

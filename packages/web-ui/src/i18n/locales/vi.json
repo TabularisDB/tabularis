@@ -2822,6 +2822,8 @@
       "typeArea": "Vùng",
       "typeScatter": "Phân tán",
       "typePie": "Tròn",
+      "showValues": "Hiện giá trị",
+      "valuesHidden": "Đã ẩn giá trị: cột quá hẹp",
       "xAxis": "Trục X",
       "yAxis": "Trục Y",
       "scopeLoaded": "Số dòng được vẽ: {{count}}",

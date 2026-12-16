@@ -33,6 +33,10 @@ import {
     isNumericValue,
     isTemporalValue,
     reconcileResultChartConfig,
+    barValueLabelsFit,
+    getBarValueLabelColor,
+    getBarValueLabelGap,
+    getBarValueLabelWidth,
     setChartLabelColumn,
     shapeResultChartData,
     toggleChartValueColumn,
@@ -538,6 +542,13 @@ describe('resultChart', () => {
                 valueIndices: [2, 0],
                 columns: changed.columns,
             });
+        });
+
+        it('keeps the bar value labels setting when columns move', () => {
+            const changed = makeResult(['cost', 'region', 'revenue'], [[1, 'North', 2]]);
+            expect(
+                reconcileResultChartConfig({...stored, showValues: true}, changed)?.showValues,
+            ).toBe(true);
         });
 
         it('drops value columns that disappeared', () => {
@@ -1150,8 +1161,62 @@ describe('resultChart', () => {
             expect(barWidth).toBeCloseTo(MAX_BAR_SIZE);
         });
 
+        it('makes room for a wider gap between the bars of one category', () => {
+            // Value labels spread the bars 10px apart: 24 + 10 + 24 = 58px of a 100px band.
+            const gap = getBarCategoryGap(600, 6, 2, 10) as number;
+            expect((100 - 2 * gap - 10) / 2).toBeCloseTo(MAX_BAR_SIZE);
+        });
+
         it('keeps some air when bars would be narrower than the cap', () => {
             expect(getBarCategoryGap(600, 60, 3)).toBeCloseTo(1);
+        });
+    });
+
+    describe('bar value labels', () => {
+        const points = [
+            {label: 'a', v: 1200, w: -5},
+            {label: 'b', v: null, w: 0},
+        ];
+
+        it('measures the widest locale-formatted value, skipping NULLs', () => {
+            // "1,200" is 5 characters: 5 * 6 + 4.
+            expect(getBarValueLabelWidth(points, ['v', 'w'], 'en')).toBe(34);
+            expect(getBarValueLabelWidth([{label: 'a', v: 1234567.5}], ['v'], 'en')).toBe(70);
+            expect(getBarValueLabelWidth([{label: 'a', v: null}], ['v'], 'en')).toBe(4);
+        });
+
+        it('spreads grouped bars to a label width between centres', () => {
+            expect(getBarValueLabelGap(34)).toBe(10);
+            expect(getBarValueLabelGap(16)).toBe(BAR_GAP);
+        });
+
+        it('fits one label per series in each category band', () => {
+            // 2 categories of 200px: two 34px labels, bars 24 + 10 + 24 = 58px.
+            expect(barValueLabelsFit(400, 2, 2, 34)).toBe(true);
+            // 2 categories of 60px: two labels need 68px.
+            expect(barValueLabelsFit(120, 2, 2, 34)).toBe(false);
+            // One series: the label only has to fit its band.
+            expect(barValueLabelsFit(68, 2, 1, 34)).toBe(true);
+            expect(barValueLabelsFit(66, 2, 1, 34)).toBe(false);
+            // A single bar narrower than MAX_BAR_SIZE still takes a short label.
+            expect(barValueLabelsFit(536, 20, 1, 16)).toBe(true);
+        });
+
+        it('keeps the spread group inside the band margins', () => {
+            // Band 100px: labels 3 * 30 = 90 fit, but bars 3 * 24 + 2 * 6 = 84 > 80.
+            expect(barValueLabelsFit(100, 1, 3, 30)).toBe(false);
+        });
+
+        it('uses the series colour only when it passes AA on the surface', () => {
+            expect(getBarValueLabelColor('#ffcc00', '#000000', '#eeeeee')).toBe('#ffcc00');
+            expect(getBarValueLabelColor('#222222', '#000000', '#eeeeee')).toBe('#eeeeee');
+            // Not a hex colour: contrast unknown, so the text colour.
+            expect(getBarValueLabelColor('var(--x)', '#000000', '#eeeeee')).toBe('#eeeeee');
+        });
+
+        it('does not fit before the plot is measured', () => {
+            expect(barValueLabelsFit(0, 2, 1, 34)).toBe(false);
+            expect(barValueLabelsFit(400, 0, 1, 34)).toBe(false);
         });
     });
 });
