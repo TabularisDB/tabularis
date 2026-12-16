@@ -2761,6 +2761,8 @@
       "typeArea": "Áreas",
       "typeScatter": "Dispersión",
       "typePie": "Sectores",
+      "showValues": "Mostrar valores",
+      "valuesHidden": "Valores ocultos: barras demasiado estrechas",
       "xAxis": "Eje X",
       "yAxis": "Eje Y",
       "rowNumber": "Número de fila",

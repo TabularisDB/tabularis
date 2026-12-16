@@ -2791,6 +2791,8 @@
       "typeArea": "面",
       "typeScatter": "散布図",
       "typePie": "円",
+      "showValues": "値を表示",
+      "valuesHidden": "値を非表示: 棒が狭すぎます",
       "xAxis": "X 軸",
       "yAxis": "Y 軸",
       "rowNumber": "行番号",

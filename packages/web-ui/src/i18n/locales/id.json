@@ -2849,6 +2849,8 @@
       "typeArea": "Area",
       "typeScatter": "Sebar",
       "typePie": "Pai",
+      "showValues": "Tampilkan nilai",
+      "valuesHidden": "Nilai disembunyikan: batang terlalu sempit",
       "xAxis": "Sumbu X",
       "yAxis": "Sumbu Y",
       "rowNumber": "Nomor baris",

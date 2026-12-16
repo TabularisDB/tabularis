@@ -2811,6 +2811,8 @@
       "typeArea": "Area",
       "typeScatter": "Scatter",
       "typePie": "Pie",
+      "showValues": "Ipakita ang mga value",
+      "valuesHidden": "Nakatago ang mga value: masyadong makitid ang mga bar",
       "xAxis": "X axis",
       "yAxis": "Y axis",
       "rowNumber": "Numero ng row",

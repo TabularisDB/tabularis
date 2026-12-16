@@ -2729,6 +2729,8 @@
       "typeArea": "영역",
       "typeScatter": "분산형",
       "typePie": "원형",
+      "showValues": "값 표시",
+      "valuesHidden": "값 숨김: 막대가 너무 좁음",
       "xAxis": "X축",
       "yAxis": "Y축",
       "rowNumber": "행 번호",

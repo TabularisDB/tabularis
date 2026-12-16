@@ -1,4 +1,5 @@
 import type {ReactNode} from 'react';
+import {useTranslation} from 'react-i18next';
 import {
     Area,
     AreaChart,
@@ -7,6 +8,7 @@ import {
     CartesianGrid,
     Cell,
     Dot,
+    LabelList,
     Line,
     LineChart,
     Pie,
@@ -24,6 +26,10 @@ import {useContainerWidth} from '@/hooks/useContainerWidth';
 import {
     AREA_FILL_OPACITY,
     BAR_GAP,
+    barValueLabelsFit,
+    getBarValueLabelColor,
+    getBarValueLabelGap,
+    getBarValueLabelWidth,
     MAX_BAR_SIZE,
     formatChartShare,
     formatChartTick,
@@ -72,6 +78,17 @@ interface ResultChartPlotProps {
     animate: boolean;
     /** Name of the X column, shown next to the X value in scatter tooltips. */
     xName?: string;
+    /** Bar charts: print each bar's value at its end, when there is room. */
+    showValues?: boolean;
+}
+
+/** Geometry Recharts passes to a bar's label. */
+interface BarLabelProps {
+    x?: number | string;
+    y?: number | string;
+    width?: number | string;
+    height?: number | string;
+    value?: unknown;
 }
 
 /** A pie slice with the colour it is drawn in. */
@@ -206,8 +223,10 @@ export function ResultChartPlot({
     labelFormat,
     animate,
     xName,
+    showValues = false,
 }: ResultChartPlotProps) {
     const {ref, width} = useContainerWidth<HTMLDivElement>();
+    const {t} = useTranslation();
     const tick = {
         fontSize: 11,
         fill: palette.tick,
@@ -246,6 +265,54 @@ export function ResultChartPlot({
         />
     );
     const grid = <CartesianGrid vertical={false} stroke={palette.grid} />;
+    const margin = {top: 12, right: 16, left: 0, bottom: 4};
+    const plotWidth = width - Y_AXIS_WIDTH - margin.right - margin.left;
+    const wantValues = type === 'bar' && showValues;
+    const labelWidth = wantValues
+        ? getBarValueLabelWidth(
+              data,
+              series.map((s) => s.key),
+              locale,
+          )
+        : 0;
+    const valueLabels =
+        wantValues && barValueLabelsFit(plotWidth, data.length, series.length, labelWidth);
+    // Labelled bars of one category sit a label width apart instead of touching.
+    const barGap = valueLabels ? getBarValueLabelGap(labelWidth) : BAR_GAP;
+    const barCategoryGap = getBarCategoryGap(plotWidth, data.length, series.length, barGap);
+    // Width known and still too tight: say so instead of drawing overlapping labels.
+    const valuesHidden = wantValues && width > 0 && !valueLabels;
+    // Above a positive bar, below a negative one. NULLs get no bar and so no
+    // label, while a 0 gets a hairline bar (minPointSize) and its "0".
+    const renderValueLabel =
+        (color: string) =>
+        ({x, y, width: w, height: h, value}: BarLabelProps) => {
+            const [left, top, barWidth, barHeight] = [x, y, w, h].map(Number);
+            if (typeof value !== 'number' || ![left, top, barWidth].every(Number.isFinite)) {
+                return null;
+            }
+            const below = value < 0;
+            const span = Number.isFinite(barHeight) ? barHeight : 0;
+            return (
+                <text
+                    x={left + barWidth / 2}
+                    y={below ? Math.max(top, top + span) + 4 : Math.min(top, top + span) - 4}
+                    textAnchor="middle"
+                    dominantBaseline={below ? 'hanging' : 'auto'}
+                    fontSize={10}
+                    fill={color}
+                    style={{fontVariantNumeric: 'tabular-nums'}}
+                    className="recharts-bar-value"
+                >
+                    {formatChartValue(value, locale)}
+                </text>
+            );
+        };
+    // Room above and below the bars so the labels (or the hidden note) stay
+    // clear of them; the axis keeps its round ticks and its 0 line.
+    const hasNegative = valueLabels && data.some((d) => series.some((s) => Number(d[s.key]) < 0));
+    const valuePadding =
+        valueLabels || valuesHidden ? {top: 16, bottom: hasNegative ? 16 : 0} : undefined;
     const yAxis = (
         <YAxis
             tick={tick}
@@ -255,6 +322,7 @@ export function ResultChartPlot({
             width={Y_AXIS_WIDTH}
             // Bars and areas are measured from 0; lines and points use the data's range.
             domain={bars || type === 'area' ? [0, 'auto'] : ['auto', 'auto']}
+            padding={valuePadding}
             // Histogram counts are whole rows.
             allowDecimals={type !== 'histogram'}
         />
@@ -296,7 +364,6 @@ export function ResultChartPlot({
         animationDuration: ANIMATION_MS,
         animationEasing: 'ease-out',
     } as const;
-    const margin = {top: 12, right: 16, left: 0, bottom: 4};
 
     if (type === 'pie') {
         const key = series[0]?.key;
@@ -353,14 +420,8 @@ export function ResultChartPlot({
         );
     }
 
-    const barCategoryGap = getBarCategoryGap(
-        width - Y_AXIS_WIDTH - margin.right - margin.left,
-        data.length,
-        series.length,
-    );
-
     return (
-        <div ref={ref} className="w-full h-full">
+        <div ref={ref} className="relative w-full h-full">
             <ResponsiveContainer width="100%" height="100%">
                 {type === 'scatter' ? (
                     <ScatterChart margin={margin}>
@@ -446,7 +507,7 @@ export function ResultChartPlot({
                     <BarChart
                         data={data}
                         margin={margin}
-                        barGap={BAR_GAP}
+                        barGap={barGap}
                         // Histogram intervals touch: together they cover the whole range.
                         barCategoryGap={type === 'histogram' ? 1 : barCategoryGap}
                     >
@@ -464,12 +525,31 @@ export function ResultChartPlot({
                                         ? 0
                                         : [palette.barRadius, palette.barRadius, 0, 0]
                                 }
+                                minPointSize={valueLabels ? (v) => (v === 0 ? 1 : 0) : undefined}
                                 {...motion}
-                            />
+                            >
+                                {valueLabels && (
+                                    <LabelList
+                                        dataKey={s.key}
+                                        content={renderValueLabel(
+                                            getBarValueLabelColor(
+                                                s.color,
+                                                palette.surface,
+                                                palette.tooltipText,
+                                            ),
+                                        )}
+                                    />
+                                )}
+                            </Bar>
                         ))}
                     </BarChart>
                 )}
             </ResponsiveContainer>
+            {valuesHidden && (
+                <p role="status" className="absolute top-0 right-2 text-[11px] text-muted">
+                    {t('editor.resultChart.valuesHidden')}
+                </p>
+            )}
         </div>
     );
 }

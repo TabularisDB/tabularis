@@ -870,6 +870,7 @@ async fn rejects_non_loopback_binding_without_explicit_remote_authentication() {
         allowed_origins: Vec::new(),
         allow_high_risk: false,
         connection_policy: crate::application::ManagedConnectionPolicy::standalone(),
+        access_scope: crate::application::AccessScope::Instance,
         server_file_browser_roots: Vec::new(),
         application: test_application(temp.path()),
         events: WebEventBus::default(),

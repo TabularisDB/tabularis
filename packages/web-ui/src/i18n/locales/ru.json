@@ -2807,6 +2807,8 @@
       "typeArea": "Области",
       "typeScatter": "Точки",
       "typePie": "Секторы",
+      "showValues": "Показать значения",
+      "valuesHidden": "Значения скрыты: столбцы слишком узкие",
       "xAxis": "Ось X",
       "yAxis": "Ось Y",
       "rowNumber": "Номер строки",

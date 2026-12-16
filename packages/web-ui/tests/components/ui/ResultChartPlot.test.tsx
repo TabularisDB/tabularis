@@ -18,6 +18,12 @@ vi.mock('recharts', async (importOriginal) => {
     };
 });
 
+// Plot width as the container reports it; 0 means not measured yet.
+const container = vi.hoisted(() => ({width: 0}));
+vi.mock('@/hooks/useContainerWidth', () => ({
+    useContainerWidth: () => ({ref: {current: null}, width: container.width}),
+}));
+
 const palette: ChartPalette = {
     series: [],
     categorical: ['#111111', '#222222'],
@@ -377,6 +383,136 @@ describe('ResultChartPlot', () => {
             expect(within(tooltip).getByText('Mar')).toBeInTheDocument();
             expect(within(tooltip).getByText('signups')).toBeInTheDocument();
             expect(value).toHaveClass('text-muted');
+        });
+    });
+
+    describe('bar value labels (#1866)', () => {
+        const quarters: ResultChartPoint[] = [
+            {label: 'Q1', revenue: 1200, cost: 400},
+            {label: 'Q2', revenue: -300, cost: 0},
+            {label: 'Q3', revenue: 0, cost: null},
+        ];
+        const twoSeries = [
+            {key: 'revenue', name: 'revenue', color: '#111111'},
+            {key: 'cost', name: 'cost', color: '#222222'},
+        ];
+        const renderBars = (
+            width: number,
+            props: {
+                showValues?: boolean;
+                type?: 'bar' | 'line';
+                data?: ResultChartPoint[];
+                series?: typeof twoSeries;
+            } = {},
+        ) => {
+            container.width = width;
+            const result = render(
+                <ResultChartPlot
+                    type={props.type ?? 'bar'}
+                    data={props.data ?? quarters}
+                    series={props.series ?? twoSeries}
+                    palette={palette}
+                    locale="en"
+                    labelFormat={null}
+                    animate={false}
+                    showValues={props.showValues ?? true}
+                />,
+            );
+            container.width = 0;
+            return result;
+        };
+        const labels = (root: HTMLElement) =>
+            [...root.querySelectorAll('.recharts-bar-value')] as SVGTextElement[];
+
+        it('stays off by default', () => {
+            const {container: root} = renderBars(600, {showValues: false});
+            expect(labels(root)).toHaveLength(0);
+            expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        });
+
+        it('labels every bar of every series with its formatted value', () => {
+            const {container: root} = renderBars(600);
+            expect(labels(root).map((l) => l.textContent)).toEqual([
+                '1,200',
+                '-300',
+                '0',
+                '400',
+                '0',
+            ]);
+        });
+
+        it('spreads grouped bars so near-equal labels never overlap', () => {
+            const close: ResultChartPoint[] = [
+                {label: 'Q1', revenue: 1200, cost: 1190},
+                {label: 'Q2', revenue: 1300, cost: 1310},
+                {label: 'Q3', revenue: 1250, cost: 1240},
+                {label: 'Q4', revenue: 1280, cost: 1270},
+            ];
+            const {container: root} = renderBars(600, {data: close});
+            const xs = labels(root)
+                .map((l) => Number(l.getAttribute('x')))
+                .sort((a, b) => a - b);
+            expect(xs).toHaveLength(8);
+            // "1,200" needs 34px: neighbouring label centres are at least that far apart.
+            for (let i = 1; i < xs.length; i++) {
+                expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(34 - 0.5);
+            }
+        });
+
+        it('puts positive labels above the bar and negative ones below', () => {
+            const {container: root} = renderBars(600);
+            const [positive, negative] = labels(root);
+            expect(positive).toHaveAttribute('dominant-baseline', 'auto');
+            expect(negative).toHaveAttribute('dominant-baseline', 'hanging');
+        });
+
+        it('tells a zero from a missing value', () => {
+            const {container: root} = renderBars(600);
+            // Q3 revenue is 0: a hairline bar labelled "0". Q3 cost is NULL: no bar, no label.
+            expect(root.querySelectorAll('.recharts-bar-rectangle path')).toHaveLength(5);
+            expect(labels(root).filter((l) => l.textContent === '0')).toHaveLength(2);
+            expect(labels(root).some((l) => l.textContent === '—')).toBe(false);
+        });
+
+        it('colours labels by series when that colour is readable, else with the text colour', () => {
+            // On the black surface: #ffcc00 passes AA, #222222 does not.
+            const {container: root} = renderBars(600, {
+                series: [
+                    {key: 'revenue', name: 'revenue', color: '#ffcc00'},
+                    {key: 'cost', name: 'cost', color: '#222222'},
+                ],
+            });
+            const fills = labels(root).map((l) => l.getAttribute('fill'));
+            expect(fills.slice(0, 3)).toEqual(['#ffcc00', '#ffcc00', '#ffcc00']);
+            expect(fills.slice(3)).toEqual([palette.tooltipText, palette.tooltipText]);
+        });
+
+        it('hides the labels and says so on a narrow plot', () => {
+            const {container: root} = renderBars(120);
+            expect(labels(root)).toHaveLength(0);
+            expect(screen.getByRole('status')).toHaveTextContent('editor.resultChart.valuesHidden');
+        });
+
+        it('hides the labels on a dense chart', () => {
+            const dense: ResultChartPoint[] = Array.from({length: 60}, (_, i) => ({
+                label: `d${i}`,
+                revenue: 10_000 + i,
+            }));
+            const {container: root} = renderBars(600, {data: dense, series: [twoSeries[0]]});
+            expect(labels(root)).toHaveLength(0);
+            expect(screen.getByRole('status')).toBeInTheDocument();
+        });
+
+        it('waits for the plot width before drawing labels', () => {
+            const {container: root} = renderBars(0);
+            expect(labels(root)).toHaveLength(0);
+            expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        });
+
+        it('only applies to bar charts', () => {
+            const {container: root} = renderBars(600, {type: 'line'});
+            expect(labels(root)).toHaveLength(0);
+            expect(screen.queryByRole('status')).not.toBeInTheDocument();
         });
     });
 });

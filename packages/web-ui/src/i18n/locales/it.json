@@ -2848,6 +2848,8 @@
       "typeArea": "Aree",
       "typeScatter": "Dispersione",
       "typePie": "Torta",
+      "showValues": "Mostra valori",
+      "valuesHidden": "Valori nascosti: barre troppo strette",
       "xAxis": "Asse X",
       "yAxis": "Asse Y",
       "rowNumber": "Numero di riga",

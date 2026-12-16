@@ -2786,6 +2786,8 @@
       "typeArea": "Fläche",
       "typeScatter": "Streuung",
       "typePie": "Kreis",
+      "showValues": "Werte anzeigen",
+      "valuesHidden": "Werte ausgeblendet: Balken zu schmal",
       "xAxis": "X-Achse",
       "yAxis": "Y-Achse",
       "rowNumber": "Zeilennummer",
