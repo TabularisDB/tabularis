@@ -23,7 +23,7 @@ export function importKeys(columns: TableColumn[], indexes: Index[]): string[][]
     ];
     for (const name of names) {
         const parts = indexes.filter((i) => i.name === name);
-        if (parts.some((i) => i.is_expression || i.is_partial)) continue;
+        if (parts.some((i) => i.is_expression || i.is_partial || i.prefix_length != null)) continue;
         const key = [...parts]
             .sort((a, b) => (a.seq_in_index ?? 0) - (b.seq_in_index ?? 0))
             .map((i) => i.column_name);
