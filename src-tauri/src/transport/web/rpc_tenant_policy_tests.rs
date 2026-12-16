@@ -102,8 +102,14 @@ async fn resolves_effective_database_with_override_or_default() {
         resolve_effective_databases(&params, Some("postgres"), None).await,
         vec![Some("postgres".into())]
     );
+    // A non-empty override (including whitespace-only strings) is authorized verbatim
+    // rather than falling back to the saved default database.
     assert_eq!(
         resolve_effective_databases(&params, Some("  "), None).await,
+        vec![Some("  ".into())]
+    );
+    assert_eq!(
+        resolve_effective_databases(&params, Some(""), None).await,
         vec![Some("app_prod".into())]
     );
 }
