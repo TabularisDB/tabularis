@@ -9,6 +9,7 @@
  */
 
 import type {ExplainNode, ExplainPlan} from '../types';
+import {EXPLAIN_TIMING_VERSION} from '../timing';
 import {
     NodeIdAllocator,
     asArray,
@@ -57,6 +58,7 @@ export function parseMysqlJson(raw: string): ExplainPlan {
         execution_time_ms: null,
         original_query: '',
         driver: 'mysql',
+        timing_version: EXPLAIN_TIMING_VERSION,
         has_analyze_data: hasAnalyzeDataRecursive(root),
         raw_output: raw,
     };
@@ -82,6 +84,7 @@ export function parseMysqlText(raw: string): ExplainPlan {
         execution_time_ms: null,
         original_query: '',
         driver: 'mysql',
+        timing_version: EXPLAIN_TIMING_VERSION,
         has_analyze_data: hasAnalyzeDataRecursive(root),
         raw_output: raw,
     };
@@ -838,6 +841,7 @@ export function parseMysqlTabularRows(rows: MysqlTabularRow[]): ExplainPlan {
         execution_time_ms: null,
         original_query: '',
         driver: 'mysql',
+        timing_version: EXPLAIN_TIMING_VERSION,
         has_analyze_data: false,
         raw_output: rawLines.join('\n'),
     };

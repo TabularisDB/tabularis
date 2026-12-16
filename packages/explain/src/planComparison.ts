@@ -23,12 +23,6 @@ export interface ExplainSnapshot {
     rawOutput: string | null;
     plan: ExplainPlan;
     isPinned?: boolean;
-    /**
-     * Meaning of `actual_time_ms` in `plan`. Missing on snapshots saved before
-     * version 2, whose MySQL and MariaDB times were totals across loops instead
-     * of per-loop values.
-     */
-    timingVersion?: number;
 }
 
 export interface NodeMetricDelta {

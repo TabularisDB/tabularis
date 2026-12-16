@@ -1,12 +1,11 @@
 import {describe, expect, it, beforeEach} from 'vitest';
-import type {ExplainPlan} from '@tabularis/explain';
+import {EXPLAIN_TIMING_VERSION, type ExplainPlan} from '@tabularis/explain';
 import {
     deleteExplainSnapshot,
     getCompatibleBaselineSnapshots,
     loadExplainSnapshots,
     saveExplainSnapshot,
     togglePinExplainSnapshot,
-    EXPLAIN_SNAPSHOT_TIMING_VERSION,
     MAX_EXPLAIN_SNAPSHOTS,
 } from '../../src/utils/explainSnapshots';
 
@@ -156,7 +155,7 @@ describe('explainSnapshots store', () => {
             const snap = saveExplainSnapshot(makeMockPlan('SELECT 1', 'mysql'), 'new', {
                 engine: 'mysql',
             });
-            expect(snap.timingVersion).toBe(EXPLAIN_SNAPSHOT_TIMING_VERSION);
+            expect(snap.plan.timing_version).toBe(EXPLAIN_TIMING_VERSION);
             expect(loadExplainSnapshots()[0].plan.root.actual_time_ms).toBe(5);
         });
 
@@ -166,11 +165,22 @@ describe('explainSnapshots store', () => {
                 JSON.stringify([legacyMysqlSnapshot()]),
             );
             const [snap] = loadExplainSnapshots();
-            expect(snap.timingVersion).toBe(EXPLAIN_SNAPSHOT_TIMING_VERSION);
+            expect(snap.plan.timing_version).toBe(EXPLAIN_TIMING_VERSION);
             expect(snap.plan.root.actual_time_ms).toBe(2);
             expect(snap.plan.root.children[0].actual_time_ms).toBeCloseTo(0.089, 9);
             // Converted once: a reload after persisting does not divide again.
             togglePinExplainSnapshot('old');
+            expect(loadExplainSnapshots()[0].plan.root.children[0].actual_time_ms).toBeCloseTo(
+                0.089,
+                9,
+            );
+        });
+
+        it('converts an unstamped MySQL plan when saving it', () => {
+            // A plan handed over by a window on an older build.
+            const legacy = legacyMysqlSnapshot().plan as ExplainPlan;
+            const snap = saveExplainSnapshot(legacy, 'handoff', {engine: 'mysql'});
+            expect(snap.plan.timing_version).toBe(EXPLAIN_TIMING_VERSION);
             expect(loadExplainSnapshots()[0].plan.root.children[0].actual_time_ms).toBeCloseTo(
                 0.089,
                 9,

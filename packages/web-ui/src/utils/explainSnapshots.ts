@@ -1,43 +1,16 @@
-import type {ExplainNode, ExplainSnapshot, ExplainSnapshotContext} from '@tabularis/explain';
-import type {ExplainPlan} from '@tabularis/explain';
+import type {ExplainSnapshot, ExplainSnapshotContext} from '@tabularis/explain';
+import {normalizePlanTimings, type ExplainPlan} from '@tabularis/explain';
 
 const SNAPSHOTS_STORAGE_KEY = 'tabularis_explain_snapshots';
 export const MAX_EXPLAIN_SNAPSHOTS = 50;
 /**
- * Version 2: `actual_time_ms` is a per-loop time for every engine. Earlier
- * MySQL and MariaDB snapshots stored the total across loops.
- */
-export const EXPLAIN_SNAPSHOT_TIMING_VERSION = 2;
-
-function perLoopNode(node: ExplainNode): ExplainNode {
-    const loops = node.actual_loops;
-    return {
-        ...node,
-        actual_time_ms:
-            node.actual_time_ms != null && loops != null && loops > 0
-                ? node.actual_time_ms / loops
-                : node.actual_time_ms,
-        children: node.children.map(perLoopNode),
-    };
-}
-
-/**
- * Bring a snapshot saved before timing version 2 onto the current scale, so a
- * baseline and a fresh plan are compared in the same unit. MySQL and MariaDB
- * plans stored the total across loops, which is the per-loop time times the
- * loop count; other engines already stored per-loop times.
+ * Bring a saved snapshot onto the current EXPLAIN timing convention, so an old
+ * baseline and a fresh plan are compared in the same unit.
  */
 export function migrateExplainSnapshot(snapshot: ExplainSnapshot): ExplainSnapshot {
-    if ((snapshot.timingVersion ?? 1) >= EXPLAIN_SNAPSHOT_TIMING_VERSION) return snapshot;
-    const plan = snapshot.plan as ExplainPlan | undefined;
-    if (plan?.driver !== 'mysql' || !plan.root) {
-        return {...snapshot, timingVersion: EXPLAIN_SNAPSHOT_TIMING_VERSION};
-    }
-    return {
-        ...snapshot,
-        plan: {...plan, root: perLoopNode(plan.root)},
-        timingVersion: EXPLAIN_SNAPSHOT_TIMING_VERSION,
-    };
+    if (!snapshot?.plan?.root) return snapshot;
+    const plan = normalizePlanTimings(snapshot.plan);
+    return plan === snapshot.plan ? snapshot : {...snapshot, plan};
 }
 
 function getStorage(): Storage {
@@ -77,10 +50,12 @@ export function persistExplainSnapshots(snapshots: ExplainSnapshot[]): void {
  * Create a new snapshot from a plan and save it.
  */
 export function saveExplainSnapshot(
-    plan: ExplainPlan,
+    rawPlan: ExplainPlan,
     name: string,
     context: ExplainSnapshotContext,
 ): ExplainSnapshot {
+    // A plan handed over by a window on an older build may still be unstamped.
+    const plan = normalizePlanTimings(rawPlan);
     const snapshots = loadExplainSnapshots();
 
     const snapshot: ExplainSnapshot = {
@@ -96,7 +71,6 @@ export function saveExplainSnapshot(
         rawOutput: plan.raw_output,
         plan,
         isPinned: false,
-        timingVersion: EXPLAIN_SNAPSHOT_TIMING_VERSION,
     };
 
     // Keep up to MAX_EXPLAIN_SNAPSHOTS, retaining pinned snapshots first
