@@ -540,7 +540,7 @@ pub async fn list_server_session_waits(
     )
     .await
     {
-        Ok(Ok(Some(row))) => mysql_row_str(&row, 0) == "0",
+        Ok(Ok(Some(row))) => sqlx::Row::try_get::<u64, _>(&row, 0).ok() == Some(0),
         _ => false,
     };
 

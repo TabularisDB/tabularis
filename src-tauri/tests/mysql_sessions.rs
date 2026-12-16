@@ -677,18 +677,43 @@ async fn list_server_session_waits_reports_active_row_lock_blocker() {
             let _ = waiter_conn.close().await;
         });
 
+        let ps_enabled: u64 = admin_conn
+            .fetch_one(sqlx::raw_sql(
+                "SELECT CAST(@@performance_schema AS UNSIGNED)",
+            ))
+            .await
+            .expect("query @@performance_schema")
+            .try_get(0)
+            .expect("decode @@performance_schema as u64");
+        let has_legacy_waits_table: i64 = admin_conn
+            .fetch_one(sqlx::raw_sql(
+                "SELECT COUNT(*) FROM information_schema.tables \
+                 WHERE table_schema = 'information_schema' AND table_name = 'INNODB_LOCK_WAITS'",
+            ))
+            .await
+            .expect("check INNODB_LOCK_WAITS availability")
+            .try_get(0)
+            .expect("decode table count");
+
         let driver = mysql::MysqlDriver::new();
         let expected = ServerSessionWait {
             waiting_session_id: waiter_id.clone(),
             blocking_session_id: blocker_id.clone(),
         };
         let mut observed = None;
+        let expect_unavailable = ps_enabled == 0 && has_legacy_waits_table == 0;
         for _ in 0..50 {
             let res = driver
                 .list_server_session_waits(&params)
                 .await
                 .expect("list_server_session_waits");
-            if res.status == BlockingWaitsStatus::Available && res.waits.contains(&expected) {
+            if expect_unavailable {
+                if res.status == BlockingWaitsStatus::Unavailable {
+                    observed = Some(res);
+                    break;
+                }
+            } else if res.status == BlockingWaitsStatus::Available && res.waits.contains(&expected)
+            {
                 observed = Some(res);
                 break;
             }
@@ -699,10 +724,17 @@ async fn list_server_session_waits_reports_active_row_lock_blocker() {
         let _ = blocker_conn.close().await;
         let _ = tokio::time::timeout(Duration::from_secs(10), waiter_handle).await;
 
-        assert!(
-            observed.is_some(),
-            "expected wait edge {waiter_id} -> {blocker_id} from list_server_session_waits"
-        );
+        if expect_unavailable {
+            assert!(
+                observed.is_some(),
+                "expected Unavailable when performance_schema=OFF and INNODB_LOCK_WAITS is absent"
+            );
+        } else {
+            assert!(
+                observed.is_some(),
+                "expected wait edge {waiter_id} -> {blocker_id} from list_server_session_waits"
+            );
+        }
     })
     .catch_unwind()
     .await;
