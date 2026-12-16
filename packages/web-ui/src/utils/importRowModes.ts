@@ -5,9 +5,12 @@ export type ImportRowMode = 'insert' | 'update' | 'upsert' | 'skip';
 
 export const IMPORT_ROW_MODES: ImportRowMode[] = ['insert', 'update', 'upsert', 'skip'];
 
-/** Whether two keys list the same columns, in any order and case. */
+/**
+ * Whether two keys list the same columns, in any order. Names are compared
+ * exactly: `"id"` and `"ID"` can be two columns of one table.
+ */
 export const sameKeyColumns = (a: string[], b: string[]) =>
-    a.length === b.length && a.every((x) => b.some((y) => x.toLowerCase() === y.toLowerCase()));
+    a.length === b.length && a.every((x) => b.includes(x));
 
 /**
  * The keys an import can match rows by: the primary key, then each unique
@@ -34,5 +37,5 @@ export function importKeys(columns: TableColumn[], indexes: Index[]): string[][]
 
 /** The key columns that no imported column is mapped to. */
 export function unmappedKeyColumns(key: string[], mapped: string[]): string[] {
-    return key.filter((k) => !mapped.some((m) => m.toLowerCase() === k.toLowerCase()));
+    return key.filter((k) => !mapped.includes(k));
 }

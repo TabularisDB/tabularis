@@ -2,6 +2,7 @@ import {describe, it, expect} from 'vitest';
 import {
     buildJoinConditions,
     joinedQualifierAtEmptyOn,
+    primaryKeyTargets,
     type JoinTable,
 } from '@/utils/joinConditions';
 import type {DriverCapabilities} from '@/types/plugins';
@@ -325,6 +326,61 @@ describe('buildJoinConditions', () => {
                     table('order_items', 'i', {primaryKey: ['order_id', 'line_no']}),
                 ]),
             ).toEqual([]);
+        });
+    });
+
+    describe('the tables whose primary key is needed', () => {
+        const names = (joined: JoinTable, earlier: JoinTable[]) =>
+            primaryKeyTargets(joined, earlier).map((t) => t.name);
+
+        it('is the table a single-column key references without a column', () => {
+            const customers = table('customers', 'c');
+            const reviews = table('reviews', 'r', {
+                foreignKeys: [fk('fk_reviews', 'customer_id', 'customers', '')],
+            });
+            // Whichever of the two is being joined.
+            expect(names(reviews, [customers])).toEqual(['customers']);
+            expect(names(customers, [reviews])).toEqual(['customers']);
+        });
+
+        it('is none when the keys name their columns', () => {
+            const customers = table('customers', 'c');
+            const orders = table('orders', 'o', {
+                foreignKeys: [fk('fk_orders', 'customer_id', 'customers', 'id')],
+            });
+            expect(names(orders, [customers])).toEqual([]);
+        });
+
+        it('is none for a composite key without columns, which gives no condition', () => {
+            const items = table('order_items', 'i', {primaryKey: ['order_id', 'line_no']});
+            const returns = table('returns', 'r', {
+                foreignKeys: [
+                    fk('fk_returns', 'order_id', 'order_items', '', {seq_in_fk: 1}),
+                    fk('fk_returns', 'line_no', 'order_items', '', {seq_in_fk: 2}),
+                ],
+            });
+            expect(names(returns, [items])).toEqual([]);
+        });
+
+        it('leaves out a table the key does not point at', () => {
+            const customers = table('customers', 'c');
+            const orders = table('orders', 'o');
+            const reviews = table('reviews', 'r', {
+                foreignKeys: [fk('fk_reviews', 'customer_id', 'customers', '')],
+            });
+            expect(names(reviews, [orders, customers])).toEqual(['customers']);
+        });
+
+        it('leaves out a table whose name only matches the key by case', () => {
+            // PostgreSQL holds `customers` and `"Customers"` as two tables.
+            const both = [{name: 'customers'}, {name: 'Customers'}, {name: 'reviews'}];
+            const reviews = table('reviews', 'r', {
+                foreignKeys: [fk('fk_reviews', 'customer_id', 'Customers', '')],
+            });
+            const targets = (joined: JoinTable) =>
+                primaryKeyTargets(reviews, [joined], both).map((t) => t.name);
+            expect(targets(table('Customers', 'c'))).toEqual(['Customers']);
+            expect(targets(table('customers', 'c'))).toEqual([]);
         });
     });
 

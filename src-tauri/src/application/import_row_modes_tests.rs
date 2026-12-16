@@ -320,3 +320,38 @@ fn one_unique_index_counts_the_expression_and_partial_ones() {
     assert!(!has_one_unique_index(&columns, &[functional()]));
     assert!(has_one_unique_index(&columns, &[plain()]));
 }
+
+#[test]
+fn unique_keys_keep_keys_whose_columns_differ_only_in_case() {
+    let columns = [column("id", true), column("ID", false)];
+    let indexes = [index("uq_upper", "ID", 1, true, false)];
+    assert_eq!(
+        unique_keys(&columns, &indexes),
+        vec![vec!["id".to_string()], vec!["ID".to_string()]]
+    );
+}
+
+#[test]
+fn check_matches_case_distinct_key_columns_by_exact_name() {
+    let columns = ["id", "ID", "name"].map(String::from).to_vec();
+    let keys = vec![vec!["ID".to_string()]];
+    let key = vec!["ID".to_string()];
+    assert_eq!(
+        check(RowMode::Update, &key, &columns, &keys, &[]),
+        Ok(vec![1])
+    );
+
+    // Only the other column is mapped: it must not stand in for the key.
+    let twin_only = ["id", "name"].map(String::from).to_vec();
+    assert!(check(RowMode::Update, &key, &twin_only, &keys, &[])
+        .unwrap_err()
+        .contains("not mapped"));
+
+    // A name that fits two keys once case is ignored is ambiguous.
+    let both = vec![vec!["id".to_string()], vec!["ID".to_string()]];
+    assert!(
+        check(RowMode::Update, &["Id".to_string()], &columns, &both, &[])
+            .unwrap_err()
+            .contains("not a primary or unique key")
+    );
+}
