@@ -50,6 +50,53 @@ fn test_server_config() -> (String, u16, String, String, MySqlConnectOptions) {
 
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn pagination_uses_the_connections_current_sql_mode() {
+    let (host, port, username, password, _) = test_server_config();
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single("information_schema".into()),
+        ssl_mode: Some("required".into()),
+        connection_id: Some(format!("test-pagination-{}", uuid::Uuid::new_v4().simple())),
+        ..Default::default()
+    };
+
+    let outcome = AssertUnwindSafe(async {
+        for (mode, query, length) in [
+            ("NO_BACKSLASH_ESCAPES", r"SELECT LENGTH('a\') LIMIT 5", 2),
+            ("", r"SELECT LENGTH('a\'b') LIMIT 5", 3),
+        ] {
+            // The batch uses one connection for SET and SELECT.
+            let queries = [
+                format!("SET SESSION sql_mode = '{mode}'"),
+                query.to_string(),
+            ];
+            let results = mysql::execute_batch(&params, &queries, Some(100), 1, None, None)
+                .await
+                .expect("run the batch");
+            assert!(results[0].error.is_none(), "{:?}", results[0].error);
+            let result = results[1]
+                .result
+                .as_ref()
+                .unwrap_or_else(|| panic!("{mode}: {:?}", results[1].error));
+            assert_eq!(result.rows, vec![vec![serde_json::json!(length)]]);
+            assert!(!result.pagination.as_ref().unwrap().has_more);
+        }
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool(&params).await;
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
     let (host, port, username, password, options) = test_server_config();
 
@@ -398,6 +445,134 @@ async fn list_and_cancel_sessions_with_non_default_role_from_startup_script() {
     let _ = admin_conn
         .execute(sqlx::raw_sql(&format!("DROP ROLE IF EXISTS '{role_name}'")))
         .await;
+    let _ = admin_conn.close().await;
+
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn transactional_batch_refuses_nontransactional_myisam_table_before_insert() {
+    let (host, port, username, password, options) = test_server_config();
+    let mut admin_conn = tokio::time::timeout(
+        Duration::from_secs(10),
+        MySqlConnection::connect_with(&options),
+    )
+    .await
+    .expect("admin connection timed out")
+    .expect("cannot connect to test server");
+
+    let schema = format!("tabularis_tx_{}", uuid::Uuid::new_v4().simple());
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(schema.clone()),
+        ssl_mode: Some("required".into()),
+        connection_id: Some(format!("test-tx-{}", uuid::Uuid::new_v4().simple())),
+        ..Default::default()
+    };
+
+    let mut created = false;
+    let outcome = AssertUnwindSafe(async {
+        admin_conn
+            .execute(sqlx::raw_sql(&format!(
+                "CREATE DATABASE {} CHARACTER SET utf8mb4",
+                quoted(&schema)
+            )))
+            .await
+            .expect("create schema");
+        created = true;
+        admin_conn
+            .execute(sqlx::raw_sql(&format!("USE {}", quoted(&schema))))
+            .await
+            .expect("use schema");
+        admin_conn
+            .execute(sqlx::raw_sql(
+                "CREATE TABLE myisam_items (id INT PRIMARY KEY, label VARCHAR(32)) ENGINE=MyISAM",
+            ))
+            .await
+            .expect("create MyISAM table");
+
+        let driver = mysql::MysqlDriver::new();
+        let signal = tabularis_lib::commands::TransactionalCancelSignal::new();
+        let err = driver
+            .execute_transactional_batch(
+                &params,
+                &[
+                    "INSERT INTO `myisam_items` (`id`, `label`) VALUES (1, 'first')".into(),
+                    "INSERT INTO `myisam_items` (`id`, `label`) VALUES (1, 'dup')".into(),
+                ],
+                None,
+                &signal,
+                None,
+            )
+            .await
+            .expect_err("MyISAM batch must be refused before any insert");
+        assert!(
+            err.contains("MyISAM") && err.contains("does not support transactions"),
+            "unexpected error: {err}"
+        );
+
+        let count_row = admin_conn
+            .fetch_one(sqlx::raw_sql(&format!(
+                "SELECT COUNT(*) FROM {}.`myisam_items`",
+                quoted(&schema)
+            )))
+            .await
+            .expect("count MyISAM rows");
+        let count: i64 = count_row.try_get(0).expect("count integer");
+        assert_eq!(count, 0, "table must stay empty after MyISAM refusal");
+
+        admin_conn
+            .execute(sqlx::raw_sql(
+                "CREATE TABLE innodb_items (id INT PRIMARY KEY, label VARCHAR(32)) ENGINE=InnoDB",
+            ))
+            .await
+            .expect("create InnoDB table");
+        let ddl_err = driver
+            .execute_transactional_batch(
+                &params,
+                &[
+                    "INSERT INTO `innodb_items` (`id`, `label`) VALUES (1, 'first')".into(),
+                    "CREATE TABLE implicit_commit_side_effect (id INT)".into(),
+                ],
+                None,
+                &signal,
+                None,
+            )
+            .await
+            .expect_err("implicit-commit DDL must be rejected before earlier inserts run");
+        assert!(
+            ddl_err.contains("implicit commit"),
+            "unexpected DDL error: {ddl_err}"
+        );
+        let innodb_row = admin_conn
+            .fetch_one(sqlx::raw_sql(&format!(
+                "SELECT COUNT(*) FROM {}.`innodb_items`",
+                quoted(&schema)
+            )))
+            .await
+            .expect("count InnoDB rows");
+        let innodb_count: i64 = innodb_row.try_get(0).expect("count integer");
+        assert_eq!(
+            innodb_count, 0,
+            "earlier InnoDB insert must not run when batch contains implicit-commit DDL"
+        );
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool(&params).await;
+    if created {
+        let _ = admin_conn
+            .execute(sqlx::raw_sql(&format!("DROP DATABASE {}", quoted(&schema))))
+            .await;
+    }
     let _ = admin_conn.close().await;
 
     if let Err(payload) = outcome {

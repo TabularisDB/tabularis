@@ -21,10 +21,15 @@ import {
     Presentation,
     Power,
     PowerOff,
+    MoreHorizontal,
 } from 'lucide-react';
 import type {NotebookCellType} from '@/types/notebook';
+import type {AliasChangeCheck} from '@/utils/notebookAlias';
 import {CellNameAiButton} from './CellNameAiButton';
+import {CellAliasEditor} from './CellAliasEditor';
+import {aliasReference} from '@/utils/notebookAlias';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
+import {useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useToast} from '@/hooks/useToast';
 
@@ -41,6 +46,7 @@ interface NotebookCellHeaderProps {
     onRun?: () => void;
     onRunAffected?: () => void;
     isRunBusy?: boolean;
+    runDisabled?: boolean;
     onTogglePreview?: () => void;
     isLoading?: boolean;
     activeSchema?: string;
@@ -56,6 +62,9 @@ interface NotebookCellHeaderProps {
     isDisabled?: boolean;
     onToggleDisabled?: () => void;
     historyCount?: number;
+    historyOpen?: boolean;
+    historyTrigger?: React.Ref<HTMLButtonElement>;
+    compactControls?: boolean;
     onToggleHistory?: () => void;
     isQueryPlanVisible?: boolean;
     onToggleQueryPlan?: () => void;
@@ -63,6 +72,9 @@ interface NotebookCellHeaderProps {
     onToggleCollapse: () => void;
     cellName?: string;
     onNameChange: (name: string) => void;
+    /** SQL only: the result alias other cells reference as `{{alias}}`. */
+    cellAlias?: string;
+    onAliasCommit?: (alias: string) => AliasChangeCheck;
     cellContent?: string;
     includeInReport?: boolean;
     onToggleIncludeInReport?: () => void;
@@ -91,12 +103,14 @@ function ActionButton({
     disabled,
     title,
     ariaLabel,
+    pressed,
     children,
 }: {
     onClick: () => void;
     disabled?: boolean;
     title: string;
     ariaLabel?: string;
+    pressed?: boolean;
     children: React.ReactNode;
 }) {
     return (
@@ -105,7 +119,8 @@ function ActionButton({
             onClick={onClick}
             disabled={disabled}
             title={title}
-            aria-label={ariaLabel}
+            aria-label={ariaLabel ?? title}
+            aria-pressed={pressed}
             className="p-1 text-muted hover:text-primary hover:bg-surface-secondary rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
             {children}
@@ -126,6 +141,7 @@ export function NotebookCellHeader({
     onRun,
     onRunAffected,
     isRunBusy,
+    runDisabled,
     onTogglePreview,
     isLoading,
     activeSchema,
@@ -137,6 +153,9 @@ export function NotebookCellHeader({
     isDisabled,
     onToggleDisabled,
     historyCount,
+    historyOpen,
+    historyTrigger,
+    compactControls,
     onToggleHistory,
     isQueryPlanVisible,
     onToggleQueryPlan,
@@ -144,14 +163,26 @@ export function NotebookCellHeader({
     onToggleCollapse,
     cellName,
     onNameChange,
+    cellAlias,
+    onAliasCommit,
     cellContent,
     includeInReport,
     onToggleIncludeInReport,
 }: NotebookCellHeaderProps) {
     const {t} = useTranslation();
     const [isDbOpen, setIsDbOpen] = useState(false);
+    const [more, setMore] = useState(false);
+    const moreRef = useRef<HTMLButtonElement>(null);
+    const showSecondary = !compactControls || more;
+    useNotebookPanelEscape(!!compactControls && more, () => {
+        setMore(false);
+        moreRef.current?.focus();
+    });
     const [isEditingName, setIsEditingName] = useState(false);
     const [nameInput, setNameInput] = useState(cellName ?? '');
+    // Keyboard activation can start a rename above an open menu. Cancel before
+    // the menu's capture listener can focus its trigger and submit via blur.
+    useEscapeKey(isEditingName, () => setIsEditingName(false));
     const dbButtonRef = useRef<HTMLButtonElement>(null);
     const [dbDropdownPosition, setDbDropdownPosition] = useState({top: 0, left: 0});
     const closeDbDropdown = useCallback(() => setIsDbOpen(false), []);
@@ -191,10 +222,25 @@ export function NotebookCellHeader({
         }
     }, [cellContent, platform, showToast, t]);
 
+    const copyReference = useCallback(async () => {
+        if (!cellAlias) return;
+
+        try {
+            await platform.writeClipboard(aliasReference(cellAlias));
+            showToast(t('editor.notebook.alias.copiedReference'), {kind: 'success'});
+        } catch {
+            showToast(t('editor.notebook.alias.copyReferenceFailed'), {kind: 'error'});
+        }
+    }, [cellAlias, platform, showToast, t]);
+
     const updateDbDropdownPosition = useCallback(() => {
         if (dbButtonRef.current) {
             const rect = dbButtonRef.current.getBoundingClientRect();
-            setDbDropdownPosition({top: rect.bottom + 4, left: rect.left});
+            const height = Math.min(230, window.innerHeight / 2);
+            setDbDropdownPosition({
+                top: Math.max(0, Math.min(rect.bottom + 4, window.innerHeight - height)),
+                left: Math.max(0, Math.min(rect.left, window.innerWidth - 240)),
+            });
         }
     }, []);
 
@@ -211,8 +257,8 @@ export function NotebookCellHeader({
     }, [isDbOpen, updateDbDropdownPosition]);
 
     return (
-        <div className="flex items-center justify-between px-3 py-1.5 bg-elevated border-b border-default relative z-10">
-            <div className="flex items-center gap-2">
+        <div className="notebook-cell-header flex flex-wrap items-center justify-between px-3 py-1.5 bg-elevated border-b border-default relative z-10">
+            <div className="flex flex-wrap min-w-0 max-w-full items-center gap-2">
                 {dragHandleProps && (
                     <div
                         className="cursor-grab active:cursor-grabbing text-muted hover:text-secondary transition-colors"
@@ -226,7 +272,11 @@ export function NotebookCellHeader({
                 <button
                     type="button"
                     onClick={onToggleCollapse}
-                    className="p-0.5 text-muted hover:text-primary transition-colors rounded"
+                    aria-expanded={!isCollapsed}
+                    aria-label={t(
+                        isCollapsed ? 'editor.notebook.expandCell' : 'editor.notebook.collapseCell',
+                    )}
+                    className="p-0.5 text-muted hover:text-primary transition-colors rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     title={t(
                         isCollapsed ? 'editor.notebook.expandCell' : 'editor.notebook.collapseCell',
                     )}
@@ -261,12 +311,10 @@ export function NotebookCellHeader({
                                 onNameChange(nameInput.trim());
                                 setIsEditingName(false);
                             }
-                            if (e.key === 'Escape') {
-                                setNameInput(cellName ?? '');
-                                setIsEditingName(false);
-                            }
+                            if (e.key === 'Escape') e.stopPropagation();
                         }}
                         className="text-[10px] text-secondary bg-base border border-strong rounded px-1 py-0.5 outline-none focus:border-focus w-32"
+                        aria-label={t('editor.notebook.editCellName')}
                         placeholder={t('editor.notebook.cellNamePlaceholder')}
                         autoFocus
                     />
@@ -282,6 +330,13 @@ export function NotebookCellHeader({
                     >
                         {cellName || t('editor.notebook.cellNamePlaceholder')}
                     </button>
+                )}
+                {cellType === 'sql' && onAliasCommit && (
+                    <CellAliasEditor
+                        alias={cellAlias}
+                        onCommit={onAliasCommit}
+                        onCopyReference={() => void copyReference()}
+                    />
                 )}
                 {cellContent && (
                     <CellNameAiButton content={cellContent} onNameGenerated={onNameChange} />
@@ -312,7 +367,7 @@ export function NotebookCellHeader({
                                         onClick={closeDbDropdown}
                                     />
                                     <div
-                                        className="fixed min-w-[120px] max-h-[230px] overflow-y-auto bg-surface-secondary border border-strong rounded shadow-xl z-[200] flex flex-col py-1"
+                                        className="notebook-databases fixed min-w-[120px] max-h-[230px] overflow-y-auto bg-surface-secondary border border-strong rounded shadow-xl z-[200] flex flex-col py-1"
                                         style={{
                                             top: dbDropdownPosition.top,
                                             left: dbDropdownPosition.left,
@@ -347,13 +402,13 @@ export function NotebookCellHeader({
                 )}
             </div>
 
-            <div className="flex items-center gap-0.5">
+            <div className="notebook-cell-actions flex flex-wrap min-w-0 max-w-full items-center gap-0.5">
                 {cellType === 'sql' && onRun && (
                     <ActionButton
                         onClick={onRun}
                         title={runDisabledReason ?? runLabel}
                         ariaLabel={runLabel}
-                        disabled={isLoading || isDisabled || isRunBusy}
+                        disabled={isLoading || isDisabled || isRunBusy || runDisabled}
                     >
                         {isLoading ? (
                             <Loader2 size={14} className="animate-spin" />
@@ -363,18 +418,18 @@ export function NotebookCellHeader({
                     </ActionButton>
                 )}
 
-                {cellType === 'sql' && onRunAffected && (
+                {showSecondary && cellType === 'sql' && onRunAffected && (
                     <ActionButton
                         onClick={onRunAffected}
                         title={runDisabledReason ?? affectedLabel}
                         ariaLabel={affectedLabel}
-                        disabled={isLoading || isDisabled || isRunBusy}
+                        disabled={isLoading || isDisabled || isRunBusy || runDisabled}
                     >
                         <ListStart size={14} aria-hidden="true" />
                     </ActionButton>
                 )}
 
-                {cellType === 'sql' && onToggleParallel && (
+                {showSecondary && cellType === 'sql' && onToggleParallel && (
                     <button
                         type="button"
                         onClick={onToggleParallel}
@@ -391,7 +446,7 @@ export function NotebookCellHeader({
                     </button>
                 )}
 
-                {cellType === 'sql' && onToggleDisabled && (
+                {showSecondary && cellType === 'sql' && onToggleDisabled && (
                     <button
                         type="button"
                         onClick={onToggleDisabled}
@@ -408,7 +463,7 @@ export function NotebookCellHeader({
                     </button>
                 )}
 
-                {cellType === 'sql' && onToggleQueryPlan && (
+                {showSecondary && cellType === 'sql' && onToggleQueryPlan && (
                     <button
                         type="button"
                         onClick={onToggleQueryPlan}
@@ -430,7 +485,10 @@ export function NotebookCellHeader({
                 {cellType === 'sql' && onToggleHistory && (
                     <button
                         type="button"
+                        ref={historyTrigger}
                         onClick={onToggleHistory}
+                        aria-expanded={historyOpen}
+                        aria-label={t('editor.notebook.executionHistory')}
                         title={t('editor.notebook.executionHistory')}
                         className="p-1 text-muted hover:text-primary hover:bg-surface-secondary rounded transition-colors relative"
                     >
@@ -446,13 +504,14 @@ export function NotebookCellHeader({
                 {cellType === 'markdown' && onTogglePreview && (
                     <ActionButton
                         onClick={onTogglePreview}
+                        pressed={!!isPreview}
                         title={t('editor.notebook.togglePreview')}
                     >
                         {isPreview ? <Pencil size={14} /> : <Eye size={14} />}
                     </ActionButton>
                 )}
 
-                {onToggleIncludeInReport && (
+                {showSecondary && onToggleIncludeInReport && (
                     <button
                         type="button"
                         onClick={onToggleIncludeInReport}
@@ -473,14 +532,16 @@ export function NotebookCellHeader({
                     </button>
                 )}
 
-                <ActionButton
-                    onClick={() => void copySource()}
-                    disabled={!cellContent}
-                    title={t('editor.notebook.copySource')}
-                    ariaLabel={t('editor.notebook.copySource')}
-                >
-                    <Copy size={14} />
-                </ActionButton>
+                {showSecondary && (
+                    <ActionButton
+                        onClick={() => void copySource()}
+                        disabled={!cellContent}
+                        title={t('editor.notebook.copySource')}
+                        ariaLabel={t('editor.notebook.copySource')}
+                    >
+                        <Copy size={14} />
+                    </ActionButton>
+                )}
 
                 <ActionButton
                     onClick={onMoveUp}
@@ -498,7 +559,19 @@ export function NotebookCellHeader({
                     <ChevronDown size={14} />
                 </ActionButton>
 
-                {onDuplicate && (
+                {compactControls && (
+                    <button
+                        ref={moreRef}
+                        type="button"
+                        aria-label={t('editor.notebook.moreActions')}
+                        aria-expanded={more}
+                        onClick={() => setMore((open) => !open)}
+                        className="p-1 text-muted hover:text-primary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <MoreHorizontal size={14} />
+                    </button>
+                )}
+                {showSecondary && onDuplicate && (
                     <ActionButton
                         onClick={onDuplicate}
                         disabled={!canDuplicate}
@@ -509,9 +582,15 @@ export function NotebookCellHeader({
                     </ActionButton>
                 )}
 
-                <ActionButton onClick={onDelete} title={t('editor.notebook.deleteCell')}>
-                    <Trash2 size={14} />
-                </ActionButton>
+                {showSecondary && (
+                    <ActionButton
+                        onClick={onDelete}
+                        disabled={isLoading || isRunBusy}
+                        title={t('editor.notebook.deleteCell')}
+                    >
+                        <Trash2 size={14} />
+                    </ActionButton>
+                )}
             </div>
         </div>
     );

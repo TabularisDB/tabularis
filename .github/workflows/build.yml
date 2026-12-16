@@ -76,15 +76,15 @@ jobs:
       matrix:
         artifact: ${{ fromJSON(inputs.signed_windows && '["macos-arm64","macos-x64","linux-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}
         include:
-          - platform: "blacksmith-6vcpu-macos-15" # for Arm64
+          - platform: ${{ inputs.preview && 'blacksmith-6vcpu-macos-15' || 'macos-15' }}
             args: "--target aarch64-apple-darwin"
             rust_target: aarch64-apple-darwin
             artifact: macos-arm64
-          - platform: "blacksmith-6vcpu-macos-15" # for Intel
+          - platform: ${{ inputs.preview && 'blacksmith-6vcpu-macos-15' || 'macos-15-intel' }}
             args: "--target x86_64-apple-darwin"
             rust_target: x86_64-apple-darwin
             artifact: macos-x64
-          - platform: "blacksmith-4vcpu-ubuntu-2404"
+          - platform: ${{ inputs.preview && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
             args: ""
             artifact: linux-x64
             # Build inside an ubuntu:22.04 container (glibc 2.35) rather than
@@ -94,7 +94,7 @@ jobs:
             # eventual deprecation of the ubuntu-22.04 *runner* image.
             container: "ubuntu:22.04"
 
-    runs-on: ${{ matrix.platform || 'blacksmith-4vcpu-windows-2025' }}
+    runs-on: ${{ matrix.platform || (inputs.preview && 'blacksmith-4vcpu-windows-2025' || 'windows-2025') }}
     container: ${{ matrix.container }}
     steps:
       # The bare ubuntu:22.04 image ships neither git nor curl, which checkout

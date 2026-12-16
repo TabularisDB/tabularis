@@ -172,10 +172,27 @@ export interface ThemePackageRequest {
 /** Values stored in the shared UI state database, keyed by UI state key. */
 export type UiStateEntries = Readonly<Record<string, unknown>>;
 
+/**
+ * The value a conditional `set_ui_state` expects to replace, compared as JSON;
+ * `null` expects the key to have no value. Wrapped so that "expect no value"
+ * differs from leaving the expectation out.
+ */
+export interface UiStateExpectation {
+    readonly value: unknown;
+}
+
+/**
+ * Answer to a conditional `set_ui_state`. On a conflict nothing was written and
+ * `current` is the stored value (`null` when there is none).
+ */
+export type UiStateSetOutcome =
+    {readonly applied: true} | {readonly applied: false; readonly current: unknown};
+
 export interface ConnectionParameters {
     read_only?: boolean;
     /** Omit to preserve the current override on edit; send null to inherit. */
     mcp_approval_mode?: McpApprovalMode | null;
+    mcp_skip_read_only_transaction?: boolean;
     driver: string;
     database: string | string[];
     default_database?: string;
@@ -239,6 +256,7 @@ export interface SshConnection {
     key_passphrase?: string;
     allow_passphrase_prompt?: boolean;
     save_in_keychain?: boolean;
+    jump_host_id?: string;
 }
 
 export type SshConnectionInput = Partial<Omit<SshConnection, 'id' | 'name'>>;
@@ -350,6 +368,20 @@ export interface ExecuteQueryBatchRequest extends MetadataRequest {
     batchId?: string;
 }
 
+export interface ExecuteTransactionalBatchRequest extends MetadataRequest {
+    queries: string[];
+    batchId?: string;
+    queryRequestId?: string;
+}
+
+export interface TransactionalBatchResult {
+    completedBatches: number;
+    totalBatches: number;
+    cancelled: boolean;
+    rollbackError?: string | null;
+    affectedRows?: number | null;
+}
+
 export interface ExplainQueryRequest extends MetadataRequest {
     query: string;
     analyze: boolean;
@@ -375,6 +407,42 @@ export interface DmlPreview {
     triggers: number;
     rules: number;
     result: QueryResult;
+}
+
+export interface PreviewDeleteImpactRequest extends MetadataRequest {
+    table: string;
+    /** The identity of each row to delete, as `delete_record` gets it. */
+    rows: Record<string, unknown>[];
+    /** Check even when there are more rows than `rowCap`. */
+    force?: boolean;
+}
+
+export type DeleteImpactAction = 'cascade' | 'setNull' | 'setDefault' | 'block' | 'unknown';
+
+export interface DeleteImpactEntry {
+    table: string;
+    schema: string | null;
+    constraint: string;
+    columns: string[];
+    /** The table whose deleted rows these rows reference. */
+    via: string;
+    depth: number;
+    action: DeleteImpactAction;
+    rows: number;
+    /** The cascade reached a table already on its path and was not followed further. */
+    cycle: boolean;
+}
+
+export interface DeleteImpact {
+    status: 'checked' | 'unsupported' | 'tooManyRows' | 'timedOut';
+    entries: DeleteImpactEntry[];
+    blocked: boolean;
+    limitReached: boolean;
+    /** The foreign keys of some schemas could not be read: references from there are missing. */
+    incomplete: boolean;
+    maxDepth: number;
+    rowCap: number;
+    timeoutSecs: number;
 }
 
 export interface CancelQueryRequest extends ConnectionIdRequest {
@@ -670,6 +738,51 @@ export interface TableSqlHeader {
     exported: string;
 }
 
+export interface XlsxInferredColumn {
+    name: string;
+    sqlType: 'INTEGER' | 'REAL' | 'BOOLEAN' | 'DATE' | 'DATETIME' | 'TEXT' | 'JSON';
+    nullable: boolean;
+    sampleValues: string[];
+    confidence: 'high' | 'low';
+}
+
+export interface XlsxPreviewResult {
+    sheets: string[];
+    selectedSheet: string;
+    headers: string[];
+    rows: string[][];
+    inferredColumns: XlsxInferredColumn[];
+    rowCount: number;
+    hasHeaderRow: boolean;
+    warnings: string[];
+}
+
+export type XlsxImportSourceRequest =
+    {filePath: string; uploadToken?: never} | {uploadToken: string; filePath?: never};
+
+export type PreviewXlsxImportRequest = XlsxImportSourceRequest & {
+    sheetName?: string;
+    hasHeaderRow?: boolean;
+};
+
+export type ExecuteXlsxImportRequest = XlsxImportSourceRequest & {
+    req: {
+        connection_id: string;
+        table_name: string;
+        schema: string | null;
+        sheet_name: string;
+        has_header_row: boolean;
+        column_indices: number[];
+        columns: ColumnDefinition[];
+        create_table: boolean;
+        if_exists: 'fail' | 'append' | 'replace';
+        add_columns?: ColumnDefinition[];
+        /** Same as `execute_clipboard_import`; `insert` when omitted. */
+        row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+        key_columns?: string[];
+    };
+};
+
 export interface TableImportFileRequest extends ConnectionIdRequest {
     /** Desktop-only source path. */
     filePath?: string;
@@ -774,9 +887,19 @@ export interface CommandMap {
                 create_table: boolean;
                 if_exists: 'fail' | 'append' | 'replace';
                 add_columns: ColumnDefinition[];
+                /** What to do with rows whose key exists; `insert` when omitted (#1716). */
+                row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+                /** The primary or unique key `row_mode` matches rows by. */
+                key_columns?: string[];
             };
         },
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
+        'database'
+    >;
+    preview_xlsx_import: CommandDefinition<PreviewXlsxImportRequest, XlsxPreviewResult, 'database'>;
+    execute_xlsx_import: CommandDefinition<
+        ExecuteXlsxImportRequest,
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     is_debug_mode: CommandDefinition<undefined, boolean, 'local-admin'>;
@@ -1298,6 +1421,11 @@ export interface CommandMap {
         BatchStatementResult[],
         'database'
     >;
+    execute_transactional_batch: CommandDefinition<
+        ExecuteTransactionalBatchRequest,
+        TransactionalBatchResult,
+        'database'
+    >;
     count_query: CommandDefinition<
         MetadataRequest & {query: string; sessionId?: string},
         number,
@@ -1316,7 +1444,9 @@ export interface CommandMap {
     temporary_write_status: CommandDefinition<ConnectionIdRequest, WriteUnlockStatus, 'database'>;
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
+    preview_delete_impact: CommandDefinition<PreviewDeleteImpactRequest, DeleteImpact, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
+    cancel_transactional_batch: CommandDefinition<CancelQueryRequest, void, 'database'>;
     get_server_now: CommandDefinition<ConnectionIdRequest, string, 'database'>;
 
     get_saved_queries: CommandDefinition<ConnectionIdRequest, SavedQuery[], 'database'>;
@@ -1710,7 +1840,16 @@ export interface CommandMap {
 
     /** Shared UI state (SQLite in the host config folder); omit keys to read all. */
     get_ui_state: CommandDefinition<{keys?: string[]} | undefined, UiStateEntries, 'session'>;
-    set_ui_state: CommandDefinition<{key: string; value: unknown}, void, 'session'>;
+    /**
+     * Without `expected`, replaces the value and answers `null`. With it, the
+     * backend writes only if the stored value still matches, atomically across
+     * windows and processes, and answers with the outcome.
+     */
+    set_ui_state: CommandDefinition<
+        {key: string; value: unknown; expected?: UiStateExpectation},
+        UiStateSetOutcome | null,
+        'session'
+    >;
     delete_ui_state: CommandDefinition<{key: string}, void, 'session'>;
 }
 

@@ -8,6 +8,8 @@ import {
     sortServerSessions,
     supportsServerSessions,
     truncateSessionQuery,
+    parseSessionMinDuration,
+    validateSessionMinDuration,
 } from '@/utils/serverSessions';
 
 const sampleSessions: ServerSession[] = [
@@ -47,6 +49,58 @@ const sampleSessions: ServerSession[] = [
 ];
 
 describe('serverSessions', () => {
+    describe('minimum duration filter', () => {
+        const durations: ServerSession[] = [
+            {...sampleSessions[2], id: 'at', duration_ms: 30_000},
+            {...sampleSessions[0], id: 'below', duration_ms: 29_999},
+            {...sampleSessions[0], id: 'unknown', duration_ms: null},
+        ];
+
+        it('includes the boundary, drops shorter and unknown sessions', () => {
+            expect(filterServerSessions(durations, '', false, 30).map((s) => s.id)).toEqual(['at']);
+            expect(filterServerSessions(durations, '', false, 31)).toEqual([]);
+        });
+
+        it('keeps unknown durations only while the threshold is unset', () => {
+            expect(filterServerSessions(durations, '', false, null).map((s) => s.id)).toEqual([
+                'at',
+                'below',
+                'unknown',
+            ]);
+            expect(filterServerSessions(durations, '', false, 0).map((s) => s.id)).toEqual([
+                'at',
+                'below',
+            ]);
+        });
+
+        it('combines with search, active only and sorting', () => {
+            expect(filterServerSessions(durations, 'analytics', true, 30).map((s) => s.id)).toEqual(
+                ['at'],
+            );
+            expect(
+                sortServerSessions(
+                    filterServerSessions(durations, '', false, 0),
+                    'duration',
+                    'desc',
+                ).map((s) => s.id),
+            ).toEqual(['at', 'below']);
+        });
+
+        it('accepts whole nonnegative seconds only', () => {
+            expect(validateSessionMinDuration('')).toBeNull();
+            expect(validateSessionMinDuration('   ')).toBeNull();
+            expect(validateSessionMinDuration('0')).toBeNull();
+            expect(validateSessionMinDuration(' 30 ')).toBeNull();
+            expect(validateSessionMinDuration('-1')).toBe('negative');
+            expect(validateSessionMinDuration('2.5')).toBe('invalid');
+            expect(validateSessionMinDuration('1e3')).toBe('invalid');
+            expect(validateSessionMinDuration('abc')).toBe('invalid');
+            expect(validateSessionMinDuration('9'.repeat(400))).toBe('invalid');
+            expect(parseSessionMinDuration('30')).toBe(30);
+            expect(parseSessionMinDuration('abc')).toBeNull();
+        });
+    });
+
     describe('supportsServerSessions', () => {
         it('returns true only when server_sessions capability is explicitly enabled', () => {
             expect(supportsServerSessions(null)).toBe(false);

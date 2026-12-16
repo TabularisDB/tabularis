@@ -80,6 +80,18 @@ export function isBlobColumn(dataType: string, characterMaximumLength?: number):
     return true;
 }
 
+export function isBlobFieldValue(
+    value: unknown,
+    dataType?: string,
+    characterMaximumLength?: number,
+): boolean {
+    if (dataType) {
+        return isBlobColumn(dataType, characterMaximumLength) || isBlobWireFormat(value);
+    }
+    // Untyped query results carry inline bytes, not local file or upload references.
+    return typeof value === 'string' && /^BLOB:\d+:[\w.+-]+\/[\w.+-]+:/.test(value);
+}
+
 /**
  * Formats a byte size into a human-readable string.
  */

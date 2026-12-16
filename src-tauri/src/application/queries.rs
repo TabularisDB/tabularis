@@ -1,5 +1,8 @@
-use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver};
-use crate::models::{BatchStatementResult, ExplainQueryOutput, QueryResult};
+use crate::commands::TransactionalCancelSignal;
+use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver, TransactionalProgressFn};
+use crate::models::{
+    BatchStatementResult, ExplainQueryOutput, QueryResult, TransactionalBatchResult,
+};
 use crate::runtime::{state::ApplicationState, RuntimeContext};
 use serde::Serialize;
 use serde_json::Value;
@@ -42,6 +45,18 @@ pub enum QueryCommand {
         batch_id: Option<String>,
         database: Option<String>,
     },
+    ExecuteTransactionalBatch {
+        connection_id: String,
+        queries: Vec<String>,
+        schema: Option<String>,
+        batch_id: Option<String>,
+        query_request_id: Option<String>,
+        database: Option<String>,
+    },
+    CancelTransactionalBatch {
+        connection_id: String,
+        query_request_id: Option<String>,
+    },
     Count {
         connection_id: String,
         query: String,
@@ -70,12 +85,47 @@ pub enum QueryCommand {
         database: Option<String>,
         limit: Option<u32>,
     },
+    DeleteImpact {
+        request: super::delete_impact::DeleteImpactRequest,
+    },
 }
 
 #[derive(Clone, Copy)]
 pub struct QueryRequestScope<'a> {
     pub session_id: Option<Uuid>,
     pub request_id: Option<&'a str>,
+}
+
+struct SignalRegistration {
+    signals: Arc<std::sync::Mutex<crate::commands::ScopedSignalMap>>,
+    slot: String,
+    signal: Arc<TransactionalCancelSignal>,
+}
+
+impl SignalRegistration {
+    fn new(
+        cancellation: &crate::commands::QueryCancellationState,
+        slot: String,
+        signal: Arc<TransactionalCancelSignal>,
+    ) -> Self {
+        crate::commands::register_scoped_signal(
+            &cancellation.scoped_signals,
+            slot.clone(),
+            signal.clone(),
+        );
+        Self {
+            signals: cancellation.scoped_signals.clone(),
+            slot,
+            signal,
+        }
+    }
+}
+
+impl Drop for SignalRegistration {
+    fn drop(&mut self) {
+        self.signal.cancel();
+        crate::commands::unregister_scoped_signal(&self.signals, &self.slot, &self.signal);
+    }
 }
 
 struct QueryTaskRegistration {
@@ -138,6 +188,7 @@ pub async fn execute(
             database,
         } => execute_query(
             runtime,
+            state,
             &state.query_cancellation,
             scope,
             QueryResponsePolicy::WebBounded,
@@ -169,6 +220,7 @@ pub async fn execute(
             database,
         } => execute_query_batch(
             runtime,
+            state,
             &state.query_cancellation,
             scope,
             QueryResponsePolicy::WebBounded,
@@ -183,6 +235,39 @@ pub async fn execute(
         )
         .await
         .and_then(json),
+        QueryCommand::ExecuteTransactionalBatch {
+            connection_id,
+            queries,
+            schema,
+            batch_id,
+            query_request_id,
+            database,
+        } => execute_transactional_batch(
+            runtime,
+            &state.query_cancellation,
+            scope,
+            QueryResponsePolicy::WebBounded,
+            connection_id,
+            queries,
+            schema,
+            batch_id,
+            query_request_id,
+            database,
+        )
+        .await
+        .and_then(json),
+        QueryCommand::CancelTransactionalBatch {
+            connection_id,
+            query_request_id,
+        } => {
+            cancel_transactional_batch(
+                &state.query_cancellation,
+                scope.session_id,
+                &connection_id,
+                query_request_id.as_deref(),
+            )?;
+            Ok(Value::Null)
+        }
         QueryCommand::Count {
             connection_id,
             query,
@@ -255,6 +340,11 @@ pub async fn execute(
         )
         .await
         .and_then(json),
+        QueryCommand::DeleteImpact { request } => {
+            super::delete_impact::check(runtime, scope.session_id, request)
+                .await
+                .and_then(json)
+        }
     };
 
     emit_query_status(
@@ -280,7 +370,10 @@ impl QueryCommand {
             | Self::Explain { connection_id, .. }
             | Self::GetServerNow { connection_id }
             | Self::PreviewDml { connection_id, .. }
+            | Self::ExecuteTransactionalBatch { connection_id, .. }
+            | Self::CancelTransactionalBatch { connection_id, .. }
             | Self::ReleaseSession { connection_id, .. } => connection_id,
+            Self::DeleteImpact { request } => &request.connection_id,
         }
     }
 }
@@ -288,6 +381,7 @@ impl QueryCommand {
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_query(
     runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
     cancellation: &crate::commands::QueryCancellationState,
     scope: QueryRequestScope<'_>,
     policy: QueryResponsePolicy,
@@ -306,6 +400,7 @@ pub async fn execute_query(
     );
     let sanitized_query = sanitize_user_query(&query);
     let dropped = crate::sql_database_statements::dropped_database(&sanitized_query);
+    let database_hint = database.clone();
     let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
@@ -435,6 +530,15 @@ pub async fn execute_query(
         }
         Ok(Err(error)) => {
             log::error!("Query execution failed: {error}");
+            super::missing_database::note_driver_failure(
+                runtime,
+                state,
+                scope.session_id,
+                &connection_id,
+                database_hint.as_deref(),
+                &error,
+            )
+            .await;
             Err(error)
         }
         Err(error) if error.is_cancelled() => {
@@ -503,6 +607,7 @@ async fn execute_bounded_plugin_query(
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_query_batch(
     runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
     cancellation: &crate::commands::QueryCancellationState,
     scope: QueryRequestScope<'_>,
     policy: QueryResponsePolicy,
@@ -528,8 +633,10 @@ pub async fn execute_query_batch(
         .iter()
         .map(|query| crate::sql_database_statements::dropped_database(query))
         .collect();
+    let database_hint = database.clone();
     let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
+    let driver_id = params.driver.clone();
 
     // Validate the entire batch before sending its first statement.
     for query in &sanitized_queries {
@@ -701,16 +808,49 @@ pub async fn execute_query_batch(
                 emit_schema_changed(runtime, scope.session_id, &connection_id);
             }
             enforce_response_size(policy, &batch_results)?;
+            let mut noted_missing = std::collections::HashSet::new();
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
                 if let Some(database) = dropped {
                     if statement.result.is_some() {
                         emit_database_dropped(runtime, scope.session_id, &connection_id, database);
                     }
                 }
+                if let Some(error) = &statement.error {
+                    let Some(name) = crate::drivers::db_error::database_from_message(
+                        &driver_id,
+                        error,
+                        database_hint.as_deref(),
+                    ) else {
+                        continue;
+                    };
+                    if !noted_missing.insert(name) {
+                        continue;
+                    }
+                    super::missing_database::note_driver_failure(
+                        runtime,
+                        state,
+                        scope.session_id,
+                        &connection_id,
+                        database_hint.as_deref(),
+                        error,
+                    )
+                    .await;
+                }
             }
             Ok(batch_results)
         }
-        Ok(Err(error)) => Err(error),
+        Ok(Err(error)) => {
+            super::missing_database::note_driver_failure(
+                runtime,
+                state,
+                scope.session_id,
+                &connection_id,
+                database_hint.as_deref(),
+                &error,
+            )
+            .await;
+            Err(error)
+        }
         Err(error) if error.is_cancelled() => {
             emit_query_cancelled(runtime, scope, &connection_id);
             if cancelled_ddl && driver_session.is_none() {
@@ -720,6 +860,225 @@ pub async fn execute_query_batch(
         }
         Err(error) => Err(format!("Query task failed: {error}")),
     }
+}
+
+fn prepare_transactional_queries(queries: &[String]) -> Result<Vec<String>, String> {
+    let prepared_queries: Vec<String> = queries
+        .iter()
+        .map(|query| query.trim().trim_end_matches(';').to_string())
+        .filter(|query| !query.is_empty())
+        .collect();
+
+    for query in &prepared_queries {
+        if crate::drivers::common::transaction_effect(query)
+            != crate::drivers::common::TransactionEffect::None
+        {
+            return Err(
+                "Transactional batch cannot include explicit transaction-control statements"
+                    .to_string(),
+            );
+        }
+    }
+
+    Ok(prepared_queries)
+}
+
+fn register_transactional_cancel_signal(
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    connection_id: &str,
+    query_request_id: Option<&str>,
+) -> (Arc<TransactionalCancelSignal>, SignalRegistration) {
+    let effective_request_id = query_request_id.or(scope.request_id);
+    let slot = scoped_cancellation_slot(scope.session_id, connection_id, effective_request_id);
+    let signal = Arc::new(TransactionalCancelSignal::new());
+    let registration = SignalRegistration::new(cancellation, slot, signal.clone());
+    (signal, registration)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_transactional_batch(
+    runtime: &RuntimeContext,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    connection_id: String,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+    database: Option<String>,
+) -> Result<TransactionalBatchResult, String> {
+    let conn_id = connection_id.clone();
+    execute_transactional_batch_with_resolver(
+        runtime,
+        cancellation,
+        scope,
+        policy,
+        &connection_id,
+        queries,
+        schema,
+        batch_id,
+        query_request_id,
+        async move { driver_and_params(runtime, scope.session_id, &conn_id, database).await },
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_transactional_batch_with_resolver<F>(
+    runtime: &RuntimeContext,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    connection_id: &str,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+    resolve_driver: F,
+) -> Result<TransactionalBatchResult, String>
+where
+    F: std::future::Future<
+        Output = Result<
+            (
+                Arc<dyn DatabaseDriver>,
+                crate::models::ConnectionParams,
+                Option<super::query_sessions::ConnectionRun>,
+            ),
+            String,
+        >,
+    >,
+{
+    // Register before driver/connection lookup so a cancel sent during startup
+    // isn't dropped with "No running transactional batch found".
+    let (signal, _registration) = register_transactional_cancel_signal(
+        cancellation,
+        scope,
+        connection_id,
+        query_request_id.as_deref(),
+    );
+    let prepared_queries = prepare_transactional_queries(&queries)?;
+
+    let (driver, params, _admitted) = tokio::select! {
+        biased;
+        _ = signal.notified() => {
+            let result = TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches: prepared_queries.len(),
+                cancelled: true,
+                rollback_error: None,
+                affected_rows: None,
+            };
+            enforce_response_size(policy, &result)?;
+            return Ok(result);
+        }
+        resolved = resolve_driver => resolved?,
+    };
+
+    execute_transactional_batch_with_signal(
+        runtime,
+        scope,
+        policy,
+        &driver,
+        &params,
+        prepared_queries,
+        schema,
+        batch_id,
+        &signal,
+    )
+    .await
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_transactional_batch_with_driver(
+    runtime: &RuntimeContext,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    driver: &Arc<dyn DatabaseDriver>,
+    params: &crate::models::ConnectionParams,
+    connection_id: &str,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+) -> Result<TransactionalBatchResult, String> {
+    let (signal, _registration) = register_transactional_cancel_signal(
+        cancellation,
+        scope,
+        connection_id,
+        query_request_id.as_deref(),
+    );
+    let prepared_queries = prepare_transactional_queries(&queries)?;
+    execute_transactional_batch_with_signal(
+        runtime,
+        scope,
+        policy,
+        driver,
+        params,
+        prepared_queries,
+        schema,
+        batch_id,
+        &signal,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_transactional_batch_with_signal(
+    runtime: &RuntimeContext,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    driver: &Arc<dyn DatabaseDriver>,
+    params: &crate::models::ConnectionParams,
+    prepared_queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    signal: &TransactionalCancelSignal,
+) -> Result<TransactionalBatchResult, String> {
+    if params.read_only || driver.manifest().capabilities.readonly {
+        return Err(
+            "Connection is read-only; transactional write batches are not allowed".to_string(),
+        );
+    }
+    if !driver.manifest().capabilities.transactional_batch {
+        return Err(
+            "This driver does not guarantee single-connection transactional batch execution"
+                .to_string(),
+        );
+    }
+
+    let progress: Option<Arc<TransactionalProgressFn>> = batch_id.map(|batch_id| {
+        let events = runtime.events.clone();
+        let session_id = scope.session_id;
+        Arc::new(move |completed_batches, total_batches| {
+            let payload = serde_json::json!({
+                "batchId": batch_id,
+                "completedBatches": completed_batches,
+                "totalBatches": total_batches,
+            });
+            let _ = emit_event(
+                &*events,
+                session_id,
+                "transactional-batch-progress",
+                payload,
+            );
+        }) as Arc<TransactionalProgressFn>
+    });
+
+    let result = driver
+        .execute_transactional_batch(
+            params,
+            &prepared_queries,
+            schema.as_deref(),
+            signal,
+            progress.as_deref(),
+        )
+        .await?;
+    enforce_response_size(policy, &result)?;
+    Ok(result)
 }
 
 pub async fn explain_query_plan(
@@ -862,28 +1221,64 @@ pub fn cancel_query(
     cancel_registered_queries(cancellation, session_id, connection_id, query_request_id)
 }
 
-pub fn cancel_session_queries(
+pub fn cancel_transactional_batch(
     cancellation: &crate::commands::QueryCancellationState,
-    session_id: Uuid,
-) {
-    let prefix = format!("web-query:{session_id}:");
-    let handles = {
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    query_request_id: Option<&str>,
+) -> Result<(), String> {
+    let slots = matching_cancel_slots(
+        &cancellation.scoped_signals,
+        session_id,
+        connection_id,
+        query_request_id,
+        false,
+    );
+    let signals = {
         let mut registered = cancellation
-            .handles
+            .scoped_signals
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let slots = registered
-            .keys()
-            .filter(|slot| slot.starts_with(&prefix))
-            .cloned()
-            .collect::<Vec<_>>();
         slots
             .into_iter()
             .flat_map(|slot| registered.remove(&slot).unwrap_or_default())
             .collect::<Vec<_>>()
     };
-    for handle in handles {
+    if signals.is_empty() {
+        return Err("No running transactional batch found".to_string());
+    }
+    for signal in signals {
+        signal.cancel();
+    }
+    Ok(())
+}
+
+fn drain_slots_with_prefix<T>(
+    map: &std::sync::Mutex<std::collections::HashMap<String, Vec<T>>>,
+    prefix: &str,
+) -> Vec<T> {
+    let mut registered = map.lock().unwrap_or_else(|error| error.into_inner());
+    let slots = registered
+        .keys()
+        .filter(|slot| slot.starts_with(prefix))
+        .cloned()
+        .collect::<Vec<_>>();
+    slots
+        .into_iter()
+        .flat_map(|slot| registered.remove(&slot).unwrap_or_default())
+        .collect()
+}
+
+pub fn cancel_session_queries(
+    cancellation: &crate::commands::QueryCancellationState,
+    session_id: Uuid,
+) {
+    let prefix = format!("web-query:{session_id}:");
+    for handle in drain_slots_with_prefix(&cancellation.handles, &prefix) {
         handle.abort();
+    }
+    for signal in drain_slots_with_prefix(&cancellation.scoped_signals, &prefix) {
+        signal.cancel();
     }
 }
 
@@ -905,8 +1300,8 @@ pub(crate) fn cancel_registered_queries(
             .handles
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        for slot in slots {
-            handles.extend(registered.remove(&slot).unwrap_or_default());
+        for slot in &slots {
+            handles.extend(registered.remove(slot).unwrap_or_default());
         }
     }
     if handles.is_empty() {
@@ -996,23 +1391,49 @@ pub(super) async fn driver_and_params(
     Ok((driver, params, admitted))
 }
 
-fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> String {
-    match (scope.session_id, scope.request_id) {
+fn scoped_cancellation_slot(
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    request_id: Option<&str>,
+) -> String {
+    match (session_id, request_id) {
         (Some(session_id), Some(request_id)) => format!(
             "web-query:{session_id}:{}:{connection_id}:{request_id}",
+            connection_id.len()
+        ),
+        (None, Some(request_id)) => format!(
+            "desktop-query:{}:{connection_id}:{request_id}",
             connection_id.len()
         ),
         _ => connection_id.to_string(),
     }
 }
 
-fn cancellation_slots_for_cancel(
-    state: &crate::commands::QueryCancellationState,
+fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> String {
+    scoped_cancellation_slot(scope.session_id, connection_id, scope.request_id)
+}
+
+fn matching_cancel_slots<T>(
+    map: &std::sync::Mutex<std::collections::HashMap<String, Vec<T>>>,
     session_id: Option<Uuid>,
     connection_id: &str,
     query_request_id: Option<&str>,
+    fallback_to_bare_connection: bool,
 ) -> Vec<String> {
     let Some(session_id) = session_id else {
+        if let Some(request_id) = query_request_id {
+            let scoped = scoped_cancellation_slot(None, connection_id, Some(request_id));
+            if !fallback_to_bare_connection {
+                return vec![scoped];
+            }
+            let has_scoped = map
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .contains_key(&scoped);
+            if has_scoped {
+                return vec![scoped];
+            }
+        }
         return vec![connection_id.to_string()];
     };
     let prefix = format!(
@@ -1022,14 +1443,27 @@ fn cancellation_slots_for_cancel(
     if let Some(request_id) = query_request_id {
         return vec![format!("{prefix}{request_id}")];
     }
-    state
-        .handles
-        .lock()
+    map.lock()
         .unwrap_or_else(|error| error.into_inner())
         .keys()
         .filter(|slot| slot.starts_with(&prefix))
         .cloned()
         .collect()
+}
+
+fn cancellation_slots_for_cancel(
+    state: &crate::commands::QueryCancellationState,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    query_request_id: Option<&str>,
+) -> Vec<String> {
+    matching_cancel_slots(
+        &state.handles,
+        session_id,
+        connection_id,
+        query_request_id,
+        true,
+    )
 }
 
 pub(super) fn sanitize_user_query(query: &str) -> String {

@@ -486,6 +486,13 @@ export function defineTransportContractSuite(
                     value: 280,
                 }),
             ).resolves.toBeNull();
+            await expect(
+                harness.transport.call('set_ui_state', {
+                    key: 'tabularis_sidebar_width',
+                    value: 300,
+                    expected: {value: 320},
+                }),
+            ).resolves.toEqual({applied: false, current: 280});
             await expect(harness.transport.call('get_theme_catalog', undefined)).resolves.toEqual({
                 themes: [],
                 issues: [],
@@ -622,6 +629,34 @@ export function defineTransportContractSuite(
                 triggers: 0,
                 rules: 0,
                 result: QUERY_RESULT,
+            });
+            await expect(
+                harness.transport.call('preview_delete_impact', {
+                    connectionId: 'query-fixture',
+                    table: 'authors',
+                    rows: [{id: 1}],
+                }),
+            ).resolves.toEqual({
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                incomplete: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
             });
             await expect(
                 harness.transport.call('cancel_query', {
@@ -1009,6 +1044,14 @@ async function handleRequest(
         body === JSON.stringify({key: 'tabularis_sidebar_width', value: 280})
     ) {
         sendSuccess(response, null, requestId);
+        return;
+    }
+    if (
+        command === 'set_ui_state' &&
+        body ===
+            JSON.stringify({key: 'tabularis_sidebar_width', value: 300, expected: {value: 320}})
+    ) {
+        sendSuccess(response, {applied: false, current: 280}, requestId);
         return;
     }
     if (command === 'get_theme_catalog' && body === 'null') {
@@ -1673,6 +1716,35 @@ async function handleRequest(
                 triggers: 0,
                 rules: 0,
                 result: QUERY_RESULT,
+            },
+        },
+        preview_delete_impact: {
+            request: {
+                connectionId: 'query-fixture',
+                table: 'authors',
+                rows: [{id: 1}],
+            },
+            response: {
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                incomplete: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
             },
         },
         cancel_query: {

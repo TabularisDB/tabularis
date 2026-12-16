@@ -189,6 +189,21 @@ describe('cellValueFilter', () => {
             ).toBe(`"path" LIKE '%C:\\tmp%' ESCAPE '!'`);
         });
 
+        it('uses mode-independent MySQL literals for compared values with backslashes', () => {
+            expect(buildCellValueFilterClause('path', '=', 'C:\\tmp\\', 'mysql', 'text')).toBe(
+                "`path` = _utf8mb4 X'433a5c746d705c'",
+            );
+            expect(buildCellValueFilterClause('path', '<>', 'C:\\tmp', 'mysql', 'text')).toBe(
+                "`path` <> _utf8mb4 X'433a5c746d70'",
+            );
+            expect(buildCellValueFilterClause('path', 'IN', ['a\\b', 'c'], 'mysql', 'text')).toBe(
+                "`path` IN (_utf8mb4 X'615c62', 'c')",
+            );
+            expect(buildCellValueFilterClause('path', '=', 'C:\\tmp\\', 'postgres', 'text')).toBe(
+                `"path" = 'C:\\tmp\\'`,
+            );
+        });
+
         it('builds not contains, starts with and ends with as literal LIKE clauses', () => {
             expect(
                 buildCellValueFilterClause('email', 'not contains', '@test.', 'postgres', 'text'),
