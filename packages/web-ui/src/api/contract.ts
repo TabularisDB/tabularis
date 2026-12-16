@@ -255,6 +255,7 @@ export interface SshConnection {
     key_passphrase?: string;
     allow_passphrase_prompt?: boolean;
     save_in_keychain?: boolean;
+    jump_host_id?: string;
 }
 
 export type SshConnectionInput = Partial<Omit<SshConnection, 'id' | 'name'>>;
@@ -405,6 +406,42 @@ export interface DmlPreview {
     triggers: number;
     rules: number;
     result: QueryResult;
+}
+
+export interface PreviewDeleteImpactRequest extends MetadataRequest {
+    table: string;
+    /** The identity of each row to delete, as `delete_record` gets it. */
+    rows: Record<string, unknown>[];
+    /** Check even when there are more rows than `rowCap`. */
+    force?: boolean;
+}
+
+export type DeleteImpactAction = 'cascade' | 'setNull' | 'setDefault' | 'block' | 'unknown';
+
+export interface DeleteImpactEntry {
+    table: string;
+    schema: string | null;
+    constraint: string;
+    columns: string[];
+    /** The table whose deleted rows these rows reference. */
+    via: string;
+    depth: number;
+    action: DeleteImpactAction;
+    rows: number;
+    /** The cascade reached a table already on its path and was not followed further. */
+    cycle: boolean;
+}
+
+export interface DeleteImpact {
+    status: 'checked' | 'unsupported' | 'tooManyRows' | 'timedOut';
+    entries: DeleteImpactEntry[];
+    blocked: boolean;
+    limitReached: boolean;
+    /** The foreign keys of some schemas could not be read: references from there are missing. */
+    incomplete: boolean;
+    maxDepth: number;
+    rowCap: number;
+    timeoutSecs: number;
 }
 
 export interface CancelQueryRequest extends ConnectionIdRequest {
@@ -739,6 +776,9 @@ export type ExecuteXlsxImportRequest = XlsxImportSourceRequest & {
         create_table: boolean;
         if_exists: 'fail' | 'append' | 'replace';
         add_columns?: ColumnDefinition[];
+        /** Same as `execute_clipboard_import`; `insert` when omitted. */
+        row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+        key_columns?: string[];
     };
 };
 
@@ -846,15 +886,19 @@ export interface CommandMap {
                 create_table: boolean;
                 if_exists: 'fail' | 'append' | 'replace';
                 add_columns: ColumnDefinition[];
+                /** What to do with rows whose key exists; `insert` when omitted (#1716). */
+                row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+                /** The primary or unique key `row_mode` matches rows by. */
+                key_columns?: string[];
             };
         },
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     preview_xlsx_import: CommandDefinition<PreviewXlsxImportRequest, XlsxPreviewResult, 'database'>;
     execute_xlsx_import: CommandDefinition<
         ExecuteXlsxImportRequest,
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     is_debug_mode: CommandDefinition<undefined, boolean, 'local-admin'>;
@@ -1399,6 +1443,7 @@ export interface CommandMap {
     temporary_write_status: CommandDefinition<ConnectionIdRequest, WriteUnlockStatus, 'database'>;
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
+    preview_delete_impact: CommandDefinition<PreviewDeleteImpactRequest, DeleteImpact, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
     cancel_transactional_batch: CommandDefinition<CancelQueryRequest, void, 'database'>;
     get_server_now: CommandDefinition<ConnectionIdRequest, string, 'database'>;

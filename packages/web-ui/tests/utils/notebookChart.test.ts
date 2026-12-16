@@ -187,8 +187,8 @@ describe('notebookChart', () => {
             };
             const data = transformResultToChartData(makeResult(), config);
             expect(data).toHaveLength(3);
-            expect(data[0]).toEqual({category: 'Alice', values: {sales: 100}});
-            expect(data[1]).toEqual({category: 'Bob', values: {sales: 200}});
+            expect(data[0]).toEqual({category: 'Alice', series: {sales: 100}});
+            expect(data[1]).toEqual({category: 'Bob', series: {sales: 200}});
         });
 
         it('should handle multiple value columns', () => {
@@ -198,7 +198,7 @@ describe('notebookChart', () => {
                 valueColumns: ['sales', 'profit'],
             };
             const data = transformResultToChartData(makeResult(), config);
-            expect(data[0]).toEqual({category: 'Alice', values: {sales: 100, profit: 40}});
+            expect(data[0]).toEqual({category: 'Alice', series: {sales: 100, profit: 40}});
         });
 
         it('should return empty array for invalid label column', () => {
@@ -237,7 +237,7 @@ describe('notebookChart', () => {
                 valueColumns: ['value'],
             };
             const data = transformResultToChartData(result, config);
-            expect(data[0].values.value).toBe(0);
+            expect(data[0].series.value).toBe(0);
         });
 
         it('should not throw when a selected value cannot be coerced', () => {
@@ -254,8 +254,8 @@ describe('notebookChart', () => {
                 valueColumns: ['value'],
             };
             const data = transformResultToChartData(result, config);
-            expect(data[0].values.value).toBe(0);
-            expect(data[1].values.value).toBe(5);
+            expect(data[0].series.value).toBe(0);
+            expect(data[1].series.value).toBe(5);
         });
 
         it('should not throw when a category label cannot be coerced', () => {
@@ -282,7 +282,7 @@ describe('notebookChart', () => {
                 valueColumns: ['label'],
             };
             const data = transformResultToChartData(result, config);
-            expect(data[0]).toEqual({category: 'West', values: {label: 7}});
+            expect(data[0]).toEqual({category: 'West', series: {label: 7}});
         });
 
         it('should keep the category label when a value column is also named __chartCategory', () => {
@@ -296,7 +296,7 @@ describe('notebookChart', () => {
                 valueColumns: ['__chartCategory'],
             };
             const data = transformResultToChartData(result, config);
-            expect(data[0]).toEqual({category: 'West', values: {__chartCategory: 7}});
+            expect(data[0]).toEqual({category: 'West', series: {__chartCategory: 7}});
         });
 
         it('should keep the category label and value when a value column is named __proto__', () => {
@@ -311,14 +311,15 @@ describe('notebookChart', () => {
             };
             const data = transformResultToChartData(result, config);
             expect(data[0].category).toBe('West');
-            expect(data[0].values['__proto__']).toBe(7);
-            expect(Object.keys(data[0].values)).toEqual(['__proto__']);
+            expect(data[0].series['__proto__']).toBe(7);
+            expect(Object.keys(data[0].series)).toEqual(['__proto__']);
         });
 
         it.each([
             ...Object.getOwnPropertyNames(Object.prototype),
             'prototype',
             'category',
+            'series',
             'values',
         ])('should keep a series value for a column named %s', (alias) => {
             const result = makeResult({
@@ -332,8 +333,8 @@ describe('notebookChart', () => {
             };
             const data = transformResultToChartData(result, config);
             expect(data[0].category).toBe('West');
-            expect(data[0].values[alias]).toBe(7);
-            expect(Object.keys(data[0].values)).toEqual([alias]);
+            expect(data[0].series[alias]).toBe(7);
+            expect(Object.keys(data[0].series)).toEqual([alias]);
         });
 
         it('should handle null label values', () => {

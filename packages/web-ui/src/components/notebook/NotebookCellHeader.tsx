@@ -24,7 +24,10 @@ import {
     MoreHorizontal,
 } from 'lucide-react';
 import type {NotebookCellType} from '@/types/notebook';
+import type {AliasChangeCheck} from '@/utils/notebookAlias';
 import {CellNameAiButton} from './CellNameAiButton';
+import {CellAliasEditor} from './CellAliasEditor';
+import {aliasReference} from '@/utils/notebookAlias';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
@@ -69,6 +72,9 @@ interface NotebookCellHeaderProps {
     onToggleCollapse: () => void;
     cellName?: string;
     onNameChange: (name: string) => void;
+    /** SQL only: the result alias other cells reference as `{{alias}}`. */
+    cellAlias?: string;
+    onAliasCommit?: (alias: string) => AliasChangeCheck;
     cellContent?: string;
     includeInReport?: boolean;
     onToggleIncludeInReport?: () => void;
@@ -157,6 +163,8 @@ export function NotebookCellHeader({
     onToggleCollapse,
     cellName,
     onNameChange,
+    cellAlias,
+    onAliasCommit,
     cellContent,
     includeInReport,
     onToggleIncludeInReport,
@@ -213,6 +221,17 @@ export function NotebookCellHeader({
             showToast(t('editor.notebook.copySourceFailed'), {kind: 'error'});
         }
     }, [cellContent, platform, showToast, t]);
+
+    const copyReference = useCallback(async () => {
+        if (!cellAlias) return;
+
+        try {
+            await platform.writeClipboard(aliasReference(cellAlias));
+            showToast(t('editor.notebook.alias.copiedReference'), {kind: 'success'});
+        } catch {
+            showToast(t('editor.notebook.alias.copyReferenceFailed'), {kind: 'error'});
+        }
+    }, [cellAlias, platform, showToast, t]);
 
     const updateDbDropdownPosition = useCallback(() => {
         if (dbButtonRef.current) {
@@ -311,6 +330,13 @@ export function NotebookCellHeader({
                     >
                         {cellName || t('editor.notebook.cellNamePlaceholder')}
                     </button>
+                )}
+                {cellType === 'sql' && onAliasCommit && (
+                    <CellAliasEditor
+                        alias={cellAlias}
+                        onCommit={onAliasCommit}
+                        onCopyReference={() => void copyReference()}
+                    />
                 )}
                 {cellContent && (
                     <CellNameAiButton content={cellContent} onNameGenerated={onNameChange} />

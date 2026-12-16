@@ -74,6 +74,7 @@ export const TRANSPOSED_FIELD_LABEL_WIDTH = 220;
 
 export interface SelectionSummary {
     count: number;
+    nullCount: number;
     sum: string | null;
     average: string | null;
     minimum: string | null;
@@ -187,12 +188,17 @@ function formatAverage(sum: ExactDecimal, count: number): string {
 export function summarizeSelection(
     values: readonly unknown[],
     columnTypes?: readonly (string | undefined)[],
+    nullCountExclusions?: ReadonlySet<number>,
 ): SelectionSummary | null {
     const inputs: (string | bigint | null)[] = [];
     let inspectedCharacters = 0;
+    let nullCount = 0;
 
     for (let index = 0; index < values.length; index++) {
         const value = values[index];
+        if (value === null && !nullCountExclusions?.has(index)) {
+            nullCount++;
+        }
         if (typeof value === 'string' && isTextColumn(columnTypes?.[index])) {
             inputs.push(null);
             continue;
@@ -244,6 +250,7 @@ export function summarizeSelection(
     if (numericValues.length === 0) {
         return {
             count: values.length,
+            nullCount,
             sum: null,
             average: null,
             minimum: null,
@@ -266,6 +273,7 @@ export function summarizeSelection(
     const sum = {coefficient: sumCoefficient, scale};
     return {
         count: values.length,
+        nullCount,
         sum: formatExactDecimal(sumCoefficient, scale),
         average: formatAverage(sum, numericValues.length),
         minimum: formatExactDecimal(minimum.coefficient, minimum.scale),
