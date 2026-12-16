@@ -2828,6 +2828,8 @@
             "typeArea": "面積",
             "typeScatter": "散佈",
             "typePie": "圓餅",
+            "showValues": "顯示數值",
+            "valuesHidden": "已隱藏數值：長條太窄",
             "xAxis": "X 軸",
             "yAxis": "Y 軸",
             "rowNumber": "列號",
