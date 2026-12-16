@@ -65,19 +65,19 @@ describe('plan', () => {
         it('should return green for low cost', () => {
             const style = getNodeCostStyle(10, 100);
             expect(style.border).toBe('border-l-accent-success');
-            expect(style.headerBg).toBe('bg-success-bg');
+            expect(style.headerBg).toBe('bg-accent-success/10');
         });
 
         it('should return yellow for medium cost', () => {
             const style = getNodeCostStyle(40, 100);
             expect(style.border).toBe('border-l-accent-warning');
-            expect(style.headerBg).toBe('bg-warning-bg');
+            expect(style.headerBg).toBe('bg-accent-warning/10');
         });
 
         it('should return red for high cost', () => {
             const style = getNodeCostStyle(80, 100);
             expect(style.border).toBe('border-l-accent-error');
-            expect(style.headerBg).toBe('bg-error-bg');
+            expect(style.headerBg).toBe('bg-accent-error/10');
         });
 
         it('should handle zero maxCost', () => {

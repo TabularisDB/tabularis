@@ -390,7 +390,13 @@ function TreeRows({
             </td>
         ),
         filter: () => (
-            <td key="filter" className="px-3 py-1.5 text-muted truncate max-w-[200px]">
+            <td
+                key="filter"
+                className={clsx(
+                    'px-3 py-1.5 truncate max-w-[200px]',
+                    isSelected ? 'text-secondary' : 'text-muted',
+                )}
+            >
                 {row.filter ?? ''}
             </td>
         ),
@@ -401,11 +407,16 @@ function TreeRows({
             <tr
                 className={clsx(
                     'cursor-pointer transition-colors border-b border-default/30',
-                    isSelected ? 'bg-info-bg' : 'hover:bg-surface-hover',
+                    isSelected ? 'bg-accent-info/10' : 'hover:bg-surface-hover',
                 )}
                 onClick={() => onSelect(node.id)}
             >
-                <td className="px-3 py-1.5 font-mono text-[10px] text-muted whitespace-nowrap">
+                <td
+                    className={clsx(
+                        'px-3 py-1.5 font-mono text-[10px] whitespace-nowrap',
+                        isSelected ? 'text-secondary' : 'text-muted',
+                    )}
+                >
                     {nodeMetrics ? `#${nodeMetrics.index}` : ''}
                 </td>
                 {columns.map((column) => cells[column]())}

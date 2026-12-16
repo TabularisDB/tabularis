@@ -71,7 +71,7 @@ export const ExplainPlanNodeComponent = memo(({data}: NodeProps<ExplainPlanNodeT
                     <div className="text-sm font-bold text-primary">{node.node_type}</div>
                 </div>
                 {node.relation && (
-                    <div className="text-xs text-muted mt-0.5">
+                    <div className="text-xs text-secondary mt-0.5">
                         {t('editor.visualExplain.relation')}: {node.relation}
                     </div>
                 )}

@@ -40,11 +40,11 @@ export interface ExplainPlanSummary {
  * plan and hide the actual bottleneck.
  */
 export function getNodeCostStyle(cost: number, maxCost: number): NodeCostStyle {
-    if (maxCost <= 0) return {border: 'border-l-accent-success', headerBg: 'bg-success-bg'};
+    if (maxCost <= 0) return {border: 'border-l-accent-success', headerBg: 'bg-accent-success/10'};
     const ratio = cost / maxCost;
-    if (ratio < 0.2) return {border: 'border-l-accent-success', headerBg: 'bg-success-bg'};
-    if (ratio < 0.6) return {border: 'border-l-accent-warning', headerBg: 'bg-warning-bg'};
-    return {border: 'border-l-accent-error', headerBg: 'bg-error-bg'};
+    if (ratio < 0.2) return {border: 'border-l-accent-success', headerBg: 'bg-accent-success/10'};
+    if (ratio < 0.6) return {border: 'border-l-accent-warning', headerBg: 'bg-accent-warning/10'};
+    return {border: 'border-l-accent-error', headerBg: 'bg-accent-error/10'};
 }
 
 /**

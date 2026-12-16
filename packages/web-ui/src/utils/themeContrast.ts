@@ -7,7 +7,11 @@ export const TEXT_CONTRAST = 4.5;
 export const UI_CONTRAST = 3;
 
 type ColorGroup = keyof ThemeColors;
-/** A theme color path such as `text.primary`, or `onAccent:accent.error` for a derived label color. */
+/**
+ * A theme color path such as `text.primary`, `onAccent:accent.error` for a derived label
+ * color, or `tint:accent.warning/10@bg.base` for an accent laid over a surface at 10%
+ * opacity (what `bg-accent-warning/10` paints on that surface).
+ */
 export type ContrastToken = string;
 
 export interface ContrastPair {
@@ -32,6 +36,7 @@ const pairs = (
     );
 
 const ACCENT_TONES = ['secondary', 'success', 'warning', 'error', 'info'] as const;
+const TINT_SURFACES = ['bg.base', 'bg.elevated'] as const;
 
 /**
  * Foreground/background token combinations the UI actually paints, as
@@ -49,6 +54,19 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
     ...pairs(['text.inverse'], ['accent.primary'], TEXT_CONTRAST),
     ...ACCENT_TONES.flatMap((tone) =>
         pairs([`onAccent:accent.${tone}`], [`accent.${tone}`], TEXT_CONTRAST),
+    ),
+    // Status tints (`bg-accent-*/10`): Visual Explain overview cards, diagnostic chips,
+    // node headers and selected rows keep their text neutral and color the icon instead.
+    ...ACCENT_TONES.flatMap((tone) =>
+        TINT_SURFACES.flatMap((surface) => [
+            // text.muted is left out on purpose: tinted surfaces use text.secondary instead.
+            ...pairs(
+                ['text.primary', 'text.secondary'],
+                [`tint:accent.${tone}/10@${surface}`],
+                TEXT_CONTRAST,
+            ),
+            ...pairs([`accent.${tone}`], [`tint:accent.${tone}/10@${surface}`], UI_CONTRAST),
+        ]),
     ),
     // `text-accent-success`, `text-accent-error`, ... paint status text with the fill color.
     ...pairs(
@@ -117,11 +135,29 @@ export function onAccentColor(fill: string): string | null {
     return lightness < 49.44 ? '#ffffff' : '#000000';
 }
 
+/** `fill` composited over `surface` at `alpha` opacity, or null when either cannot be parsed. */
+export function tintColor(fill: string, surface: string, alpha: number): string | null {
+    const f = hexToRgb(fill);
+    const s = hexToRgb(surface);
+    if (!f || !s) return null;
+    const mix = (a: number, b: number) => a * alpha + b * (1 - alpha);
+    return rgbToHex(mix(f.r, s.r), mix(f.g, s.g), mix(f.b, s.b));
+}
+
 /** Resolves a contrast token against a theme's colors. */
 export function resolveContrastToken(colors: ThemeColors, token: ContrastToken): string | null {
     if (token.startsWith('onAccent:')) {
         const fill = resolveContrastToken(colors, token.slice('onAccent:'.length));
         return fill === null ? null : onAccentColor(fill);
+    }
+    if (token.startsWith('tint:')) {
+        const match = /^tint:([^/]+)\/(\d+)@(.+)$/.exec(token);
+        if (!match) return null;
+        const fill = resolveContrastToken(colors, match[1]);
+        const surface = resolveContrastToken(colors, match[3]);
+        return fill === null || surface === null
+            ? null
+            : tintColor(fill, surface, Number(match[2]) / 100);
     }
     const [group, key] = token.split('.') as [ColorGroup, string];
     const value = (colors[group] as Record<string, string> | undefined)?.[key];

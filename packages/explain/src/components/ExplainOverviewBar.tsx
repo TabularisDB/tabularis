@@ -99,7 +99,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                     onClick={() => setOverviewExpanded((prev) => !prev)}
                     className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-surface-secondary/35 transition-colors"
                 >
-                    <div className="p-1.5 rounded-md bg-info-bg text-info-text">
+                    <div className="p-1.5 rounded-md bg-accent-info/10 text-accent-info">
                         <LayoutDashboard size={13} />
                     </div>
                     <div className="min-w-0 text-left">
@@ -143,19 +143,25 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                                             key={finding.key}
                                             onClick={() => onSelectNode(finding.nodeId)}
                                             className={clsx(
-                                                'min-w-[170px] flex items-start gap-2 rounded-xl border px-3 py-2 text-left transition-colors',
-                                                getToneClass(finding.tone),
+                                                'min-w-[170px] flex items-start gap-2 rounded-xl border px-3 py-2 text-left text-primary transition-colors',
+                                                getToneClass(finding.tone).card,
                                             )}
                                         >
-                                            <Icon size={14} className="mt-0.5 shrink-0" />
+                                            <Icon
+                                                size={14}
+                                                className={clsx(
+                                                    'mt-0.5 shrink-0',
+                                                    getToneClass(finding.tone).icon,
+                                                )}
+                                            />
                                             <div className="min-w-0">
-                                                <div className="text-[10px] uppercase tracking-[0.14em] opacity-80">
+                                                <div className="text-[10px] uppercase tracking-[0.14em] text-secondary">
                                                     {finding.label}
                                                 </div>
                                                 <div className="text-sm font-semibold leading-tight mt-1">
                                                     {finding.value}
                                                 </div>
-                                                <div className="text-[11px] opacity-80 mt-1">
+                                                <div className="text-[11px] text-secondary mt-1">
                                                     {finding.description}
                                                 </div>
                                             </div>
@@ -168,7 +174,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                         {legend.length > 0 && (
                             <div className="rounded-xl border border-default bg-base/45 px-3 py-2.5">
                                 <div className="flex items-center gap-2 mb-2">
-                                    <div className="p-1.5 rounded-md bg-info-bg text-info-text">
+                                    <div className="p-1.5 rounded-md bg-accent-info/10 text-accent-info">
                                         <BookOpenText size={13} />
                                     </div>
                                     <span className="text-[11px] uppercase tracking-[0.14em] text-muted font-semibold">
@@ -199,15 +205,32 @@ function formatNodeLabel(nodeType: string, relation: string | null): string {
     return relation ? `${nodeType} · ${relation}` : nodeType;
 }
 
-function getToneClass(tone: 'blue' | 'amber' | 'red' | 'purple'): string {
+/**
+ * Card tint and icon color per tone. Text stays neutral (text-primary/secondary): the
+ * contrast audit checks it on the 10% accent tint (`tint:` pairs in themeContrast.ts),
+ * and hover strengthens the border instead of the tint so the text keeps its contrast.
+ */
+function getToneClass(tone: 'blue' | 'amber' | 'red' | 'purple'): {card: string; icon: string} {
     switch (tone) {
         case 'blue':
-            return 'border-info-border bg-info-bg text-info-text hover:bg-accent-info/20';
+            return {
+                card: 'border-accent-info/35 bg-accent-info/10 hover:border-accent-info/70',
+                icon: 'text-accent-info',
+            };
         case 'amber':
-            return 'border-warning-border bg-warning-bg text-warning-text hover:bg-accent-warning/20';
+            return {
+                card: 'border-accent-warning/35 bg-accent-warning/10 hover:border-accent-warning/70',
+                icon: 'text-accent-warning',
+            };
         case 'red':
-            return 'border-error-border bg-error-bg text-error-text hover:bg-accent-error/20';
+            return {
+                card: 'border-accent-error/35 bg-accent-error/10 hover:border-accent-error/70',
+                icon: 'text-accent-error',
+            };
         case 'purple':
-            return 'border-accent-secondary/35 bg-accent-secondary/12 text-accent-secondary hover:bg-accent-secondary/20';
+            return {
+                card: 'border-accent-secondary/35 bg-accent-secondary/10 hover:border-accent-secondary/70',
+                icon: 'text-accent-secondary',
+            };
     }
 }

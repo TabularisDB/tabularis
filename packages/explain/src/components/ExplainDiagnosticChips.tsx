@@ -45,11 +45,22 @@ const SEVERITY_ICONS: Record<ExplainDiagnosticSeverity, LucideIcon> = {
 function severityChipClass(severity: ExplainDiagnosticSeverity): string {
     switch (severity) {
         case 'critical':
-            return 'border-error-border bg-error-bg text-error-text';
+            return 'border-accent-error/35 bg-accent-error/10 text-primary';
         case 'warning':
-            return 'border-warning-border bg-warning-bg text-warning-text';
+            return 'border-accent-warning/35 bg-accent-warning/10 text-primary';
         case 'info':
             return 'border-default bg-surface-secondary/40 text-secondary';
+    }
+}
+
+function severityIconClass(severity: ExplainDiagnosticSeverity): string {
+    switch (severity) {
+        case 'critical':
+            return 'text-accent-error';
+        case 'warning':
+            return 'text-accent-warning';
+        case 'info':
+            return 'text-secondary';
     }
 }
 
@@ -98,11 +109,12 @@ export function ExplainDiagnosticChips({
                             severityChipClass(diagnostic.severity),
                         )}
                     >
-                        <Icon size={10} className="shrink-0" />
+                        <Icon
+                            size={10}
+                            className={clsx('shrink-0', severityIconClass(diagnostic.severity))}
+                        />
                         {!iconsOnly && <span className="font-medium">{label}</span>}
-                        {diagnostic.value && (
-                            <span className="font-mono opacity-90">{diagnostic.value}</span>
-                        )}
+                        {diagnostic.value && <span className="font-mono">{diagnostic.value}</span>}
                     </span>
                 );
             })}

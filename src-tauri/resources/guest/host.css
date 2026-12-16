@@ -2362,6 +2362,12 @@
       border-color: color-mix(in oklab, var(--color-accent-error) 30%, transparent);
     }
   }
+  .border-accent-error\/35 {
+    border-color: var(--color-accent-error);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-accent-error) 35%, transparent);
+    }
+  }
   .border-accent-error\/40 {
     border-color: var(--color-accent-error);
     @supports (color: color-mix(in lab, red, red)) {
@@ -2384,6 +2390,12 @@
     border-color: var(--color-accent-info);
     @supports (color: color-mix(in lab, red, red)) {
       border-color: color-mix(in oklab, var(--color-accent-info) 25%, transparent);
+    }
+  }
+  .border-accent-info\/35 {
+    border-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-accent-info) 35%, transparent);
     }
   }
   .border-accent-info\/70 {
@@ -2543,6 +2555,12 @@
     border-color: var(--color-accent-warning);
     @supports (color: color-mix(in lab, red, red)) {
       border-color: color-mix(in oklab, var(--color-accent-warning) 30%, transparent);
+    }
+  }
+  .border-accent-warning\/35 {
+    border-color: var(--color-accent-warning);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-accent-warning) 35%, transparent);
     }
   }
   .border-accent-warning\/40 {
@@ -2885,12 +2903,6 @@
     background-color: var(--color-accent-secondary);
     @supports (color: color-mix(in lab, red, red)) {
       background-color: color-mix(in oklab, var(--color-accent-secondary) 10%, transparent);
-    }
-  }
-  .bg-accent-secondary\/12 {
-    background-color: var(--color-accent-secondary);
-    @supports (color: color-mix(in lab, red, red)) {
-      background-color: color-mix(in oklab, var(--color-accent-secondary) 12%, transparent);
     }
   }
   .bg-accent-secondary\/15 {
@@ -4248,9 +4260,6 @@
   .opacity-80 {
     opacity: 80%;
   }
-  .opacity-90 {
-    opacity: 90%;
-  }
   .opacity-100 {
     opacity: 100%;
   }
@@ -5478,6 +5487,26 @@
       }
     }
   }
+  .hover\:border-accent-error\/70 {
+    &:hover {
+      @media (hover: hover) {
+        border-color: var(--color-accent-error);
+        @supports (color: color-mix(in lab, red, red)) {
+          border-color: color-mix(in oklab, var(--color-accent-error) 70%, transparent);
+        }
+      }
+    }
+  }
+  .hover\:border-accent-info\/70 {
+    &:hover {
+      @media (hover: hover) {
+        border-color: var(--color-accent-info);
+        @supports (color: color-mix(in lab, red, red)) {
+          border-color: color-mix(in oklab, var(--color-accent-info) 70%, transparent);
+        }
+      }
+    }
+  }
   .hover\:border-accent-primary {
     &:hover {
       @media (hover: hover) {
@@ -5545,6 +5574,16 @@
       }
     }
   }
+  .hover\:border-accent-secondary\/70 {
+    &:hover {
+      @media (hover: hover) {
+        border-color: var(--color-accent-secondary);
+        @supports (color: color-mix(in lab, red, red)) {
+          border-color: color-mix(in oklab, var(--color-accent-secondary) 70%, transparent);
+        }
+      }
+    }
+  }
   .hover\:border-accent-success\/40 {
     &:hover {
       @media (hover: hover) {
@@ -5561,6 +5600,16 @@
         border-color: var(--color-accent-warning);
         @supports (color: color-mix(in lab, red, red)) {
           border-color: color-mix(in oklab, var(--color-accent-warning) 50%, transparent);
+        }
+      }
+    }
+  }
+  .hover\:border-accent-warning\/70 {
+    &:hover {
+      @media (hover: hover) {
+        border-color: var(--color-accent-warning);
+        @supports (color: color-mix(in lab, red, red)) {
+          border-color: color-mix(in oklab, var(--color-accent-warning) 70%, transparent);
         }
       }
     }
@@ -5692,16 +5741,6 @@
         background-color: var(--color-accent-error);
         @supports (color: color-mix(in lab, red, red)) {
           background-color: color-mix(in oklab, var(--color-accent-error) 90%, transparent);
-        }
-      }
-    }
-  }
-  .hover\:bg-accent-info\/20 {
-    &:hover {
-      @media (hover: hover) {
-        background-color: var(--color-accent-info);
-        @supports (color: color-mix(in lab, red, red)) {
-          background-color: color-mix(in oklab, var(--color-accent-info) 20%, transparent);
         }
       }
     }
