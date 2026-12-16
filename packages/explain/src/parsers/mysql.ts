@@ -136,7 +136,10 @@ function parseMariadbFilesort(value: unknown, ids: NodeIdAllocator): ExplainNode
     return createExplainNode(id, {
         node_type: 'Filesort',
         actual_rows: asNumber(filesort['r_output_rows']),
-        actual_time_ms: asNumber(filesort['r_total_time_ms']),
+        actual_time_ms: mariadbPerLoopTimeMs(
+            asNumber(filesort['r_total_time_ms']),
+            asLoopCount(filesort['r_loops']),
+        ),
         actual_loops: asLoopCount(filesort['r_loops']),
         extra,
         children,
@@ -165,6 +168,17 @@ function parseMariadbTemporaryTable(value: unknown, ids: NodeIdAllocator): Expla
     }
 
     return createExplainNode(id, {node_type: 'Temporary Table', children});
+}
+
+/**
+ * MariaDB's `r_*_time_ms` are totals across all `r_loops`, while `r_rows` is a
+ * per-loop average. Store a per-loop time, as for every other engine:
+ * computeExplainMetrics multiplies it by the loop count. Every MariaDB node
+ * that carries a time goes through here, so a parent and its children stay on
+ * the same scale when self time is derived.
+ */
+function mariadbPerLoopTimeMs(totalMs: number | null, loops: number | null): number | null {
+    return totalMs !== null && loops !== null && loops > 0 ? totalMs / loops : totalMs;
 }
 
 /**
@@ -252,7 +266,10 @@ function parseMariadbWrapper(value: unknown, label: string, ids: NodeIdAllocator
         node_type: label,
         total_cost: asLooseNumber(obj['cost']),
         actual_rows: asNumber(obj['r_rows']) ?? asNumber(obj['r_output_rows']),
-        actual_time_ms: asNumber(obj['r_total_time_ms']),
+        actual_time_ms: mariadbPerLoopTimeMs(
+            asNumber(obj['r_total_time_ms']),
+            asLoopCount(obj['r_loops']),
+        ),
         actual_loops: asLoopCount(obj['r_loops']),
         children,
     });
@@ -468,12 +485,7 @@ export function parseMysqlQueryBlock(value: unknown, ids: NodeIdAllocator): Expl
     }
     const actualRows = asNumber(table?.['r_rows']) ?? asNumber(block['r_rows']);
     const actualLoops = asLoopCount(table?.['r_loops']) ?? asLoopCount(block['r_loops']);
-    // MariaDB's r_*_time_ms are totals across all r_loops, while r_rows is a
-    // per-loop average. Store a per-loop time, as for every other engine:
-    // computeExplainMetrics multiplies it by the loop count.
-    if (actualTimeMs !== null && actualLoops !== null && actualLoops > 0) {
-        actualTimeMs /= actualLoops;
-    }
+    actualTimeMs = mariadbPerLoopTimeMs(actualTimeMs, actualLoops);
 
     return createExplainNode(id, {
         node_type: nodeType,

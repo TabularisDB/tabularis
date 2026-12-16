@@ -500,6 +500,53 @@ describe('mysql parsers', () => {
             expect(metrics.byId.get(inner.id)?.inclusiveTimeMs).toBeCloseTo(1.698849375, 9);
             expect(metrics.totalExclusiveTimeMs).toBeCloseTo(3.499080739, 9);
         });
+
+        it('keeps a looped filesort and its table on the same scale', () => {
+            // 20 ms of filesort over 10 loops, 19 ms of it reading the table:
+            // the sort itself took 1 ms, not 181 ms.
+            const plan = parseMysqlJson(`{
+                "query_block": {
+                    "select_id": 1,
+                    "filesort": {
+                        "sort_key": "t.id",
+                        "r_loops": 10,
+                        "r_total_time_ms": 20,
+                        "r_output_rows": 5,
+                        "table": {"table_name": "t", "access_type": "ALL", "rows": 50, "r_loops": 10,
+                            "r_rows": 50, "r_table_time_ms": 15, "r_other_time_ms": 4}
+                    }
+                }
+            }`);
+            const filesort = plan.root.children[0];
+            expect(filesort.node_type).toBe('Filesort');
+            expect(filesort.actual_time_ms).toBeCloseTo(2, 9);
+
+            const metrics = computeExplainMetrics(plan);
+            expect(metrics.byId.get(filesort.id)?.inclusiveTimeMs).toBeCloseTo(20, 9);
+            expect(metrics.byId.get(filesort.id)?.exclusiveTimeMs).toBeCloseTo(1, 9);
+            expect(metrics.byId.get(filesort.children[0].id)?.inclusiveTimeMs).toBeCloseTo(19, 9);
+        });
+
+        it('stores a per-loop time for looped MariaDB wrappers', () => {
+            const plan = parseMysqlJson(`{
+                "query_block": {
+                    "select_id": 1,
+                    "read_sorted_file": {
+                        "r_loops": 4,
+                        "r_total_time_ms": 8,
+                        "filesort": {"sort_key": "t.id", "r_loops": 4, "r_total_time_ms": 6, "r_output_rows": 5,
+                            "table": {"table_name": "t", "access_type": "ALL", "rows": 5, "r_loops": 4,
+                                "r_rows": 5, "r_table_time_ms": 4}}
+                    }
+                }
+            }`);
+            const wrapper = plan.root.children[0];
+            expect(wrapper.actual_time_ms).toBeCloseTo(2, 9);
+
+            const metrics = computeExplainMetrics(plan);
+            expect(metrics.byId.get(wrapper.id)?.inclusiveTimeMs).toBeCloseTo(8, 9);
+            expect(metrics.byId.get(wrapper.id)?.exclusiveTimeMs).toBeCloseTo(2, 9);
+        });
     });
 
     describe('parseMysqlTabularRows', () => {
