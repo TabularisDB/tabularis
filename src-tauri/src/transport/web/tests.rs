@@ -3282,13 +3282,75 @@ async fn assert_expired_session_cleanup(connect_websocket: bool) {
 }
 
 #[tokio::test]
-async fn rejects_rpc_body_delayed_until_after_session_cleanup() {
+async fn answers_401_at_session_expiry_while_the_rpc_body_is_outstanding() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("index.html"), "Tabularis").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let base_url = format!("http://{address}");
+    let (security, bootstrap) = LocalSessionSecurity::new(
+        base_url.clone(),
+        LocalSessionSecurityConfig {
+            session_ttl: Duration::from_millis(500),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let issued = security.consume_bootstrap(bootstrap.expose()).unwrap();
+    let authenticated = security.authenticate(&issued.cookie_value).unwrap();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let server = tokio::spawn(server::serve(
+        listener,
+        temp.path().to_path_buf(),
+        security,
+        test_application(temp.path()),
+        async move {
+            let _ = shutdown_rx.await;
+        },
+    ));
+    let mut stream = BufReader::new(tokio::net::TcpStream::connect(address).await.unwrap());
+    stream.get_mut().write_all(format!(
+        "POST /api/v1/rpc/register_active_connection HTTP/1.1\r\nHost: {address}\r\nOrigin: {base_url}\r\nCookie: tabularis_session={}\r\nx-tabularis-csrf: {}\r\nContent-Type: application/json\r\nContent-Length: 45\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+        issued.cookie_value, authenticated.csrf_token,
+    ).as_bytes()).await.unwrap();
+    // The interim response proves the authorized handler is waiting for the body.
+    let mut interim = String::new();
+    tokio::time::timeout(Duration::from_secs(2), stream.read_line(&mut interim))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(interim.starts_with("HTTP/1.1 100 Continue"), "{interim}");
+    interim.clear();
+    stream.read_line(&mut interim).await.unwrap();
+    assert_eq!(interim, "\r\n");
+
+    // The body never arrives, so only the session expiry can end the request.
+    let mut response = String::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        response.starts_with("HTTP/1.1 401 Unauthorized"),
+        "{response}"
+    );
+    shutdown_tx.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn rejects_rpc_body_delayed_until_after_session_cleanup() {
+    use tower::ServiceExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("index.html"), "Tabularis").unwrap();
+    let address = "127.0.0.1:4321";
     let base_url = format!("http://{address}");
     let (security, bootstrap) = LocalSessionSecurity::new(
         base_url.clone(),
@@ -3307,33 +3369,32 @@ async fn rejects_rpc_body_delayed_until_after_session_cleanup() {
         .lock()
         .unwrap()
         .insert(owner, Default::default());
-    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let server = tokio::spawn(server::serve(
-        listener,
+    let (router, state) = server::router(
         temp.path().to_path_buf(),
+        temp.path().to_path_buf(),
+        temp.path().join("plugins"),
         security,
         test_application_with_state(temp.path(), application_state.clone()),
-        async move {
-            let _ = shutdown_rx.await;
-        },
-    ));
-    let body = r#"{"connectionId":"expired-session-connection"}"#;
-    let mut stream = BufReader::new(tokio::net::TcpStream::connect(address).await.unwrap());
-    stream.get_mut().write_all(format!(
-        "POST /api/v1/rpc/register_active_connection HTTP/1.1\r\nHost: {address}\r\nOrigin: {base_url}\r\nCookie: tabularis_session={}\r\nx-tabularis-csrf: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
-        issued.cookie_value, authenticated.csrf_token, body.len(),
-    ).as_bytes()).await.unwrap();
-    // The interim response proves the authorized handler is waiting for the body.
-    let mut interim = String::new();
-    tokio::time::timeout(Duration::from_secs(2), stream.read_line(&mut interim))
-        .await
-        .unwrap()
+        WebEventBus::default(),
+        Arc::default(),
+        crate::application::ManagedConnectionPolicy::standalone(),
+        None,
+    );
+    let reclaimer = tokio::spawn(server::reclaim_expired_sessions(state));
+    // The body is a stream the test releases by hand, so its arrival is not tied to socket timing.
+    let (body_tx, body_rx) =
+        futures::channel::mpsc::unbounded::<Result<bytes::Bytes, std::io::Error>>();
+    let request = axum::http::Request::post("/api/v1/rpc/register_active_connection")
+        .header(HOST, address)
+        .header(ORIGIN, base_url)
+        .header(COOKIE, format!("tabularis_session={}", issued.cookie_value))
+        .header("x-tabularis-csrf", authenticated.csrf_token.as_str())
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from_stream(body_rx))
         .unwrap();
-    assert!(interim.starts_with("HTTP/1.1 100 Continue"), "{interim}");
-    interim.clear();
-    stream.read_line(&mut interim).await.unwrap();
-    assert_eq!(interim, "\r\n");
-    tokio::time::timeout(Duration::from_secs(2), async {
+    let response = tokio::spawn(router.oneshot(request));
+
+    tokio::time::timeout(Duration::from_secs(5), async {
         while application_state
             .web_active_connections
             .lock()
@@ -3345,14 +3406,18 @@ async fn rejects_rpc_body_delayed_until_after_session_cleanup() {
     })
     .await
     .expect("session cleanup did not run");
+    // Expiry may already have dropped the receiver, which makes the send fail.
+    let _ = body_tx.unbounded_send(Ok(bytes::Bytes::from(
+        r#"{"connectionId":"expired-session-connection"}"#,
+    )));
+    body_tx.close_channel();
 
-    // Expiry may already have closed the socket; otherwise submit the late body.
-    let _ = stream.get_mut().write_all(body.as_bytes()).await;
-    let mut response = String::new();
-    tokio::time::timeout(Duration::from_secs(2), stream.read_to_string(&mut response))
+    let response = tokio::time::timeout(Duration::from_secs(5), response)
         .await
         .unwrap()
+        .unwrap()
         .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
     assert!(
         !application_state
             .web_active_connections
@@ -3361,16 +3426,7 @@ async fn rejects_rpc_body_delayed_until_after_session_cleanup() {
             .contains_key(&owner),
         "the delayed RPC recreated state after session cleanup"
     );
-    assert!(
-        response.starts_with("HTTP/1.1 401 Unauthorized"),
-        "{response}"
-    );
-    shutdown_tx.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(2), server)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+    reclaimer.abort();
 }
 
 #[tokio::test]

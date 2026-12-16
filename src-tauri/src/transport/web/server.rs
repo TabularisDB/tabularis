@@ -79,7 +79,7 @@ pub struct WebServerOptions {
 }
 
 #[derive(Clone)]
-struct WebServerState {
+pub(super) struct WebServerState {
     security: LocalSessionSecurity,
     rpc: RpcDispatcher,
     events: WebEventBus,
@@ -477,7 +477,7 @@ where
     }
 }
 
-async fn reclaim_expired_sessions(state: WebServerState) {
+pub(super) async fn reclaim_expired_sessions(state: WebServerState) {
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
     interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -490,7 +490,7 @@ async fn reclaim_expired_sessions(state: WebServerState) {
     }
 }
 
-fn router(
+pub(super) fn router(
     web_root: PathBuf,
     data_dir: PathBuf,
     plugins_dir: PathBuf,
