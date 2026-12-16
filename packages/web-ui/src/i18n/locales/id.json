@@ -2554,6 +2554,10 @@
       "runCell": "Jalankan Sel",
       "execution": {
         "runAffected": "Jalankan sel yang terpengaruh",
+        "runAbove": "Jalankan sel di atas (tanpa sel ini)",
+        "runBelow": "Jalankan sel di bawah (tanpa sel ini)",
+        "noneAbove": "Tidak ada sel SQL aktif yang berisi di atas sel ini",
+        "noneBelow": "Tidak ada sel SQL aktif yang berisi di bawah sel ini",
         "busy": "Notebook sedang dijalankan.",
         "complete": "Notebook selesai dijalankan",
         "preflightFailed": "Notebook berhenti sebelum menjalankan SQL",
@@ -2564,6 +2568,7 @@
         "duplicate": "{{cell}}: {{reference}} adalah alias untuk lebih dari satu sel.",
         "disabled": "{{cell}} memerlukan {{reference}}, yang dinonaktifkan. Aktifkan lalu coba lagi.",
         "unsupported": "{{cell}}: {{reference}} tidak dapat digunakan: driver koneksi ini tidak mendeklarasikan dialek SQL, sehingga hasil sel tidak dapat ditambahkan ke kuerinya.",
+        "outsideRange": "{{cell}} membutuhkan {{prerequisite}}, yang berada di luar sel yang dijalankan dan belum punya hasil terbaru. Jalankan {{prerequisite}} dulu, atau gunakan Jalankan Semua.",
         "guardDenied": "Kueri tidak disetujui.",
         "unconfirmedWrite": "Hasil penulisan tidak dapat dikonfirmasi. Periksa database sebelum menjalankan sel ini lagi.",
         "blockedBy": "diblokir oleh",

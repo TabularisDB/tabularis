@@ -2527,6 +2527,10 @@
       "runCell": "Chạy ô",
       "execution": {
         "runAffected": "Chạy các ô bị ảnh hưởng",
+        "runAbove": "Chạy các ô phía trên (không gồm ô này)",
+        "runBelow": "Chạy các ô phía dưới (không gồm ô này)",
+        "noneAbove": "Không có ô SQL nào đang bật và có nội dung phía trên ô này",
+        "noneBelow": "Không có ô SQL nào đang bật và có nội dung phía dưới ô này",
         "busy": "Notebook đang chạy.",
         "complete": "Đã chạy xong notebook",
         "preflightFailed": "Đã dừng chạy notebook trước khi thực thi SQL",
@@ -2537,6 +2541,7 @@
         "duplicate": "{{cell}}: {{reference}} là bí danh của nhiều ô.",
         "disabled": "{{cell}} cần {{reference}}, nhưng ô này đang bị tắt. Hãy bật ô đó rồi thử lại.",
         "unsupported": "{{cell}}: Không thể dùng {{reference}}: trình điều khiển của kết nối này không khai báo phương ngữ SQL, nên không thể thêm kết quả của ô vào truy vấn.",
+        "outsideRange": "{{cell}} cần {{prerequisite}}, nhưng ô đó nằm ngoài các ô đang chạy và chưa có kết quả mới. Hãy chạy {{prerequisite}} trước hoặc dùng Chạy tất cả.",
         "guardDenied": "Truy vấn không được chấp thuận.",
         "unconfirmedWrite": "Không thể xác nhận kết quả ghi. Hãy kiểm tra cơ sở dữ liệu trước khi chạy lại ô này.",
         "blockedBy": "bị chặn bởi",

@@ -2465,6 +2465,10 @@
       "runCell": "Ejecutar Celda",
       "execution": {
         "runAffected": "Ejecutar celdas afectadas",
+        "runAbove": "Ejecutar celdas de arriba (sin esta celda)",
+        "runBelow": "Ejecutar celdas de abajo (sin esta celda)",
+        "noneAbove": "No hay celdas SQL activadas y no vacías encima de esta celda",
+        "noneBelow": "No hay celdas SQL activadas y no vacías debajo de esta celda",
         "busy": "El cuaderno ya se está ejecutando.",
         "complete": "Ejecución del cuaderno completada",
         "preflightFailed": "Se detuvo la ejecución del cuaderno antes de ejecutar SQL",
@@ -2475,6 +2479,7 @@
         "duplicate": "{{cell}}: {{reference}} es el alias de más de una celda.",
         "disabled": "{{cell}} necesita {{reference}}, que está desactivada. Actívala y vuelve a intentarlo.",
         "unsupported": "{{cell}}: {{reference}} no se puede usar: el controlador de esta conexión no declara un dialecto SQL, así que no se puede añadir el resultado de una celda a su consulta.",
+        "outsideRange": "{{cell}} necesita {{prerequisite}}, que está fuera de las celdas que se ejecutan y no tiene un resultado actual. Ejecuta primero {{prerequisite}} o usa Ejecutar Todo.",
         "guardDenied": "La consulta no se aprobó.",
         "unconfirmedWrite": "No se pudo confirmar el resultado de la escritura. Revisa la base de datos antes de volver a ejecutar esta celda.",
         "blockedBy": "se bloqueó por",

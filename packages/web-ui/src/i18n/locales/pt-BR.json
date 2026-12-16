@@ -2543,6 +2543,10 @@
       "runCell": "Executar Célula",
       "execution": {
         "runAffected": "Executar células afetadas",
+        "runAbove": "Executar células acima (exceto esta)",
+        "runBelow": "Executar células abaixo (exceto esta)",
+        "noneAbove": "Nenhuma célula SQL ativada e não vazia acima desta célula",
+        "noneBelow": "Nenhuma célula SQL ativada e não vazia abaixo desta célula",
         "busy": "Já há uma execução do notebook em andamento.",
         "complete": "Execução do notebook concluída",
         "preflightFailed": "A execução do notebook foi interrompida antes de executar SQL",
@@ -2553,6 +2557,7 @@
         "duplicate": "{{cell}}: {{reference}} é o alias de mais de uma célula.",
         "disabled": "{{cell}} depende de {{reference}}, que está desativada. Ative-a e tente novamente.",
         "unsupported": "{{cell}}: {{reference}} não pode ser usado: o driver desta conexão não declara um dialeto SQL, então o resultado de uma célula não pode ser adicionado à consulta.",
+        "outsideRange": "{{cell}} precisa de {{prerequisite}}, que está fora das células em execução e não tem um resultado atual. Execute {{prerequisite}} primeiro ou use Executar Tudo.",
         "guardDenied": "A consulta não foi aprovada.",
         "unconfirmedWrite": "Não foi possível confirmar o resultado da gravação. Verifique o banco de dados antes de executar esta célula novamente.",
         "blockedBy": "foi bloqueada por",
