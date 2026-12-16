@@ -52,6 +52,14 @@ describe('importKeys', () => {
         expect(importKeys([column('id', true), column('email')], indexes)).toEqual([['id']]);
     });
 
+    it('leaves out primary keys backed by a prefix index', () => {
+        const indexes = [
+            index('PRIMARY', 'code', {is_primary: true, prefix_length: 3}),
+        ];
+
+        expect(importKeys([column('code', true)], indexes)).toEqual([]);
+    });
+
     it('is empty for a table without a primary or unique key', () => {
         expect(importKeys([column('a'), column('b')], [])).toEqual([]);
     });
