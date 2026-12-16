@@ -211,6 +211,7 @@ fn index(name: &str, column: &str, seq: i32, unique: bool, expression: bool) -> 
         seq_in_index: seq,
         is_expression: expression,
         is_partial: false,
+        prefix_length: None,
     }
 }
 
@@ -231,6 +232,10 @@ fn unique_keys_are_the_primary_key_and_column_unique_indexes() {
         Index {
             is_partial: true,
             ..index("active_name", "name", 1, true, false)
+        },
+        Index {
+            prefix_length: Some(3),
+            ..index("code_prefix", "code", 1, true, false)
         },
     ];
     assert_eq!(
@@ -311,12 +316,18 @@ fn one_unique_index_counts_the_expression_and_partial_ones() {
         is_partial: true,
         ..index("uq_active_email", "email", 1, true, false)
     };
+    let prefix = || Index {
+        prefix_length: Some(3),
+        ..index("uq_email_prefix", "email", 1, true, false)
+    };
     let plain = || index("ix_email", "email", 1, false, false);
 
     assert!(has_one_unique_index(&columns, &[primary(), plain()]));
     assert!(!has_one_unique_index(&columns, &[primary(), functional()]));
     assert!(!has_one_unique_index(&columns, &[primary(), partial()]));
+    assert!(!has_one_unique_index(&columns, &[primary(), prefix()]));
     // A primary key known from the columns only still counts.
     assert!(!has_one_unique_index(&columns, &[functional()]));
+    assert!(!has_one_unique_index(&columns, &[prefix()]));
     assert!(has_one_unique_index(&columns, &[plain()]));
 }
