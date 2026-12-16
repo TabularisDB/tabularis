@@ -281,6 +281,26 @@ export function ResultChart({
                     })}
                 </div>
 
+                {chartType === 'bar' && (
+                    <button
+                        type="button"
+                        aria-pressed={!!effective.showValues}
+                        // Stored with the chart, so it applies to the rows already loaded.
+                        onClick={() =>
+                            onConfigChange({...effective, showValues: !effective.showValues})
+                        }
+                        className={clsx(
+                            'px-1.5 py-0.5 rounded border transition-colors',
+                            FOCUS_RING,
+                            effective.showValues
+                                ? 'border-strong bg-surface-secondary text-primary'
+                                : 'border-default text-muted hover:text-primary hover:bg-surface-secondary',
+                        )}
+                    >
+                        {t('editor.resultChart.showValues')}
+                    </button>
+                )}
+
                 <div className="flex items-center gap-1.5">
                     <label htmlFor={xSelectId} className="text-muted font-medium">
                         {t('editor.resultChart.xAxis')}
@@ -402,6 +422,7 @@ export function ResultChart({
                         labelFormat={labelFormat}
                         animate={!reducedMotion}
                         xName={xName}
+                        showValues={effective.showValues}
                     />
                 </figure>
             )}

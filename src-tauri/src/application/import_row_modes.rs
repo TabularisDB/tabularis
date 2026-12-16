@@ -81,7 +81,7 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
         }
         parts.sort_by_key(|i| i.seq_in_index);
         let key: Vec<String> = parts.iter().map(|i| i.column_name.clone()).collect();
-        if !keys.iter().any(|k| same_columns(k, &key)) {
+        if !keys.iter().any(|k| same_names(k, &key)) {
             keys.push(key);
         }
     }
@@ -104,10 +104,25 @@ pub fn has_one_unique_index(columns: &[TableColumn], indexes: &[Index]) -> bool 
     names.len() <= 1
 }
 
-fn same_columns(a: &[String], b: &[String]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .all(|x| b.iter().any(|y| x.eq_ignore_ascii_case(y)))
+/// Whether `a` and `b` list the same column names, in any order. Names are
+/// compared exactly: `"id"` and `"ID"` can be two columns of one table.
+fn same_names(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().all(|x| b.contains(x))
+}
+
+/// The one of `keys` that `requested` names: an exact match, or else the only
+/// key that matches when case is ignored.
+fn find_key<'a>(requested: &[String], keys: &'a [Vec<String>]) -> Option<&'a Vec<String>> {
+    if let Some(key) = keys.iter().find(|k| same_names(k, requested)) {
+        return Some(key);
+    }
+    let mut matching = keys.iter().filter(|k| {
+        k.len() == requested.len()
+            && requested
+                .iter()
+                .all(|x| k.iter().any(|y| x.eq_ignore_ascii_case(y)))
+    });
+    matching.next().filter(|_| matching.next().is_none())
 }
 
 /// Checks an import in `mode` against the table's unique keys and returns the
@@ -121,17 +136,23 @@ pub fn check(
     keys: &[Vec<String>],
     rows: &[Vec<Option<String>>],
 ) -> Result<Vec<usize>, String> {
-    if !keys.iter().any(|k| same_columns(k, key_columns)) {
+    let Some(table_key) = find_key(key_columns, keys) else {
         return Err(format!(
             "The key ({}) is not a primary or unique key of the table",
             key_columns.join(", ")
         ));
-    }
+    };
     let mut positions = Vec::with_capacity(key_columns.len());
     for key in key_columns {
+        // Look the column up by the name the table gives it, so a column
+        // that differs from it only in case is not taken for the key.
+        let name = table_key
+            .iter()
+            .find(|c| *c == key)
+            .or_else(|| table_key.iter().find(|c| c.eq_ignore_ascii_case(key)));
         let position = columns
             .iter()
-            .position(|c| c.eq_ignore_ascii_case(key))
+            .position(|c| Some(c) == name)
             .ok_or_else(|| format!("The key column '{key}' is not mapped in the import"))?;
         positions.push(position);
     }

@@ -23,6 +23,11 @@ interface NotebookCellWrapperProps {
     onMoveDown: () => void;
     onRun: () => void;
     onRunAffected?: () => void;
+    /** Run the enabled SQL cells above or below this one. */
+    onRunAbove?: () => void;
+    canRunAbove?: boolean;
+    onRunBelow?: () => void;
+    canRunBelow?: boolean;
     isRunBusy?: boolean;
     runDisabled?: boolean;
     onDuplicate?: () => void;
@@ -59,6 +64,10 @@ function CellControls({
     onMoveDown,
     onRun,
     onRunAffected,
+    onRunAbove,
+    canRunAbove,
+    onRunBelow,
+    canRunBelow,
     isRunBusy,
     runDisabled,
     onDuplicate,
@@ -102,6 +111,10 @@ function CellControls({
                 onRunAffected={
                     cell.type === 'sql' && cell.content.trim() ? onRunAffected : undefined
                 }
+                onRunAbove={onRunAbove}
+                canRunAbove={canRunAbove}
+                onRunBelow={onRunBelow}
+                canRunBelow={canRunBelow}
                 isRunBusy={isRunBusy}
                 runDisabled={runDisabled}
                 onTogglePreview={

@@ -9,7 +9,8 @@ use std::str::FromStr;
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
-    RoutineParameter, ServerSession, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    RoutineParameter, ServerSession, ServerSessionWaitsResult, TableColumn, TableInfo, TableSchema,
+    TriggerInfo, ViewInfo,
 };
 
 /// One column of a [`CopyRows`] page: its name and the driver's own type name
@@ -296,6 +297,9 @@ pub struct DriverCapabilities {
     pub user_management: bool,
     #[serde(default, alias = "serverSessions")]
     pub server_sessions: bool,
+    /// Supports reporting lock-wait blocking relationships between server sessions.
+    #[serde(default, alias = "serverSessionBlockingChains")]
+    pub server_session_blocking_chains: bool,
     /// Supports managing stored routines (run with parameters, create from
     /// template, edit definition, drop). Requires `routines` to be useful;
     /// plugins opt in via their manifest. Defaults to `false`.
@@ -1558,6 +1562,13 @@ pub trait DatabaseDriver: Send + Sync {
         _params: &ConnectionParams,
     ) -> Result<Vec<ServerSession>, String> {
         Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn list_server_session_waits(
+        &self,
+        _params: &ConnectionParams,
+    ) -> Result<ServerSessionWaitsResult, String> {
+        Ok(ServerSessionWaitsResult::unsupported())
     }
 
     async fn cancel_server_session(

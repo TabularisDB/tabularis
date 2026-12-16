@@ -1,3 +1,7 @@
+use crate::ai_activity::{has_multiple_statements, has_multiple_statements_for_capabilities};
+use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
+use crate::drivers::sql_syntax::SqlSyntax;
+
 /// Check if a query is a SELECT statement.
 ///
 /// Leading SQL comments are stripped before checking, matching
@@ -130,6 +134,53 @@ pub fn is_explainable_query_for(query: &str, hash_comments: bool) -> bool {
         || upper.starts_with("WITH")
         || upper.starts_with("TABLE")
         || upper.starts_with("MERGE")
+}
+
+/// Error returned when an EXPLAIN target holds more than one statement.
+pub const EXPLAIN_MULTIPLE_STATEMENTS: &str =
+    "EXPLAIN runs on a single statement. Remove the other statements and try again.";
+
+/// Error returned when an EXPLAIN target is not a statement EXPLAIN accepts.
+pub const EXPLAIN_NOT_EXPLAINABLE: &str = "EXPLAIN is only supported for DML statements (SELECT, INSERT, UPDATE, DELETE, REPLACE). DDL statements like CREATE, DROP, or ALTER cannot be explained.";
+
+/// Check that `query` is exactly one statement that EXPLAIN accepts, as a
+/// driver declaring `capabilities` would read it.
+///
+/// Drivers build their EXPLAIN by prefixing the query (`EXPLAIN … {query}`).
+/// A second statement after a `;` would then run as itself on drivers that
+/// execute every statement of a string (SQLite, MySQL over the text
+/// protocol), and a target that starts with `ANALYZE` or `EXPLAIN` would turn
+/// the prefix into `EXPLAIN ANALYZE`, which executes. Both are refused here,
+/// before any driver sees the query. The statement count fails closed: a `;`
+/// that any of the driver's lexer profiles sees as a separator counts.
+pub fn check_explainable_statement(
+    query: &str,
+    capabilities: &DriverCapabilities,
+) -> Result<(), String> {
+    let hash_comments = SqlSyntax::resolve(capabilities).hash_comments;
+    if has_multiple_statements_for_capabilities(query, Some(capabilities)) {
+        return Err(EXPLAIN_MULTIPLE_STATEMENTS.to_string());
+    }
+    if !is_explainable_query_for(query, hash_comments) {
+        return Err(EXPLAIN_NOT_EXPLAINABLE.to_string());
+    }
+    Ok(())
+}
+
+/// [`check_explainable_statement`] for a built-in driver that knows its own
+/// `dialect` and comment rules but has no capabilities at hand.
+pub fn check_explainable_statement_for_dialect(
+    query: &str,
+    dialect: SqlDialect,
+    hash_comments: bool,
+) -> Result<(), String> {
+    if has_multiple_statements(query, Some(dialect)) {
+        return Err(EXPLAIN_MULTIPLE_STATEMENTS.to_string());
+    }
+    if !is_explainable_query_for(query, hash_comments) {
+        return Err(EXPLAIN_NOT_EXPLAINABLE.to_string());
+    }
+    Ok(())
 }
 
 /// Calculate offset for pagination

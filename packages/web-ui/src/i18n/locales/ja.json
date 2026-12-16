@@ -2500,6 +2500,10 @@
       "runCell": "セルを実行",
       "execution": {
         "runAffected": "影響を受けるセルを実行",
+        "runAbove": "上のセルを実行 (このセルを除く)",
+        "runBelow": "下のセルを実行 (このセルを除く)",
+        "noneAbove": "このセルより上に、有効で空でない SQL セルはありません",
+        "noneBelow": "このセルより下に、有効で空でない SQL セルはありません",
         "busy": "ノートブックはすでに実行中です。",
         "complete": "ノートブックの実行が完了しました",
         "preflightFailed": "SQL を実行する前にノートブックの実行を中止しました",
@@ -2510,6 +2514,7 @@
         "duplicate": "{{cell}}: {{reference}} は複数のセルのエイリアスです。",
         "disabled": "{{cell}} の前提セル {{reference}} が無効です。有効にしてから再試行してください。",
         "unsupported": "{{cell}}: {{reference}} は使えません: この接続のドライバーは SQL 方言を宣言していないため、セルの結果をクエリに追加できません。",
+        "outsideRange": "{{cell}} には {{prerequisite}} が必要ですが、実行範囲の外にあり、最新の結果がありません。先に {{prerequisite}} を実行するか、すべて実行を使ってください。",
         "guardDenied": "クエリは承認されませんでした。",
         "unconfirmedWrite": "書き込みの結果を確認できませんでした。このセルを再実行する前にデータベースを確認してください。",
         "blockedBy": "をブロックした前提セル:",
@@ -2795,6 +2800,8 @@
       "typeArea": "面",
       "typeScatter": "散布図",
       "typePie": "円",
+      "showValues": "値を表示",
+      "valuesHidden": "値を非表示: 棒が狭すぎます",
       "xAxis": "X 軸",
       "yAxis": "Y 軸",
       "rowNumber": "行番号",
@@ -4222,7 +4229,8 @@
       "state": "状態",
       "duration": "経過時間",
       "statement": "現在のステートメント",
-      "actions": "操作"
+      "actions": "操作",
+      "blocking": "ブロッキング"
     },
     "queryModal": {
       "title": "セッション #{{id}} — 現在のステートメント"
@@ -4234,6 +4242,26 @@
     "confirmTerminate": {
       "title": "サーバーセッションを終了しますか？",
       "message": "セッション #{{id}}（ユーザー: {{user}}）を終了しますか？現在のクエリと接続は強制的に閉じられます。"
+    },
+    "blocking": {
+      "sectionLabel": "ブロッキングチェーン",
+      "chainTitle": "ブロッキングチェーン",
+      "upstreamGroupLabel": "上流のブロッキングセッション",
+      "headLabel": "先頭:",
+      "headTag": "先頭",
+      "cycleBadge": "循環",
+      "cycleNotice": "これらのセッション間でロック待ちの循環が検出されました。単一のルートブロッカーを特定できません。",
+      "missingSession": "非表示",
+      "missingNotice": "ブロッカーセッション {{ids}} は現在のセッション一覧にありません（終了したか、より高い権限が必要な可能性があります）。",
+      "blockingSessionsLabel": "ブロック中:",
+      "waitingOnSingle": "#{{id}} を待機中",
+      "waitingOnMultiple": "{{count}} 件を待機中",
+      "blockingCount": "{{count}} 件をブロック中",
+      "inspectSession": "セッション #{{id}} を確認",
+      "noActiveStatement": "このセッションで報告されているアクティブなステートメントはありません。",
+      "unsupportedNotice": "このデータベースドライバーはブロッキングチェーンの追跡に対応していません。",
+      "insufficientPrivilegesNotice": "現在のデータベース権限ではブロッキングチェーンのメタデータを取得できません。",
+      "unavailableNotice": "このサーバーでは現在ブロッキングチェーンのメタデータを利用できません。"
     }
   }
 }
