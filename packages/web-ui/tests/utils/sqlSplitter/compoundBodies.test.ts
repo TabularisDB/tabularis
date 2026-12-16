@@ -197,6 +197,78 @@ describe('compound statement bodies', () => {
             ).toEqual(['CREATE FUNCTION f() RETURNS INT RETURN @begin', 'SELECT 1']);
         });
 
+        it('reads handler conditions, defaults and spaced names', () => {
+            const cases = [
+                // `DEFAULT CASE … END` is an expression, not a CASE statement.
+                'CREATE PROCEDURE p() BEGIN DECLARE x INT DEFAULT CASE WHEN TRUE THEN 1 ELSE 0 END; SELECT x; END',
+                // A handler's statement starts after all of its conditions.
+                "CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR SQLSTATE VALUE '23000', 1062, NOT FOUND BEGIN SELECT 1; END; SELECT 2; END",
+                'CREATE PROCEDURE p() BEGIN DECLARE CONTINUE HANDLER FOR SQLEXCEPTION SET @x = CASE WHEN TRUE THEN 1 ELSE 0 END; SELECT 1; END',
+                'CREATE PROCEDURE p() BEGIN DECLARE CONTINUE HANDLER FOR SQLWARNING CASE WHEN TRUE THEN SELECT 1; END CASE; SELECT 2; END',
+                // `END--1` subtracts; `--` needs a space to start a comment.
+                'CREATE PROCEDURE p() BEGIN SET @x = CASE WHEN TRUE THEN 1 ELSE 0 END--1; IF @x THEN SET @x = 0; END IF; END',
+                'CREATE PROCEDURE p() BEGIN SELECT t . end FROM (SELECT 1 AS `end`) AS t; END',
+            ];
+            for (const procedure of cases) {
+                expect(splitQueries(`${procedure}; SELECT 3`, 'mysql')).toEqual([
+                    procedure,
+                    'SELECT 3',
+                ]);
+            }
+        });
+
+        it('reads a keyword after a comment that ends with a period', () => {
+            const cases = [
+                'CREATE PROCEDURE p()\nBEGIN\n  -- Inner block.\n  BEGIN\n    SELECT 1;\n  END;\n  SELECT 2;\nEND',
+                'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  # Done.\nEND',
+                'CREATE PROCEDURE p() -- Does things.\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND',
+                'CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR `my_cond` BEGIN SELECT 1; END; SELECT 2; END',
+                'CREATE PROCEDURE p() BEGIN SELECT t.`a` FROM t; IF 1 THEN BEGIN SELECT 1; END; END IF; END',
+                'CREATE PROCEDURE p() BEGIN /*!50000 SELECT 1 */; SELECT 2; END',
+                'CREATE PROCEDURE p(x INT) BEGIN IF x > 1. THEN BEGIN SELECT 1; END; END IF; SELECT 2; END',
+                'CREATE PROCEDURE p() BEGIN SET @x = CASE WHEN TRUE THEN 1. ELSE 0. END; SELECT 2; END',
+            ];
+            for (const procedure of cases) {
+                expect(splitQueries(`${procedure};\nSELECT 3`, 'mysql')).toEqual([
+                    procedure,
+                    'SELECT 3',
+                ]);
+            }
+            const trigger =
+                'CREATE TRIGGER t AFTER INSERT ON x -- Log it.\nBEGIN\n  INSERT INTO l VALUES (1);\n  -- Done.\nEND';
+            expect(splitQueries(`${trigger};\nSELECT 3`, 'sqlite')).toEqual([trigger, 'SELECT 3']);
+            const fn =
+                'CREATE FUNCTION f() RETURNS int LANGUAGE sql\n-- Body.\nBEGIN ATOMIC\n  SELECT 1;\n  SELECT 2;\nEND';
+            expect(splitQueries(`${fn};\nSELECT 3`, 'postgres')).toEqual([fn, 'SELECT 3']);
+        });
+
+        it('reads a parameter named begin in a function without a body block', () => {
+            expect(
+                splitQueries(
+                    'CREATE FUNCTION f(begin INT) RETURNS INT DETERMINISTIC RETURN begin; SELECT 1;',
+                    'mysql',
+                ),
+            ).toEqual([
+                'CREATE FUNCTION f(begin INT) RETURNS INT DETERMINISTIC RETURN begin',
+                'SELECT 1',
+            ]);
+            expect(
+                splitQueries(
+                    'CREATE FUNCTION f(begin INT) RETURNS INT RETURN 1 + begin; SELECT 1;',
+                    'mysql',
+                ),
+            ).toEqual(['CREATE FUNCTION f(begin INT) RETURNS INT RETURN 1 + begin', 'SELECT 1']);
+            expect(
+                splitQueries(
+                    'CREATE FUNCTION f(begin INT) RETURNS INT RETURN 1 + begin / 2; SELECT 1;',
+                    'mysql',
+                ),
+            ).toEqual([
+                'CREATE FUNCTION f(begin INT) RETURNS INT RETURN 1 + begin / 2',
+                'SELECT 1',
+            ]);
+        });
+
         it('reads long routine headers', () => {
             const procedure =
                 'CREATE OR REPLACE DEFINER = root@localhost PROCEDURE p() BEGIN SELECT 1; SELECT 2; END';
