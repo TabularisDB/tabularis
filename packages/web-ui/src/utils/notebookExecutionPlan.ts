@@ -56,13 +56,19 @@ function rangeIndices(cells: NotebookCell[], index: number, range: NotebookRunRa
     return indices;
 }
 
-/** Whether Run above or Run below from the cell at `index` has an enabled SQL cell to run. */
-export function hasNotebookRangeTargets(
-    cells: NotebookCell[],
-    index: number,
-    range: NotebookRunRange,
-): boolean {
-    return rangeIndices(cells, index, range).some((i) => !cells[i].isDisabled);
+/**
+ * The first and last enabled, non-empty SQL cells (-1 when there is none).
+ * Run above from cell `i` has a target when `first < i`; Run below when `last > i`.
+ */
+export function runnableCellBounds(cells: NotebookCell[]): {first: number; last: number} {
+    let first = -1;
+    let last = -1;
+    cells.forEach((cell, index) => {
+        if (!isSqlCell(cell) || cell.isDisabled) return;
+        if (first < 0) first = index;
+        last = index;
+    });
+    return {first, last};
 }
 
 // Only numeric literals with optional aliases. Even a plain projection may

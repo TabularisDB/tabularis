@@ -387,11 +387,6 @@ describe('NotebookCellWrapper run affected action', () => {
 describe('NotebookCellWrapper run above and run below actions', () => {
     const above = 'editor.notebook.execution.runAbove';
     const below = 'editor.notebook.execution.runBelow';
-    const cells = [
-        {id: 'cell-1', type: 'sql' as const, content: 'SELECT 1'},
-        {id: 'cell-2', type: 'sql' as const, content: 'SELECT * FROM widgets'},
-        {id: 'cell-3', type: 'markdown' as const, content: '# Notes'},
-    ];
 
     it('runs each side through the keyboard, with a visible focus style', async () => {
         const onRunAbove = vi.fn();
@@ -400,10 +395,10 @@ describe('NotebookCellWrapper run above and run below actions', () => {
         render(
             <NotebookCellWrapper
                 {...makeProps()}
-                cells={[...cells, {id: 'cell-4', type: 'sql', content: 'SELECT 4'}]}
-                totalCells={4}
                 onRunAbove={onRunAbove}
+                canRunAbove
                 onRunBelow={onRunBelow}
+                canRunBelow
             />,
         );
         for (const [label, action] of [
@@ -419,24 +414,23 @@ describe('NotebookCellWrapper run above and run below actions', () => {
         }
     });
 
-    it('disables a side with no enabled SQL cell and says why', () => {
+    it('disables a side with nothing to run and says why', () => {
         const onRunBelow = vi.fn();
         render(
             <NotebookCellWrapper
                 {...makeProps()}
-                cells={[{...cells[0], isDisabled: true}, cells[1], cells[2]]}
                 onRunAbove={vi.fn()}
+                canRunAbove={false}
                 onRunBelow={onRunBelow}
+                canRunBelow={false}
             />,
         );
-        expect(screen.getByRole('button', {name: above})).toHaveAttribute(
-            'title',
-            'editor.notebook.execution.noneAbove',
-        );
+        const up = screen.getByRole('button', {name: above});
+        expect(up).toBeDisabled();
+        expect(up).toHaveAttribute('title', 'editor.notebook.execution.noneAbove');
         const button = screen.getByRole('button', {name: below});
         expect(button).toBeDisabled();
         expect(button).toHaveAttribute('title', 'editor.notebook.execution.noneBelow');
-        expect(screen.getByRole('button', {name: above})).toBeDisabled();
         fireEvent.click(button);
         expect(onRunBelow).not.toHaveBeenCalled();
     });
@@ -447,9 +441,10 @@ describe('NotebookCellWrapper run above and run below actions', () => {
             <NotebookCellWrapper
                 {...props}
                 cell={{id: 'cell-2', type: 'markdown', content: '# Notes'}}
-                cells={[cells[0], {id: 'cell-2', type: 'markdown', content: '# Notes'}, cells[0]]}
                 onRunAbove={vi.fn()}
+                canRunAbove
                 onRunBelow={vi.fn()}
+                canRunBelow
             />,
         );
         expect(screen.getByRole('button', {name: above})).toBeEnabled();
@@ -458,9 +453,10 @@ describe('NotebookCellWrapper run above and run below actions', () => {
             <NotebookCellWrapper
                 {...props}
                 cell={{...props.cell, isDisabled: true}}
-                cells={[cells[0], {...cells[1], isDisabled: true}, {...cells[0], id: 'cell-3'}]}
                 onRunAbove={vi.fn()}
+                canRunAbove
                 onRunBelow={vi.fn()}
+                canRunBelow
                 isRunBusy
             />,
         );

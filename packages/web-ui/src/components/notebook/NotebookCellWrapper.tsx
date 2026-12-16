@@ -6,7 +6,6 @@ import type {ResolvedQuery} from '@/utils/notebookVariables';
 import type {AliasChangeCheck, ReferenceSuggestion} from '@/utils/notebookAlias';
 import {restoreFromHistory, getHistorySize} from '@/utils/notebookHistory';
 import {isCellIncludedInReport} from '@/utils/notebook';
-import {hasNotebookRangeTargets} from '@/utils/notebookExecutionPlan';
 import {NotebookCellHeader} from './NotebookCellHeader';
 import {SqlCell} from './SqlCell';
 import {MarkdownCell} from './MarkdownCell';
@@ -24,9 +23,11 @@ interface NotebookCellWrapperProps {
     onMoveDown: () => void;
     onRun: () => void;
     onRunAffected?: () => void;
-    /** Run the enabled SQL cells above or below this one (needs `cells`). */
+    /** Run the enabled SQL cells above or below this one. */
     onRunAbove?: () => void;
+    canRunAbove?: boolean;
     onRunBelow?: () => void;
+    canRunBelow?: boolean;
     isRunBusy?: boolean;
     runDisabled?: boolean;
     onDuplicate?: () => void;
@@ -64,8 +65,9 @@ function CellControls({
     onRun,
     onRunAffected,
     onRunAbove,
+    canRunAbove,
     onRunBelow,
-    cells,
+    canRunBelow,
     isRunBusy,
     runDisabled,
     onDuplicate,
@@ -110,9 +112,9 @@ function CellControls({
                     cell.type === 'sql' && cell.content.trim() ? onRunAffected : undefined
                 }
                 onRunAbove={onRunAbove}
-                canRunAbove={!!cells && hasNotebookRangeTargets(cells, index, 'above')}
+                canRunAbove={canRunAbove}
                 onRunBelow={onRunBelow}
-                canRunBelow={!!cells && hasNotebookRangeTargets(cells, index, 'below')}
+                canRunBelow={canRunBelow}
                 isRunBusy={isRunBusy}
                 runDisabled={runDisabled}
                 onTogglePreview={

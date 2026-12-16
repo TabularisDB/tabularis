@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vitest';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 import {
     buildNotebookExecutionPlan,
-    hasNotebookRangeTargets,
+    runnableCellBounds,
     type NotebookRunRequest,
 } from '@/utils/notebookExecutionPlan';
 import {resolveParams} from '@/utils/notebookParams';
@@ -343,14 +343,15 @@ describe('buildNotebookExecutionPlan for Run above and Run below', () => {
             kind: 'ready',
             plan: {steps: [], skipped: 0},
         });
-        expect(hasNotebookRangeTargets(cells, 0, 'above')).toBe(false);
-        expect(hasNotebookRangeTargets(cells, 0, 'below')).toBe(true);
-        expect(hasNotebookRangeTargets(cells, 2, 'above')).toBe(true);
-        expect(hasNotebookRangeTargets(cells, 2, 'below')).toBe(false);
-        // Markdown in the range, and disabled or blank SQL, leave nothing to run.
+        // Run above from cell i has a target when first < i, Run below when last > i.
+        expect(runnableCellBounds(cells)).toEqual({first: 0, last: 2});
+        // Markdown, and disabled or blank SQL, leave nothing to run.
         const idle = [notes, sql('off', 'SELECT 2', {isDisabled: true}), sql('blank', ''), notes];
-        expect(hasNotebookRangeTargets(idle, 3, 'above')).toBe(false);
-        expect(hasNotebookRangeTargets(idle, 0, 'below')).toBe(false);
+        expect(runnableCellBounds(idle)).toEqual({first: -1, last: -1});
+        expect(runnableCellBounds([notes, sql('only', 'SELECT 1'), notes])).toEqual({
+            first: 1,
+            last: 1,
+        });
     });
 
     it('reuses a usable input outside the range without running it', () => {

@@ -53,6 +53,7 @@ import {
 import {
     buildNotebookExecutionPlan,
     isEffectFreeNotebookQuery,
+    runnableCellBounds,
     type NotebookRunRequest,
 } from '@/utils/notebookExecutionPlan';
 import {
@@ -404,6 +405,7 @@ function NotebookContent({
     }, [tab.notebookId, tab.title]);
 
     const cells = notebook?.cells ?? [];
+    const runnable = useMemo(() => runnableCellBounds(notebook?.cells ?? []), [notebook?.cells]);
     const isExecuting = isRunning || cells.some((c) => c.isLoading);
     const canDelete = isActive && viewMode === 'edit' && !isExecuting && !dangerousQuery;
     const deleteIndex =
@@ -1585,7 +1587,9 @@ function NotebookContent({
                                         runPlan({mode: 'affected', cellId: cell.id})
                                     }
                                     onRunAbove={() => runPlan({mode: 'above', cellId: cell.id})}
+                                    canRunAbove={runnable.first >= 0 && runnable.first < index}
                                     onRunBelow={() => runPlan({mode: 'below', cellId: cell.id})}
+                                    canRunBelow={runnable.last > index}
                                     isRunBusy={isExecuting}
                                     runDisabled={actionPending}
                                     onDuplicate={() => duplicateCell(cell.id)}
