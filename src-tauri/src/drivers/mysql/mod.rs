@@ -803,6 +803,7 @@ pub async fn get_indexes(
                     0
                 }) as i32,
                 is_expression,
+                is_partial: false,
             }
         })
         .collect())
@@ -1649,17 +1650,32 @@ async fn exec_on_mysql_conn(
     if is_select && limit.is_some() {
         let l = limit.unwrap();
 
-        final_query = crate::drivers::common::build_paginated_query_for(
-            query,
-            l,
-            page,
-            crate::drivers::common::ScanRules {
-                hash_comments: *HASH_COMMENTS,
-                line_comment_requires_space: true,
-                backslash_escapes: true,
-                negative_limit_unbounded: false,
-            },
-        );
+        use crate::drivers::common::{build_paginated_query_for, ScanRules};
+        let rules = ScanRules {
+            hash_comments: *HASH_COMMENTS,
+            line_comment_requires_space: true,
+            backslash_escapes: true,
+            dollar_quoting: false,
+            negative_limit_unbounded: false,
+        };
+        let mut paginated = build_paginated_query_for(query, l, page, rules);
+        if query.contains('\\') {
+            let without_escapes = build_paginated_query_for(
+                query,
+                l,
+                page,
+                ScanRules {
+                    backslash_escapes: false,
+                    ..rules
+                },
+            );
+            // Check the session that will run the query only when the two
+            // interpretations disagree on how to rewrite the page.
+            if paginated != without_escapes && conn_no_backslash_escapes(conn).await? {
+                paginated = without_escapes;
+            }
+        }
+        final_query = paginated;
 
         pagination = Some(Pagination {
             page,
@@ -1873,6 +1889,61 @@ pub async fn execute_batch(
         }
         results.push(res);
     }
+    run.release();
+    Ok(results)
+}
+
+/// Runs `queries` in one transaction on one connection. At the first failure
+/// the transaction is rolled back and that error is returned; if the rollback
+/// fails too, the connection is closed rather than pooled. A table the queries
+/// write to whose storage engine has no transactions (MyISAM) is refused
+/// before any of them runs, as in [`execute_transactional_batch`]: `ROLLBACK`
+/// would not undo its earlier writes.
+pub async fn execute_in_transaction(
+    params: &ConnectionParams,
+    queries: &[String],
+    schema: Option<&str>,
+) -> Result<Vec<QueryResult>, String> {
+    let mut run = acquire_mysql_conn(params, schema).await?;
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    let mut preflight_text = text;
+    if text.enabled {
+        match conn_no_backslash_escapes(run.conn()).await {
+            Ok(no_bs) => preflight_text.no_backslash_escapes = no_bs,
+            Err(error) => {
+                run.release();
+                return Err(error);
+            }
+        }
+    }
+    if let Err(error) =
+        ensure_transactional_mysql_engines(run.conn(), preflight_text, schema, queries).await
+    {
+        run.release();
+        return Err(error);
+    }
+    run.exec_within_query_timeout(params, "START TRANSACTION", None, 1, text)
+        .await??;
+    let mut results = Vec::with_capacity(queries.len());
+    for query in queries {
+        match run
+            .exec_within_query_timeout(params, query, None, 1, text)
+            .await
+        {
+            Ok(Ok(result)) => results.push(result),
+            Ok(Err(error)) | Err(error) => {
+                if let Ok(Ok(_)) = run
+                    .exec_within_query_timeout(params, "ROLLBACK", None, 1, text)
+                    .await
+                {
+                    run.release();
+                }
+                return Err(error);
+            }
+        }
+    }
+    run.exec_within_query_timeout(params, "COMMIT", None, 1, text)
+        .await??;
     run.release();
     Ok(results)
 }
@@ -3041,6 +3112,7 @@ impl DatabaseDriver for MysqlDriver {
         routine_type: &str,
         args: &[crate::models::RoutineCallArg],
         _schema: Option<&str>,
+        _identity_args: Option<&str>,
     ) -> Result<String, String> {
         Ok(routines::routine_call_sql(routine_name, routine_type, args))
     }
@@ -3136,6 +3208,15 @@ impl DatabaseDriver for MysqlDriver {
         on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
     ) -> Result<Vec<crate::models::BatchStatementResult>, String> {
         execute_batch(params, queries, limit, page, schema, on_progress).await
+    }
+
+    async fn execute_in_transaction(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+    ) -> Result<Vec<crate::models::QueryResult>, String> {
+        execute_in_transaction(params, queries, schema).await
     }
 
     async fn execute_transactional_batch(

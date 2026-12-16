@@ -58,6 +58,8 @@ fn new_arrivals_import(add_columns: Vec<ColumnDefinition>) -> ClipboardImportReq
         create_table: true,
         if_exists: IfExistsStrategy::Fail,
         add_columns,
+        row_mode: RowMode::Insert,
+        key_columns: Vec::new(),
     }
 }
 
@@ -273,4 +275,242 @@ fn declared_boolean_literals_cover_columns_the_import_created() {
         ),
         "('KB-101', 'Keyboard', '89.90', 1, '2026-09-02')"
     );
+}
+
+mod row_modes {
+    use super::*;
+    use crate::drivers::sqlite::SqliteDriver;
+    use crate::models::{ConnectionParams, DatabaseSelection};
+
+    /// A SQLite file with `items` keyed by (org, code), holding (1, a) and (1, c).
+    async fn items() -> (ConnectionParams, tempfile::NamedTempFile) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let params = ConnectionParams {
+            driver: "sqlite".to_string(),
+            database: DatabaseSelection::Single(file.path().to_str().unwrap().to_string()),
+            ..Default::default()
+        };
+        crate::drivers::sqlite::execute_in_transaction(
+            &params,
+            &[
+                "CREATE TABLE items (org INTEGER, code TEXT, name TEXT NOT NULL, PRIMARY KEY (org, code))".into(),
+                "INSERT INTO items VALUES (1, 'a', 'Old A'), (1, 'c', 'Old C')".into(),
+            ],
+        )
+        .await
+        .unwrap();
+        (params, file)
+    }
+
+    fn import(mode: RowMode, rows: Vec<[Option<&str>; 3]>) -> ClipboardImportRequest {
+        ClipboardImportRequest {
+            connection_id: "c1".into(),
+            table_name: "items".into(),
+            schema: None,
+            columns: vec![
+                column("org", "INTEGER"),
+                column("code", "TEXT"),
+                column("name", "TEXT"),
+            ],
+            rows: rows
+                .into_iter()
+                .map(|row| row.map(|cell| cell.map(String::from)).to_vec())
+                .collect(),
+            create_table: false,
+            if_exists: IfExistsStrategy::Fail,
+            add_columns: Vec::new(),
+            row_mode: mode,
+            key_columns: vec!["org".into(), "code".into()],
+        }
+    }
+
+    async fn run(
+        params: &ConnectionParams,
+        req: &ClipboardImportRequest,
+    ) -> Result<ClipboardImportResult, String> {
+        insert_rows(
+            &SqliteDriver::new(),
+            params,
+            req,
+            None,
+            "\"items\"",
+            "\"",
+            false,
+        )
+        .await
+    }
+
+    async fn table(params: &ConnectionParams) -> Vec<(String, String)> {
+        let result = crate::drivers::sqlite::execute_query(
+            params,
+            "SELECT code, name FROM items ORDER BY code",
+            None,
+            1,
+        )
+        .await
+        .unwrap();
+        result
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r[0].as_str().unwrap().to_string(),
+                    r[1].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn pairs(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    fn new_a_and_b(mode: RowMode) -> ClipboardImportRequest {
+        import(
+            mode,
+            vec![
+                [Some("1"), Some("a"), Some("New A")],
+                [Some("1"), Some("b"), Some("New B")],
+            ],
+        )
+    }
+
+    fn counts(result: &ClipboardImportResult) -> (usize, usize, usize) {
+        (
+            result.rows_inserted,
+            result.rows_updated,
+            result.rows_skipped,
+        )
+    }
+
+    #[tokio::test]
+    async fn update_changes_only_the_rows_whose_composite_key_exists() {
+        let (params, _file) = items().await;
+        let result = run(&params, &new_a_and_b(RowMode::Update)).await.unwrap();
+        assert_eq!(counts(&result), (0, 1, 1));
+        assert_eq!(
+            table(&params).await,
+            pairs(&[("a", "New A"), ("c", "Old C")])
+        );
+    }
+
+    #[tokio::test]
+    async fn upsert_updates_existing_rows_and_inserts_the_rest() {
+        let (params, _file) = items().await;
+        let result = run(&params, &new_a_and_b(RowMode::Upsert)).await.unwrap();
+        assert_eq!(counts(&result), (1, 1, 0));
+        assert_eq!(
+            table(&params).await,
+            pairs(&[("a", "New A"), ("b", "New B"), ("c", "Old C")])
+        );
+    }
+
+    #[tokio::test]
+    async fn skip_inserts_only_the_rows_whose_key_is_new() {
+        let (params, _file) = items().await;
+        let result = run(&params, &new_a_and_b(RowMode::Skip)).await.unwrap();
+        assert_eq!(counts(&result), (1, 0, 1));
+        assert_eq!(
+            table(&params).await,
+            pairs(&[("a", "Old A"), ("b", "New B"), ("c", "Old C")])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_row_leaves_its_whole_batch_unwritten() {
+        let (params, _file) = items().await;
+        let req = import(
+            RowMode::Update,
+            vec![
+                [Some("1"), Some("a"), Some("New A")],
+                [Some("1"), Some("c"), None],
+            ],
+        );
+        let error = run(&params, &req).await.unwrap_err();
+        assert!(error.contains("NOT NULL"), "{error}");
+        assert_eq!(
+            table(&params).await,
+            pairs(&[("a", "Old A"), ("c", "Old C")])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_key_that_is_not_a_table_key_is_refused_before_writing() {
+        let (params, _file) = items().await;
+        let mut req = new_a_and_b(RowMode::Upsert);
+        req.key_columns = vec!["code".into()];
+        let error = run(&params, &req).await.unwrap_err();
+        assert!(error.contains("not a primary or unique key"), "{error}");
+        assert_eq!(
+            table(&params).await,
+            pairs(&[("a", "Old A"), ("c", "Old C")])
+        );
+    }
+
+    /// The update-then-insert statements that drivers without a native upsert
+    /// get, run on SQLite: the same rows come out as with ON CONFLICT.
+    #[tokio::test]
+    async fn a_row_whose_width_differs_from_the_columns_is_refused_before_writing() {
+        for rows in [
+            vec![vec![Some("1".to_string()), Some("a".to_string())]],
+            vec![vec![
+                Some("1".to_string()),
+                Some("a".to_string()),
+                Some("New A".to_string()),
+                Some("extra".to_string()),
+            ]],
+        ] {
+            let (params, _file) = items().await;
+            let mut req = import(RowMode::Update, vec![]);
+            let width = rows[0].len();
+            req.rows = rows;
+            let error = run(&params, &req).await.unwrap_err();
+            assert_eq!(error, format!("Row 1 has {width} values for 3 columns"),);
+            assert_eq!(
+                table(&params).await,
+                pairs(&[("a", "Old A"), ("c", "Old C")])
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_fallback_statements_upsert_and_skip_like_on_conflict() {
+        for (mode, want) in [
+            (
+                RowMode::Upsert,
+                [("a", "New A"), ("b", "New B"), ("c", "Old C")],
+            ),
+            (
+                RowMode::Skip,
+                [("a", "Old A"), ("b", "New B"), ("c", "Old C")],
+            ),
+        ] {
+            let (params, _file) = items().await;
+            let columns = ["\"org\"", "\"code\"", "\"name\""]
+                .map(String::from)
+                .to_vec();
+            let rows = vec![
+                ["1", "'a'", "'New A'"].map(String::from).to_vec(),
+                ["1", "'b'", "'New B'"].map(String::from).to_vec(),
+            ];
+            let batch = Batch {
+                table: "\"items\"",
+                columns: &columns,
+                key: &[0, 1],
+                rows: &rows,
+            };
+            let statements = import_row_modes::write_statements(
+                mode,
+                import_row_modes::Strategy::UpdateThenInsert,
+                None,
+                &batch,
+            );
+            crate::drivers::sqlite::execute_in_transaction(&params, &statements)
+                .await
+                .unwrap();
+            assert_eq!(table(&params).await, pairs(&want), "{mode:?}");
+        }
+    }
 }

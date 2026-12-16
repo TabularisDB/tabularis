@@ -311,10 +311,24 @@ async fn rpc_snapshots_isolate_types_dialect_and_sql_fallbacks() {
     );
     let args: Vec<RoutineCallArg> = Vec::new();
     let sql = two
-        .build_routine_call_sql(&mysql, "example", "PROCEDURE", &args, None)
+        .build_routine_call_sql(&mysql, "example", "PROCEDURE", &args, None, None)
         .await
         .unwrap();
     assert!(sql.contains("`example`"), "{sql}");
+    for signature in ["x numeric", ""] {
+        let sql = one
+            .build_routine_call_sql(
+                &pg,
+                "example",
+                "FUNCTION",
+                &args,
+                Some("public"),
+                Some(signature),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sql, format!("fixture signature: {signature}"));
+    }
     driver.shutdown().await;
 }
 

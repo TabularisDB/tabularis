@@ -50,6 +50,53 @@ fn test_server_config() -> (String, u16, String, String, MySqlConnectOptions) {
 
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn pagination_uses_the_connections_current_sql_mode() {
+    let (host, port, username, password, _) = test_server_config();
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single("information_schema".into()),
+        ssl_mode: Some("required".into()),
+        connection_id: Some(format!("test-pagination-{}", uuid::Uuid::new_v4().simple())),
+        ..Default::default()
+    };
+
+    let outcome = AssertUnwindSafe(async {
+        for (mode, query, length) in [
+            ("NO_BACKSLASH_ESCAPES", r"SELECT LENGTH('a\') LIMIT 5", 2),
+            ("", r"SELECT LENGTH('a\'b') LIMIT 5", 3),
+        ] {
+            // The batch uses one connection for SET and SELECT.
+            let queries = [
+                format!("SET SESSION sql_mode = '{mode}'"),
+                query.to_string(),
+            ];
+            let results = mysql::execute_batch(&params, &queries, Some(100), 1, None, None)
+                .await
+                .expect("run the batch");
+            assert!(results[0].error.is_none(), "{:?}", results[0].error);
+            let result = results[1]
+                .result
+                .as_ref()
+                .unwrap_or_else(|| panic!("{mode}: {:?}", results[1].error));
+            assert_eq!(result.rows, vec![vec![serde_json::json!(length)]]);
+            assert!(!result.pagination.as_ref().unwrap().has_more);
+        }
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool(&params).await;
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
     let (host, port, username, password, options) = test_server_config();
 

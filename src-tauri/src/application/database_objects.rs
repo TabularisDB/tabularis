@@ -109,6 +109,8 @@ pub enum DatabaseObjectCommand {
         routine_type: String,
         args: Vec<RoutineCallArg>,
         schema: Option<String>,
+        database: Option<String>,
+        identity_args: Option<String>,
     },
     GetRoutineCreateTemplate {
         connection_id: String,
@@ -478,6 +480,8 @@ pub async fn execute(
             routine_type,
             args,
             schema,
+            database,
+            identity_args,
         } => json(
             build_routine_call_sql(
                 runtime,
@@ -487,6 +491,8 @@ pub async fn execute(
                 routine_type,
                 args,
                 schema,
+                database,
+                identity_args,
             )
             .await?,
         ),
@@ -1037,6 +1043,7 @@ pub async fn get_routine_definition(
         .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn build_routine_call_sql(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
@@ -1045,9 +1052,11 @@ pub async fn build_routine_call_sql(
     routine_type: String,
     args: Vec<RoutineCallArg>,
     schema: Option<String>,
+    database: Option<String>,
+    identity_args: Option<String>,
 ) -> Result<String, String> {
     let (driver, params) =
-        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+        connected_driver_and_params(runtime, session_id, connection_id, database).await?;
     driver
         .build_routine_call_sql(
             &params,
@@ -1055,6 +1064,7 @@ pub async fn build_routine_call_sql(
             &routine_type,
             &args,
             schema.as_deref(),
+            identity_args.as_deref(),
         )
         .await
 }

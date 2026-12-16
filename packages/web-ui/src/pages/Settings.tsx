@@ -345,7 +345,12 @@ export const Settings = () => {
             </nav>
 
             {/* Content */}
-            <div className="flex-1 overflow-auto">
+            <div
+                className={clsx(
+                    'flex-1 overflow-auto',
+                    activeTab === 'shortcuts' && '[scrollbar-gutter:stable]',
+                )}
+            >
                 <div className="max-w-5xl mx-auto p-8">
                     {activePluginId ? (
                         <PluginSettingsPage key={activePluginId} pluginId={activePluginId} />
