@@ -2857,6 +2857,8 @@
       "typeArea": "Area",
       "typeScatter": "Scatter",
       "typePie": "Pie",
+      "showValues": "Show values",
+      "valuesHidden": "Values hidden: bars too narrow",
       "xAxis": "X axis",
       "yAxis": "Y axis",
       "rowNumber": "Row number",

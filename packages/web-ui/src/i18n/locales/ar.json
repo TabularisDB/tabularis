@@ -2930,6 +2930,8 @@
       "typeArea": "مساحي",
       "typeScatter": "مبعثر",
       "typePie": "دائري",
+      "showValues": "إظهار القيم",
+      "valuesHidden": "القيم مخفية: الأعمدة ضيقة جدًا",
       "xAxis": "المحور X",
       "yAxis": "المحور Y",
       "rowNumber": "رقم الصف",
