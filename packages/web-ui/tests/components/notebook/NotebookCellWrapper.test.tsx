@@ -384,6 +384,90 @@ describe('NotebookCellWrapper run affected action', () => {
     });
 });
 
+describe('NotebookCellWrapper run above and run below actions', () => {
+    const above = 'editor.notebook.execution.runAbove';
+    const below = 'editor.notebook.execution.runBelow';
+
+    it('runs each side through the keyboard, with a visible focus style', async () => {
+        const onRunAbove = vi.fn();
+        const onRunBelow = vi.fn();
+        const user = userEvent.setup();
+        render(
+            <NotebookCellWrapper
+                {...makeProps()}
+                onRunAbove={onRunAbove}
+                canRunAbove
+                onRunBelow={onRunBelow}
+                canRunBelow
+            />,
+        );
+        for (const [label, action] of [
+            [above, onRunAbove],
+            [below, onRunBelow],
+        ] as const) {
+            const button = screen.getByRole('button', {name: label});
+            expect(button).toHaveClass('focus-visible:outline-focus');
+            expect(button).toHaveAttribute('title', label);
+            button.focus();
+            await user.keyboard('{Enter}');
+            expect(action).toHaveBeenCalledOnce();
+        }
+    });
+
+    it('disables a side with nothing to run and says why', () => {
+        const onRunBelow = vi.fn();
+        render(
+            <NotebookCellWrapper
+                {...makeProps()}
+                onRunAbove={vi.fn()}
+                canRunAbove={false}
+                onRunBelow={onRunBelow}
+                canRunBelow={false}
+            />,
+        );
+        const up = screen.getByRole('button', {name: above});
+        expect(up).toBeDisabled();
+        expect(up).toHaveAttribute('title', 'editor.notebook.execution.noneAbove');
+        const button = screen.getByRole('button', {name: below});
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', 'editor.notebook.execution.noneBelow');
+        fireEvent.click(button);
+        expect(onRunBelow).not.toHaveBeenCalled();
+    });
+
+    it('offers both sides on a Markdown or disabled cell, and blocks them while a run is busy', () => {
+        const props = makeProps();
+        const {rerender} = render(
+            <NotebookCellWrapper
+                {...props}
+                cell={{id: 'cell-2', type: 'markdown', content: '# Notes'}}
+                onRunAbove={vi.fn()}
+                canRunAbove
+                onRunBelow={vi.fn()}
+                canRunBelow
+            />,
+        );
+        expect(screen.getByRole('button', {name: above})).toBeEnabled();
+        expect(screen.getByRole('button', {name: below})).toBeEnabled();
+        rerender(
+            <NotebookCellWrapper
+                {...props}
+                cell={{...props.cell, isDisabled: true}}
+                onRunAbove={vi.fn()}
+                canRunAbove
+                onRunBelow={vi.fn()}
+                canRunBelow
+                isRunBusy
+            />,
+        );
+        for (const label of [above, below]) {
+            const button = screen.getByRole('button', {name: label});
+            expect(button).toBeDisabled();
+            expect(button).toHaveAttribute('title', 'editor.notebook.execution.busy');
+        }
+    });
+});
+
 describe('NotebookCellWrapper duplicate action', () => {
     const label = 'editor.notebook.duplicateCellToEnd';
 

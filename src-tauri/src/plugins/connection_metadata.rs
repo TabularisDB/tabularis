@@ -30,6 +30,7 @@ pub struct ConnectionCapabilityOverrides {
     pub triggers: Option<bool>,
     pub user_management: Option<bool>,
     pub server_sessions: Option<bool>,
+    pub server_session_blocking_chains: Option<bool>,
     pub routine_management: Option<bool>,
     pub identifier_quote: Option<String>,
     /// An unknown dialect is ignored with a warning, keeping the manifest's.
@@ -67,6 +68,7 @@ impl ConnectionCapabilityOverrides {
             triggers,
             user_management,
             server_sessions,
+            server_session_blocking_chains,
             routine_management,
             identifier_quote,
             alter_primary_key,

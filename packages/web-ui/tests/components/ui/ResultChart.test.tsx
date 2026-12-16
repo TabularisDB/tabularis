@@ -1,6 +1,7 @@
 import {describe, it, expect, vi} from 'vitest';
 import {chooseOption, openSelect, optionLabels} from '../../support/select';
 import {fireEvent, render, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {ResultChart} from '@/components/ui/ResultChart';
 import type {QueryResult} from '@/types/editor';
 import {ROW_NUMBER, type ResultChartConfig} from '@/utils/resultChart';
@@ -40,10 +41,11 @@ interface MockPlotProps {
     series: {key: string; name: string; color: string; dash?: string; shape?: string}[];
     animate: boolean;
     xName?: string;
+    showValues?: boolean;
 }
 
 vi.mock('@/components/ui/ResultChartPlot', () => ({
-    ResultChartPlot: ({type, data, series, animate, xName}: MockPlotProps) => (
+    ResultChartPlot: ({type, data, series, animate, xName, showValues}: MockPlotProps) => (
         <div
             data-testid={`${type}-chart`}
             data-points={data.length}
@@ -53,6 +55,7 @@ vi.mock('@/components/ui/ResultChartPlot', () => ({
             data-shapes={series.map((s) => s.shape ?? 'none').join(',')}
             data-x-name={xName}
             data-animate={String(animate)}
+            data-show-values={String(!!showValues)}
         />
     ),
 }));
@@ -128,6 +131,61 @@ describe('ResultChart', () => {
             valueIndices: [2],
             columns: sales.columns,
         });
+    });
+
+    it('reaches the value label toggle and flips it from the keyboard (#1866)', async () => {
+        const user = userEvent.setup();
+        const onConfigChange = vi.fn();
+        render(<ResultChart result={sales} config={null} onConfigChange={onConfigChange} />);
+        const toggle = screen.getByRole('button', {name: 'editor.resultChart.showValues'});
+        expect(toggle.className).toContain('focus-visible:outline-focus');
+        while (document.activeElement !== toggle) await user.tab();
+        await user.keyboard('{Enter}');
+        expect(onConfigChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({showValues: true}),
+        );
+        await user.keyboard(' ');
+        expect(onConfigChange).toHaveBeenCalledTimes(2);
+    });
+
+    it('toggles bar value labels in the stored config (#1866)', () => {
+        const onConfigChange = vi.fn();
+        const {rerender} = render(
+            <ResultChart result={sales} config={null} onConfigChange={onConfigChange} />,
+        );
+        const toggle = screen.getByRole('button', {name: 'editor.resultChart.showValues'});
+        expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.getByTestId('bar-chart')).toHaveAttribute('data-show-values', 'false');
+        fireEvent.click(toggle);
+        const shown = {
+            type: 'bar',
+            labelIndex: 1,
+            valueIndices: [2],
+            columns: sales.columns,
+            showValues: true,
+        } satisfies ResultChartConfig;
+        expect(onConfigChange).toHaveBeenLastCalledWith(shown);
+
+        rerender(<ResultChart result={sales} config={shown} onConfigChange={onConfigChange} />);
+        expect(screen.getByRole('button', {name: 'editor.resultChart.showValues'})).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(screen.getByTestId('bar-chart')).toHaveAttribute('data-show-values', 'true');
+
+        // Other types hide the toggle and keep the Y columns.
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultChart.typeLine'}));
+        expect(onConfigChange).toHaveBeenLastCalledWith({...shown, type: 'line'});
+        rerender(
+            <ResultChart
+                result={sales}
+                config={{...shown, type: 'line'}}
+                onConfigChange={onConfigChange}
+            />,
+        );
+        expect(
+            screen.queryByRole('button', {name: 'editor.resultChart.showValues'}),
+        ).not.toBeInTheDocument();
     });
 
     it('picks the X column through a labelled select', () => {
