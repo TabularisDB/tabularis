@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@source '../../explain/src';
 
 @font-face {
     font-family: 'JetBrains Mono ExtraBold';
