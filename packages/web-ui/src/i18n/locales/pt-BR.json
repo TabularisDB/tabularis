@@ -2543,6 +2543,10 @@
       "runCell": "Executar Célula",
       "execution": {
         "runAffected": "Executar células afetadas",
+        "runAbove": "Executar células acima (exceto esta)",
+        "runBelow": "Executar células abaixo (exceto esta)",
+        "noneAbove": "Nenhuma célula SQL ativada e não vazia acima desta célula",
+        "noneBelow": "Nenhuma célula SQL ativada e não vazia abaixo desta célula",
         "busy": "Já há uma execução do notebook em andamento.",
         "complete": "Execução do notebook concluída",
         "preflightFailed": "A execução do notebook foi interrompida antes de executar SQL",
@@ -2553,6 +2557,7 @@
         "duplicate": "{{cell}}: {{reference}} é o alias de mais de uma célula.",
         "disabled": "{{cell}} depende de {{reference}}, que está desativada. Ative-a e tente novamente.",
         "unsupported": "{{cell}}: {{reference}} não pode ser usado: o driver desta conexão não declara um dialeto SQL, então o resultado de uma célula não pode ser adicionado à consulta.",
+        "outsideRange": "{{cell}} precisa de {{prerequisite}}, que está fora das células em execução e não tem um resultado atual. Execute {{prerequisite}} primeiro ou use Executar Tudo.",
         "guardDenied": "A consulta não foi aprovada.",
         "unconfirmedWrite": "Não foi possível confirmar o resultado da gravação. Verifique o banco de dados antes de executar esta célula novamente.",
         "blockedBy": "foi bloqueada por",
@@ -4341,7 +4346,8 @@
       "state": "Estado",
       "duration": "Duração",
       "statement": "Instrução atual",
-      "actions": "Ações"
+      "actions": "Ações",
+      "blocking": "Bloqueio"
     },
     "queryModal": {
       "title": "Sessão #{{id}} — Instrução atual"
@@ -4353,6 +4359,26 @@
     "confirmTerminate": {
       "title": "Encerrar sessão do servidor?",
       "message": "Encerrar a sessão #{{id}} (usuário: {{user}})? A consulta atual e a conexão serão fechadas à força."
+    },
+    "blocking": {
+      "sectionLabel": "Cadeia de bloqueio",
+      "chainTitle": "Cadeia de bloqueio",
+      "upstreamGroupLabel": "Sessões bloqueadoras anteriores",
+      "headLabel": "Origem:",
+      "headTag": "origem",
+      "cycleBadge": "Ciclo",
+      "cycleNotice": "Um ciclo de espera de bloqueio foi detectado entre essas sessões; não é possível determinar uma única sessão raiz.",
+      "missingSession": "não visível",
+      "missingNotice": "A(s) sessão(ões) bloqueadora(s) {{ids}} não estão na lista atual (podem ter sido encerradas ou exigir privilégios maiores).",
+      "blockingSessionsLabel": "Bloqueando:",
+      "waitingOnSingle": "Aguardando #{{id}}",
+      "waitingOnMultiple": "Aguardando {{count}}",
+      "blockingCount": "Bloqueando {{count}}",
+      "inspectSession": "Inspecionar sessão #{{id}}",
+      "noActiveStatement": "Nenhuma instrução ativa relatada para esta sessão.",
+      "unsupportedNotice": "O rastreamento de cadeias de bloqueio não é suportado por este driver de banco de dados.",
+      "insufficientPrivilegesNotice": "Os metadados de cadeia de bloqueio estão indisponíveis com os privilégios atuais do banco de dados.",
+      "unavailableNotice": "Os metadados de cadeia de bloqueio estão indisponíveis neste servidor no momento."
     }
   }
 }

@@ -2562,6 +2562,10 @@
       "runCell": "Run Cell",
       "execution": {
         "runAffected": "Run affected cells",
+        "runAbove": "Run cells above (excluding this cell)",
+        "runBelow": "Run cells below (excluding this cell)",
+        "noneAbove": "No enabled, non-empty SQL cells above this cell",
+        "noneBelow": "No enabled, non-empty SQL cells below this cell",
         "busy": "A notebook run is already in progress.",
         "complete": "Notebook run complete",
         "preflightFailed": "Notebook run stopped before executing SQL",
@@ -2572,6 +2576,7 @@
         "duplicate": "{{cell}}: {{reference}} is the alias of more than one cell.",
         "disabled": "{{cell}} needs {{reference}}, which is disabled. Enable it and try again.",
         "unsupported": "{{cell}}: {{reference}} cannot be used: this connection's driver does not declare an SQL dialect, so a cell result cannot be added to its query.",
+        "outsideRange": "{{cell}} needs {{prerequisite}}, which is outside the cells being run and has no up-to-date output. Run {{prerequisite}} first, or use Run All.",
         "guardDenied": "The query was not approved.",
         "unconfirmedWrite": "The write outcome could not be confirmed. Check the database before running this cell again.",
         "blockedBy": "was blocked by",
@@ -4337,7 +4342,8 @@
       "state": "State",
       "duration": "Duration",
       "statement": "Current Statement",
-      "actions": "Actions"
+      "actions": "Actions",
+      "blocking": "Blocking"
     },
     "queryModal": {
       "title": "Session #{{id}} — Current Statement"
@@ -4349,6 +4355,28 @@
     "confirmTerminate": {
       "title": "Terminate server session?",
       "message": "Terminate session #{{id}} (user: {{user}})? Its current query and connection will be forcefully closed."
+    },
+    "blocking": {
+      "sectionLabel": "Blocking chain",
+      "chainTitle": "Blocking chain",
+      "upstreamGroupLabel": "Upstream blocking sessions",
+      "headLabel": "Head:",
+      "headTag": "head",
+      "cycleBadge": "Cycle",
+      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "missingSession": "not visible",
+      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "blockingSessionsLabel": "Blocking:",
+      "waitingOnSingle": "Waiting on #{{id}}",
+      "waitingOnMultiple_one": "Waiting on {{count}} session",
+      "waitingOnMultiple_other": "Waiting on {{count}} sessions",
+      "blockingCount_one": "Blocking {{count}} session",
+      "blockingCount_other": "Blocking {{count}} sessions",
+      "inspectSession": "Inspect session #{{id}}",
+      "noActiveStatement": "No active statement reported for this session.",
+      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
+      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
+      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
     }
   }
 }

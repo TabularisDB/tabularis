@@ -2458,6 +2458,10 @@
       "runCell": "运行单元格",
       "execution": {
         "runAffected": "运行受影响的单元格",
+        "runAbove": "运行上方单元格（不含此单元格）",
+        "runBelow": "运行下方单元格（不含此单元格）",
+        "noneAbove": "此单元格上方没有已启用且非空的 SQL 单元格",
+        "noneBelow": "此单元格下方没有已启用且非空的 SQL 单元格",
         "busy": "已有笔记本运行正在进行。",
         "complete": "笔记本运行完成",
         "preflightFailed": "已在执行 SQL 前停止笔记本运行",
@@ -2468,6 +2472,7 @@
         "duplicate": "{{cell}}: {{reference}} 是多个单元格的别名。",
         "disabled": "{{cell}} 依赖的 {{reference}} 已禁用。请启用该单元格后重试。",
         "unsupported": "{{cell}}: 无法使用 {{reference}}：此连接的驱动未声明 SQL 方言，因此无法将单元格结果加入其查询。",
+        "outsideRange": "{{cell}} 需要 {{prerequisite}}，但它不在本次运行的范围内，且没有最新结果。请先运行 {{prerequisite}}，或使用“全部运行”。",
         "guardDenied": "查询未获准执行。",
         "unconfirmedWrite": "无法确认写入结果。请先检查数据库，再重新运行此单元格。",
         "blockedBy": "被以下单元格阻止：",
@@ -4137,7 +4142,8 @@
       "state": "状态",
       "duration": "持续时间",
       "statement": "当前语句",
-      "actions": "操作"
+      "actions": "操作",
+      "blocking": "阻塞"
     },
     "queryModal": {
       "title": "会话 #{{id}} — 当前语句"
@@ -4149,6 +4155,26 @@
     "confirmTerminate": {
       "title": "终止服务器会话？",
       "message": "终止会话 #{{id}}（用户：{{user}}）？其当前查询和连接将被强制关闭。"
+    },
+    "blocking": {
+      "sectionLabel": "阻塞链",
+      "chainTitle": "阻塞链",
+      "upstreamGroupLabel": "上游阻塞会话",
+      "headLabel": "源头:",
+      "headTag": "源头",
+      "cycleBadge": "循环",
+      "cycleNotice": "这些会话之间存在锁等待循环；无法确定单一的根阻塞会话。",
+      "missingSession": "不可见",
+      "missingNotice": "阻塞会话 {{ids}} 未出现在当前会话列表中（可能已结束或需要更高权限）。",
+      "blockingSessionsLabel": "正在阻塞:",
+      "waitingOnSingle": "等待 #{{id}}",
+      "waitingOnMultiple": "等待 {{count}} 个",
+      "blockingCount": "阻塞 {{count}} 个",
+      "inspectSession": "检查会话 #{{id}}",
+      "noActiveStatement": "此会话没有报告活动语句。",
+      "unsupportedNotice": "此数据库驱动不支持阻塞链追踪。",
+      "insufficientPrivilegesNotice": "当前数据库权限无法读取阻塞链元数据。",
+      "unavailableNotice": "此服务器当前无法获取阻塞链元数据。"
     }
   }
 }

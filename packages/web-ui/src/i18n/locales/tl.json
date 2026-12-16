@@ -2516,6 +2516,10 @@
       "runCell": "Patakbuhin ang Cell",
       "execution": {
         "runAffected": "Patakbuhin ang mga apektadong cell",
+        "runAbove": "Patakbuhin ang mga cell sa itaas (hindi kasama ang cell na ito)",
+        "runBelow": "Patakbuhin ang mga cell sa ibaba (hindi kasama ang cell na ito)",
+        "noneAbove": "Walang naka-enable at may lamang SQL cell sa itaas ng cell na ito",
+        "noneBelow": "Walang naka-enable at may lamang SQL cell sa ibaba ng cell na ito",
         "busy": "May kasalukuyang tumatakbong notebook run.",
         "complete": "Tapos na ang pagpapatakbo ng notebook",
         "preflightFailed": "Itinigil ang pagpapatakbo ng notebook bago magpatakbo ng SQL",
@@ -2526,6 +2530,7 @@
         "duplicate": "{{cell}}: Ang {{reference}} ay alias ng higit sa isang cell.",
         "disabled": "Kailangan ng {{cell}} ang {{reference}}, na naka-disable. I-enable ito at subukang muli.",
         "unsupported": "{{cell}}: Hindi magagamit ang {{reference}}: hindi nagdedeklara ng SQL dialect ang driver ng koneksyong ito, kaya hindi maidaragdag sa query nito ang resulta ng cell.",
+        "outsideRange": "Kailangan ng {{cell}} ang {{prerequisite}}, na nasa labas ng mga cell na pinapatakbo at walang kasalukuyang resulta. Patakbuhin muna ang {{prerequisite}}, o gamitin ang Patakbuhin Lahat.",
         "guardDenied": "Hindi inaprubahan ang query.",
         "unconfirmedWrite": "Hindi nakumpirma ang resulta ng pagsusulat. Suriin ang database bago muling patakbuhin ang cell na ito.",
         "blockedBy": "ay naharang dahil sa",
@@ -4218,7 +4223,8 @@
       "state": "Estado",
       "duration": "Tagal",
       "statement": "Kasalukuyang Statement",
-      "actions": "Mga Aksyon"
+      "actions": "Mga Aksyon",
+      "blocking": "Pagharang"
     },
     "queryModal": {
       "title": "Session #{{id}} — Kasalukuyang Statement"
@@ -4230,6 +4236,26 @@
     "confirmTerminate": {
       "title": "Wakasan ang server session?",
       "message": "Wakasan ang session #{{id}} (user: {{user}})? Sapilitang isasara ang kasalukuyang query at koneksyon nito."
+    },
+    "blocking": {
+      "sectionLabel": "Kadena ng pagharang",
+      "chainTitle": "Kadena ng pagharang",
+      "upstreamGroupLabel": "Mga naunang sesyong humaharang",
+      "headLabel": "Pinagmulan:",
+      "headTag": "pinagmulan",
+      "cycleBadge": "Siklo",
+      "cycleNotice": "May naiulat na siklo ng paghihintay sa lock sa mga sesyong ito; walang iisang ugat na tagaharang na matutukoy.",
+      "missingSession": "hindi nakikita",
+      "missingNotice": "Wala sa kasalukuyang listahan ang humaharang na sesyon {{ids}} (maaaring natapos na o nangangailangan ng mas mataas na pribilehiyo).",
+      "blockingSessionsLabel": "Humaharang:",
+      "waitingOnSingle": "Naghihintay sa #{{id}}",
+      "waitingOnMultiple": "Naghihintay sa {{count}}",
+      "blockingCount": "Humaharang ng {{count}}",
+      "inspectSession": "Suriin ang sesyon #{{id}}",
+      "noActiveStatement": "Walang aktibong pahayag na naiulat para sa sesyong ito.",
+      "unsupportedNotice": "Hindi sinusuportahan ng database driver na ito ang pagsubaybay sa kadena ng pagharang.",
+      "insufficientPrivilegesNotice": "Hindi magagamit ang metadata ng kadena ng pagharang sa kasalukuyang mga pribilehiyo ng database.",
+      "unavailableNotice": "Kasalukuyang hindi magagamit ang metadata ng kadena ng pagharang sa server na ito."
     }
   }
 }
