@@ -143,6 +143,8 @@ import {LazyResultChart} from '@/components/ui/LazyResultChart';
 import {totalPageCount} from '@/utils/pagination';
 import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchSnapshot';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
+import {LazyResultMap} from '@/components/ui/LazyResultMap';
+import {useRevealRow} from '@/hooks/useRevealRow';
 import {TransposeIcon} from '@/components/icons/TransposeIcon';
 import {HiddenColumnsIndicator} from '@/components/ui/HiddenColumnsIndicator';
 import {NewRowModal} from '@/components/modals/NewRowModal';
@@ -773,6 +775,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
     const resultChart = useResultChartState(resultChartEnabled ? activeTab.id : null);
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
+    const showResultMap = resultChartEnabled && resultChart.view === 'map';
+    // Chart and Map replace the grid, so the grid's own toolbars step aside for both.
+    const showNonGridResult = showResultChart || showResultMap;
+    const {request: revealRow, reveal: revealGridRow, clear: clearRevealRow} = useRevealRow();
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
         activeTab?.id ?? null,
@@ -1446,7 +1452,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Row and copy actions act on the grid, so Chart view leaves them out. It keeps the
     // pending-changes bar while there is something to submit or roll back.
     const showDataToolbar =
-        !!activeTab?.activeTable && !!activeTab.result && (!showResultChart || hasPendingChanges);
+        !!activeTab?.activeTable && !!activeTab.result && (!showNonGridResult || hasPendingChanges);
 
     useLayoutEffect(() => {
         tabsRef.current = tabs;
@@ -7628,7 +7634,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 )}
                                             </span>
 
-                                            {!showResultChart && (
+                                            {!showNonGridResult && (
                                                 <HiddenColumnsIndicator
                                                     columns={activeTab.result.columns}
                                                     hidden={activeHiddenColumns}
@@ -7645,7 +7651,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                                         {/* Shown for every grid result, not only table results, so
                                             a transposed tab can always switch back. */}
-                                        {!showResultChart && (
+                                        {!showNonGridResult && (
                                             <button
                                                 type="button"
                                                 onClick={() =>
@@ -7672,7 +7678,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                                         {resultChartEnabled && (
                                             <ResultViewToggle
-                                                className={showResultChart ? 'ml-auto' : undefined}
+                                                className={
+                                                    showNonGridResult ? 'ml-auto' : undefined
+                                                }
                                                 view={resultChart.view}
                                                 onChange={resultChart.setView}
                                             />
@@ -7825,7 +7833,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 {/* Data Manipulation Toolbar (Below Header) */}
                                 {showDataToolbar && (
                                     <div className="@container p-1 px-2 bg-elevated border-b border-default flex items-center gap-2 flex-wrap">
-                                        {!showResultChart && !driverReadonly && (
+                                        {!showNonGridResult && !driverReadonly && (
                                             <div className="flex items-center gap-1">
                                                 <button
                                                     onClick={handleNewRow}
@@ -7850,11 +7858,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             </div>
                                         )}
 
-                                        {!showResultChart && (
+                                        {!showNonGridResult && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
-                                        {!showResultChart && (
+                                        {!showNonGridResult && (
                                             <div className="flex items-center gap-1 text-secondary">
                                                 <Copy size={13} className="shrink-0" />
                                                 <Select
@@ -7913,7 +7921,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         )}
 
                                         {/* Separator */}
-                                        {!showResultChart && showPendingChangesBar && (
+                                        {!showNonGridResult && showPendingChangesBar && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
@@ -8018,7 +8026,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 )}
 
                                 <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                                    {showResultChart && activeTab.result ? (
+                                    {showResultMap && activeTab.result ? (
+                                        <LazyResultMap
+                                            result={activeTab.result}
+                                            columns={resultChart.mapColumns}
+                                            onColumnsChange={resultChart.setMapColumns}
+                                            onShowRow={(rowIndex) => {
+                                                resultChart.setView('grid');
+                                                revealGridRow(rowIndex);
+                                            }}
+                                            onShowGrid={() => resultChart.setView('grid')}
+                                            isRefreshing={!!activeTab.isLoading}
+                                            tableName={activeTab.activeTable}
+                                            connectionId={activeConnectionId}
+                                        />
+                                    ) : showResultChart && activeTab.result ? (
                                         <LazyResultChart
                                             result={activeTab.result}
                                             config={resultChart.config}
@@ -8032,6 +8054,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <OrderedDataGrid
                                                 ref={dataGridCommandTargetRef}
+                                                revealRowRequest={revealRow}
+                                                onRevealRowHandled={clearRevealRow}
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}`}
                                                 columns={activeTab.result?.columns || []}
                                                 data={activeTab.result?.rows || []}

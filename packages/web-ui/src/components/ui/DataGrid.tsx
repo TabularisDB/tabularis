@@ -324,6 +324,13 @@ interface DataGridProps {
     csvIncludeHeaders?: boolean;
     sortClause?: string;
     onSort?: (colName: string, options?: {additive: boolean; keyboardColumnIndex?: number}) => void;
+    /**
+     * Scrolls to a record and focuses its first visible cell, as when Find lands on it (#1863).
+     * A new `id` asks again for the same row.
+     */
+    revealRowRequest?: {rowIndex: number; id: number} | null;
+    /** Called once the request has been carried out, so the parent can drop it. */
+    onRevealRowHandled?: () => void;
     readonly?: boolean;
     /**
      * Total rows in the full result set when known (server-side pagination).
@@ -509,6 +516,8 @@ export const DataGrid = React.memo(function DataGrid({
     csvIncludeHeaders = true,
     sortClause,
     onSort,
+    revealRowRequest,
+    onRevealRowHandled,
     readonly: readonlyProp,
     totalRows,
     hasMore,
@@ -4317,6 +4326,25 @@ export const DataGrid = React.memo(function DataGrid({
         // The match can already be the selected cell; closing still returns focus.
         parentRef.current?.focus({preventScroll: true});
     }, [closeFindBar]);
+
+    // The map view asks for a source row (#1863): scroll to the record, then
+    // focus its first visible cell. Both layouts, via the same reveal Find uses.
+    const revealRowId = revealRowRequest?.id;
+    const revealRowIndex = revealRowRequest?.rowIndex;
+    useEffect(() => {
+        if (revealRowId === undefined || revealRowIndex === undefined) return;
+        if (revealRowIndex < 0 || revealRowIndex >= mergedRows.length) return;
+        const colIndex = visibleColIndices[0] ?? 0;
+        setCellRange(null);
+        setFocusedCell({rowIndex: revealRowIndex, colIndex});
+        isActiveGridRef.current = true;
+        parentRef.current?.focus({preventScroll: true});
+        if (transposed) revealTransposedMatch({rowIndex: revealRowIndex, colIndex});
+        else scrollRowToCenter(revealRowIndex);
+        onRevealRowHandled?.();
+        // Only a new request reveals; the grid's own scrolling must not be undone.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [revealRowId, revealRowIndex]);
 
     // The pending scroll into view, so a new scroll replaces it and an
     // unmount cancels it.

@@ -1,0 +1,185 @@
+import {render} from '@testing-library/react';
+import {invoke} from '@tauri-apps/api/core';
+import type {ComponentProps} from 'react';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {DataGrid} from '@/components/ui/DataGrid';
+
+// Reveal a record from the result map (#1863), through the grid. The grid's own
+// behaviour is covered in DataGrid.test.tsx; these tests share its mocks.
+
+vi.mock('lucide-react', async (importOriginal) => await importOriginal());
+
+const {clientCall, scrollToIndexMock} = vi.hoisted(() => ({
+    clientCall: vi.fn(),
+    scrollToIndexMock: vi.fn(),
+}));
+
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({
+        activeSchema: null,
+        connections: [{id: 'protected', params: {read_only: true}}],
+        getConnectionData: vi.fn(),
+    }),
+}));
+vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: vi.fn()})}));
+vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call: clientCall})}));
+vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => ({})}));
+vi.mock('@/platform/secondaryWindowSessions', () => ({
+    getJsonViewerSessionHost: () => ({open: vi.fn()}),
+}));
+vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: vi.fn()})}));
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string, options?: Record<string, unknown>) => {
+            if (key === 'dataGrid.find.position') return `${options?.current} of ${options?.total}`;
+            if (key === 'dataGrid.find.replaceSummary') {
+                return en.dataGrid.find.replaceSummary
+                    .replace('{{replaced}}', String(options?.replaced))
+                    .replace('{{skipped}}', String(options?.skipped));
+            }
+            return key;
+        },
+        i18n: {language: 'en', changeLanguage: vi.fn()},
+    }),
+    initReactI18next: {type: '3rdParty', init: vi.fn()},
+}));
+// Masking stays on with its default patterns: an "email" column is masked.
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
+vi.mock('@/hooks/useRightSidebar', () => ({
+    useRightSidebar: () => ({
+        isOpen: false,
+        activePanel: null,
+        rowEditorData: null,
+        isPinned: false,
+        openRowEditor: vi.fn(),
+        updateRowEditorData: vi.fn(),
+        close: vi.fn(),
+        toggle: vi.fn(),
+        setActivePanel: vi.fn(),
+        togglePin: vi.fn(),
+        onChangeRef: {current: null},
+    }),
+}));
+vi.mock('@tauri-apps/api/event', () => ({listen: vi.fn().mockResolvedValue(vi.fn())}));
+// JSDOM has no layout: render every row, and record scrolls to a row.
+vi.mock('@tanstack/react-virtual', () => ({
+    useVirtualizer: ({count}: {count: number}) => {
+        const items = Array.from({length: count}, (_, index) => ({
+            index,
+            key: index,
+            start: index * 35,
+            end: (index + 1) * 35,
+            size: 35,
+        }));
+        return {
+            getVirtualItems: () => items,
+            getTotalSize: () => count * 35,
+            scrollToIndex: scrollToIndexMock,
+            scrollToOffset: vi.fn(),
+        };
+    },
+}));
+vi.stubGlobal(
+    'ResizeObserver',
+    class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    },
+);
+
+afterEach(() => {
+    clientCall.mockClear();
+    scrollToIndexMock.mockClear();
+    vi.mocked(invoke).mockClear();
+});
+
+const PLACES = [
+    [1, 'Oslo', 59.9, 10.7],
+    [2, 'Lima', -12.0, -77.0],
+    [3, 'Tokyo', 35.7, 139.7],
+];
+
+const FOCUS = /ring-accent-primary|outline-accent-primary/;
+
+function renderGrid(props: Partial<ComponentProps<typeof DataGrid>> = {}) {
+    const view = render(
+        <DataGrid
+            columns={['id', 'city', 'lat', 'lng']}
+            data={PLACES}
+            selectedRows={new Set()}
+            onSelectionChange={vi.fn()}
+            readonly
+            {...props}
+        />,
+    );
+    const cell = (rowIndex: number, colIndex: number) =>
+        view.container.querySelector<HTMLElement>(
+            `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
+        )!;
+    const focusedCells = () =>
+        Array.from(view.container.querySelectorAll<HTMLElement>('td[data-row-index]')).filter(
+            (td) => FOCUS.test(td.className),
+        );
+    return {...view, cell, focusedCells};
+}
+
+describe('DataGrid revealRowRequest (#1863)', () => {
+    it.each([false, true])(
+        'scrolls to the record and focuses its first cell (transposed=%s)',
+        (transposed) => {
+            const onHandled = vi.fn();
+            const {cell, focusedCells} = renderGrid({
+                transposed,
+                revealRowRequest: {rowIndex: 2, id: 1},
+                onRevealRowHandled: onHandled,
+            });
+            expect(focusedCells()).toEqual([cell(2, 0)]);
+            expect(onHandled).toHaveBeenCalledTimes(1);
+            if (!transposed) expect(scrollToIndexMock).toHaveBeenCalledWith(2, {align: 'center'});
+        },
+    );
+
+    it('uses the first visible column when the first one is hidden', () => {
+        const {cell, focusedCells} = renderGrid({
+            hiddenColumns: new Set([0]),
+            revealRowRequest: {rowIndex: 1, id: 1},
+        });
+        expect(focusedCells()).toEqual([cell(1, 1)]);
+    });
+
+    it('answers a new request for the same record', () => {
+        const {rerender, focusedCells, cell} = renderGrid({
+            revealRowRequest: {rowIndex: 1, id: 1},
+        });
+        expect(focusedCells()).toEqual([cell(1, 0)]);
+        scrollToIndexMock.mockClear();
+        rerender(
+            <DataGrid
+                columns={['id', 'city', 'lat', 'lng']}
+                data={PLACES}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+                revealRowRequest={{rowIndex: 1, id: 2}}
+            />,
+        );
+        expect(scrollToIndexMock).toHaveBeenCalledWith(1, {align: 'center'});
+    });
+
+    it('ignores a record that is not in the result', () => {
+        const onHandled = vi.fn();
+        const {focusedCells} = renderGrid({
+            revealRowRequest: {rowIndex: 9, id: 1},
+            onRevealRowHandled: onHandled,
+        });
+        expect(focusedCells()).toEqual([]);
+        expect(onHandled).not.toHaveBeenCalled();
+    });
+
+    it('does nothing without a request', () => {
+        const {focusedCells} = renderGrid();
+        expect(focusedCells()).toEqual([]);
+        expect(scrollToIndexMock).not.toHaveBeenCalled();
+    });
+});

@@ -1,14 +1,17 @@
 import {useCallback, useSyncExternalStore} from 'react';
 import type {ResultChartConfig, ResultView} from '@/utils/resultChart';
+import type {MapColumns} from '@/utils/resultMap';
 import {resultEntryIdPrefix} from '@/utils/multiResult';
 
 export interface ResultChartState {
     view: ResultView;
     /** Last chart config the user picked; null until they change something. */
     config: ResultChartConfig | null;
+    /** Latitude and longitude columns the user picked for the map; null until they pick. */
+    mapColumns: MapColumns | null;
 }
 
-const DEFAULT_STATE: ResultChartState = {view: 'grid', config: null};
+const DEFAULT_STATE: ResultChartState = {view: 'grid', config: null, mapColumns: null};
 
 // Module-level so the choice survives the result panel remounting (switching
 // editor tabs unmounts it). Keyed by tab id or result entry id; not persisted.
@@ -69,5 +72,11 @@ export function useResultChartState(key: string | null) {
         },
         [key],
     );
-    return {...state, setView, setConfig};
+    const setMapColumns = useCallback(
+        (mapColumns: MapColumns) => {
+            if (key !== null) update(key, {mapColumns});
+        },
+        [key],
+    );
+    return {...state, setView, setConfig, setMapColumns};
 }
