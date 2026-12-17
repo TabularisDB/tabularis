@@ -146,22 +146,21 @@ download_asset() {
 	verify_sha256
 }
 
+is_root() {
+	[ "$(id -u)" -eq 0 ]
+}
+
 # Runs "$@" as root: directly when already root, otherwise through sudo.
 as_root() {
-	if [ "$(id -u)" -eq 0 ]; then
+	if is_root; then
 		"$@"
 	else
 		sudo "$@"
 	fi
 }
 
-# Root, or a user sudo will let in: a cached or passwordless sudo, or a member of
-# the groups distributions give sudo rights to. Anyone else gets the AppImage
-# rather than a password prompt that can't succeed.
-can_be_root() {
-	[ "$(id -u)" -eq 0 ] && return 0
-	have sudo || return 1
-	sudo -n true 2>/dev/null && return 0
+# A member of one of the groups distributions give sudo rights to.
+in_sudo_group() {
 	for group in $(id -Gn 2>/dev/null); do
 		case "$group" in
 		sudo | wheel | admin) return 0 ;;
@@ -170,11 +169,33 @@ can_be_root() {
 	return 1
 }
 
+# Root, or a user sudo will let in: a cached or passwordless sudo, or a member of
+# a sudo group. Anyone else gets the AppImage rather than a password prompt that
+# can't succeed.
+can_be_root() {
+	is_root && return 0
+	have sudo || return 1
+	sudo -n true 2>/dev/null || in_sudo_group
+}
+
+has_deb_tools() {
+	have apt-get && have dpkg
+}
+
+has_rpm_tools() {
+	have rpm && { have dnf || have yum || have zypper; }
+}
+
+# True on Apple silicon, also from a shell running under Rosetta, where uname
+# reports x86_64.
+on_apple_silicon() {
+	[ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]
+}
+
 # Prints the end of the macOS asset name for this Mac.
 macos_asset_suffix() {
 	arch=$(uname -m)
-	# A shell running under Rosetta reports x86_64 on Apple silicon.
-	if [ "$arch" = x86_64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
+	if [ "$arch" = x86_64 ] && on_apple_silicon; then
 		arch=arm64
 	fi
 	case "$arch" in
@@ -213,26 +234,55 @@ lock_apps_dir() {
 	lock="$apps/.tabularis.app.lock"
 }
 
-# Copies the new app next to the old one first, then swaps them with renames, so
-# a failed copy leaves the installed app as it was.
-swap_in_app() {
-	staged="$apps/.tabularis.app.new.$$"
-	old="$apps/.tabularis.app.old.$$"
-	rm -rf "$staged" "$old"
-	if ! mv "$tmp/app/tabularis.app" "$staged"; then
-		rm -rf "$staged"
+# The installed app, and the two names used while replacing it. They sit in the
+# same folder, so every move below is a rename on one disk.
+set_app_paths() {
+	installed_app="$apps/tabularis.app"
+	staged_app="$apps/.tabularis.app.new.$$"
+	previous_app="$apps/.tabularis.app.old.$$"
+}
+
+# Moves the downloaded app next to the installed one.
+stage_new_app() {
+	rm -rf "$staged_app"
+	if ! mv "$tmp/app/tabularis.app" "$staged_app"; then
+		rm -rf "$staged_app"
 		fail "couldn't copy tabularis.app into $apps. Nothing was changed."
 	fi
-	if [ -e "$apps/tabularis.app" ] && ! mv "$apps/tabularis.app" "$old"; then
-		rm -rf "$staged"
-		fail "couldn't move the installed $apps/tabularis.app aside. Nothing was changed."
+}
+
+# Renames the installed app out of the way, if there is one.
+move_installed_app_aside() {
+	rm -rf "$previous_app"
+	[ -e "$installed_app" ] || return 0
+	if ! mv "$installed_app" "$previous_app"; then
+		rm -rf "$staged_app"
+		fail "couldn't move the installed $installed_app aside. Nothing was changed."
 	fi
-	if ! mv "$staged" "$apps/tabularis.app"; then
-		if [ -e "$old" ]; then mv "$old" "$apps/tabularis.app" || true; fi
-		rm -rf "$staged"
+}
+
+restore_previous_app() {
+	if [ -e "$previous_app" ]; then
+		mv "$previous_app" "$installed_app" || true
+	fi
+}
+
+put_new_app_in_place() {
+	if ! mv "$staged_app" "$installed_app"; then
+		restore_previous_app
+		rm -rf "$staged_app"
 		fail "couldn't put the new tabularis.app in place. The previous one was kept."
 	fi
-	rm -rf "$old"
+}
+
+# Swaps the new app in by renames, so a failure at any step leaves the installed
+# app as it was.
+replace_installed_app() {
+	set_app_paths
+	stage_new_app
+	move_installed_app_aside
+	put_new_app_in_place
+	rm -rf "$previous_app"
 }
 
 install_macos() {
@@ -242,9 +292,9 @@ install_macos() {
 	lock_apps_dir
 	download_asset "$suffix"
 	extract_app
-	swap_in_app
-	say "Installed Tabularis $version in $apps/tabularis.app"
-	say "Open it from Launchpad, or run: open -a \"$apps/tabularis.app\""
+	replace_installed_app
+	say "Installed Tabularis $version in $installed_app"
+	say "Open it from Launchpad, or run: open -a \"$installed_app\""
 }
 
 install_deb() {
@@ -271,14 +321,19 @@ install_rpm() {
 	say "Installed Tabularis $version from $asset_name. Open it from your app menu, or run: tabularis"
 }
 
-# Copies the AppImage to $target. Moving into place replaces a running copy
-# without "text file busy". The staging file is our own, so two installs at
-# once can't mix their copies.
+# Copies the file $1 to $2 and makes the copy executable.
+copy_executable() {
+	cp "$1" "$2" && chmod 755 "$2"
+}
+
+# Copies the AppImage next to $target, then renames it over $target: a rename
+# replaces a running copy without "text file busy". The staging file is our
+# own, so two installs at once can't mix their copies.
 place_appimage() {
 	mkdir -p "$bin_dir"
-	staged=$(mktemp "$bin_dir/.tabularis.XXXXXX")
-	if ! { cp "$asset_file" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$target"; }; then
-		rm -f "$staged"
+	staged_appimage=$(mktemp "$bin_dir/.tabularis.XXXXXX")
+	if ! copy_executable "$asset_file" "$staged_appimage" || ! mv -f "$staged_appimage" "$target"; then
+		rm -f "$staged_appimage"
 		fail "couldn't write $target. Nothing was changed."
 	fi
 }
@@ -347,9 +402,9 @@ install_appimage() {
 choose_linux_method() {
 	if [ -n "${TABULARIS_INSTALL_METHOD:-}" ]; then
 		printf '%s\n' "$TABULARIS_INSTALL_METHOD"
-	elif can_be_root && have apt-get && have dpkg; then
+	elif can_be_root && has_deb_tools; then
 		echo deb
-	elif can_be_root && have rpm && { have dnf || have yum || have zypper; }; then
+	elif can_be_root && has_rpm_tools; then
 		echo rpm
 	else
 		echo appimage
@@ -359,8 +414,8 @@ choose_linux_method() {
 # Stops before the download if the method $1 can't work here.
 check_linux_method() {
 	case "$1" in
-	deb) { have apt-get && have dpkg; } || fail "installing the .deb needs apt-get and dpkg. Use TABULARIS_INSTALL_METHOD=appimage instead." ;;
-	rpm) { have rpm && { have dnf || have yum || have zypper; }; } || fail "installing the .rpm needs rpm and dnf, yum or zypper. Use TABULARIS_INSTALL_METHOD=appimage instead." ;;
+	deb) has_deb_tools || fail "installing the .deb needs apt-get and dpkg. Use TABULARIS_INSTALL_METHOD=appimage instead." ;;
+	rpm) has_rpm_tools || fail "installing the .rpm needs rpm and dnf, yum or zypper. Use TABULARIS_INSTALL_METHOD=appimage instead." ;;
 	appimage) return 0 ;;
 	*) fail "TABULARIS_INSTALL_METHOD must be deb, rpm or appimage, not '$1'." ;;
 	esac
@@ -392,15 +447,28 @@ detect_os() {
 	esac
 }
 
+# Prints the tag_name of the release JSON in $1.
+read_tag_name() {
+	split_json "$1" | sed -n 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
+}
+
 # Reads the latest release. Sets $tag and $version, and writes the asset list
 # to $tmp/assets.tsv.
 fetch_latest_release() {
 	curl -fsSL --proto '=https' --tlsv1.2 -H 'Accept: application/vnd.github+json' -o "$tmp/release.json" "$RELEASE_API" ||
 		fail "couldn't read the latest release from $RELEASE_API"
-	tag=$(split_json "$tmp/release.json" | sed -n 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+	tag=$(read_tag_name "$tmp/release.json")
 	[ -n "$tag" ] || fail "couldn't read the latest release from $RELEASE_API"
 	version=${tag#v}
 	list_assets "$tmp/release.json" >"$tmp/assets.tsv"
+}
+
+# Removes the download folder and the lock this install took, if any.
+clean_up() {
+	rm -rf "$tmp"
+	if [ -n "$lock" ]; then
+		rmdir "$lock" 2>/dev/null || true
+	fi
 }
 
 main() {
@@ -410,7 +478,7 @@ main() {
 
 	tmp=$(mktemp -d 2>/dev/null || mktemp -d -t tabularis)
 	lock=
-	trap 'rm -rf "$tmp"; [ -z "$lock" ] || rmdir "$lock" 2>/dev/null || true' EXIT
+	trap clean_up EXIT
 	trap 'exit 1' HUP INT TERM
 
 	fetch_latest_release

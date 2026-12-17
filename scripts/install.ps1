@@ -18,13 +18,17 @@
     $releaseApi = "https://api.github.com/repos/$repo/releases/latest"
     $releasesPage = "https://github.com/$repo/releases/latest"
 
+    # The machine's architecture. A 32-bit PowerShell on 64-bit Windows reports x86
+    # in PROCESSOR_ARCHITECTURE and the real one in PROCESSOR_ARCHITEW6432.
+    function Get-WindowsArchitecture {
+        if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    }
+
     function Assert-WindowsX64 {
         if ($env:OS -ne 'Windows_NT') {
             throw 'This script installs Tabularis on Windows. On macOS and Linux, run: curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh'
         }
-        # A 32-bit PowerShell on 64-bit Windows reports x86 here and the real
-        # architecture in PROCESSOR_ARCHITEW6432.
-        $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+        $arch = Get-WindowsArchitecture
         if ($arch -ne 'AMD64') {
             throw "There is no Tabularis build for Windows on $arch; the releases have x64 installers only. See $releasesPage"
         }
@@ -92,15 +96,26 @@
         }
     }
 
+    function New-TempFolder {
+        $path = Join-Path ([IO.Path]::GetTempPath()) ('tabularis-install-' + [Guid]::NewGuid())
+        New-Item -ItemType Directory -Path $path | Out-Null
+        $path
+    }
+
+    # Downloads the asset into $Folder and returns the file's path.
+    function Save-Asset($Asset, $Folder) {
+        $path = Join-Path $Folder $Asset.name
+        Write-Host "Downloading $($Asset.name)"
+        Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $path -UseBasicParsing
+        $path
+    }
+
     # Downloads the setup.exe into a new temp folder, checks it, runs it, and
     # removes the folder whatever happens.
     function Install-SetupAsset($Asset, $Expected, $Version) {
-        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('tabularis-install-' + [Guid]::NewGuid())
-        New-Item -ItemType Directory -Path $tmp | Out-Null
+        $tmp = New-TempFolder
         try {
-            $installer = Join-Path $tmp $Asset.name
-            Write-Host "Downloading $($Asset.name)"
-            Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $installer -UseBasicParsing
+            $installer = Save-Asset $Asset $tmp
             Assert-Sha256 $installer $Asset.name $Expected
             Write-Host "Installing Tabularis $Version"
             Invoke-SilentInstaller $installer
