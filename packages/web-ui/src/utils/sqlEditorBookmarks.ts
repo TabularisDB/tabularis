@@ -24,6 +24,32 @@ export const SQL_BOOKMARK_SHORTCUTS: Record<SqlBookmarkCommand, string> = {
     clear: 'clear_bookmarks',
 };
 
+/**
+ * Runs a bookmark action from outside the editor (the command palette) and
+ * hands focus back to it. With the results maximized the editor is hidden: a
+ * move to a mark shows it first, and moves once it has its size again so the
+ * mark is scrolled into view.
+ */
+export function runSqlBookmarkCommand(
+    editor: Pick<Monaco.editor.IStandaloneCodeEditor, 'focus' | 'trigger' | 'layout'> | undefined,
+    command: SqlBookmarkCommand,
+    {isEditorOpen, openEditor}: {isEditorOpen: boolean; openEditor: () => void},
+): void {
+    const run = () => {
+        editor?.focus();
+        editor?.trigger('commandPalette', SQL_BOOKMARK_ACTIONS[command], null);
+    };
+    if (isEditorOpen || command === 'toggle' || command === 'clear') {
+        run();
+        return;
+    }
+    openEditor();
+    requestAnimationFrame(() => {
+        editor?.layout();
+        run();
+    });
+}
+
 /** The bookmark after `line` (or before it), wrapping around at either end. */
 export function getAdjacentBookmarkLine(
     lines: readonly number[],
@@ -62,6 +88,36 @@ export function isLineDeletedByEdit(
     return end.lineNumber === line && start.lineNumber < line && end.column >= lineMaxColumn;
 }
 
+type EditSpan = {range: Monaco.IRange; offset: number; end: number};
+
+/**
+ * The ranges one batch of edits covers, in the text before the batch, with
+ * overlapping or touching ranges joined: a multi-range cut that removes a line
+ * in two pieces removes it as a whole.
+ */
+export function joinEditRanges(
+    changes: readonly {range: Monaco.IRange; rangeOffset: number; rangeLength: number}[],
+): EditSpan[] {
+    const spans: EditSpan[] = [];
+    for (const change of [...changes].sort((a, b) => a.rangeOffset - b.rangeOffset)) {
+        const end = change.rangeOffset + change.rangeLength;
+        const last = spans[spans.length - 1];
+        if (last && change.rangeOffset <= last.end) {
+            if (end > last.end) {
+                last.range = {
+                    ...last.range,
+                    endLineNumber: change.range.endLineNumber,
+                    endColumn: change.range.endColumn,
+                };
+                last.end = end;
+            }
+        } else {
+            spans.push({range: {...change.range}, offset: change.rangeOffset, end});
+        }
+    }
+    return spans;
+}
+
 export interface SqlBookmarks {
     /** Marked lines, in order. */
     lines: () => number[];
@@ -89,6 +145,8 @@ export function createSqlBookmarks(
     let ids: string[] = [];
     // Each mark's line and its width before the next edit, to tell a deleted line.
     let before: {line: number; maxColumn: number}[] = [];
+    // The text length before the next edit, to tell a whole-text replace.
+    let lengthBefore = 0;
 
     const currentLines = () =>
         ids.flatMap((id) => {
@@ -105,6 +163,7 @@ export function createSqlBookmarks(
             })),
         );
         before = unique.map((line) => ({line, maxColumn: model.getLineMaxColumn(line)}));
+        lengthBefore = model.getValueLength();
         onChange?.(unique);
     };
     const lineCount = model.getLineCount();
@@ -112,6 +171,16 @@ export function createSqlBookmarks(
 
     const listener = model.onDidChangeContent((event) => {
         if (ids.length === 0) return;
+        const spans = joinEditRanges(event.changes);
+        // Replacing the whole text (Format SQL, a new value) is a new text, even
+        // on a single line. Typing into an empty text is not.
+        if (
+            lengthBefore > 0 &&
+            spans.some((span) => span.offset === 0 && span.end === lengthBefore)
+        ) {
+            set([]);
+            return;
+        }
         // A deleted line's mark would land on a neighbour: drop it instead, and
         // keep one mark per line. A line split in two keeps the mark on its first part.
         const kept = ids.flatMap((id, index) => {
@@ -120,9 +189,7 @@ export function createSqlBookmarks(
             const deleted =
                 !range ||
                 (mark !== undefined &&
-                    event.changes.some((change) =>
-                        isLineDeletedByEdit(change, mark.line, mark.maxColumn),
-                    ));
+                    spans.some((span) => isLineDeletedByEdit(span, mark.line, mark.maxColumn)));
             return deleted ? [] : [range.startLineNumber];
         });
         set(kept);
@@ -145,8 +212,10 @@ export function createSqlBookmarks(
 }
 
 // Marks of open tabs, in memory only, so they come back when a tab's editor is
-// mounted again (after leaving the editor page or switching connection).
-const savedBookmarks = new Map<string, number[]>();
+// mounted again (after leaving the editor page or switching connection). Each
+// keeps the text its lines belong to: the tab's saved query can lag behind the
+// editor, and lines of another text would point at the wrong statements.
+const savedBookmarks = new Map<string, {lines: number[]; text: string}>();
 
 /** Forgets the marks of closed tabs. */
 export function forgetSqlBookmarks(tabIds: readonly string[]): void {
@@ -172,18 +241,25 @@ export function installSqlEditorBookmarks(
     tabId?: string,
 ): Monaco.IDisposable {
     let bookmarks: SqlBookmarks | null = null;
-    const save = (lines: number[]) => {
+    const save = (model: Monaco.editor.ITextModel, lines: number[]) => {
         if (tabId === undefined) return;
-        if (lines.length > 0) savedBookmarks.set(tabId, lines);
+        if (lines.length > 0) savedBookmarks.set(tabId, {lines, text: model.getValue()});
         else savedBookmarks.delete(tabId);
     };
     const attach = (restore: boolean) => {
         bookmarks?.dispose();
         const model = editor.getModel();
-        const initialLines = restore && tabId !== undefined ? savedBookmarks.get(tabId) : [];
-        bookmarks = model
-            ? createSqlBookmarks(model, monaco, {initialLines, onChange: save})
-            : null;
+        if (!model) {
+            bookmarks = null;
+            return;
+        }
+        const saved = restore && tabId !== undefined ? savedBookmarks.get(tabId) : undefined;
+        const matches = saved !== undefined && saved.text === model.getValue();
+        if (tabId !== undefined && saved && !matches) savedBookmarks.delete(tabId);
+        bookmarks = createSqlBookmarks(model, monaco, {
+            initialLines: matches ? saved.lines : [],
+            onChange: (lines) => save(model, lines),
+        });
     };
     attach(true);
 

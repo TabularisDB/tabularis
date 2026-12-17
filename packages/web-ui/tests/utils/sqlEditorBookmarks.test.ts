@@ -7,6 +7,7 @@ import {
     getAdjacentBookmarkLine,
     installSqlEditorBookmarks,
     isLineDeletedByEdit,
+    runSqlBookmarkCommand,
 } from '@/utils/sqlEditorBookmarks';
 
 // The real text model, so marks move with edits exactly as in the editor.
@@ -48,6 +49,49 @@ describe('getAdjacentBookmarkLine', () => {
         expect(getAdjacentBookmarkLine([7], 7, 1)).toBe(7);
         expect(getAdjacentBookmarkLine([7], 7, -1)).toBe(7);
         expect(getAdjacentBookmarkLine([], 3, 1)).toBeNull();
+    });
+});
+
+describe('runSqlBookmarkCommand', () => {
+    const fakeEditor = () => {
+        const calls: string[] = [];
+        return {
+            calls,
+            focus: vi.fn(() => calls.push('focus')),
+            layout: vi.fn(() => calls.push('layout')),
+            trigger: vi.fn((_source: string, id: string) => calls.push(id)),
+        };
+    };
+
+    it('runs the action at once while the editor is shown', () => {
+        const editor = fakeEditor();
+        const openEditor = vi.fn();
+        runSqlBookmarkCommand(editor as never, 'next', {isEditorOpen: true, openEditor});
+        expect(editor.calls).toEqual(['focus', SQL_BOOKMARK_ACTIONS.next]);
+        expect(openEditor).not.toHaveBeenCalled();
+    });
+
+    it('shows a hidden editor before moving to a mark, and moves once it has its size', () => {
+        vi.useFakeTimers({toFake: ['requestAnimationFrame']});
+        try {
+            const editor = fakeEditor();
+            const openEditor = vi.fn();
+            runSqlBookmarkCommand(editor as never, 'previous', {isEditorOpen: false, openEditor});
+            expect(openEditor).toHaveBeenCalledTimes(1);
+            expect(editor.calls).toEqual([]);
+            vi.advanceTimersToNextFrame();
+            expect(editor.calls).toEqual(['layout', 'focus', SQL_BOOKMARK_ACTIONS.previous]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('toggles and clears without showing a hidden editor', () => {
+        const editor = fakeEditor();
+        const openEditor = vi.fn();
+        runSqlBookmarkCommand(editor as never, 'clear', {isEditorOpen: false, openEditor});
+        expect(openEditor).not.toHaveBeenCalled();
+        expect(editor.calls).toEqual(['focus', SQL_BOOKMARK_ACTIONS.clear]);
     });
 });
 
@@ -124,6 +168,44 @@ describe('createSqlBookmarks', () => {
         marks.toggle(7);
         const {startLineNumber, startColumn, endLineNumber, endColumn} = model.getFullModelRange();
         edit(model, [startLineNumber, startColumn, endLineNumber, endColumn], SQL.toLowerCase());
+        expect(marks.lines()).toEqual([]);
+        model.dispose();
+    });
+
+    it('clears the mark when a single-line text is replaced as a whole', () => {
+        const model = monaco.editor.createModel('select 1;', 'sql');
+        const marks = createSqlBookmarks(model, monaco);
+        marks.toggle(1);
+        edit(model, [1, 1, 1, 10], 'SELECT 1;');
+        expect(marks.lines()).toEqual([]);
+        model.dispose();
+    });
+
+    it('keeps the mark while typing into an empty text or at the end of one line', () => {
+        const model = monaco.editor.createModel('', 'sql');
+        const marks = createSqlBookmarks(model, monaco);
+        marks.toggle(1);
+        edit(model, [1, 1, 1, 1], 's');
+        edit(model, [1, 2, 1, 2], 'elect 1;');
+        expect(model.getValue()).toBe('select 1;');
+        expect(marks.lines()).toEqual([1]);
+        model.dispose();
+    });
+
+    it('drops the mark of a line a multi-range cut removes in two pieces', () => {
+        const model = monaco.editor.createModel('x\nabc\ny', 'sql');
+        const marks = createSqlBookmarks(model, monaco);
+        marks.toggle(2);
+        // One batch, as the editor's cut sends it for two selections.
+        model.pushEditOperations(
+            [],
+            [
+                {range: new monaco.Range(2, 1, 2, 4), text: ''},
+                {range: new monaco.Range(2, 4, 3, 1), text: ''},
+            ],
+            () => null,
+        );
+        expect(model.getValue()).toBe('x\ny');
         expect(marks.lines()).toEqual([]);
         model.dispose();
     });
@@ -269,15 +351,31 @@ describe('installSqlEditorBookmarks', () => {
         const again = setup(1, 'tab-a', `-- note\n${SQL}`);
         expect(markedLines(again.model)).toEqual([3, 7]);
         unmount(again);
-        // Lines past the end of a shorter text are left out.
-        const shorter = setup(1, 'tab-a', 'SELECT 1;\nSELECT 2;\nSELECT 3;');
-        expect(markedLines(shorter.model)).toEqual([3]);
-        unmount(shorter);
 
         forgetSqlBookmarks(['tab-a']);
         const closed = setup(1, 'tab-a', `-- note\n${SQL}`);
         expect(markedLines(closed.model)).toEqual([]);
         unmount(closed);
+    });
+
+    it('does not bring marks back onto a text other than the one they were set on', () => {
+        const first = setup(2, 'tab-c');
+        first.run('toggle');
+        first.installed.dispose();
+        first.model.dispose();
+        // The tab's saved query can be older than the editor's last text.
+        const older = setup(1, 'tab-c', SQL.split('\n').slice(1).join('\n'));
+        expect(
+            older.model.getAllDecorations().filter((d) => d.options.linesDecorationsClassName),
+        ).toEqual([]);
+        older.installed.dispose();
+        older.model.dispose();
+        const same = setup(1, 'tab-c');
+        expect(
+            same.model.getAllDecorations().filter((d) => d.options.linesDecorationsClassName),
+        ).toEqual([]);
+        same.installed.dispose();
+        same.model.dispose();
     });
 
     it('removes the marks from the model when it is disposed', () => {

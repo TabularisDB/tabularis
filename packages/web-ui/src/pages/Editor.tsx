@@ -261,7 +261,11 @@ import {CommandPaletteScopeBridge} from '@/components/layout/CommandPaletteScope
 import type {CommandScope} from '@/types/commands';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {createActiveEditorCommands} from '@/utils/editorCommands';
-import {SQL_BOOKMARK_ACTIONS, type SqlBookmarkCommand} from '@/utils/sqlEditorBookmarks';
+import {
+    SQL_BOOKMARK_ACTIONS,
+    runSqlBookmarkCommand,
+    type SqlBookmarkCommand,
+} from '@/utils/sqlEditorBookmarks';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
 import {
     buildCellValueFilterClause,
@@ -3511,10 +3515,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const editor = editorsRef.current[activeTab.id];
         const editorText = editor?.getValue() ?? activeTab.query ?? '';
         // Palette commands run the editor's own bookmark actions, then hand focus back to it.
-        const runBookmarkAction = (command: SqlBookmarkCommand) => () => {
-            editor?.focus();
-            editor?.trigger('commandPalette', SQL_BOOKMARK_ACTIONS[command], null);
-        };
+        const runBookmarkAction = (command: SqlBookmarkCommand) => () =>
+            runSqlBookmarkCommand(editor, command, {
+                isEditorOpen,
+                openEditor: () => updateActiveTab({isEditorOpen: true}),
+            });
         return createActiveEditorCommands({
             tabType: activeTab.type,
             hasConnection: !!activeConnectionId,
@@ -3565,9 +3570,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         handleRunButton,
         handleRunStatementAndAdvance,
         handleSaveSqlFile,
+        isEditorOpen,
         runLabel,
         settings.aiEnabled,
         t,
+        updateActiveTab,
     ]);
 
     const openExplainForQuery = useCallback(
