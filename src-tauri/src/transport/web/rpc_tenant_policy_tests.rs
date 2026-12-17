@@ -63,6 +63,12 @@ fn classifies_core_command_categories() {
         TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
     );
     assert_eq!(
+        access(RpcCommand::DatabaseObject(
+            DatabaseObjectRpcCommand::ListServerSessionWaits
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
         access(RpcCommand::Productivity(
             ProductivityRpcCommand::GetSavedQueries
         )),

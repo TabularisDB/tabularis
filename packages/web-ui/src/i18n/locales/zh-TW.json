@@ -2548,6 +2548,10 @@
             "runCell": "執行儲存格",
             "execution": {
                 "runAffected": "執行受影響的儲存格",
+                "runAbove": "執行上方儲存格（不含此儲存格）",
+                "runBelow": "執行下方儲存格（不含此儲存格）",
+                "noneAbove": "此儲存格上方沒有已啟用且非空的 SQL 儲存格",
+                "noneBelow": "此儲存格下方沒有已啟用且非空的 SQL 儲存格",
                 "busy": "已有筆記本執行作業正在進行。",
                 "complete": "筆記本執行完成",
                 "preflightFailed": "已在執行 SQL 前停止筆記本作業",
@@ -2558,6 +2562,7 @@
                 "duplicate": "{{cell}}: {{reference}} 是多個儲存格的別名。",
                 "disabled": "{{cell}} 需要已停用的 {{reference}}。請啟用該儲存格後再試。",
                 "unsupported": "{{cell}}: 無法使用 {{reference}}：此連線的驅動程式未宣告 SQL 方言，因此無法將儲存格結果加入其查詢。",
+                "outsideRange": "{{cell}} 需要 {{prerequisite}}，但它不在本次執行的範圍內，且沒有最新結果。請先執行 {{prerequisite}}，或使用「全部執行」。",
                 "guardDenied": "查詢未獲准執行。",
                 "unconfirmedWrite": "無法確認寫入結果。請先檢查資料庫，再重新執行此儲存格。",
                 "blockedBy": "受此儲存格阻擋：",
@@ -4231,7 +4236,8 @@
             "state": "狀態",
             "duration": "持續時間",
             "statement": "目前陳述式",
-            "actions": "操作"
+            "actions": "操作",
+            "blocking": "封鎖"
         },
         "queryModal": {
             "title": "工作階段 #{{id}} — 目前陳述式"
@@ -4243,6 +4249,26 @@
         "confirmTerminate": {
             "title": "終止伺服器工作階段？",
             "message": "終止工作階段 #{{id}}（使用者：{{user}}）？其目前的查詢與連線將被強制關閉。"
+        },
+        "blocking": {
+            "sectionLabel": "封鎖鏈",
+            "chainTitle": "封鎖鏈",
+            "upstreamGroupLabel": "上游封鎖工作階段",
+            "headLabel": "源頭：",
+            "headTag": "源頭",
+            "cycleBadge": "循環",
+            "cycleNotice": "這些工作階段之間存在鎖定等待循環；無法判定單一根封鎖工作階段。",
+            "missingSession": "不可見",
+            "missingNotice": "封鎖工作階段 {{ids}} 未出現在目前的工作階段清單中（可能已結束或需要更高權限）。",
+            "blockingSessionsLabel": "正在封鎖：",
+            "waitingOnSingle": "等待 #{{id}}",
+            "waitingOnMultiple": "等待 {{count}} 個",
+            "blockingCount": "封鎖 {{count}} 個",
+            "inspectSession": "檢查工作階段 #{{id}}",
+            "noActiveStatement": "此工作階段沒有回報使用中的陳述式。",
+            "unsupportedNotice": "此資料庫驅動程式不支援封鎖鏈追蹤。",
+            "insufficientPrivilegesNotice": "目前的資料庫權限無法讀取封鎖鏈中繼資料。",
+            "unavailableNotice": "此伺服器目前無法取得封鎖鏈中繼資料。"
         }
     },
     "testRows": {

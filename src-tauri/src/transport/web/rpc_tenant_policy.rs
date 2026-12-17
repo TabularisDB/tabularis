@@ -343,6 +343,7 @@ fn database_object_access(cmd: DatabaseObjectRpcCommand) -> TenantAccess {
         | DatabaseObjectRpcCommand::DropDbUser
         | DatabaseObjectRpcCommand::SetDbUserPassword
         | DatabaseObjectRpcCommand::ListServerSessions
+        | DatabaseObjectRpcCommand::ListServerSessionWaits
         | DatabaseObjectRpcCommand::CancelServerSession
         | DatabaseObjectRpcCommand::TerminateServerSession => {
             TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
@@ -895,6 +896,7 @@ fn decode_raw_targets(
                 | DatabaseObjectCommand::DropDbUser { connection_id, .. }
                 | DatabaseObjectCommand::SetDbUserPassword { connection_id, .. }
                 | DatabaseObjectCommand::ListServerSessions { connection_id }
+                | DatabaseObjectCommand::ListServerSessionWaits { connection_id }
                 | DatabaseObjectCommand::CancelServerSession { connection_id, .. }
                 | DatabaseObjectCommand::TerminateServerSession { connection_id, .. } => {
                     vec![RawTarget::connection_only(connection_id)]

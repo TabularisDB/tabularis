@@ -2459,6 +2459,19 @@ pub async fn list_server_sessions<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn list_server_session_waits<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+) -> Result<crate::models::ServerSessionWaitsResult, String> {
+    crate::application::database_objects::list_server_session_waits(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn cancel_server_session<R: Runtime>(
     app: AppHandle<R>,
     connection_id: String,
