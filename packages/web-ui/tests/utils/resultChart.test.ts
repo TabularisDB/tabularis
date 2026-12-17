@@ -1258,6 +1258,59 @@ describe('resultChart', () => {
             expect(formatHistogramTicks(tenths(1000, 5000), 'en')[1]).toBe('1.4K');
         });
 
+        it('splits ranges wider than the largest double', () => {
+            for (const values of [
+                [-1e308, 1e308],
+                [0, 1e308],
+                [-1.7e308, 0, 1.7e308],
+            ]) {
+                const h = buildResultHistogram(column(values), 0, 10);
+                const edges = [h.bins[0].start, ...h.bins.map((b) => b.end)];
+                for (const edge of edges) expect(Number.isFinite(edge)).toBe(true);
+                for (let i = 1; i < edges.length; i++)
+                    expect(edges[i]).toBeGreaterThan(edges[i - 1]);
+                expect(h.bins[0].count).toBe(1);
+                expect(h.bins[9].count).toBe(1);
+                expect(h.bins.reduce((sum, b) => sum + b.count, 0)).toBe(values.length);
+            }
+        });
+
+        it('labels the exact boundary the counting used', () => {
+            // 1/3 is printed as 0.3333, so the boundary is 0.3333 itself and 0.3333 starts the second interval.
+            const h = buildResultHistogram(column([0, 0.3333, 1]), 0, 3);
+            expect(h.bins.map((b) => formatHistogramBin(b, 'en'))).toEqual([
+                '[0, 0.3333)',
+                '[0.3333, 0.6667)',
+                '[0.6667, 1]',
+            ]);
+            expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1]);
+            // The ends round outwards, so the minimum and maximum stay inside the labels.
+            const ends = buildResultHistogram(column([0.123456, 0.987654]), 0, 2).bins;
+            expect(ends.map((b) => formatHistogramBin(b, 'en'))).toEqual([
+                '[0.1234, 0.5556)',
+                '[0.5556, 0.9877]',
+            ]);
+        });
+
+        it('prints every edge in full when a rounded interval is a little narrower', () => {
+            // 0..0.09995 in 10 intervals rounds to edges like 0.01999 and 0.02999,
+            // one 0.01 wide: its width alone would print them as 0.02 and 0.03.
+            const h = buildResultHistogram(column([0, 0.09995]), 0, 10);
+            for (const bin of h.bins) {
+                const [start, end] = formatHistogramBin(bin, 'en').slice(1, -1).split(', ');
+                expect([Number(start), Number(end)]).toEqual([bin.start, bin.end]);
+            }
+            expect(formatHistogramBin(h.bins[2], 'en')).toBe('[0.01999, 0.02999)');
+        });
+
+        it('labels very small ranges in scientific notation', () => {
+            const h = buildResultHistogram(column([0, 5e-23, 1e-22]), 0, 3);
+            const labels = h.bins.map((b) => formatHistogramBin(b, 'en'));
+            expect(labels).toEqual(['[0, 3.33E-23)', '[3.33E-23, 6.67E-23)', '[6.67E-23, 1E-22]']);
+            expect(new Set(formatHistogramTicks(h.bins, 'en')).size).toBe(3);
+            expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1]);
+        });
+
         it('counts every included value exactly once', () => {
             const values = Array.from({length: 997}, (_, i) => ((i * 7919) % 1000) / 7 - 50);
             const h = buildResultHistogram(column(values), 0, 13);

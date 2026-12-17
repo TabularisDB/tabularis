@@ -557,8 +557,8 @@ export interface ResultHistogram {
  * maximum. Each value is counted once: a value on an inner boundary goes to
  * the interval that starts there, and the maximum to the last interval. A
  * column with one distinct value gets a single interval. The edges are
- * computed once and both the counting and the labels use them, so a value
- * printed on a boundary is counted where the label says.
+ * rounded to the precision their labels print (the ends outwards), so a
+ * label shows the exact boundary that the counting used.
  */
 export function buildResultHistogram(
     result: QueryResult,
@@ -582,10 +582,19 @@ export function buildResultHistogram(
         if (v > max) max = v;
     }
     const count = min === max ? 1 : clampHistogramBins(bins);
-    // The last edge is the maximum itself, so rounding can't leave it outside.
-    const edges = Array.from({length: count + 1}, (_, i) =>
-        i === count ? max : min + ((max - min) * i) / count,
-    );
+    const span = max - min;
+    // Split the range without overflow when it is wider than the largest double.
+    const edgeAt = (i: number) =>
+        Number.isFinite(span * count)
+            ? min + (span * i) / count
+            : (min / count) * (count - i) + (max / count) * i;
+    const decimals = histogramEdgeDecimals(max / count - min / count);
+    const edges = Array.from({length: count + 1}, (_, i) => {
+        if (min === max) return min;
+        if (i === 0) return roundHistogramEdge(min, decimals, 'floor');
+        if (i === count) return roundHistogramEdge(max, decimals, 'ceil');
+        return roundHistogramEdge(edgeAt(i), decimals, 'nearest');
+    });
     const counts = new Array<number>(count).fill(0);
     for (const v of values) {
         // Last interval whose start is at or below v.
@@ -610,16 +619,55 @@ export function buildResultHistogram(
     };
 }
 
+/** Decimals that tell apart edges spaced `width` apart: two past the width's first digit. */
+function histogramEdgeDecimals(width: number): number {
+    return width > 0 ? Math.max(4, Math.ceil(-Math.log10(width)) + 2) : 4;
+}
+
+/**
+ * Rounds an edge to `decimals`. The step is at most a hundredth of the
+ * interval width, so the edges keep their order.
+ */
+function roundHistogramEdge(
+    value: number,
+    decimals: number,
+    mode: 'floor' | 'nearest' | 'ceil',
+): number {
+    // toFixed stops at 100 decimals; intervals that narrow are left as they are.
+    if (decimals > 100) return value;
+    const nearest = Number(value.toFixed(decimals));
+    const unit = 10 ** -decimals;
+    if (mode === 'floor' && nearest > value) return Number((nearest - unit).toFixed(decimals));
+    if (mode === 'ceil' && nearest < value) return Number((nearest + unit).toFixed(decimals));
+    return nearest;
+}
+
 /**
  * Formats an interval edge with enough decimals to tell it from the next
  * edge, however narrow the intervals, and without digit grouping, whose
- * comma (`1,000`) would read as the separator between the two ends.
+ * comma (`1,000`) would read as the separator between the two ends. Past 20
+ * decimals it switches to scientific notation (`3.33E-23`).
  */
 function formatHistogramEdge(value: number, width: number, locale: string): string {
-    const digits = width > 0 ? Math.ceil(-Math.log10(width)) + 2 : 0;
+    let decimals = histogramEdgeDecimals(width);
+    // A bin can be a little narrower than the others after rounding, so print
+    // at least as many decimals as the edge was rounded to.
+    if (width > 0) {
+        const exact = Array.from({length: 21}, (_, k) => k).find(
+            (k) => Number(value.toFixed(k)) === value,
+        );
+        if (exact !== undefined) decimals = Math.max(decimals, exact);
+    }
+    if (decimals <= 20 || value === 0) {
+        return safeNumberFormat(locale, {
+            maximumFractionDigits: Math.min(20, decimals),
+            useGrouping: false,
+        }).format(value);
+    }
+    const significant = decimals + Math.floor(Math.log10(Math.abs(value))) + 1;
     return safeNumberFormat(locale, {
-        maximumFractionDigits: Math.min(20, Math.max(4, digits)),
-        useGrouping: false,
+        notation: 'scientific',
+        maximumSignificantDigits: Math.min(21, Math.max(1, significant)),
     }).format(value);
 }
 
