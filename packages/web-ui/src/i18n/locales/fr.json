@@ -2321,6 +2321,17 @@
       "loops": "Boucles",
       "filter": "Filtre",
       "indexCondition": "Condition d’index",
+      "search": {
+        "label": "Rechercher dans le plan",
+        "placeholder": "Rechercher des nœuds",
+        "previous": "Résultat précédent",
+        "next": "Résultat suivant",
+        "clear": "Effacer la recherche",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Aucun résultat",
+        "matchBadge": "Résultat",
+        "currentBadge": "Résultat actuel"
+      },
       "relation": "Table",
       "nodeType": "Opération",
       "rawOutput": "Sortie brute",

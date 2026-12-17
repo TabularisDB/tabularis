@@ -2350,6 +2350,17 @@
       "loops": "Loop",
       "filter": "Filter",
       "indexCondition": "Kond. Indeks",
+      "search": {
+        "label": "Cari di rencana",
+        "placeholder": "Cari node",
+        "previous": "Kecocokan sebelumnya",
+        "next": "Kecocokan berikutnya",
+        "clear": "Hapus pencarian",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Tidak ada kecocokan",
+        "matchBadge": "Cocok",
+        "currentBadge": "Kecocokan saat ini"
+      },
       "relation": "Tabel",
       "nodeType": "Operasi",
       "rawOutput": "Output Mentah",
