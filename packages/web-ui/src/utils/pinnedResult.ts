@@ -98,7 +98,10 @@ export function createPinnedResult(
         ),
         capturedAt,
         page: result.pagination?.page ?? null,
-        truncated: !!result.truncated || !!result.pagination?.has_more,
+        truncated:
+            !!result.truncated ||
+            !!result.pagination?.has_more ||
+            (result.pagination?.page ?? 1) > 1,
         maskedColumns: masked.sort((a, b) => a - b),
         connectionId,
         tableName,

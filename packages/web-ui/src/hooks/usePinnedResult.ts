@@ -42,6 +42,11 @@ export function showPinnedResult(tabId: string, showing: boolean) {
     notify();
 }
 
+/** Whether the tab shows its pinned copy, for handlers outside React's render. */
+export function isPinnedResultShown(tabId: string): boolean {
+    return states.get(tabId)?.showing === true;
+}
+
 /** Forgets the pins of closed tabs. */
 export function forgetPinnedResults(tabIds: readonly string[]) {
     let changed = false;

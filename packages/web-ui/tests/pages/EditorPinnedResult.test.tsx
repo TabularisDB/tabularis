@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
     guard: vi.fn().mockResolvedValue(true),
     noop: vi.fn(),
+    // The shortcut `matchesShortcut` reports as pressed.
+    shortcut: '',
+    // What the command palette would ask for the result's commands.
+    getResultCommands: (() => null) as () => {copyAllRows?: {count?: number}} | null,
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
     capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'},
@@ -89,7 +93,10 @@ vi.mock('@/hooks/useConnectionLayoutContext', () => ({
 vi.mock('@/hooks/useSavedQueries', () => ({useSavedQueries: () => ({saveQuery: mocks.noop})}));
 vi.mock('@/hooks/useQueryHistory', () => ({useQueryHistory: () => ({addEntry: mocks.noop})}));
 vi.mock('@/hooks/useKeybindings', () => ({
-    useKeybindings: () => ({matchesShortcut: mocks.noop, isMac: false}),
+    useKeybindings: () => ({
+        matchesShortcut: (_event: unknown, id: string) => mocks.shortcut === id,
+        isMac: false,
+    }),
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.noop})}));
 vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: mocks.noop})}));
@@ -99,6 +106,16 @@ vi.mock('@/hooks/useQueryGuards', () => ({
 }));
 vi.mock('@/hooks/useSqlAutocompleteRegistration', () => ({
     useSqlAutocompleteRegistration: () => {},
+}));
+vi.mock('@/components/layout/CommandPaletteScopeBridge', () => ({
+    CommandPaletteScopeBridge: ({
+        getResultCommands,
+    }: {
+        getResultCommands: typeof mocks.getResultCommands;
+    }) => {
+        mocks.getResultCommands = getResultCommands;
+        return null;
+    },
 }));
 vi.mock('@/components/modals/AiQueryModal', () => ({AiQueryModal: () => null}));
 vi.mock('@/components/modals/AiExplainModal', () => ({AiExplainModal: () => null}));
@@ -130,9 +147,6 @@ vi.mock('@/components/ui/SqlEditorWrapper', () => ({
 vi.mock('@/components/ui/RelatedRecordsPanel', () => ({RelatedRecordsPanel: () => null}));
 vi.mock('@/components/notebook/NotebookView', () => ({NotebookView: () => null}));
 vi.mock('@/components/users/UserManagementView', () => ({UserManagementView: () => null}));
-vi.mock('@/components/layout/CommandPaletteScopeBridge', () => ({
-    CommandPaletteScopeBridge: () => null,
-}));
 vi.mock('@/hooks/useChartPalette', () => ({
     useChartPalette: () => ({
         series: ['var(--a)', 'var(--b)'],
@@ -255,6 +269,8 @@ const run = async () => {
     });
 };
 const button = (name: string) => screen.getByRole('button', {name});
+const callsOf = (method: string) =>
+    mocks.client.call.mock.calls.filter(([called]) => called === method);
 const pinnedView = () => screen.queryByRole('region', {name: 'editor.pinnedResult.title'});
 const gridText = () => screen.getByRole('table').textContent ?? '';
 
@@ -262,6 +278,7 @@ describe('Editor pinned result', () => {
     beforeEach(() => {
         resetPinnedResults();
         runs = [];
+        mocks.shortcut = '';
         mocks.settings = {resultPageSize: 100, csvIncludeHeaders: true};
         mocks.client.call.mockReset();
         mocks.client.call.mockImplementation(async (method: string) => {
@@ -314,6 +331,69 @@ describe('Editor pinned result', () => {
         fireEvent.doubleClick(cell);
         expect(view.queryByRole('textbox')).not.toBeInTheDocument();
         expect(mocks.client.call).not.toHaveBeenCalled();
+    });
+
+    it('fetches no page from the shortcuts while the pin is shown', async () => {
+        render(<Harness initialTabs={[consoleTab()]} />);
+        fireEvent.click(button('editor.pinnedResult.pin'));
+        for (const shortcut of ['next_page', 'prev_page']) {
+            mocks.shortcut = shortcut;
+            await act(async () => {
+                fireEvent.keyDown(window, {key: 'PageDown'});
+            });
+        }
+        expect(callsOf('execute_query')).toEqual([]);
+        expect(pinnedView()).toBeInTheDocument();
+
+        // The live result pages as before.
+        fireEvent.click(button('editor.pinnedResult.live'));
+        runs.push(secondRun);
+        mocks.shortcut = 'next_page';
+        await act(async () => {
+            fireEvent.keyDown(window, {key: 'PageDown'});
+        });
+        expect(callsOf('execute_query')).toEqual([
+            ['execute_query', expect.objectContaining({page: 2}), expect.anything()],
+        ]);
+    });
+
+    it('exports the pinned rows while the pin is shown, without running its query', async () => {
+        render(<Harness initialTabs={[consoleTab()]} />);
+        fireEvent.click(button('editor.pinnedResult.pin'));
+        fireEvent.click(button('editor.pinnedResult.live'));
+        runs.push(secondRun);
+        await run();
+        fireEvent.click(button('editor.pinnedResult.pinnedAt'));
+        mocks.client.call.mockClear();
+
+        await act(async () => {
+            screen.getByTitle('editor.export').click();
+        });
+        await act(async () => {
+            screen.getByRole('menuitem', {name: /^Excel/}).click();
+        });
+        expect(mocks.client.call).toHaveBeenCalledWith('export_rows_to_xlsx', {
+            columns: ['region', 'revenue'],
+            rows: [
+                ['North', 100],
+                ['South', 200],
+            ],
+        });
+        expect(callsOf('execute_query')).toEqual([]);
+        expect(callsOf('export_query_to_file')).toEqual([]);
+    });
+
+    it("gives the palette the pinned grid's result commands", async () => {
+        render(<Harness initialTabs={[consoleTab()]} />);
+        fireEvent.click(button('editor.pinnedResult.pin'));
+        fireEvent.click(button('editor.pinnedResult.live'));
+        runs.push(secondRun);
+        await run();
+        fireEvent.click(button('editor.pinnedResult.pinnedAt'));
+
+        expect(mocks.getResultCommands()?.copyAllRows?.count).toBe(2);
+        fireEvent.click(button('editor.pinnedResult.live'));
+        expect(mocks.getResultCommands()?.copyAllRows?.count).toBe(1);
     });
 
     it('replaces and unpins, and explains why replacing waits for a running query', async () => {

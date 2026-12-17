@@ -1,7 +1,7 @@
-import {useId} from 'react';
+import {useId, type Ref} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Pin, PinOff, RefreshCw} from 'lucide-react';
-import {DataGrid} from '@/components/ui/DataGrid';
+import {DataGrid, type DataGridCommandTarget} from '@/components/ui/DataGrid';
 import type {CopyFormat} from '@/utils/clipboard';
 import type {PinnedResult} from '@/utils/pinnedResult';
 
@@ -107,8 +107,11 @@ export function PinnedResultView({
     copyFormat,
     csvDelimiter,
     csvIncludeHeaders,
+    commandTargetRef,
 }: {
     pinned: PinnedResult;
+    /** The palette's result commands act on the pinned grid while it is shown. */
+    commandTargetRef?: Ref<DataGridCommandTarget>;
     /** Why the live result cannot replace the pin, or null when it can. */
     replaceUnavailable: string | null;
     onReplace: () => void;
@@ -141,12 +144,14 @@ export function PinnedResultView({
                     )}
                 </span>
                 {pinned.truncated && (
-                    <span className="px-2 py-0.5 rounded bg-accent-warning/15 text-accent-warning font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-accent-warning/15 text-primary font-semibold">
                         {t('editor.pinnedResult.truncated')}
                     </span>
                 )}
                 {pinned.maskedColumns.length > 0 && (
-                    <span className="text-muted">{t('editor.pinnedResult.maskedNotCopied')}</span>
+                    <span className="text-secondary">
+                        {t('editor.pinnedResult.maskedNotCopied')}
+                    </span>
                 )}
                 <div className="ml-auto flex items-center gap-1">
                     <PinResultButton
@@ -167,6 +172,7 @@ export function PinnedResultView({
             </div>
             <div className="flex-1 min-h-0 overflow-hidden">
                 <DataGrid
+                    ref={commandTargetRef}
                     columns={pinned.columns}
                     data={pinned.rows}
                     tableName={pinned.tableName}

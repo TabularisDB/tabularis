@@ -65,6 +65,11 @@ describe('createPinnedResult', () => {
                 connectionId: 'c1',
             }),
         ).toMatchObject({page: null, truncated: true});
+        // The last page has no more rows after it, but the earlier pages are not in the copy.
+        const last = {page: 2, page_size: 2, total_rows: null, has_more: false};
+        expect(
+            createPinnedResult(result({pagination: last}), new Set(), {connectionId: 'c1'}),
+        ).toMatchObject({page: 2, truncated: true});
     });
 });
 
