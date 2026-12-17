@@ -2347,6 +2347,17 @@
             "loops": "迴圈",
             "filter": "過濾條件",
             "indexCondition": "索引條件",
+            "search": {
+              "label": "搜尋執行計畫",
+              "placeholder": "搜尋節點",
+              "previous": "上一個符合項目",
+              "next": "下一個符合項目",
+              "clear": "清除搜尋",
+              "count": "{{current}} / {{total}}",
+              "noMatches": "沒有符合項目",
+              "matchBadge": "符合",
+              "currentBadge": "目前符合"
+            },
             "relation": "資料表",
             "nodeType": "操作",
             "rawOutput": "原始輸出",

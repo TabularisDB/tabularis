@@ -2312,6 +2312,17 @@
       "loops": "Итерации",
       "filter": "Фильтр",
       "indexCondition": "Условие индекса",
+      "search": {
+        "label": "Поиск по плану",
+        "placeholder": "Поиск узлов",
+        "previous": "Предыдущее совпадение",
+        "next": "Следующее совпадение",
+        "clear": "Очистить поиск",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Совпадений нет",
+        "matchBadge": "Совпадение",
+        "currentBadge": "Текущее совпадение"
+      },
       "relation": "Таблица",
       "nodeType": "Операция",
       "rawOutput": "Сырой вывод",

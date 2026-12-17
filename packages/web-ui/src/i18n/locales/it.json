@@ -2363,6 +2363,17 @@
       "loops": "Cicli",
       "filter": "Filtro",
       "indexCondition": "Cond. Indice",
+      "search": {
+        "label": "Cerca nel piano",
+        "placeholder": "Cerca nodi",
+        "previous": "Risultato precedente",
+        "next": "Risultato successivo",
+        "clear": "Cancella ricerca",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Nessun risultato",
+        "matchBadge": "Risultato",
+        "currentBadge": "Risultato corrente"
+      },
       "relation": "Tabella",
       "nodeType": "Operazione",
       "rawOutput": "Output Grezzo",

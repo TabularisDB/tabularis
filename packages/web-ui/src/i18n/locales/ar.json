@@ -2442,6 +2442,17 @@
       "loops": "الحلقات",
       "filter": "التصفية",
       "indexCondition": "شرط الفهرس",
+      "search": {
+        "label": "البحث في الخطة",
+        "placeholder": "ابحث في العقد",
+        "previous": "التطابق السابق",
+        "next": "التطابق التالي",
+        "clear": "مسح البحث",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "لا توجد نتائج",
+        "matchBadge": "تطابق",
+        "currentBadge": "التطابق الحالي"
+      },
       "relation": "الجدول",
       "nodeType": "العملية",
       "rawOutput": "المخرجات الأولية",

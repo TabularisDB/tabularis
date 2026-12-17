@@ -2327,6 +2327,17 @@
       "loops": "Loops",
       "filter": "Filter",
       "indexCondition": "Index Cond.",
+      "search": {
+        "label": "Maghanap sa plan",
+        "placeholder": "Maghanap ng mga node",
+        "previous": "Nakaraang tugma",
+        "next": "Susunod na tugma",
+        "clear": "I-clear ang paghahanap",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Walang tugma",
+        "matchBadge": "Tugma",
+        "currentBadge": "Kasalukuyang tugma"
+      },
       "relation": "Table",
       "nodeType": "Operasyon",
       "rawOutput": "Raw Output",

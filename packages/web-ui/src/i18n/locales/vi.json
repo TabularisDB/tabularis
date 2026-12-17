@@ -2338,6 +2338,17 @@
       "loops": "Số vòng lặp",
       "filter": "Bộ lọc",
       "indexCondition": "Điều kiện index",
+      "search": {
+        "label": "Tìm trong kế hoạch",
+        "placeholder": "Tìm nút",
+        "previous": "Kết quả trước",
+        "next": "Kết quả tiếp theo",
+        "clear": "Xóa tìm kiếm",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Không có kết quả",
+        "matchBadge": "Khớp",
+        "currentBadge": "Khớp hiện tại"
+      },
       "relation": "Bảng",
       "nodeType": "Thao tác",
       "rawOutput": "Đầu ra gốc",

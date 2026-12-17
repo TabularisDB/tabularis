@@ -2354,6 +2354,17 @@
       "loops": "Iterações",
       "filter": "Filtro",
       "indexCondition": "Cond. de Índice",
+      "search": {
+        "label": "Pesquisar no plano",
+        "placeholder": "Pesquisar nós",
+        "previous": "Correspondência anterior",
+        "next": "Próxima correspondência",
+        "clear": "Limpar pesquisa",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Nenhuma correspondência",
+        "matchBadge": "Correspondência",
+        "currentBadge": "Correspondência atual"
+      },
       "relation": "Tabela",
       "nodeType": "Operação",
       "rawOutput": "Saída Bruta",

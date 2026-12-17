@@ -2302,6 +2302,17 @@
       "loops": "Schleifen",
       "filter": "Filter",
       "indexCondition": "Index-Bedingung",
+      "search": {
+        "label": "Plan durchsuchen",
+        "placeholder": "Knoten suchen",
+        "previous": "Vorheriger Treffer",
+        "next": "Nächster Treffer",
+        "clear": "Suche löschen",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Keine Treffer",
+        "matchBadge": "Treffer",
+        "currentBadge": "Aktueller Treffer"
+      },
       "relation": "Tabelle",
       "nodeType": "Operation",
       "rawOutput": "Rohausgabe",

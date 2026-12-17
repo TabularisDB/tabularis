@@ -2328,6 +2328,17 @@
       "loops": "Ciclos",
       "filter": "Filtro",
       "indexCondition": "Cond. Indice",
+      "search": {
+        "label": "Buscar en el plan",
+        "placeholder": "Buscar nodos",
+        "previous": "Coincidencia anterior",
+        "next": "Coincidencia siguiente",
+        "clear": "Borrar búsqueda",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Sin coincidencias",
+        "matchBadge": "Coincidencia",
+        "currentBadge": "Coincidencia actual"
+      },
       "relation": "Tabla",
       "nodeType": "Operacion",
       "rawOutput": "Salida Sin Procesar",

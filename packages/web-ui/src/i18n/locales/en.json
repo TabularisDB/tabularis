@@ -2373,6 +2373,17 @@
       "loops": "Loops",
       "filter": "Filter",
       "indexCondition": "Index Cond.",
+      "search": {
+        "label": "Search plan",
+        "placeholder": "Search nodes",
+        "previous": "Previous match",
+        "next": "Next match",
+        "clear": "Clear search",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "No matches",
+        "matchBadge": "Match",
+        "currentBadge": "Current match"
+      },
       "relation": "Table",
       "nodeType": "Operation",
       "rawOutput": "Raw Output",
