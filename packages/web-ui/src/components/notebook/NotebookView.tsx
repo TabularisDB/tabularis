@@ -39,6 +39,7 @@ import {
     downloadNotebook,
     downloadNotebookHtml,
     downloadNotebookMarkdown,
+    downloadNotebookIpynb,
     downloadNotebookSql,
 } from '@/utils/notebookTransfer';
 import {isTypingTarget} from '@/utils/keyboardEvents';
@@ -1032,6 +1033,24 @@ function NotebookContent({
         }
     }, [platform, readNotebookCells, showAlert, t, tab.title]);
 
+    const handleExportIpynb = useCallback(async () => {
+        // Export what the editors show, including a keystroke still held back.
+        flushPendingEditorChanges();
+        try {
+            const downloaded = await downloadNotebookIpynb(platform, tab.title, {
+                cells: readNotebookCells(),
+            });
+            if (downloaded) showAlert(t('editor.notebook.exportIpynbSuccess'), {kind: 'info'});
+        } catch (e) {
+            console.error('Jupyter notebook export failed:', e);
+            showAlert(
+                t('editor.notebook.exportError') ||
+                    `Export failed: ${e instanceof Error ? e.message : String(e)}`,
+                {kind: 'error'},
+            );
+        }
+    }, [platform, readNotebookCells, showAlert, t, tab.title]);
+
     const handleImport = useCallback(async () => {
         try {
             const imported = await chooseNotebookImport(platform);
@@ -1332,6 +1351,7 @@ function NotebookContent({
         onExportHtml: handleExportHtml,
         onExportSql: handleExportSql,
         onExportMarkdown: handleExportMarkdown,
+        onExportIpynb: handleExportIpynb,
         onImport: handleImport,
         isRunning,
         runDisabled: actionPending,

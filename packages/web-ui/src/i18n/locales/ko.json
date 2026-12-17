@@ -2498,6 +2498,8 @@
       "exportSqlEmpty": "이 노트북에는 내보낼 SQL이 없습니다.",
       "exportMarkdown": "Markdown 내보내기",
       "exportMarkdownEmpty": "이 노트북에는 내보낼 내용이 없습니다.",
+      "exportIpynb": "Jupyter 노트북 내보내기 (.ipynb)",
+      "exportIpynbSuccess": "노트북을 내보냈습니다. 셀 참조와 매개변수는 작성된 그대로 유지되므로 다른 곳에서 SQL을 실행하기 전에 수정이 필요할 수 있습니다.",
       "parameters": "매개변수",
       "paramName": "이름",
       "paramValue": "값",

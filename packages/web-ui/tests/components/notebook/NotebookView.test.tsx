@@ -148,6 +148,7 @@ vi.mock('@/components/notebook/NotebookToolbar', () => ({
         viewMode,
         onViewModeChange,
         onExportMarkdown,
+        onExportIpynb,
         onToggleStopOnError,
         onImport,
     }: ComponentProps<typeof NotebookToolbar>) => (
@@ -155,6 +156,7 @@ vi.mock('@/components/notebook/NotebookToolbar', () => ({
             <button onClick={onImport}>Import</button>
             <button onClick={onToggleStopOnError}>Stop on error</button>
             <button onClick={onExportMarkdown}>Export Markdown</button>
+            <button onClick={onExportIpynb}>Export Jupyter</button>
             <button onClick={onRunAll} disabled={isRunning}>
                 Run All
             </button>
@@ -2418,6 +2420,110 @@ describe('NotebookView', () => {
                 }),
             );
             expect(consoleError).toHaveBeenCalled();
+            consoleError.mockRestore();
+        });
+    });
+
+    describe('Export Jupyter notebook', () => {
+        async function clickExport() {
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', {name: 'Export Jupyter'}));
+            });
+            await settle();
+        }
+
+        it('writes every cell as source only, without running or saving anything', async () => {
+            mockSave.mockResolvedValueOnce('/tmp/Notebook.ipynb');
+            mockWriteFile.mockResolvedValueOnce(undefined);
+            renderNotebook({
+                params: [{name: 'region', value: 'secret-param-value'}],
+                cells: [
+                    {id: 'intro', type: 'markdown', content: '# Intro', isPreview: true},
+                    sqlCell('q', 'SELECT * FROM t WHERE r = @region', {
+                        schema: 'secret_schema',
+                        result: {columns: ['v'], rows: [['result-value-42']], affected_rows: 0},
+                        history: [
+                            {
+                                query: 'SELECT history_query',
+                                result: null,
+                                executionTime: 1,
+                                timestamp: 1,
+                            },
+                        ],
+                    }),
+                    {id: 'blank', type: 'markdown', content: ''},
+                ],
+            });
+            await settle();
+            vi.mocked(setNotebookState).mockClear();
+            const before = getNotebookState(notebookId);
+
+            await clickExport();
+
+            await waitFor(() => expect(mockWriteFile).toHaveBeenCalledOnce());
+            expect(mockSave).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    defaultPath: 'Notebook.ipynb',
+                    filters: [{name: 'Jupyter Notebook', extensions: ['ipynb']}],
+                }),
+            );
+            const text = new TextDecoder().decode(mockWriteFile.mock.calls[0][1] as Uint8Array);
+            const notebook = JSON.parse(text);
+            expect(notebook.cells.map((cell: {source: string}) => cell.source)).toEqual([
+                '# Intro',
+                'SELECT * FROM t WHERE r = @region',
+                '',
+            ]);
+            for (const leaked of [
+                'secret-param-value',
+                'secret_schema',
+                'result-value-42',
+                'history_query',
+            ]) {
+                expect(text).not.toContain(leaked);
+            }
+            expect(fixtures.showAlert).toHaveBeenCalledWith('editor.notebook.exportIpynbSuccess', {
+                kind: 'info',
+            });
+            expect(mockInvoke).not.toHaveBeenCalled();
+            expect(setNotebookState).not.toHaveBeenCalled();
+            expect(getNotebookState(notebookId)).toBe(before);
+        });
+
+        it('does nothing when the save dialog is cancelled', async () => {
+            mockSave.mockResolvedValueOnce(null);
+            renderNotebook({cells: [sqlCell('q', 'SELECT 1')]});
+            await settle();
+            vi.mocked(setNotebookState).mockClear();
+            const before = getNotebookState(notebookId);
+
+            await clickExport();
+
+            await waitFor(() => expect(mockSave).toHaveBeenCalledOnce());
+            expect(mockWriteFile).not.toHaveBeenCalled();
+            expect(fixtures.showAlert).not.toHaveBeenCalled();
+            expect(setNotebookState).not.toHaveBeenCalled();
+            expect(getNotebookState(notebookId)).toBe(before);
+        });
+
+        it('reports a failed write and leaves the notebook as it was', async () => {
+            const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+            mockSave.mockResolvedValueOnce('/tmp/Notebook.ipynb');
+            mockWriteFile.mockRejectedValueOnce(new Error('disk full'));
+            renderNotebook({cells: [sqlCell('q', 'SELECT 1')]});
+            await settle();
+            vi.mocked(setNotebookState).mockClear();
+            const before = getNotebookState(notebookId);
+
+            await clickExport();
+
+            await waitFor(() =>
+                expect(fixtures.showAlert).toHaveBeenCalledWith('editor.notebook.exportError', {
+                    kind: 'error',
+                }),
+            );
+            expect(setNotebookState).not.toHaveBeenCalled();
+            expect(getNotebookState(notebookId)).toBe(before);
             consoleError.mockRestore();
         });
     });

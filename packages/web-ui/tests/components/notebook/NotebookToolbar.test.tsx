@@ -15,6 +15,7 @@ function renderToolbar(overrides: Partial<Parameters<typeof NotebookToolbar>[0]>
         onExportHtml: vi.fn(),
         onExportSql: vi.fn(),
         onExportMarkdown: vi.fn(),
+        onExportIpynb: vi.fn(),
         onImport: vi.fn(),
         isRunning: false,
         stopOnError: false,
@@ -149,5 +150,20 @@ describe('NotebookToolbar', () => {
         expect(props.onExport).not.toHaveBeenCalled();
         expect(props.onExportHtml).not.toHaveBeenCalled();
         expect(props.onExportSql).not.toHaveBeenCalled();
+    });
+
+    it('offers Jupyter export last in the export menu', () => {
+        const props = renderToolbar();
+
+        fireEvent.click(screen.getByTitle('editor.notebook.export'));
+        const markdown = screen.getByRole('button', {name: 'editor.notebook.exportMarkdown'});
+        const ipynb = screen.getByRole('button', {name: 'editor.notebook.exportIpynb'});
+        expect(
+            markdown.compareDocumentPosition(ipynb) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+
+        fireEvent.click(ipynb);
+        expect(props.onExportIpynb).toHaveBeenCalledOnce();
+        expect(props.onExportMarkdown).not.toHaveBeenCalled();
     });
 });

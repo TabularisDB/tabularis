@@ -2597,6 +2597,8 @@
             "exportSqlEmpty": "此筆記本沒有可匯出的 SQL。",
             "exportMarkdown": "匯出 Markdown",
             "exportMarkdownEmpty": "此筆記本沒有可匯出的內容。",
+            "exportIpynb": "匯出 Jupyter Notebook (.ipynb)",
+            "exportIpynbSuccess": "筆記本已匯出。儲存格參照與參數會保持原樣，在其他環境執行 SQL 前可能需要調整。",
             "parameters": "引數",
             "paramName": "名稱",
             "paramValue": "值",

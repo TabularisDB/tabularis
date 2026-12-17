@@ -2568,6 +2568,8 @@
       "exportSqlEmpty": "В этом блокноте нет SQL для экспорта.",
       "exportMarkdown": "Экспортировать в Markdown",
       "exportMarkdownEmpty": "В этом блокноте нет содержимого для экспорта.",
+      "exportIpynb": "Экспортировать в Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "Ноутбук экспортирован. Ссылки на ячейки и параметры сохранены как есть, поэтому перед запуском SQL в другом месте их может потребоваться изменить.",
       "parameters": "Параметры",
       "paramName": "имя",
       "paramValue": "значение",
