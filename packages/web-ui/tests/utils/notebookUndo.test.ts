@@ -69,6 +69,16 @@ describe('notebookUndo', () => {
             expect(forward?.state.cells[0].kpiConfig).toEqual({column: 'n', label: 'Users'});
         });
 
+        it('makes a row count check part of the document, so it can be undone', () => {
+            const prev = state('SELECT 1');
+            const next: NotebookState = {
+                cells: [{...prev.cells[0], rowCountCheck: {kind: 'zero'}}],
+            };
+            expect(documentSignature(next)).not.toBe(documentSignature(prev));
+            const back = undo(recordEdit(createHistory(), prev, next, 10_000), next);
+            expect(back?.state.cells[0].rowCountCheck).toBeUndefined();
+        });
+
         it('ignores KPI visibility like chart visibility', () => {
             const prev = state('SELECT 1');
             const next: NotebookState = {cells: [{...prev.cells[0], isKpiVisible: true}]};
@@ -270,6 +280,12 @@ describe('notebookUndo', () => {
             const prev = ns([cell('a'), cell('b', {kpiConfig: {column: 'n'}})]);
             const next = ns([cell('a'), cell('b', {kpiConfig: {column: 'n', decimals: 2}})]);
             expect(describeChange(prev, next)).toMatchObject({kind: 'kpiCell', n: 2});
+        });
+
+        it('detects a changed row count check', () => {
+            const prev = ns([cell('a', {rowCountCheck: {kind: 'exactly', count: 1}})]);
+            const next = ns([cell('a', {rowCountCheck: {kind: 'exactly', count: 2}})]);
+            expect(describeChange(prev, next)).toMatchObject({kind: 'rowCountCheckCell', n: 1});
         });
 
         it('detects an added SQL cell at its position', () => {

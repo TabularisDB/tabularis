@@ -93,8 +93,19 @@ async fn every_provider_generates_through_the_same_declarative_http_runtime() {
         for request in &mut manifest.ai_assistant.generate.requests {
             route(request, addr);
         }
+        // Same defaults `call` merges before executing, so body references to settings resolve.
+        let settings = manifest
+            .settings
+            .iter()
+            .filter_map(|definition| {
+                definition
+                    .default
+                    .clone()
+                    .map(|value| (definition.key.clone(), value))
+            })
+            .collect::<serde_json::Map<_, _>>();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let result = http::execute(&client,&manifest,&json!({"settings":{},"model":"fixture-model","prompt":"count users","system_prompt":"SQL instructions"}),Some("fixture-key"),"generate").await.unwrap();
+        let result = http::execute(&client,&manifest,&json!({"settings":settings,"model":"fixture-model","prompt":"count users","system_prompt":"SQL instructions"}),Some("fixture-key"),"generate").await.unwrap();
         assert_eq!(result, "SELECT 1;", "{id}");
         let captured = state.captured.lock().unwrap();
         let (_, headers, body) = &captured[0];
@@ -106,6 +117,8 @@ async fn every_provider_generates_through_the_same_declarative_http_runtime() {
         } else if id == "ollama" {
             assert!(!headers.contains_key("authorization"));
             assert_eq!(body["stream"], false);
+            // A JSON boolean, not the string "false": Ollama treats any string as thinking on.
+            assert_eq!(body["think"], json!(false));
         } else {
             assert_eq!(headers["authorization"], "Bearer fixture-key");
             assert_eq!(body["messages"][0]["content"], "SQL instructions");
@@ -113,6 +126,28 @@ async fn every_provider_generates_through_the_same_declarative_http_runtime() {
         if id == "opper" {
             assert_eq!(headers["x-opper-name"], "tabularis");
         }
+        task.abort();
+    }
+}
+
+#[tokio::test]
+async fn ollama_think_setting_reaches_the_request_body() {
+    for think in [true, false] {
+        let (addr, state, task) = fixture(vec![(
+            StatusCode::OK,
+            json!({"message":{"content":"SELECT 1;"}}),
+        )])
+        .await;
+        let mut manifest = parse_manifest(tests::package("ollama").to_string().as_bytes()).unwrap();
+        for request in &mut manifest.ai_assistant.generate.requests {
+            route(request, addr);
+        }
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let variables = json!({"settings":{"port":11434,"think":think},"model":"m","prompt":"p","system_prompt":"s"});
+        http::execute(&client, &manifest, &variables, None, "generate")
+            .await
+            .unwrap();
+        assert_eq!(state.captured.lock().unwrap()[0].2["think"], json!(think));
         task.abort();
     }
 }
