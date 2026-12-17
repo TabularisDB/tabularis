@@ -546,3 +546,17 @@ fn save_config_rejects_malformed_config_without_overwriting_restrictions() {
     assert!(result.is_err());
     assert_eq!(std::fs::read_to_string(&config_path).unwrap(), malformed);
 }
+
+#[test]
+fn set_last_active_connection_for_desktop_rejects_malformed_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    let config_path = temp.path().join(CONFIG_FILE);
+    let malformed = "{ \"mcpDisabledConnections\": [\"prod\"], broken";
+    std::fs::write(&config_path, malformed).unwrap();
+
+    let result = set_last_active_connection_for_desktop(&runtime, Some("conn-1".to_string()));
+
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), malformed);
+}

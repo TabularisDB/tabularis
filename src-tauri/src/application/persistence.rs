@@ -737,7 +737,7 @@ pub fn set_last_active_connection_for_desktop(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
-    let mut config = load_config_path(&path);
+    let mut config = load_trusted_config_path(&path)?;
     config.last_active_connection_id = connection_id;
     write_config(&path, &config)
 }
