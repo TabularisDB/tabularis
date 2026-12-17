@@ -32,6 +32,12 @@ import type {RunContext} from '@/utils/runTarget';
 import {registerSqlFoldingProvider, setSqlFoldingDialect} from '@/utils/sqlFolding';
 import {installSqlFoldPreview} from '@/utils/sqlFoldPreview';
 import {
+    installSqlEditorBookmarks,
+    SQL_BOOKMARK_ACTIONS,
+    SQL_BOOKMARK_SHORTCUTS,
+    type SqlBookmarkCommand,
+} from '@/utils/sqlEditorBookmarks';
+import {
     installStatementRunButtons,
     STATEMENT_RUN_BUTTONS_DEBOUNCE_MS,
 } from '@/utils/sqlStatementRunButtons';
@@ -94,6 +100,8 @@ interface SqlEditorWrapperProps {
     statementOutline?: boolean;
     /** Shows the complete query when hovering a collapsed fold. */
     foldPreview?: boolean;
+    /** Line bookmarks for this editor only, with toggle, next, previous and clear commands. */
+    bookmarks?: boolean;
     /**
      * Shows the primary cursor's line and column, and the selection size, in
      * the editor's bottom-left corner. Off by default so embedded editors
@@ -166,9 +174,11 @@ const SqlEditorInternal = ({
     onRunContextChange,
     foldPreview = false,
     statementOutline,
+    bookmarks = false,
     cursorStatus = false,
     diagnostics,
     inlineCompletion,
+    editorKey,
 }: SqlEditorWrapperProps & {editorKey: string}) => {
     const platform = usePlatformCapabilities();
     const updateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -180,6 +190,7 @@ const SqlEditorInternal = ({
     const [mountedEditor, setMountedEditor] = useState<Parameters<OnMount>[0] | null>(null);
     const [vimStatusNode, setVimStatusNode] = useState<HTMLDivElement | null>(null);
     const foldPreviewRef = useRef<Monaco.IDisposable | null>(null);
+    const bookmarksRef = useRef<Monaco.IDisposable | null>(null);
     // The status is per editor instance: two mounted editors never share it.
     const [editorCursorStatus, setEditorCursorStatus] = useState<EditorCursorStatus | null>(null);
     const [diagnosticsTarget, setDiagnosticsTarget] = useState<SqlDiagnosticsTarget | null>(null);
@@ -373,6 +384,8 @@ const SqlEditorInternal = ({
             pendingChangeRef.current = null;
             foldPreviewRef.current?.dispose();
             foldPreviewRef.current = null;
+            bookmarksRef.current?.dispose();
+            bookmarksRef.current = null;
             for (const listener of cursorStatusListenersRef.current) listener.dispose();
             cursorStatusListenersRef.current = [];
             editorRef.current?.dispose();
@@ -596,6 +609,20 @@ const SqlEditorInternal = ({
                 editor,
                 monaco,
                 () => dialectRef.current,
+            );
+        }
+
+        if (bookmarks) {
+            bookmarksRef.current = installSqlEditorBookmarks(
+                editor,
+                monaco,
+                {
+                    toggle: t('editor.bookmarks.toggle'),
+                    next: t('editor.bookmarks.next'),
+                    previous: t('editor.bookmarks.previous'),
+                    clear: t('editor.bookmarks.clear'),
+                },
+                editorKey,
             );
         }
 
@@ -916,6 +943,20 @@ const SqlEditorInternal = ({
                 e.stopPropagation();
                 toggleStatementOutlineRef.current();
                 return;
+            }
+
+            // AltGr reaches the browser as Ctrl+Alt on Windows: leave it to type its character.
+            if (bookmarksRef.current && !e.browserEvent.getModifierState?.('AltGraph')) {
+                const command = (Object.keys(SQL_BOOKMARK_SHORTCUTS) as SqlBookmarkCommand[]).find(
+                    (key) =>
+                        matchesShortcutRef.current(e.browserEvent, SQL_BOOKMARK_SHORTCUTS[key]),
+                );
+                if (command) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    editor.trigger('keyboard', SQL_BOOKMARK_ACTIONS[command], null);
+                    return;
+                }
             }
 
             const zoom = getEditorZoomAction(e.browserEvent, matchesShortcutRef.current);

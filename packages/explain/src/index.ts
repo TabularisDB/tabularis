@@ -107,6 +107,8 @@ export {
     getExplainTableRows,
 } from './plan';
 
+export {findExplainSearchMatches} from './search';
+
 export type {ExplainTableColumnId} from './tableColumns';
 export {
     EXPLAIN_TABLE_COLUMNS,

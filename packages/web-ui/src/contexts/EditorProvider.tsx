@@ -7,6 +7,7 @@ import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {forgetResultChartStates} from '@/hooks/useResultChartState';
 import {forgetHiddenColumns} from '@/hooks/useHiddenColumns';
 import {forgetColumnOrders} from '@/hooks/useColumnOrder';
+import {forgetSqlBookmarks} from '@/utils/sqlEditorBookmarks';
 import {
     generateTabId,
     loadEditorPreferences,
@@ -157,11 +158,11 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
 
     // Every tab close ends here, so a tab leaving the list releases its pinned
     // connection, rolling back any transaction it left open, and drops its result
-    // chart views and hidden columns. The list cleared with no active connection
+    // chart views, hidden columns and SQL bookmarks. The list cleared with no active connection
     // is skipped: disconnect and a failed health check release in the backend,
     // and a detached window reopens the same tabs and continues them. Column
-    // orders go with the tabs in that case too: they belong to this window's
-    // results, which the saved tabs do not keep, and nothing else would drop them.
+    // orders and bookmarks go with the tabs in that case too: they belong to this
+    // window, which the saved tabs do not keep, and nothing else would drop them.
     const releasedFromTabsRef = useRef<Tab[]>([]);
     useEffect(() => {
         const previous = releasedFromTabsRef.current;
@@ -169,6 +170,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const open = new Set(tabs.map((t) => t.id));
         const closed = previous.filter((tab) => !open.has(tab.id));
         forgetColumnOrders(closed.map((tab) => tab.id));
+        forgetSqlBookmarks(closed.map((tab) => tab.id));
         if (!activeConnectionId) return;
         forgetResultChartStates(closed.map((tab) => tab.id));
         forgetHiddenColumns(closed.map((tab) => tab.id));
