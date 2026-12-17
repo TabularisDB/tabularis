@@ -40,8 +40,8 @@ fn default_config_exposes_all_connections() {
 
     let filtered = filter_enabled_connections(&conns, &cfg);
     assert_eq!(filtered.len(), 2);
-    assert!(ensure_connection_enabled(&conns[0], &cfg).is_ok());
-    assert!(ensure_connection_enabled(&conns[1], &cfg).is_ok());
+    assert!(ensure_connection_enabled(&conns[0], &cfg, "prod-1").is_ok());
+    assert!(ensure_connection_enabled(&conns[1], &cfg, "stage-1").is_ok());
 }
 
 #[test]
@@ -59,11 +59,12 @@ fn opt_out_mode_hides_and_blocks_listed_connections() {
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].id, "stage-1");
 
-    let err = ensure_connection_enabled(&prod, &cfg).expect_err("prod should be blocked");
+    let err =
+        ensure_connection_enabled(&prod, &cfg, "Production").expect_err("prod should be blocked");
     assert_eq!(err.code, -32000);
-    assert!(err.message.contains("disabled for MCP"));
-    assert!(!err.message.contains("Production"));
-    assert!(ensure_connection_enabled(&stage, &cfg).is_ok());
+    assert_eq!(err.message, "Connection not found: Production");
+    assert!(!err.message.contains("disabled"));
+    assert!(ensure_connection_enabled(&stage, &cfg, "stage-1").is_ok());
 
     let resources = build_resources(&conns, &cfg);
     let uris: Vec<&str> = resources.iter().map(|r| r.uri.as_str()).collect();
@@ -97,7 +98,7 @@ fn opt_in_mode_hides_all_unless_explicitly_enabled() {
         ..AppConfig::default()
     };
     assert!(filter_enabled_connections(&conns, &cfg_none).is_empty());
-    assert!(ensure_connection_enabled(&stage, &cfg_none).is_err());
+    assert!(ensure_connection_enabled(&stage, &cfg_none, "stage-1").is_err());
     let resources_none = build_resources(&conns, &cfg_none);
     assert_eq!(resources_none.len(), 1);
     assert_eq!(resources_none[0].uri, "tabularis://connections");
@@ -112,6 +113,6 @@ fn opt_in_mode_hides_all_unless_explicitly_enabled() {
     let filtered = filter_enabled_connections(&conns, &cfg_stage_only);
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].id, "stage-1");
-    assert!(ensure_connection_enabled(&stage, &cfg_stage_only).is_ok());
-    assert!(ensure_connection_enabled(&prod, &cfg_stage_only).is_err());
+    assert!(ensure_connection_enabled(&stage, &cfg_stage_only, "stage-1").is_ok());
+    assert!(ensure_connection_enabled(&prod, &cfg_stage_only, "prod-1").is_err());
 }

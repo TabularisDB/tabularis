@@ -13,7 +13,6 @@ import type {McpApprovalMode} from '@/types/ai';
 import {useAlert} from '@/hooks/useAlert';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {toggleConnectionOverride} from '@/utils/mcpConnections';
-import type {Settings} from '@/contexts/SettingsContext';
 
 interface ConnectionItem {
     id: string;
@@ -65,21 +64,15 @@ export function McpSafetySection() {
     const approvalAlwaysOnTop = settings.mcpApprovalAlwaysOnTop ?? true;
     const approvalNotifySound = settings.mcpApprovalNotifySound ?? true;
 
-    const persistSetting = <K extends keyof Settings>(key: K, value: Settings[K]) => {
-        Promise.resolve(updateSetting(key, value)).catch((error) => {
-            showAlert(String(error), {kind: 'error'});
-        });
-    };
-
     const toggleConnection = (id: string) => {
-        persistSetting('mcpReadonlyConnections', toggleConnectionOverride(overrideList, id));
+        updateSetting('mcpReadonlyConnections', toggleConnectionOverride(overrideList, id));
     };
 
     const toggleConnectionAccess = (id: string) => {
         if (disabledDefault) {
-            persistSetting('mcpAllowedConnections', toggleConnectionOverride(allowedList, id));
+            updateSetting('mcpAllowedConnections', toggleConnectionOverride(allowedList, id));
         } else {
-            persistSetting('mcpDisabledConnections', toggleConnectionOverride(disabledList, id));
+            updateSetting('mcpDisabledConnections', toggleConnectionOverride(disabledList, id));
         }
     };
 
@@ -95,7 +88,7 @@ export function McpSafetySection() {
                 >
                     <SettingButtonGroup
                         value={outputFormat}
-                        onChange={(value) => persistSetting('mcpOutputFormat', value)}
+                        onChange={(value) => updateSetting('mcpOutputFormat', value)}
                         options={[
                             {value: 'json', label: 'JSON'},
                             {value: 'toon', label: 'TOON'},
@@ -115,7 +108,7 @@ export function McpSafetySection() {
                 >
                     <SettingToggle
                         checked={disabledDefault}
-                        onChange={(v) => persistSetting('mcpDisabledDefault', v)}
+                        onChange={(v) => updateSetting('mcpDisabledDefault', v)}
                     />
                 </SettingRow>
 
@@ -185,7 +178,7 @@ export function McpSafetySection() {
                 >
                     <SettingToggle
                         checked={readonlyDefault}
-                        onChange={(v) => persistSetting('mcpReadonlyDefault', v)}
+                        onChange={(v) => updateSetting('mcpReadonlyDefault', v)}
                     />
                 </SettingRow>
 
@@ -236,7 +229,7 @@ export function McpSafetySection() {
                 >
                     <SettingButtonGroup<McpApprovalMode>
                         value={approvalMode}
-                        onChange={(v) => persistSetting('mcpApprovalMode', v)}
+                        onChange={(v) => updateSetting('mcpApprovalMode', v)}
                         options={[
                             {value: 'off', label: t('mcp.safety.modeOff')},
                             {value: 'writes_only', label: t('mcp.safety.modeWritesOnly')},
@@ -251,7 +244,7 @@ export function McpSafetySection() {
                 >
                     <SettingNumberInput
                         value={approvalTimeout}
-                        onChange={(v) => persistSetting('mcpApprovalTimeoutSeconds', v ?? 120)}
+                        onChange={(v) => updateSetting('mcpApprovalTimeoutSeconds', v ?? 120)}
                         min={10}
                         max={600}
                         suffix={t('settings.seconds')}
@@ -265,7 +258,7 @@ export function McpSafetySection() {
                 >
                     <SettingToggle
                         checked={preflightExplain}
-                        onChange={(v) => persistSetting('mcpPreflightExplain', v)}
+                        onChange={(v) => updateSetting('mcpPreflightExplain', v)}
                     />
                 </SettingRow>
 
@@ -275,7 +268,7 @@ export function McpSafetySection() {
                 >
                     <SettingToggle
                         checked={approvalAlwaysOnTop}
-                        onChange={(v) => persistSetting('mcpApprovalAlwaysOnTop', v)}
+                        onChange={(v) => updateSetting('mcpApprovalAlwaysOnTop', v)}
                     />
                 </SettingRow>
 
@@ -285,7 +278,7 @@ export function McpSafetySection() {
                 >
                     <SettingToggle
                         checked={approvalNotifySound}
-                        onChange={(v) => persistSetting('mcpApprovalNotifySound', v)}
+                        onChange={(v) => updateSetting('mcpApprovalNotifySound', v)}
                     />
                 </SettingRow>
             </SettingSection>

@@ -22,14 +22,10 @@ export function PluginUpdateToast() {
         notified.current = true;
         // Remember each shown release, not the batch: updating/removing one plugin
         // must not make the remaining, already-seen releases notify again.
-        void Promise.resolve(
-            updateSetting('notifiedPluginVersions', (previous) => ({
-                ...previous,
-                ...Object.fromEntries(unseen.map((plugin) => [plugin.id, plugin.latest_version])),
-            })),
-        ).catch(() => {
-            // SettingsProvider already logs the failure and rolls back state.
-        });
+        void updateSetting('notifiedPluginVersions', (previous) => ({
+            ...previous,
+            ...Object.fromEntries(unseen.map((plugin) => [plugin.id, plugin.latest_version])),
+        }));
         const openPlugins = () => navigate('/settings?tab=plugins&filter=updates');
         showToast(t('update.badges.plugins', {count: unseen.length}), {
             kind: 'update',

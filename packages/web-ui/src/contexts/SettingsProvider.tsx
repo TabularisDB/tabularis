@@ -51,8 +51,6 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     const {currentTheme, isLoading: isThemeLoading} = useTheme();
     const themeFontFamily = currentTheme.typography.fontFamily.base;
     const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-    const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
-    const committedSettingsRef = useRef<Settings>(DEFAULT_SETTINGS);
     const [isLoading, setIsLoading] = useState(true);
     const [languageState, setLanguageState] = useState<LanguageState>({
         language: null,
@@ -63,21 +61,6 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     const requestedLanguageRef = useRef<Settings['language'] | null>(null);
     const languageRequestIdRef = useRef(0);
     const languageQueueRef = useRef(Promise.resolve(false));
-    const settingWriteSeqRef = useRef<Partial<Record<keyof Settings, number>>>({});
-    const settingSaveQueueRef = useRef<Partial<Record<keyof Settings, Promise<void>>>>({});
-
-    const applySettingsUpdate = useCallback(
-        (nextOrUpdater: Settings | ((prev: Settings) => Settings)): Settings => {
-            const next =
-                typeof nextOrUpdater === 'function'
-                    ? nextOrUpdater(settingsRef.current)
-                    : nextOrUpdater;
-            settingsRef.current = next;
-            setSettings(next);
-            return next;
-        },
-        [],
-    );
 
     const isLanguageApplied = useCallback(
         (language: Settings['language']) => {
@@ -223,14 +206,13 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                     requestedLanguageRef.current = finalSettings.language;
                 }
 
-                committedSettingsRef.current = finalSettings;
-                applySettingsUpdate(finalSettings);
+                setSettings(finalSettings);
                 // Discovery can perform network requests. Publish persisted settings first,
                 // and never overwrite a selection made while discovery was in flight.
                 void detectAiDefaults(client, finalSettings)
                     .then((defaults) => {
                         if (!defaults.aiProvider) return;
-                        applySettingsUpdate((current) => {
+                        setSettings((current) => {
                             if (
                                 !current.aiEnabled ||
                                 current.aiProvider !== finalSettings.aiProvider ||
@@ -260,7 +242,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
         };
 
         loadSettings();
-    }, [applySettingsUpdate, client, isLanguageApplied, queueLanguageApplication]);
+    }, [client, isLanguageApplied, queueLanguageApplication]);
 
     // The backend's force-install flow (`ensure_plugin_installed`) can persist
     // `activeExternalDrivers` from a spawned background task, well after this
@@ -281,11 +263,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                     .call('get_config', undefined)
                     .then((config) => {
                         if (!mounted) return;
-                        committedSettingsRef.current = {
-                            ...committedSettingsRef.current,
-                            activeExternalDrivers: config.activeExternalDrivers,
-                        };
-                        applySettingsUpdate((prev) => ({
+                        setSettings((prev) => ({
                             ...prev,
                             activeExternalDrivers: config.activeExternalDrivers,
                         }));
@@ -308,7 +286,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
             mounted = false;
             cleanup?.();
         };
-    }, [applySettingsUpdate, client]);
+    }, [client]);
 
     useEffect(() => {
         let mounted = true;
@@ -318,16 +296,8 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                 void client
                     .call('get_config', undefined)
                     .then((config) => {
-                        if (mounted) {
-                            committedSettingsRef.current = {
-                                ...committedSettingsRef.current,
-                                plugins: config.plugins,
-                            };
-                            applySettingsUpdate((previous) => ({
-                                ...previous,
-                                plugins: config.plugins,
-                            }));
-                        }
+                        if (mounted)
+                            setSettings((previous) => ({...previous, plugins: config.plugins}));
                     })
                     .catch((error: unknown) =>
                         console.error('Failed to refresh AI provider settings:', error),
@@ -344,7 +314,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
             mounted = false;
             cleanup?.();
         };
-    }, [applySettingsUpdate, client]);
+    }, [client]);
 
     // Update i18n when language changes
     useEffect(() => {
@@ -426,98 +396,71 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
         key: K,
         valueOrUpdater: Settings[K] | ((prev: Settings[K]) => Settings[K]),
     ): Promise<void> => {
-        const previousValue = settingsRef.current[key];
-        const nextValue =
-            typeof valueOrUpdater === 'function'
-                ? (valueOrUpdater as (prev: Settings[K]) => Settings[K])(previousValue)
-                : valueOrUpdater;
+        let persistPromise = Promise.resolve();
 
-        if (key === 'language') {
-            const nextLanguage = nextValue as Settings['language'];
-            const languageAlreadyApplied = isLanguageApplied(nextLanguage);
+        setSettings((prev) => {
+            // No `Settings` field is itself function-typed (checked at the
+            // `updateSetting` type definition), so this is an unambiguous way to
+            // tell the two overloads apart at runtime. Resolving against `prev`
+            // here — inside the functional setState updater — rather than against
+            // the `settings` from this closure's render is what makes the updater
+            // form actually see the latest value: a caller invoking
+            // `updateSetting` several times in a row (e.g. a bulk-migration loop
+            // appending one history record per iteration) gets each call's own
+            // fresh `prev`, not the same pre-loop snapshot every time.
+            const nextValue =
+                typeof valueOrUpdater === 'function'
+                    ? (valueOrUpdater as (prev: Settings[K]) => Settings[K])(prev[key])
+                    : valueOrUpdater;
 
-            if (languageAlreadyApplied) {
-                appliedLanguageRef.current = nextLanguage;
-                requestedLanguageRef.current = nextLanguage;
+            if (key === 'language') {
+                const nextLanguage = nextValue as Settings['language'];
+                const languageAlreadyApplied = isLanguageApplied(nextLanguage);
+
+                if (languageAlreadyApplied) {
+                    appliedLanguageRef.current = nextLanguage;
+                    requestedLanguageRef.current = nextLanguage;
+                }
+
+                setLanguageState({
+                    language: nextLanguage,
+                    ready: languageAlreadyApplied,
+                    settled: languageAlreadyApplied,
+                });
             }
 
-            setLanguageState({
-                language: nextLanguage,
-                ready: languageAlreadyApplied,
-                settled: languageAlreadyApplied,
-            });
-        }
+            const newSettings = {...prev, [key]: nextValue};
 
-        const writeSeq = (settingWriteSeqRef.current[key] ?? 0) + 1;
-        settingWriteSeqRef.current[key] = writeSeq;
-
-        const newSettings = applySettingsUpdate((prev) => ({...prev, [key]: nextValue}));
-
-        // If font setting changed, update cache immediately
-        if (key === 'fontFamily' || key === 'fontSize') {
-            try {
-                localStorage.setItem(
-                    'tabularis_font_cache',
-                    JSON.stringify({
-                        fontFamily: newSettings.fontFamily,
-                        fontSize: newSettings.fontSize,
-                    }),
-                );
-            } catch (e) {
-                console.warn('Failed to update font cache:', e);
-            }
-        }
-
-        // Persist only the changed user preference, serialized per key so rapid
-        // consecutive toggles cannot commit out of order on async/HTTP transports.
-        const prevSave = settingSaveQueueRef.current[key];
-        const invokeSave = () =>
-            client
+            // Persist only the changed user preference. Sending the full snapshot
+            // would let concurrent browser sessions overwrite one another's changes;
+            // session restore state is owned by DatabaseProvider's dedicated commands.
+            persistPromise = client
                 .call('save_config', {
                     config: stripSessionFields({[key]: nextValue}),
                 })
-                .then(() => {
-                    committedSettingsRef.current = {
-                        ...committedSettingsRef.current,
-                        [key]: nextValue,
-                    };
+                .catch((err) => {
+                    console.error('Failed to save settings:', err);
                 });
 
-        const queuedSave = (
-            prevSave ? prevSave.catch(() => undefined).then(invokeSave) : invokeSave()
-        ).catch((err) => {
-            console.error('Failed to save settings:', err);
-            if (settingWriteSeqRef.current[key] === writeSeq) {
-                const committedValue = committedSettingsRef.current[key];
-                const committedFontFamily = committedSettingsRef.current.fontFamily;
-                const committedFontSize = committedSettingsRef.current.fontSize;
-                applySettingsUpdate((current) => ({...current, [key]: committedValue}));
-                if (key === 'fontFamily' || key === 'fontSize') {
-                    try {
-                        localStorage.setItem(
-                            'tabularis_font_cache',
-                            JSON.stringify({
-                                fontFamily: committedFontFamily,
-                                fontSize: committedFontSize,
-                            }),
-                        );
-                    } catch (e) {
-                        console.warn('Failed to restore font cache:', e);
-                    }
+            // If font setting changed, update cache immediately
+            if (key === 'fontFamily' || key === 'fontSize') {
+                try {
+                    localStorage.setItem(
+                        'tabularis_font_cache',
+                        JSON.stringify({
+                            fontFamily: newSettings.fontFamily,
+                            fontSize: newSettings.fontSize,
+                        }),
+                    );
+                } catch (e) {
+                    console.warn('Failed to update font cache:', e);
                 }
             }
-            throw err;
+
+            return newSettings;
         });
 
-        const queueTail = queuedSave.catch(() => undefined);
-        settingSaveQueueRef.current[key] = queueTail;
-        void queueTail.finally(() => {
-            if (settingSaveQueueRef.current[key] === queueTail) {
-                delete settingSaveQueueRef.current[key];
-            }
-        });
-
-        return queuedSave;
+        return persistPromise;
     };
 
     return (

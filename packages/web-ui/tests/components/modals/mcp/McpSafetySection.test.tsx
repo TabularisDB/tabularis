@@ -117,26 +117,6 @@ describe('McpSafetySection connection access', () => {
         expect(updateSetting).toHaveBeenCalledWith('mcpAllowedConnections', ['stage-1', 'prod-1']);
     });
 
-    it('reports an error when saving an MCP access setting fails', async () => {
-        const failingUpdate = vi.fn().mockRejectedValue(new Error('save failed'));
-        vi.mocked(useSettings).mockReturnValue({
-            settings: {
-                mcpDisabledDefault: false,
-                mcpDisabledConnections: [],
-            },
-            updateSetting: failingUpdate,
-        } as never);
-
-        render(<McpSafetySection />);
-
-        const defaultToggle = screen.getByLabelText('mcp.safety.connectionAccessDefault');
-        fireEvent.click(defaultToggle);
-
-        await waitFor(() => {
-            expect(mockShowAlert).toHaveBeenCalledWith('Error: save failed', {kind: 'error'});
-        });
-    });
-
     it('reports an error and allows retrying when loading connections fails', async () => {
         mockInvoke
             .mockRejectedValueOnce(new Error('connections offline'))

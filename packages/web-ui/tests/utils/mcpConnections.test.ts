@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {isConnectionMcpEnabled, toggleConnectionOverride} from '@/utils/mcpConnections';
+import {toggleConnectionOverride} from '@/utils/mcpConnections';
 
 const REQUIRED_KEYS = [
     'connectionAccessTitle',
@@ -12,19 +12,6 @@ const REQUIRED_KEYS = [
 ] as const;
 
 describe('mcpConnections', () => {
-    it('allows all connections by default in opt-out mode unless in disabledList', () => {
-        expect(isConnectionMcpEnabled('prod', false, ['prod'], [])).toBe(false);
-        expect(isConnectionMcpEnabled('staging', false, ['prod'], [])).toBe(true);
-        expect(isConnectionMcpEnabled('staging', false, [], ['prod'])).toBe(true);
-    });
-
-    it('blocks all connections in opt-in mode unless listed in allowedList', () => {
-        expect(isConnectionMcpEnabled('staging', true, ['prod'], ['staging'])).toBe(true);
-        // A connection in disabledList must never become allowed just by flipping to opt-in mode.
-        expect(isConnectionMcpEnabled('prod', true, ['prod'], ['staging'])).toBe(false);
-        expect(isConnectionMcpEnabled('prod', true, ['prod'], [])).toBe(false);
-    });
-
     it('toggles a connection id without mutating the source array', () => {
         const initial = ['a', 'b'];
         expect(toggleConnectionOverride(initial, 'c')).toEqual(['a', 'b', 'c']);

@@ -297,6 +297,14 @@ async fn expand_k8s_params_for_mcp(
     Ok(expanded)
 }
 
+pub(super) fn connection_not_found_error(conn_id: &str) -> JsonRpcError {
+    JsonRpcError {
+        code: -32000,
+        message: format!("Connection not found: {}", conn_id),
+        data: None,
+    }
+}
+
 fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, JsonRpcError> {
     let config_path = paths::resolve_connections_path(&paths::get_app_config_dir());
     let connections = persistence::load_connections(&config_path).map_err(|e| JsonRpcError {
@@ -308,11 +316,7 @@ fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, Json
     connections
         .into_iter()
         .find(|c| c.id == conn_id || c.name.eq_ignore_ascii_case(conn_id))
-        .ok_or_else(|| JsonRpcError {
-            code: -32000,
-            message: format!("Connection not found: {}", conn_id),
-            data: None,
-        })
+        .ok_or_else(|| connection_not_found_error(conn_id))
 }
 
 /// Full connection resolution for MCP: DB password + SSH expansion + tunnel setup.
@@ -321,7 +325,7 @@ async fn resolve_db_params(
     config: &AppConfig,
 ) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
     let mut conn = find_connection(conn_id)?;
-    connection_access::ensure_connection_enabled(&conn, config)?;
+    connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
     crate::application::read_only::prepare_params(&mut conn.params);
 
     // A shared credential profile owns the login. Resolve it before the
@@ -1259,8 +1263,9 @@ async fn tool_run_query(
     let mut effective_query: String = query.to_string();
     let mut effective_kind = kind;
 
-    // Latest trusted config (re-loaded after blocking approval if applicable).
-    let mut active_config = config.clone();
+    // Tracks whether a freshly loaded on-disk config adds read-only restrictions
+    // after a blocking approval wait. Never weakens the starting `config`.
+    let mut reloaded_readonly = false;
 
     if approval == QueryApproval::Required {
         // Fail fast if the GUI is not running — otherwise we'd queue a
@@ -1341,22 +1346,27 @@ async fn tool_run_query(
                 if decision.decision == "approve" {
                     // Re-verify policy from disk in case the connection was disabled
                     // or flipped read-only while the approval prompt was waiting.
-                    active_config = config::load_trusted_config_from_disk().map_err(|message| {
-                        audit.status = "error".to_string();
-                        audit.error = Some(message.clone());
-                        JsonRpcError {
-                            code: -32000,
-                            message,
-                            data: None,
-                        }
-                    })?;
-                    connection_access::ensure_connection_enabled(&conn, &active_config).map_err(
-                        |err| {
+                    // Keep the original `config` as well so re-checking can only
+                    // add restrictions and cannot drop in-memory settings.
+                    let reloaded_config =
+                        config::load_trusted_config_from_disk().map_err(|message| {
+                            audit.status = "error".to_string();
+                            audit.error = Some(message.clone());
+                            JsonRpcError {
+                                code: -32000,
+                                message,
+                                data: None,
+                            }
+                        })?;
+                    connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)
+                        .map_err(|err| {
                             audit.status = "error".to_string();
                             audit.error = Some(err.message.clone());
                             err
-                        },
-                    )?;
+                        })?;
+                    reloaded_readonly = config::is_connection_readonly(&reloaded_config, &conn.id);
+                    let is_readonly_after_approval =
+                        config::is_connection_readonly(config, &conn.id) || reloaded_readonly;
 
                     if let Some(edited) = decision
                         .edited_query
@@ -1380,9 +1390,7 @@ async fn tool_run_query(
                         audit.query = Some(effective_query.clone());
                         audit.query_kind = Some(new_kind.to_string());
 
-                        if config::is_connection_readonly(&active_config, &conn.id)
-                            && new_kind != "select"
-                        {
+                        if is_readonly_after_approval && new_kind != "select" {
                             audit.status = "blocked_readonly".to_string();
                             let msg = "Edited query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
                             audit.error = Some(msg.clone());
@@ -1392,9 +1400,7 @@ async fn tool_run_query(
                                 data: None,
                             });
                         }
-                    } else if config::is_connection_readonly(&active_config, &conn.id)
-                        && effective_kind != "select"
-                    {
+                    } else if is_readonly_after_approval && effective_kind != "select" {
                         audit.status = "blocked_readonly".to_string();
                         let msg = "Query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
                         audit.error = Some(msg.clone());
@@ -1473,7 +1479,8 @@ async fn tool_run_query(
         && effective_kind == "select";
     let run_read_only =
         crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
-            || config::is_connection_readonly(&active_config, &conn.id)
+            || config::is_connection_readonly(config, &conn.id)
+            || reloaded_readonly
             || (approval == QueryApproval::ProtectedRead && !skip_read_only_transaction);
     let result = if run_read_only {
         driver

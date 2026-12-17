@@ -20,18 +20,17 @@ pub(super) fn filter_enabled_connections<'a>(
 }
 
 /// Rejects access when `conn` has been disabled or not opted in for MCP.
+/// Returns the same "Connection not found" error as missing connections so
+/// callers cannot probe whether a hidden connection exists.
 pub(super) fn ensure_connection_enabled(
     conn: &SavedConnection,
     config: &AppConfig,
+    requested_conn_id: &str,
 ) -> Result<(), JsonRpcError> {
     if config::is_connection_mcp_enabled(config, &conn.id) {
         return Ok(());
     }
-    Err(JsonRpcError {
-        code: -32000,
-        message: "Connection is disabled for MCP. Enable it in MCP → Safety settings.".to_string(),
-        data: None,
-    })
+    Err(super::connection_not_found_error(requested_conn_id))
 }
 
 /// Builds MCP resource descriptors for enabled connections only.
