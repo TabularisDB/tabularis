@@ -541,6 +541,13 @@
       "formatDescription": "MCP 도구 호출에서 output_format을 지정하지 않을 때 사용합니다. JSON은 호환성을 유지하며 TOON은 토큰 사용량을 줄일 수 있습니다."
     },
     "safety": {
+      "connectionAccessTitle": "연결 접근 제어",
+      "connectionAccessDefault": "기본적으로 MCP에서 모든 연결 비활성화",
+      "connectionAccessDefaultDesc": "아래에서 명시적으로 허용하지 않는 한 저장된 모든 연결을 MCP 도구와 리소스에서 숨기고 차단합니다.",
+      "disabledConnectionsList": "비활성화된 연결",
+      "disabledConnectionsListDesc": "이 연결들은 MCP 도구와 리소스에서 숨겨지며 MCP를 통해 쿼리할 수 없습니다.",
+      "allowedConnectionsList": "MCP에 허용된 연결",
+      "allowedConnectionsListDesc": "다른 모든 연결은 숨겨지고 차단된 상태로 유지됩니다. 여기에서 선택한 연결만 MCP에서 사용할 수 있습니다.",
       "readOnlyTitle": "읽기 전용 모드",
       "readOnlyDefault": "모든 MCP 쿼리를 읽기 전용으로 설정",
       "readOnlyDefaultDesc": "아래에서 명시적으로 허용하지 않는 한, MCP를 통한 SELECT 외의 모든 구문을 차단합니다.",

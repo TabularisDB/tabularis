@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Braces, ShieldCheck, Lock} from 'lucide-react';
+import {Braces, Database, ShieldCheck, Lock} from 'lucide-react';
 import {useSettings} from '@/hooks/useSettings';
 import {
     SettingRow,
@@ -11,6 +11,7 @@ import {
 } from '@/components/settings/SettingControls';
 import type {McpApprovalMode} from '@/types/ai';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {toggleConnectionOverride} from '@/utils/mcpConnections';
 
 interface ConnectionItem {
     id: string;
@@ -32,6 +33,8 @@ export function McpSafetySection() {
     }, [client]);
 
     const outputFormat = settings.mcpOutputFormat ?? 'json';
+    const disabledDefault = settings.mcpDisabledDefault ?? false;
+    const disabledOverrideList = settings.mcpDisabledConnections ?? [];
     const readonlyDefault = settings.mcpReadonlyDefault ?? false;
     const overrideList = settings.mcpReadonlyConnections ?? [];
     const approvalMode = (settings.mcpApprovalMode ?? 'writes_only') as McpApprovalMode;
@@ -41,10 +44,11 @@ export function McpSafetySection() {
     const approvalNotifySound = settings.mcpApprovalNotifySound ?? true;
 
     const toggleConnection = (id: string) => {
-        const next = overrideList.includes(id)
-            ? overrideList.filter((c) => c !== id)
-            : [...overrideList, id];
-        updateSetting('mcpReadonlyConnections', next);
+        updateSetting('mcpReadonlyConnections', toggleConnectionOverride(overrideList, id));
+    };
+
+    const toggleDisabledConnection = (id: string) => {
+        updateSetting('mcpDisabledConnections', toggleConnectionOverride(disabledOverrideList, id));
     };
 
     return (
@@ -67,6 +71,57 @@ export function McpSafetySection() {
                         mono
                     />
                 </SettingRow>
+            </SettingSection>
+
+            <SettingSection
+                title={t('mcp.safety.connectionAccessTitle')}
+                icon={<Database size={14} className="text-accent" />}
+            >
+                <SettingRow
+                    label={t('mcp.safety.connectionAccessDefault')}
+                    description={t('mcp.safety.connectionAccessDefaultDesc')}
+                >
+                    <SettingToggle
+                        checked={disabledDefault}
+                        onChange={(v) => updateSetting('mcpDisabledDefault', v)}
+                    />
+                </SettingRow>
+
+                {connections.length > 0 && (
+                    <SettingRow
+                        label={
+                            disabledDefault
+                                ? t('mcp.safety.allowedConnectionsList')
+                                : t('mcp.safety.disabledConnectionsList')
+                        }
+                        description={
+                            disabledDefault
+                                ? t('mcp.safety.allowedConnectionsListDesc')
+                                : t('mcp.safety.disabledConnectionsListDesc')
+                        }
+                        vertical
+                    >
+                        <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
+                            {connections.map((c) => {
+                                const checked = disabledOverrideList.includes(c.id);
+                                return (
+                                    <label
+                                        key={c.id}
+                                        className="flex items-center gap-2 text-sm text-secondary cursor-pointer hover:text-primary"
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() => toggleDisabledConnection(c.id)}
+                                            className="accent-accent-primary"
+                                        />
+                                        <span className="font-mono text-xs">{c.name}</span>
+                                    </label>
+                                );
+                            })}
+                        </div>
+                    </SettingRow>
+                )}
             </SettingSection>
 
             <SettingSection

@@ -589,6 +589,13 @@
       "formatDescription": "Digunakan saat panggilan tool MCP tidak menentukan output_format. JSON menjaga kompatibilitas; TOON dapat mengurangi penggunaan token."
     },
     "safety": {
+      "connectionAccessTitle": "Akses koneksi",
+      "connectionAccessDefault": "Nonaktifkan semua koneksi untuk MCP secara default",
+      "connectionAccessDefaultDesc": "Sembunyikan dan blokir semua koneksi tersimpan dari alat dan sumber daya MCP kecuali diaktifkan secara eksplisit di bawah.",
+      "disabledConnectionsList": "Koneksi yang dinonaktifkan",
+      "disabledConnectionsListDesc": "Koneksi ini disembunyikan dari alat dan sumber daya MCP serta tidak dapat dikueri melalui MCP.",
+      "allowedConnectionsList": "Koneksi yang diizinkan untuk MCP",
+      "allowedConnectionsListDesc": "Semua koneksi lainnya tetap tersembunyi dan diblokir. Hanya koneksi yang dicentang di sini yang tersedia melalui MCP.",
       "readOnlyTitle": "Mode baca-saja",
       "readOnlyDefault": "Jadikan semua kueri MCP baca-saja",
       "readOnlyDefaultDesc": "Blokir setiap pernyataan selain SELECT yang datang melalui MCP, kecuali koneksinya diizinkan secara eksplisit di bawah.",

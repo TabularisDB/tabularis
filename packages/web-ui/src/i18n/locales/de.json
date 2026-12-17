@@ -577,6 +577,13 @@
       "formatDescription": "Wird verwendet, wenn ein MCP-Tool-Aufruf output_format nicht angibt. JSON bewahrt die Kompatibilität; TOON kann den Token-Verbrauch reduzieren."
     },
     "safety": {
+      "connectionAccessTitle": "Verbindungszugriff",
+      "connectionAccessDefault": "Alle Verbindungen für MCP standardmäßig deaktivieren",
+      "connectionAccessDefaultDesc": "Alle gespeicherten Verbindungen vor MCP-Tools und -Ressourcen verbergen und blockieren, sofern sie unten nicht ausdrücklich aktiviert sind.",
+      "disabledConnectionsList": "Deaktivierte Verbindungen",
+      "disabledConnectionsListDesc": "Diese Verbindungen sind für MCP-Tools und -Ressourcen ausgeblendet und können nicht über MCP abgefragt werden.",
+      "allowedConnectionsList": "Für MCP freigegebene Verbindungen",
+      "allowedConnectionsListDesc": "Alle anderen Verbindungen bleiben verborgen und blockiert. Nur die hier markierten Verbindungen sind über MCP verfügbar.",
       "readOnlyTitle": "Nur-Lese-Modus",
       "readOnlyDefault": "Alle MCP-Abfragen nur lesen",
       "readOnlyDefaultDesc": "Blockiere jede Nicht-SELECT-Anweisung über MCP, außer für die unten erlaubten Verbindungen.",

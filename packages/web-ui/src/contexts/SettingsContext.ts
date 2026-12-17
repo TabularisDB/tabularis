@@ -171,6 +171,8 @@ export interface Settings {
     mcpOutputFormat?: 'json' | 'toon';
     mcpReadonlyDefault?: boolean;
     mcpReadonlyConnections?: string[];
+    mcpDisabledDefault?: boolean;
+    mcpDisabledConnections?: string[];
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
@@ -313,6 +315,8 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpOutputFormat: 'json',
     mcpReadonlyDefault: false,
     mcpReadonlyConnections: [],
+    mcpDisabledDefault: false,
+    mcpDisabledConnections: [],
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,

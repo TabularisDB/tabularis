@@ -1,7 +1,11 @@
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {McpSafetySection} from '@/components/modals/mcp/McpSafetySection';
 import {useSettings} from '@/hooks/useSettings';
+
+const {mockInvoke} = vi.hoisted(() => ({
+    mockInvoke: vi.fn().mockResolvedValue([]),
+}));
 
 vi.mock('@/hooks/useTabularisClient', () => import('../../../support/tauriBackedHooks'));
 vi.mock('@/hooks/usePlatformCapabilities', () => import('../../../support/tauriBackedHooks'));
@@ -10,7 +14,7 @@ vi.mock('@/hooks/useSettings', () => ({
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
-    invoke: vi.fn().mockResolvedValue([]),
+    invoke: mockInvoke,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -22,6 +26,7 @@ describe('McpSafetySection output format', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        mockInvoke.mockResolvedValue([]);
     });
 
     it('uses JSON when no persisted preference exists', () => {
@@ -45,5 +50,65 @@ describe('McpSafetySection output format', () => {
         fireEvent.click(screen.getByRole('button', {name: 'TOON'}));
 
         expect(updateSetting).toHaveBeenCalledWith('mcpOutputFormat', 'toon');
+    });
+});
+
+describe('McpSafetySection connection access', () => {
+    const updateSetting = vi.fn();
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockInvoke.mockResolvedValue([
+            {id: 'prod-1', name: 'Production'},
+            {id: 'stage-1', name: 'Staging'},
+        ]);
+    });
+
+    it('toggles default disabled mode and opts connections out by default', async () => {
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {
+                mcpDisabledDefault: false,
+                mcpDisabledConnections: [],
+            },
+            updateSetting,
+        } as never);
+
+        render(<McpSafetySection />);
+
+        const defaultToggle = screen.getByLabelText('mcp.safety.connectionAccessDefault');
+        fireEvent.click(defaultToggle);
+        expect(updateSetting).toHaveBeenCalledWith('mcpDisabledDefault', true);
+
+        await waitFor(() => {
+            expect(screen.getByText('mcp.safety.disabledConnectionsList')).toBeInTheDocument();
+        });
+
+        const checkboxes = screen.getAllByRole('checkbox', {name: 'Production'});
+        fireEvent.click(checkboxes[0]);
+        expect(updateSetting).toHaveBeenCalledWith('mcpDisabledConnections', ['prod-1']);
+    });
+
+    it('switches to opt-in mode when mcpDisabledDefault is true', async () => {
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {
+                mcpDisabledDefault: true,
+                mcpDisabledConnections: ['stage-1'],
+            },
+            updateSetting,
+        } as never);
+
+        render(<McpSafetySection />);
+
+        await waitFor(() => {
+            expect(screen.getByText('mcp.safety.allowedConnectionsList')).toBeInTheDocument();
+        });
+
+        const prodCheckbox = screen.getAllByRole('checkbox', {name: 'Production'})[0];
+        const stageCheckbox = screen.getAllByRole('checkbox', {name: 'Staging'})[0];
+        expect(prodCheckbox).not.toBeChecked();
+        expect(stageCheckbox).toBeChecked();
+
+        fireEvent.click(prodCheckbox);
+        expect(updateSetting).toHaveBeenCalledWith('mcpDisabledConnections', ['stage-1', 'prod-1']);
     });
 });
