@@ -2292,6 +2292,17 @@
       "loops": "ループ",
       "filter": "フィルター",
       "indexCondition": "インデックス条件",
+      "search": {
+        "label": "プランを検索",
+        "placeholder": "ノードを検索",
+        "previous": "前の一致",
+        "next": "次の一致",
+        "clear": "検索をクリア",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "一致なし",
+        "matchBadge": "一致",
+        "currentBadge": "現在の一致"
+      },
       "relation": "テーブル",
       "nodeType": "操作",
       "rawOutput": "生出力",

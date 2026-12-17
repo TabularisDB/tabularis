@@ -2230,6 +2230,17 @@
       "loops": "반복 횟수",
       "filter": "필터",
       "indexCondition": "인덱스 조건",
+      "search": {
+        "label": "계획 검색",
+        "placeholder": "노드 검색",
+        "previous": "이전 일치 항목",
+        "next": "다음 일치 항목",
+        "clear": "검색 지우기",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "일치 항목 없음",
+        "matchBadge": "일치",
+        "currentBadge": "현재 일치"
+      },
       "relation": "테이블",
       "nodeType": "연산",
       "rawOutput": "원본 출력",
