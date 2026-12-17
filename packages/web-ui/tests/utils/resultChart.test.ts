@@ -1204,7 +1204,7 @@ describe('resultChart', () => {
 
             it('counts the maximum in the last interval, which is closed', () => {
                 const h = buildResultHistogram(column([0, 5, 10]), 0, 2);
-                expect(h.bins).toEqual([
+                expect(h.bins).toMatchObject([
                     {start: 0, end: 5, count: 1, last: false},
                     {start: 5, end: 10, count: 2, last: true},
                 ]);
@@ -1303,6 +1303,11 @@ describe('resultChart', () => {
             expect(formatHistogramBin(h.bins[2], 'en')).toBe('[0.01999, 0.02999)');
         });
 
+        it('prints tiny edges in full in scientific notation too', () => {
+            const h = buildResultHistogram(column([0, 9.995e-23]), 0, 10);
+            expect(formatHistogramBin(h.bins[2], 'en')).toBe('[1.999E-23, 2.999E-23)');
+        });
+
         it('labels very small ranges in scientific notation', () => {
             const h = buildResultHistogram(column([0, 5e-23, 1e-22]), 0, 3);
             const labels = h.bins.map((b) => formatHistogramBin(b, 'en'));
@@ -1332,7 +1337,7 @@ describe('resultChart', () => {
 
         it('gives a constant column a single interval', () => {
             const h = buildResultHistogram(column([7, 7, null, 7]), 0, 10);
-            expect(h.bins).toEqual([{start: 7, end: 7, count: 3, last: true}]);
+            expect(h.bins).toMatchObject([{start: 7, end: 7, count: 3, last: true}]);
             expect(formatHistogramBin(h.bins[0], 'en')).toBe('[7, 7]');
         });
 

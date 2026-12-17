@@ -541,6 +541,8 @@ export interface HistogramBin {
     count: number;
     /** The last interval, closed on both sides. */
     last: boolean;
+    /** Decimals the edges were rounded to, so the label prints them exactly. */
+    decimals?: number;
 }
 
 export interface ResultHistogram {
@@ -613,6 +615,7 @@ export function buildResultHistogram(
             end: edges[i + 1],
             count: c,
             last: i === count - 1,
+            decimals,
         })),
         included: values.length,
         skipped,
@@ -648,16 +651,7 @@ function roundHistogramEdge(
  * comma (`1,000`) would read as the separator between the two ends. Past 20
  * decimals it switches to scientific notation (`3.33E-23`).
  */
-function formatHistogramEdge(value: number, width: number, locale: string): string {
-    let decimals = histogramEdgeDecimals(width);
-    // A bin can be a little narrower than the others after rounding, so print
-    // at least as many decimals as the edge was rounded to.
-    if (width > 0) {
-        const exact = Array.from({length: 21}, (_, k) => k).find(
-            (k) => Number(value.toFixed(k)) === value,
-        );
-        if (exact !== undefined) decimals = Math.max(decimals, exact);
-    }
+function formatHistogramEdge(value: number, decimals: number, locale: string): string {
     if (decimals <= 20 || value === 0) {
         return safeNumberFormat(locale, {
             maximumFractionDigits: Math.min(20, decimals),
@@ -677,9 +671,9 @@ function formatHistogramEdge(value: number, width: number, locale: string): stri
  * comma). A single-value column reads `[5, 5]`.
  */
 export function formatHistogramBin(bin: HistogramBin, locale: string): string {
-    const width = bin.end - bin.start;
-    const start = formatHistogramEdge(bin.start, width, locale);
-    const end = formatHistogramEdge(bin.end, width, locale);
+    const decimals = histogramBinDecimals(bin);
+    const start = formatHistogramEdge(bin.start, decimals, locale);
+    const end = formatHistogramEdge(bin.end, decimals, locale);
     // A decimal comma (`0,5`) would blur the ends, so those locales use a semicolon.
     const separator = formatChartValue(1.5, locale).includes(',') ? '; ' : ', ';
     return `[${start}${separator}${end}${bin.last ? ']' : ')'}`;
@@ -692,7 +686,12 @@ export function formatHistogramBin(bin: HistogramBin, locale: string): string {
 export function formatHistogramTicks(bins: HistogramBin[], locale: string): string[] {
     const compact = bins.map((bin) => formatChartTick(bin.start, locale));
     if (new Set(compact).size === compact.length) return compact;
-    return bins.map((bin) => formatHistogramEdge(bin.start, bin.end - bin.start, locale));
+    return bins.map((bin) => formatHistogramEdge(bin.start, histogramBinDecimals(bin), locale));
+}
+
+/** A rounded interval can be a little narrower than the rest, so its own width can't say. */
+function histogramBinDecimals(bin: HistogramBin): number {
+    return bin.decimals ?? histogramEdgeDecimals(bin.end - bin.start);
 }
 
 /**
