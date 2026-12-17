@@ -233,7 +233,7 @@ fn update_config(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
-    let mut config = load_config_path(&path);
+    let mut config = load_trusted_config_path(&path)?;
     update(&mut config);
     write_config(&path, &config)?;
     Ok(config)
@@ -282,6 +282,12 @@ fn load_config_path(path: &Path) -> AppConfig {
         .unwrap_or_default();
     crate::plugins::compat::migrate_legacy_config(&mut config);
     config
+}
+
+fn load_trusted_config_path(path: &Path) -> Result<AppConfig, String> {
+    let mut config = crate::config::parse_trusted_config_file(fs::read_to_string(path))?;
+    crate::plugins::compat::migrate_legacy_config(&mut config);
+    Ok(config)
 }
 
 fn write_config(path: &Path, config: &AppConfig) -> Result<(), String> {

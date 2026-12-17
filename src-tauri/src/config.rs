@@ -452,7 +452,9 @@ pub fn load_trusted_config_from_disk() -> Result<AppConfig, String> {
 }
 
 /// Parses `config.json` strictly so unreadable or invalid files are rejected.
-fn parse_trusted_config_file(read: std::io::Result<String>) -> Result<AppConfig, String> {
+pub(crate) fn parse_trusted_config_file(
+    read: std::io::Result<String>,
+) -> Result<AppConfig, String> {
     match read {
         Ok(content) => serde_json::from_str::<AppConfig>(&content)
             .map_err(|e| format!("Failed to parse config.json: {e}")),

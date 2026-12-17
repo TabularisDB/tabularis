@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Braces, Database, ShieldCheck, Lock} from 'lucide-react';
 import {useSettings} from '@/hooks/useSettings';
@@ -24,16 +24,33 @@ interface ConnectionItem {
 export function McpSafetySection() {
     const client = useTabularisClient();
     const {showAlert} = useAlert();
+    const showAlertRef = useRef(showAlert);
     const {t} = useTranslation();
     const {settings, updateSetting} = useSettings();
     const [connections, setConnections] = useState<ConnectionItem[]>([]);
+    const [connectionsError, setConnectionsError] = useState<string | null>(null);
 
     useEffect(() => {
+        showAlertRef.current = showAlert;
+    }, [showAlert]);
+
+    const loadConnections = useCallback(() => {
         client
             .call('get_connections', undefined)
-            .then((list) => setConnections(list.map((c) => ({id: c.id, name: c.name}))))
-            .catch(() => setConnections([]));
+            .then((list) => {
+                setConnections(list.map((c) => ({id: c.id, name: c.name})));
+                setConnectionsError(null);
+            })
+            .catch((error) => {
+                const message = String(error);
+                setConnectionsError(message);
+                showAlertRef.current(message, {kind: 'error'});
+            });
     }, [client]);
+
+    useEffect(() => {
+        loadConnections();
+    }, [loadConnections]);
 
     const outputFormat = settings.mcpOutputFormat ?? 'json';
     const disabledDefault = settings.mcpDisabledDefault ?? false;
@@ -136,6 +153,25 @@ export function McpSafetySection() {
                             })}
                         </div>
                     </SettingRow>
+                )}
+
+                {connectionsError && (
+                    <div
+                        role="alert"
+                        className="mt-2 flex items-center justify-between gap-3 rounded-md border border-accent-error/20 bg-accent-error/10 px-3 py-2 text-xs text-accent-error"
+                    >
+                        <span className="break-words">{connectionsError}</span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setConnectionsError(null);
+                                loadConnections();
+                            }}
+                            className="shrink-0 rounded border border-accent-error/20 bg-accent-error/15 px-2.5 py-1 font-medium text-accent-error hover:bg-accent-error/25 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        >
+                            {t('sidebar.retry')}
+                        </button>
+                    </div>
                 )}
             </SettingSection>
 

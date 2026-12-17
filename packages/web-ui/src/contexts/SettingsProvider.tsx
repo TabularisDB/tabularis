@@ -52,6 +52,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     const themeFontFamily = currentTheme.typography.fontFamily.base;
     const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
     const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
+    const committedSettingsRef = useRef<Settings>(DEFAULT_SETTINGS);
     const [isLoading, setIsLoading] = useState(true);
     const [languageState, setLanguageState] = useState<LanguageState>({
         language: null,
@@ -63,6 +64,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     const languageRequestIdRef = useRef(0);
     const languageQueueRef = useRef(Promise.resolve(false));
     const settingWriteSeqRef = useRef<Partial<Record<keyof Settings, number>>>({});
+    const settingSaveQueueRef = useRef<Partial<Record<keyof Settings, Promise<void>>>>({});
 
     const applySettingsUpdate = useCallback(
         (nextOrUpdater: Settings | ((prev: Settings) => Settings)): Settings => {
@@ -221,6 +223,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                     requestedLanguageRef.current = finalSettings.language;
                 }
 
+                committedSettingsRef.current = finalSettings;
                 applySettingsUpdate(finalSettings);
                 // Discovery can perform network requests. Publish persisted settings first,
                 // and never overwrite a selection made while discovery was in flight.
@@ -278,6 +281,10 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                     .call('get_config', undefined)
                     .then((config) => {
                         if (!mounted) return;
+                        committedSettingsRef.current = {
+                            ...committedSettingsRef.current,
+                            activeExternalDrivers: config.activeExternalDrivers,
+                        };
                         applySettingsUpdate((prev) => ({
                             ...prev,
                             activeExternalDrivers: config.activeExternalDrivers,
@@ -311,11 +318,16 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                 void client
                     .call('get_config', undefined)
                     .then((config) => {
-                        if (mounted)
+                        if (mounted) {
+                            committedSettingsRef.current = {
+                                ...committedSettingsRef.current,
+                                plugins: config.plugins,
+                            };
                             applySettingsUpdate((previous) => ({
                                 ...previous,
                                 plugins: config.plugins,
                             }));
+                        }
                     })
                     .catch((error: unknown) =>
                         console.error('Failed to refresh AI provider settings:', error),
@@ -415,8 +427,6 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
         valueOrUpdater: Settings[K] | ((prev: Settings[K]) => Settings[K]),
     ): Promise<void> => {
         const previousValue = settingsRef.current[key];
-        const previousFontFamily = settingsRef.current.fontFamily;
-        const previousFontSize = settingsRef.current.fontSize;
         const nextValue =
             typeof valueOrUpdater === 'function'
                 ? (valueOrUpdater as (prev: Settings[K]) => Settings[K])(previousValue)
@@ -458,33 +468,56 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
             }
         }
 
-        // Persist only the changed user preference. Sending the full snapshot
-        // would let concurrent browser sessions overwrite one another's changes;
-        // session restore state is owned by DatabaseProvider's dedicated commands.
-        return client
-            .call('save_config', {
-                config: stripSessionFields({[key]: nextValue}),
-            })
-            .catch((err) => {
-                console.error('Failed to save settings:', err);
-                if (settingWriteSeqRef.current[key] === writeSeq) {
-                    applySettingsUpdate((current) => ({...current, [key]: previousValue}));
-                    if (key === 'fontFamily' || key === 'fontSize') {
-                        try {
-                            localStorage.setItem(
-                                'tabularis_font_cache',
-                                JSON.stringify({
-                                    fontFamily: previousFontFamily,
-                                    fontSize: previousFontSize,
-                                }),
-                            );
-                        } catch (e) {
-                            console.warn('Failed to restore font cache:', e);
-                        }
+        // Persist only the changed user preference, serialized per key so rapid
+        // consecutive toggles cannot commit out of order on async/HTTP transports.
+        const prevSave = settingSaveQueueRef.current[key];
+        const invokeSave = () =>
+            client
+                .call('save_config', {
+                    config: stripSessionFields({[key]: nextValue}),
+                })
+                .then(() => {
+                    committedSettingsRef.current = {
+                        ...committedSettingsRef.current,
+                        [key]: nextValue,
+                    };
+                });
+
+        const queuedSave = (
+            prevSave ? prevSave.catch(() => undefined).then(invokeSave) : invokeSave()
+        ).catch((err) => {
+            console.error('Failed to save settings:', err);
+            if (settingWriteSeqRef.current[key] === writeSeq) {
+                const committedValue = committedSettingsRef.current[key];
+                const committedFontFamily = committedSettingsRef.current.fontFamily;
+                const committedFontSize = committedSettingsRef.current.fontSize;
+                applySettingsUpdate((current) => ({...current, [key]: committedValue}));
+                if (key === 'fontFamily' || key === 'fontSize') {
+                    try {
+                        localStorage.setItem(
+                            'tabularis_font_cache',
+                            JSON.stringify({
+                                fontFamily: committedFontFamily,
+                                fontSize: committedFontSize,
+                            }),
+                        );
+                    } catch (e) {
+                        console.warn('Failed to restore font cache:', e);
                     }
                 }
-                throw err;
-            });
+            }
+            throw err;
+        });
+
+        const queueTail = queuedSave.catch(() => undefined);
+        settingSaveQueueRef.current[key] = queueTail;
+        void queueTail.finally(() => {
+            if (settingSaveQueueRef.current[key] === queueTail) {
+                delete settingSaveQueueRef.current[key];
+            }
+        });
+
+        return queuedSave;
     };
 
     return (

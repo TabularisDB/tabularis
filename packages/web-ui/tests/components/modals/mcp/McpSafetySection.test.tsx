@@ -136,4 +136,33 @@ describe('McpSafetySection connection access', () => {
             expect(mockShowAlert).toHaveBeenCalledWith('Error: save failed', {kind: 'error'});
         });
     });
+
+    it('reports an error and allows retrying when loading connections fails', async () => {
+        mockInvoke
+            .mockRejectedValueOnce(new Error('connections offline'))
+            .mockResolvedValueOnce([{id: 'prod-1', name: 'Production'}]);
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {
+                mcpDisabledDefault: false,
+                mcpDisabledConnections: [],
+            },
+            updateSetting,
+        } as never);
+
+        render(<McpSafetySection />);
+
+        await waitFor(() => {
+            expect(mockShowAlert).toHaveBeenCalledWith('Error: connections offline', {
+                kind: 'error',
+            });
+            expect(screen.getByRole('alert')).toHaveTextContent('Error: connections offline');
+        });
+
+        fireEvent.click(screen.getByRole('button', {name: 'sidebar.retry'}));
+
+        await waitFor(() => {
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+            expect(screen.getAllByRole('checkbox', {name: 'Production'})[0]).toBeInTheDocument();
+        });
+    });
 });
