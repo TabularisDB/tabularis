@@ -1,4 +1,4 @@
-import {useContext, useEffect, useRef, useState, type KeyboardEvent} from 'react';
+import {useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent} from 'react';
 import {useTranslation} from 'react-i18next';
 import {ChevronDown, ChevronUp, Info, KeyRound, X} from 'lucide-react';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
@@ -37,6 +37,7 @@ export function DuplicateKeysBar({
 }: DuplicateKeysBarProps) {
     const {t} = useTranslation();
     const keybindings = useContext(KeybindingsContext);
+    const previousRef = useRef<HTMLButtonElement>(null);
     const nextRef = useRef<HTMLButtonElement>(null);
     const closeRef = useRef<HTMLButtonElement>(null);
     const {keyColumns, maskedKeyColumns, report, occurrences, currentIndex, currentMatch} =
@@ -49,6 +50,14 @@ export function DuplicateKeysBar({
     useEffect(() => {
         (focusNext ? nextRef : closeRef).current?.focus();
     }, [focusNext]);
+    // Deleting the last repeated key disables Previous and Next. Focus on one of them would
+    // fall to the page, out of reach of Escape, so it moves to Close before that happens.
+    useLayoutEffect(() => {
+        const active = document.activeElement;
+        if (!hasOccurrences && (active === previousRef.current || active === nextRef.current)) {
+            closeRef.current?.focus();
+        }
+    }, [hasOccurrences]);
 
     // Columns are told apart by position when the result repeats a name.
     const columnLabel = (colIndex: number) =>
@@ -142,6 +151,7 @@ export function DuplicateKeysBar({
                     {announcement}
                 </span>
                 <button
+                    ref={previousRef}
                     type="button"
                     aria-label={t('dataGrid.duplicateKeys.previous')}
                     title={t('dataGrid.duplicateKeys.previous')}
