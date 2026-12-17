@@ -58,7 +58,9 @@ export function useDuplicateKeys({
         keyColumns: readonly number[];
         data: unknown;
     } | null>(null);
-    const [currentIndex, setCurrentIndex] = useState(-1);
+    // The current occurrence is kept by row, so staging a deletion neither moves it to
+    // another row nor leaves it out of range; a row that drops out clears it.
+    const [currentRow, setCurrentRow] = useState<number | null>(null);
     // The check belongs to the result it was opened on: a replaced result ends
     // it instead of keeping stale matches.
     const keyColumns = check && check.data === data ? check.keyColumns : null;
@@ -94,12 +96,13 @@ export function useDuplicateKeys({
             ),
         );
     }, [occurrences, keyColumns, shownColumn]);
+    const currentIndex = occurrences.findIndex(({rowIndex}) => rowIndex === currentRow);
     const currentMatch = occurrences[currentIndex] ?? null;
 
     const open = useCallback(
         (next: readonly number[]) => {
             setCheck({keyColumns: next, data});
-            setCurrentIndex(-1);
+            setCurrentRow(null);
         },
         [data],
     );
@@ -108,7 +111,7 @@ export function useDuplicateKeys({
         (direction: 1 | -1) => {
             const next = stepMatchIndex(currentIndex, occurrences.length, direction);
             if (next < 0) return;
-            setCurrentIndex(next);
+            setCurrentRow(occurrences[next].rowIndex);
             onNavigate(occurrences[next]);
         },
         [currentIndex, occurrences, onNavigate],
