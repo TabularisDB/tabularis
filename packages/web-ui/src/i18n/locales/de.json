@@ -4210,7 +4210,8 @@
       "state": "Status",
       "duration": "Dauer",
       "statement": "Aktuelle Anweisung",
-      "actions": "Aktionen"
+      "actions": "Aktionen",
+      "blocking": "Blockierung"
     },
     "queryModal": {
       "title": "Sitzung #{{id}} — Aktuelle Anweisung"
@@ -4222,6 +4223,26 @@
     "confirmTerminate": {
       "title": "Serversitzung beenden?",
       "message": "Sitzung #{{id}} (Benutzer: {{user}}) beenden? Die aktuelle Abfrage und Verbindung werden sofort geschlossen."
+    },
+    "blocking": {
+      "sectionLabel": "Blockierungskette",
+      "chainTitle": "Blockierungskette",
+      "upstreamGroupLabel": "Vorgelagerte blockierende Sitzungen",
+      "headLabel": "Ursache:",
+      "headTag": "Ursache",
+      "cycleBadge": "Zyklus",
+      "cycleNotice": "Zwischen diesen Sitzungen wurde ein Sperr-Wartezyklus gemeldet; eine einzelne Ursachensitzung lässt sich nicht bestimmen.",
+      "missingSession": "nicht sichtbar",
+      "missingNotice": "Blockierende Sitzung(en) {{ids}} fehlen in der aktuellen Sitzungsliste (möglicherweise beendet oder höhere Rechte erforderlich).",
+      "blockingSessionsLabel": "Blockiert:",
+      "waitingOnSingle": "Wartet auf #{{id}}",
+      "waitingOnMultiple": "Wartet auf {{count}}",
+      "blockingCount": "Blockiert {{count}}",
+      "inspectSession": "Sitzung #{{id}} prüfen",
+      "noActiveStatement": "Für diese Sitzung wurde keine aktive Anweisung gemeldet.",
+      "unsupportedNotice": "Die Verfolgung von Blockierungsketten wird von diesem Datenbanktreiber nicht unterstützt.",
+      "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
+      "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
   }
 }
