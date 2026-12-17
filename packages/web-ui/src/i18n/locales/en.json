@@ -2157,7 +2157,8 @@
     "closeRelatedPanel": "Close panel",
     "fetchingRelatedRecords": "Fetching related records...",
     "failedToLoadReferencedRecord": "Failed to load referenced record",
-    "noRelatedRecordsFound": "No related records found."
+    "noRelatedRecordsFound": "No related records found.",
+    "openLocalReferenced": "Open related row in {{table}} (local)"
   },
   "editRow": {
     "title": "Edit Row",

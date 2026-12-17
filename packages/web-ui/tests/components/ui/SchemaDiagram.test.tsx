@@ -438,4 +438,31 @@ describe('SchemaDiagram local relationships', () => {
         expect(await screen.findByTestId('edge-local-local-db-match')).toBeInTheDocument();
         expect(screen.queryByTestId('edge-local-local-db-other')).toBeNull();
     });
+
+    it('rejects cross-schema local relationships whose target table only shares a name in the active schema', async () => {
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') {
+                return {
+                    relationships: [
+                        {
+                            id: 'local-cross-schema',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'archive',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                    ],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />);
+        await screen.findByTestId('node-users');
+        expect(screen.queryByTestId('edge-local-local-cross-schema')).toBeNull();
+    });
 });

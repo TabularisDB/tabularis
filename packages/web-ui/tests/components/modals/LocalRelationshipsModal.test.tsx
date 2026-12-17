@@ -211,4 +211,67 @@ describe('LocalRelationshipsModal', () => {
             }),
         );
     });
+
+    it('updates targetSchema when targetTable changes while preserving untouched sourceSchema', async () => {
+        const crossSchemaRel: LocalRelationship = {
+            ...EXISTING,
+            sourceSchema: 'sales',
+            targetSchema: 'core',
+            targetTable: 'legacy_customers',
+            targetColumn: 'code',
+        };
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'update_local_relationship') {
+                return {
+                    relationships: [
+                        {
+                            ...crossSchemaRel,
+                            targetSchema: 'sales',
+                            targetTable: 'customers',
+                            targetColumn: 'code',
+                        },
+                    ],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(
+            <LocalRelationshipsModal
+                isOpen={true}
+                onClose={() => {}}
+                connectionId="conn-1"
+                database="shop"
+                schema="sales"
+                tables={TABLES}
+                relationships={[crossSchemaRel]}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.edit'}));
+
+        // Change targetTable from legacy_customers -> customers
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.targetTable'}));
+        fireEvent.click(screen.getByRole('option', {name: 'customers'}));
+
+        // Pick targetColumn -> code
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.targetColumn'}));
+        fireEvent.click(screen.getByRole('option', {name: 'code'}));
+
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.saveChanges'}));
+
+        await waitFor(() =>
+            expect(mocks.clientCall).toHaveBeenCalledWith('update_local_relationship', {
+                connectionId: 'conn-1',
+                id: 'rel-1',
+                relationship: expect.objectContaining({
+                    sourceSchema: 'sales',
+                    sourceTable: 'orders',
+                    targetSchema: 'sales',
+                    targetTable: 'customers',
+                    targetColumn: 'code',
+                }),
+            }),
+        );
+    });
 });

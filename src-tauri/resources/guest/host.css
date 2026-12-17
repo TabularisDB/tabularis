@@ -886,6 +886,9 @@
   .\!h-2\.5 {
     height: calc(var(--spacing) * 2.5) !important;
   }
+  .h-0 {
+    height: calc(var(--spacing) * 0);
+  }
   .h-0\.5 {
     height: calc(var(--spacing) * 0.5);
   }
@@ -2457,6 +2460,9 @@
     @supports (color: color-mix(in lab, red, red)) {
       border-color: color-mix(in oklab, var(--color-accent-primary) 60%, transparent);
     }
+  }
+  .border-accent-secondary {
+    border-color: var(--color-accent-secondary);
   }
   .border-accent-secondary\/20 {
     border-color: var(--color-accent-secondary);
@@ -7104,6 +7110,11 @@
   .sm\:items-center {
     @media (width >= 40rem) {
       align-items: center;
+    }
+  }
+  .sm\:items-end {
+    @media (width >= 40rem) {
+      align-items: flex-end;
     }
   }
   .sm\:items-start {

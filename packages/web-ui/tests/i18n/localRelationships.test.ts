@@ -33,6 +33,7 @@ describe('localRelationships i18n coverage', () => {
         'dataGrid.fetchingRelatedRecords',
         'dataGrid.failedToLoadReferencedRecord',
         'dataGrid.noRelatedRecordsFound',
+        'dataGrid.openLocalReferenced',
         ...collectLeaves(en.localRelationships as Record<string, unknown>, 'localRelationships'),
     ];
 

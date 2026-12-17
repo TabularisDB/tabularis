@@ -3806,10 +3806,35 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
         };
         window.addEventListener('tabularis:local-relationships-changed', handleChanged);
+
+        let cancelled = false;
+        let unsubscribe: (() => void) | undefined;
+        if (typeof platform.subscribeRouteEvent === 'function') {
+            void platform
+                .subscribeRouteEvent<{connectionId?: string}>(
+                    'tabularis:local-relationships-changed',
+                    (payload) => {
+                        if (cancelled) return;
+                        if (!payload?.connectionId || payload.connectionId === activeConnectionId) {
+                            loadLocalRelationships();
+                        }
+                    },
+                )
+                .then((unsub) => {
+                    if (cancelled) {
+                        unsub();
+                    } else {
+                        unsubscribe = unsub;
+                    }
+                });
+        }
+
         return () => {
+            cancelled = true;
             window.removeEventListener('tabularis:local-relationships-changed', handleChanged);
+            unsubscribe?.();
         };
-    }, [activeConnectionId, loadLocalRelationships]);
+    }, [activeConnectionId, loadLocalRelationships, platform]);
 
     const handleRefresh = useCallback(() => {
         loadLocalRelationships();

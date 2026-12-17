@@ -561,7 +561,7 @@
     "historyInsightsStatusInsufficient": "サンプル不足 (n={{current}}/{{prior}}, 最小 {{min}})",
     "historyInsightsContributingExecutions": "該当する実行履歴 ({{count}})",
     "historyInsightsBackendError": "サーバーのインサイトを読み込めませんでした ({{error}})。ローカルプレビューを表示しています。",
-    "localRelationships": "Local Relationships"
+    "localRelationships": "ローカルリレーション"
   },
   "mcp": {
     "title": "MCP サーバー連携",
@@ -2088,15 +2088,16 @@
         "muted": "控えめ"
       }
     },
-    "relatedRecord": "Related Record",
-    "localRelationshipBadge": "Local",
-    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)",
-    "refreshRelatedRecord": "Refresh related record",
-    "openReferencedTableInNewTab": "Open referenced table in new tab",
-    "closeRelatedPanel": "Close panel",
-    "fetchingRelatedRecords": "Fetching related records...",
-    "failedToLoadReferencedRecord": "Failed to load referenced record",
-    "noRelatedRecordsFound": "No related records found."
+    "relatedRecord": "関連レコード",
+    "localRelationshipBadge": "ローカル",
+    "localRelationshipMultipleMatches": "一致する {{count}} 件のターゲット行を表示しています（ローカルリレーション）",
+    "refreshRelatedRecord": "関連レコードを更新",
+    "openReferencedTableInNewTab": "参照先テーブルを新しいタブで開く",
+    "closeRelatedPanel": "パネルを閉じる",
+    "fetchingRelatedRecords": "関連レコードを取得中...",
+    "failedToLoadReferencedRecord": "参照レコードの読み込みに失敗しました",
+    "noRelatedRecordsFound": "関連レコードが見つかりませんでした。",
+    "openLocalReferenced": "{{table}} の関連行を開く（ローカル）"
   },
   "editRow": {
     "title": "行を編集",
@@ -3103,8 +3104,8 @@
     "foreignKeyDesc": "別のテーブルの主キーまたは一意キーを参照します",
     "relationship": "リレーション",
     "relationshipDesc": "子テーブルと親テーブルを結ぶ外部キー参照",
-    "localRelationship": "Local Relationship",
-    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
+    "localRelationship": "ローカルリレーション",
+    "localRelationshipDesc": "ワークスペース専用のリレーション（物理的なDB制約なし）"
   },
   "views": {
     "createView": "ビューを作成",
@@ -4341,46 +4342,46 @@
     }
   },
   "localRelationships": {
-    "title": "Local Relationships",
-    "subtitle": "Define metadata-only foreign key relationships between tables",
-    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
-    "manage": "Manage Local Relationships",
-    "toolbarButton": "Relationships",
-    "createHeading": "Add Relationship",
-    "editHeading": "Edit Relationship",
-    "cancelEdit": "Cancel edit",
-    "sourceTable": "Source Table",
-    "sourceColumn": "Source Column",
-    "targetTable": "Target Table",
-    "targetColumn": "Target Column",
-    "selectTable": "Select table...",
-    "selectColumn": "Select column...",
-    "labelOptional": "Label (optional)",
-    "labelPlaceholder": "e.g. orders_customer_code_fk",
-    "add": "Add",
-    "saveChanges": "Save Changes",
-    "existingHeading": "Defined Relationships ({{count}})",
-    "empty": "No local relationships defined for this scope yet.",
-    "edit": "Edit relationship",
-    "delete": "Delete relationship",
+    "title": "ローカルリレーション",
+    "subtitle": "テーブル間のメタデータのみの外部キーリレーションを定義します",
+    "metadataOnlyNotice": "メタデータのみ — これらのリレーションはワークスペースにローカル保存され、データベース制約の作成やDDLの実行は行いません。",
+    "manage": "ローカルリレーションを管理",
+    "toolbarButton": "リレーション",
+    "createHeading": "リレーションを追加",
+    "editHeading": "リレーションを編集",
+    "cancelEdit": "編集をキャンセル",
+    "sourceTable": "ソーステーブル",
+    "sourceColumn": "ソースカラム",
+    "targetTable": "ターゲットテーブル",
+    "targetColumn": "ターゲットカラム",
+    "selectTable": "テーブルを選択...",
+    "selectColumn": "カラムを選択...",
+    "labelOptional": "ラベル（任意）",
+    "labelPlaceholder": "例: orders_customer_code_fk",
+    "add": "追加",
+    "saveChanges": "変更を保存",
+    "existingHeading": "定義済みのリレーション ({{count}})",
+    "empty": "このスコープにはまだローカルリレーションが定義されていません。",
+    "edit": "リレーションを編集",
+    "delete": "リレーションを削除",
     "errors": {
-      "missingSourceTable": "Please select a source table.",
-      "missingSourceColumn": "Please select a source column.",
-      "missingTargetTable": "Please select a target table.",
-      "missingTargetColumn": "Please select a target column.",
-      "identicalEndpoints": "Source and target column cannot be identical.",
-      "duplicate": "A local relationship with the same source and target already exists.",
-      "staleSourceTable": "The selected source table does not exist in the current schema.",
-      "staleSourceColumn": "The selected source column does not exist on the source table.",
-      "staleTargetTable": "The selected target table does not exist in the current schema.",
-      "staleTargetColumn": "The selected target column does not exist on the target table."
+      "missingSourceTable": "ソーステーブルを選択してください。",
+      "missingSourceColumn": "ソースカラムを選択してください。",
+      "missingTargetTable": "ターゲットテーブルを選択してください。",
+      "missingTargetColumn": "ターゲットカラムを選択してください。",
+      "identicalEndpoints": "ソースカラムとターゲットカラムを同じにすることはできません。",
+      "duplicate": "同じソースとターゲットのローカルリレーションが既に存在します。",
+      "staleSourceTable": "選択されたソーステーブルは現在のスキーマに存在しません。",
+      "staleSourceColumn": "選択されたソースカラムはソーステーブルに存在しません。",
+      "staleTargetTable": "選択されたターゲットテーブルは現在のスキーマに存在しません。",
+      "staleTargetColumn": "選択されたターゲットカラムはターゲットテーブルに存在しません。"
     },
     "stale": {
-      "sourceTable": "Source table no longer exists in the current schema.",
-      "sourceColumn": "Source column no longer exists on the source table.",
-      "targetTable": "Target table no longer exists in the current schema.",
-      "targetColumn": "Target column no longer exists on the target table.",
-      "generic": "This relationship references missing schema objects."
+      "sourceTable": "ソーステーブルは現在のスキーマに存在しなくなりました。",
+      "sourceColumn": "ソースカラムはソーステーブルに存在しなくなりました。",
+      "targetTable": "ターゲットテーブルは現在のスキーマに存在しなくなりました。",
+      "targetColumn": "ターゲットカラムはターゲットテーブルに存在しなくなりました。",
+      "generic": "このリレーションは存在しないスキーマオブジェクトを参照しています。"
     }
   }
 }

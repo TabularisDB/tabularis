@@ -2147,12 +2147,13 @@
     "relatedRecord": "Record correlato",
     "localRelationshipBadge": "Locale",
     "localRelationshipMultipleMatches": "Visualizzazione di {{count}} righe di destinazione corrispondenti (relazione locale)",
-    "refreshRelatedRecord": "Refresh related record",
-    "openReferencedTableInNewTab": "Open referenced table in new tab",
-    "closeRelatedPanel": "Close panel",
-    "fetchingRelatedRecords": "Fetching related records...",
-    "failedToLoadReferencedRecord": "Failed to load referenced record",
-    "noRelatedRecordsFound": "No related records found."
+    "refreshRelatedRecord": "Aggiorna record correlato",
+    "openReferencedTableInNewTab": "Apri tabella referenziata in una nuova scheda",
+    "closeRelatedPanel": "Chiudi pannello",
+    "fetchingRelatedRecords": "Recupero dei record correlati...",
+    "failedToLoadReferencedRecord": "Impossibile caricare il record referenziato",
+    "noRelatedRecordsFound": "Nessun record correlato trovato.",
+    "openLocalReferenced": "Apri riga correlata in {{table}} (locale)"
   },
   "editRow": {
     "title": "Modifica riga",
@@ -4369,7 +4370,7 @@
     "selectTable": "Seleziona tabella...",
     "selectColumn": "Seleziona colonna...",
     "labelOptional": "Etichetta (opzionale)",
-    "labelPlaceholder": "e.g. orders_customer_code_fk",
+    "labelPlaceholder": "es. orders_customer_code_fk",
     "add": "Aggiungi",
     "saveChanges": "Salva modifiche",
     "existingHeading": "Relazioni definite ({{count}})",
@@ -4377,23 +4378,23 @@
     "edit": "Modifica relazione",
     "delete": "Elimina relazione",
     "errors": {
-      "missingSourceTable": "Please select a source table.",
-      "missingSourceColumn": "Please select a source column.",
-      "missingTargetTable": "Please select a target table.",
-      "missingTargetColumn": "Please select a target column.",
-      "identicalEndpoints": "Source and target column cannot be identical.",
-      "duplicate": "A local relationship with the same source and target already exists.",
-      "staleSourceTable": "The selected source table does not exist in the current schema.",
-      "staleSourceColumn": "The selected source column does not exist on the source table.",
-      "staleTargetTable": "The selected target table does not exist in the current schema.",
-      "staleTargetColumn": "The selected target column does not exist on the target table."
+      "missingSourceTable": "Seleziona una tabella sorgente.",
+      "missingSourceColumn": "Seleziona una colonna sorgente.",
+      "missingTargetTable": "Seleziona una tabella destinazione.",
+      "missingTargetColumn": "Seleziona una colonna destinazione.",
+      "identicalEndpoints": "La colonna sorgente e quella di destinazione non possono coincidere.",
+      "duplicate": "Esiste già una relazione locale con la stessa sorgente e destinazione.",
+      "staleSourceTable": "La tabella sorgente selezionata non esiste nello schema corrente.",
+      "staleSourceColumn": "La colonna sorgente selezionata non esiste nella tabella sorgente.",
+      "staleTargetTable": "La tabella di destinazione selezionata non esiste nello schema corrente.",
+      "staleTargetColumn": "La colonna di destinazione selezionata non esiste nella tabella di destinazione."
     },
     "stale": {
-      "sourceTable": "Source table no longer exists in the current schema.",
-      "sourceColumn": "Source column no longer exists on the source table.",
-      "targetTable": "Target table no longer exists in the current schema.",
-      "targetColumn": "Target column no longer exists on the target table.",
-      "generic": "This relationship references missing schema objects."
+      "sourceTable": "La tabella sorgente non esiste più nello schema corrente.",
+      "sourceColumn": "La colonna sorgente non esiste più nella tabella sorgente.",
+      "targetTable": "La tabella di destinazione non esiste più nello schema corrente.",
+      "targetColumn": "La colonna di destinazione non esiste più nella tabella di destinazione.",
+      "generic": "Questa relazione fa riferimento a oggetti dello schema mancanti."
     }
   }
 }

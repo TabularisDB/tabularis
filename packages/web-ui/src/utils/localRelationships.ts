@@ -26,10 +26,13 @@ export function resolveCanonicalRelationshipScope(params: {
     schema?: string | null;
     isFlatMultiDb?: boolean;
 }): {database?: string; schema?: string} {
-    const schema = normalizeLevel(params.schema);
+    const rawSchema = normalizeLevel(params.schema);
     const database = params.isFlatMultiDb
-        ? (schema ?? normalizeLevel(params.database) ?? normalizeLevel(params.activeDatabaseName))
+        ? (rawSchema ??
+          normalizeLevel(params.database) ??
+          normalizeLevel(params.activeDatabaseName))
         : (normalizeLevel(params.database) ?? normalizeLevel(params.activeDatabaseName));
+    const schema = params.isFlatMultiDb ? undefined : rawSchema;
     return {
         ...(database ? {database} : {}),
         ...(schema ? {schema} : {}),
@@ -59,6 +62,30 @@ export function filterLocalRelationshipsForDiagram(
             normalizeLevel(rel.sourceSchema) === activeSchema ||
             normalizeLevel(rel.targetSchema) === activeSchema
         );
+    });
+}
+
+export function filterLocalRelationshipsForDiagramRender(
+    relationships: readonly LocalRelationship[],
+    tables: readonly TableSchema[],
+    scope: LocalRelationshipScope,
+): LocalRelationship[] {
+    const activeSchema = normalizeLevel(scope.schema);
+    const tableSet = new Set(tables.map((t) => t.name));
+    return relationships.filter((rel) => {
+        if (!sameDatabaseScope(rel.database, scope.database)) {
+            return false;
+        }
+        if (
+            normalizeLevel(rel.sourceSchema) !== activeSchema ||
+            normalizeLevel(rel.targetSchema) !== activeSchema
+        ) {
+            return false;
+        }
+        if (!tableSet.has(rel.sourceTable) || !tableSet.has(rel.targetTable)) {
+            return false;
+        }
+        return !getLocalRelationshipStatus(rel, tables, activeSchema).isStale;
     });
 }
 

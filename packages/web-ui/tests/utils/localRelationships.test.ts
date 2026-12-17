@@ -4,6 +4,7 @@ import type {LocalRelationship} from '@/types/localRelationships';
 import {
     buildNavigableForeignKeysForTable,
     filterLocalRelationshipsForDiagram,
+    filterLocalRelationshipsForDiagramRender,
     filterLocalRelationshipsForTable,
     getLocalRelationshipStatus,
     localRelationshipToNavigableForeignKey,
@@ -111,7 +112,27 @@ describe('localRelationships', () => {
                 }),
             ).toEqual({database: 'app_db', schema: 'public'});
 
-            // Flat multi-db MySQL (uses selected schema/db rather than primary activeDatabaseName)
+            // SQLite: file path is database, never schema
+            expect(
+                resolveCanonicalRelationshipScope({
+                    database: undefined,
+                    activeDatabaseName: '/tmp/app.db',
+                    schema: undefined,
+                    isFlatMultiDb: false,
+                }),
+            ).toEqual({database: '/tmp/app.db'});
+
+            // Single-db MySQL: no schema
+            expect(
+                resolveCanonicalRelationshipScope({
+                    database: undefined,
+                    activeDatabaseName: 'shop',
+                    schema: undefined,
+                    isFlatMultiDb: false,
+                }),
+            ).toEqual({database: 'shop'});
+
+            // Cross-db MySQL (flat multi-db): uses selected db as database, no schema
             expect(
                 resolveCanonicalRelationshipScope({
                     database: undefined,
@@ -119,7 +140,31 @@ describe('localRelationships', () => {
                     schema: 'billing',
                     isFlatMultiDb: true,
                 }),
-            ).toEqual({database: 'billing', schema: 'billing'});
+            ).toEqual({database: 'billing'});
+        });
+
+        it('does not render out-of-schema endpoints against same-named tables in active schema', () => {
+            const crossSchemaToSameNamed: LocalRelationship = {
+                ...REL,
+                id: 'rel-cross',
+                sourceSchema: 'public',
+                sourceTable: 'orders',
+                sourceColumn: 'customer_code',
+                targetSchema: 'archive',
+                targetTable: 'customers',
+                targetColumn: 'code',
+            };
+            const sameSchema: LocalRelationship = {
+                ...REL,
+                id: 'rel-same',
+            };
+
+            const rendered = filterLocalRelationshipsForDiagramRender(
+                [crossSchemaToSameNamed, sameSchema],
+                TABLES,
+                {database: 'shop', schema: 'public'},
+            );
+            expect(rendered.map((r) => r.id)).toEqual(['rel-same']);
         });
     });
 

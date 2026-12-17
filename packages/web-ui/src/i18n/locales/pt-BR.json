@@ -539,7 +539,7 @@
     "historyInsightsStatusInsufficient": "Amostras insuficientes (n={{current}}/{{prior}}, mín. {{min}})",
     "historyInsightsContributingExecutions": "Execuções associadas ({{count}})",
     "historyInsightsBackendError": "Não foi possível carregar os insights do servidor ({{error}}); exibindo prévia local.",
-    "localRelationships": "Local Relationships"
+    "localRelationships": "Relacionamentos locais"
   },
   "mcp": {
     "title": "Integração com Servidor MCP",
@@ -2130,15 +2130,16 @@
         "muted": "Atenuado"
       }
     },
-    "relatedRecord": "Related Record",
+    "relatedRecord": "Registro relacionado",
     "localRelationshipBadge": "Local",
-    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)",
-    "refreshRelatedRecord": "Refresh related record",
-    "openReferencedTableInNewTab": "Open referenced table in new tab",
-    "closeRelatedPanel": "Close panel",
-    "fetchingRelatedRecords": "Fetching related records...",
-    "failedToLoadReferencedRecord": "Failed to load referenced record",
-    "noRelatedRecordsFound": "No related records found."
+    "localRelationshipMultipleMatches": "Exibindo {{count}} linhas de destino correspondentes (relacionamento local)",
+    "refreshRelatedRecord": "Atualizar registro relacionado",
+    "openReferencedTableInNewTab": "Abrir tabela referenciada em uma nova aba",
+    "closeRelatedPanel": "Fechar painel",
+    "fetchingRelatedRecords": "Buscando registros relacionados...",
+    "failedToLoadReferencedRecord": "Falha ao carregar o registro referenciado",
+    "noRelatedRecordsFound": "Nenhum registro relacionado encontrado.",
+    "openLocalReferenced": "Abrir linha relacionada em {{table}} (local)"
   },
   "editRow": {
     "title": "Editar Linha",
@@ -3151,8 +3152,8 @@
     "foreignKeyDesc": "Faz referência a uma chave primária ou exclusiva em outra tabela",
     "relationship": "Relacionamento",
     "relationshipDesc": "Referência de chave estrangeira entre tabelas dependentes e principais",
-    "localRelationship": "Local Relationship",
-    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
+    "localRelationship": "Relacionamento local",
+    "localRelationshipDesc": "Relacionamento apenas no espaço de trabalho (sem restrição física no banco de dados)"
   },
   "views": {
     "createView": "Criar View",
@@ -4462,46 +4463,46 @@
     }
   },
   "localRelationships": {
-    "title": "Local Relationships",
-    "subtitle": "Define metadata-only foreign key relationships between tables",
-    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
-    "manage": "Manage Local Relationships",
-    "toolbarButton": "Relationships",
-    "createHeading": "Add Relationship",
-    "editHeading": "Edit Relationship",
-    "cancelEdit": "Cancel edit",
-    "sourceTable": "Source Table",
-    "sourceColumn": "Source Column",
-    "targetTable": "Target Table",
-    "targetColumn": "Target Column",
-    "selectTable": "Select table...",
-    "selectColumn": "Select column...",
-    "labelOptional": "Label (optional)",
-    "labelPlaceholder": "e.g. orders_customer_code_fk",
-    "add": "Add",
-    "saveChanges": "Save Changes",
-    "existingHeading": "Defined Relationships ({{count}})",
-    "empty": "No local relationships defined for this scope yet.",
-    "edit": "Edit relationship",
-    "delete": "Delete relationship",
+    "title": "Relacionamentos locais",
+    "subtitle": "Defina relacionamentos de chave estrangeira apenas como metadados entre tabelas",
+    "metadataOnlyNotice": "Apenas metadados — estes relacionamentos são armazenados localmente no seu espaço de trabalho e nunca criam restrições no banco nem executam DDL.",
+    "manage": "Gerenciar relacionamentos locais",
+    "toolbarButton": "Relacionamentos",
+    "createHeading": "Adicionar relacionamento",
+    "editHeading": "Editar relacionamento",
+    "cancelEdit": "Cancelar edição",
+    "sourceTable": "Tabela de origem",
+    "sourceColumn": "Coluna de origem",
+    "targetTable": "Tabela de destino",
+    "targetColumn": "Coluna de destino",
+    "selectTable": "Selecionar tabela...",
+    "selectColumn": "Selecionar coluna...",
+    "labelOptional": "Rótulo (opcional)",
+    "labelPlaceholder": "ex.: orders_customer_code_fk",
+    "add": "Adicionar",
+    "saveChanges": "Salvar alterações",
+    "existingHeading": "Relacionamentos definidos ({{count}})",
+    "empty": "Nenhum relacionamento local definido para este escopo ainda.",
+    "edit": "Editar relacionamento",
+    "delete": "Excluir relacionamento",
     "errors": {
-      "missingSourceTable": "Please select a source table.",
-      "missingSourceColumn": "Please select a source column.",
-      "missingTargetTable": "Please select a target table.",
-      "missingTargetColumn": "Please select a target column.",
-      "identicalEndpoints": "Source and target column cannot be identical.",
-      "duplicate": "A local relationship with the same source and target already exists.",
-      "staleSourceTable": "The selected source table does not exist in the current schema.",
-      "staleSourceColumn": "The selected source column does not exist on the source table.",
-      "staleTargetTable": "The selected target table does not exist in the current schema.",
-      "staleTargetColumn": "The selected target column does not exist on the target table."
+      "missingSourceTable": "Selecione uma tabela de origem.",
+      "missingSourceColumn": "Selecione uma coluna de origem.",
+      "missingTargetTable": "Selecione uma tabela de destino.",
+      "missingTargetColumn": "Selecione uma coluna de destino.",
+      "identicalEndpoints": "A coluna de origem e a de destino não podem ser idênticas.",
+      "duplicate": "Já existe um relacionamento local com a mesma origem e destino.",
+      "staleSourceTable": "A tabela de origem selecionada não existe no esquema atual.",
+      "staleSourceColumn": "A coluna de origem selecionada não existe na tabela de origem.",
+      "staleTargetTable": "A tabela de destino selecionada não existe no esquema atual.",
+      "staleTargetColumn": "A coluna de destino selecionada não existe na tabela de destino."
     },
     "stale": {
-      "sourceTable": "Source table no longer exists in the current schema.",
-      "sourceColumn": "Source column no longer exists on the source table.",
-      "targetTable": "Target table no longer exists in the current schema.",
-      "targetColumn": "Target column no longer exists on the target table.",
-      "generic": "This relationship references missing schema objects."
+      "sourceTable": "A tabela de origem não existe mais no esquema atual.",
+      "sourceColumn": "A coluna de origem não existe mais na tabela de origem.",
+      "targetTable": "A tabela de destino não existe mais no esquema atual.",
+      "targetColumn": "A coluna de destino não existe mais na tabela de destino.",
+      "generic": "Este relacionamento faz referência a objetos de esquema ausentes."
     }
   }
 }

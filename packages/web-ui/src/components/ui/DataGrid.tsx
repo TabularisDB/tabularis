@@ -67,7 +67,9 @@ import {
     ArrowLeft,
     ArrowRight,
     Paintbrush,
+    GitFork,
 } from 'lucide-react';
+import type {NavigableForeignKey} from '@/utils/localRelationships';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getJsonViewerSessionHost} from '@/platform/secondaryWindowSessions';
 import {useAlert} from '@/hooks/useAlert';
@@ -6385,11 +6387,18 @@ export const DataGrid = React.memo(function DataGrid({
                                 });
                             }
                             if (onForeignKeyNavigate) {
+                                const isLocalRel =
+                                    (fkForContextPreview as NavigableForeignKey).isLocal === true;
                                 menuItems.push({
-                                    label: t('dataGrid.openReferenced', {
-                                        table: fkForContextPreview.ref_table,
-                                    }),
-                                    icon: ExternalLink,
+                                    label: t(
+                                        isLocalRel
+                                            ? 'dataGrid.openLocalReferenced'
+                                            : 'dataGrid.openReferenced',
+                                        {
+                                            table: fkForContextPreview.ref_table,
+                                        },
+                                    ),
+                                    icon: isLocalRel ? GitFork : ExternalLink,
                                     action: () => {
                                         onForeignKeyNavigate(fkForContextPreview, contextCellValue);
                                         setContextMenu(null);

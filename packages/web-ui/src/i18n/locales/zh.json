@@ -548,7 +548,7 @@
     "refreshDatabaseList": "刷新数据库列表",
     "databaseListUpToDate": "数据库列表已是最新",
     "allDatabasesRefreshed": "数据库已更新:{{names}}",
-    "localRelationships": "Local Relationships"
+    "localRelationships": "本地关联"
   },
   "mcp": {
     "title": "MCP 服务器集成",
@@ -2051,15 +2051,16 @@
         "muted": "弱化"
       }
     },
-    "relatedRecord": "Related Record",
-    "localRelationshipBadge": "Local",
-    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)",
-    "refreshRelatedRecord": "Refresh related record",
-    "openReferencedTableInNewTab": "Open referenced table in new tab",
-    "closeRelatedPanel": "Close panel",
-    "fetchingRelatedRecords": "Fetching related records...",
-    "failedToLoadReferencedRecord": "Failed to load referenced record",
-    "noRelatedRecordsFound": "No related records found."
+    "relatedRecord": "关联记录",
+    "localRelationshipBadge": "本地",
+    "localRelationshipMultipleMatches": "正在显示 {{count}} 条匹配的目标行（本地关联）",
+    "refreshRelatedRecord": "刷新关联记录",
+    "openReferencedTableInNewTab": "在新标签页中打开引用表",
+    "closeRelatedPanel": "关闭面板",
+    "fetchingRelatedRecords": "正在获取关联记录...",
+    "failedToLoadReferencedRecord": "加载引用记录失败",
+    "noRelatedRecordsFound": "未找到关联记录。",
+    "openLocalReferenced": "在 {{table}} 中打开关联行（本地）"
   },
   "editRow": {
     "title": "编辑行",
@@ -3042,8 +3043,8 @@
     "foreignKeyDesc": "引用另一个表中的主键或唯一键",
     "relationship": "关系",
     "relationshipDesc": "连接子表与父表的外键引用",
-    "localRelationship": "Local Relationship",
-    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
+    "localRelationship": "本地关联",
+    "localRelationshipDesc": "仅限工作区的关联（无物理数据库约束）"
   },
   "views": {
     "createView": "创建视图",
@@ -4258,46 +4259,46 @@
     }
   },
   "localRelationships": {
-    "title": "Local Relationships",
-    "subtitle": "Define metadata-only foreign key relationships between tables",
-    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
-    "manage": "Manage Local Relationships",
-    "toolbarButton": "Relationships",
-    "createHeading": "Add Relationship",
-    "editHeading": "Edit Relationship",
-    "cancelEdit": "Cancel edit",
-    "sourceTable": "Source Table",
-    "sourceColumn": "Source Column",
-    "targetTable": "Target Table",
-    "targetColumn": "Target Column",
-    "selectTable": "Select table...",
-    "selectColumn": "Select column...",
-    "labelOptional": "Label (optional)",
-    "labelPlaceholder": "e.g. orders_customer_code_fk",
-    "add": "Add",
-    "saveChanges": "Save Changes",
-    "existingHeading": "Defined Relationships ({{count}})",
-    "empty": "No local relationships defined for this scope yet.",
-    "edit": "Edit relationship",
-    "delete": "Delete relationship",
+    "title": "本地关联",
+    "subtitle": "在表之间定义仅限元数据的外键关联",
+    "metadataOnlyNotice": "仅限元数据 — 这些关联仅保存在您的工作区本地，绝不会创建数据库约束或执行 DDL。",
+    "manage": "管理本地关联",
+    "toolbarButton": "关联",
+    "createHeading": "添加关联",
+    "editHeading": "编辑关联",
+    "cancelEdit": "取消编辑",
+    "sourceTable": "源表",
+    "sourceColumn": "源列",
+    "targetTable": "目标表",
+    "targetColumn": "目标列",
+    "selectTable": "选择表...",
+    "selectColumn": "选择列...",
+    "labelOptional": "标签（可选）",
+    "labelPlaceholder": "例如 orders_customer_code_fk",
+    "add": "添加",
+    "saveChanges": "保存更改",
+    "existingHeading": "已定义的关联 ({{count}})",
+    "empty": "此作用域尚未定义本地关联。",
+    "edit": "编辑关联",
+    "delete": "删除关联",
     "errors": {
-      "missingSourceTable": "Please select a source table.",
-      "missingSourceColumn": "Please select a source column.",
-      "missingTargetTable": "Please select a target table.",
-      "missingTargetColumn": "Please select a target column.",
-      "identicalEndpoints": "Source and target column cannot be identical.",
-      "duplicate": "A local relationship with the same source and target already exists.",
-      "staleSourceTable": "The selected source table does not exist in the current schema.",
-      "staleSourceColumn": "The selected source column does not exist on the source table.",
-      "staleTargetTable": "The selected target table does not exist in the current schema.",
-      "staleTargetColumn": "The selected target column does not exist on the target table."
+      "missingSourceTable": "请选择源表。",
+      "missingSourceColumn": "请选择源列。",
+      "missingTargetTable": "请选择目标表。",
+      "missingTargetColumn": "请选择目标列。",
+      "identicalEndpoints": "源列和目标列不能相同。",
+      "duplicate": "已存在相同源和目标的本地关联。",
+      "staleSourceTable": "所选源表在当前模式中不存在。",
+      "staleSourceColumn": "所选源列在源表中不存在。",
+      "staleTargetTable": "所选目标表在当前模式中不存在。",
+      "staleTargetColumn": "所选目标列在目标表中不存在。"
     },
     "stale": {
-      "sourceTable": "Source table no longer exists in the current schema.",
-      "sourceColumn": "Source column no longer exists on the source table.",
-      "targetTable": "Target table no longer exists in the current schema.",
-      "targetColumn": "Target column no longer exists on the target table.",
-      "generic": "This relationship references missing schema objects."
+      "sourceTable": "源表在当前模式中已不存在。",
+      "sourceColumn": "源列在源表中已不存在。",
+      "targetTable": "目标表在当前模式中已不存在。",
+      "targetColumn": "目标列在目标表中已不存在。",
+      "generic": "此关联引用了缺失的模式对象。"
     }
   }
 }

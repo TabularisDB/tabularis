@@ -1,8 +1,9 @@
-import {useCallback, useEffect, useId, useMemo, useState} from 'react';
+import {useCallback, useContext, useEffect, useId, useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, ArrowRight, GitFork, Loader2, Pencil, Plus, Trash2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
 import {Select} from '@/components/ui/Select';
+import {PlatformCapabilitiesContext} from '@/contexts/PlatformCapabilitiesContext';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import type {TableSchema} from '@/types/editor';
 import type {
@@ -25,6 +26,7 @@ export interface LocalRelationshipsModalProps {
     database?: string;
     snapshotDatabase?: string;
     schema?: string;
+    snapshotSchema?: string;
     initialSourceTable?: string;
     tables?: readonly TableSchema[];
     relationships?: readonly LocalRelationship[];
@@ -50,6 +52,7 @@ const LocalRelationshipsModalContent = ({
     database,
     snapshotDatabase,
     schema,
+    snapshotSchema,
     initialSourceTable,
     tables: externalTables,
     relationships: externalRelationships,
@@ -57,6 +60,7 @@ const LocalRelationshipsModalContent = ({
 }: LocalRelationshipsModalProps) => {
     const {t} = useTranslation();
     const client = useTabularisClient();
+    const platform = useContext(PlatformCapabilitiesContext);
     const titleId = useId();
     const nameInputId = useId();
 
@@ -123,10 +127,11 @@ const LocalRelationshipsModalContent = ({
         if (externalTables !== undefined) return;
         let cancelled = false;
         const effectiveSnapshotDatabase = snapshotDatabase ?? database;
+        const effectiveSnapshotSchema = snapshotSchema ?? schema;
         client
             .call('get_schema_snapshot', {
                 connectionId,
-                ...(schema ? {schema} : {}),
+                ...(effectiveSnapshotSchema ? {schema: effectiveSnapshotSchema} : {}),
                 ...(effectiveSnapshotDatabase ? {database: effectiveSnapshotDatabase} : {}),
             })
             .then((snapshot) => {
@@ -142,7 +147,7 @@ const LocalRelationshipsModalContent = ({
         return () => {
             cancelled = true;
         };
-    }, [connectionId, schema, database, snapshotDatabase, client, externalTables]);
+    }, [connectionId, schema, snapshotSchema, database, snapshotDatabase, client, externalTables]);
 
     useEffect(() => {
         if (externalRelationships !== undefined) return;
@@ -178,8 +183,11 @@ const LocalRelationshipsModalContent = ({
                     detail: {connectionId},
                 }),
             );
+            void platform?.publishRouteEvent('tabularis:local-relationships-changed', {
+                connectionId,
+            });
         },
-        [connectionId, onRelationshipsChange],
+        [connectionId, onRelationshipsChange, platform],
     );
 
     const validationMessage = useCallback(
@@ -387,8 +395,13 @@ const LocalRelationshipsModalContent = ({
                                     searchable
                                     disabled={saving || tableNames.length === 0}
                                     onChange={(val) => {
-                                        setSourceTable(val);
-                                        setSourceColumn('');
+                                        if (val !== sourceTable) {
+                                            setSourceTable(val);
+                                            setSourceColumn('');
+                                            if (editingId) {
+                                                setEditingSourceSchema(schema);
+                                            }
+                                        }
                                         setError(null);
                                     }}
                                 />
@@ -427,8 +440,13 @@ const LocalRelationshipsModalContent = ({
                                     searchable
                                     disabled={saving || tableNames.length === 0}
                                     onChange={(val) => {
-                                        setTargetTable(val);
-                                        setTargetColumn('');
+                                        if (val !== targetTable) {
+                                            setTargetTable(val);
+                                            setTargetColumn('');
+                                            if (editingId) {
+                                                setEditingTargetSchema(schema);
+                                            }
+                                        }
                                         setError(null);
                                     }}
                                 />

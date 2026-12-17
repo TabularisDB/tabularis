@@ -561,7 +561,7 @@
     "historyInsightsStatusInsufficient": "Kulang ang sample (n={{current}}/{{prior}}, min {{min}})",
     "historyInsightsContributingExecutions": "Mga kasamang execution ({{count}})",
     "historyInsightsBackendError": "Hindi ma-load ang server insights ({{error}}); ipinapakita ang lokal na preview.",
-    "localRelationships": "Local Relationships"
+    "localRelationships": "Mga Lokal na Relasyon"
   },
   "mcp": {
     "title": "Integrasyon ng MCP Server",
@@ -2107,15 +2107,16 @@
         "muted": "Malabo"
       }
     },
-    "relatedRecord": "Related Record",
-    "localRelationshipBadge": "Local",
-    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)",
-    "refreshRelatedRecord": "Refresh related record",
-    "openReferencedTableInNewTab": "Open referenced table in new tab",
-    "closeRelatedPanel": "Close panel",
-    "fetchingRelatedRecords": "Fetching related records...",
-    "failedToLoadReferencedRecord": "Failed to load referenced record",
-    "noRelatedRecordsFound": "No related records found."
+    "relatedRecord": "Kaugnay na Rekord",
+    "localRelationshipBadge": "Lokal",
+    "localRelationshipMultipleMatches": "Ipinapakita ang {{count}} tugmang target na row (lokal na relasyon)",
+    "refreshRelatedRecord": "I-refresh ang kaugnay na rekord",
+    "openReferencedTableInNewTab": "Buksan ang tinutukoy na talahanayan sa bagong tab",
+    "closeRelatedPanel": "Isara ang panel",
+    "fetchingRelatedRecords": "Kinukuha ang mga kaugnay na rekord...",
+    "failedToLoadReferencedRecord": "Nabigong i-load ang tinutukoy na rekord",
+    "noRelatedRecordsFound": "Walang nahanap na kaugnay na rekord.",
+    "openLocalReferenced": "Buksan ang kaugnay na row sa {{table}} (lokal)"
   },
   "editRow": {
     "title": "I-edit ang Row",
@@ -3122,8 +3123,8 @@
     "foreignKeyDesc": "Sumasangguni sa primary o natatanging key sa ibang talahanayan",
     "relationship": "Ugnayan",
     "relationshipDesc": "Sanggunian ng foreign key na nag-uugnay sa mga kaugnay na talahanayan",
-    "localRelationship": "Local Relationship",
-    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
+    "localRelationship": "Lokal na Relasyon",
+    "localRelationshipDesc": "Relasyon sa workspace lamang (walang pisikal na constraint sa database)"
   },
   "views": {
     "createView": "Gumawa ng View",
@@ -4339,46 +4340,46 @@
     }
   },
   "localRelationships": {
-    "title": "Local Relationships",
-    "subtitle": "Define metadata-only foreign key relationships between tables",
-    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
-    "manage": "Manage Local Relationships",
-    "toolbarButton": "Relationships",
-    "createHeading": "Add Relationship",
-    "editHeading": "Edit Relationship",
-    "cancelEdit": "Cancel edit",
-    "sourceTable": "Source Table",
-    "sourceColumn": "Source Column",
-    "targetTable": "Target Table",
-    "targetColumn": "Target Column",
-    "selectTable": "Select table...",
-    "selectColumn": "Select column...",
-    "labelOptional": "Label (optional)",
-    "labelPlaceholder": "e.g. orders_customer_code_fk",
-    "add": "Add",
-    "saveChanges": "Save Changes",
-    "existingHeading": "Defined Relationships ({{count}})",
-    "empty": "No local relationships defined for this scope yet.",
-    "edit": "Edit relationship",
-    "delete": "Delete relationship",
+    "title": "Mga Lokal na Relasyon",
+    "subtitle": "Tukuyin ang metadata-only na mga relasyon ng foreign key sa pagitan ng mga talahanayan",
+    "metadataOnlyNotice": "Metadata lamang — ang mga relasyong ito ay nakaimbak nang lokal sa iyong workspace at hindi kailanman gumagawa ng mga constraint sa database o nagpapatakbo ng DDL.",
+    "manage": "Pamahalaan ang mga Lokal na Relasyon",
+    "toolbarButton": "Mga Relasyon",
+    "createHeading": "Magdagdag ng Relasyon",
+    "editHeading": "I-edit ang Relasyon",
+    "cancelEdit": "Kanselahin ang pag-edit",
+    "sourceTable": "Pinagmulang Talahanayan",
+    "sourceColumn": "Pinagmulang Kolum",
+    "targetTable": "Target na Talahanayan",
+    "targetColumn": "Target na Kolum",
+    "selectTable": "Pumili ng talahanayan...",
+    "selectColumn": "Pumili ng kolum...",
+    "labelOptional": "Label (opsyonal)",
+    "labelPlaceholder": "hal. orders_customer_code_fk",
+    "add": "Idagdag",
+    "saveChanges": "I-save ang mga Pagbabago",
+    "existingHeading": "Mga Tinukoy na Relasyon ({{count}})",
+    "empty": "Wala pang lokal na relasyon na tinukoy para sa saklaw na ito.",
+    "edit": "I-edit ang relasyon",
+    "delete": "Tanggalin ang relasyon",
     "errors": {
-      "missingSourceTable": "Please select a source table.",
-      "missingSourceColumn": "Please select a source column.",
-      "missingTargetTable": "Please select a target table.",
-      "missingTargetColumn": "Please select a target column.",
-      "identicalEndpoints": "Source and target column cannot be identical.",
-      "duplicate": "A local relationship with the same source and target already exists.",
-      "staleSourceTable": "The selected source table does not exist in the current schema.",
-      "staleSourceColumn": "The selected source column does not exist on the source table.",
-      "staleTargetTable": "The selected target table does not exist in the current schema.",
-      "staleTargetColumn": "The selected target column does not exist on the target table."
+      "missingSourceTable": "Mangyaring pumili ng pinagmulang talahanayan.",
+      "missingSourceColumn": "Mangyaring pumili ng pinagmulang kolum.",
+      "missingTargetTable": "Mangyaring pumili ng target na talahanayan.",
+      "missingTargetColumn": "Mangyaring pumili ng target na kolum.",
+      "identicalEndpoints": "Hindi maaaring magkatulad ang pinagmulan at target na kolum.",
+      "duplicate": "Mayroon nang lokal na relasyon na may parehong pinagmulan at target.",
+      "staleSourceTable": "Ang napiling pinagmulang talahanayan ay wala sa kasalukuyang schema.",
+      "staleSourceColumn": "Ang napiling pinagmulang kolum ay wala sa pinagmulang talahanayan.",
+      "staleTargetTable": "Ang napiling target na talahanayan ay wala sa kasalukuyang schema.",
+      "staleTargetColumn": "Ang napiling target na kolum ay wala sa target na talahanayan."
     },
     "stale": {
-      "sourceTable": "Source table no longer exists in the current schema.",
-      "sourceColumn": "Source column no longer exists on the source table.",
-      "targetTable": "Target table no longer exists in the current schema.",
-      "targetColumn": "Target column no longer exists on the target table.",
-      "generic": "This relationship references missing schema objects."
+      "sourceTable": "Wala na sa kasalukuyang schema ang pinagmulang talahanayan.",
+      "sourceColumn": "Wala na sa pinagmulang talahanayan ang pinagmulang kolum.",
+      "targetTable": "Wala na sa kasalukuyang schema ang target na talahanayan.",
+      "targetColumn": "Wala na sa target na talahanayan ang target na kolum.",
+      "generic": "Ang relasyong ito ay tumutukoy sa nawawalang mga bagay ng schema."
     }
   }
 }

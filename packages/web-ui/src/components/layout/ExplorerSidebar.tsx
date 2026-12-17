@@ -379,7 +379,7 @@ export const ExplorerSidebar = ({
     const [schemaModal, setSchemaModal] = useState<TableTarget | null>(null);
     const [schemaNotesModal, setSchemaNotesModal] = useState<TableTarget | null>(null);
     const [localRelationshipsModal, setLocalRelationshipsModal] = useState<
-        (TableTarget & {snapshotDatabase?: string}) | null
+        (TableTarget & {snapshotDatabase?: string; snapshotSchema?: string}) | null
     >(null);
     const [runRoutineModal, setRunRoutineModal] = useState<{
         routine: RoutineInfo;
@@ -4036,6 +4036,8 @@ export const ExplorerSidebar = ({
                                                   schema: scope.schema,
                                                   database: scope.database,
                                                   snapshotDatabase: ctxDatabase,
+                                                  snapshotSchema:
+                                                      ctxSchema ?? activeSchema ?? undefined,
                                               });
                                           },
                                       },
@@ -5475,6 +5477,7 @@ export const ExplorerSidebar = ({
                     database={localRelationshipsModal.database}
                     snapshotDatabase={localRelationshipsModal.snapshotDatabase}
                     schema={localRelationshipsModal.schema}
+                    snapshotSchema={localRelationshipsModal.snapshotSchema}
                     initialSourceTable={localRelationshipsModal.tableName}
                 />
             )}

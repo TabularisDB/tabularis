@@ -39,7 +39,7 @@ import {LocalRelationshipsModal} from '@/components/modals/LocalRelationshipsMod
 import type {LocalRelationship} from '@/types/localRelationships';
 import {
     filterLocalRelationshipsForDiagram,
-    getLocalRelationshipStatus,
+    filterLocalRelationshipsForDiagramRender,
 } from '@/utils/localRelationships';
 import {
     generateMermaidErDiagram,
@@ -155,6 +155,7 @@ interface SchemaDiagramContentProps {
     schema?: string;
     database?: string;
     relationshipDatabase?: string;
+    relationshipSchema?: string | null;
 }
 
 const SchemaDiagramContent = ({
@@ -163,8 +164,11 @@ const SchemaDiagramContent = ({
     schema,
     database,
     relationshipDatabase,
+    relationshipSchema,
 }: SchemaDiagramContentProps) => {
     const effectiveRelationshipDatabase = relationshipDatabase ?? database;
+    const effectiveRelationshipSchema =
+        relationshipSchema === undefined ? schema : (relationshipSchema ?? undefined);
     const {t} = useTranslation();
     const {getSchema} = useEditor();
     const {showAlert} = useAlert();
@@ -435,18 +439,14 @@ const SchemaDiagramContent = ({
             const initialNodes: Node[] = [];
             const initialEdges: Edge[] = [];
             const tableSet = new Set(fetchedSchema.map((t) => t.name));
-            const scopedLocal = filterLocalRelationshipsForDiagram(relationships, {
-                database: effectiveRelationshipDatabase,
-                schema,
-            });
-            const activeLocal = scopedLocal.filter((rel) => {
-                const status = getLocalRelationshipStatus(rel, fetchedSchema, schema);
-                return (
-                    !status.isStale &&
-                    tableSet.has(rel.sourceTable) &&
-                    tableSet.has(rel.targetTable)
-                );
-            });
+            const activeLocal = filterLocalRelationshipsForDiagramRender(
+                relationships,
+                fetchedSchema,
+                {
+                    database: effectiveRelationshipDatabase,
+                    schema: effectiveRelationshipSchema,
+                },
+            );
 
             const localColumnsByTable = new Map<string, Set<string>>();
             for (const rel of activeLocal) {
@@ -512,7 +512,7 @@ const SchemaDiagramContent = ({
 
             return getLayoutedElements(initialNodes, initialEdges, layoutDirection);
         },
-        [effectiveRelationshipDatabase, schema, layoutDirection],
+        [effectiveRelationshipDatabase, effectiveRelationshipSchema, layoutDirection],
     );
 
     const handleRelationshipsChange = useCallback(
@@ -527,6 +527,38 @@ const SchemaDiagramContent = ({
         },
         [allTables, buildGraph, setNodes, setEdges],
     );
+
+    useEffect(() => {
+        if (!connectionId || typeof platform.subscribeRouteEvent !== 'function') return;
+        let cancelled = false;
+        let unsubscribe: (() => void) | undefined;
+        void platform
+            .subscribeRouteEvent<{connectionId?: string}>(
+                'tabularis:local-relationships-changed',
+                (payload) => {
+                    if (cancelled) return;
+                    if (payload?.connectionId && payload.connectionId !== connectionId) return;
+                    void Promise.resolve(client.call('get_local_relationships', {connectionId}))
+                        .then((state) => {
+                            if (!cancelled && state) {
+                                handleRelationshipsChange(state.relationships);
+                            }
+                        })
+                        .catch(() => {});
+                },
+            )
+            .then((unsub) => {
+                if (cancelled) {
+                    unsub();
+                } else {
+                    unsubscribe = unsub;
+                }
+            });
+        return () => {
+            cancelled = true;
+            unsubscribe?.();
+        };
+    }, [connectionId, client, platform, handleRelationshipsChange]);
 
     // Main effect to load schema from backend
     useEffect(() => {
@@ -805,7 +837,7 @@ const SchemaDiagramContent = ({
                                             ))}
                                         {filterLocalRelationshipsForDiagram(localRelationships, {
                                             database: effectiveRelationshipDatabase,
-                                            schema,
+                                            schema: effectiveRelationshipSchema,
                                         })
                                             .filter(
                                                 (rel) =>
@@ -976,7 +1008,9 @@ const SchemaDiagramContent = ({
                     onClose={() => setRelationshipsModal({open: false})}
                     connectionId={connectionId}
                     database={effectiveRelationshipDatabase}
-                    schema={schema}
+                    snapshotDatabase={database}
+                    schema={effectiveRelationshipSchema}
+                    snapshotSchema={schema}
                     initialSourceTable={relationshipsModal.initialSourceTable}
                     tables={allTables}
                     relationships={localRelationships}
@@ -993,6 +1027,7 @@ interface SchemaDiagramProps {
     schema?: string;
     database?: string;
     relationshipDatabase?: string;
+    relationshipSchema?: string | null;
 }
 
 export const SchemaDiagram = ({
@@ -1001,6 +1036,7 @@ export const SchemaDiagram = ({
     schema,
     database,
     relationshipDatabase,
+    relationshipSchema,
 }: SchemaDiagramProps) => (
     <ReactFlowProvider>
         <SchemaDiagramContent
@@ -1009,6 +1045,7 @@ export const SchemaDiagram = ({
             schema={schema}
             database={database}
             relationshipDatabase={relationshipDatabase}
+            relationshipSchema={relationshipSchema}
         />
     </ReactFlowProvider>
 );

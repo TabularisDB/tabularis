@@ -512,7 +512,7 @@
     "historyInsightsStatusInsufficient": "샘플 부족 (n={{current}}/{{prior}}, 최소 {{min}})",
     "historyInsightsContributingExecutions": "포함된 실행 내역 ({{count}})",
     "historyInsightsBackendError": "서버 인사이트를 불러올 수 없습니다({{error}}). 로컬 미리보기를 표시합니다.",
-    "localRelationships": "Local Relationships"
+    "localRelationships": "로컬 관계"
   },
   "mcp": {
     "title": "MCP 서버 연동",
@@ -2025,15 +2025,16 @@
         "muted": "흐리게"
       }
     },
-    "relatedRecord": "Related Record",
-    "localRelationshipBadge": "Local",
-    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)",
-    "refreshRelatedRecord": "Refresh related record",
-    "openReferencedTableInNewTab": "Open referenced table in new tab",
-    "closeRelatedPanel": "Close panel",
-    "fetchingRelatedRecords": "Fetching related records...",
-    "failedToLoadReferencedRecord": "Failed to load referenced record",
-    "noRelatedRecordsFound": "No related records found."
+    "relatedRecord": "관련 레코드",
+    "localRelationshipBadge": "로컬",
+    "localRelationshipMultipleMatches": "일치하는 대상 행 {{count}}개 표시 중 (로컬 관계)",
+    "refreshRelatedRecord": "관련 레코드 새로고침",
+    "openReferencedTableInNewTab": "새 탭에서 참조된 테이블 열기",
+    "closeRelatedPanel": "패널 닫기",
+    "fetchingRelatedRecords": "관련 레코드 가져오는 중...",
+    "failedToLoadReferencedRecord": "참조된 레코드를 불러오지 못했습니다",
+    "noRelatedRecordsFound": "관련 레코드를 찾을 수 없습니다.",
+    "openLocalReferenced": "{{table}}에서 관련 행 열기 (로컬)"
   },
   "editRow": {
     "title": "행 편집",
@@ -3040,8 +3041,8 @@
     "foreignKeyDesc": "다른 테이블의 기본 키 또는 고유 키를 참조합니다",
     "relationship": "관계",
     "relationshipDesc": "하위 테이블과 상위 테이블을 연결하는 외래 키 참조",
-    "localRelationship": "Local Relationship",
-    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
+    "localRelationship": "로컬 관계",
+    "localRelationshipDesc": "작업 공간 전용 관계 (물리적 데이터베이스 제약 조건 없음)"
   },
   "views": {
     "createView": "뷰 생성",
@@ -4269,46 +4270,46 @@
     }
   },
   "localRelationships": {
-    "title": "Local Relationships",
-    "subtitle": "Define metadata-only foreign key relationships between tables",
-    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
-    "manage": "Manage Local Relationships",
-    "toolbarButton": "Relationships",
-    "createHeading": "Add Relationship",
-    "editHeading": "Edit Relationship",
-    "cancelEdit": "Cancel edit",
-    "sourceTable": "Source Table",
-    "sourceColumn": "Source Column",
-    "targetTable": "Target Table",
-    "targetColumn": "Target Column",
-    "selectTable": "Select table...",
-    "selectColumn": "Select column...",
-    "labelOptional": "Label (optional)",
-    "labelPlaceholder": "e.g. orders_customer_code_fk",
-    "add": "Add",
-    "saveChanges": "Save Changes",
-    "existingHeading": "Defined Relationships ({{count}})",
-    "empty": "No local relationships defined for this scope yet.",
-    "edit": "Edit relationship",
-    "delete": "Delete relationship",
+    "title": "로컬 관계",
+    "subtitle": "테이블 간 메타데이터 전용 외래 키 관계를 정의합니다",
+    "metadataOnlyNotice": "메타데이터 전용 — 이 관계는 작업 공간에 로컬로 저장되며 데이터베이스 제약 조건을 생성하거나 DDL을 실행하지 않습니다.",
+    "manage": "로컬 관계 관리",
+    "toolbarButton": "관계",
+    "createHeading": "관계 추가",
+    "editHeading": "관계 편집",
+    "cancelEdit": "편집 취소",
+    "sourceTable": "원본 테이블",
+    "sourceColumn": "원본 열",
+    "targetTable": "대상 테이블",
+    "targetColumn": "대상 열",
+    "selectTable": "테이블 선택...",
+    "selectColumn": "열 선택...",
+    "labelOptional": "레이블 (선택 사항)",
+    "labelPlaceholder": "예: orders_customer_code_fk",
+    "add": "추가",
+    "saveChanges": "변경 사항 저장",
+    "existingHeading": "정의된 관계 ({{count}})",
+    "empty": "이 범위에 정의된 로컬 관계가 아직 없습니다.",
+    "edit": "관계 편집",
+    "delete": "관계 삭제",
     "errors": {
-      "missingSourceTable": "Please select a source table.",
-      "missingSourceColumn": "Please select a source column.",
-      "missingTargetTable": "Please select a target table.",
-      "missingTargetColumn": "Please select a target column.",
-      "identicalEndpoints": "Source and target column cannot be identical.",
-      "duplicate": "A local relationship with the same source and target already exists.",
-      "staleSourceTable": "The selected source table does not exist in the current schema.",
-      "staleSourceColumn": "The selected source column does not exist on the source table.",
-      "staleTargetTable": "The selected target table does not exist in the current schema.",
-      "staleTargetColumn": "The selected target column does not exist on the target table."
+      "missingSourceTable": "원본 테이블을 선택하세요.",
+      "missingSourceColumn": "원본 열을 선택하세요.",
+      "missingTargetTable": "대상 테이블을 선택하세요.",
+      "missingTargetColumn": "대상 열을 선택하세요.",
+      "identicalEndpoints": "원본 열과 대상 열은 동일할 수 없습니다.",
+      "duplicate": "동일한 원본과 대상을 가진 로컬 관계가 이미 존재합니다.",
+      "staleSourceTable": "선택한 원본 테이블이 현재 스키마에 존재하지 않습니다.",
+      "staleSourceColumn": "선택한 원본 열이 원본 테이블에 존재하지 않습니다.",
+      "staleTargetTable": "선택한 대상 테이블이 현재 스키마에 존재하지 않습니다.",
+      "staleTargetColumn": "선택한 대상 열이 대상 테이블에 존재하지 않습니다."
     },
     "stale": {
-      "sourceTable": "Source table no longer exists in the current schema.",
-      "sourceColumn": "Source column no longer exists on the source table.",
-      "targetTable": "Target table no longer exists in the current schema.",
-      "targetColumn": "Target column no longer exists on the target table.",
-      "generic": "This relationship references missing schema objects."
+      "sourceTable": "원본 테이블이 현재 스키마에 더 이상 존재하지 않습니다.",
+      "sourceColumn": "원본 열이 원본 테이블에 더 이상 존재하지 않습니다.",
+      "targetTable": "대상 테이블이 현재 스키마에 더 이상 존재하지 않습니다.",
+      "targetColumn": "대상 열이 대상 테이블에 더 이상 존재하지 않습니다.",
+      "generic": "이 관계는 누락된 스키마 개체를 참조하고 있습니다."
     }
   }
 }
