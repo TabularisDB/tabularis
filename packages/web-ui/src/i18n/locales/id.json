@@ -2554,6 +2554,10 @@
       "runCell": "Jalankan Sel",
       "execution": {
         "runAffected": "Jalankan sel yang terpengaruh",
+        "runAbove": "Jalankan sel di atas (tanpa sel ini)",
+        "runBelow": "Jalankan sel di bawah (tanpa sel ini)",
+        "noneAbove": "Tidak ada sel SQL aktif yang berisi di atas sel ini",
+        "noneBelow": "Tidak ada sel SQL aktif yang berisi di bawah sel ini",
         "busy": "Notebook sedang dijalankan.",
         "complete": "Notebook selesai dijalankan",
         "preflightFailed": "Notebook berhenti sebelum menjalankan SQL",
@@ -2564,6 +2568,7 @@
         "duplicate": "{{cell}}: {{reference}} adalah alias untuk lebih dari satu sel.",
         "disabled": "{{cell}} memerlukan {{reference}}, yang dinonaktifkan. Aktifkan lalu coba lagi.",
         "unsupported": "{{cell}}: {{reference}} tidak dapat digunakan: driver koneksi ini tidak mendeklarasikan dialek SQL, sehingga hasil sel tidak dapat ditambahkan ke kuerinya.",
+        "outsideRange": "{{cell}} membutuhkan {{prerequisite}}, yang berada di luar sel yang dijalankan dan belum punya hasil terbaru. Jalankan {{prerequisite}} dulu, atau gunakan Jalankan Semua.",
         "guardDenied": "Kueri tidak disetujui.",
         "unconfirmedWrite": "Hasil penulisan tidak dapat dikonfirmasi. Periksa database sebelum menjalankan sel ini lagi.",
         "blockedBy": "diblokir oleh",
@@ -4295,7 +4300,8 @@
       "state": "Status",
       "duration": "Durasi",
       "statement": "Pernyataan Saat Ini",
-      "actions": "Aksi"
+      "actions": "Aksi",
+      "blocking": "Pemblokiran"
     },
     "queryModal": {
       "title": "Sesi #{{id}} — Pernyataan Saat Ini"
@@ -4307,6 +4313,26 @@
     "confirmTerminate": {
       "title": "Akhiri sesi server?",
       "message": "Akhiri sesi #{{id}} (pengguna: {{user}})? Kueri dan koneksinya saat ini akan ditutup secara paksa."
+    },
+    "blocking": {
+      "sectionLabel": "Rantai pemblokiran",
+      "chainTitle": "Rantai pemblokiran",
+      "upstreamGroupLabel": "Sesi pemblokir di hulu",
+      "headLabel": "Akar:",
+      "headTag": "akar",
+      "cycleBadge": "Siklus",
+      "cycleNotice": "Siklus tunggu kunci dilaporkan di antara sesi-sesi ini; satu pemblokir akar tidak dapat ditentukan.",
+      "missingSession": "tidak terlihat",
+      "missingNotice": "Sesi pemblokir {{ids}} tidak ada di daftar sesi saat ini (mungkin sudah berakhir atau memerlukan hak akses lebih tinggi).",
+      "blockingSessionsLabel": "Memblokir:",
+      "waitingOnSingle": "Menunggu #{{id}}",
+      "waitingOnMultiple": "Menunggu {{count}}",
+      "blockingCount": "Memblokir {{count}}",
+      "inspectSession": "Periksa sesi #{{id}}",
+      "noActiveStatement": "Tidak ada pernyataan aktif yang dilaporkan untuk sesi ini.",
+      "unsupportedNotice": "Pelacakan rantai pemblokiran tidak didukung oleh driver basis data ini.",
+      "insufficientPrivilegesNotice": "Metadata rantai pemblokiran tidak tersedia dengan hak akses basis data saat ini.",
+      "unavailableNotice": "Metadata rantai pemblokiran saat ini tidak tersedia di server ini."
     }
   },
   "testRows": {

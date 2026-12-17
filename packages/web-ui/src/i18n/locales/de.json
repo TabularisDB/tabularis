@@ -2491,6 +2491,10 @@
       "runCell": "Zelle ausführen",
       "execution": {
         "runAffected": "Betroffene Zellen ausführen",
+        "runAbove": "Zellen darüber ausführen (ohne diese Zelle)",
+        "runBelow": "Zellen darunter ausführen (ohne diese Zelle)",
+        "noneAbove": "Keine aktivierten, nicht leeren SQL-Zellen über dieser Zelle",
+        "noneBelow": "Keine aktivierten, nicht leeren SQL-Zellen unter dieser Zelle",
         "busy": "Das Notebook wird bereits ausgeführt.",
         "complete": "Notebook-Ausführung abgeschlossen",
         "preflightFailed": "Notebook-Ausführung vor dem Start von SQL abgebrochen",
@@ -2501,6 +2505,7 @@
         "duplicate": "{{cell}}: {{reference}} ist der Alias mehrerer Zellen.",
         "disabled": "{{cell}} benötigt {{reference}}, aber diese Zelle ist deaktiviert. Aktiviere sie und versuche es erneut.",
         "unsupported": "{{cell}}: {{reference}} kann nicht verwendet werden: Der Treiber dieser Verbindung gibt keinen SQL-Dialekt an, daher kann kein Zellergebnis in seine Abfrage eingefügt werden.",
+        "outsideRange": "{{cell}} benötigt {{prerequisite}}, die außerhalb der ausgeführten Zellen liegt und kein aktuelles Ergebnis hat. Führe zuerst {{prerequisite}} aus oder nutze „Alle ausführen“.",
         "guardDenied": "Die Abfrage wurde nicht freigegeben.",
         "unconfirmedWrite": "Das Ergebnis des Schreibvorgangs ist unklar. Prüfe die Datenbank, bevor du diese Zelle erneut ausführst.",
         "blockedBy": "wurde blockiert durch",
@@ -4218,7 +4223,8 @@
       "state": "Status",
       "duration": "Dauer",
       "statement": "Aktuelle Anweisung",
-      "actions": "Aktionen"
+      "actions": "Aktionen",
+      "blocking": "Blockierung"
     },
     "queryModal": {
       "title": "Sitzung #{{id}} — Aktuelle Anweisung"
@@ -4230,6 +4236,26 @@
     "confirmTerminate": {
       "title": "Serversitzung beenden?",
       "message": "Sitzung #{{id}} (Benutzer: {{user}}) beenden? Die aktuelle Abfrage und Verbindung werden sofort geschlossen."
+    },
+    "blocking": {
+      "sectionLabel": "Blockierungskette",
+      "chainTitle": "Blockierungskette",
+      "upstreamGroupLabel": "Vorgelagerte blockierende Sitzungen",
+      "headLabel": "Ursache:",
+      "headTag": "Ursache",
+      "cycleBadge": "Zyklus",
+      "cycleNotice": "Zwischen diesen Sitzungen wurde ein Sperr-Wartezyklus gemeldet; eine einzelne Ursachensitzung lässt sich nicht bestimmen.",
+      "missingSession": "nicht sichtbar",
+      "missingNotice": "Blockierende Sitzung(en) {{ids}} fehlen in der aktuellen Sitzungsliste (möglicherweise beendet oder höhere Rechte erforderlich).",
+      "blockingSessionsLabel": "Blockiert:",
+      "waitingOnSingle": "Wartet auf #{{id}}",
+      "waitingOnMultiple": "Wartet auf {{count}}",
+      "blockingCount": "Blockiert {{count}}",
+      "inspectSession": "Sitzung #{{id}} prüfen",
+      "noActiveStatement": "Für diese Sitzung wurde keine aktive Anweisung gemeldet.",
+      "unsupportedNotice": "Die Verfolgung von Blockierungsketten wird von diesem Datenbanktreiber nicht unterstützt.",
+      "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
+      "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
   }
 }

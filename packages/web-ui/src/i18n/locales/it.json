@@ -2552,6 +2552,10 @@
       "runCell": "Esegui Cella",
       "execution": {
         "runAffected": "Esegui le celle interessate",
+        "runAbove": "Esegui le celle sopra (esclusa questa)",
+        "runBelow": "Esegui le celle sotto (esclusa questa)",
+        "noneAbove": "Nessuna cella SQL attiva e non vuota sopra questa cella",
+        "noneBelow": "Nessuna cella SQL attiva e non vuota sotto questa cella",
         "busy": "È già in corso un’esecuzione del notebook.",
         "complete": "Esecuzione del notebook completata",
         "preflightFailed": "Esecuzione del notebook interrotta prima di eseguire SQL",
@@ -2562,6 +2566,7 @@
         "duplicate": "{{cell}}: {{reference}} è l'alias di più celle.",
         "disabled": "{{cell}} richiede {{reference}}, che è disattivata. Attivala e riprova.",
         "unsupported": "{{cell}}: {{reference}} non può essere usato: il driver di questa connessione non dichiara un dialetto SQL, quindi il risultato di una cella non può essere aggiunto alla sua query.",
+        "outsideRange": "{{cell}} richiede {{prerequisite}}, che è fuori dalle celle in esecuzione e non ha un risultato aggiornato. Esegui prima {{prerequisite}} oppure usa Esegui Tutto.",
         "guardDenied": "La query non è stata approvata.",
         "unconfirmedWrite": "Impossibile confermare l’esito della scrittura. Controlla il database prima di rieseguire questa cella.",
         "blockedBy": "è stata bloccata da",
@@ -4246,7 +4251,8 @@
       "state": "Stato",
       "duration": "Durata",
       "statement": "Istruzione corrente",
-      "actions": "Azioni"
+      "actions": "Azioni",
+      "blocking": "Blocco"
     },
     "queryModal": {
       "title": "Sessione #{{id}} — Istruzione corrente"
@@ -4258,6 +4264,26 @@
     "confirmTerminate": {
       "title": "Terminare la sessione del server?",
       "message": "Terminare la sessione #{{id}} (utente: {{user}})? La query corrente e la connessione verranno chiuse forzatamente."
+    },
+    "blocking": {
+      "sectionLabel": "Catena di blocco",
+      "chainTitle": "Catena di blocco",
+      "upstreamGroupLabel": "Sessioni bloccanti a monte",
+      "headLabel": "Origine:",
+      "headTag": "origine",
+      "cycleBadge": "Ciclo",
+      "cycleNotice": "È stato rilevato un ciclo di attesa tra queste sessioni; non è possibile determinare un singolo bloccante radice.",
+      "missingSession": "non visibile",
+      "missingNotice": "Le sessioni bloccanti {{ids}} non sono presenti nell'elenco corrente (potrebbero essere terminate o richiedere privilegi superiori).",
+      "blockingSessionsLabel": "Blocca:",
+      "waitingOnSingle": "In attesa di #{{id}}",
+      "waitingOnMultiple": "In attesa di {{count}}",
+      "blockingCount": "Blocca {{count}}",
+      "inspectSession": "Ispeziona sessione #{{id}}",
+      "noActiveStatement": "Nessuna istruzione attiva segnalata per questa sessione.",
+      "unsupportedNotice": "Il tracciamento delle catene di blocco non è supportato da questo driver di database.",
+      "insufficientPrivilegesNotice": "I metadati delle catene di blocco non sono disponibili con i privilegi correnti.",
+      "unavailableNotice": "I metadati delle catene di blocco non sono attualmente disponibili su questo server."
     }
   }
 }

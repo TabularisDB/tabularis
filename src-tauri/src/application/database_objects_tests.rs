@@ -133,7 +133,9 @@ mod unknown_srid_statements {
                 "get_alter_column_sql" => Ok(serde_json::json!([format!(
                     "ALTER TABLE \"t\" ALTER COLUMN \"{}\" TYPE {}",
                     params["new_column"]["name"].as_str().unwrap_or_default(),
-                    params["new_column"]["data_type"].as_str().unwrap_or_default(),
+                    params["new_column"]["data_type"]
+                        .as_str()
+                        .unwrap_or_default(),
                 )])),
                 "get_add_column_sql" => Ok(serde_json::json!([format!(
                     "ALTER TABLE \"t\" ADD COLUMN \"{}\" {}",

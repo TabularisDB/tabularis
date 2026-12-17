@@ -217,6 +217,7 @@ import {inlineSchema, inlineTables} from '@/utils/aiInlineCompletion';
 import {NotebookView} from '@/components/notebook/NotebookView';
 import {UserManagementView} from '@/components/users/UserManagementView';
 import {ServerSessionsView} from '@/components/sessions/ServerSessionsView';
+import {supportsServerSessionBlockingChains} from '@/utils/blockingChains';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
@@ -7168,6 +7169,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 connectionId={tab.connectionId}
                                 isActive={isActive}
                                 readOnly={driverReadonly || tabConnectionReadOnly}
+                                supportsBlockingChains={supportsServerSessionBlockingChains(
+                                    activeCapabilities,
+                                )}
                             />
                         </div>
                     );

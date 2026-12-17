@@ -12,7 +12,9 @@ use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 use tabularis_lib::drivers::driver_trait::DatabaseDriver;
 use tabularis_lib::drivers::mysql;
-use tabularis_lib::models::{ConnectionParams, DatabaseSelection};
+use tabularis_lib::models::{
+    BlockingWaitsStatus, ConnectionParams, DatabaseSelection, ServerSessionWait,
+};
 use tabularis_lib::pool_manager::close_pool;
 
 fn required_env(suffix: &str) -> String {
@@ -563,6 +565,176 @@ async fn transactional_batch_refuses_nontransactional_myisam_table_before_insert
             innodb_count, 0,
             "earlier InnoDB insert must not run when batch contains implicit-commit DDL"
         );
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool(&params).await;
+    if created {
+        let _ = admin_conn
+            .execute(sqlx::raw_sql(&format!("DROP DATABASE {}", quoted(&schema))))
+            .await;
+    }
+    let _ = admin_conn.close().await;
+
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn list_server_session_waits_reports_active_row_lock_blocker() {
+    let (host, port, username, password, options) = test_server_config();
+    let schema = format!("tabularis_waits_{}", uuid::Uuid::new_v4().simple());
+
+    let mut admin_conn = tokio::time::timeout(
+        Duration::from_secs(10),
+        MySqlConnection::connect_with(&options),
+    )
+    .await
+    .expect("admin connection timed out")
+    .expect("cannot connect admin");
+
+    let mut created = false;
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(schema.clone()),
+        ssl_mode: Some("required".into()),
+        connection_id: Some(format!("test-waits-{}", uuid::Uuid::new_v4().simple())),
+        ..Default::default()
+    };
+
+    let outcome = AssertUnwindSafe(async {
+        admin_conn
+            .execute(sqlx::raw_sql(&format!(
+                "CREATE DATABASE {}",
+                quoted(&schema)
+            )))
+            .await
+            .expect("create disposable schema");
+        created = true;
+
+        admin_conn
+            .execute(sqlx::raw_sql(&format!(
+                "CREATE TABLE {}.`lock_items` (id INT PRIMARY KEY, v INT) ENGINE=InnoDB",
+                quoted(&schema)
+            )))
+            .await
+            .expect("create InnoDB lock table");
+        admin_conn
+            .execute(sqlx::raw_sql(&format!(
+                "INSERT INTO {}.`lock_items` (id, v) VALUES (1, 1)",
+                quoted(&schema)
+            )))
+            .await
+            .expect("seed lock row");
+
+        let mut blocker_conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            MySqlConnection::connect_with(&options),
+        )
+        .await
+        .expect("blocker connection timed out")
+        .expect("connect blocker");
+        let blocker_id = u64::from(blocker_conn.handshake_connection_id()).to_string();
+
+        let mut waiter_conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            MySqlConnection::connect_with(&options),
+        )
+        .await
+        .expect("waiter connection timed out")
+        .expect("connect waiter");
+        let waiter_id = u64::from(waiter_conn.handshake_connection_id()).to_string();
+
+        blocker_conn
+            .execute(sqlx::raw_sql("BEGIN"))
+            .await
+            .expect("begin blocker tx");
+        blocker_conn
+            .fetch_one(sqlx::raw_sql(&format!(
+                "SELECT v FROM {}.`lock_items` WHERE id = 1 FOR UPDATE",
+                quoted(&schema)
+            )))
+            .await
+            .expect("acquire row lock on blocker");
+
+        waiter_conn
+            .execute(sqlx::raw_sql("SET SESSION innodb_lock_wait_timeout = 30"))
+            .await
+            .expect("set waiter lock timeout");
+        let waiter_sql = format!(
+            "SELECT v FROM {}.`lock_items` WHERE id = 1 FOR UPDATE",
+            quoted(&schema)
+        );
+        let waiter_handle = tokio::spawn(async move {
+            let _ = waiter_conn.fetch_one(sqlx::raw_sql(&waiter_sql)).await;
+            let _ = waiter_conn.close().await;
+        });
+
+        let ps_enabled: u64 = admin_conn
+            .fetch_one(sqlx::raw_sql(
+                "SELECT CAST(@@performance_schema AS UNSIGNED)",
+            ))
+            .await
+            .expect("query @@performance_schema")
+            .try_get(0)
+            .expect("decode @@performance_schema as u64");
+        let has_legacy_waits_table: i64 = admin_conn
+            .fetch_one(sqlx::raw_sql(
+                "SELECT COUNT(*) FROM information_schema.tables \
+                 WHERE table_schema = 'information_schema' AND table_name = 'INNODB_LOCK_WAITS'",
+            ))
+            .await
+            .expect("check INNODB_LOCK_WAITS availability")
+            .try_get(0)
+            .expect("decode table count");
+
+        let driver = mysql::MysqlDriver::new();
+        let expected = ServerSessionWait {
+            waiting_session_id: waiter_id.clone(),
+            blocking_session_id: blocker_id.clone(),
+        };
+        let mut observed = None;
+        let expect_unavailable = ps_enabled == 0 && has_legacy_waits_table == 0;
+        for _ in 0..50 {
+            let res = driver
+                .list_server_session_waits(&params)
+                .await
+                .expect("list_server_session_waits");
+            if expect_unavailable {
+                if res.status == BlockingWaitsStatus::Unavailable {
+                    observed = Some(res);
+                    break;
+                }
+            } else if res.status == BlockingWaitsStatus::Available && res.waits.contains(&expected)
+            {
+                observed = Some(res);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        let _ = blocker_conn.execute(sqlx::raw_sql("ROLLBACK")).await;
+        let _ = blocker_conn.close().await;
+        let _ = tokio::time::timeout(Duration::from_secs(10), waiter_handle).await;
+
+        if expect_unavailable {
+            assert!(
+                observed.is_some(),
+                "expected Unavailable when performance_schema=OFF and INNODB_LOCK_WAITS is absent"
+            );
+        } else {
+            assert!(
+                observed.is_some(),
+                "expected wait edge {waiter_id} -> {blocker_id} from list_server_session_waits"
+            );
+        }
     })
     .catch_unwind()
     .await;

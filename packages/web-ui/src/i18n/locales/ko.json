@@ -2434,6 +2434,10 @@
       "runCell": "셀 실행",
       "execution": {
         "runAffected": "영향받는 셀 실행",
+        "runAbove": "위 셀 실행 (이 셀 제외)",
+        "runBelow": "아래 셀 실행 (이 셀 제외)",
+        "noneAbove": "이 셀 위에 활성화된 비어 있지 않은 SQL 셀이 없습니다",
+        "noneBelow": "이 셀 아래에 활성화된 비어 있지 않은 SQL 셀이 없습니다",
         "busy": "노트북이 이미 실행 중입니다.",
         "complete": "노트북 실행 완료",
         "preflightFailed": "SQL을 실행하기 전에 노트북 실행이 중단되었습니다",
@@ -2444,6 +2448,7 @@
         "duplicate": "{{cell}}: {{reference}}은(는) 여러 셀의 별칭입니다.",
         "disabled": "{{cell}}에 필요한 {{reference}}이(가) 비활성화되어 있습니다. 활성화한 후 다시 시도하세요.",
         "unsupported": "{{cell}}: {{reference}}을(를) 사용할 수 없습니다: 이 연결의 드라이버가 SQL 방언을 선언하지 않아 셀 결과를 쿼리에 추가할 수 없습니다.",
+        "outsideRange": "{{cell}}에 {{prerequisite}}이(가) 필요하지만, 실행 범위 밖에 있고 최신 결과가 없습니다. {{prerequisite}}을(를) 먼저 실행하거나 모두 실행을 사용하세요.",
         "guardDenied": "쿼리가 승인되지 않았습니다.",
         "unconfirmedWrite": "쓰기 결과를 확인할 수 없습니다. 이 셀을 다시 실행하기 전에 데이터베이스를 확인하세요.",
         "blockedBy": "을(를) 차단한 선행 셀:",
@@ -4161,7 +4166,8 @@
       "state": "상태",
       "duration": "지속 시간",
       "statement": "현재 구문",
-      "actions": "작업"
+      "actions": "작업",
+      "blocking": "차단"
     },
     "queryModal": {
       "title": "세션 #{{id}} — 현재 구문"
@@ -4173,6 +4179,26 @@
     "confirmTerminate": {
       "title": "서버 세션을 종료할까요?",
       "message": "세션 #{{id}}(사용자: {{user}})을 종료할까요? 현재 쿼리와 연결이 강제로 닫힙니다."
+    },
+    "blocking": {
+      "sectionLabel": "차단 체인",
+      "chainTitle": "차단 체인",
+      "upstreamGroupLabel": "상위 차단 세션",
+      "headLabel": "원인:",
+      "headTag": "원인",
+      "cycleBadge": "순환",
+      "cycleNotice": "이 세션들 사이에 잠금 대기 순환이 감지되어 단일 루트 차단 세션을 결정할 수 없습니다.",
+      "missingSession": "표시 안 됨",
+      "missingNotice": "차단 세션 {{ids}}이(가) 현재 세션 목록에 없습니다(종료되었거나 더 높은 권한이 필요할 수 있습니다).",
+      "blockingSessionsLabel": "차단 중:",
+      "waitingOnSingle": "#{{id}} 대기 중",
+      "waitingOnMultiple": "{{count}}개 대기 중",
+      "blockingCount": "{{count}}개 차단 중",
+      "inspectSession": "세션 #{{id}} 검사",
+      "noActiveStatement": "이 세션에 보고된 활성 문이 없습니다.",
+      "unsupportedNotice": "이 데이터베이스 드라이버는 차단 체인 추적을 지원하지 않습니다.",
+      "insufficientPrivilegesNotice": "현재 데이터베이스 권한으로는 차단 체인 메타데이터를 조회할 수 없습니다.",
+      "unavailableNotice": "이 서버에서는 현재 차단 체인 메타데이터를 사용할 수 없습니다."
     }
   }
 }
