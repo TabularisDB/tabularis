@@ -2401,6 +2401,12 @@
       border-color: color-mix(in oklab, var(--color-accent-info) 35%, transparent);
     }
   }
+  .border-accent-info\/40 {
+    border-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-accent-info) 40%, transparent);
+    }
+  }
   .border-accent-info\/70 {
     border-color: var(--color-accent-info);
     @supports (color: color-mix(in lab, red, red)) {
