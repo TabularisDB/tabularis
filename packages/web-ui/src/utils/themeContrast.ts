@@ -74,6 +74,15 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
             ...pairs([`accent.${tone}`], [`tint:accent.${tone}/10@${surface}`], UI_CONTRAST),
         ]),
     ),
+    // Visual Explain match badge: `text-primary` on its own `bg-accent-warning/10`,
+    // laid over a node header (`bg-accent-{success,warning,error}/10` over `bg-elevated`).
+    ...pairs(
+        ['text.primary'],
+        (['success', 'warning', 'error'] as const).map(
+            (tone) => `tint:accent.warning/10@tint:accent.${tone}/10@bg.elevated`,
+        ),
+        TEXT_CONTRAST,
+    ),
     // Hovered Visual Explain rows: their text, and the icon-only diagnostic chips on them.
     ...pairs(['text.primary', 'text.secondary', 'text.muted'], HOVERED_ROWS, TEXT_CONTRAST),
     ...ACCENT_TONES.flatMap((tone) =>
