@@ -1,4 +1,4 @@
-import {optionsFor, stripLeadingComments, type DialectInput, type Statement} from './sqlSplitter';
+import {optionsFor, skipTrivia, type DialectInput, type Statement} from './sqlSplitter';
 
 /** Longest preview kept per statement; the list truncates further with CSS. */
 export const STATEMENT_PREVIEW_LENGTH = 160;
@@ -27,14 +27,18 @@ export function buildStatementOutline(
     statements: readonly Statement[],
     dialect: DialectInput,
 ): StatementOutlineEntry[] {
-    const {hashComments} = optionsFor(dialect);
+    const options = optionsFor(dialect);
     const entries: StatementOutlineEntry[] = [];
     let line = 1;
     let countedTo = 0;
     for (const {range} of statements) {
-        const code = stripLeadingComments(source.slice(range.start, range.end), {hashComments});
+        // The splitter's own comment rules: nested block comments, and MySQL's
+        // executable `/*! ... */`, which is code.
+        const text = source.slice(range.start, range.end);
+        const codeStart = skipTrivia(text, 0, options);
+        const code = text.slice(codeStart);
         if (!code.trim()) continue;
-        const offset = range.end - code.length;
+        const offset = range.start + codeStart;
         // Counts \r\n, \r and \n alike, as the editor's line breaks do.
         line += source.slice(countedTo, offset).match(/\r\n|\r|\n/g)?.length ?? 0;
         countedTo = offset;

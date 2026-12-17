@@ -88,6 +88,25 @@ describe('sqlStatementOutline', () => {
             expect(outline('# note\nSELECT 1;', 'mysql')[0]).toMatchObject({line: 2});
             expect(outline('# note\nSELECT 1;', 'postgres')[0]).toMatchObject({line: 1});
         });
+
+        it('skips a nested block comment whole where the dialect nests them', () => {
+            const source = '/* outer /* inner */ rest */ SELECT 1;';
+            const [entry] = outline(source, 'postgres');
+            expect(entry.preview).toBe('SELECT 1');
+            expect(source.slice(entry.offset)).toBe('SELECT 1;');
+            // MySQL does not nest: the first */ closes the comment.
+            expect(outline('/* a /* b */ SELECT 1;', 'mysql')[0].preview).toBe('SELECT 1');
+        });
+
+        it("keeps MySQL's executable /*! */ comment as a statement", () => {
+            const source = '/*!40101 SET @a=1 */;\n/* plain */ SELECT 2;';
+            const entries = outline(source, 'mysql');
+            expect(entries.map(({preview}) => preview)).toEqual([
+                '/*!40101 SET @a=1 */',
+                'SELECT 2',
+            ]);
+            expect(entries[0].offset).toBe(0);
+        });
     });
 
     describe('filterStatementOutline', () => {

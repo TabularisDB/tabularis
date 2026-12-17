@@ -2059,6 +2059,31 @@ describe('SqlEditorWrapper statement outline (#1867)', () => {
         // And the debounced rebuild lists the new statement too.
         await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4));
     });
+
+    it('does not guess between repeated statements after an edit: it refreshes the list instead', () => {
+        const script = 'SELECT 1;\nSELECT 2;\nSELECT 1;';
+        render(
+            <SqlEditorWrapper
+                initialValue={script}
+                onChange={vi.fn()}
+                onRun={vi.fn()}
+                statementOutline
+            />,
+            {wrapper},
+        );
+        const {editor, pressShortcut, edit} = mountOutlineEditor(script);
+        pressShortcut();
+        // The second SELECT 1, on line 3.
+        const stale = screen.getAllByRole('option')[2];
+
+        // Two statements are added above, before the list has been rebuilt.
+        edit(`SELECT 3;\nSELECT 4;\n${script}`);
+        fireEvent.click(stale);
+
+        // The pick is ambiguous now: the caret stays, and the fresh list is shown.
+        expect(editor.setPosition).not.toHaveBeenCalled();
+        expect(screen.getAllByRole('option')).toHaveLength(5);
+    });
 });
 
 describe('SqlEditorWrapper statement outline when the editor stops being active (#1867)', () => {

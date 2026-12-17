@@ -281,17 +281,15 @@ const SqlEditorInternal = ({
                 // The text changed since the list was built: never apply its offset.
                 const fresh = readOutline(editor);
                 setOutline(fresh);
-                // Follow the statement the user picked: the one with the same text
-                // nearest to its old place in the list, else the same place.
-                const index = Math.max(shown.entries.indexOf(entry), 0);
-                const sameText = (fresh?.entries ?? [])
-                    .filter(({preview}) => preview === entry.preview)
-                    .sort(
-                        (a, b) =>
-                            Math.abs(fresh!.entries.indexOf(a) - index) -
-                            Math.abs(fresh!.entries.indexOf(b) - index),
-                    );
-                target = sameText[0] ?? fresh?.entries[Math.min(index, fresh.entries.length - 1)];
+                // Follow the pick only when its text names one statement both before
+                // and after the edit. Otherwise the fresh list stays open for a new pick.
+                const sameText = (entries: readonly StatementOutlineEntry[]) =>
+                    entries.filter(({preview}) => preview === entry.preview);
+                const after = sameText(fresh?.entries ?? []);
+                target =
+                    sameText(shown.entries).length === 1 && after.length === 1
+                        ? after[0]
+                        : undefined;
             }
             if (!target) return;
             const position = model.getPositionAt(target.offset);

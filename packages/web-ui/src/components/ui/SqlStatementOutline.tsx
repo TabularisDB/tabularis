@@ -58,6 +58,20 @@ export function SqlStatementOutline({
         }
     }, [currentRow, virtualizer]);
 
+    // A new filter puts the first match on top: scroll there once the filtered
+    // list has rendered, so the active option is always one that exists.
+    const shownQueryRef = useRef(query);
+    useEffect(() => {
+        if (shownQueryRef.current === query) return;
+        shownQueryRef.current = query;
+        if (matches.length > 0) virtualizer.scrollToIndex(0);
+    }, [query, matches.length, virtualizer]);
+
+    const changeQuery = (next: string) => {
+        setQuery(next);
+        setActiveIndex(0);
+    };
+
     const moveTo = (index: number) => {
         setActiveIndex(index);
         virtualizer.scrollToIndex(index);
@@ -79,7 +93,7 @@ export function SqlStatementOutline({
         } else if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
-            if (query) setQuery('');
+            if (query) changeQuery('');
             else onClose();
         }
     };
@@ -123,17 +137,14 @@ export function SqlStatementOutline({
                     aria-label={t('editor.statementOutline.filter')}
                     placeholder={t('editor.statementOutline.filter')}
                     value={query}
-                    onChange={(event) => {
-                        setQuery(event.target.value);
-                        setActiveIndex(0);
-                    }}
+                    onChange={(event) => changeQuery(event.target.value)}
                     onKeyDown={handleKeyDown}
-                    className="w-full rounded border border-default bg-surface-secondary py-1 pr-6 pl-6 text-xs text-secondary placeholder:text-muted focus:border-focus/50 focus:outline-none pointer-coarse:min-h-touch"
+                    className={`w-full rounded border border-default bg-surface-secondary py-1 pr-6 pl-6 text-xs text-secondary placeholder:text-muted focus:border-focus/50 focus:outline-none pointer-coarse:min-h-touch ${FOCUS_RING}`}
                 />
                 {query && (
                     <button
                         type="button"
-                        onClick={() => setQuery('')}
+                        onClick={() => changeQuery('')}
                         aria-label={t('editor.statementOutline.clearFilter')}
                         className={`absolute right-4 rounded p-0.5 text-muted transition-colors hover:text-primary ${FOCUS_RING}`}
                     >
