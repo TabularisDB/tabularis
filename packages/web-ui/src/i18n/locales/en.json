@@ -2201,6 +2201,25 @@
     "newRow": "New Row",
     "editing": "Editing: {{table}}",
     "rowsRetrieved": "{{count}} rows retrieved",
+    "pinnedResult": {
+      "pin": "Pin result",
+      "replace": "Replace pin",
+      "unpin": "Unpin",
+      "live": "Live result",
+      "pinnedAt": "Pinned {{time}}",
+      "switchLabel": "Result shown",
+      "title": "Pinned result",
+      "capturedAt": "Captured {{time}}",
+      "rows": "Loaded rows: {{count}}",
+      "page": "page {{page}}",
+      "truncated": "Only the loaded rows were pinned",
+      "maskedNotCopied": "Masked columns were not copied",
+      "unavailable": {
+        "loading": "Wait for the query to finish before pinning",
+        "noColumns": "Only a result with columns can be pinned",
+        "tooLarge": "This result is too large to pin (limit {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} column",
     "columnsCount_other": "{{count}} columns",
     "timing": {

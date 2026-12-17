@@ -2149,6 +2149,25 @@
     "newRow": "Neue Zeile",
     "editing": "Bearbeitung: {{table}}",
     "rowsRetrieved": "{{count}} Zeilen abgerufen",
+    "pinnedResult": {
+      "pin": "Ergebnis anheften",
+      "replace": "Anheftung ersetzen",
+      "unpin": "Lösen",
+      "live": "Aktuelles Ergebnis",
+      "pinnedAt": "Angeheftet {{time}}",
+      "switchLabel": "Angezeigtes Ergebnis",
+      "title": "Angeheftetes Ergebnis",
+      "capturedAt": "Erfasst {{time}}",
+      "rows": "Geladene Zeilen: {{count}}",
+      "page": "Seite {{page}}",
+      "truncated": "Nur die geladenen Zeilen wurden angeheftet",
+      "maskedNotCopied": "Maskierte Spalten wurden nicht kopiert",
+      "unavailable": {
+        "loading": "Warten Sie, bis die Abfrage beendet ist, bevor Sie anheften",
+        "noColumns": "Nur ein Ergebnis mit Spalten kann angeheftet werden",
+        "tooLarge": "Dieses Ergebnis ist zu groß zum Anheften (Grenze {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} Spalte",
     "columnsCount_other": "{{count}} Spalten",
     "timing": {

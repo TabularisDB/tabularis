@@ -2179,6 +2179,25 @@
         "newRow": "新建列",
         "editing": "編輯中：{{table}}",
         "rowsRetrieved": "已檢索 {{count}} 列",
+        "pinnedResult": {
+            "pin": "釘選結果",
+            "replace": "取代釘選",
+            "unpin": "取消釘選",
+            "live": "目前結果",
+            "pinnedAt": "已釘選 {{time}}",
+            "switchLabel": "顯示的結果",
+            "title": "已釘選的結果",
+            "capturedAt": "擷取於 {{time}}",
+            "rows": "已載入列數：{{count}}",
+            "page": "第 {{page}} 頁",
+            "truncated": "只釘選了已載入的列",
+            "maskedNotCopied": "已遮罩的欄位未被複製",
+            "unavailable": {
+                "loading": "請等查詢完成後再釘選",
+                "noColumns": "只能釘選含有欄位的結果",
+                "tooLarge": "此結果過大，無法釘選（上限 {{size}} MB）"
+            }
+        },
         "columnsCount_one": "{{count}} 欄",
         "columnsCount_other": "{{count}} 欄",
         "timing": {

@@ -2168,6 +2168,25 @@
     "newRow": "Nouvelle ligne",
     "editing": "Modification : {{table}}",
     "rowsRetrieved": "{{count}} lignes récupérées",
+    "pinnedResult": {
+      "pin": "Épingler le résultat",
+      "replace": "Remplacer l'épingle",
+      "unpin": "Désépingler",
+      "live": "Résultat actuel",
+      "pinnedAt": "Épinglé {{time}}",
+      "switchLabel": "Résultat affiché",
+      "title": "Résultat épinglé",
+      "capturedAt": "Capturé {{time}}",
+      "rows": "Lignes chargées : {{count}}",
+      "page": "page {{page}}",
+      "truncated": "Seules les lignes chargées ont été épinglées",
+      "maskedNotCopied": "Les colonnes masquées n'ont pas été copiées",
+      "unavailable": {
+        "loading": "Attendez la fin de la requête avant d'épingler",
+        "noColumns": "Seul un résultat avec des colonnes peut être épinglé",
+        "tooLarge": "Ce résultat est trop volumineux pour être épinglé (limite {{size}} Mo)"
+      }
+    },
     "columnsCount_one": "{{count}} colonne",
     "columnsCount_other": "{{count}} colonnes",
     "timing": {

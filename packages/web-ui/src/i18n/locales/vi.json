@@ -2169,6 +2169,25 @@
     "newRow": "Dòng mới",
     "editing": "Đang sửa: {{table}}",
     "rowsRetrieved": "Đã lấy {{count}} dòng",
+    "pinnedResult": {
+      "pin": "Ghim kết quả",
+      "replace": "Thay bản ghim",
+      "unpin": "Bỏ ghim",
+      "live": "Kết quả hiện tại",
+      "pinnedAt": "Đã ghim {{time}}",
+      "switchLabel": "Kết quả hiển thị",
+      "title": "Kết quả đã ghim",
+      "capturedAt": "Chụp lúc {{time}}",
+      "rows": "Số hàng đã tải: {{count}}",
+      "page": "trang {{page}}",
+      "truncated": "Chỉ các hàng đã tải được ghim",
+      "maskedNotCopied": "Các cột bị che không được sao chép",
+      "unavailable": {
+        "loading": "Hãy đợi truy vấn chạy xong rồi mới ghim",
+        "noColumns": "Chỉ ghim được kết quả có cột",
+        "tooLarge": "Kết quả này quá lớn để ghim (giới hạn {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} cột",
     "columnsCount_other": "{{count}} cột",
     "timing": {
