@@ -253,6 +253,32 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         expect(highlight()).toEqual([]);
     });
 
+    it('leaves out a row waiting to be deleted', () => {
+        const {checkKey, highlight} = renderGrid({
+            transposed,
+            pkColumns: ['email'],
+            pendingDeletions: {
+                [serializePkKey({email: 'g@example.com'})]: {email: 'g@example.com'},
+            },
+        });
+        checkKey(0, 1);
+        // (42, 7) stays on rows 0 and 3; row 6 is deleted on save.
+        expect(highlight()).not.toContain('6:0:match');
+        expect(highlight()).toContain('3:0:match');
+    });
+
+    it('moves focus to Next again when the same check runs once more', () => {
+        const {checkKey, grid, header} = renderGrid({transposed});
+        checkKey(0, 1);
+        grid.focus();
+        // Both columns are still selected: the same menu item checks them again.
+        fireEvent.contextMenu(header(0));
+        fireEvent.click(
+            screen.getByText(en.dataGrid.duplicateKeys.menuColumns.replace('{{count}}', '2')),
+        );
+        expect(screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next})).toHaveFocus();
+    });
+
     it('clears its matches when the result is replaced', () => {
         const {checkKey, highlight, rerender} = renderGrid({transposed});
         checkKey(0, 1);

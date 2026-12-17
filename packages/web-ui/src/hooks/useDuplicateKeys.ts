@@ -17,6 +17,8 @@ interface UseDuplicateKeysOptions {
     /** Columns in screen order; an occurrence is shown in the first visible key column. */
     visibleColIndices: readonly number[];
     maskedColIndices: ReadonlySet<number>;
+    /** Rows the check leaves out, such as rows waiting to be deleted. */
+    isSkipped?: (row: MergedRow) => boolean;
     /** Moves the grid's cursor to an occurrence, which scrolls it into view in either layout. */
     onNavigate: (cell: GridCellPosition) => void;
 }
@@ -49,6 +51,7 @@ export function useDuplicateKeys({
     data,
     visibleColIndices,
     maskedColIndices,
+    isSkipped,
     onNavigate,
 }: UseDuplicateKeysOptions): DuplicateKeys {
     const [check, setCheck] = useState<{
@@ -67,9 +70,9 @@ export function useDuplicateKeys({
     const report = useMemo(
         () =>
             keyColumns && maskedKeyColumns.length === 0
-                ? findDuplicateKeys(rows, keyColumns)
+                ? findDuplicateKeys(rows, keyColumns, isSkipped)
                 : null,
-        [rows, keyColumns, maskedKeyColumns],
+        [rows, keyColumns, maskedKeyColumns, isSkipped],
     );
     // With every key column hidden, the cursor goes to the row's first visible cell.
     const shownColumn = keyColumns

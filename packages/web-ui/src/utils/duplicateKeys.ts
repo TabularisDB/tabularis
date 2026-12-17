@@ -59,15 +59,17 @@ export function getDuplicateKey(
 /**
  * Groups the loaded rows by `keyColumns` (indices into the result columns)
  * and returns the keys found more than once. Rows added in the grid and not
- * saved yet are left out: the check covers the loaded result.
+ * saved yet are left out: the check covers the loaded result. So are rows
+ * that `isSkipped` names, such as rows waiting to be deleted.
  */
 export function findDuplicateKeys(
     rows: readonly MergedRow[],
     keyColumns: readonly number[],
+    isSkipped?: (row: MergedRow) => boolean,
 ): DuplicateKeyReport {
     const byKey = new Map<string, number[]>();
     rows.forEach((row, rowIndex) => {
-        if (row.type !== 'existing') return;
+        if (row.type !== 'existing' || isSkipped?.(row)) return;
         const key = getDuplicateKey(row.rowData, keyColumns);
         const group = byKey.get(key);
         if (group) group.push(rowIndex);

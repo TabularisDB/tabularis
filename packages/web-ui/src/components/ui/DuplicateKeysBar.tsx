@@ -43,7 +43,7 @@ export function DuplicateKeysBar({
         duplicateKeys;
     const hasOccurrences = occurrences.length > 0;
 
-    // The grid remounts the bar for each check, so this is read once, when it starts.
+    // The grid mounts a new bar for each check, so this is read once, when it starts.
     const [focusNext] = useState(hasOccurrences);
     // Focus lands on Next, or on Close when there is nothing to move to.
     useEffect(() => {

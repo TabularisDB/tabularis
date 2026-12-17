@@ -29,6 +29,21 @@ describe('duplicate keys (#1864)', () => {
         expect(groupsOf(rows, [0])).toEqual([[0, 1, 2, 4]]);
     });
 
+    it('leaves out the rows it is told to skip', () => {
+        const rows = [[1], [1], [1]];
+        const skipThird = (row: MergedRow) => row.displayIndex === 2;
+        expect(findDuplicateKeys(loaded(rows), [0], skipThird)).toEqual({
+            groups: [{rows: [0, 1]}],
+            rowCount: 2,
+        });
+        expect(
+            findDuplicateKeys(loaded(rows.slice(0, 2)), [0], (row) => row.displayIndex === 1),
+        ).toEqual({
+            groups: [],
+            rowCount: 0,
+        });
+    });
+
     it('keeps NULL, empty text, the text "1" and the number 1 apart', () => {
         const rows = [[null], [''], ['1'], [1], [null], [''], ['1'], [1], [undefined]];
         expect(groupsOf(rows, [0])).toEqual([

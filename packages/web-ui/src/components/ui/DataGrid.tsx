@@ -4330,8 +4330,16 @@ export const DataGrid = React.memo(function DataGrid({
         setFocusedCell(cell);
         setDuplicateKeyMove((move) => move + 1);
     }, []);
+    const isRowPendingDelete = useCallback(
+        (row: MergedRow) =>
+            !!pkColumns &&
+            pkIndexMaps.length > 0 &&
+            !!pendingDeletions?.[serializePkKey(buildPkMap(pkColumns, row.rowData, pkIndexMaps))],
+        [pkColumns, pkIndexMaps, pendingDeletions],
+    );
     const duplicateKeys = useDuplicateKeys({
         rows: mergedRows,
+        isSkipped: isRowPendingDelete,
         data,
         visibleColIndices,
         maskedColIndices,
@@ -4346,6 +4354,8 @@ export const DataGrid = React.memo(function DataGrid({
         },
         [closeDuplicateKeysCheck, openFind],
     );
+    // Each check mounts a fresh bar, so focus goes to it even when the same check runs again.
+    const [duplicateKeysRun, setDuplicateKeysRun] = useState(0);
     const openDuplicateKeys = (colIndex: number) => {
         // A column in a column selection checks the whole selection, in screen order.
         const keyColumns =
@@ -4353,6 +4363,7 @@ export const DataGrid = React.memo(function DataGrid({
                 ? visibleColIndices.filter((index) => selectedColIndices.has(index))
                 : [colIndex];
         if (isFindOpen) closeFindBar();
+        setDuplicateKeysRun((run) => run + 1);
         duplicateKeys.open(keyColumns);
     };
     const closeDuplicateKeys = useCallback(() => {
@@ -5691,7 +5702,7 @@ export const DataGrid = React.memo(function DataGrid({
             )}
             {isDuplicateKeysOpen && (
                 <DuplicateKeysBar
-                    key={duplicateKeys.keyColumns.join(',')}
+                    key={duplicateKeysRun}
                     duplicateKeys={duplicateKeys}
                     columns={columns}
                     formatValue={formatDuplicateKeyValue}
