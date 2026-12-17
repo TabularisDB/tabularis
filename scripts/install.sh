@@ -94,33 +94,56 @@ sha256_of() {
 	fi
 }
 
-# Downloads the asset whose name ends with $1 into $tmp and checks its digest.
-# Sets $asset_name and $asset_file.
-download_asset() {
+# Reads the asset whose name ends with $1 from the asset list. Sets $asset_name,
+# $asset_digest and $asset_url.
+find_asset_entry() {
 	line=$(find_asset "$tmp/assets.tsv" "$1")
 	[ -n "$line" ] || fail "release $tag has no '*$1' file. See $RELEASES_PAGE"
 	asset_name=$(printf '%s\n' "$line" | cut -f1)
-	digest=$(printf '%s\n' "$line" | cut -f2)
-	url=$(printf '%s\n' "$line" | cut -f3)
-	case "$digest" in
-	sha256:*) expected=${digest#sha256:} ;;
+	asset_digest=$(printf '%s\n' "$line" | cut -f2)
+	asset_url=$(printf '%s\n' "$line" | cut -f3)
+}
+
+# Sets $expected to the SHA-256 GitHub lists for the asset, or stops if there is none.
+read_expected_sha256() {
+	case "$asset_digest" in
+	sha256:*) expected=${asset_digest#sha256:} ;;
 	*) fail "GitHub lists no SHA-256 digest for $asset_name, so it can't be checked. Nothing was installed." ;;
 	esac
-	case "$url" in
-	https://github.com/"$REPO"/releases/download/*) ;;
-	*) fail "unexpected download URL for $asset_name: $url" ;;
-	esac
+}
 
+# Only downloads from this repository's releases.
+check_download_url() {
+	case "$asset_url" in
+	https://github.com/"$REPO"/releases/download/*) ;;
+	*) fail "unexpected download URL for $asset_name: $asset_url" ;;
+	esac
+}
+
+# Downloads the asset into $tmp. Sets $asset_file.
+fetch_asset() {
 	say "Downloading $asset_name"
 	asset_file="$tmp/$asset_name"
-	curl -fL --proto '=https' --tlsv1.2 --retry 3 --progress-bar -o "$asset_file" "$url" ||
-		fail "the download of $url failed."
+	curl -fL --proto '=https' --tlsv1.2 --retry 3 --progress-bar -o "$asset_file" "$asset_url" ||
+		fail "the download of $asset_url failed."
+}
 
+verify_sha256() {
 	actual=$(sha256_of "$asset_file")
 	if [ "$actual" != "$expected" ]; then
 		fail "$asset_name doesn't match the digest GitHub lists for it (expected $expected, got $actual). Nothing was installed."
 	fi
 	say "Checked SHA-256 of $asset_name"
+}
+
+# Downloads the asset whose name ends with $1 into $tmp and checks its digest.
+# Sets $asset_name and $asset_file.
+download_asset() {
+	find_asset_entry "$1"
+	read_expected_sha256
+	check_download_url
+	fetch_asset
+	verify_sha256
 }
 
 # Runs "$@" as root: directly when already root, otherwise through sudo.
@@ -147,24 +170,29 @@ can_be_root() {
 	return 1
 }
 
-install_macos() {
+# Prints the end of the macOS asset name for this Mac.
+macos_asset_suffix() {
 	arch=$(uname -m)
 	# A shell running under Rosetta reports x86_64 on Apple silicon.
 	if [ "$arch" = x86_64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
 		arch=arm64
 	fi
 	case "$arch" in
-	arm64 | aarch64) suffix=_aarch64.app.tar.gz ;;
-	x86_64) suffix=_x64.app.tar.gz ;;
+	arm64 | aarch64) echo _aarch64.app.tar.gz ;;
+	x86_64) echo _x64.app.tar.gz ;;
 	*) fail "there is no macOS build for $arch. See $RELEASES_PAGE" ;;
 	esac
-	need tar
+}
 
-	download_asset "$suffix"
+# Unpacks the downloaded archive into $tmp/app.
+extract_app() {
 	mkdir "$tmp/app"
 	tar -xzf "$asset_file" -C "$tmp/app"
 	[ -d "$tmp/app/tabularis.app" ] || fail "$asset_name doesn't contain tabularis.app. Nothing was installed."
+}
 
+# Sets $apps to /Applications, or ~/Applications when that isn't writable.
+choose_apps_dir() {
 	apps=/Applications
 	if [ ! -w "$apps" ]; then
 		apps="$HOME/Applications"
@@ -173,8 +201,21 @@ install_macos() {
 	if [ -e "$apps/tabularis.app" ] && [ ! -w "$apps/tabularis.app" ]; then
 		fail "$apps/tabularis.app exists and you can't replace it. Remove it, or run the script as its owner. Nothing was installed."
 	fi
-	# Copy the new app next to the old one first, then swap them with renames, so a
-	# failed copy leaves the installed app as it was.
+}
+
+# One install at a time per folder: two at once could both find no app and the
+# second mv would then put its bundle inside the first one. The EXIT trap
+# removes the lock.
+lock_apps_dir() {
+	if ! mkdir "$apps/.tabularis.app.lock" 2>/dev/null; then
+		fail "another Tabularis install is running in $apps. If none is, remove $apps/.tabularis.app.lock and try again."
+	fi
+	lock="$apps/.tabularis.app.lock"
+}
+
+# Copies the new app next to the old one first, then swaps them with renames, so
+# a failed copy leaves the installed app as it was.
+swap_in_app() {
 	staged="$apps/.tabularis.app.new.$$"
 	old="$apps/.tabularis.app.old.$$"
 	rm -rf "$staged" "$old"
@@ -192,6 +233,16 @@ install_macos() {
 		fail "couldn't put the new tabularis.app in place. The previous one was kept."
 	fi
 	rm -rf "$old"
+}
+
+install_macos() {
+	suffix=$(macos_asset_suffix)
+	need tar
+	choose_apps_dir
+	lock_apps_dir
+	download_asset "$suffix"
+	extract_app
+	swap_in_app
 	say "Installed Tabularis $version in $apps/tabularis.app"
 	say "Open it from Launchpad, or run: open -a \"$apps/tabularis.app\""
 }
@@ -220,24 +271,32 @@ install_rpm() {
 	say "Installed Tabularis $version from $asset_name. Open it from your app menu, or run: tabularis"
 }
 
-install_appimage() {
-	download_asset _amd64.AppImage
-	bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
-	apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-	mkdir -p "$bin_dir" "$apps_dir"
-	target="$bin_dir/tabularis"
-	# Moving into place replaces a running copy without "text file busy". The
-	# staging file is our own, so two installs at once can't mix their copies.
+# Copies the AppImage to $target. Moving into place replaces a running copy
+# without "text file busy". The staging file is our own, so two installs at
+# once can't mix their copies.
+place_appimage() {
+	mkdir -p "$bin_dir"
 	staged=$(mktemp "$bin_dir/.tabularis.XXXXXX")
 	if ! { cp "$asset_file" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$target"; }; then
 		rm -f "$staged"
 		fail "couldn't write $target. Nothing was changed."
 	fi
+}
 
+# Quotes a path for a quoted Exec argument of a .desktop file: \, ", ` and $ get
+# a backslash, which the string escaping then doubles, and % becomes %%.
+desktop_exec_arg() {
+	printf '%s' "$1" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g'
+}
+
+# The same menu entry and file types as the .deb.
+write_desktop_entry() {
+	apps_dir="$data_dir/applications"
+	mkdir -p "$apps_dir"
 	cat >"$apps_dir/tabularis.desktop" <<EOF
 [Desktop Entry]
 Name=Tabularis
-Exec="$target" %u
+Exec="$(desktop_exec_arg "$target")" %u
 Icon=tabularis
 Terminal=false
 Type=Application
@@ -245,17 +304,22 @@ Categories=Development;
 MimeType=text/csv;text/tab-separated-values;application/json;application/x-ndjson;application/vnd.apache.parquet;x-scheme-handler/tabularis;
 StartupWMClass=tabularis
 EOF
-	# The icon the .deb and .rpm install, from the same release. Only cosmetic,
-	# so a failed download doesn't stop the install.
-	icon_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/128x128/apps"
-	mkdir -p "$icon_dir"
-	curl -fsSL --proto '=https' --tlsv1.2 -o "$icon_dir/tabularis.png" "https://raw.githubusercontent.com/$REPO/$tag/src-tauri/icons/128x128.png" ||
-		rm -f "$icon_dir/tabularis.png"
 	if have update-desktop-database; then
 		update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
 	fi
-	say "Installed Tabularis $version in $target"
+}
 
+# The icon the .deb and .rpm install, from the same release. Only cosmetic, so a
+# failed download doesn't stop the install.
+install_icon() {
+	icon_dir="$data_dir/icons/hicolor/128x128/apps"
+	mkdir -p "$icon_dir"
+	curl -fsSL --proto '=https' --tlsv1.2 -o "$icon_dir/tabularis.png" "https://raw.githubusercontent.com/$REPO/$tag/src-tauri/icons/128x128.png" ||
+		rm -f "$icon_dir/tabularis.png"
+}
+
+# How to start the app, and what is missing to run it.
+appimage_hints() {
 	case ":$PATH:" in
 	*":$bin_dir:"*) say "Open it from your app menu, or run: tabularis" ;;
 	*) say "Open it from your app menu, or run: $target ($bin_dir is not on your PATH)" ;;
@@ -266,61 +330,90 @@ EOF
 	fi
 }
 
+install_appimage() {
+	download_asset _amd64.AppImage
+	bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
+	data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+	target="$bin_dir/tabularis"
+	place_appimage
+	write_desktop_entry
+	install_icon
+	say "Installed Tabularis $version in $target"
+	appimage_hints
+}
+
+# Prints deb, rpm or appimage: TABULARIS_INSTALL_METHOD if set, otherwise the
+# system package when this user can install one.
+choose_linux_method() {
+	if [ -n "${TABULARIS_INSTALL_METHOD:-}" ]; then
+		printf '%s\n' "$TABULARIS_INSTALL_METHOD"
+	elif can_be_root && have apt-get && have dpkg; then
+		echo deb
+	elif can_be_root && have rpm && { have dnf || have yum || have zypper; }; then
+		echo rpm
+	else
+		echo appimage
+	fi
+}
+
+# Stops before the download if the method $1 can't work here.
+check_linux_method() {
+	case "$1" in
+	deb) { have apt-get && have dpkg; } || fail "installing the .deb needs apt-get and dpkg. Use TABULARIS_INSTALL_METHOD=appimage instead." ;;
+	rpm) { have rpm && { have dnf || have yum || have zypper; }; } || fail "installing the .rpm needs rpm and dnf, yum or zypper. Use TABULARIS_INSTALL_METHOD=appimage instead." ;;
+	appimage) return 0 ;;
+	*) fail "TABULARIS_INSTALL_METHOD must be deb, rpm or appimage, not '$1'." ;;
+	esac
+	can_be_root || fail "installing the .$1 needs root or sudo. Run the script as root, or set TABULARIS_INSTALL_METHOD=appimage."
+	# Asks for the sudo password once, before the download.
+	as_root true || fail "sudo failed. Run the script as root, or set TABULARIS_INSTALL_METHOD=appimage."
+}
+
 install_linux() {
 	case "$(uname -m)" in
 	x86_64 | amd64) ;;
 	*) fail "there is no Linux build for $(uname -m) yet; the releases have x86_64 packages only. See $RELEASES_PAGE" ;;
 	esac
-
-	method=${TABULARIS_INSTALL_METHOD:-}
-	if [ -z "$method" ]; then
-		if can_be_root && have apt-get && have dpkg; then
-			method=deb
-		elif can_be_root && have rpm && { have dnf || have yum || have zypper; }; then
-			method=rpm
-		else
-			method=appimage
-		fi
-	fi
-	case "$method" in
-	deb) { have apt-get && have dpkg; } || fail "installing the .deb needs apt-get and dpkg. Use TABULARIS_INSTALL_METHOD=appimage instead." ;;
-	rpm) { have rpm && { have dnf || have yum || have zypper; }; } || fail "installing the .rpm needs rpm and dnf, yum or zypper. Use TABULARIS_INSTALL_METHOD=appimage instead." ;;
-	esac
-	case "$method" in
-	deb | rpm)
-		can_be_root || fail "installing the .$method needs root or sudo. Run the script as root, or set TABULARIS_INSTALL_METHOD=appimage."
-		# Asks for the sudo password once, before the download.
-		as_root true || fail "sudo failed. Run the script as root, or set TABULARIS_INSTALL_METHOD=appimage."
-		;;
-	esac
+	method=$(choose_linux_method)
+	check_linux_method "$method"
 	case "$method" in
 	deb) install_deb ;;
 	rpm) install_rpm ;;
 	appimage) install_appimage ;;
-	*) fail "TABULARIS_INSTALL_METHOD must be deb, rpm or appimage, not '$method'." ;;
 	esac
 }
 
-main() {
-	need curl
-	need awk
+# Prints macos or linux.
+detect_os() {
 	case "$(uname -s)" in
-	Darwin) os=macos ;;
-	Linux) os=linux ;;
+	Darwin) echo macos ;;
+	Linux) echo linux ;;
 	*) fail "this script installs Tabularis on macOS and Linux. On Windows, run in PowerShell: irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex" ;;
 	esac
+}
 
-	tmp=$(mktemp -d 2>/dev/null || mktemp -d -t tabularis)
-	trap 'rm -rf "$tmp"' EXIT
-	trap 'exit 1' HUP INT TERM
-
+# Reads the latest release. Sets $tag and $version, and writes the asset list
+# to $tmp/assets.tsv.
+fetch_latest_release() {
 	curl -fsSL --proto '=https' --tlsv1.2 -H 'Accept: application/vnd.github+json' -o "$tmp/release.json" "$RELEASE_API" ||
 		fail "couldn't read the latest release from $RELEASE_API"
 	tag=$(split_json "$tmp/release.json" | sed -n 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
 	[ -n "$tag" ] || fail "couldn't read the latest release from $RELEASE_API"
 	version=${tag#v}
 	list_assets "$tmp/release.json" >"$tmp/assets.tsv"
+}
 
+main() {
+	need curl
+	need awk
+	os=$(detect_os)
+
+	tmp=$(mktemp -d 2>/dev/null || mktemp -d -t tabularis)
+	lock=
+	trap 'rm -rf "$tmp"; [ -z "$lock" ] || rmdir "$lock" 2>/dev/null || true' EXIT
+	trap 'exit 1' HUP INT TERM
+
+	fetch_latest_release
 	say "Installing Tabularis $version"
 	case "$os" in
 	macos) install_macos ;;
