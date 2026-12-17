@@ -22,6 +22,7 @@ import {
 } from '@tabularis/explain/react';
 import {useEditorTheme} from '@/hooks/useEditorTheme';
 import {useAlert} from '@/hooks/useAlert';
+import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useToast} from '@/hooks/useToast';
 import {useUiState} from '@/hooks/useUiState';
@@ -476,6 +477,7 @@ export const VisualExplainView = ({
                                     diagnostics={diagnostics}
                                     selectedNodeId={selectedNodeId}
                                     onSelectNode={onSelectNode}
+                                    useEscapeLayer={useEscapeKey}
                                 />
                             </div>
                             <div className="w-[320px] shrink-0 overflow-y-auto bg-base/50">

@@ -22,6 +22,14 @@ export interface ExplainPlanNodeData extends Record<string, unknown> {
     diagnostics: ExplainDiagnostic[];
     hasAnalyzeData: boolean;
     isSelected: boolean;
+    /** Plan search: `current` is the match being looked at, `match` any other. */
+    searchMatch?: 'match' | 'current' | null;
+}
+
+/** Which nodes a plan search matched, and which of them is the current one. */
+export interface ExplainFlowSearch {
+    matchIds: ReadonlySet<string>;
+    currentId: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -59,6 +67,7 @@ export function explainPlanToFlow(
             diagnostics: diagnostics?.get(node.id) ?? [],
             hasAnalyzeData: plan.has_analyze_data,
             isSelected: selectedNodeId === node.id,
+            searchMatch: null,
         };
 
         rawNodes.push({
@@ -83,6 +92,26 @@ export function explainPlanToFlow(
     walk(plan.root);
 
     return layoutExplainNodes(rawNodes, edges);
+}
+
+/**
+ * Mark the nodes a plan search matched, leaving everything else about them as
+ * it is. It works on live nodes, so it does not touch their positions; a node
+ * that needs no change keeps its identity.
+ */
+export function withExplainSearch(nodes: Node[], search: ExplainFlowSearch): Node[] {
+    return nodes.map((node) => {
+        const data = node.data as ExplainPlanNodeData;
+        const searchMatch =
+            search.currentId === node.id
+                ? 'current'
+                : search.matchIds.has(node.id)
+                  ? 'match'
+                  : null;
+        return (data.searchMatch ?? null) === searchMatch
+            ? node
+            : {...node, data: {...data, searchMatch}};
+    });
 }
 
 // ---------------------------------------------------------------------------
