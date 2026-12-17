@@ -741,6 +741,10 @@ describe('ClipboardImportModal with no database open', () => {
 
         expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeDisabled();
         expect(invokeMock).not.toHaveBeenCalledWith('get_tables', expect.anything());
+        expect(screen.getByLabelText('clipboardImport.database')).toHaveAttribute(
+            'aria-haspopup',
+            'listbox',
+        );
     });
 
     it('imports into the chosen database and keeps the form', async () => {
@@ -791,6 +795,51 @@ describe('ClipboardImportModal with no database open', () => {
         await act(async () => answerShop([{name: 'orders'}]));
 
         expect(screen.queryByText('clipboardImport.tableExists')).toBeNull();
+    });
+
+    it("drops the old database's column mappings when another is chosen", async () => {
+        const columnsBySchema: Record<string, {name: string}[]> = {
+            shop: [{name: 'sku'}, {name: 'name'}],
+            crm: [{name: 'code'}, {name: 'name'}],
+        };
+        invokeMock.mockImplementation(async (command, args) => {
+            if (command === 'get_tables') return [{name: 'orders'}];
+            if (command === 'get_columns')
+                return columnsBySchema[(args as {schema: string}).schema];
+            if (command === 'execute_clipboard_import')
+                return {rows_inserted: 1, table_created: false};
+            return [];
+        });
+        renderWithDatabases();
+        await screen.findByPlaceholderText('clipboardImport.tableNamePlaceholder');
+        const database = screen.getByRole('button', {name: 'clipboardImport.database'});
+        const importButton = screen.getByRole('button', {name: 'clipboardImport.import'});
+
+        chooseOption(database, 'shop');
+        fireEvent.click(screen.getByRole('button', {name: /clipboardImport\.appendTo/}));
+        chooseOption(
+            await screen.findByRole('button', {name: 'clipboardImport.selectTablePlaceholder'}),
+            'orders',
+        );
+        await waitFor(() => expect(importButton).toBeEnabled());
+        chooseOption(database, 'crm');
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith(
+                'get_columns',
+                expect.objectContaining({schema: 'crm'}),
+            ),
+        );
+        await waitFor(() => expect(importButton).toBeEnabled());
+        fireEvent.click(importButton);
+
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                req: expect.objectContaining({
+                    schema: 'crm',
+                    columns: [expect.objectContaining({name: 'name'})],
+                }),
+            }),
+        );
     });
 
     it('asks for no database when one is open', async () => {
