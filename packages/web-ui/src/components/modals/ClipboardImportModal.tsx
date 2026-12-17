@@ -87,12 +87,17 @@ interface RowChoice {
 
 const NO_ROW_CHOICE: RowChoice = {destination: '', mode: 'insert', key: null};
 
+const NO_DATABASES: string[] = [];
+
 interface ClipboardImportModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onSuccess: () => void;
+    /** Called after the import with the schema (or database) it wrote to. */
+    onSuccess: (schema: string | null) => void;
     /** Schema to import into; the active schema when omitted. */
     schema?: string | null;
+    /** Databases to choose from when none is open; the import waits for a choice. */
+    databases?: string[];
 }
 
 interface ImportResult {
@@ -107,6 +112,7 @@ export function ClipboardImportModal({
     onClose,
     onSuccess,
     schema,
+    databases = NO_DATABASES,
 }: ClipboardImportModalProps) {
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -116,7 +122,11 @@ export function ClipboardImportModal({
     const errorId = useId();
     const warningsId = useId();
     const {activeConnectionId, activeDriver, activeSchema} = useDatabase();
-    const targetSchema = resolveCreateTableSchema(schema, activeSchema);
+    const openSchema = resolveCreateTableSchema(schema, activeSchema);
+    const [chosenDatabase, setChosenDatabase] = useState<string | null>(null);
+    const needsDatabase = openSchema === null && databases.length > 0;
+    const targetSchema = needsDatabase ? chosenDatabase : openSchema;
+    const targetKnown = !needsDatabase || chosenDatabase !== null;
     const {settings} = useSettings();
     const {dataTypes} = useDataTypes(activeDriver ?? undefined);
 
@@ -281,20 +291,6 @@ export function ClipboardImportModal({
         onClose();
     }, [onClose, invalidateSource]);
 
-    // Load existing tables for conflict detection
-    const loadTables = useCallback(async () => {
-        if (!activeConnectionId) return;
-        try {
-            const tables = await client.call('get_tables', {
-                connectionId: activeConnectionId,
-                ...(targetSchema ? {schema: targetSchema} : {}),
-            });
-            setExistingTables(tables.map((t) => t.name));
-        } catch {
-            // Non-critical
-        }
-    }, [client, activeConnectionId, targetSchema]);
-
     useEffect(() => {
         if (isOpen) {
             setTableName('');
@@ -314,11 +310,34 @@ export function ClipboardImportModal({
             setXlsxSheets([]);
             setSelectedSheet(null);
             setIsSwitchingSheet(false);
+            setChosenDatabase(null);
             readClipboard();
-            loadTables();
         }
         return invalidateSource;
-    }, [isOpen, readClipboard, loadTables, invalidateSource]);
+    }, [isOpen, readClipboard, invalidateSource]);
+
+    // Load the target's tables for conflict detection; apart from the reset so a
+    // database choice keeps the form, and a stale reply is dropped.
+    useEffect(() => {
+        if (!isOpen || !activeConnectionId) return;
+        setExistingTables([]);
+        if (!targetKnown) return;
+        let current = true;
+        client
+            .call('get_tables', {
+                connectionId: activeConnectionId,
+                ...(targetSchema ? {schema: targetSchema} : {}),
+            })
+            .then((tables) => {
+                if (current) setExistingTables(tables.map((t) => t.name));
+            })
+            .catch(() => {
+                // Non-critical
+            });
+        return () => {
+            current = false;
+        };
+    }, [isOpen, client, activeConnectionId, targetSchema, targetKnown]);
 
     // The existing table an append writes to. The columns, keys and row mode
     // below belong to one destination, so a change of table never shows or
@@ -636,7 +655,7 @@ export function ClipboardImportModal({
             }
 
             setSuccess(result);
-            onSuccess();
+            onSuccess(targetSchema);
         } catch (e) {
             setError(String(e));
         } finally {
@@ -679,6 +698,7 @@ export function ClipboardImportModal({
         .filter(Boolean)
         .join(' ');
     const canImport =
+        targetKnown &&
         !!parsed &&
         parsed.rowCount > 0 &&
         tableName.trim() !== '' &&
@@ -855,6 +875,25 @@ export function ClipboardImportModal({
                                     </div>
 
                                     <div className="lg:col-span-7 rounded-lg border border-default bg-base/60 p-3 flex flex-col gap-3">
+                                        {needsDatabase && (
+                                            <div>
+                                                <label className="block text-xs uppercase font-bold text-muted mb-2">
+                                                    {t('clipboardImport.database')}
+                                                </label>
+                                                <Select
+                                                    value={chosenDatabase}
+                                                    options={databases}
+                                                    onChange={setChosenDatabase}
+                                                    placeholder={t(
+                                                        'clipboardImport.selectDatabasePlaceholder',
+                                                    )}
+                                                    searchPlaceholder={t('common.search')}
+                                                    noResultsLabel={t('common.noResults')}
+                                                    ariaLabel={t('clipboardImport.database')}
+                                                    hasError={!chosenDatabase}
+                                                />
+                                            </div>
+                                        )}
                                         <div>
                                             {importMode === 'create' ? (
                                                 <TableNameInput

@@ -3651,6 +3651,8 @@
     "title": "Importer des données",
     "subtitle": "Chargez des données structurées depuis le presse-papiers ou un fichier et vérifiez-les avant import",
     "selectTablePlaceholder": "Sélectionner une table...",
+    "database": "Base de données",
+    "selectDatabasePlaceholder": "Sélectionner une base de données...",
     "contextMenuLabel": "Importer des données...",
     "firstRowHeader": "Première ligne comme en-tête",
     "tableName": "Nom de la table",

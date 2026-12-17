@@ -82,25 +82,39 @@ vi.mock('@/components/modals/RunRoutineModal', () => ({
     ),
 }));
 
-// Stand-in for the import dialog: it shows the schema it targets, one button reports a
-// finished import and the other closes the dialog.
-vi.mock('@/components/modals/ClipboardImportModal', () => ({
-    ClipboardImportModal: ({
-        schema,
-        onSuccess,
-        onClose,
-    }: {
-        schema?: string;
-        onSuccess: () => void;
-        onClose: () => void;
-    }) => (
-        <>
-            <span>{`clipboard-import-schema:${schema ?? 'active'}`}</span>
-            <button onClick={onSuccess}>clipboard-import-success</button>
-            <button onClick={onClose}>clipboard-import-close</button>
-        </>
-    ),
-}));
+// Stand-in for the import dialog: shows its target and databases, reports an import into
+// that schema (the active one when none was given) and closes.
+vi.mock('@/components/modals/ClipboardImportModal', async () => {
+    const {useDatabase} = await import('@/hooks/useDatabase');
+    return {
+        ClipboardImportModal: ({
+            schema,
+            databases,
+            onSuccess,
+            onClose,
+        }: {
+            schema?: string;
+            databases?: string[];
+            onSuccess: (schema: string | null) => void;
+            onClose: () => void;
+        }) => {
+            const {activeSchema} = useDatabase();
+            return (
+                <>
+                    <span>{`clipboard-import-schema:${schema ?? 'active'}`}</span>
+                    <span>{`clipboard-import-databases:${databases?.join(',') ?? 'none'}`}</span>
+                    <button onClick={() => onSuccess(schema ?? activeSchema ?? null)}>
+                        clipboard-import-success
+                    </button>
+                    <button onClick={() => onSuccess('analytics')}>
+                        clipboard-import-success-analytics
+                    </button>
+                    <button onClick={onClose}>clipboard-import-close</button>
+                </>
+            );
+        },
+    };
+});
 
 // Stand-in for the foreign-key dialog: one button reports a created key.
 vi.mock('@/components/modals/CreateForeignKeyModal', () => ({
@@ -894,6 +908,42 @@ describe('ExplorerSidebar — database object navigation', () => {
 
             await waitFor(() => expect(refreshDatabaseData).toHaveBeenCalledWith('tabularis_demo'));
             expect(refreshTables).not.toHaveBeenCalled();
+        });
+
+        it('offers the databases when no database is open in the multi-database layout', () => {
+            importFromClipboard({
+                activeDriver: 'mysql',
+                activeCapabilities: {schemas: false, file_based: false},
+                activeSchema: null,
+                selectedDatabases: ['tabularis_demo', 'analytics'],
+                loadDatabaseData: vi.fn(),
+            });
+
+            expect(
+                screen.getByText('clipboard-import-databases:tabularis_demo,analytics'),
+            ).toBeInTheDocument();
+        });
+
+        it('refreshes the database chosen in the dialog', async () => {
+            importFromClipboard({
+                activeDriver: 'mysql',
+                activeCapabilities: {schemas: false, file_based: false},
+                activeSchema: null,
+                selectedDatabases: ['tabularis_demo', 'analytics'],
+                loadDatabaseData: vi.fn(),
+            });
+            for (const refresh of [refreshTables, refreshSchemaData, refreshDatabaseData])
+                refresh.mockClear();
+            fireEvent.click(screen.getByText('clipboard-import-success-analytics'));
+
+            await waitFor(() => expect(refreshDatabaseData).toHaveBeenCalledWith('analytics'));
+            expect(refreshTables).not.toHaveBeenCalled();
+        });
+
+        it('offers no databases in the flat layout', () => {
+            importFromClipboard({});
+
+            expect(screen.getByText('clipboard-import-databases:none')).toBeInTheDocument();
         });
 
         it('refreshes the table list in the flat layout', async () => {
