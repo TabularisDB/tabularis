@@ -590,6 +590,13 @@
       "formatDescription": "Ginagamit kapag hindi tinukoy ng MCP tool call ang output_format. Pinapanatili ng JSON ang compatibility; maaaring bawasan ng TOON ang paggamit ng token."
     },
     "safety": {
+      "connectionAccessTitle": "Access sa mga koneksyon",
+      "connectionAccessDefault": "I-disable ang lahat ng koneksyon para sa MCP bilang default",
+      "connectionAccessDefaultDesc": "Itago at i-block ang lahat ng naka-save na koneksyon mula sa mga tool at resource ng MCP maliban kung tahasang i-enable sa ibaba.",
+      "disabledConnectionsList": "Mga naka-disable na koneksyon",
+      "disabledConnectionsListDesc": "Nakatago ang mga koneksyong ito mula sa mga tool at resource ng MCP at hindi maaaring i-query gamit ang MCP.",
+      "allowedConnectionsList": "Mga pinapayagang koneksyon para sa MCP",
+      "allowedConnectionsListDesc": "Mananatiling nakatago at naka-block ang lahat ng iba pang koneksyon. Ang mga naka-check lamang dito ang magagamit sa MCP.",
       "readOnlyTitle": "Read-only mode",
       "readOnlyDefault": "Gawing read-only ang lahat ng MCP query",
       "readOnlyDefaultDesc": "I-block ang anumang non-SELECT statement na dumarating via MCP maliban kung explicit na pinapayagan ang koneksyon sa ibaba.",

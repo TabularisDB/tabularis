@@ -590,6 +590,13 @@
       "formatDescription": "يُستخدم عندما لا يحدد استدعاء أداة MCP قيمة output_format. يحافظ JSON على التوافق؛ ويمكن لـ TOON تقليل استهلاك الرموز."
     },
     "safety": {
+      "connectionAccessTitle": "الوصول إلى الاتصالات",
+      "connectionAccessDefault": "تعطيل جميع الاتصالات لـ MCP افتراضيًا",
+      "connectionAccessDefaultDesc": "إخفاء وحظر جميع الاتصالات المحفوظة عن أدوات وموارد MCP ما لم يتم تمكينها صراحةً أدناه.",
+      "disabledConnectionsList": "الاتصالات المعطلة",
+      "disabledConnectionsListDesc": "تكون هذه الاتصالات مخفية عن أدوات وموارد MCP ولا يمكن الاستعلام عنها عبر MCP.",
+      "allowedConnectionsList": "الاتصالات المسموح بها لـ MCP",
+      "allowedConnectionsListDesc": "تبقى جميع الاتصالات الأخرى مخفية ومحظورة. الاتصالات المحددة هنا فقط متاحة عبر MCP.",
       "readOnlyTitle": "وضع القراءة فقط",
       "readOnlyDefault": "جعل جميع استعلامات MCP للقراءة فقط",
       "readOnlyDefaultDesc": "حظر أي عبارة غير SELECT تأتي عبر MCP ما لم يُسمح للاتصال صراحةً أدناه.",

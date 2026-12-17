@@ -577,6 +577,13 @@
       "formatDescription": "当 MCP 工具调用未指定 output_format 时使用。JSON 保持兼容性；TOON 可以减少令牌用量。"
     },
     "safety": {
+      "connectionAccessTitle": "连接访问",
+      "connectionAccessDefault": "默认对 MCP 禁用所有连接",
+      "connectionAccessDefaultDesc": "除非在下方明确启用，否则对 MCP 工具和资源隐藏并屏蔽所有已保存的连接。",
+      "disabledConnectionsList": "已禁用的连接",
+      "disabledConnectionsListDesc": "这些连接会对 MCP 工具和资源隐藏，且无法通过 MCP 查询。",
+      "allowedConnectionsList": "允许 MCP 使用的连接",
+      "allowedConnectionsListDesc": "其他所有连接将保持隐藏并屏蔽。仅此处勾选的连接可通过 MCP 访问。",
       "readOnlyTitle": "只读模式",
       "readOnlyDefault": "将所有 MCP 查询设为只读",
       "readOnlyDefaultDesc": "通过 MCP 阻止任何非 SELECT 语句,除非连接被显式允许。",

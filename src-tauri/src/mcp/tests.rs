@@ -644,3 +644,160 @@ async fn expand_ssh_params_for_mcp_resolves_jump_chain() {
         Some(false)
     );
 }
+
+#[tokio::test]
+async fn dispatch_tool_refuses_disabled_connection_by_id_and_by_name() {
+    const CHILD_ENV: &str = "TABULARIS_MCP_CONNECTION_ACCESS_DISPATCH_TEST_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let fixture = tempfile::tempdir().unwrap();
+        let config_dir = fixture.path().join("config");
+        std::fs::create_dir(&config_dir).unwrap();
+        let connections = json!([
+            {
+                "id": "disabled-conn",
+                "name": "Disabled Prod",
+                "params": ConnectionParams {
+                    driver: "sqlite".to_string(),
+                    database: DatabaseSelection::Single("disabled.db".into()),
+                    ..Default::default()
+                }
+            },
+            {
+                "id": "enabled-conn",
+                "name": "Enabled Dev",
+                "params": ConnectionParams {
+                    driver: "sqlite".to_string(),
+                    database: DatabaseSelection::Single("enabled.db".into()),
+                    ..Default::default()
+                }
+            }
+        ]);
+        std::fs::write(
+            config_dir.join("connections.json"),
+            serde_json::to_vec(&connections).unwrap(),
+        )
+        .unwrap();
+
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "mcp::tests::dispatch_tool_refuses_disabled_connection_by_id_and_by_name",
+                    "--nocapture",
+                ])
+                .env(CHILD_ENV, "1")
+                .env(crate::storage_location::ENV_VAR, &config_dir)
+                .current_dir(&config_dir)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("isolated MCP connection-access dispatch test must finish promptly")
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated MCP connection-access dispatch test failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "the child process must execute the dispatch test",
+        );
+        return;
+    }
+
+    let opt_out_config = AppConfig {
+        mcp_disabled_default: Some(false),
+        mcp_disabled_connections: Some(vec!["disabled-conn".to_string()]),
+        ..AppConfig::default()
+    };
+
+    for (tool, target, extra) in [
+        ("run_query", "disabled-conn", json!({ "query": "SELECT 1" })),
+        ("run_query", "Disabled Prod", json!({ "query": "SELECT 1" })),
+        ("run_query", "disabled prod", json!({ "query": "SELECT 1" })),
+        (
+            "describe_table",
+            "disabled-conn",
+            json!({ "table_name": "users" }),
+        ),
+        (
+            "describe_table",
+            "Disabled Prod",
+            json!({ "table_name": "users" }),
+        ),
+        (
+            "run_query",
+            "__nonexistent_conn__",
+            json!({ "query": "SELECT 1" }),
+        ),
+    ] {
+        let mut args = extra.as_object().unwrap().clone();
+        args.insert("connection_id".to_string(), json!(target));
+        let mut audit = CallAudit::for_tool(tool);
+        let err = dispatch_tool(
+            tool,
+            Some(&args),
+            &opt_out_config,
+            "test-session",
+            &mut audit,
+        )
+        .await
+        .expect_err("disabled or nonexistent connection must be refused");
+        assert_eq!(err.code, -32000);
+        assert_eq!(err.message, format!("Connection not found: {}", target));
+    }
+
+    let opt_in_config = AppConfig {
+        mcp_disabled_default: Some(true),
+        mcp_allowed_connections: Some(vec!["enabled-conn".to_string()]),
+        ..AppConfig::default()
+    };
+
+    let mut list_audit = CallAudit::for_tool("list_connections");
+    let listed = dispatch_tool(
+        "list_connections",
+        None,
+        &opt_in_config,
+        "test-session",
+        &mut list_audit,
+    )
+    .await
+    .expect("list_connections should succeed");
+    let listed_text = listed["content"][0]["text"].as_str().unwrap();
+    let listed_items: Vec<Value> = serde_json::from_str(listed_text).unwrap();
+    assert_eq!(listed_items.len(), 1);
+    assert_eq!(listed_items[0]["id"], "enabled-conn");
+
+    for (tool, target, extra) in [
+        ("run_query", "disabled-conn", json!({ "query": "SELECT 1" })),
+        ("run_query", "Disabled Prod", json!({ "query": "SELECT 1" })),
+        (
+            "describe_table",
+            "disabled-conn",
+            json!({ "table_name": "users" }),
+        ),
+        (
+            "describe_table",
+            "Disabled Prod",
+            json!({ "table_name": "users" }),
+        ),
+    ] {
+        let mut args = extra.as_object().unwrap().clone();
+        args.insert("connection_id".to_string(), json!(target));
+        let mut audit = CallAudit::for_tool(tool);
+        let err = dispatch_tool(
+            tool,
+            Some(&args),
+            &opt_in_config,
+            "test-session",
+            &mut audit,
+        )
+        .await
+        .expect_err("non-opted-in connection must be refused in opt-in mode");
+        assert_eq!(err.code, -32000);
+        assert_eq!(err.message, format!("Connection not found: {}", target));
+    }
+}

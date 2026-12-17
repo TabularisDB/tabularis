@@ -590,6 +590,13 @@
             "formatDescription": "當 MCP 工具呼叫未指定 output_format 時使用。JSON 保持相容性；TOON 可以減少權杖用量。"
         },
         "safety": {
+            "connectionAccessTitle": "連線存取",
+            "connectionAccessDefault": "預設對 MCP 停用所有連線",
+            "connectionAccessDefaultDesc": "除非在下方明確啟用，否則對 MCP 工具與資源隱藏並封鎖所有已儲存的連線。",
+            "disabledConnectionsList": "已停用的連線",
+            "disabledConnectionsListDesc": "這些連線會對 MCP 工具與資源隱藏，且無法透過 MCP 查詢。",
+            "allowedConnectionsList": "允許 MCP 使用的連線",
+            "allowedConnectionsListDesc": "其他所有連線將維持隱藏並封鎖。僅勾選於此的連線可透過 MCP 存取。",
             "readOnlyTitle": "唯讀模式",
             "readOnlyDefault": "將所有 MCP 查詢設為唯讀",
             "readOnlyDefaultDesc": "通過 MCP 阻止任何非 SELECT 語句,除非連線被顯式允許。",

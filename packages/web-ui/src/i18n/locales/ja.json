@@ -590,6 +590,13 @@
       "formatDescription": "MCP ツール呼び出しで output_format が指定されていない場合に使用されます。JSON は互換性を維持し、TOON はトークン使用量を削減できます。"
     },
     "safety": {
+      "connectionAccessTitle": "接続アクセス",
+      "connectionAccessDefault": "デフォルトですべての接続を MCP で無効にする",
+      "connectionAccessDefaultDesc": "以下で明示的に有効化しない限り、保存されたすべての接続を MCP ツールおよびリソースから非表示にしてブロックします。",
+      "disabledConnectionsList": "無効な接続",
+      "disabledConnectionsListDesc": "これらの接続は MCP ツールおよびリソースから非表示になり、MCP 経由でクエリできません。",
+      "allowedConnectionsList": "MCP で許可された接続",
+      "allowedConnectionsListDesc": "その他の接続はすべて非表示かつブロックされたままになります。ここでチェックした接続のみが MCP で利用できます。",
       "readOnlyTitle": "読み取り専用モード",
       "readOnlyDefault": "MCP クエリをすべて読み取り専用にする",
       "readOnlyDefaultDesc": "下記で明示的に許可されていない限り、MCP 経由の SELECT 以外のステートメントをブロックします。",

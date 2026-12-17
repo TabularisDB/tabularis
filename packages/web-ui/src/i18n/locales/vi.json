@@ -588,6 +588,13 @@
       "formatDescription": "Dùng khi lời gọi tool MCP không chỉ định output_format. JSON giữ tương thích; TOON có thể giảm số token sử dụng."
     },
     "safety": {
+      "connectionAccessTitle": "Quyền truy cập kết nối",
+      "connectionAccessDefault": "Mặc định tắt mọi kết nối đối với MCP",
+      "connectionAccessDefaultDesc": "Ẩn và chặn tất cả kết nối đã lưu khỏi các công cụ và tài nguyên MCP trừ khi được bật rõ ràng bên dưới.",
+      "disabledConnectionsList": "Kết nối bị tắt",
+      "disabledConnectionsListDesc": "Các kết nối này bị ẩn khỏi công cụ và tài nguyên MCP và không thể truy vấn qua MCP.",
+      "allowedConnectionsList": "Kết nối được phép cho MCP",
+      "allowedConnectionsListDesc": "Tất cả các kết nối khác vẫn bị ẩn và chặn. Chỉ các kết nối được chọn ở đây mới khả dụng qua MCP.",
       "readOnlyTitle": "Chế độ chỉ đọc",
       "readOnlyDefault": "Đặt mọi truy vấn MCP ở chế độ chỉ đọc",
       "readOnlyDefaultDesc": "Chặn mọi câu lệnh không phải SELECT đến từ MCP, trừ khi kết nối được cho phép rõ ràng ở bên dưới.",
