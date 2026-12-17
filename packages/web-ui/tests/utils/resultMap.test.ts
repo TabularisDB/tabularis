@@ -8,6 +8,8 @@ import {
     countSkipped,
     fitMapView,
     getCoordinateColumns,
+    mapColumnsStillNamed,
+    nameMapColumns,
     guessMapColumns,
     isCoordinateName,
     isPointInView,
@@ -78,6 +80,29 @@ describe('resultMap', () => {
         it('offers only numeric columns, never masked ones', () => {
             expect(getCoordinateColumns(r, new Set())).toEqual([0, 2, 3]);
             expect(getCoordinateColumns(r, new Set([3]))).toEqual([0, 2]);
+        });
+
+        it('keeps a column with a few bad values, not a text column with a few numbers', () => {
+            const mixed = result(
+                ['lat', 'lon', 'city'],
+                [
+                    [10, 20, 'Oslo'],
+                    ['bad', 30, '12'],
+                    [11, 31, 'Lima'],
+                ],
+            );
+            expect(getCoordinateColumns(mixed, new Set())).toEqual([0, 1]);
+        });
+
+        it('notices when a rerun moved the picked columns', () => {
+            const picked = nameMapColumns({lat: 0, lon: 1}, ['a', 'b', 'c']);
+            expect(picked).toEqual({lat: 0, lon: 1, latName: 'a', lonName: 'b'});
+            expect(mapColumnsStillNamed(picked, ['a', 'b', 'x'])).toBe(true);
+            expect(mapColumnsStillNamed(picked, ['c', 'a', 'b'])).toBe(false);
+            expect(mapColumnsStillNamed({lat: 0, lon: 1}, ['c', 'a', 'b'])).toBe(true);
+            expect(mapColumnsStillNamed(nameMapColumns({lat: 0, lon: -1}, ['a']), ['a'])).toBe(
+                true,
+            );
         });
 
         it('ignores a column with no values', () => {

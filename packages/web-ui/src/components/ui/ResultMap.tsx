@@ -10,7 +10,6 @@ import {getChartColumnLabels} from '@/utils/resultChart';
 import {
     MAX_MAP_ROWS,
     WORLD_HEIGHT,
-    WORLD_VIEW,
     WORLD_WIDTH,
     buildResultMap,
     clampMapView,
@@ -20,7 +19,9 @@ import {
     guessMapColumns,
     isCoordinateName,
     isValidMapColumns,
+    mapColumnsStillNamed,
     mapZoomLevel,
+    nameMapColumns,
     nearestMapPoint,
     panMapView,
     revealPoint,
@@ -93,13 +94,15 @@ export function ResultMap({
     const masked = useMaskedColumns(result.columns, tableName, connectionId);
     const labels = useMemo(() => getChartColumnLabels(result.columns), [result.columns]);
     const candidates = useMemo(() => getCoordinateColumns(result, masked), [result, masked]);
+    // A pick whose columns a rerun moved no longer applies; the map guesses again.
+    const picked = columns && mapColumnsStillNamed(columns, result.columns) ? columns : null;
     const effective = useMemo<MapColumns | null>(() => {
-        if (isValidMapColumns(columns, candidates)) return columns;
-        if (columns && (columns.lat < 0 || columns.lon < 0)) return null;
+        if (isValidMapColumns(picked, candidates)) return picked;
+        if (picked && (picked.lat < 0 || picked.lon < 0)) return null;
         return guessMapColumns(result.columns, candidates);
-    }, [columns, candidates, result.columns]);
-    // A half-picked pair stays in the pickers until the other axis is chosen too.
-    const shownColumns = columns && !isValidMapColumns(columns, candidates) ? columns : effective;
+    }, [picked, candidates, result.columns]);
+    // The pickers show the plotted pair; a half-picked one stays until the other axis is chosen.
+    const shownColumns = effective ?? picked;
     const data = useMemo(
         () => (effective ? buildResultMap(result, effective) : null),
         [result, effective],
@@ -112,30 +115,27 @@ export function ResultMap({
     const detailsId = useId();
     const fmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
 
-    const [view, setView] = useState<MapView>(WORLD_VIEW);
+    // Start (and restart, after the columns or the rows change) zoomed to the points.
+    // Pan and zoom are kept until then.
+    const [view, setView] = useState<MapView>(() => fitMapView(points));
     const [active, setActive] = useState<number | null>(null);
+    const [fittedPoints, setFittedPoints] = useState(points);
+    if (fittedPoints !== points) {
+        setFittedPoints(points);
+        setView(fitMapView(points));
+        setActive(null);
+    }
     const stageRef = useRef<HTMLDivElement>(null);
     const detailsRef = useRef<HTMLDivElement>(null);
     const [size, setSize] = useState({width: 0, height: 0});
 
-    // Start (and restart, after the columns or the rows change) zoomed to the points.
-    const pointsKey = points;
-    useEffect(() => {
-        setView(
-            fitMapView(pointsKey, size.width && size.height ? size.width / size.height : undefined),
-        );
-        setActive(null);
-        // The window only refits when the plotted set changes, not on every resize.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [pointsKey]);
-
+    // The observer reports the stage's first size too, so nothing is measured here directly.
     useEffect(() => {
         const stage = stageRef.current;
-        if (!stage) return;
-        const measure = () => setSize({width: stage.clientWidth, height: stage.clientHeight});
-        measure();
-        if (typeof ResizeObserver === 'undefined') return;
-        const observer = new ResizeObserver(measure);
+        if (!stage || typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(() =>
+            setSize({width: stage.clientWidth, height: stage.clientHeight}),
+        );
         observer.observe(stage);
         return () => observer.disconnect();
     }, [data]);
@@ -152,6 +152,11 @@ export function ResultMap({
         };
     }, [size, view]);
     const unit = 1 / geometry.scale;
+    // For the wheel listener, which is only attached once per map.
+    const geometryRef = useRef(geometry);
+    useEffect(() => {
+        geometryRef.current = geometry;
+    }, [geometry]);
 
     const toWorld = useCallback(
         (clientX: number, clientY: number) => {
@@ -165,9 +170,7 @@ export function ResultMap({
         [view, geometry],
     );
 
-    const aspect =
-        size.width && size.height ? size.width / size.height : WORLD_WIDTH / WORLD_HEIGHT;
-    const fit = useCallback(() => setView(fitMapView(points, aspect)), [points, aspect]);
+    const fit = useCallback(() => setView(fitMapView(points)), [points]);
     const zoom = useCallback((factor: number) => setView((v) => zoomMapView(v, factor)), []);
 
     const select = useCallback(
@@ -185,8 +188,15 @@ export function ResultMap({
         const onWheel = (event: WheelEvent) => {
             event.preventDefault();
             const rect = stage.getBoundingClientRect();
-            const fx = rect.width ? (event.clientX - rect.left) / rect.width : 0.5;
-            const fy = rect.height ? (event.clientY - rect.top) / rect.height : 0.5;
+            // The point under the cursor, as a fraction of the drawn map (not of the
+            // letterboxed stage), stays put.
+            const {offsetX, offsetY} = geometryRef.current;
+            const fraction = (from: number, offset: number, length: number) => {
+                const drawn = length - 2 * offset;
+                return drawn > 0 ? Math.min(Math.max((from - offset) / drawn, 0), 1) : 0.5;
+            };
+            const fx = fraction(event.clientX - rect.left, offsetX, rect.width);
+            const fy = fraction(event.clientY - rect.top, offsetY, rect.height);
             setView((v) => zoomMapView(v, event.deltaY < 0 ? 1.25 : 0.8, fx, fy));
         };
         stage.addEventListener('wheel', onWheel, {passive: false});
@@ -300,7 +310,12 @@ export function ResultMap({
                         }
                         placeholder={t('editor.resultMap.pickColumn')}
                         onChange={(value) =>
-                            onColumnsChange(setMapColumn(shownColumns, axis, Number(value)))
+                            onColumnsChange(
+                                nameMapColumns(
+                                    setMapColumn(shownColumns, axis, Number(value)),
+                                    result.columns,
+                                ),
+                            )
                         }
                         options={candidates.map(String)}
                         labels={Object.fromEntries(candidates.map((c) => [String(c), labels[c]]))}

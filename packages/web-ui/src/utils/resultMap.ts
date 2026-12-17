@@ -12,6 +12,9 @@ export const MIN_MAP_SPAN = 0.5;
 export interface MapColumns {
     lat: number;
     lon: number;
+    /** Column names at `lat` and `lon` when they were picked, to notice a rerun that moved them. */
+    latName?: string;
+    lonName?: string;
 }
 
 const LAT_NAMES = /^(lat|latitude|latitud|y)$/i;
@@ -21,21 +24,38 @@ function nameMatches(column: string, pattern: RegExp): boolean {
     return pattern.test(column.replace(/^.*[._ ]/, ''));
 }
 
-/** Columns that can hold a coordinate: a value in the loaded rows, and only numbers. */
+/**
+ * Columns that can hold a coordinate: mostly numbers in the loaded rows. A few
+ * bad values don't hide the column; those rows are skipped and counted instead.
+ */
 export function getCoordinateColumns(result: QueryResult, masked: ReadonlySet<number>): number[] {
     const found: number[] = [];
     result.columns.forEach((_, c) => {
         if (masked.has(c)) return;
-        let any = false;
+        let numbers = 0;
+        let others = 0;
         for (let r = 0; r < Math.min(result.rows.length, MAX_MAP_ROWS); r++) {
             const value = result.rows[r]?.[c];
             if (value === null || value === undefined || value === '') continue;
-            if (!isNumericValue(value)) return;
-            any = true;
+            if (isNumericValue(value)) numbers++;
+            else others++;
         }
-        if (any) found.push(c);
+        if (numbers > 0 && numbers >= others) found.push(c);
     });
     return found;
+}
+
+/** Stamps the picked columns' names, so a later rerun can tell whether they moved. */
+export function nameMapColumns(columns: MapColumns, names: readonly string[]): MapColumns {
+    return {...columns, latName: names[columns.lat], lonName: names[columns.lon]};
+}
+
+/** False when a rerun put other columns at the picked positions; the pick then no longer applies. */
+export function mapColumnsStillNamed(columns: MapColumns, names: readonly string[]): boolean {
+    return (
+        (columns.latName === undefined || names[columns.lat] === columns.latName) &&
+        (columns.lonName === undefined || names[columns.lon] === columns.lonName)
+    );
 }
 
 /**
@@ -178,13 +198,12 @@ export interface MapView {
 export const WORLD_VIEW: MapView = {x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT};
 
 /**
- * A window that holds every point with some margin, at the world's aspect ratio.
- * One point, or points on one spot, get a window of a few degrees around them.
+ * A window that holds every point with some margin, at the world's aspect ratio
+ * (every window is; the stage letterboxes it). One point, or points on one spot,
+ * get a window of a few degrees around them.
  */
-export function fitMapView(
-    points: readonly MapPoint[],
-    aspect = WORLD_WIDTH / WORLD_HEIGHT,
-): MapView {
+export function fitMapView(points: readonly MapPoint[]): MapView {
+    const aspect = WORLD_WIDTH / WORLD_HEIGHT;
     if (points.length === 0) return WORLD_VIEW;
     let minX = Infinity;
     let maxX = -Infinity;

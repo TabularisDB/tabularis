@@ -64,7 +64,41 @@ const renderMap = (props: Partial<ResultMapProps> = {}) => {
 afterEach(() => {
     settings.current = {};
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
 });
+
+/** Gives the map stage a size, reported the way a ResizeObserver would. */
+function stubStage(width: number, height: number) {
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            constructor(private callback: () => void) {}
+            observe() {
+                this.callback();
+            }
+            unobserve() {}
+            disconnect() {}
+        },
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        width,
+        height,
+    } as DOMRect);
+}
+
+/** The drawn window, read back from the SVG. */
+function drawnView() {
+    const [x, y, width, height] = document
+        .querySelector('svg[viewBox]')!
+        .getAttribute('viewBox')!
+        .split(' ')
+        .map(Number);
+    return {x, y, width, height};
+}
 
 describe('ResultMap', () => {
     it('plots the rows with valid coordinates and reports what it skipped', () => {
@@ -143,7 +177,101 @@ describe('ResultMap', () => {
     it('lets the user fix a swapped pair from the pickers', () => {
         const {onColumnsChange} = renderMap();
         chooseOption(screen.getByRole('button', {name: 'editor.resultMap.latitude'}), 'lng');
-        expect(onColumnsChange).toHaveBeenCalledWith({lat: 3, lon: 2});
+        expect(onColumnsChange).toHaveBeenCalledWith({
+            lat: 3,
+            lon: 2,
+            latName: 'lng',
+            lonName: 'lat',
+        });
+    });
+
+    it('drops a stored pair when a rerun moved its columns', () => {
+        const picked = {lat: 0, lon: 1, latName: 'a', lonName: 'b'};
+        const {rerender} = renderMap({
+            result: result(['a', 'b', 'c'], [[1, 2, 3]]),
+            columns: picked,
+        });
+        expect(screen.getByRole('application')).toBeInTheDocument();
+        rerender(
+            <ResultMap
+                result={result(['c', 'a', 'b'], [[3, 1, 2]])}
+                columns={picked}
+                onColumnsChange={vi.fn()}
+                onShowRow={vi.fn()}
+            />,
+        );
+        expect(screen.getByText('editor.resultMap.emptyPickTitle')).toBeInTheDocument();
+    });
+
+    it('shows the pair it plots when a stored column became masked', () => {
+        settings.current = {columnMaskingEnabled: true, columnMaskingPatterns: ['customLat']};
+        renderMap({
+            result: result(['customLat', 'customLon', 'lat', 'lon'], [[1, 2, 10, 20]]),
+            columns: {lat: 0, lon: 1},
+        });
+        expect(screen.getByRole('button', {name: 'editor.resultMap.latitude'})).toHaveTextContent(
+            /^lat$/,
+        );
+        expect(screen.getByRole('button', {name: 'editor.resultMap.longitude'})).toHaveTextContent(
+            /^lon$/,
+        );
+    });
+
+    it('keeps a column with one bad value and counts that row as skipped', () => {
+        renderMap({
+            result: result(
+                ['lat', 'lon'],
+                [
+                    [10, 20],
+                    ['bad', 30],
+                ],
+            ),
+        });
+        const scope = screen.getByTestId('map-scope').textContent ?? '';
+        expect(scope).toContain('"plotted":"1"');
+        expect(scope).toContain('"notNumber":1');
+    });
+
+    it('fits every point in a square pane', () => {
+        stubStage(500, 500);
+        const {map} = renderMap();
+        fireEvent.keyDown(map(), {key: '+'});
+        fireEvent.keyDown(map(), {key: '0'});
+        const view = drawnView();
+        for (const [, , lat, lon] of warehouses.rows as number[][]) {
+            if (typeof lat !== 'number' || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+            expect(lon + 180).toBeGreaterThanOrEqual(view.x);
+            expect(lon + 180).toBeLessThanOrEqual(view.x + view.width);
+            expect(90 - lat).toBeGreaterThanOrEqual(view.y);
+            expect(90 - lat).toBeLessThanOrEqual(view.y + view.height);
+        }
+    });
+
+    it('keeps the place under the cursor still when zooming a letterboxed map', () => {
+        stubStage(1000, 250);
+        const {map} = renderMap();
+        const worldUnderCursor = (clientX: number) => {
+            const view = drawnView();
+            const scale = Math.min(1000 / view.width, 250 / view.height);
+            return view.x + (clientX - (1000 - view.width * scale) / 2) / scale;
+        };
+        const before = worldUnderCursor(400);
+        fireEvent.wheel(map(), {deltaY: -100, clientX: 400, clientY: 125});
+        expect(drawnView().width).toBeLessThan(360);
+        expect(worldUnderCursor(400)).toBeCloseTo(before, 6);
+    });
+
+    it('keeps pan and zoom until the plotted points change', () => {
+        const {map, rerender} = renderMap();
+        fireEvent.keyDown(map(), {key: '+'});
+        const zoomed = drawnView();
+        const props = {columns: null, onColumnsChange: vi.fn(), onShowRow: vi.fn()};
+        rerender(<ResultMap result={warehouses} {...props} />);
+        expect(drawnView()).toEqual(zoomed);
+        rerender(
+            <ResultMap result={{...warehouses, rows: warehouses.rows.slice(0, 2)}} {...props} />,
+        );
+        expect(drawnView()).not.toEqual(zoomed);
     });
 
     it('plots the stored pair instead of the guess', () => {
