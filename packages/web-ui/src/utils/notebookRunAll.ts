@@ -156,6 +156,7 @@ export async function executeNotebookPlan(
         execute,
         dialect,
         prepare,
+        paramsUnchanged = () => true,
     }: {
         stopOnError: boolean;
         readCells: () => NotebookCell[];
@@ -163,6 +164,8 @@ export async function executeNotebookPlan(
         dialect?: DialectInput;
         /** Fills in the notebook parameters, as the plan did, to read a cell's references. */
         prepare?: PrepareSql;
+        /** Whether the notebook parameters still match the ones this run started with. */
+        paramsUnchanged?: () => boolean;
         execute: (
             node: PlannedCell,
             inputs: NotebookCell[],
@@ -216,10 +219,12 @@ export async function executeNotebookPlan(
                 summary.succeeded++;
                 inputs[node.index] = {...node.cell, result: outcome.result, error: undefined};
                 // The expectation as it is now, so the summary agrees with the cell's badge,
-                // which gives no verdict once the cell was disabled during its run.
+                // which gives no verdict once the cell was disabled during its run, or
+                // shows it outdated once a parameter changed.
                 // A failed check is not an SQL error: dependents still run.
                 const live = readCells().find((cell) => cell.id === node.cell.id);
-                const check = live && !live.isDisabled ? live.rowCountCheck : undefined;
+                const check =
+                    live && !live.isDisabled && paramsUnchanged() ? live.rowCountCheck : undefined;
                 if (check) {
                     summary.checks.push({
                         ...location(node.index),

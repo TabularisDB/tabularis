@@ -589,6 +589,22 @@ describe('notebookRunAll', () => {
             });
             expect(result).toMatchObject({executed: 1, succeeded: 1, checks: []});
         });
+
+        it('does not check a cell whose parameters changed while its query ran', async () => {
+            const cells = [makeCell({id: 'a', rowCountCheck: {kind: 'zero'}})];
+            let changed = false;
+            const execute = vi.fn(async () => {
+                changed = true;
+                return twoRows;
+            });
+            const result = await executeNotebookPlan(plan(cells), {
+                stopOnError: false,
+                readCells: () => cells,
+                paramsUnchanged: () => !changed,
+                execute,
+            });
+            expect(result).toMatchObject({executed: 1, succeeded: 1, checks: []});
+        });
     });
 
     describe('findDisabledPrerequisites', () => {

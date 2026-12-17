@@ -926,6 +926,40 @@ describe('NotebookView', () => {
                 clock.mockRestore();
             });
 
+            it('when two cells it reads by position swap places', async () => {
+                const clock = renderChain([
+                    sqlCell('first', 'SELECT 1'),
+                    sqlCell('second', 'SELECT 2'),
+                    sqlCell('check', 'SELECT * FROM {{cell_1}} JOIN {{cell_2}}', {
+                        rowCountCheck: {kind: 'zero'},
+                    }),
+                ]);
+                await click('Run All');
+                await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(3));
+                await waitFor(() =>
+                    expect(check()).toHaveAttribute('data-input-outdated', 'false'),
+                );
+                // Same two inputs and results, read the other way round.
+                await click('Move down first');
+                await waitFor(() => expect(check()).toHaveAttribute('data-input-outdated', 'true'));
+                clock.mockRestore();
+            });
+
+            it('when a cell it reads is disabled', async () => {
+                const clock = renderChain([
+                    sqlCell('source', 'SELECT 1'),
+                    sqlCell('check', 'SELECT * FROM {{cell_1}}', {rowCountCheck: {kind: 'zero'}}),
+                ]);
+                await click('Run All');
+                await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2));
+                await waitFor(() =>
+                    expect(check()).toHaveAttribute('data-input-outdated', 'false'),
+                );
+                await click('Toggle disabled source');
+                await waitFor(() => expect(check()).toHaveAttribute('data-input-outdated', 'true'));
+                clock.mockRestore();
+            });
+
             it('when an older result is restored from its history', async () => {
                 const clock = renderChain([
                     sqlCell('source', 'SELECT 1'),
@@ -945,6 +979,24 @@ describe('NotebookView', () => {
                 await waitFor(() => expect(check()).toHaveAttribute('data-input-outdated', 'true'));
                 clock.mockRestore();
             });
+        });
+
+        it('leaves a check out of the summary when a parameter changes during its run', async () => {
+            mockInvoke.mockImplementation(async () => {
+                const state = getNotebookState(notebookId)!;
+                setNotebookState(notebookId, {...state, params: [{name: 'minimum', value: '8'}]});
+                return {...sourceResult};
+            });
+            renderNotebook({
+                params: [{name: 'minimum', value: '7'}],
+                cells: [
+                    sqlCell('check', 'SELECT * FROM people WHERE id >= @minimum', {
+                        rowCountCheck: {kind: 'zero'},
+                    }),
+                ],
+            });
+            await click('Run All');
+            await waitFor(() => expect(summary()).toMatchObject({succeeded: 1, checks: []}));
         });
 
         it('follows a reference that a parameter fills in, for the badge and the summary', async () => {

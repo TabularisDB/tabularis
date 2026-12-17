@@ -462,18 +462,22 @@ function NotebookContent({
             const ran = cell.result && cachedRunInputs.get(cell.result);
             if (!ran) return false;
             if (ran.sql !== prepareCheckedSql(cell.content.trim())) return true;
+            // `{{cell_N}}` binds by position, so the order counts: swapped inputs differ.
             const ids = referencedCellIds(all, all.indexOf(cell), sqlDialect, prepareCheckedSql);
             return (
                 ids.length !== ran.prerequisites.length ||
                 ran.prerequisites.some(
-                    (input) =>
-                        !ids.includes(input.id) ||
+                    (input, i) =>
+                        ids[i] !== input.id ||
                         all.find((other) => other.id === input.id)?.result !== input.result,
                 )
             );
         };
+        // A reference never reads a disabled cell's output, so it is not a current input.
         const ownOutdated = (cell: NotebookCell) =>
-            isCellOutputOutdated(cell, outdatedCellIds.has(cell.id)) || builtFromOtherInputs(cell);
+            !!cell.isDisabled ||
+            isCellOutputOutdated(cell, outdatedCellIds.has(cell.id)) ||
+            builtFromOtherInputs(cell);
         const upstream = findCellsWithOutdatedInputs(
             all,
             checked,
@@ -788,6 +792,8 @@ function NotebookContent({
                     dialect: sqlDialect,
                     prepare: (sql) =>
                         runParams.length ? resolveParams(sql, runParams, sqlDialect).sql : sql,
+                    paramsUnchanged: () =>
+                        JSON.stringify(readNotebook()?.params ?? []) === paramSignature,
                     execute: async (node, inputs, checkBeforeSend): Promise<CellRunOutcome> => {
                         const {cell, sql, schema} = node;
                         const {id} = cell;
