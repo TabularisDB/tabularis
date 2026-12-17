@@ -234,13 +234,39 @@ fn test_returns_result_set_for_dml_with_returning() {
 }
 
 #[test]
-fn test_mysql_update_with_returning_column_does_not_fetch_rows() {
+fn test_mysql_dml_with_returning_identifier_does_not_fetch_rows() {
     for query in [
         "UPDATE metrics SET returning = 7 WHERE id = 1",
         "UPDATE metrics SET returning=7 WHERE id = 1",
         "UPDATE metrics SET returning /* column */ = 7 WHERE id = 1",
+        "UPDATE m2 SET x = returning + 1 WHERE id = 1",
+        "UPDATE m2 SET x = returning WHERE id = 1",
+        "UPDATE m2 SET x= /* RHS */ returning WHERE id = 1",
+        "UPDATE m2 SET x = 9 WHERE returning > 0",
+        "DELETE FROM m2 WHERE returning IS NULL",
+        "DELETE FROM m2 WHERE id = 1 AND returning",
+        "DELETE FROM m2 WHERE id+ returning > 0",
+        "DELETE FROM m2 WHERE id = returning;",
+        "DELETE FROM returning WHERE id = 1",
+        "INSERT INTO m2 VALUES (1, 0) ON DUPLICATE KEY UPDATE x = returning",
+        "INSERT INTO m2 SELECT id, returning FROM source",
+        "INSERT INTO m2 SELECT id returning FROM source",
+        "DELETE FROM m2 WHERE source.returning > 0",
+        "DELETE FROM m2 WHERE `source`.returning > 0",
     ] {
         assert!(!returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_mariadb_dml_returning_still_fetches_rows() {
+    for query in [
+        "INSERT INTO t (a) VALUES (1) RETURNING id",
+        "INSERT INTO t SET a = 1 RETURNING (id + 1)",
+        "REPLACE INTO t VALUES (1) returning*",
+        "DELETE FROM t WHERE id = 1 RETURNING -id",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
     }
 }
 

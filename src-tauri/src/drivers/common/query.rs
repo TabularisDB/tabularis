@@ -108,6 +108,7 @@ fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) ->
                     hash_comments,
                     line_comment_requires_space: hash_comments,
                     backslash_escapes: hash_comments,
+                    dollar_quoting: false,
                     negative_limit_unbounded: false,
                 },
                 sqlite_syntax,
@@ -131,15 +132,54 @@ fn has_returning_clause(statement: &str, rules: ScanRules, sqlite_syntax: bool) 
             return false;
         }
 
-        // MySQL allows an unquoted column called returning. Its assignment
-        // operator may be part of this token or follow whitespace/comments.
+        if !rules.hash_comments {
+            return true;
+        }
+
+        // MySQL accepts RETURNING as an unquoted identifier. Look at the
+        // neighbouring tokens, accounting for punctuation glued to a word.
+        let previous = index.checked_sub(1).map_or("", |i| tokens[i].0.as_str());
         let next = if word_end < token.len() {
             &token[word_end..]
         } else {
             tokens.get(index + 1).map_or("", |(next, _)| next.as_str())
         };
-        !next.starts_with('=')
+        mysql_returning_clause_context(previous, next)
     })
+}
+
+fn mysql_returning_clause_context(previous: &str, next: &str) -> bool {
+    // The keyword comes after a complete DML clause. These tokens still
+    // expect an identifier or expression, so RETURNING may be part of it.
+    const EXPECTS_OPERAND: &[&str] = &[
+        "AND", "AS", "BETWEEN", "BY", "CASE", "DELETE", "DIV", "ELSE", "FROM", "HAVING", "IN",
+        "INSERT", "INTO", "IS", "JOIN", "LIKE", "MOD", "NOT", "ON", "OR", "REGEXP", "REPLACE",
+        "RLIKE", "SELECT", "SET", "THEN", "UPDATE", "USING", "WHEN", "WHERE", "XOR",
+    ];
+    if previous.ends_with(|ch| ",.=<>+-*/%|&^!~".contains(ch))
+        || EXPECTS_OPERAND
+            .iter()
+            .any(|keyword| previous.eq_ignore_ascii_case(keyword))
+    {
+        return false;
+    }
+
+    // A clause needs a projection. Allow a wildcard and unary operators
+    // (e.g. RETURNING -id) but reject punctuation that continues a name
+    // or a binary comparison, as well as the next statement clause.
+    const CONTINUES_STATEMENT: &[&str] = &[
+        "AND", "ASC", "BETWEEN", "DESC", "FROM", "GROUP", "HAVING", "IN", "IS", "LIKE", "LIMIT",
+        "ON", "OR", "ORDER", "REGEXP", "RLIKE", "SET", "USING", "VALUES", "WHERE", "XOR",
+    ];
+    let qualified_name = next
+        .strip_prefix('.')
+        .is_some_and(|suffix| !suffix.starts_with(|ch: char| ch.is_ascii_digit()));
+    !next.is_empty()
+        && !qualified_name
+        && !next.starts_with(|ch| ",;=<>/%|&^".contains(ch))
+        && !CONTINUES_STATEMENT
+            .iter()
+            .any(|keyword| next.eq_ignore_ascii_case(keyword))
 }
 
 /// Check if a query type supports EXPLAIN.
