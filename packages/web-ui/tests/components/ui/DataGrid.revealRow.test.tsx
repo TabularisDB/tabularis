@@ -396,6 +396,52 @@ describe('DataGrid revealRowRequest (#1863)', () => {
         expect(changed.mock.calls).toEqual([[{id: 3}, 'city', 'Paris']]);
     });
 
+    it('drops an older row selection when Find closes on a match, so Ctrl/Cmd+V pastes there', async () => {
+        readClipboardMock.mockResolvedValue('Paris');
+        const changed = vi.fn();
+        function Grid() {
+            const [selected, setSelected] = useState(new Set([0]));
+            return (
+                <DataGrid
+                    columns={['id', 'city', 'lat', 'lng']}
+                    data={PLACES}
+                    tableName="places"
+                    pkColumns={['id']}
+                    onPendingChange={changed}
+                    selectedRows={selected}
+                    onSelectionChange={setSelected}
+                />
+            );
+        }
+        const view = render(
+            <KeybindingsContext.Provider
+                value={{
+                    shortcuts: [],
+                    matchesShortcut: (event, id) =>
+                        id === 'find_in_grid' && event.ctrlKey && event.key === 'f',
+                    saveOverride: async () => {},
+                    resetOverride: async () => {},
+                    overrides: {},
+                    isMac: false,
+                }}
+            >
+                <Grid />
+            </KeybindingsContext.Provider>,
+        );
+        const grid = view.container.querySelector<HTMLElement>('div[tabindex="0"]')!;
+        fireEvent.keyDown(grid, {key: 'f', ctrlKey: true});
+        fireEvent.change(view.getByRole('searchbox', {name: 'dataGrid.find.label'}), {
+            target: {value: 'Tokyo'},
+        });
+        fireEvent.click(view.getByRole('button', {name: 'dataGrid.find.close'}));
+        changed.mockClear();
+
+        await act(async () => {
+            fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        });
+        expect(changed.mock.calls).toEqual([[{id: 3}, 'city', 'Paris']]);
+    });
+
     it('ignores a record that is not in the result', () => {
         const onHandled = vi.fn();
         const {focusedCells} = renderGrid({
