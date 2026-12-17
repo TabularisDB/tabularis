@@ -4413,8 +4413,14 @@ export const DataGrid = React.memo(function DataGrid({
             !!pendingDeletions?.[serializePkKey(buildPkMap(pkColumns, row.rowData, pkIndexMaps))],
         [pkColumns, pkIndexMaps, pendingDeletions],
     );
+    // The check reads loaded rows only, so they are built from `data` alone: editing a pending
+    // insertion does not re-hash them. They lead mergedRows, so row indices match.
+    const loadedRows = useMemo<MergedRow[]>(
+        () => data.map((rowData, displayIndex) => ({type: 'existing', rowData, displayIndex})),
+        [data],
+    );
     const duplicateKeys = useDuplicateKeys({
-        rows: mergedRows,
+        rows: loadedRows,
         isSkipped: isRowPendingDelete,
         data,
         visibleColIndices,
