@@ -20,6 +20,22 @@ function normalizeLevel(value: string | null | undefined): string | undefined {
     return trimmed ? trimmed : undefined;
 }
 
+export function resolveCanonicalRelationshipScope(params: {
+    database?: string | null;
+    activeDatabaseName?: string | null;
+    schema?: string | null;
+    isFlatMultiDb?: boolean;
+}): {database?: string; schema?: string} {
+    const schema = normalizeLevel(params.schema);
+    const database = params.isFlatMultiDb
+        ? (schema ?? normalizeLevel(params.database) ?? normalizeLevel(params.activeDatabaseName))
+        : (normalizeLevel(params.database) ?? normalizeLevel(params.activeDatabaseName));
+    return {
+        ...(database ? {database} : {}),
+        ...(schema ? {schema} : {}),
+    };
+}
+
 export function sameDatabaseScope(
     relDatabase: string | undefined,
     activeDatabase: string | null | undefined,

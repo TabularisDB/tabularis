@@ -86,6 +86,7 @@ import {ContextMenu, type ContextMenuItem} from '@/components/ui/ContextMenu';
 import {SchemaModal} from '@/components/modals/SchemaModal';
 import {SchemaNotesModal} from '@/components/modals/SchemaNotesModal';
 import {LocalRelationshipsModal} from '@/components/modals/LocalRelationshipsModal';
+import {resolveCanonicalRelationshipScope} from '@/utils/localRelationships';
 import {CreateTableModal} from '@/components/modals/CreateTableModal';
 import {CreateContainerModal} from '@/components/modals/CreateContainerModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -377,9 +378,9 @@ export const ExplorerSidebar = ({
     const [objectDetails, setObjectDetails] = useState<SchemaObjectDetails | null>(null);
     const [schemaModal, setSchemaModal] = useState<TableTarget | null>(null);
     const [schemaNotesModal, setSchemaNotesModal] = useState<TableTarget | null>(null);
-    const [localRelationshipsModal, setLocalRelationshipsModal] = useState<TableTarget | null>(
-        null,
-    );
+    const [localRelationshipsModal, setLocalRelationshipsModal] = useState<
+        (TableTarget & {snapshotDatabase?: string}) | null
+    >(null);
     const [runRoutineModal, setRunRoutineModal] = useState<{
         routine: RoutineInfo;
         schema?: string;
@@ -4023,11 +4024,18 @@ export const ExplorerSidebar = ({
                                           disabled: !activeConnectionId,
                                           action: () => {
                                               if (!activeConnectionId) return;
+                                              const scope = resolveCanonicalRelationshipScope({
+                                                  database: ctxDatabase,
+                                                  activeDatabaseName,
+                                                  schema: ctxSchema ?? activeSchema,
+                                                  isFlatMultiDb: isMultiDb,
+                                              });
                                               setLocalRelationshipsModal({
                                                   connectionId: activeConnectionId,
                                                   tableName: contextMenu.id,
-                                                  schema: ctxSchema ?? activeSchema ?? undefined,
-                                                  database: ctxDatabase,
+                                                  schema: scope.schema,
+                                                  database: scope.database,
+                                                  snapshotDatabase: ctxDatabase,
                                               });
                                           },
                                       },
@@ -5465,6 +5473,7 @@ export const ExplorerSidebar = ({
                     onClose={() => setLocalRelationshipsModal(null)}
                     connectionId={localRelationshipsModal.connectionId}
                     database={localRelationshipsModal.database}
+                    snapshotDatabase={localRelationshipsModal.snapshotDatabase}
                     schema={localRelationshipsModal.schema}
                     initialSourceTable={localRelationshipsModal.tableName}
                 />

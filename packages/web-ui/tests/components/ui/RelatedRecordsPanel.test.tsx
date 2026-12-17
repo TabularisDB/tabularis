@@ -117,7 +117,9 @@ describe('RelatedRecordsPanel', () => {
             );
 
             await waitFor(() =>
-                expect(screen.getByText('Failed to load referenced record')).toBeInTheDocument(),
+                expect(
+                    screen.getByText('dataGrid.failedToLoadReferencedRecord'),
+                ).toBeInTheDocument(),
             );
             expect(screen.getByText('column "code" does not exist')).toBeInTheDocument();
         });

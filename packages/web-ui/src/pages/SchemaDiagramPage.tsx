@@ -176,6 +176,10 @@ export const SchemaDiagramPage = () => {
                             refreshTrigger={refreshTrigger}
                             schema={selectedSchema}
                             database={database}
+                            relationshipDatabase={
+                                database ??
+                                (databaseName !== 'Unknown' ? databaseName : undefined)
+                            }
                         />
                     </div>
                 </div>

@@ -2208,7 +2208,13 @@
     },
     "relatedRecord": "Related Record",
     "localRelationshipBadge": "Local",
-    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)"
+    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)",
+    "refreshRelatedRecord": "Refresh related record",
+    "openReferencedTableInNewTab": "Open referenced table in new tab",
+    "closeRelatedPanel": "Close panel",
+    "fetchingRelatedRecords": "Fetching related records...",
+    "failedToLoadReferencedRecord": "Failed to load referenced record",
+    "noRelatedRecordsFound": "No related records found."
   },
   "editRow": {
     "title": "تعديل الصف",

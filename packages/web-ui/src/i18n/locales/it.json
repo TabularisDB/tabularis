@@ -2146,7 +2146,13 @@
     },
     "relatedRecord": "Record correlato",
     "localRelationshipBadge": "Locale",
-    "localRelationshipMultipleMatches": "Visualizzazione di {{count}} righe di destinazione corrispondenti (relazione locale)"
+    "localRelationshipMultipleMatches": "Visualizzazione di {{count}} righe di destinazione corrispondenti (relazione locale)",
+    "refreshRelatedRecord": "Refresh related record",
+    "openReferencedTableInNewTab": "Open referenced table in new tab",
+    "closeRelatedPanel": "Close panel",
+    "fetchingRelatedRecords": "Fetching related records...",
+    "failedToLoadReferencedRecord": "Failed to load referenced record",
+    "noRelatedRecordsFound": "No related records found."
   },
   "editRow": {
     "title": "Modifica riga",

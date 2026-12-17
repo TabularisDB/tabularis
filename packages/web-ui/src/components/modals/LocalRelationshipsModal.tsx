@@ -23,6 +23,7 @@ export interface LocalRelationshipsModalProps {
     onClose: () => void;
     connectionId: string;
     database?: string;
+    snapshotDatabase?: string;
     schema?: string;
     initialSourceTable?: string;
     tables?: readonly TableSchema[];
@@ -36,11 +37,18 @@ const focusRing =
 const inputClass =
     'w-full px-3 py-2 bg-base border border-strong rounded-lg text-primary text-sm focus:border-focus focus:outline-none disabled:opacity-60';
 
-export const LocalRelationshipsModal = ({
+export const LocalRelationshipsModal = (props: LocalRelationshipsModalProps) => {
+    if (!props.isOpen) return null;
+    const boundaryKey = `${props.connectionId}:${props.database ?? ''}:${props.schema ?? ''}:${props.initialSourceTable ?? ''}`;
+    return <LocalRelationshipsModalContent key={boundaryKey} {...props} />;
+};
+
+const LocalRelationshipsModalContent = ({
     isOpen,
     onClose,
     connectionId,
     database,
+    snapshotDatabase,
     schema,
     initialSourceTable,
     tables: externalTables,
@@ -54,12 +62,15 @@ export const LocalRelationshipsModal = ({
 
     const [loadedTables, setLoadedTables] = useState<TableSchema[]>([]);
     const [loadedRelationships, setLoadedRelationships] = useState<LocalRelationship[]>([]);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(() => externalRelationships === undefined);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     const [editingId, setEditingId] = useState<string | null>(null);
-    const [sourceTable, setSourceTable] = useState<string>('');
+    const [editingDatabase, setEditingDatabase] = useState<string | undefined>(undefined);
+    const [editingSourceSchema, setEditingSourceSchema] = useState<string | undefined>(undefined);
+    const [editingTargetSchema, setEditingTargetSchema] = useState<string | undefined>(undefined);
+    const [sourceTable, setSourceTable] = useState<string>(() => initialSourceTable ?? '');
     const [sourceColumn, setSourceColumn] = useState<string>('');
     const [targetTable, setTargetTable] = useState<string>('');
     const [targetColumn, setTargetColumn] = useState<string>('');
@@ -97,6 +108,9 @@ export const LocalRelationshipsModal = ({
 
     const resetForm = useCallback((defaultSource?: string) => {
         setEditingId(null);
+        setEditingDatabase(undefined);
+        setEditingSourceSchema(undefined);
+        setEditingTargetSchema(undefined);
         setSourceTable(defaultSource ?? '');
         setSourceColumn('');
         setTargetTable('');
@@ -106,18 +120,14 @@ export const LocalRelationshipsModal = ({
     }, []);
 
     useEffect(() => {
-        if (!isOpen) return;
-        resetForm(initialSourceTable);
-    }, [isOpen, initialSourceTable, resetForm]);
-
-    useEffect(() => {
-        if (!isOpen || externalTables !== undefined) return;
+        if (externalTables !== undefined) return;
         let cancelled = false;
+        const effectiveSnapshotDatabase = snapshotDatabase ?? database;
         client
             .call('get_schema_snapshot', {
                 connectionId,
                 ...(schema ? {schema} : {}),
-                ...(database ? {database} : {}),
+                ...(effectiveSnapshotDatabase ? {database: effectiveSnapshotDatabase} : {}),
             })
             .then((snapshot) => {
                 if (!cancelled) {
@@ -132,13 +142,11 @@ export const LocalRelationshipsModal = ({
         return () => {
             cancelled = true;
         };
-    }, [isOpen, connectionId, schema, database, client, externalTables]);
+    }, [connectionId, schema, database, snapshotDatabase, client, externalTables]);
 
     useEffect(() => {
-        if (!isOpen || externalRelationships !== undefined) return;
+        if (externalRelationships !== undefined) return;
         let cancelled = false;
-        setLoading(true);
-        setError(null);
         client
             .call('get_local_relationships', {connectionId})
             .then((state) => {
@@ -159,7 +167,7 @@ export const LocalRelationshipsModal = ({
         return () => {
             cancelled = true;
         };
-    }, [isOpen, connectionId, client, externalRelationships]);
+    }, [connectionId, client, externalRelationships]);
 
     const applyUpdatedState = useCallback(
         (next: LocalRelationship[]) => {
@@ -221,11 +229,15 @@ export const LocalRelationshipsModal = ({
     );
 
     const handleSubmit = async () => {
+        const resolvedDatabase = editingId ? editingDatabase : database;
+        const resolvedSourceSchema = editingId ? editingSourceSchema : schema;
+        const resolvedTargetSchema = editingId ? editingTargetSchema : schema;
         const input: LocalRelationshipInput = {
-            ...(database ? {database} : {}),
-            ...(schema ? {sourceSchema: schema, targetSchema: schema} : {}),
+            ...(resolvedDatabase ? {database: resolvedDatabase} : {}),
+            ...(resolvedSourceSchema ? {sourceSchema: resolvedSourceSchema} : {}),
             sourceTable,
             sourceColumn,
+            ...(resolvedTargetSchema ? {targetSchema: resolvedTargetSchema} : {}),
             targetTable,
             targetColumn,
             ...(name.trim() ? {name: name.trim()} : {}),
@@ -265,6 +277,9 @@ export const LocalRelationshipsModal = ({
 
     const handleEdit = (rel: LocalRelationship) => {
         setEditingId(rel.id);
+        setEditingDatabase(rel.database);
+        setEditingSourceSchema(rel.sourceSchema);
+        setEditingTargetSchema(rel.targetSchema);
         setSourceTable(rel.sourceTable);
         setSourceColumn(rel.sourceColumn);
         setTargetTable(rel.targetTable);
@@ -504,6 +519,14 @@ export const LocalRelationshipsModal = ({
                             <ul className="space-y-2">
                                 {scopedRelationships.map((rel) => {
                                     const status = getLocalRelationshipStatus(rel, tables, schema);
+                                    const sourcePrefix =
+                                        rel.sourceSchema && rel.sourceSchema !== schema
+                                            ? `${rel.sourceSchema}.`
+                                            : '';
+                                    const targetPrefix =
+                                        rel.targetSchema && rel.targetSchema !== schema
+                                            ? `${rel.targetSchema}.`
+                                            : '';
                                     return (
                                         <li
                                             key={rel.id}
@@ -512,6 +535,7 @@ export const LocalRelationshipsModal = ({
                                             <div className="min-w-0 flex-1">
                                                 <div className="flex items-center gap-2 flex-wrap font-mono text-xs text-primary">
                                                     <span>
+                                                        {sourcePrefix}
                                                         {rel.sourceTable}.{rel.sourceColumn}
                                                     </span>
                                                     <ArrowRight
@@ -519,6 +543,7 @@ export const LocalRelationshipsModal = ({
                                                         className="text-accent-secondary shrink-0"
                                                     />
                                                     <span>
+                                                        {targetPrefix}
                                                         {rel.targetTable}.{rel.targetColumn}
                                                     </span>
                                                     {rel.name && (

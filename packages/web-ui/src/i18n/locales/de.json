@@ -2081,7 +2081,13 @@
     },
     "relatedRecord": "Verknüpfter Datensatz",
     "localRelationshipBadge": "Lokal",
-    "localRelationshipMultipleMatches": "{{count}} passende Zielzeilen werden angezeigt (lokale Beziehung)"
+    "localRelationshipMultipleMatches": "{{count}} passende Zielzeilen werden angezeigt (lokale Beziehung)",
+    "refreshRelatedRecord": "Refresh related record",
+    "openReferencedTableInNewTab": "Open referenced table in new tab",
+    "closeRelatedPanel": "Close panel",
+    "fetchingRelatedRecords": "Fetching related records...",
+    "failedToLoadReferencedRecord": "Failed to load referenced record",
+    "noRelatedRecordsFound": "No related records found."
   },
   "editRow": {
     "title": "Zeile bearbeiten",

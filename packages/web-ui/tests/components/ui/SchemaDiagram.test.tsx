@@ -390,4 +390,52 @@ describe('SchemaDiagram local relationships', () => {
         await waitFor(() => expect(screen.queryByTestId('edge-local-local-1')).toBeNull());
         expect(screen.getByTestId('edge-e-orders-user_id-users-id')).toBeInTheDocument();
     });
+
+    it('uses relationshipDatabase for scoping local relationships independently of getSchema database', async () => {
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') {
+                return {
+                    relationships: [
+                        {
+                            id: 'local-db-match',
+                            database: 'app_db',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'public',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                        {
+                            id: 'local-db-other',
+                            database: 'other_db',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'public',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                    ],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(
+            <SchemaDiagram
+                connectionId="conn-1"
+                refreshTrigger={0}
+                schema="public"
+                relationshipDatabase="app_db"
+            />,
+        );
+
+        expect(await screen.findByTestId('edge-local-local-db-match')).toBeInTheDocument();
+        expect(screen.queryByTestId('edge-local-local-db-other')).toBeNull();
+    });
 });

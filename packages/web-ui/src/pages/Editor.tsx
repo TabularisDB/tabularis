@@ -263,7 +263,10 @@ import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {createActiveEditorCommands} from '@/utils/editorCommands';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
 import type {LocalRelationship} from '@/types/localRelationships';
-import {buildNavigableForeignKeysForTable} from '@/utils/localRelationships';
+import {
+    buildNavigableForeignKeysForTable,
+    resolveCanonicalRelationshipScope,
+} from '@/utils/localRelationships';
 import {
     buildCellValueFilterClause,
     combineFilterClauses,
@@ -3760,20 +3763,34 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         runQuery,
     ]);
 
-    const [localRelationships, setLocalRelationships] = useState<LocalRelationship[]>([]);
+    const [localRelationshipsState, setLocalRelationshipsState] = useState<{
+        connectionId: string;
+        relationships: LocalRelationship[];
+    }>({connectionId: '', relationships: []});
+    const localRelationshipsGenRef = useRef(0);
 
     const loadLocalRelationships = useCallback(async () => {
-        if (!activeConnectionId) {
-            setLocalRelationships([]);
+        const targetConnectionId = activeConnectionId;
+        const generation = ++localRelationshipsGenRef.current;
+        if (!targetConnectionId) {
             return;
         }
         try {
             const state = await client.call('get_local_relationships', {
-                connectionId: activeConnectionId,
+                connectionId: targetConnectionId,
             });
-            setLocalRelationships(state.relationships);
+            if (localRelationshipsGenRef.current !== generation) return;
+            setLocalRelationshipsState({
+                connectionId: targetConnectionId,
+                relationships: state.relationships,
+            });
         } catch (err) {
             console.warn('Failed to fetch local relationships:', err);
+            if (localRelationshipsGenRef.current !== generation) return;
+            setLocalRelationshipsState({
+                connectionId: targetConnectionId,
+                relationships: [],
+            });
         }
     }, [activeConnectionId, client]);
 
@@ -4083,21 +4100,35 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const navigableForeignKeys = useMemo(() => {
         if (!activeTab) return [];
+        const scopedRelationships =
+            localRelationshipsState.connectionId === activeConnectionId
+                ? localRelationshipsState.relationships
+                : [];
+        const relationshipScope = resolveCanonicalRelationshipScope({
+            database: activeTab.database,
+            activeDatabaseName,
+            schema: activeTabQuerySchema,
+            isFlatMultiDb: isMultiDb,
+        });
         const merged = buildNavigableForeignKeysForTable(
             activeTab.foreignKeys,
-            localRelationships,
+            scopedRelationships,
             activeTab.activeTable,
-            {
-                database: activeTab.database ?? activeDatabaseName,
-                schema: activeTabQuerySchema,
-            },
+            relationshipScope,
         );
         const colSet = activeTab.columnMetadata?.length
             ? new Set(activeTab.columnMetadata.map((col) => col.name))
             : null;
         if (!colSet) return merged;
         return merged.filter((fk) => !fk.isLocal || colSet.has(fk.column_name));
-    }, [activeTab, localRelationships, activeDatabaseName, activeTabQuerySchema]);
+    }, [
+        activeTab,
+        activeConnectionId,
+        localRelationshipsState,
+        activeDatabaseName,
+        activeTabQuerySchema,
+        isMultiDb,
+    ]);
 
     const handleForeignKeyShowPanel = useCallback(
         (fk: ForeignKey, value: unknown) => {

@@ -27,6 +27,12 @@ describe('localRelationships i18n coverage', () => {
         'dataGrid.relatedRecord',
         'dataGrid.localRelationshipBadge',
         'dataGrid.localRelationshipMultipleMatches',
+        'dataGrid.refreshRelatedRecord',
+        'dataGrid.openReferencedTableInNewTab',
+        'dataGrid.closeRelatedPanel',
+        'dataGrid.fetchingRelatedRecords',
+        'dataGrid.failedToLoadReferencedRecord',
+        'dataGrid.noRelatedRecordsFound',
         ...collectLeaves(en.localRelationships as Record<string, unknown>, 'localRelationships'),
     ];
 

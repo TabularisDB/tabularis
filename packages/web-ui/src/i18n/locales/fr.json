@@ -2118,7 +2118,13 @@
     },
     "relatedRecord": "Enregistrement associé",
     "localRelationshipBadge": "Local",
-    "localRelationshipMultipleMatches": "Affichage de {{count}} lignes cibles correspondantes (relation locale)"
+    "localRelationshipMultipleMatches": "Affichage de {{count}} lignes cibles correspondantes (relation locale)",
+    "refreshRelatedRecord": "Refresh related record",
+    "openReferencedTableInNewTab": "Open referenced table in new tab",
+    "closeRelatedPanel": "Close panel",
+    "fetchingRelatedRecords": "Fetching related records...",
+    "failedToLoadReferencedRecord": "Failed to load referenced record",
+    "noRelatedRecordsFound": "No related records found."
   },
   "editRow": {
     "title": "Modifier la ligne",

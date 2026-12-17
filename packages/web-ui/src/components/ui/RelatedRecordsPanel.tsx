@@ -141,7 +141,8 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={loadRecord}
                         className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-all disabled:opacity-40"
-                        title="Refresh related record"
+                        title={t('dataGrid.refreshRelatedRecord')}
+                        aria-label={t('dataGrid.refreshRelatedRecord')}
                         disabled={isLoading}
                     >
                         <RefreshCw
@@ -155,7 +156,8 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={() => onNavigateToTab(fk, value)}
                         className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-all"
-                        title="Open referenced table in new tab"
+                        title={t('dataGrid.openReferencedTableInNewTab')}
+                        aria-label={t('dataGrid.openReferencedTableInNewTab')}
                     >
                         <ExternalLink size={14} />
                     </button>
@@ -167,7 +169,8 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={onClose}
                         className="p-1 rounded text-muted hover:text-accent-error hover:bg-accent-error/10 transition-all"
-                        title="Close panel"
+                        title={t('dataGrid.closeRelatedPanel')}
+                        aria-label={t('dataGrid.closeRelatedPanel')}
                     >
                         <X size={14} />
                     </button>
@@ -180,14 +183,14 @@ export function RelatedRecordsPanel({
                     <div className="absolute inset-0 flex items-center justify-center text-muted gap-2.5">
                         <RefreshCw size={18} className="animate-spin text-accent" />
                         <span className="text-sm font-medium animate-pulse">
-                            Fetching related records...
+                            {t('dataGrid.fetchingRelatedRecords')}
                         </span>
                     </div>
                 ) : error ? (
                     <div className="h-full flex flex-col items-center justify-center p-4 text-center">
                         <AlertCircle size={32} className="text-accent-error mb-2 animate-bounce" />
                         <span className="text-sm font-medium text-primary mb-1">
-                            Failed to load referenced record
+                            {t('dataGrid.failedToLoadReferencedRecord')}
                         </span>
                         <span className="text-xs text-muted font-mono max-w-md bg-accent-error/5 border border-accent-error/20 rounded p-2 overflow-auto max-h-[80px] custom-scrollbar">
                             {error}
@@ -212,7 +215,7 @@ export function RelatedRecordsPanel({
                     </div>
                 ) : (
                     <div className="h-full flex items-center justify-center text-muted text-sm italic">
-                        No related records found.
+                        {t('dataGrid.noRelatedRecordsFound')}
                     </div>
                 )}
             </div>

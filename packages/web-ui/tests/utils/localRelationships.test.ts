@@ -7,6 +7,7 @@ import {
     filterLocalRelationshipsForTable,
     getLocalRelationshipStatus,
     localRelationshipToNavigableForeignKey,
+    resolveCanonicalRelationshipScope,
     sameDatabaseScope,
     validateLocalRelationshipInput,
 } from '@/utils/localRelationships';
@@ -86,6 +87,39 @@ describe('localRelationships', () => {
                     schema: 'billing',
                 }).map((r) => r.id),
             ).toEqual(['rel-3']);
+        });
+
+        it('does not treat a missing database as a wildcard', () => {
+            const unscoped: LocalRelationship = {...REL, id: 'rel-unscoped', database: undefined};
+            expect(sameDatabaseScope(undefined, 'shop')).toBe(false);
+            expect(
+                filterLocalRelationshipsForDiagram([unscoped, REL], {
+                    database: 'shop',
+                    schema: 'public',
+                }).map((r) => r.id),
+            ).toEqual(['rel-1']);
+        });
+
+        it('resolves canonical relationship scope consistently across driver layouts', () => {
+            // Single-db Postgres
+            expect(
+                resolveCanonicalRelationshipScope({
+                    database: undefined,
+                    activeDatabaseName: 'app_db',
+                    schema: 'public',
+                    isFlatMultiDb: false,
+                }),
+            ).toEqual({database: 'app_db', schema: 'public'});
+
+            // Flat multi-db MySQL (uses selected schema/db rather than primary activeDatabaseName)
+            expect(
+                resolveCanonicalRelationshipScope({
+                    database: undefined,
+                    activeDatabaseName: 'shop',
+                    schema: 'billing',
+                    isFlatMultiDb: true,
+                }),
+            ).toEqual({database: 'billing', schema: 'billing'});
         });
     });
 

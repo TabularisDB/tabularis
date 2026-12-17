@@ -154,6 +154,7 @@ interface SchemaDiagramContentProps {
     refreshTrigger: number;
     schema?: string;
     database?: string;
+    relationshipDatabase?: string;
 }
 
 const SchemaDiagramContent = ({
@@ -161,7 +162,9 @@ const SchemaDiagramContent = ({
     refreshTrigger,
     schema,
     database,
+    relationshipDatabase,
 }: SchemaDiagramContentProps) => {
+    const effectiveRelationshipDatabase = relationshipDatabase ?? database;
     const {t} = useTranslation();
     const {getSchema} = useEditor();
     const {showAlert} = useAlert();
@@ -433,7 +436,7 @@ const SchemaDiagramContent = ({
             const initialEdges: Edge[] = [];
             const tableSet = new Set(fetchedSchema.map((t) => t.name));
             const scopedLocal = filterLocalRelationshipsForDiagram(relationships, {
-                database,
+                database: effectiveRelationshipDatabase,
                 schema,
             });
             const activeLocal = scopedLocal.filter((rel) => {
@@ -509,7 +512,7 @@ const SchemaDiagramContent = ({
 
             return getLayoutedElements(initialNodes, initialEdges, layoutDirection);
         },
-        [database, schema, layoutDirection],
+        [effectiveRelationshipDatabase, schema, layoutDirection],
     );
 
     const handleRelationshipsChange = useCallback(
@@ -801,7 +804,7 @@ const SchemaDiagramContent = ({
                                                 </div>
                                             ))}
                                         {filterLocalRelationshipsForDiagram(localRelationships, {
-                                            database,
+                                            database: effectiveRelationshipDatabase,
                                             schema,
                                         })
                                             .filter(
@@ -972,7 +975,7 @@ const SchemaDiagramContent = ({
                     isOpen={relationshipsModal.open}
                     onClose={() => setRelationshipsModal({open: false})}
                     connectionId={connectionId}
-                    database={database}
+                    database={effectiveRelationshipDatabase}
                     schema={schema}
                     initialSourceTable={relationshipsModal.initialSourceTable}
                     tables={allTables}
@@ -989,6 +992,7 @@ interface SchemaDiagramProps {
     refreshTrigger: number;
     schema?: string;
     database?: string;
+    relationshipDatabase?: string;
 }
 
 export const SchemaDiagram = ({
@@ -996,6 +1000,7 @@ export const SchemaDiagram = ({
     refreshTrigger,
     schema,
     database,
+    relationshipDatabase,
 }: SchemaDiagramProps) => (
     <ReactFlowProvider>
         <SchemaDiagramContent
@@ -1003,6 +1008,7 @@ export const SchemaDiagram = ({
             refreshTrigger={refreshTrigger}
             schema={schema}
             database={database}
+            relationshipDatabase={relationshipDatabase}
         />
     </ReactFlowProvider>
 );

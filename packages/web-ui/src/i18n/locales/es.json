@@ -2106,7 +2106,13 @@
     },
     "relatedRecord": "Registro relacionado",
     "localRelationshipBadge": "Local",
-    "localRelationshipMultipleMatches": "Mostrando {{count}} filas de destino coincidentes (relación local)"
+    "localRelationshipMultipleMatches": "Mostrando {{count}} filas de destino coincidentes (relación local)",
+    "refreshRelatedRecord": "Refresh related record",
+    "openReferencedTableInNewTab": "Open referenced table in new tab",
+    "closeRelatedPanel": "Close panel",
+    "fetchingRelatedRecords": "Fetching related records...",
+    "failedToLoadReferencedRecord": "Failed to load referenced record",
+    "noRelatedRecordsFound": "No related records found."
   },
   "editRow": {
     "title": "Editar Fila",

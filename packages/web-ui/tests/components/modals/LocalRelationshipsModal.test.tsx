@@ -164,4 +164,51 @@ describe('LocalRelationshipsModal', () => {
 
         expect(screen.getByText('localRelationships.stale.targetColumn')).toBeInTheDocument();
     });
+
+    it('preserves cross-schema sourceSchema and targetSchema when editing a relationship', async () => {
+        const crossSchemaRel: LocalRelationship = {
+            ...EXISTING,
+            sourceSchema: 'sales',
+            targetSchema: 'core',
+        };
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'update_local_relationship') {
+                return {
+                    relationships: [{...crossSchemaRel, name: 'cross_schema_fk'}],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(
+            <LocalRelationshipsModal
+                isOpen={true}
+                onClose={() => {}}
+                connectionId="conn-1"
+                database="shop"
+                schema="sales"
+                tables={TABLES}
+                relationships={[crossSchemaRel]}
+            />,
+        );
+
+        expect(screen.getByText('core.customers.code')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.edit'}));
+        const labelInput = screen.getByLabelText('localRelationships.labelOptional');
+        fireEvent.change(labelInput, {target: {value: 'cross_schema_fk'}});
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.saveChanges'}));
+
+        await waitFor(() =>
+            expect(mocks.clientCall).toHaveBeenCalledWith('update_local_relationship', {
+                connectionId: 'conn-1',
+                id: 'rel-1',
+                relationship: expect.objectContaining({
+                    database: 'shop',
+                    sourceSchema: 'sales',
+                    targetSchema: 'core',
+                    name: 'cross_schema_fk',
+                }),
+            }),
+        );
+    });
 });
