@@ -4153,7 +4153,8 @@
       "state": "상태",
       "duration": "지속 시간",
       "statement": "현재 구문",
-      "actions": "작업"
+      "actions": "작업",
+      "blocking": "차단"
     },
     "queryModal": {
       "title": "세션 #{{id}} — 현재 구문"
@@ -4165,6 +4166,26 @@
     "confirmTerminate": {
       "title": "서버 세션을 종료할까요?",
       "message": "세션 #{{id}}(사용자: {{user}})을 종료할까요? 현재 쿼리와 연결이 강제로 닫힙니다."
+    },
+    "blocking": {
+      "sectionLabel": "차단 체인",
+      "chainTitle": "차단 체인",
+      "upstreamGroupLabel": "상위 차단 세션",
+      "headLabel": "원인:",
+      "headTag": "원인",
+      "cycleBadge": "순환",
+      "cycleNotice": "이 세션들 사이에 잠금 대기 순환이 감지되어 단일 루트 차단 세션을 결정할 수 없습니다.",
+      "missingSession": "표시 안 됨",
+      "missingNotice": "차단 세션 {{ids}}이(가) 현재 세션 목록에 없습니다(종료되었거나 더 높은 권한이 필요할 수 있습니다).",
+      "blockingSessionsLabel": "차단 중:",
+      "waitingOnSingle": "#{{id}} 대기 중",
+      "waitingOnMultiple": "{{count}}개 대기 중",
+      "blockingCount": "{{count}}개 차단 중",
+      "inspectSession": "세션 #{{id}} 검사",
+      "noActiveStatement": "이 세션에 보고된 활성 문이 없습니다.",
+      "unsupportedNotice": "이 데이터베이스 드라이버는 차단 체인 추적을 지원하지 않습니다.",
+      "insufficientPrivilegesNotice": "현재 데이터베이스 권한으로는 차단 체인 메타데이터를 조회할 수 없습니다.",
+      "unavailableNotice": "이 서버에서는 현재 차단 체인 메타데이터를 사용할 수 없습니다."
     }
   }
 }

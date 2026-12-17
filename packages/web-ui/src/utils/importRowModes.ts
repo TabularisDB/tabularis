@@ -20,13 +20,16 @@ export const sameKeyColumns = (a: string[], b: string[]) =>
 export function importKeys(columns: TableColumn[], indexes: Index[]): string[][] {
     const keys: string[][] = [];
     const primary = columns.filter((c) => c.is_pk).map((c) => c.name);
-    if (primary.length > 0) keys.push(primary);
+    const primaryIndexIneligible = indexes.some(
+        (i) => i.is_primary && (i.is_expression || i.is_partial || i.prefix_length != null),
+    );
+    if (primary.length > 0 && !primaryIndexIneligible) keys.push(primary);
     const names = [
         ...new Set(indexes.filter((i) => i.is_unique || i.is_primary).map((i) => i.name)),
     ];
     for (const name of names) {
         const parts = indexes.filter((i) => i.name === name);
-        if (parts.some((i) => i.is_expression || i.is_partial)) continue;
+        if (parts.some((i) => i.is_expression || i.is_partial || i.prefix_length != null)) continue;
         const key = [...parts]
             .sort((a, b) => (a.seq_in_index ?? 0) - (b.seq_in_index ?? 0))
             .map((i) => i.column_name);

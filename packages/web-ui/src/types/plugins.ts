@@ -144,6 +144,8 @@ export interface DriverCapabilities {
     /** Supports listing and managing server accounts (users, grants). Defaults to false. */
     user_management?: boolean;
     server_sessions?: boolean;
+    /** Supports reporting lock-wait blocking relationships between server sessions. */
+    server_session_blocking_chains?: boolean;
     /** Supports managing stored routines (run with parameters, create from template, edit, drop). Defaults to false. */
     routine_management?: boolean;
     /** Versioned native routine debugger protocol. Omitted means unsupported. */

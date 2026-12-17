@@ -4221,7 +4221,8 @@
             "state": "狀態",
             "duration": "持續時間",
             "statement": "目前陳述式",
-            "actions": "操作"
+            "actions": "操作",
+            "blocking": "封鎖"
         },
         "queryModal": {
             "title": "工作階段 #{{id}} — 目前陳述式"
@@ -4233,6 +4234,26 @@
         "confirmTerminate": {
             "title": "終止伺服器工作階段？",
             "message": "終止工作階段 #{{id}}（使用者：{{user}}）？其目前的查詢與連線將被強制關閉。"
+        },
+        "blocking": {
+            "sectionLabel": "封鎖鏈",
+            "chainTitle": "封鎖鏈",
+            "upstreamGroupLabel": "上游封鎖工作階段",
+            "headLabel": "源頭：",
+            "headTag": "源頭",
+            "cycleBadge": "循環",
+            "cycleNotice": "這些工作階段之間存在鎖定等待循環；無法判定單一根封鎖工作階段。",
+            "missingSession": "不可見",
+            "missingNotice": "封鎖工作階段 {{ids}} 未出現在目前的工作階段清單中（可能已結束或需要更高權限）。",
+            "blockingSessionsLabel": "正在封鎖：",
+            "waitingOnSingle": "等待 #{{id}}",
+            "waitingOnMultiple": "等待 {{count}} 個",
+            "blockingCount": "封鎖 {{count}} 個",
+            "inspectSession": "檢查工作階段 #{{id}}",
+            "noActiveStatement": "此工作階段沒有回報使用中的陳述式。",
+            "unsupportedNotice": "此資料庫驅動程式不支援封鎖鏈追蹤。",
+            "insufficientPrivilegesNotice": "目前的資料庫權限無法讀取封鎖鏈中繼資料。",
+            "unavailableNotice": "此伺服器目前無法取得封鎖鏈中繼資料。"
         }
     },
     "testRows": {
