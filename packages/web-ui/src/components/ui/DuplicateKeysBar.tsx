@@ -1,6 +1,7 @@
-import {useEffect, useRef, type KeyboardEvent} from 'react';
+import {useContext, useEffect, useRef, type KeyboardEvent} from 'react';
 import {useTranslation} from 'react-i18next';
 import {ChevronDown, ChevronUp, Info, KeyRound, X} from 'lucide-react';
+import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import type {DuplicateKeys} from '@/hooks/useDuplicateKeys';
 
 interface DuplicateKeysBarProps {
@@ -12,6 +13,8 @@ interface DuplicateKeysBarProps {
     /** Rows in the whole result, when known. */
     totalRowCount?: number | null;
     onClose: () => void;
+    /** The find shortcut, pressed in the bar: Find replaces the check. */
+    onFind: () => void;
 }
 
 const FOCUS_CLASS =
@@ -30,8 +33,10 @@ export function DuplicateKeysBar({
     loadedRowCount,
     totalRowCount,
     onClose,
+    onFind,
 }: DuplicateKeysBarProps) {
     const {t} = useTranslation();
+    const keybindings = useContext(KeybindingsContext);
     const nextRef = useRef<HTMLButtonElement>(null);
     const closeRef = useRef<HTMLButtonElement>(null);
     const {keyColumns, maskedKeyColumns, report, occurrences, currentIndex, currentMatch} =
@@ -97,11 +102,16 @@ export function DuplicateKeysBar({
               })
             : t('dataGrid.find.loadedRowsOnly', {loaded: loadedRowCount.toLocaleString()});
 
+    // The bar sits beside the grid, so the grid's own shortcut handler never sees these keys.
     const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
         if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
             onClose();
+        } else if (keybindings?.matchesShortcut(event.nativeEvent, 'find_in_grid')) {
+            event.preventDefault();
+            event.stopPropagation();
+            onFind();
         }
     };
 

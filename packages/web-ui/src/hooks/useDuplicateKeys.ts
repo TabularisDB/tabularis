@@ -81,15 +81,16 @@ export function useDuplicateKeys({
         () => (report ? getDuplicateKeyOccurrences(report, shownColumn) : NO_OCCURRENCES),
         [report, shownColumn],
     );
-    const matchesByRow = useMemo(
-        () =>
-            groupMatchesByRow(
-                occurrences.flatMap(({rowIndex}) =>
-                    (keyColumns ?? []).map((colIndex) => ({rowIndex, colIndex})),
-                ),
+    const matchesByRow = useMemo(() => {
+        // With every key column hidden, each duplicate row marks the cell the cursor goes to.
+        const highlightColumns =
+            keyColumns && !keyColumns.includes(shownColumn) ? [shownColumn] : (keyColumns ?? []);
+        return groupMatchesByRow(
+            occurrences.flatMap(({rowIndex}) =>
+                highlightColumns.map((colIndex) => ({rowIndex, colIndex})),
             ),
-        [occurrences, keyColumns],
-    );
+        );
+    }, [occurrences, keyColumns, shownColumn]);
     const currentMatch = occurrences[currentIndex] ?? null;
 
     const open = useCallback(

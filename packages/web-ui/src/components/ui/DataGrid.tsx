@@ -5701,6 +5701,7 @@ export const DataGrid = React.memo(function DataGrid({
                     loadedRowCount={data.length}
                     totalRowCount={totalRows}
                     onClose={closeDuplicateKeys}
+                    onFind={() => openFind(focusedCell)}
                 />
             )}
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- focus host for the spreadsheet keyboard model (arrows, ranges, copy); a full ARIA grid needs per-cell roles and activedescendant */}

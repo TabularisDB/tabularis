@@ -263,6 +263,18 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         expect(screen.getByRole('search', {name: en.dataGrid.find.label})).toBeInTheDocument();
     });
 
+    it('gives way to Find when the shortcut is pressed in the bar', () => {
+        const {checkKey} = renderGrid({transposed});
+        checkKey(0, 1);
+        const next = screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next});
+        expect(next).toHaveFocus();
+        fireEvent.keyDown(next, {key: 'f', ctrlKey: true});
+        expect(
+            screen.queryByRole('search', {name: en.dataGrid.duplicateKeys.label}),
+        ).not.toBeInTheDocument();
+        expect(screen.getByRole('search', {name: en.dataGrid.find.label})).toBeInTheDocument();
+    });
+
     it('opens from the keyboard through the cell menu', () => {
         const {grid, highlight} = renderGrid({transposed});
         grid.focus();
@@ -345,9 +357,13 @@ describe.each([false, true])(
             const {checkKey, highlight, rerender} = renderGrid({transposed});
             checkKey(0, 1);
             rerender({hiddenColumns: new Set([0, 1])});
+            const noteCells = ['0', '3', '5', '6', '7'].map((row) => `${row}:2:match`);
+            // Every duplicate row is marked in its first visible cell, note.
+            expect(highlight()).toEqual(noteCells);
             fireEvent.click(screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next}));
-            // Row 1 is marked in its first visible cell, note.
-            expect(highlight()).toEqual(['0:2:current']);
+            expect(highlight()).toEqual(
+                noteCells.map((cell) => (cell === '0:2:match' ? '0:2:current' : cell)),
+            );
             expect(scrollToIndexMock).toHaveBeenLastCalledWith(0, {align: 'auto'});
         });
     },
