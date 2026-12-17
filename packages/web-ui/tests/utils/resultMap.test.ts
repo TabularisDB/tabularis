@@ -8,7 +8,7 @@ import {
     countSkipped,
     fitMapView,
     getCoordinateColumns,
-    mapColumnsStillNamed,
+    remapMapColumns,
     nameMapColumns,
     guessMapColumns,
     isCoordinateName,
@@ -94,15 +94,19 @@ describe('resultMap', () => {
             expect(getCoordinateColumns(mixed, new Set())).toEqual([0, 1]);
         });
 
-        it('notices when a rerun moved the picked columns', () => {
-            const picked = nameMapColumns({lat: 0, lon: 1}, ['a', 'b', 'c']);
-            expect(picked).toEqual({lat: 0, lon: 1, latName: 'a', lonName: 'b'});
-            expect(mapColumnsStillNamed(picked, ['a', 'b', 'x'])).toBe(true);
-            expect(mapColumnsStillNamed(picked, ['c', 'a', 'b'])).toBe(false);
-            expect(mapColumnsStillNamed({lat: 0, lon: 1}, ['c', 'a', 'b'])).toBe(true);
-            expect(mapColumnsStillNamed(nameMapColumns({lat: 0, lon: -1}, ['a']), ['a'])).toBe(
-                true,
-            );
+        it('follows the picked columns by name when a rerun moves them', () => {
+            const picked = nameMapColumns({lat: 0, lon: 1}, ['y_coord', 'x_coord', 'c']);
+            expect(picked).toEqual({lat: 0, lon: 1, latName: 'y_coord', lonName: 'x_coord'});
+            expect(remapMapColumns(picked, ['y_coord', 'x_coord', 'z'])).toBe(picked);
+            expect(remapMapColumns(picked, ['id', 'x_coord', 'name', 'y_coord'])).toEqual({
+                ...picked,
+                lat: 3,
+                lon: 1,
+            });
+            expect(remapMapColumns(picked, ['id', 'price', 'qty', 'lat', 'lon'])).toBeNull();
+            expect(remapMapColumns({lat: 0, lon: 1}, ['c', 'a', 'b'])).toEqual({lat: 0, lon: 1});
+            const half = nameMapColumns({lat: 0, lon: -1}, ['a']);
+            expect(remapMapColumns(half, ['b', 'a'])).toEqual({...half, lat: 1});
         });
 
         it('ignores a column with no values', () => {

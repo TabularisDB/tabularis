@@ -185,22 +185,34 @@ describe('ResultMap', () => {
         });
     });
 
-    it('drops a stored pair when a rerun moved its columns', () => {
+    it('keeps a stored pair by name when a rerun moves its columns, and guesses when they are gone', () => {
         const picked = {lat: 0, lon: 1, latName: 'a', lonName: 'b'};
+        const rerun = (columns: string[], row: number[]) => (
+            <ResultMap
+                result={result(columns, [row])}
+                columns={picked}
+                onColumnsChange={vi.fn()}
+                onShowRow={vi.fn()}
+            />
+        );
         const {rerender} = renderMap({
             result: result(['a', 'b', 'c'], [[1, 2, 3]]),
             columns: picked,
         });
-        expect(screen.getByRole('application')).toBeInTheDocument();
-        rerender(
-            <ResultMap
-                result={result(['c', 'a', 'b'], [[3, 1, 2]])}
-                columns={picked}
-                onColumnsChange={vi.fn()}
-                onShowRow={vi.fn()}
-            />,
+        rerender(rerun(['c', 'a', 'b'], [3, 1, 2]));
+        expect(screen.getByRole('button', {name: 'editor.resultMap.latitude'})).toHaveTextContent(
+            /^a$/,
         );
-        expect(screen.getByText('editor.resultMap.emptyPickTitle')).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'editor.resultMap.longitude'})).toHaveTextContent(
+            /^b$/,
+        );
+        rerender(rerun(['id', 'price', 'qty', 'lat', 'lon'], [1, 2, 3, 10, 20]));
+        expect(screen.getByRole('button', {name: 'editor.resultMap.latitude'})).toHaveTextContent(
+            /^lat$/,
+        );
+        expect(screen.getByRole('button', {name: 'editor.resultMap.longitude'})).toHaveTextContent(
+            /^lon$/,
+        );
     });
 
     it('shows the pair it plots when a stored column became masked', () => {

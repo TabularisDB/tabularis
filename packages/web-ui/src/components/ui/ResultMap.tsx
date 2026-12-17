@@ -19,7 +19,7 @@ import {
     guessMapColumns,
     isCoordinateName,
     isValidMapColumns,
-    mapColumnsStillNamed,
+    remapMapColumns,
     mapZoomLevel,
     nameMapColumns,
     nearestMapPoint,
@@ -94,8 +94,10 @@ export function ResultMap({
     const masked = useMaskedColumns(result.columns, tableName, connectionId);
     const labels = useMemo(() => getChartColumnLabels(result.columns), [result.columns]);
     const candidates = useMemo(() => getCoordinateColumns(result, masked), [result, masked]);
-    // A pick whose columns a rerun moved no longer applies; the map guesses again.
-    const picked = columns && mapColumnsStillNamed(columns, result.columns) ? columns : null;
+    const picked = useMemo(
+        () => (columns ? remapMapColumns(columns, result.columns) : null),
+        [columns, result.columns],
+    );
     const effective = useMemo<MapColumns | null>(() => {
         if (isValidMapColumns(picked, candidates)) return picked;
         if (picked && (picked.lat < 0 || picked.lon < 0)) return null;

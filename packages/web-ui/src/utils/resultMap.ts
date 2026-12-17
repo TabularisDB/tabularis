@@ -50,12 +50,18 @@ export function nameMapColumns(columns: MapColumns, names: readonly string[]): M
     return {...columns, latName: names[columns.lat], lonName: names[columns.lon]};
 }
 
-/** False when a rerun put other columns at the picked positions; the pick then no longer applies. */
-export function mapColumnsStillNamed(columns: MapColumns, names: readonly string[]): boolean {
-    return (
-        (columns.latName === undefined || names[columns.lat] === columns.latName) &&
-        (columns.lonName === undefined || names[columns.lon] === columns.lonName)
-    );
+/**
+ * The picked columns in a rerun's result, found again by name when the rerun
+ * moved them. Null when a picked column is gone; the map then guesses again.
+ */
+export function remapMapColumns(columns: MapColumns, names: readonly string[]): MapColumns | null {
+    const find = (index: number, name: string | undefined) =>
+        name === undefined || names[index] === name ? index : names.indexOf(name);
+    const lat = find(columns.lat, columns.latName);
+    const lon = find(columns.lon, columns.lonName);
+    if ((columns.latName !== undefined && lat < 0) || (columns.lonName !== undefined && lon < 0))
+        return null;
+    return lat === columns.lat && lon === columns.lon ? columns : {...columns, lat, lon};
 }
 
 /**
