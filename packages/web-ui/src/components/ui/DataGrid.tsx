@@ -327,6 +327,13 @@ interface DataGridProps {
     csvIncludeHeaders?: boolean;
     sortClause?: string;
     onSort?: (colName: string, options?: {additive: boolean; keyboardColumnIndex?: number}) => void;
+    /**
+     * Scrolls to a record and focuses its first visible cell, as when Find lands on it (#1863).
+     * A new `id` asks again for the same row.
+     */
+    revealRowRequest?: {rowIndex: number; id: number} | null;
+    /** Called once the request has been carried out, so the parent can drop it. */
+    onRevealRowHandled?: () => void;
     readonly?: boolean;
     /**
      * Total rows in the full result set when known (server-side pagination).
@@ -467,6 +474,21 @@ const SQL_UPDATE_BLOCKER_REASONS: Record<SqlUpdateBlocker, string> = {
     'row-without-key-value': 'dataGrid.sqlUpdateRowWithoutKeyValue',
 };
 
+// The "last used" flags of every mounted grid. A grid that takes over without a
+// mouse click (a reveal, closing its find bar) clears the others, so a
+// document-level shortcut such as Ctrl/Cmd+A or Ctrl/Cmd+V only acts on one grid.
+interface GridActivity {
+    grid: {current: boolean};
+    paste: {current: boolean};
+}
+const mountedGrids = new Set<GridActivity>();
+function claimActiveGrid(own: GridActivity) {
+    for (const activity of mountedGrids) {
+        activity.grid.current = activity === own;
+        activity.paste.current = activity === own;
+    }
+}
+
 export const DataGrid = React.memo(function DataGrid({
     ref,
     columns,
@@ -512,6 +534,8 @@ export const DataGrid = React.memo(function DataGrid({
     csvIncludeHeaders = true,
     sortClause,
     onSort,
+    revealRowRequest,
+    onRevealRowHandled,
     readonly: readonlyProp,
     totalRows,
     hasMore,
@@ -2461,6 +2485,7 @@ export const DataGrid = React.memo(function DataGrid({
     // document-level shortcuts (Cmd/Ctrl+A) only act on the active grid when
     // several grids are mounted (e.g. multi-result panels).
     const isActiveGridRef = useRef(false);
+    const gridActivity = useRef<GridActivity>({grid: isActiveGridRef, paste: isActiveGridPasteRef});
     const [parentViewport, setParentViewport] = useState({width: 0, height: 0});
     const {width: parentViewportWidth, height: parentViewportHeight} = parentViewport;
     const gridTouch = useGridTouch(parentViewportWidth);
@@ -4095,6 +4120,8 @@ export const DataGrid = React.memo(function DataGrid({
     // Track the last-interacted grid so document-level shortcuts don't fire in
     // every mounted grid at once.
     useEffect(() => {
+        const ownActivity = gridActivity.current;
+        mountedGrids.add(ownActivity);
         const handleMouseDown = (e: MouseEvent) => {
             const target = e.target as Node;
             const findBar = target instanceof Element && !!target.closest('[role="search"]');
@@ -4102,7 +4129,10 @@ export const DataGrid = React.memo(function DataGrid({
             isActiveGridPasteRef.current = !!parentRef.current?.contains(target);
         };
         document.addEventListener('mousedown', handleMouseDown);
-        return () => document.removeEventListener('mousedown', handleMouseDown);
+        return () => {
+            document.removeEventListener('mousedown', handleMouseDown);
+            mountedGrids.delete(ownActivity);
+        };
     }, []);
 
     // The value the mouse path hands to handleCellDoubleClick: pending changes
@@ -4316,10 +4346,56 @@ export const DataGrid = React.memo(function DataGrid({
             setCellRange(null);
             setFocusedCell(match);
         }
-        isActiveGridRef.current = true;
+        claimActiveGrid(gridActivity.current);
         // The match can already be the selected cell; closing still returns focus.
         parentRef.current?.focus({preventScroll: true});
     }, [closeFindBar]);
+
+    // The map view asks for a source row (#1863): scroll to the record, then
+    // focus its first visible cell. Both layouts, via the same reveal Find uses.
+    const revealRowId = revealRowRequest?.id;
+    const revealRowIndex = revealRowRequest?.rowIndex;
+    const revealRowCell =
+        revealRowId !== undefined &&
+        revealRowIndex !== undefined &&
+        revealRowIndex >= 0 &&
+        revealRowIndex < mergedRows.length
+            ? {rowIndex: revealRowIndex, colIndex: visibleColIndices[0] ?? 0}
+            : null;
+    // A new request moves the grid's cursor while rendering, from the first render on.
+    const [focusedRevealId, setFocusedRevealId] = useState<number | undefined>(undefined);
+    if (revealRowCell && revealRowId !== focusedRevealId) {
+        setFocusedRevealId(revealRowId);
+        setCellRange(null);
+        setFocusedCell(revealRowCell);
+    }
+    // Then it is scrolled to and focused once: the grid's own scrolling after
+    // that, or a new layout, must not be undone.
+    const revealedRowIdRef = useRef<number | undefined>(undefined);
+    const revealRowCellIndex = revealRowCell?.rowIndex;
+    const revealColIndex = revealRowCell?.colIndex;
+    useEffect(() => {
+        if (revealRowCellIndex === undefined || revealColIndex === undefined) return;
+        if (focusedRevealId !== revealRowId || revealedRowIdRef.current === revealRowId) return;
+        revealedRowIdRef.current = revealRowId;
+        claimActiveGrid(gridActivity.current);
+        parentRef.current?.focus({preventScroll: true});
+        if (transposed) {
+            revealTransposedMatch({rowIndex: revealRowCellIndex, colIndex: revealColIndex});
+        } else {
+            scrollRowToCenter(revealRowCellIndex);
+        }
+        onRevealRowHandled?.();
+    }, [
+        focusedRevealId,
+        onRevealRowHandled,
+        revealColIndex,
+        revealRowCellIndex,
+        revealRowId,
+        revealTransposedMatch,
+        scrollRowToCenter,
+        transposed,
+    ]);
 
     // Duplicate key check (#1864): moving to a row puts the grid's cursor on
     // it, which scrolls it into view in either layout. It never edits a row.
@@ -4374,7 +4450,7 @@ export const DataGrid = React.memo(function DataGrid({
     };
     const closeDuplicateKeys = useCallback(() => {
         closeDuplicateKeysCheck();
-        isActiveGridRef.current = true;
+        claimActiveGrid(gridActivity.current);
         parentRef.current?.focus({preventScroll: true});
     }, [closeDuplicateKeysCheck]);
     const formatDuplicateKeyValue = (rowIndex: number, colIndex: number) =>
