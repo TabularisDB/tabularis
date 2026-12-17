@@ -877,6 +877,10 @@
     width: calc(var(--spacing) * 4);
     height: calc(var(--spacing) * 4);
   }
+  .size-6 {
+    width: calc(var(--spacing) * 6);
+    height: calc(var(--spacing) * 6);
+  }
   .\!h-1 {
     height: calc(var(--spacing) * 1) !important;
   }
@@ -1197,6 +1201,9 @@
   }
   .min-h-\[150px\] {
     min-height: 150px;
+  }
+  .min-h-\[160px\] {
+    min-height: 160px;
   }
   .min-h-\[220px\] {
     min-height: 220px;
@@ -1848,6 +1855,9 @@
   }
   .touch-manipulation {
     touch-action: manipulation;
+  }
+  .touch-none {
+    touch-action: none;
   }
   .resize {
     resize: both;
@@ -8752,6 +8762,16 @@ select option:active {
 }
 .sql-statement-run-button:hover {
   opacity: 1;
+}
+.sql-bookmark-marker::before {
+  content: '';
+  position: absolute;
+  top: 15%;
+  bottom: 15%;
+  left: 1px;
+  width: 4px;
+  border-radius: 2px;
+  background-color: var(--accent-info);
 }
 .sql-fold-preview {
   position: fixed;
