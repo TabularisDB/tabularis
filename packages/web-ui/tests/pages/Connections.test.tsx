@@ -672,7 +672,19 @@ describe('Connections driver filter', () => {
 
     it('builds driver options dynamically from saved connections including plugin drivers', () => {
         mocks.drivers = [
-            {id: 'duckdb', name: 'DuckDB'} as PluginManifest,
+            {
+                id: 'duckdb',
+                name: 'DuckDB',
+                capabilities: {
+                    schemas: true,
+                    views: true,
+                    routines: false,
+                    file_based: true,
+                    folder_based: false,
+                    identifier_quote: '"',
+                    alter_primary_key: false,
+                },
+            } as PluginManifest,
             {id: 'clickhouse', name: 'ClickHouse'} as PluginManifest,
         ];
         mocks.connections = [
@@ -692,7 +704,21 @@ describe('Connections driver filter', () => {
     });
 
     it('filters by exact driver and hides groups without matching connections', () => {
-        mocks.drivers = [{id: 'duckdb', name: 'DuckDB'} as PluginManifest];
+        mocks.drivers = [
+            {
+                id: 'duckdb',
+                name: 'DuckDB',
+                capabilities: {
+                    schemas: true,
+                    views: true,
+                    routines: false,
+                    file_based: true,
+                    folder_based: false,
+                    identifier_quote: '"',
+                    alter_primary_key: false,
+                },
+            } as PluginManifest,
+        ];
         mocks.connectionGroups = [
             {id: 'g1', name: 'Backend'} as ConnectionGroup,
             {id: 'g2', name: 'Analytics'} as ConnectionGroup,
