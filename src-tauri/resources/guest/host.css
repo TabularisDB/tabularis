@@ -8747,6 +8747,16 @@ select option:active {
 .sql-statement-run-button:hover {
   opacity: 1;
 }
+.sql-bookmark-marker::before {
+  content: '';
+  position: absolute;
+  top: 15%;
+  bottom: 15%;
+  left: 1px;
+  width: 4px;
+  border-radius: 2px;
+  background-color: var(--accent-info);
+}
 .sql-fold-preview {
   position: fixed;
   z-index: 10000;
