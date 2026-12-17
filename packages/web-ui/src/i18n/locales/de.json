@@ -3682,6 +3682,8 @@
     "title": "Daten importieren",
     "subtitle": "Strukturierte Daten aus der Zwischenablage oder einer Datei laden und vor dem Import prüfen",
     "selectTablePlaceholder": "Tabelle auswählen...",
+    "database": "Datenbank",
+    "selectDatabasePlaceholder": "Datenbank auswählen...",
     "contextMenuLabel": "Daten importieren...",
     "firstRowHeader": "Erste Zeile als Kopfzeile",
     "tableName": "Tabellenname",

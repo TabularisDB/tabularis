@@ -3864,6 +3864,8 @@
     "title": "استيراد البيانات",
     "subtitle": "حمّل بيانات منظمة من الحافظة أو من ملف وراجعها قبل الاستيراد",
     "selectTablePlaceholder": "اختر جدولًا...",
+    "database": "قاعدة البيانات",
+    "selectDatabasePlaceholder": "اختر قاعدة بيانات...",
     "contextMenuLabel": "استيراد البيانات...",
     "firstRowHeader": "الصف الأول كعناوين",
     "tableName": "اسم الجدول",

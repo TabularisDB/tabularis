@@ -3758,6 +3758,8 @@
     "title": "Impor data",
     "subtitle": "Muat data terstruktur dari clipboard atau file dan tinjau sebelum mengimpor",
     "selectTablePlaceholder": "Pilih tabel...",
+    "database": "Database",
+    "selectDatabasePlaceholder": "Pilih database...",
     "contextMenuLabel": "Impor data...",
     "firstRowHeader": "Baris pertama sebagai judul",
     "tableName": "Nama tabel",

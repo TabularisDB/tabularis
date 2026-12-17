@@ -3718,6 +3718,8 @@
     "title": "Importa dati",
     "subtitle": "Carica dati strutturati dagli appunti o da un file e controllali prima di importarli",
     "selectTablePlaceholder": "Seleziona una tabella...",
+    "database": "Database",
+    "selectDatabasePlaceholder": "Seleziona un database...",
     "contextMenuLabel": "Importa dati...",
     "firstRowHeader": "Prima riga come intestazione",
     "tableName": "Nome tabella",
