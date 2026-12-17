@@ -148,6 +148,12 @@ export interface DialectOptions {
      * `BEGIN ATOMIC … END`: a `;` inside the body does not end the statement.
      */
     readonly atomicBodies: boolean;
+    /**
+     * MySQL stored program bodies, `CREATE PROCEDURE | FUNCTION | TRIGGER |
+     * EVENT … BEGIN … END`: a `;` inside the body does not end the statement,
+     * so the routine runs as one without a `DELIMITER` change.
+     */
+    readonly routineBodies: boolean;
 }
 
 /**
@@ -197,6 +203,7 @@ const POSTGRES: DialectOptions = {
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: true,
+    routineBodies: false,
 };
 
 const MYSQL: DialectOptions = {
@@ -225,6 +232,7 @@ const MYSQL: DialectOptions = {
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: false,
+    routineBodies: true,
 };
 
 const MSSQL: DialectOptions = {
@@ -258,6 +266,7 @@ const MSSQL: DialectOptions = {
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: false,
+    routineBodies: false,
 };
 
 const SQLITE: DialectOptions = {
@@ -287,6 +296,7 @@ const SQLITE: DialectOptions = {
     psqlBlocks: false,
     triggerBodies: true,
     atomicBodies: false,
+    routineBodies: false,
 };
 
 const ORACLE: DialectOptions = {
@@ -311,6 +321,7 @@ const ORACLE: DialectOptions = {
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: false,
+    routineBodies: false,
 };
 
 const GENERIC: DialectOptions = {
@@ -335,6 +346,7 @@ const GENERIC: DialectOptions = {
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: false,
+    routineBodies: false,
 };
 
 const DIALECT_TABLE: Readonly<Record<Dialect, DialectOptions>> = {

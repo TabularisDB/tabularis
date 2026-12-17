@@ -1,6 +1,7 @@
 import {useTranslation} from 'react-i18next';
 import type {NotebookCell} from '@/types/notebook';
-import type {CellChartConfig, CellKpiConfig} from '@/types/notebook';
+import type {CellChartConfig, CellKpiConfig, RowCountCheck} from '@/types/notebook';
+import {isCellOutputOutdated} from '@/utils/notebook';
 import type {ResolvedQuery} from '@/utils/notebookVariables';
 import type {ReferenceSuggestion} from '@/utils/notebookAlias';
 import {SqlCellEditor} from './SqlCellEditor';
@@ -19,6 +20,13 @@ interface SqlCellProps {
     onKpiConfigChange?: (config: CellKpiConfig | null) => void;
     onToggleKpiVisible?: (visible: boolean) => void;
     onToggleQueryPlanVisible: () => void;
+    onRowCountCheckChange?: (check: RowCountCheck | null) => void;
+    /** The notebook parameters or a referenced cell changed since this cell last ran. */
+    isInputOutdated?: boolean;
+    /** A referenced cell loaded only part of its rows. */
+    isInputPartial?: boolean;
+    /** The SQL that ran, with the notebook parameters filled in. */
+    checkedSql?: string;
     connectionId: string;
     explainQuery?: ResolvedQuery;
     explainError?: string;
@@ -38,6 +46,10 @@ export function SqlCell({
     onKpiConfigChange,
     onToggleKpiVisible,
     onToggleQueryPlanVisible,
+    onRowCountCheckChange,
+    isInputOutdated,
+    isInputPartial,
+    checkedSql,
     connectionId,
     explainQuery,
     explainError,
@@ -87,6 +99,12 @@ export function SqlCell({
                 onKpiConfigChange={onKpiConfigChange}
                 isKpiVisible={cell.isKpiVisible}
                 onToggleKpiVisible={onToggleKpiVisible}
+                rowCountCheck={cell.rowCountCheck}
+                sql={checkedSql ?? cell.content}
+                onRowCountCheckChange={onRowCountCheckChange}
+                isDisabled={cell.isDisabled}
+                isOutdated={isCellOutputOutdated(cell, isInputOutdated)}
+                isInputPartial={isInputPartial}
             />
             <SqlCellExplain
                 query={explainQuery?.sql ?? cell.content}

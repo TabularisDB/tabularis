@@ -185,7 +185,7 @@ import {isPostgresDialect, quoteIdentifier} from '@/utils/identifiers';
 import {buildExportFileName} from '@/utils/exportFileName';
 import {formatRowsForExport} from '@/utils/resultExport';
 import {downloadTextFile} from '@/utils/fileDownloads';
-import {DEFAULT_MASKING_PATTERNS, isColumnMasked} from '@/utils/columnMasking';
+import {useMaskedColumns} from '@/hooks/useMaskedColumns';
 import {
     NO_HIDDEN_COLUMNS,
     canHideColumns,
@@ -581,25 +581,7 @@ export const DataGrid = React.memo(function DataGrid({
 
     // Sensitive-column masking (#485): display-only — copy/export keep the
     // real values; only the rendered grid masks them.
-    const maskingEnabled = settings.columnMaskingEnabled ?? true;
-    const maskingPatterns = settings.columnMaskingPatterns ?? DEFAULT_MASKING_PATTERNS;
-    const maskingOverrides = settings.columnMaskingOverrides;
-    const maskedColIndices = useMemo(() => {
-        const masked = new Set<number>();
-        if (!maskingEnabled) return masked;
-        columns.forEach((colName, index) => {
-            if (
-                isColumnMasked(colName, tableName, connectionId, {
-                    enabled: maskingEnabled,
-                    patterns: maskingPatterns,
-                    overrides: maskingOverrides,
-                })
-            ) {
-                masked.add(index);
-            }
-        });
-        return masked;
-    }, [maskingEnabled, maskingPatterns, maskingOverrides, columns, tableName, connectionId]);
+    const maskedColIndices = useMaskedColumns(columns, tableName, connectionId);
 
     // Reveal state is grid-local and resets with the result data: eye toggle
     // in the header reveals a whole column, eye on a cell reveals just it.

@@ -53,7 +53,7 @@ export function addCellToCells(
  * shared with the original.
  */
 export function duplicateCell(cell: NotebookCell): NotebookCell {
-    const {chartConfig, kpiConfig} = cell;
+    const {chartConfig, kpiConfig, rowCountCheck} = cell;
     return {
         ...cell,
         id: generateCellId(),
@@ -70,6 +70,7 @@ export function duplicateCell(cell: NotebookCell): NotebookCell {
               }
             : chartConfig,
         kpiConfig: kpiConfig ? {...kpiConfig} : kpiConfig,
+        rowCountCheck: rowCountCheck ? {...rowCountCheck} : rowCountCheck,
         result: null,
         error: undefined,
         executionTime: null,
