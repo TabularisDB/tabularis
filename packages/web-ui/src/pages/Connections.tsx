@@ -1094,8 +1094,7 @@ export const Connections = () => {
         return total;
     };
 
-    const emptyFilterNotice =
-        Object.keys(filteredGroupedConnections).length === 0 &&
+    const emptyFilterNotice = Object.keys(filteredGroupedConnections).length === 0 &&
         filteredUngroupedConnections.length === 0 &&
         hasActiveFilter && (
             <div className="text-center py-12 text-sm text-muted space-y-2">
@@ -1104,7 +1103,8 @@ export const Connections = () => {
                         ? t('connections.noSearchResults', {query: search})
                         : t('connections.noDriverResults', {
                               driver:
-                                  driverFilterLabels[effectiveDriverFilter] ?? effectiveDriverFilter,
+                                  driverFilterLabels[effectiveDriverFilter] ??
+                                  effectiveDriverFilter,
                           })}
                 </p>
                 {hasDriverFilter && (
