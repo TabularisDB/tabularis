@@ -263,6 +263,11 @@ import {CommandPaletteScopeBridge} from '@/components/layout/CommandPaletteScope
 import type {CommandScope} from '@/types/commands';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {createActiveEditorCommands} from '@/utils/editorCommands';
+import {
+    SQL_BOOKMARK_ACTIONS,
+    runSqlBookmarkCommand,
+    type SqlBookmarkCommand,
+} from '@/utils/sqlEditorBookmarks';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
 import {
     buildCellValueFilterClause,
@@ -3513,7 +3518,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const getEditorCommands = useCallback<NonNullable<CommandScope['getEditorCommands']>>(() => {
         if (!activeTab) return null;
 
-        const editorText = editorsRef.current[activeTab.id]?.getValue() ?? activeTab.query ?? '';
+        const editor = editorsRef.current[activeTab.id];
+        const editorText = editor?.getValue() ?? activeTab.query ?? '';
+        // Palette commands run the editor's own bookmark actions, then hand focus back to it.
+        const runBookmarkAction = (command: SqlBookmarkCommand) => () =>
+            runSqlBookmarkCommand(editor, command);
         return createActiveEditorCommands({
             tabType: activeTab.type,
             hasConnection: !!activeConnectionId,
@@ -3523,6 +3532,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             canSaveSqlFile: canSaveSqlFile(activeTab),
             statementCount: splitBatchQueries(editorText, activeDialect).length,
             aiEnabled: settings.aiEnabled === true,
+            // Marks are only offered while they can be seen.
+            hasBookmarks: isEditorOpen && !!editor?.getAction(SQL_BOOKMARK_ACTIONS.toggle),
             labels: {
                 run: runLabel,
                 runStatementAndAdvance: t('editor.runStatementAndAdvance'),
@@ -3531,6 +3542,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 closeTab: t('editor.closeTab'),
                 aiGenerate: `${t('ai.assist')}: ${t('ai.generateSql')}`,
                 aiExplain: t('ai.explainQuery'),
+                toggleBookmark: t('editor.bookmarks.toggle'),
+                nextBookmark: t('editor.bookmarks.next'),
+                previousBookmark: t('editor.bookmarks.previous'),
+                clearBookmarks: t('editor.bookmarks.clear'),
             },
             actions: {
                 run: handleRunButton,
@@ -3543,6 +3558,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     setIsAiModalOpen(true);
                 },
                 aiExplain: () => setIsAiExplainModalOpen(true),
+                toggleBookmark: runBookmarkAction('toggle'),
+                nextBookmark: runBookmarkAction('next'),
+                previousBookmark: runBookmarkAction('previous'),
+                clearBookmarks: runBookmarkAction('clear'),
             },
         });
     }, [
@@ -3555,6 +3574,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         handleRunButton,
         handleRunStatementAndAdvance,
         handleSaveSqlFile,
+        isEditorOpen,
         runLabel,
         settings.aiEnabled,
         t,
@@ -7228,6 +7248,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 initialValue={tab.query}
                                 dialect={activeDialect}
                                 foldPreview
+                                bookmarks={tab.type === 'console'}
                                 cursorStatus
                                 diagnostics={isActive ? sqlDiagnostics : undefined}
                                 inlineCompletion={isActive ? inlineCompletion : undefined}

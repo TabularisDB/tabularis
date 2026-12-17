@@ -1367,6 +1367,10 @@
             "runAll": "執行所有語句",
             "runAllEditor": "執行所有語句（編輯器中）",
             "runStatementAndAdvance": "執行目前語句並移至下一句（編輯器中）",
+            "toggleBookmark": "切換書籤（在編輯器中）",
+            "nextBookmark": "下一個書籤（在編輯器中）",
+            "previousBookmark": "上一個書籤（在編輯器中）",
+            "clearBookmarks": "清除書籤（在編輯器中）",
             "tabSwitcher": "切換標籤",
             "copySelection": "複製選區",
             "toggleSidebar": "切換側邊欄",
@@ -2173,6 +2177,12 @@
         "runStatement": "執行目前語句",
         "runAll": "全部執行",
         "runStatementAndAdvance": "執行目前語句並移至下一句",
+        "bookmarks": {
+          "toggle": "切換書籤",
+          "next": "前往下一個書籤",
+          "previous": "前往上一個書籤",
+          "clear": "清除書籤"
+        },
         "export": "匯出",
         "connected": "已連線",
         "disconnected": "已斷開",

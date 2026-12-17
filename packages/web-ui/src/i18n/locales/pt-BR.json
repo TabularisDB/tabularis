@@ -1353,6 +1353,10 @@
       "runAll": "Executar todas as instruções",
       "runAllEditor": "Executar todas as instruções (no editor)",
       "runStatementAndAdvance": "Executar instrução e ir para a próxima (no editor)",
+      "toggleBookmark": "Alternar marcador (no editor)",
+      "nextBookmark": "Próximo marcador (no editor)",
+      "previousBookmark": "Marcador anterior (no editor)",
+      "clearBookmarks": "Limpar marcadores (no editor)",
       "tabSwitcher": "Trocar de aba",
       "copySelection": "Copiar seleção",
       "toggleSidebar": "Alternar barra lateral",
@@ -2176,6 +2180,12 @@
     "runSelection": "Executar seleção",
     "runAll": "Executar Tudo",
     "runStatementAndAdvance": "Executar instrução e ir para a próxima",
+    "bookmarks": {
+      "toggle": "Alternar marcador",
+      "next": "Ir para o próximo marcador",
+      "previous": "Ir para o marcador anterior",
+      "clear": "Limpar marcadores"
+    },
     "export": "Exportar",
     "connected": "Conectado",
     "disconnected": "Desconectado",

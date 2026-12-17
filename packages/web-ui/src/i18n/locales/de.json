@@ -1310,6 +1310,10 @@
       "runAll": "Alle Anweisungen ausführen",
       "runAllEditor": "Alle Anweisungen ausführen (im Editor)",
       "runStatementAndAdvance": "Anweisung ausführen und zur nächsten springen (im Editor)",
+      "toggleBookmark": "Lesezeichen umschalten (im Editor)",
+      "nextBookmark": "Nächstes Lesezeichen (im Editor)",
+      "previousBookmark": "Vorheriges Lesezeichen (im Editor)",
+      "clearBookmarks": "Lesezeichen löschen (im Editor)",
       "tabSwitcher": "Tab wechseln",
       "copySelection": "Auswahl kopieren",
       "toggleSidebar": "Seitenleiste umschalten",
@@ -2143,6 +2147,12 @@
     "runStatement": "Anweisung ausführen",
     "runAll": "Alle ausführen",
     "runStatementAndAdvance": "Anweisung ausführen und zur nächsten springen",
+    "bookmarks": {
+      "toggle": "Lesezeichen umschalten",
+      "next": "Zum nächsten Lesezeichen",
+      "previous": "Zum vorherigen Lesezeichen",
+      "clear": "Lesezeichen löschen"
+    },
     "export": "Exportieren",
     "connected": "Verbunden",
     "disconnected": "Getrennt",
