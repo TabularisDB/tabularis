@@ -117,6 +117,15 @@ describe('resultMap', () => {
             expect(guessMapColumns(r.columns, [0, 2, 3])).toEqual({lat: 2, lon: 3});
             expect(guessMapColumns(['Latitude', 'Longitude'], [0, 1])).toEqual({lat: 0, lon: 1});
             expect(guessMapColumns(['p.lon', 'p.lat'], [0, 1])).toEqual({lat: 1, lon: 0});
+            expect(guessMapColumns(['x', 'y'], [0, 1])).toEqual({lat: 1, lon: 0});
+        });
+
+        it('prefers explicit names over x and y, and takes x and y only as whole names', () => {
+            expect(guessMapColumns(['x', 'y', 'lat', 'lon'], [0, 1, 2, 3])).toEqual({
+                lat: 2,
+                lon: 3,
+            });
+            expect(guessMapColumns(['offset_x', 'mouse_y'], [0, 1])).toBeNull();
         });
 
         it('does not guess when a name is missing', () => {

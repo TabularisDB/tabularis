@@ -17,8 +17,8 @@ export interface MapColumns {
     lonName?: string;
 }
 
-const LAT_NAMES = /^(lat|latitude|latitud|y)$/i;
-const LON_NAMES = /^(lon|lng|long|longitude|longitud|x)$/i;
+const LAT_NAMES = /^(lat|latitude|latitud)$/i;
+const LON_NAMES = /^(lon|lng|long|longitude|longitud)$/i;
 
 function nameMatches(column: string, pattern: RegExp): boolean {
     return pattern.test(column.replace(/^.*[._ ]/, ''));
@@ -73,8 +73,12 @@ export function guessMapColumns(
     columns: readonly string[],
     candidates: readonly number[],
 ): MapColumns | null {
-    const lat = candidates.find((c) => nameMatches(columns[c], LAT_NAMES));
-    const lon = candidates.find((c) => nameMatches(columns[c], LON_NAMES));
+    // A plain x / y only counts as the whole name, and only when no explicit name is there.
+    const find = (names: RegExp, plain: RegExp) =>
+        candidates.find((c) => nameMatches(columns[c], names)) ??
+        candidates.find((c) => plain.test(columns[c]));
+    const lat = find(LAT_NAMES, /^y$/i);
+    const lon = find(LON_NAMES, /^x$/i);
     if (lat === undefined || lon === undefined || lat === lon) return null;
     return {lat, lon};
 }
