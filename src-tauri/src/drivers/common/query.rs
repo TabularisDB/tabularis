@@ -1,3 +1,7 @@
+use crate::ai_activity::{has_multiple_statements, has_multiple_statements_for_capabilities};
+use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
+use crate::drivers::sql_syntax::SqlSyntax;
+
 /// Check if a query is a SELECT statement.
 ///
 /// Leading SQL comments are stripped before checking, matching
@@ -167,6 +171,53 @@ pub fn is_explainable_query_for(query: &str, hash_comments: bool) -> bool {
         || upper.starts_with("MERGE")
 }
 
+/// Error returned when an EXPLAIN target holds more than one statement.
+pub const EXPLAIN_MULTIPLE_STATEMENTS: &str =
+    "EXPLAIN runs on a single statement. Remove the other statements and try again.";
+
+/// Error returned when an EXPLAIN target is not a statement EXPLAIN accepts.
+pub const EXPLAIN_NOT_EXPLAINABLE: &str = "EXPLAIN is only supported for DML statements (SELECT, INSERT, UPDATE, DELETE, REPLACE). DDL statements like CREATE, DROP, or ALTER cannot be explained.";
+
+/// Check that `query` is exactly one statement that EXPLAIN accepts, as a
+/// driver declaring `capabilities` would read it.
+///
+/// Drivers build their EXPLAIN by prefixing the query (`EXPLAIN … {query}`).
+/// A second statement after a `;` would then run as itself on drivers that
+/// execute every statement of a string (SQLite, MySQL over the text
+/// protocol), and a target that starts with `ANALYZE` or `EXPLAIN` would turn
+/// the prefix into `EXPLAIN ANALYZE`, which executes. Both are refused here,
+/// before any driver sees the query. The statement count fails closed: a `;`
+/// that any of the driver's lexer profiles sees as a separator counts.
+pub fn check_explainable_statement(
+    query: &str,
+    capabilities: &DriverCapabilities,
+) -> Result<(), String> {
+    let hash_comments = SqlSyntax::resolve(capabilities).hash_comments;
+    if has_multiple_statements_for_capabilities(query, Some(capabilities)) {
+        return Err(EXPLAIN_MULTIPLE_STATEMENTS.to_string());
+    }
+    if !is_explainable_query_for(query, hash_comments) {
+        return Err(EXPLAIN_NOT_EXPLAINABLE.to_string());
+    }
+    Ok(())
+}
+
+/// [`check_explainable_statement`] for a built-in driver that knows its own
+/// `dialect` and comment rules but has no capabilities at hand.
+pub fn check_explainable_statement_for_dialect(
+    query: &str,
+    dialect: SqlDialect,
+    hash_comments: bool,
+) -> Result<(), String> {
+    if has_multiple_statements(query, Some(dialect)) {
+        return Err(EXPLAIN_MULTIPLE_STATEMENTS.to_string());
+    }
+    if !is_explainable_query_for(query, hash_comments) {
+        return Err(EXPLAIN_NOT_EXPLAINABLE.to_string());
+    }
+    Ok(())
+}
+
 /// Calculate offset for pagination
 pub fn calculate_offset(page: u32, page_size: u32) -> u32 {
     (page - 1) * page_size
@@ -268,6 +319,8 @@ pub struct ScanRules {
     /// off`). In SQLite and PostgreSQL standard strings it is an ordinary
     /// character; PostgreSQL `E'...'` strings still escape.
     pub backslash_escapes: bool,
+    /// `$tag$...$tag$` and `$$...$$` are PostgreSQL string delimiters.
+    pub dollar_quoting: bool,
     /// A negative `LIMIT` count means no limit (SQLite only; MySQL and
     /// PostgreSQL reject it, and that error must reach the user).
     pub negative_limit_unbounded: bool,
@@ -279,6 +332,7 @@ const DEFAULT_SCAN_RULES: ScanRules = ScanRules {
     hash_comments: true,
     line_comment_requires_space: true,
     backslash_escapes: true,
+    dollar_quoting: false,
     negative_limit_unbounded: false,
 };
 
@@ -314,10 +368,51 @@ fn comment_end(chars: &[(usize, char)], i: usize, rules: ScanRules) -> Option<us
     }
 }
 
+/// If a PostgreSQL dollar-quoted string (`$$...$$`, `$tag$...$tag$`) starts
+/// at `chars[i]`, the index just past its closing delimiter (or the end of the
+/// input when it is not closed). A `$` right after an identifier character is
+/// part of that identifier, and `$1` is a parameter, so neither opens one.
+fn dollar_quote_end(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    if chars.get(i).map(|&(_, ch)| ch) != Some('$') {
+        return None;
+    }
+    if i > 0 {
+        let prev = chars[i - 1].1;
+        if prev.is_alphanumeric() || prev == '_' || prev == '$' {
+            return None;
+        }
+    }
+    let mut j = i + 1;
+    while j < chars.len() && (chars[j].1.is_alphanumeric() || chars[j].1 == '_') {
+        if j == i + 1 && chars[j].1.is_ascii_digit() {
+            return None;
+        }
+        j += 1;
+    }
+    if j >= chars.len() || chars[j].1 != '$' {
+        return None;
+    }
+    let delimiter: Vec<char> = chars[i..=j].iter().map(|&(_, ch)| ch).collect();
+    let mut k = j + 1;
+    while k + delimiter.len() <= chars.len() {
+        if chars[k..k + delimiter.len()]
+            .iter()
+            .map(|&(_, ch)| ch)
+            .eq(delimiter.iter().copied())
+        {
+            return Some(k + delimiter.len());
+        }
+        k += 1;
+    }
+    Some(chars.len())
+}
+
 /// Simple SQL tokenizer that respects:
 /// - Single-quoted strings ('...')
 /// - Double-quoted identifiers ("...")
 /// - Backtick-quoted identifiers (`...`)
+/// - PostgreSQL dollar-quoted strings (`$$...$$`) for drivers without `#`
+///   comments
 /// - Parenthesized groups (treated as single tokens)
 /// - Whitespace as delimiter
 ///
@@ -389,6 +484,19 @@ fn tokenize_sql_with_syntax(
             continue;
         }
 
+        // In MySQL `$` is an identifier character, so only the other drivers
+        // read dollar quotes.
+        if rules.dollar_quoting {
+            if let Some(end) = dollar_quote_end(&chars, i) {
+                tokens.push((
+                    chars[i..end].iter().map(|&(_, ch)| ch).collect(),
+                    start_byte,
+                ));
+                i = end;
+                continue;
+            }
+        }
+
         if c == '(' {
             let mut token = String::new();
             let mut depth = 0;
@@ -397,6 +505,15 @@ fn tokenize_sql_with_syntax(
                     token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
                     i = end;
                     continue;
+                }
+                // A quote or parenthesis inside a dollar-quoted string
+                // (`length($$a"b$$)`) is data.
+                if rules.dollar_quoting {
+                    if let Some(end) = dollar_quote_end(&chars, i) {
+                        token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
+                        i = end;
+                        continue;
+                    }
                 }
                 let ch = chars[i].1;
                 if sqlite_syntax && ch == '[' {
@@ -414,13 +531,23 @@ fn tokenize_sql_with_syntax(
                         i += 1;
                         break;
                     }
-                } else if ch == '\'' {
+                } else if ch == '\'' || ch == '"' || ch == '`' {
+                    // A parenthesis inside a string or quoted identifier
+                    // (`CONCAT(name, ")")`) must not change the depth.
+                    let quote = ch;
+                    // A backslash escapes the quote in the dialects that read
+                    // it as an escape (`"a\"b"` in MySQL); a backtick
+                    // identifier has no escapes.
+                    let backslash_escapes = rules.backslash_escapes && quote != '`';
                     i += 1;
                     while i < len {
                         let inner = chars[i].1;
                         token.push(inner);
-                        if inner == '\'' {
-                            if i + 1 < len && chars[i + 1].1 == '\'' {
+                        if backslash_escapes && inner == '\\' && i + 1 < len {
+                            i += 1;
+                            token.push(chars[i].1);
+                        } else if inner == quote {
+                            if i + 1 < len && chars[i + 1].1 == quote {
                                 i += 1;
                                 token.push(chars[i].1);
                             } else {

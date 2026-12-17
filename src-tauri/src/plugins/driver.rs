@@ -18,8 +18,8 @@ use crate::drivers::driver_trait::{CopyInsertOutcome, CopyRows};
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DatabaseSelection, DbPrivilegeCatalog, DbUserInfo, ExplainQueryOutput, ForeignKey, Index,
-    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, ServerSession, TableColumn,
-    TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, ServerSession,
+    ServerSessionWaitsResult, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
 use crate::plugins::connection_metadata::{ConnectionMetadataCache, ConnectionMetadataOverrides};
 use crate::plugins::rpc::{
@@ -2201,6 +2201,23 @@ impl DatabaseDriver for RpcDriver {
         serde_json::from_value(res).map_err(|e| e.to_string())
     }
 
+    async fn list_server_session_waits(
+        &self,
+        params: &ConnectionParams,
+    ) -> Result<ServerSessionWaitsResult, String> {
+        if !self.manifest.capabilities.server_session_blocking_chains {
+            return Ok(ServerSessionWaitsResult::unsupported());
+        }
+        let res = self
+            .process
+            .call(
+                "list_server_session_waits",
+                json!({ "params": self.with_primary_database(params) }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
     async fn cancel_server_session(
         &self,
         params: &ConnectionParams,
@@ -3345,6 +3362,96 @@ mod tests {
             .get_databases(&test_connection_params())
             .await
             .expect("get databases");
+    }
+
+    /// A plugin without `execute_query_batch` keeps a transaction only on the
+    /// session that opened it. Every statement of `execute_in_transaction` has
+    /// to run there, not through the per-statement fallback without a session.
+    #[tokio::test]
+    async fn execute_in_transaction_runs_on_the_session_without_execute_query_batch() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+        let seen = Arc::clone(&calls);
+        let driver = test_driver_result(move |request| {
+            match request.method.as_str() {
+                "execute_query_batch" => return Err("Method not found (-32601)".to_string()),
+                "release_session" => return Ok(Value::Null),
+                _ => assert_eq!(request.method, "execute_query"),
+            }
+            let query = request.params["query"].as_str().unwrap().to_string();
+            let session = request.params["session_id"].clone();
+            seen.lock().unwrap().push((query.clone(), session.clone()));
+            let result = json!({"columns": [], "rows": [], "affected_rows": 1, "pagination": null});
+            if session.is_null() {
+                return Ok(result);
+            }
+            let in_transaction = query != "COMMIT" && query != "ROLLBACK";
+            Ok(json!({"result": result, "in_transaction": in_transaction}))
+        });
+
+        let queries = vec![
+            "INSERT INTO t VALUES (1)".to_string(),
+            "UPDATE t SET id = 2".to_string(),
+        ];
+        let results = driver
+            .execute_in_transaction(&test_connection_params(), &queries, None)
+            .await
+            .expect("the transaction commits");
+        assert_eq!(results.len(), 2);
+
+        let calls = calls.lock().unwrap().clone();
+        let statements: Vec<&str> = calls.iter().map(|(query, _)| query.as_str()).collect();
+        assert_eq!(
+            statements,
+            [
+                "BEGIN",
+                "INSERT INTO t VALUES (1)",
+                "UPDATE t SET id = 2",
+                "COMMIT"
+            ]
+        );
+        let session = &calls[0].1;
+        assert!(session.is_string());
+        for (query, used) in &calls {
+            assert_eq!(
+                used, session,
+                "{query} ran outside the transaction's session"
+            );
+        }
+    }
+
+    /// A statement that leaves the transaction (the plugin reports none open
+    /// any more) stops the run before the next statement and is an error.
+    #[tokio::test]
+    async fn execute_in_transaction_stops_when_the_session_leaves_the_transaction() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = Arc::clone(&calls);
+        let driver = test_driver_result(move |request| {
+            match request.method.as_str() {
+                "execute_query_batch" => return Err("Method not found (-32601)".to_string()),
+                "release_session" => return Ok(Value::Null),
+                _ => assert_eq!(request.method, "execute_query"),
+            }
+            let query = request.params["query"].as_str().unwrap().to_string();
+            seen.lock().unwrap().push(query.clone());
+            Ok(json!({
+                "result": {"columns": [], "rows": [], "affected_rows": 1, "pagination": null},
+                "in_transaction": query == "BEGIN"
+            }))
+        });
+
+        let queries = vec![
+            "INSERT INTO t VALUES (1)".to_string(),
+            "INSERT INTO t VALUES (2)".to_string(),
+        ];
+        let error = driver
+            .execute_in_transaction(&test_connection_params(), &queries, None)
+            .await
+            .expect_err("a statement outside the transaction is refused");
+        assert!(error.contains("transaction"), "{error}");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["BEGIN", "INSERT INTO t VALUES (1)", "ROLLBACK"]
+        );
     }
 
     #[tokio::test]

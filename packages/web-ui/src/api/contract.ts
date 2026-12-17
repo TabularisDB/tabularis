@@ -46,6 +46,7 @@ import type {
 } from '@/types/queryHistory';
 import type {SchemaNoteTarget, SchemaNotesState} from '@/types/schemaNotes';
 import type {UserOverrides} from '@/utils/keybindings';
+import type {K8sResourceType} from '@/utils/k8sResourceTypes';
 import type {NotebookMetadata} from '@/types/notebook';
 import type {
     AiActivityEvent,
@@ -277,7 +278,7 @@ export interface K8sConnection {
     name: string;
     context: string;
     namespace: string;
-    resource_type: 'service' | 'pod';
+    resource_type: K8sResourceType;
     resource_name: string;
     port: number;
     kubectl_path?: string;
@@ -502,6 +503,20 @@ export interface ServerSession {
     duration_ms: number | null;
     query: string | null;
     is_current: boolean;
+}
+
+export type BlockingWaitsStatus =
+    'available' | 'unsupported' | 'insufficient_privileges' | 'unavailable';
+
+export interface ServerSessionWait {
+    waiting_session_id: string;
+    blocking_session_id: string;
+}
+
+export interface ServerSessionWaitsResult {
+    status: BlockingWaitsStatus;
+    waits: ServerSessionWait[];
+    message?: string | null;
 }
 
 export interface DbPrivilegeCatalog {
@@ -776,6 +791,9 @@ export type ExecuteXlsxImportRequest = XlsxImportSourceRequest & {
         create_table: boolean;
         if_exists: 'fail' | 'append' | 'replace';
         add_columns?: ColumnDefinition[];
+        /** Same as `execute_clipboard_import`; `insert` when omitted. */
+        row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+        key_columns?: string[];
     };
 };
 
@@ -883,15 +901,19 @@ export interface CommandMap {
                 create_table: boolean;
                 if_exists: 'fail' | 'append' | 'replace';
                 add_columns: ColumnDefinition[];
+                /** What to do with rows whose key exists; `insert` when omitted (#1716). */
+                row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+                /** The primary or unique key `row_mode` matches rows by. */
+                key_columns?: string[];
             };
         },
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     preview_xlsx_import: CommandDefinition<PreviewXlsxImportRequest, XlsxPreviewResult, 'database'>;
     execute_xlsx_import: CommandDefinition<
         ExecuteXlsxImportRequest,
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     is_debug_mode: CommandDefinition<undefined, boolean, 'local-admin'>;
@@ -1391,6 +1413,11 @@ export interface CommandMap {
         'sensitive'
     >;
     list_server_sessions: CommandDefinition<ConnectionIdRequest, ServerSession[], 'session'>;
+    list_server_session_waits: CommandDefinition<
+        ConnectionIdRequest,
+        ServerSessionWaitsResult,
+        'session'
+    >;
     cancel_server_session: CommandDefinition<
         ConnectionIdRequest & {sessionId: string},
         void,

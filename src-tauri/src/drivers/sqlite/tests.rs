@@ -214,6 +214,7 @@ async fn test_get_indexes_includes_expression_indexes() {
         "CREATE INDEX idx_name ON users (name)",
         "CREATE INDEX idx_lower_name ON users (lower(name))",
         "CREATE INDEX idx_mixed ON users (id, lower(name))",
+        "CREATE UNIQUE INDEX idx_partial_name ON users (name) WHERE id > 0",
     ] {
         sqlx::query(stmt)
             .execute(&pool)
@@ -250,6 +251,10 @@ async fn test_get_indexes_includes_expression_indexes() {
     let mixed_expr = find("idx_mixed", 1);
     assert_eq!(mixed_expr.column_name, "lower(name)");
     assert!(mixed_expr.is_expression);
+
+    // A partial index is flagged; the others cover every row.
+    assert!(find("idx_partial_name", 0).is_partial);
+    assert!(!plain.is_partial && !expr.is_partial && !mixed_plain.is_partial);
 }
 
 #[tokio::test]
@@ -567,7 +572,7 @@ async fn read_only_query_rejects_writes() {
     let (params, _file) = setup_test_db().await;
     for write in [
         "INSERT INTO users (name) VALUES ('Mallory')",
-        "UPDATE users SET name = 'x'",
+        "UPDATE users SET name = 'x' WHERE id = 2",
         "CREATE TABLE stolen (id INTEGER)",
         "PRAGMA user_version = 42",
     ] {
@@ -1232,4 +1237,49 @@ async fn ping_stats_a_home_relative_path_child() {
     assert!(err.contains("unable to open database file"), "{err}");
 
     close_pools_for_connection_id("sqlite", &conn_id).await;
+}
+
+async fn count_users(params: &ConnectionParams) -> i64 {
+    let pool = crate::pool_manager::get_sqlite_pool(params).await.unwrap();
+    sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+}
+
+/// SQLite runs every statement of a string, so the `EXPLAIN QUERY PLAN`
+/// prefix must never be glued to a payload with a second statement: the tail
+/// would run, and commit, as itself. The MCP pre-flight calls this before the
+/// user has approved anything.
+#[tokio::test]
+async fn explain_never_runs_a_trailing_statement() {
+    let (params, _file) = setup_test_db().await;
+
+    for payload in [
+        "SELECT 1; DELETE FROM users",
+        "SELECT * FROM users;DELETE FROM users;",
+        "SELECT 1 -- comment\n; DROP TABLE users",
+        "DELETE FROM users WHERE id = 1; DELETE FROM users",
+    ] {
+        let result = super::explain::explain_query(&params, payload).await;
+        assert!(result.is_err(), "{payload:?} must be refused");
+        assert_eq!(count_users(&params).await, 2, "{payload:?} ran a statement");
+    }
+}
+
+#[tokio::test]
+async fn explain_still_plans_a_single_statement() {
+    let (params, _file) = setup_test_db().await;
+
+    for query in [
+        "SELECT * FROM users",
+        "SELECT * FROM users;",
+        "DELETE FROM users WHERE id = 1",
+        "-- note\nUPDATE users SET name = 'x'",
+    ] {
+        let result = super::explain::explain_query(&params, query).await;
+        assert!(result.is_ok(), "{query:?}: {:?}", result.err());
+    }
+    // A planned DELETE/UPDATE is not executed.
+    assert_eq!(count_users(&params).await, 2);
 }

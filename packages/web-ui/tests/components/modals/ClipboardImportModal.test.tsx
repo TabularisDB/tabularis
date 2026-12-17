@@ -703,3 +703,336 @@ describe('ClipboardImportModal target schema', () => {
         );
     });
 });
+
+describe('ClipboardImportModal row modes', () => {
+    const tableColumn = (name: string, is_pk = false) => ({
+        name,
+        data_type: 'text',
+        is_pk,
+        is_nullable: !is_pk,
+        is_auto_increment: false,
+    });
+
+    const mockTable = (columns: ReturnType<typeof tableColumn>[], result = {}) =>
+        invokeMock.mockImplementation(async (command) => {
+            if (command === 'get_tables') return [{name: 'items'}];
+            if (command === 'get_columns') return columns;
+            if (command === 'execute_clipboard_import')
+                return {
+                    rows_inserted: 1,
+                    rows_updated: 0,
+                    rows_skipped: 0,
+                    table_created: false,
+                    ...result,
+                };
+            return [];
+        });
+
+    const appendToItems = async () => {
+        renderModal();
+        await screen.findByPlaceholderText('clipboardImport.tableNamePlaceholder');
+        fireEvent.click(screen.getByRole('button', {name: /clipboardImport\.appendTo/}));
+        fireEvent.click(
+            await screen.findByRole('button', {name: 'clipboardImport.selectTablePlaceholder'}),
+        );
+        fireEvent.click(await screen.findByRole('option', {name: 'items'}));
+    };
+
+    beforeEach(() => {
+        invokeMock.mockReset();
+        vi.mocked(readText).mockReset().mockResolvedValue('sku\tname\nKB-101\tMechanical Keyboard');
+    });
+
+    it('upserts by the primary key when that mode is chosen', async () => {
+        mockTable([tableColumn('sku', true), tableColumn('name')]);
+        await appendToItems();
+
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'clipboardImport.rowModeUpsert'}));
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                req: expect.objectContaining({
+                    create_table: false,
+                    row_mode: 'upsert',
+                    key_columns: ['sku'],
+                }),
+            }),
+        );
+    });
+
+    it('sends the row mode and key with an XLSX import', async () => {
+        vi.mocked(open).mockResolvedValue('/tmp/items.xlsx');
+        mockTable([tableColumn('sku', true), tableColumn('name')]);
+        const fallback = invokeMock.getMockImplementation()!;
+        invokeMock.mockImplementation(async (command, payload) => {
+            if (command === 'preview_xlsx_import')
+                return {
+                    sheets: ['Items'],
+                    selectedSheet: 'Items',
+                    headers: ['sku', 'name'],
+                    rows: [['KB-101', 'Mechanical Keyboard']],
+                    inferredColumns: ['sku', 'name'].map((name) => ({
+                        name,
+                        sqlType: 'TEXT',
+                        nullable: false,
+                        sampleValues: [],
+                        confidence: 'high',
+                    })),
+                    rowCount: 1,
+                    hasHeaderRow: true,
+                    warnings: [],
+                };
+            if (command === 'execute_xlsx_import')
+                return {rows_inserted: 0, rows_updated: 1, rows_skipped: 0, table_created: false};
+            return fallback(command, payload);
+        });
+
+        await appendToItems();
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.fileSource'}));
+        await screen.findByText('items.xlsx');
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'clipboardImport.rowModeUpsert'}));
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith(
+                'execute_xlsx_import',
+                {
+                    filePath: '/tmp/items.xlsx',
+                    req: expect.objectContaining({
+                        sheet_name: 'Items',
+                        create_table: false,
+                        row_mode: 'upsert',
+                        key_columns: ['sku'],
+                    }),
+                },
+                {deadlineMs: TABLE_TRANSFER_DEADLINE_MS},
+            ),
+        );
+    });
+
+    it('offers no row mode for a table without a primary or unique key', async () => {
+        mockTable([tableColumn('sku'), tableColumn('name')]);
+        await appendToItems();
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeEnabled(),
+        );
+
+        expect(screen.queryByRole('button', {name: 'clipboardImport.rowMode'})).toBeNull();
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                req: expect.objectContaining({row_mode: 'insert', key_columns: []}),
+            }),
+        );
+    });
+
+    it('blocks the import while a key column is not mapped', async () => {
+        vi.mocked(readText).mockResolvedValue('code\tname\nKB-101\tMechanical Keyboard');
+        mockTable([tableColumn('sku', true), tableColumn('name')]);
+        await appendToItems();
+
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'clipboardImport.rowModeUpdate'}));
+
+        expect(await screen.findByText('clipboardImport.keyNotMapped')).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeDisabled();
+    });
+
+    it('reports updated and skipped rows after a keyed import', async () => {
+        mockTable([tableColumn('sku', true), tableColumn('name')], {
+            rows_inserted: 0,
+            rows_updated: 1,
+        });
+        await appendToItems();
+
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'clipboardImport.rowModeUpdate'}));
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+
+        expect(await screen.findByText('clipboardImport.successByKey')).toBeInTheDocument();
+    });
+
+    it("does not offer the previous table's keys while another table loads", async () => {
+        let resolveOrders: (columns: ReturnType<typeof tableColumn>[]) => void = () => {};
+        invokeMock.mockImplementation(async (command, args) => {
+            if (command === 'get_tables') return [{name: 'items'}, {name: 'orders'}];
+            if (command === 'get_columns') {
+                if ((args as {tableName: string}).tableName === 'orders')
+                    return new Promise((resolve) => {
+                        resolveOrders = resolve;
+                    });
+                return [tableColumn('sku', true), tableColumn('name')];
+            }
+            return [];
+        });
+        await appendToItems();
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'clipboardImport.rowModeUpdate'}));
+
+        fireEvent.click(screen.getByRole('button', {name: 'items'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'orders'}));
+
+        await waitFor(() =>
+            expect(screen.queryByRole('button', {name: 'clipboardImport.rowMode'})).toBeNull(),
+        );
+        await act(async () => resolveOrders([tableColumn('sku', true), tableColumn('name')]));
+        expect(
+            await screen.findByRole('button', {name: 'clipboardImport.rowMode'}),
+        ).toHaveTextContent('clipboardImport.rowModeInsert');
+    });
+
+    it('keeps the import disabled while the chosen keyed mode waits for its table', async () => {
+        let itemsLoads = 0;
+        let resolveItemsReload: (columns: ReturnType<typeof tableColumn>[]) => void = () => {};
+        invokeMock.mockImplementation(async (command, args) => {
+            if (command === 'get_tables') return [{name: 'items'}, {name: 'orders'}];
+            if (command === 'get_columns') {
+                if ((args as {tableName: string}).tableName === 'items') {
+                    itemsLoads += 1;
+                    if (itemsLoads > 1)
+                        return new Promise((resolve) => {
+                            resolveItemsReload = resolve;
+                        });
+                }
+                return [tableColumn('sku', true), tableColumn('name')];
+            }
+            return [];
+        });
+        await appendToItems();
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'clipboardImport.rowModeUpdate'}));
+        expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeEnabled();
+
+        fireEvent.click(screen.getByRole('button', {name: 'items'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'orders'}));
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeEnabled(),
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'orders'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'items'}));
+        await waitFor(() => expect(itemsLoads).toBe(2));
+        expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeDisabled();
+
+        await act(async () => resolveItemsReload([tableColumn('sku', true), tableColumn('name')]));
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeEnabled(),
+        );
+        expect(
+            await screen.findByRole('button', {name: 'clipboardImport.rowMode'}),
+        ).toHaveTextContent('clipboardImport.rowModeUpdate');
+    });
+
+    it('does not fall back to insert when the chosen keyed mode has no key after a failed reload', async () => {
+        let itemsLoads = 0;
+        invokeMock.mockImplementation(async (command, args) => {
+            if (command === 'get_tables') return [{name: 'items'}, {name: 'orders'}];
+            if (command === 'get_columns') {
+                if ((args as {tableName: string}).tableName === 'items') {
+                    itemsLoads += 1;
+                    if (itemsLoads > 1) throw new Error('connection lost');
+                }
+                return [tableColumn('sku', true), tableColumn('name')];
+            }
+            if (command === 'execute_clipboard_import')
+                return {rows_inserted: 1, rows_updated: 0, rows_skipped: 0, table_created: false};
+            return [];
+        });
+        await appendToItems();
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'clipboardImport.rowModeUpdate'}));
+
+        fireEvent.click(screen.getByRole('button', {name: 'items'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'orders'}));
+        fireEvent.click(screen.getByRole('button', {name: 'orders'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'items'}));
+
+        await waitFor(() => expect(itemsLoads).toBe(2));
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeDisabled(),
+        );
+        expect(invokeMock).not.toHaveBeenCalledWith('execute_clipboard_import', expect.anything());
+    });
+
+    describe('when a reload changes the keys of the table', () => {
+        const uniqueIndex = (name: string, column_name: string) => ({
+            name,
+            column_name,
+            is_unique: true,
+            is_primary: false,
+            seq_in_index: 1,
+        });
+
+        // items has the primary key id and a unique index on sku. The second
+        // load of items (after a visit to orders) returns `reloadedIndexes`.
+        const chooseSkuThenReload = async (reloadedIndexes: ReturnType<typeof uniqueIndex>[]) => {
+            vi.mocked(readText).mockResolvedValue('id\tsku\temail\n2\tS2\te1@example.com');
+            let itemsIndexLoads = 0;
+            invokeMock.mockImplementation(async (command, args) => {
+                if (command === 'get_tables') return [{name: 'items'}, {name: 'orders'}];
+                if (command === 'get_columns')
+                    return [tableColumn('id', true), tableColumn('sku'), tableColumn('email')];
+                if (command === 'get_indexes') {
+                    if ((args as {tableName: string}).tableName !== 'items') return [];
+                    itemsIndexLoads += 1;
+                    return itemsIndexLoads > 1 ? reloadedIndexes : [uniqueIndex('z_sku', 'sku')];
+                }
+                if (command === 'execute_clipboard_import')
+                    return {
+                        rows_inserted: 0,
+                        rows_updated: 1,
+                        rows_skipped: 0,
+                        table_created: false,
+                    };
+                return [];
+            });
+            await appendToItems();
+            fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+            fireEvent.click(
+                await screen.findByRole('option', {name: 'clipboardImport.rowModeUpsert'}),
+            );
+            fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.matchKey'}));
+            fireEvent.click(
+                (await screen.findAllByRole('option', {name: 'clipboardImport.matchKeyOption'}))[1],
+            );
+
+            fireEvent.click(screen.getByRole('button', {name: 'items'}));
+            fireEvent.click(await screen.findByRole('option', {name: 'orders'}));
+            fireEvent.click(screen.getByRole('button', {name: 'orders'}));
+            fireEvent.click(await screen.findByRole('option', {name: 'items'}));
+            await waitFor(() => expect(itemsIndexLoads).toBe(2));
+        };
+
+        it('keeps matching by the chosen key when a new key sorts before it', async () => {
+            // a_email sorts before z_sku, so the keys become [id, email, sku].
+            await chooseSkuThenReload([
+                uniqueIndex('a_email', 'email'),
+                uniqueIndex('z_sku', 'sku'),
+            ]);
+            await waitFor(() =>
+                expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeEnabled(),
+            );
+            fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+
+            await waitFor(() =>
+                expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                    req: expect.objectContaining({row_mode: 'upsert', key_columns: ['sku']}),
+                }),
+            );
+        });
+
+        it('blocks the import when the chosen key is gone', async () => {
+            await chooseSkuThenReload([uniqueIndex('a_email', 'email')]);
+            await screen.findByRole('button', {name: 'clipboardImport.matchKey'});
+
+            expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeDisabled();
+            expect(invokeMock).not.toHaveBeenCalledWith(
+                'execute_clipboard_import',
+                expect.anything(),
+            );
+        });
+    });
+});

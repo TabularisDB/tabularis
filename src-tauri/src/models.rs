@@ -336,7 +336,7 @@ pub struct ConnectionParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_namespace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub k8s_resource_type: Option<String>, // "service" or "pod"
+    pub k8s_resource_type: Option<String>, // one of `k8s_tunnel::RESOURCE_TYPES`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_resource_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -550,7 +550,7 @@ pub struct K8sConnection {
     pub name: String,
     pub context: String,
     pub namespace: String,
-    pub resource_type: String, // "service" or "pod"
+    pub resource_type: String, // one of `k8s_tunnel::RESOURCE_TYPES`
     pub resource_name: String,
     pub port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -701,6 +701,14 @@ pub struct Index {
     pub seq_in_index: i32,
     #[serde(default)]
     pub is_expression: bool,
+    /// The index covers only the rows its `WHERE` clause matches (a partial
+    /// index in PostgreSQL and SQLite).
+    #[serde(default)]
+    pub is_partial: bool,
+    /// Prefix length in characters/bytes when the index covers only a
+    /// leading prefix of the column (e.g. `UNIQUE (code(3))` in MySQL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_length: Option<i32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -937,6 +945,64 @@ pub struct ServerSession {
     pub query: Option<String>,
     #[serde(default)]
     pub is_current: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockingWaitsStatus {
+    Available,
+    Unsupported,
+    InsufficientPrivileges,
+    Unavailable,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSessionWait {
+    pub waiting_session_id: String,
+    pub blocking_session_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSessionWaitsResult {
+    pub status: BlockingWaitsStatus,
+    #[serde(default)]
+    pub waits: Vec<ServerSessionWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl ServerSessionWaitsResult {
+    pub fn available(waits: Vec<ServerSessionWait>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::Available,
+            waits,
+            message: None,
+        }
+    }
+
+    pub fn unsupported() -> Self {
+        Self {
+            status: BlockingWaitsStatus::Unsupported,
+            waits: Vec::new(),
+            message: None,
+        }
+    }
+
+    pub fn insufficient_privileges(message: Option<String>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::InsufficientPrivileges,
+            waits: Vec::new(),
+            message,
+        }
+    }
+
+    pub fn unavailable(message: Option<String>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::Unavailable,
+            waits: Vec::new(),
+            message,
+        }
+    }
 }
 
 /// The privilege keywords a driver accepts in `apply_db_user_privileges`,

@@ -400,6 +400,8 @@ async fn collected_secrets_include_every_stored_credential_kind() {
         authorization: AuthorizationLevel::Session,
         session_id: None,
         lease: Default::default(),
+        principal: None,
+        grant_epoch: None,
     };
     let values = server
         .application
@@ -628,6 +630,7 @@ fn options(
         allowed_origins: Vec::new(),
         allow_high_risk,
         connection_policy: policy,
+        access_scope: crate::application::AccessScope::Instance,
         server_file_browser_roots: Vec::new(),
         application: Arc::new(RuntimeApplicationApi::new(
             RuntimeContext::new(

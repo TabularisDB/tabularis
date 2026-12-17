@@ -1,18 +1,22 @@
+use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
+
 use super::{
     build_paginated_query, build_paginated_query_for, calculate_query_timing,
-    calculate_query_timing_from_start, decode_blob_wire_format, encode_blob, encode_blob_full,
-    full_type_if_distinct, has_unread_row_limit, i64_to_json, is_explainable_query,
-    is_explainable_query_for, is_select_query, is_select_query_for, parse_unsafe_bigint_string,
-    returns_result_set, returns_result_set_for, strip_leading_sql_comments,
-    strip_leading_sql_comments_for, strip_limit_offset, transaction_effect, u64_to_json, ScanRules,
-    TransactionEffect, DEFAULT_MAX_BLOB_SIZE, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT,
-    MAX_BLOB_PREVIEW_SIZE,
+    calculate_query_timing_from_start, check_explainable_statement,
+    check_explainable_statement_for_dialect, decode_blob_wire_format, encode_blob,
+    encode_blob_full, full_type_if_distinct, has_unread_row_limit, i64_to_json,
+    is_explainable_query, is_explainable_query_for, is_select_query, is_select_query_for,
+    parse_unsafe_bigint_string, returns_result_set, returns_result_set_for,
+    strip_leading_sql_comments, strip_leading_sql_comments_for, strip_limit_offset,
+    transaction_effect, u64_to_json, ScanRules, TransactionEffect, DEFAULT_MAX_BLOB_SIZE,
+    JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT, MAX_BLOB_PREVIEW_SIZE,
 };
 
 const MYSQL: ScanRules = ScanRules {
     hash_comments: true,
     line_comment_requires_space: true,
     backslash_escapes: true,
+    dollar_quoting: false,
     negative_limit_unbounded: false,
 };
 
@@ -20,7 +24,13 @@ const POSTGRES_SQLITE: ScanRules = ScanRules {
     hash_comments: false,
     line_comment_requires_space: false,
     backslash_escapes: false,
+    dollar_quoting: false,
     negative_limit_unbounded: false,
+};
+
+const POSTGRES: ScanRules = ScanRules {
+    dollar_quoting: true,
+    ..POSTGRES_SQLITE
 };
 
 /// SQLite's rules: as [`POSTGRES_SQLITE`], and a negative LIMIT is no limit.
@@ -736,6 +746,113 @@ fn test_build_paginated_query_honors_user_limit_after_backslash_quoted_string() 
     assert_eq!(
         result,
         r"SELECT 'it\'s LIMIT 5' AS label FROM t LIMIT 50 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_honors_user_limit_after_quoted_parenthesis_in_parens() {
+    // A parenthesis inside a double-quoted or backtick-quoted string within
+    // `(...)` used to end (or never end) the group, so the user's LIMIT was
+    // not found and a second LIMIT was appended.
+    for (q, expected) in [
+        (
+            r#"SELECT CONCAT(name, ")") FROM t LIMIT 5"#,
+            r#"SELECT CONCAT(name, ")") FROM t LIMIT 5 OFFSET 0"#,
+        ),
+        (
+            r#"SELECT * FROM t WHERE c IN ("(") LIMIT 5"#,
+            r#"SELECT * FROM t WHERE c IN ("(") LIMIT 5 OFFSET 0"#,
+        ),
+        (
+            "SELECT * FROM t WHERE c IN (`a)`) LIMIT 5",
+            "SELECT * FROM t WHERE c IN (`a)`) LIMIT 5 OFFSET 0",
+        ),
+        (
+            r#"SELECT * FROM (SELECT "a)""b" FROM t) s LIMIT 5 OFFSET 2"#,
+            r#"SELECT * FROM (SELECT "a)""b" FROM t) s LIMIT 5 OFFSET 2"#,
+        ),
+    ] {
+        assert_eq!(build_paginated_query(q, 100, 1), expected, "{q}");
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+            expected,
+            "{q}"
+        );
+    }
+}
+
+#[test]
+fn test_build_paginated_query_reads_backslash_escapes_in_parens_by_dialect() {
+    // MySQL: `\"` and `\'` escape the quote, so the string goes on to the real
+    // closing quote and the group ends at the real `)`.
+    for q in [
+        r#"SELECT CONCAT("a\"b", name) FROM t LIMIT 5"#,
+        r"SELECT CONCAT('it\'s', name) FROM t LIMIT 5",
+        r#"SELECT CONCAT("a)\"b", name) FROM t LIMIT 5"#,
+    ] {
+        let expected = q.replace("LIMIT 5", "LIMIT 5 OFFSET 0");
+        assert_eq!(build_paginated_query_for(q, 100, 1, MYSQL), expected, "{q}");
+    }
+    // PostgreSQL and SQLite: a backslash is an ordinary character, so `'a\'`
+    // is a whole string and the `)` after it closes the group.
+    let q = r"SELECT * FROM t WHERE c IN ('a\') LIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+        r"SELECT * FROM t WHERE c IN ('a\') LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_honors_mysql_limit_without_backslash_escapes() {
+    let rules = ScanRules {
+        backslash_escapes: false,
+        ..MYSQL
+    };
+    assert_eq!(
+        build_paginated_query_for(r"SELECT LENGTH('a\') LIMIT 5", 100, 1, rules),
+        r"SELECT LENGTH('a\') LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_skips_postgres_dollar_quotes() {
+    // A quote, parenthesis or LIMIT inside a dollar-quoted string is data, so
+    // the user's own LIMIT is still found and no second LIMIT is appended.
+    for q in [
+        r#"SELECT length($$a"b$$) LIMIT 5"#,
+        "SELECT length($$a)b$$) LIMIT 5",
+        r#"SELECT length($fn$a"b$fn$) LIMIT 5"#,
+        "SELECT $$ LIMIT 1 $$ AS s LIMIT 5",
+        "SELECT ($tag$ $$ ) $tag$) LIMIT 5",
+    ] {
+        let expected = q.replace(" LIMIT 5", " LIMIT 5 OFFSET 0");
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, POSTGRES),
+            expected,
+            "{q}"
+        );
+    }
+    // `$1` is a parameter and `a$b` an identifier, not dollar quotes.
+    assert_eq!(
+        build_paginated_query_for("SELECT * FROM t WHERE id = $1 LIMIT 5", 100, 1, POSTGRES),
+        "SELECT * FROM t WHERE id = $1 LIMIT 5 OFFSET 0"
+    );
+    assert_eq!(
+        build_paginated_query_for("SELECT a$b$ FROM t LIMIT 5", 100, 1, POSTGRES),
+        "SELECT a$b$ FROM t LIMIT 5 OFFSET 0"
+    );
+    // In MySQL `$` belongs to identifiers: `$$` is no quote there.
+    assert_eq!(
+        build_paginated_query_for("SELECT a$$b FROM t LIMIT 5", 100, 1, MYSQL),
+        "SELECT a$$b FROM t LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_keeps_sqlite_dollar_parameter() {
+    assert_eq!(
+        build_paginated_query_for("SELECT $tag$ LIMIT 5", 100, 1, SQLITE),
+        "SELECT $tag$ LIMIT 5 OFFSET 0"
     );
 }
 
@@ -1829,4 +1946,75 @@ fn full_type_if_distinct_trims_the_kept_value() {
         full_type_if_distinct("char", Some(" char(10) ".into())),
         Some("char(10)".into())
     );
+}
+
+#[test]
+fn check_explainable_statement_accepts_one_explainable_statement() {
+    for dialect in [SqlDialect::Sqlite, SqlDialect::Mysql, SqlDialect::Postgres] {
+        for query in [
+            "SELECT * FROM users",
+            "SELECT 1;",
+            "DELETE FROM users WHERE id = 1;  ",
+            "-- note\nUPDATE users SET name = 'a;b'",
+            "SELECT ';' AS semi",
+        ] {
+            assert!(
+                check_explainable_statement_for_dialect(query, dialect, false).is_ok(),
+                "{dialect:?} {query:?}"
+            );
+        }
+    }
+    assert!(
+        check_explainable_statement_for_dialect("# note\nSELECT 1", SqlDialect::Mysql, true)
+            .is_ok()
+    );
+}
+
+#[test]
+fn check_explainable_statement_refuses_a_second_statement() {
+    for (dialect, query) in [
+        (SqlDialect::Sqlite, "SELECT 1; DELETE FROM users"),
+        (SqlDialect::Sqlite, "SELECT 1;DELETE FROM users;"),
+        (SqlDialect::Mysql, "SELECT 1 # '\n; DROP TABLE users"),
+        (SqlDialect::Mysql, "SELECT 'a\\'; DROP TABLE users; -- '"),
+        (
+            SqlDialect::Postgres,
+            "SELECT 1; SELECT pg_terminate_backend(1)",
+        ),
+    ] {
+        let error = check_explainable_statement_for_dialect(query, dialect, true).unwrap_err();
+        assert!(
+            error.contains("single statement"),
+            "{dialect:?} {query:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn check_explainable_statement_refuses_executing_prefixes() {
+    for query in [
+        "ANALYZE DELETE FROM users",
+        "ANALYZE SELECT 1",
+        "EXPLAIN ANALYZE DELETE FROM users",
+        "CREATE TABLE t (id INT)",
+        "",
+    ] {
+        assert!(
+            check_explainable_statement_for_dialect(query, SqlDialect::Mysql, true).is_err(),
+            "{query:?}"
+        );
+    }
+}
+
+#[test]
+fn check_explainable_statement_uses_the_driver_capabilities() {
+    let mysql = DriverCapabilities {
+        sql_dialect: Some(SqlDialect::Mysql),
+        ..Default::default()
+    };
+    assert!(check_explainable_statement("SELECT 1", &mysql).is_ok());
+    assert!(check_explainable_statement("SELECT 1 # '\n; DELETE FROM t", &mysql).is_err());
+    // No dialect: every lexer profile, so the strictest reading wins.
+    let unknown = DriverCapabilities::default();
+    assert!(check_explainable_statement("SELECT 1; DELETE FROM t", &unknown).is_err());
 }

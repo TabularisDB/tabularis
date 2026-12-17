@@ -155,6 +155,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
 | `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
+| `server_session_blocking_chains` | bool | `true` if the driver supports reporting session-to-session lock wait relationships via `list_server_session_waits` so the Sessions view can trace blocking chains. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
 | `folder_based` | bool | `true` for plugins that connect to a directory rather than a single file (e.g. CSV plugin). Replaces host/port with a folder picker. |
@@ -1521,6 +1522,30 @@ Terminate a server session (e.g. `KILL CONNECTION <id>` in MySQL, `pg_terminate_
 **Params:** `{ "params": ConnectionParams, "session_id": string }`
 
 **Result:** `null`
+
+---
+
+#### `list_server_session_waits`
+
+Optional read-only RPC gated by `capabilities.server_session_blocking_chains: true`. Returns current waiter-to-blocker session ID relationships so Tabularis can trace blocking chains in the **Sessions** view. Drivers that do not declare `server_session_blocking_chains: true` are never called and inherit `status: "unsupported"` from the host.
+
+**Params:** `{ "params": ConnectionParams }`
+
+**Result:**
+```json
+{
+  "status": "available",
+  "waits": [
+    {
+      "waiting_session_id": "21",
+      "blocking_session_id": "14"
+    }
+  ],
+  "message": null
+}
+```
+
+`status` is one of `"available"`, `"unsupported"`, `"insufficient_privileges"`, or `"unavailable"`. Omit self-edges and the observer connection's own ID, and deduplicate `(waiting_session_id, blocking_session_id)` pairs.
 
 ---
 

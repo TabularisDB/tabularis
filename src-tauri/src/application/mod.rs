@@ -1,3 +1,4 @@
+pub mod access_control;
 pub mod ai;
 pub mod api;
 pub mod connection_files;
@@ -11,6 +12,7 @@ pub mod dml_preview;
 pub mod file_transfers;
 pub mod generic_exports;
 pub mod host_settings;
+pub mod import_row_modes;
 pub mod linked_folder_git;
 pub mod linked_folder_search;
 pub mod linked_folders;
@@ -43,6 +45,11 @@ pub mod tunnels;
 pub mod ui_state;
 pub mod xlsx_import;
 
+pub use access_control::{
+    AccessGrant, AccessGrantKey, AccessGrantStore, AccessScope, AuthenticatedPrincipal,
+    ConnectionAccessTarget, DatabaseCheck, GrantCommitOutcome, GrantFilter, GrantMutationKind,
+    TENANT_ACCESS_DENIED,
+};
 pub use api::{
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel, RequestLease,
     RuntimeApplicationApi,

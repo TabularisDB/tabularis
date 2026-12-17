@@ -5,6 +5,8 @@ import {
     ChevronUp,
     ChevronDown,
     ChevronRight,
+    ArrowUpToLine,
+    ArrowDownToLine,
     Trash2,
     Play,
     ListStart,
@@ -27,6 +29,7 @@ import type {NotebookCellType} from '@/types/notebook';
 import type {AliasChangeCheck} from '@/utils/notebookAlias';
 import {CellNameAiButton} from './CellNameAiButton';
 import {CellAliasEditor} from './CellAliasEditor';
+import {aliasReference} from '@/utils/notebookAlias';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
@@ -44,6 +47,12 @@ interface NotebookCellHeaderProps {
     canDuplicate?: boolean;
     onRun?: () => void;
     onRunAffected?: () => void;
+    /** Run the enabled SQL cells before this one; disabled when `canRunAbove` is false. */
+    onRunAbove?: () => void;
+    canRunAbove?: boolean;
+    /** Run the enabled SQL cells after this one; disabled when `canRunBelow` is false. */
+    onRunBelow?: () => void;
+    canRunBelow?: boolean;
     isRunBusy?: boolean;
     runDisabled?: boolean;
     onTogglePreview?: () => void;
@@ -139,6 +148,10 @@ export function NotebookCellHeader({
     canDuplicate = true,
     onRun,
     onRunAffected,
+    onRunAbove,
+    canRunAbove,
+    onRunBelow,
+    canRunBelow,
     isRunBusy,
     runDisabled,
     onTogglePreview,
@@ -204,6 +217,24 @@ export function NotebookCellHeader({
           ? t('editor.notebook.execution.busy')
           : undefined;
     const affectedLabel = t('editor.notebook.execution.runAffected');
+    const ranges = [
+        {
+            key: 'above',
+            onClick: onRunAbove,
+            available: canRunAbove,
+            label: t('editor.notebook.execution.runAbove'),
+            none: t('editor.notebook.execution.noneAbove'),
+            Icon: ArrowUpToLine,
+        },
+        {
+            key: 'below',
+            onClick: onRunBelow,
+            available: canRunBelow,
+            label: t('editor.notebook.execution.runBelow'),
+            none: t('editor.notebook.execution.noneBelow'),
+            Icon: ArrowDownToLine,
+        },
+    ];
     const queryPlanToggleLabel = t(
         isQueryPlanVisible ? 'editor.notebook.hideQueryPlan' : 'editor.notebook.toggleQueryPlan',
     );
@@ -220,6 +251,17 @@ export function NotebookCellHeader({
             showToast(t('editor.notebook.copySourceFailed'), {kind: 'error'});
         }
     }, [cellContent, platform, showToast, t]);
+
+    const copyReference = useCallback(async () => {
+        if (!cellAlias) return;
+
+        try {
+            await platform.writeClipboard(aliasReference(cellAlias));
+            showToast(t('editor.notebook.alias.copiedReference'), {kind: 'success'});
+        } catch {
+            showToast(t('editor.notebook.alias.copyReferenceFailed'), {kind: 'error'});
+        }
+    }, [cellAlias, platform, showToast, t]);
 
     const updateDbDropdownPosition = useCallback(() => {
         if (dbButtonRef.current) {
@@ -320,7 +362,11 @@ export function NotebookCellHeader({
                     </button>
                 )}
                 {cellType === 'sql' && onAliasCommit && (
-                    <CellAliasEditor alias={cellAlias} onCommit={onAliasCommit} />
+                    <CellAliasEditor
+                        alias={cellAlias}
+                        onCommit={onAliasCommit}
+                        onCopyReference={() => void copyReference()}
+                    />
                 )}
                 {cellContent && (
                     <CellNameAiButton content={cellContent} onNameGenerated={onNameChange} />
@@ -412,6 +458,28 @@ export function NotebookCellHeader({
                         <ListStart size={14} aria-hidden="true" />
                     </ActionButton>
                 )}
+
+                {showSecondary &&
+                    ranges.map(
+                        ({key, onClick, available, label, none, Icon}) =>
+                            onClick && (
+                                <ActionButton
+                                    key={key}
+                                    onClick={onClick}
+                                    title={
+                                        isRunBusy
+                                            ? t('editor.notebook.execution.busy')
+                                            : available
+                                              ? label
+                                              : none
+                                    }
+                                    ariaLabel={label}
+                                    disabled={!available || isRunBusy || runDisabled}
+                                >
+                                    <Icon size={14} aria-hidden="true" />
+                                </ActionButton>
+                            ),
+                    )}
 
                 {showSecondary && cellType === 'sql' && onToggleParallel && (
                     <button

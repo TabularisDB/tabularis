@@ -244,6 +244,7 @@ export function ResultEntryContent({
                     config={chartState.config}
                     onConfigChange={chartState.setConfig}
                     onShowGrid={() => chartState.setView('grid')}
+                    connectionId={connectionId}
                 />
             ) : (
                 <div className="flex-1 min-h-0 overflow-hidden">

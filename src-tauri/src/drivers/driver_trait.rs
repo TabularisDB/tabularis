@@ -9,7 +9,8 @@ use std::str::FromStr;
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
-    RoutineParameter, ServerSession, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    RoutineParameter, ServerSession, ServerSessionWaitsResult, TableColumn, TableInfo, TableSchema,
+    TriggerInfo, ViewInfo,
 };
 
 /// One column of a [`CopyRows`] page: its name and the driver's own type name
@@ -296,6 +297,9 @@ pub struct DriverCapabilities {
     pub user_management: bool,
     #[serde(default, alias = "serverSessions")]
     pub server_sessions: bool,
+    /// Supports reporting lock-wait blocking relationships between server sessions.
+    #[serde(default, alias = "serverSessionBlockingChains")]
+    pub server_session_blocking_chains: bool,
     /// Supports managing stored routines (run with parameters, create from
     /// template, edit definition, drop). Requires `routines` to be useful;
     /// plugins opt in via their manifest. Defaults to `false`.
@@ -1111,6 +1115,71 @@ pub trait DatabaseDriver: Send + Sync {
     /// connections have nothing to do.
     async fn release_session(&self, _session_id: &str) {}
 
+    /// Runs `queries` in one transaction: either all of them apply, or none
+    /// does and the first failure is returned. Returns one result per query.
+    ///
+    /// The default opens the transaction under a session of its own, runs
+    /// each query there with [`Self::execute_query_in_session`] and ends it
+    /// with `COMMIT` or `ROLLBACK`, so it needs a driver that keeps a
+    /// session's connection while its transaction is open. A driver that does
+    /// not is refused after the `BEGIN`, before any of `queries` runs. A query
+    /// after which the session reports no open transaction stops the run with
+    /// an error. Queries go one by one, not through
+    /// [`Self::execute_batch_in_session`], whose fallback for plugins without
+    /// `execute_query_batch` runs them outside the session. Drivers that run a
+    /// whole batch on one connection override this to stop at the first failure.
+    async fn execute_in_transaction(
+        &self,
+        params: &ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+    ) -> Result<Vec<QueryResult>, String> {
+        let session = format!("transaction-{}", uuid::Uuid::new_v4());
+        let begin = match self.manifest().capabilities.sql_dialect {
+            Some(SqlDialect::Mssql) => "BEGIN TRANSACTION",
+            _ => "BEGIN",
+        };
+        let outcome = async {
+            let (_, in_transaction) = self
+                .execute_query_in_session(params, begin, None, 1, schema, Some(&session))
+                .await?;
+            if !in_transaction {
+                return Err(format!(
+                    "{} keeps no transaction open across statements",
+                    self.manifest().name
+                ));
+            }
+            let mut applied = Vec::with_capacity(queries.len());
+            for query in queries {
+                let error = match self
+                    .execute_query_in_session(params, query, None, 1, schema, Some(&session))
+                    .await
+                {
+                    Ok((result, true)) => {
+                        applied.push(result);
+                        continue;
+                    }
+                    Ok((_, false)) => format!(
+                        "{} ended the transaction during an import statement; \
+                         statements before it may have been committed",
+                        self.manifest().name
+                    ),
+                    Err(error) => error,
+                };
+                let _ = self
+                    .execute_query_in_session(params, "ROLLBACK", None, 1, schema, Some(&session))
+                    .await;
+                return Err(error);
+            }
+            self.execute_query_in_session(params, "COMMIT", None, 1, schema, Some(&session))
+                .await?;
+            Ok(applied)
+        }
+        .await;
+        self.release_session(&session).await;
+        outcome
+    }
+
     /// Lossless page of a `SELECT`, for table-to-table copy. Only called when
     /// `capabilities.table_copy` is set. `session_id` pins one snapshot (and
     /// one cursor) across pages; the caller releases it with
@@ -1493,6 +1562,13 @@ pub trait DatabaseDriver: Send + Sync {
         _params: &ConnectionParams,
     ) -> Result<Vec<ServerSession>, String> {
         Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn list_server_session_waits(
+        &self,
+        _params: &ConnectionParams,
+    ) -> Result<ServerSessionWaitsResult, String> {
+        Ok(ServerSessionWaitsResult::unsupported())
     }
 
     async fn cancel_server_session(
