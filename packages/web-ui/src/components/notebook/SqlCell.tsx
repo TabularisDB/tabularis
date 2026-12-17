@@ -25,6 +25,8 @@ interface SqlCellProps {
     isInputOutdated?: boolean;
     /** A referenced cell loaded only part of its rows. */
     isInputPartial?: boolean;
+    /** The SQL that ran, with the notebook parameters filled in. */
+    checkedSql?: string;
     connectionId: string;
     explainQuery?: ResolvedQuery;
     explainError?: string;
@@ -47,6 +49,7 @@ export function SqlCell({
     onRowCountCheckChange,
     isInputOutdated,
     isInputPartial,
+    checkedSql,
     connectionId,
     explainQuery,
     explainError,
@@ -97,7 +100,7 @@ export function SqlCell({
                 isKpiVisible={cell.isKpiVisible}
                 onToggleKpiVisible={onToggleKpiVisible}
                 rowCountCheck={cell.rowCountCheck}
-                sql={cell.content}
+                sql={checkedSql ?? cell.content}
                 onRowCountCheckChange={onRowCountCheckChange}
                 isDisabled={cell.isDisabled}
                 isOutdated={isCellOutputOutdated(cell, isInputOutdated)}

@@ -107,6 +107,11 @@ describe('evaluateRowCountCheck', () => {
             [changed, 'WITH old AS (SELECT 1) DELETE FROM t'],
             [noRows, 'WITH old AS (SELECT 1) DELETE FROM t WHERE false'],
             [noRows, 'SELECT * INTO backup FROM t WHERE false'],
+            // SQLite: setting a pragma returns nothing.
+            [noRows, 'PRAGMA user_version = 1'],
+            [noRows, '-- bump\nPRAGMA main.user_version=2;'],
+            // MySQL: a `#` comment before a write.
+            [noRows, '# archive\nUPDATE t SET x = 1 WHERE false'],
         ];
         for (const [result, sql] of cases) {
             for (const check of [zero, atLeastOne, exactly(0)]) {
@@ -115,6 +120,20 @@ describe('evaluateRowCountCheck', () => {
                     reason: 'noResultSet',
                 });
             }
+        }
+    });
+
+    it('counts an empty read as zero rows after a MySQL comment or as a pragma query', () => {
+        const empty: QueryResult = {columns: [], rows: [], affected_rows: 0};
+        for (const sql of [
+            '# orphans\nSELECT * FROM t WHERE false',
+            'PRAGMA foreign_key_check',
+            "PRAGMA index_list('t')",
+        ]) {
+            expect(evaluateRowCountCheck(zero, empty, sql)).toEqual({
+                status: 'passed',
+                observed: 0,
+            });
         }
     });
 

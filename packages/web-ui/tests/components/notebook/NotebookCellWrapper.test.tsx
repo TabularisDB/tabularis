@@ -52,8 +52,10 @@ vi.mock('@/components/notebook/SqlCellEditor', () => ({
     ),
 }));
 vi.mock('@/components/notebook/SqlCellResult', () => ({
-    SqlCellResult: ({onRowCountCheckChange}: ComponentProps<typeof SqlCellResult>) => (
-        <button onClick={() => onRowCountCheckChange?.({kind: 'zero'})}>Expect no rows</button>
+    SqlCellResult: ({onRowCountCheckChange, sql}: ComponentProps<typeof SqlCellResult>) => (
+        <button data-sql={sql} onClick={() => onRowCountCheckChange?.({kind: 'zero'})}>
+            Expect no rows
+        </button>
     ),
 }));
 vi.mock('@/components/explain/VisualExplainView', () => ({
@@ -683,5 +685,15 @@ describe('NotebookCellWrapper row count check', () => {
         expect(props.onUpdate).toHaveBeenCalledWith({rowCountCheck: {kind: 'zero'}});
         expect(props.onRun).not.toHaveBeenCalled();
         expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    it('judges the result on the SQL with its parameters filled in', async () => {
+        const props = makeProps();
+        const {rerender} = render(<NotebookCellWrapper {...props} />);
+        await settle();
+        const result = () => screen.getByRole('button', {name: 'Expect no rows'});
+        expect(result()).toHaveAttribute('data-sql', 'SELECT * FROM widgets');
+        rerender(<NotebookCellWrapper {...props} checkedSql="SELECT * FROM gadgets" />);
+        expect(result()).toHaveAttribute('data-sql', 'SELECT * FROM gadgets');
     });
 });

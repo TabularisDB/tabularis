@@ -268,6 +268,19 @@ describe('findCellsWithPartialInputs', () => {
         const cells = [sql('a', 'SELECT * FROM {{cell_2}}'), sql('b', 'SELECT * FROM {{cell_1}}')];
         expect(find(cells)).toEqual(new Set());
     });
+
+    it('follows a reference that a parameter fills in', () => {
+        const cells = [sql('base', 'SELECT * FROM big'), sql('check', 'SELECT * FROM @source')];
+        expect(find(cells)).toEqual(new Set());
+        const found = findCellsWithPartialInputs(
+            cells,
+            ['check'],
+            (c) => partial.has(c.id),
+            undefined,
+            (text) => text.replace('@source', '{{cell_1}}'),
+        );
+        expect(found).toEqual(new Set(['check']));
+    });
 });
 
 describe('findCellsWithOutdatedInputs', () => {
@@ -312,5 +325,18 @@ describe('findCellsWithOutdatedInputs', () => {
         ];
         // Returns instead of looping; a cell that never ran has no output to judge.
         expect(find(cells).has('fresh')).toBe(false);
+    });
+
+    it('follows a reference that a parameter fills in', () => {
+        const cells = [cell('source', 'SELECT 1', 30), cell('check', 'SELECT * FROM @source', 20)];
+        expect(find(cells)).toEqual(new Set());
+        const found = findCellsWithOutdatedInputs(
+            cells,
+            ['check'],
+            () => false,
+            undefined,
+            (text) => text.replace('@source', '{{cell_1}}'),
+        );
+        expect(found).toEqual(new Set(['check']));
     });
 });

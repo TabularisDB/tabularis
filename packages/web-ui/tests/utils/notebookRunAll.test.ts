@@ -17,11 +17,15 @@ function makeCell(input: Partial<NotebookCell> & {id: string}): NotebookCell {
     return {type: 'sql', content: 'SELECT 1', ...input};
 }
 
-function plan(cells: NotebookCell[], request: NotebookRunRequest = {mode: 'all'}) {
+function plan(
+    cells: NotebookCell[],
+    request: NotebookRunRequest = {mode: 'all'},
+    prepare = (sql: string) => sql,
+) {
     const outcome = buildNotebookExecutionPlan({
         cells,
         request,
-        prepare: (sql) => ({sql, errors: []}),
+        prepare: (sql) => ({sql: prepare(sql), errors: []}),
         fallbackSchema: 'main',
         schemaIsDatabase: true,
         canReuse: () => true,
@@ -495,6 +499,34 @@ describe('notebookRunAll', () => {
             });
             expect(result.checks).toMatchObject([
                 {cellId: 'orphans', verdict: {status: 'inconclusive', reason: 'partialInput'}},
+            ]);
+        });
+
+        it('reads the SQL with its parameters filled in, as it ran', async () => {
+            // @source names the first cell; @query is a whole read.
+            const fill = (sql: string) =>
+                sql.replace('@source', '{{cell_1}}').replace('@query', 'SELECT * FROM t');
+            const cells = [
+                makeCell({id: 'big'}),
+                makeCell({
+                    id: 'orphans',
+                    content: 'SELECT * FROM @source',
+                    rowCountCheck: {kind: 'zero'},
+                }),
+                makeCell({id: 'none', content: '@query', rowCountCheck: {kind: 'zero'}}),
+            ];
+            const result = await executeNotebookPlan(plan(cells, {mode: 'all'}, fill), {
+                stopOnError: false,
+                readCells: () => cells,
+                prepare: fill,
+                execute: async ({cell}: {cell: NotebookCell}) =>
+                    cell.id === 'big'
+                        ? {kind: 'success', result: {...cachedResult, rows: [[1]], truncated: true}}
+                        : {kind: 'success', result: {columns: [], rows: [], affected_rows: 0}},
+            });
+            expect(result.checks).toMatchObject([
+                {cellId: 'orphans', verdict: {status: 'inconclusive', reason: 'partialInput'}},
+                {cellId: 'none', verdict: {status: 'passed', observed: 0}},
             ]);
         });
 

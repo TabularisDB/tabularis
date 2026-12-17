@@ -32,6 +32,7 @@ import {
 import {
     findCellsWithOutdatedInputs,
     findCellsWithPartialInputs,
+    referencedCellIds,
 } from '@/utils/notebookDependencies';
 import {isPartialResult} from '@/utils/notebookRowCountCheck';
 import {
@@ -442,6 +443,11 @@ function NotebookContent({
         }
         return set;
     }, [executedParamsByCell, currentParamsSignature]);
+    // A parameter can hold a cell reference, so the checks read the SQL that runs.
+    const prepareCheckedSql = useCallback(
+        (sql: string) => (params.length ? resolveParams(sql, params, sqlDialect).sql : sql),
+        [params, sqlDialect],
+    );
     // Only a row count check needs to know that a referenced cell changed since
     // the cell ran, so notebooks without checks skip the walk.
     const notebookCells = notebook?.cells;
@@ -449,14 +455,37 @@ function NotebookContent({
         const all = notebookCells ?? [];
         const checked = all.filter((cell) => cell.rowCountCheck).map((cell) => cell.id);
         if (checked.length === 0) return outdatedCellIds;
+        // What a result was built from, while this session remembers it: a result
+        // restored from history, or a reference that now reaches a moved cell,
+        // no longer matches the cell as it stands.
+        const builtFromOtherInputs = (cell: NotebookCell): boolean => {
+            const ran = cell.result && cachedRunInputs.get(cell.result);
+            if (!ran) return false;
+            if (ran.sql !== prepareCheckedSql(cell.content.trim())) return true;
+            const ids = referencedCellIds(all, all.indexOf(cell), sqlDialect, prepareCheckedSql);
+            return (
+                ids.length !== ran.prerequisites.length ||
+                ran.prerequisites.some(
+                    (input) =>
+                        !ids.includes(input.id) ||
+                        all.find((other) => other.id === input.id)?.result !== input.result,
+                )
+            );
+        };
+        const ownOutdated = (cell: NotebookCell) =>
+            isCellOutputOutdated(cell, outdatedCellIds.has(cell.id)) || builtFromOtherInputs(cell);
         const upstream = findCellsWithOutdatedInputs(
             all,
             checked,
-            (cell) => isCellOutputOutdated(cell, outdatedCellIds.has(cell.id)),
+            ownOutdated,
             sqlDialect,
+            prepareCheckedSql,
         );
-        return new Set([...outdatedCellIds, ...upstream]);
-    }, [notebookCells, outdatedCellIds, sqlDialect]);
+        const rebound = all
+            .filter((cell) => cell.rowCountCheck && builtFromOtherInputs(cell))
+            .map((cell) => cell.id);
+        return new Set([...outdatedCellIds, ...upstream, ...rebound]);
+    }, [notebookCells, outdatedCellIds, sqlDialect, prepareCheckedSql]);
     const inputPartialCellIds = useMemo(() => {
         const all = notebookCells ?? [];
         const checked = all.filter((cell) => cell.rowCountCheck).map((cell) => cell.id);
@@ -466,8 +495,9 @@ function NotebookContent({
             checked,
             (cell) => isPartialResult(cell.result),
             sqlDialect,
+            prepareCheckedSql,
         );
-    }, [notebookCells, sqlDialect]);
+    }, [notebookCells, sqlDialect, prepareCheckedSql]);
 
     const updateNotebook = useCallback(
         (
@@ -756,6 +786,8 @@ function NotebookContent({
                     stopOnError: state.stopOnError ?? false,
                     readCells,
                     dialect: sqlDialect,
+                    prepare: (sql) =>
+                        runParams.length ? resolveParams(sql, runParams, sqlDialect).sql : sql,
                     execute: async (node, inputs, checkBeforeSend): Promise<CellRunOutcome> => {
                         const {cell, sql, schema} = node;
                         const {id} = cell;
@@ -1600,6 +1632,11 @@ function NotebookContent({
                                     totalCells={cells.length}
                                     isInputOutdated={inputOutdatedCellIds.has(cell.id)}
                                     isInputPartial={inputPartialCellIds.has(cell.id)}
+                                    checkedSql={
+                                        cell.rowCountCheck
+                                            ? prepareCheckedSql(cell.content.trim())
+                                            : undefined
+                                    }
                                     onUpdate={(partial) => updateCell(cell.id, partial)}
                                     onDelete={() => {
                                         if (canDelete && !actionPending)

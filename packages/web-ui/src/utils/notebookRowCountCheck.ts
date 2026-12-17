@@ -1,7 +1,7 @@
 import type {QueryResult} from '@/types/editor';
 import type {RowCountCheck, RowCountCheckVerdict} from '@/types/notebook';
 import {isDataModifyingQuery} from './sql';
-import {returnsResultSet} from './sqlSplitter';
+import {returnsResultSet, stripLeadingComments} from './sqlSplitter';
 import type {Tone} from './tones';
 
 /** Read a check from a notebook file. Anything it does not understand means no check. */
@@ -13,6 +13,21 @@ export function sanitizeRowCountCheck(raw: unknown): RowCountCheck | null {
         return {kind, count: count as number};
     }
     return null;
+}
+
+// `PRAGMA user_version = 1` sets a value and returns nothing, unlike `PRAGMA table_info(t)`.
+const PRAGMA_ASSIGNMENT_RE = /^PRAGMA\s+[^;=(]*=/i;
+
+/**
+ * Whether `sql` is a query that returns rows. The dialect is unknown here, so
+ * a leading `#` is read both as a MySQL comment and as code.
+ */
+function readsRows(sql: string): boolean {
+    return [false, true].some(
+        (hashComments) =>
+            returnsResultSet(sql, {hashComments}) &&
+            !PRAGMA_ASSIGNMENT_RE.test(stripLeadingComments(sql, {hashComments})),
+    );
 }
 
 /** More rows exist than the result holds. */
@@ -37,7 +52,7 @@ export function evaluateRowCountCheck(
     // of an UPDATE, a CTE write or SELECT INTO never does.
     if (
         result.columns.length === 0 &&
-        (result.affected_rows > 0 || !returnsResultSet(sql) || isDataModifyingQuery(sql))
+        (result.affected_rows > 0 || !readsRows(sql) || isDataModifyingQuery(sql))
     ) {
         return {status: 'inconclusive', reason: 'noResultSet'};
     }

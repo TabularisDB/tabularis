@@ -57,6 +57,10 @@ export interface CellDependencies {
     cycle: CellIdentity[] | null;
 }
 
+/** Turns a cell's SQL into what runs, e.g. with the notebook parameters filled in. */
+export type PrepareSql = (sql: string) => string;
+const keepSql: PrepareSql = (sql) => sql;
+
 function identity(cells: NotebookCell[], index: number): CellIdentity {
     const cell = cells[index];
     return {cellId: cell.id, cellIndex: index, ...(cell.name ? {name: cell.name} : {})};
@@ -71,11 +75,12 @@ function referencedPositions(
     cells: NotebookCell[],
     index: number,
     dialect?: DialectInput,
+    prepare: PrepareSql = keepSql,
 ): Map<number | string, number> {
     const positions = new Map<number | string, number>();
     const cell = cells[index];
     if (cell.type !== 'sql') return positions;
-    for (const ref of extractCellReferences(cell.content, dialect, cells)) {
+    for (const ref of extractCellReferences(prepare(cell.content), dialect, cells)) {
         const key = ref.cellIndex < 0 && ref.alias !== undefined ? ref.match : ref.cellIndex;
         positions.set(key, (positions.get(key) ?? 0) + 1);
     }
@@ -83,8 +88,13 @@ function referencedPositions(
 }
 
 /** Positions of valid SQL targets a cell depends on (graph edges). */
-function validEdges(cells: NotebookCell[], index: number, dialect?: DialectInput): number[] {
-    return [...referencedPositions(cells, index, dialect).keys()].filter(
+function validEdges(
+    cells: NotebookCell[],
+    index: number,
+    dialect?: DialectInput,
+    prepare?: PrepareSql,
+): number[] {
+    return [...referencedPositions(cells, index, dialect, prepare).keys()].filter(
         (target): target is number =>
             typeof target === 'number' && target !== index && cells[target]?.type === 'sql',
     );
@@ -196,6 +206,16 @@ export function inspectCellDependencies(
     };
 }
 
+/** Ids of the SQL cells that cell `index` reads, in the SQL that runs. */
+export function referencedCellIds(
+    cells: NotebookCell[],
+    index: number,
+    dialect?: DialectInput,
+    prepare?: PrepareSql,
+): string[] {
+    return validEdges(cells, index, dialect, prepare).map((input) => cells[input].id);
+}
+
 /**
  * Ids of the given cells whose output was built, at any level, from a
  * referenced cell that loaded only part of its rows: a reference reads the
@@ -206,6 +226,8 @@ export function findCellsWithPartialInputs(
     cellIds: Iterable<string>,
     isPartial: (cell: NotebookCell) => boolean,
     dialect?: DialectInput,
+    /** A reference can come from a parameter, so edges are read from the SQL that runs. */
+    prepare?: PrepareSql,
 ): Set<string> {
     const memo = new Map<number, boolean>();
     // Whether the output of cell `index` was built from fewer rows than exist.
@@ -213,7 +235,8 @@ export function findCellsWithPartialInputs(
         const known = memo.get(index);
         if (known !== undefined) return known;
         memo.set(index, false);
-        const value = isPartial(cells[index]) || validEdges(cells, index, dialect).some(partial);
+        const value =
+            isPartial(cells[index]) || validEdges(cells, index, dialect, prepare).some(partial);
         memo.set(index, value);
         return value;
     };
@@ -221,7 +244,7 @@ export function findCellsWithPartialInputs(
     const found = new Set<string>();
     cells.forEach((cell, index) => {
         if (!ids.has(cell.id) || cell.type !== 'sql') return;
-        if (validEdges(cells, index, dialect).some(partial)) found.add(cell.id);
+        if (validEdges(cells, index, dialect, prepare).some(partial)) found.add(cell.id);
     });
     return found;
 }
@@ -237,6 +260,8 @@ export function findCellsWithOutdatedInputs(
     cellIds: Iterable<string>,
     isOwnOutputOutdated: (cell: NotebookCell) => boolean,
     dialect?: DialectInput,
+    /** A reference can come from a parameter, so edges are read from the SQL that runs. */
+    prepare?: PrepareSql,
 ): Set<string> {
     const ranAt = (index: number) => cells[index].history?.[0]?.timestamp ?? 0;
     const memo = new Map<number, boolean>();
@@ -247,7 +272,7 @@ export function findCellsWithOutdatedInputs(
         memo.set(index, false);
         const value =
             isOwnOutputOutdated(cells[index]) ||
-            validEdges(cells, index, dialect).some(
+            validEdges(cells, index, dialect, prepare).some(
                 (input) => ranAt(input) > ranAt(index) || outdated(input),
             );
         memo.set(index, value);
@@ -257,7 +282,7 @@ export function findCellsWithOutdatedInputs(
     const found = new Set<string>();
     cells.forEach((cell, index) => {
         if (!ids.has(cell.id) || cell.type !== 'sql' || !cell.history?.length) return;
-        const inputs = validEdges(cells, index, dialect);
+        const inputs = validEdges(cells, index, dialect, prepare);
         if (inputs.some((input) => ranAt(input) > ranAt(index) || outdated(input))) {
             found.add(cell.id);
         }

@@ -6,7 +6,7 @@ import {
     type PlannedCell,
 } from './notebookExecutionPlan';
 import {extractCellReferences} from './notebookVariables';
-import {findCellsWithPartialInputs} from './notebookDependencies';
+import {findCellsWithPartialInputs, type PrepareSql} from './notebookDependencies';
 import {evaluateRowCountCheck, isPartialResult} from './notebookRowCountCheck';
 import type {DialectInput} from './sqlSplitter';
 
@@ -155,11 +155,14 @@ export async function executeNotebookPlan(
         readCells,
         execute,
         dialect,
+        prepare,
     }: {
         stopOnError: boolean;
         readCells: () => NotebookCell[];
         /** The connection's SQL syntax, to read references as the cells do. */
         dialect?: DialectInput;
+        /** Fills in the notebook parameters, as the plan did, to read a cell's references. */
+        prepare?: PrepareSql;
         execute: (
             node: PlannedCell,
             inputs: NotebookCell[],
@@ -224,12 +227,13 @@ export async function executeNotebookPlan(
                         verdict: evaluateRowCountCheck(
                             check,
                             outcome.result,
-                            node.cell.content,
+                            node.sql,
                             findCellsWithPartialInputs(
                                 inputs,
                                 [node.cell.id],
                                 (cell) => isPartialResult(cell.result),
                                 dialect,
+                                prepare,
                             ).size > 0,
                         ),
                     });

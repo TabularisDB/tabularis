@@ -12,6 +12,7 @@ import {useDangerousQueryGuard} from '@/hooks/useDangerousQueryGuard';
 import {useQueryGuards} from '@/hooks/useQueryGuards';
 import type {QueryResult, Tab} from '@/types/editor';
 import type {NotebookCell, NotebookState, RunAllResult} from '@/types/notebook';
+import {restoreFromHistory} from '@/utils/notebookHistory';
 import {registerPendingEditorFlush} from '@/utils/pendingEditorChanges';
 import {resolveParams} from '@/utils/notebookParams';
 import {resolveQueryVariables, type ResolvedQuery} from '@/utils/notebookVariables';
@@ -208,6 +209,7 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
             getReferenceSuggestions,
             isInputOutdated,
             isInputPartial,
+            checkedSql,
         }: ComponentProps<typeof NotebookCellWrapper>) => {
             fixtures.checkAlias.set(cell.id, checkAlias);
             fixtures.suggestions.set(cell.id, getReferenceSuggestions);
@@ -224,6 +226,7 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
                     data-disabled={!!cell.isDisabled}
                     data-input-outdated={!!isInputOutdated}
                     data-input-partial={!!isInputPartial}
+                    data-checked-sql={checkedSql}
                 >
                     <output data-testid={`explain-${cell.id}`}>
                         {JSON.stringify(explainQuery ?? null)}
@@ -247,6 +250,9 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
                         Toggle disabled {cell.id}
                     </button>
                     <button onClick={onMoveDown}>Move down {cell.id}</button>
+                    <button onClick={() => onUpdate(restoreFromHistory(cell, 1) ?? {})}>
+                        Restore previous run {cell.id}
+                    </button>
                     <button onClick={onDuplicate} disabled={!canDuplicate}>
                         Duplicate {cell.id}
                     </button>
@@ -890,6 +896,89 @@ describe('NotebookView', () => {
                 'data-input-partial',
                 'false',
             );
+        });
+
+        describe('remembers what a checked result was built from', () => {
+            function renderChain(cells: NotebookCell[]) {
+                let now = 1_000;
+                const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 10));
+                // A new result object for every run, as a driver sends it.
+                mockInvoke.mockImplementation(async () => ({...sourceResult}));
+                renderNotebook({cells});
+                return clock;
+            }
+            const check = () => screen.getByTestId('cell-check');
+
+            it('when a move points its reference at another cell', async () => {
+                const clock = renderChain([
+                    sqlCell('first', 'SELECT 1'),
+                    sqlCell('second', 'SELECT 2'),
+                    sqlCell('check', 'SELECT * FROM {{cell_1}}', {rowCountCheck: {kind: 'zero'}}),
+                ]);
+                await click('Run All');
+                await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(3));
+                await waitFor(() =>
+                    expect(check()).toHaveAttribute('data-input-outdated', 'false'),
+                );
+                // {{cell_1}} is now `second`, which ran before the check.
+                await click('Move down first');
+                await waitFor(() => expect(check()).toHaveAttribute('data-input-outdated', 'true'));
+                clock.mockRestore();
+            });
+
+            it('when an older result is restored from its history', async () => {
+                const clock = renderChain([
+                    sqlCell('source', 'SELECT 1'),
+                    sqlCell('check', 'SELECT * FROM {{cell_1}}', {rowCountCheck: {kind: 'zero'}}),
+                ]);
+                await click('Run All');
+                await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2));
+                await click('Run source');
+                await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(3));
+                await click('Run check');
+                await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(4));
+                await waitFor(() =>
+                    expect(check()).toHaveAttribute('data-input-outdated', 'false'),
+                );
+                // The first run read the source's first result.
+                await click('Restore previous run check');
+                await waitFor(() => expect(check()).toHaveAttribute('data-input-outdated', 'true'));
+                clock.mockRestore();
+            });
+        });
+
+        it('follows a reference that a parameter fills in, for the badge and the summary', async () => {
+            let now = 1_000;
+            const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 10));
+            mockInvoke.mockImplementation(async (_command, args) =>
+                (args as {query: string}).query.includes('customer_id IS NULL')
+                    ? {columns: [], rows: [], affected_rows: 0}
+                    : {...sourceResult, truncated: true},
+            );
+            renderNotebook({
+                params: [{name: 'source', value: '{{cell_1}}'}],
+                cells: [
+                    sqlCell('invoices', 'SELECT id, label FROM people'),
+                    sqlCell('orphans', 'SELECT * FROM @source WHERE customer_id IS NULL', {
+                        rowCountCheck: {kind: 'zero'},
+                    }),
+                ],
+            });
+            const orphans = () => screen.getByTestId('cell-orphans');
+            expect(orphans()).toHaveAttribute(
+                'data-checked-sql',
+                'SELECT * FROM {{cell_1}} WHERE customer_id IS NULL',
+            );
+            await click('Run All');
+            await waitFor(() =>
+                expect(summary().checks).toMatchObject([
+                    {cellId: 'orphans', verdict: {status: 'inconclusive', reason: 'partialInput'}},
+                ]),
+            );
+            expect(orphans()).toHaveAttribute('data-input-partial', 'true');
+            await click('Run invoices');
+            await waitFor(() => expect(orphans()).toHaveAttribute('data-input-outdated', 'true'));
+            clock.mockRestore();
         });
     });
 
