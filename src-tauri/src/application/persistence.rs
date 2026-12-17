@@ -297,6 +297,12 @@ fn write_config(path: &Path, config: &AppConfig) -> Result<(), String> {
         let _ = fs::remove_file(&tmp_path);
         return Err(error.to_string());
     }
+    if let Ok(metadata) = fs::metadata(path) {
+        if let Err(error) = fs::set_permissions(&tmp_path, metadata.permissions()) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error.to_string());
+        }
+    }
     if let Err(error) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(error.to_string());

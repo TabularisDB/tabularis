@@ -10,8 +10,10 @@ import {
     SettingNumberInput,
 } from '@/components/settings/SettingControls';
 import type {McpApprovalMode} from '@/types/ai';
+import {useAlert} from '@/hooks/useAlert';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {toggleConnectionOverride} from '@/utils/mcpConnections';
+import type {Settings} from '@/contexts/SettingsContext';
 
 interface ConnectionItem {
     id: string;
@@ -21,6 +23,7 @@ interface ConnectionItem {
 /// Settings block embedded in McpPage: read-only + approval gate controls.
 export function McpSafetySection() {
     const client = useTabularisClient();
+    const {showAlert} = useAlert();
     const {t} = useTranslation();
     const {settings, updateSetting} = useSettings();
     const [connections, setConnections] = useState<ConnectionItem[]>([]);
@@ -45,15 +48,21 @@ export function McpSafetySection() {
     const approvalAlwaysOnTop = settings.mcpApprovalAlwaysOnTop ?? true;
     const approvalNotifySound = settings.mcpApprovalNotifySound ?? true;
 
+    const persistSetting = <K extends keyof Settings>(key: K, value: Settings[K]) => {
+        Promise.resolve(updateSetting(key, value)).catch((error) => {
+            showAlert(String(error), {kind: 'error'});
+        });
+    };
+
     const toggleConnection = (id: string) => {
-        updateSetting('mcpReadonlyConnections', toggleConnectionOverride(overrideList, id));
+        persistSetting('mcpReadonlyConnections', toggleConnectionOverride(overrideList, id));
     };
 
     const toggleConnectionAccess = (id: string) => {
         if (disabledDefault) {
-            updateSetting('mcpAllowedConnections', toggleConnectionOverride(allowedList, id));
+            persistSetting('mcpAllowedConnections', toggleConnectionOverride(allowedList, id));
         } else {
-            updateSetting('mcpDisabledConnections', toggleConnectionOverride(disabledList, id));
+            persistSetting('mcpDisabledConnections', toggleConnectionOverride(disabledList, id));
         }
     };
 
@@ -89,7 +98,7 @@ export function McpSafetySection() {
                 >
                     <SettingToggle
                         checked={disabledDefault}
-                        onChange={(v) => updateSetting('mcpDisabledDefault', v)}
+                        onChange={(v) => persistSetting('mcpDisabledDefault', v)}
                     />
                 </SettingRow>
 

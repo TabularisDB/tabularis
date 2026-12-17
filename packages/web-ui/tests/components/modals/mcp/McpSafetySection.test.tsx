@@ -3,12 +3,16 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {McpSafetySection} from '@/components/modals/mcp/McpSafetySection';
 import {useSettings} from '@/hooks/useSettings';
 
-const {mockInvoke} = vi.hoisted(() => ({
+const {mockInvoke, mockShowAlert} = vi.hoisted(() => ({
     mockInvoke: vi.fn().mockResolvedValue([]),
+    mockShowAlert: vi.fn(),
 }));
 
 vi.mock('@/hooks/useTabularisClient', () => import('../../../support/tauriBackedHooks'));
 vi.mock('@/hooks/usePlatformCapabilities', () => import('../../../support/tauriBackedHooks'));
+vi.mock('@/hooks/useAlert', () => ({
+    useAlert: () => ({showAlert: mockShowAlert}),
+}));
 vi.mock('@/hooks/useSettings', () => ({
     useSettings: vi.fn(),
 }));
@@ -111,5 +115,25 @@ describe('McpSafetySection connection access', () => {
 
         fireEvent.click(prodCheckbox);
         expect(updateSetting).toHaveBeenCalledWith('mcpAllowedConnections', ['stage-1', 'prod-1']);
+    });
+
+    it('reports an error when saving an MCP access setting fails', async () => {
+        const failingUpdate = vi.fn().mockRejectedValue(new Error('save failed'));
+        vi.mocked(useSettings).mockReturnValue({
+            settings: {
+                mcpDisabledDefault: false,
+                mcpDisabledConnections: [],
+            },
+            updateSetting: failingUpdate,
+        } as never);
+
+        render(<McpSafetySection />);
+
+        const defaultToggle = screen.getByLabelText('mcp.safety.connectionAccessDefault');
+        fireEvent.click(defaultToggle);
+
+        await waitFor(() => {
+            expect(mockShowAlert).toHaveBeenCalledWith('Error: save failed', {kind: 'error'});
+        });
     });
 });

@@ -868,5 +868,42 @@ describe('SettingsProvider', () => {
             });
             expect(result.current.settings.fontFamily).toBe('Hack');
         });
+
+        it('restores the previous setting value and rejects when save_config fails', async () => {
+            vi.mocked(invoke).mockImplementation((cmd: string) => {
+                if (cmd === 'get_config') {
+                    return Promise.resolve({
+                        mcpDisabledDefault: false,
+                        mcpDisabledConnections: ['prod-1'],
+                    });
+                }
+                if (cmd === 'save_config') {
+                    return Promise.reject(new Error('disk full'));
+                }
+                if (cmd === 'check_ai_key') return Promise.resolve(false);
+                if (cmd === 'get_ai_models') return Promise.resolve({});
+                return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+            });
+
+            const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const wrapper = ({children}: {children: React.ReactNode}) =>
+                React.createElement(SettingsProvider, null, children);
+            const {result} = renderHook(() => useSettings(), {wrapper});
+
+            await waitFor(() => {
+                expect(result.current.isLoading).toBe(false);
+            });
+            expect(result.current.settings.mcpDisabledDefault).toBe(false);
+
+            await act(async () => {
+                await expect(
+                    result.current.updateSetting('mcpDisabledDefault', true),
+                ).rejects.toThrow('disk full');
+            });
+
+            expect(result.current.settings.mcpDisabledDefault).toBe(false);
+            expect(result.current.settings.mcpDisabledConnections).toEqual(['prod-1']);
+            consoleErrorSpy.mockRestore();
+        });
     });
 });
