@@ -1,4 +1,4 @@
-import {useContext, useEffect, useRef, type KeyboardEvent} from 'react';
+import {useContext, useEffect, useRef, useState, type KeyboardEvent} from 'react';
 import {useTranslation} from 'react-i18next';
 import {ChevronDown, ChevronUp, Info, KeyRound, X} from 'lucide-react';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
@@ -43,11 +43,12 @@ export function DuplicateKeysBar({
         duplicateKeys;
     const hasOccurrences = occurrences.length > 0;
 
+    // The grid remounts the bar for each check, so this is read once, when it starts.
+    const [focusNext] = useState(hasOccurrences);
     // Focus lands on Next, or on Close when there is nothing to move to.
     useEffect(() => {
-        (hasOccurrences ? nextRef : closeRef).current?.focus();
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a check starts
-    }, [keyColumns]);
+        (focusNext ? nextRef : closeRef).current?.focus();
+    }, [focusNext]);
 
     // Columns are told apart by position when the result repeats a name.
     const columnLabel = (colIndex: number) =>

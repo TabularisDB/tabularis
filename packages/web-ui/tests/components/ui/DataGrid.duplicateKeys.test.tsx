@@ -245,6 +245,14 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         expect(grid).toHaveFocus();
     });
 
+    it('closes on Escape pressed in the grid', () => {
+        const {checkKey, grid, highlight} = renderGrid({transposed});
+        checkKey(0, 1);
+        fireEvent.keyDown(grid, {key: 'Escape'});
+        expect(screen.queryByRole('search')).not.toBeInTheDocument();
+        expect(highlight()).toEqual([]);
+    });
+
     it('clears its matches when the result is replaced', () => {
         const {checkKey, highlight, rerender} = renderGrid({transposed});
         checkKey(0, 1);

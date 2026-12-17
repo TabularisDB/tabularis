@@ -4647,6 +4647,11 @@ export const DataGrid = React.memo(function DataGrid({
                     closeFindBar();
                     return;
                 }
+                if (e.key === 'Escape' && isDuplicateKeysOpen && !e.defaultPrevented) {
+                    e.preventDefault();
+                    closeDuplicateKeys();
+                    return;
+                }
             }
 
             // Let anything that handles keys itself keep them: text inputs, and the
@@ -4882,6 +4887,8 @@ export const DataGrid = React.memo(function DataGrid({
             openFindAt,
             isFindOpen,
             closeFindBar,
+            isDuplicateKeysOpen,
+            closeDuplicateKeys,
             transposed,
             startTypeEdit,
             closeEditor,
@@ -5684,6 +5691,7 @@ export const DataGrid = React.memo(function DataGrid({
             )}
             {isDuplicateKeysOpen && (
                 <DuplicateKeysBar
+                    key={duplicateKeys.keyColumns.join(',')}
                     duplicateKeys={duplicateKeys}
                     columns={columns}
                     formatValue={formatDuplicateKeyValue}
