@@ -5,6 +5,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DataGrid} from '@/components/ui/DataGrid';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {buildPkMap, serializePkKey} from '@/utils/dataGrid';
+import {findDuplicateKeys} from '@/utils/duplicateKeys';
 import en from '@/i18n/locales/en.json';
 
 // Duplicate key check (#1864), end to end through the grid, in both layouts.
@@ -62,6 +63,11 @@ vi.mock('@/hooks/useRightSidebar', () => ({
         onChangeRef: {current: null},
     }),
 }));
+// Spied on to see when the loaded rows are checked again.
+vi.mock('@/utils/duplicateKeys', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/utils/duplicateKeys')>();
+    return {...actual, findDuplicateKeys: vi.fn(actual.findDuplicateKeys)};
+});
 vi.mock('@tauri-apps/api/event', () => ({listen: vi.fn().mockResolvedValue(vi.fn())}));
 // JSDOM has no layout: render every row, and record scrolls to a row.
 vi.mock('@tanstack/react-virtual', () => ({
@@ -272,6 +278,25 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         pendingDeletions: Object.fromEntries(
             emails.map((email) => [serializePkKey({email}), {email}]),
         ),
+    });
+
+    it('does not check the loaded rows again when a pending insertion is edited', () => {
+        const inserting = (note: string) => ({
+            pendingInsertions: {
+                tmp: {
+                    tempId: 'tmp',
+                    displayIndex: LINES.length,
+                    data: {order_id: 42, line_no: 7, note},
+                },
+            },
+        });
+        const {checkKey, highlight, rerender} = renderGrid({transposed, ...inserting('new')});
+        checkKey(0, 1);
+        const before = highlight();
+        vi.mocked(findDuplicateKeys).mockClear();
+        rerender({transposed, ...inserting('newer')});
+        expect(findDuplicateKeys).not.toHaveBeenCalled();
+        expect(highlight()).toEqual(before);
     });
 
     it('stays on the current row when another row is staged for deletion', () => {
