@@ -474,12 +474,19 @@ const SQL_UPDATE_BLOCKER_REASONS: Record<SqlUpdateBlocker, string> = {
     'row-without-key-value': 'dataGrid.sqlUpdateRowWithoutKeyValue',
 };
 
-// The "last used" flag of every mounted grid. A grid that takes over without a
+// The "last used" flags of every mounted grid. A grid that takes over without a
 // mouse click (a reveal, closing its find bar) clears the others, so a
-// document-level shortcut such as Ctrl/Cmd+A only acts on one grid.
-const activeGridFlags = new Set<{current: boolean}>();
-function claimActiveGrid(own: {current: boolean}) {
-    for (const flag of activeGridFlags) flag.current = flag === own;
+// document-level shortcut such as Ctrl/Cmd+A or Ctrl/Cmd+V only acts on one grid.
+interface GridActivity {
+    grid: {current: boolean};
+    paste: {current: boolean};
+}
+const mountedGrids = new Set<GridActivity>();
+function claimActiveGrid(own: GridActivity) {
+    for (const activity of mountedGrids) {
+        activity.grid.current = activity === own;
+        activity.paste.current = activity === own;
+    }
 }
 
 export const DataGrid = React.memo(function DataGrid({
@@ -2478,6 +2485,7 @@ export const DataGrid = React.memo(function DataGrid({
     // document-level shortcuts (Cmd/Ctrl+A) only act on the active grid when
     // several grids are mounted (e.g. multi-result panels).
     const isActiveGridRef = useRef(false);
+    const gridActivity = useRef<GridActivity>({grid: isActiveGridRef, paste: isActiveGridPasteRef});
     const [parentViewport, setParentViewport] = useState({width: 0, height: 0});
     const {width: parentViewportWidth, height: parentViewportHeight} = parentViewport;
     const gridTouch = useGridTouch(parentViewportWidth);
@@ -4112,8 +4120,8 @@ export const DataGrid = React.memo(function DataGrid({
     // Track the last-interacted grid so document-level shortcuts don't fire in
     // every mounted grid at once.
     useEffect(() => {
-        const ownFlag = isActiveGridRef;
-        activeGridFlags.add(ownFlag);
+        const ownActivity = gridActivity.current;
+        mountedGrids.add(ownActivity);
         const handleMouseDown = (e: MouseEvent) => {
             const target = e.target as Node;
             const findBar = target instanceof Element && !!target.closest('[role="search"]');
@@ -4123,7 +4131,7 @@ export const DataGrid = React.memo(function DataGrid({
         document.addEventListener('mousedown', handleMouseDown);
         return () => {
             document.removeEventListener('mousedown', handleMouseDown);
-            activeGridFlags.delete(ownFlag);
+            mountedGrids.delete(ownActivity);
         };
     }, []);
 
@@ -4338,7 +4346,7 @@ export const DataGrid = React.memo(function DataGrid({
             setCellRange(null);
             setFocusedCell(match);
         }
-        claimActiveGrid(isActiveGridRef);
+        claimActiveGrid(gridActivity.current);
         // The match can already be the selected cell; closing still returns focus.
         parentRef.current?.focus({preventScroll: true});
     }, [closeFindBar]);
@@ -4370,7 +4378,7 @@ export const DataGrid = React.memo(function DataGrid({
         if (revealRowCellIndex === undefined || revealColIndex === undefined) return;
         if (focusedRevealId !== revealRowId || revealedRowIdRef.current === revealRowId) return;
         revealedRowIdRef.current = revealRowId;
-        claimActiveGrid(isActiveGridRef);
+        claimActiveGrid(gridActivity.current);
         parentRef.current?.focus({preventScroll: true});
         if (transposed) {
             revealTransposedMatch({rowIndex: revealRowCellIndex, colIndex: revealColIndex});
@@ -4436,7 +4444,7 @@ export const DataGrid = React.memo(function DataGrid({
     };
     const closeDuplicateKeys = useCallback(() => {
         closeDuplicateKeysCheck();
-        claimActiveGrid(isActiveGridRef);
+        claimActiveGrid(gridActivity.current);
         parentRef.current?.focus({preventScroll: true});
     }, [closeDuplicateKeysCheck]);
     const formatDuplicateKeyValue = (rowIndex: number, colIndex: number) =>

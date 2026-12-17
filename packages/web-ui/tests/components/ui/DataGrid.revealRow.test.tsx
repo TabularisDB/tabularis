@@ -1,4 +1,4 @@
-import {fireEvent, render} from '@testing-library/react';
+import {act, fireEvent, render} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
 import type {ComponentProps} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -9,8 +9,9 @@ import {DataGrid} from '@/components/ui/DataGrid';
 
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
-const {clientCall, scrollToIndexMock} = vi.hoisted(() => ({
+const {clientCall, readClipboardMock, scrollToIndexMock} = vi.hoisted(() => ({
     clientCall: vi.fn(),
+    readClipboardMock: vi.fn(),
     scrollToIndexMock: vi.fn(),
 }));
 
@@ -23,7 +24,9 @@ vi.mock('@/hooks/useDatabase', () => ({
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: vi.fn()})}));
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call: clientCall})}));
-vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => ({})}));
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({readClipboard: readClipboardMock}),
+}));
 vi.mock('@/platform/secondaryWindowSessions', () => ({
     getJsonViewerSessionHost: () => ({open: vi.fn()}),
 }));
@@ -90,6 +93,7 @@ vi.stubGlobal(
 
 afterEach(() => {
     clientCall.mockClear();
+    readClipboardMock.mockReset();
     scrollToIndexMock.mockClear();
     vi.mocked(invoke).mockClear();
 });
@@ -229,6 +233,60 @@ describe('DataGrid revealRowRequest (#1863)', () => {
         expect(selectA).not.toHaveBeenCalled();
         expect(selectB).toHaveBeenCalledWith(new Set([0, 1, 2]));
     });
+
+    it.each([false, true])(
+        'takes Ctrl/Cmd+V over from a grid clicked before the reveal (readonly=%s)',
+        async (readonly) => {
+            readClipboardMock.mockResolvedValue('Paris');
+            const changedA = vi.fn();
+            const changedB = vi.fn();
+            const grids = (request?: {rowIndex: number; id: number}) => (
+                <>
+                    <div data-testid="a">
+                        <DataGrid
+                            columns={['id', 'city', 'lat', 'lng']}
+                            data={PLACES}
+                            tableName="places"
+                            pkColumns={['id']}
+                            onPendingChange={changedA}
+                        />
+                    </div>
+                    <div data-testid="b">
+                        <DataGrid
+                            columns={['id', 'city', 'lat', 'lng']}
+                            data={PLACES}
+                            tableName="places"
+                            pkColumns={['id']}
+                            onPendingChange={changedB}
+                            readonly={readonly}
+                            revealRowRequest={request}
+                            hiddenColumns={new Set([0])}
+                        />
+                    </div>
+                </>
+            );
+            const view = render(grids());
+            const cellA = view
+                .getByTestId('a')
+                .querySelector<HTMLElement>('td[data-row-index="0"][data-col-index="1"]')!;
+            fireEvent.mouseDown(cellA);
+            fireEvent.click(cellA);
+            view.rerender(grids({rowIndex: 2, id: 1}));
+            changedA.mockClear();
+            changedB.mockClear();
+
+            await act(async () => {
+                fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+            });
+            expect(changedA).not.toHaveBeenCalled();
+            if (readonly) {
+                expect(readClipboardMock).not.toHaveBeenCalled();
+            } else {
+                expect(readClipboardMock).toHaveBeenCalledTimes(1);
+                expect(changedB).toHaveBeenCalled();
+            }
+        },
+    );
 
     it('ignores a record that is not in the result', () => {
         const onHandled = vi.fn();
