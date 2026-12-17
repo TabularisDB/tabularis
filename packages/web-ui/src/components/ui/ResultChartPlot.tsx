@@ -232,6 +232,8 @@ export function ResultChartPlot({
         fill: palette.tick,
         style: {fontVariantNumeric: 'tabular-nums'},
     };
+    // A histogram is drawn as bars of interval counts.
+    const bars = type === 'bar' || type === 'histogram';
     const formatX = (value: unknown) => {
         const text = String(value ?? '');
         return labelFormat ? labelFormat.tick(text) : truncateChartLabel(text);
@@ -243,7 +245,7 @@ export function ResultChartPlot({
             cursor={
                 type === 'pie'
                     ? false
-                    : type === 'bar'
+                    : bars
                       ? {fill: palette.cursor}
                       : {stroke: palette.axis, strokeWidth: 1}
             }
@@ -319,8 +321,10 @@ export function ResultChartPlot({
             tickFormatter={(v) => formatChartTick(v, locale)}
             width={Y_AXIS_WIDTH}
             // Bars and areas are measured from 0; lines and points use the data's range.
-            domain={type === 'bar' || type === 'area' ? [0, 'auto'] : ['auto', 'auto']}
+            domain={bars || type === 'area' ? [0, 'auto'] : ['auto', 'auto']}
             padding={valuePadding}
+            // Histogram counts are whole rows.
+            allowDecimals={type !== 'histogram'}
         />
     );
     const axes = (
@@ -504,7 +508,8 @@ export function ResultChartPlot({
                         data={data}
                         margin={margin}
                         barGap={barGap}
-                        barCategoryGap={barCategoryGap}
+                        // Histogram intervals touch: together they cover the whole range.
+                        barCategoryGap={type === 'histogram' ? 1 : barCategoryGap}
                     >
                         {axes}
                         {tooltip}
@@ -514,8 +519,12 @@ export function ResultChartPlot({
                                 dataKey={s.key}
                                 name={s.name}
                                 fill={s.color}
-                                maxBarSize={MAX_BAR_SIZE}
-                                radius={[palette.barRadius, palette.barRadius, 0, 0]}
+                                maxBarSize={type === 'histogram' ? undefined : MAX_BAR_SIZE}
+                                radius={
+                                    type === 'histogram'
+                                        ? 0
+                                        : [palette.barRadius, palette.barRadius, 0, 0]
+                                }
                                 minPointSize={valueLabels ? (v) => (v === 0 ? 1 : 0) : undefined}
                                 {...motion}
                             >
