@@ -590,18 +590,24 @@ export function buildResultHistogram(
         Number.isFinite(span * count)
             ? min + (span * i) / count
             : (min / count) * (count - i) + (max / count) * i;
-    const decimals = histogramEdgeDecimals(max / count - min / count);
-    const edges = Array.from({length: count + 1}, (_, i) => {
+    const width = Number.isFinite(span) ? span / count : max / count - min / count;
+    // A width that underflows to 0 still needs every digit of the span.
+    const decimals = histogramEdgeDecimals(width > 0 ? width : span);
+    const splitEdges = Array.from({length: count + 1}, (_, i) => {
         if (min === max) return min;
         if (i === 0) return roundHistogramEdge(min, decimals, 'floor');
         if (i === count) return roundHistogramEdge(max, decimals, 'ceil');
         return roundHistogramEdge(edgeAt(i), decimals, 'nearest');
     });
-    const counts = new Array<number>(count).fill(0);
+    // A range only a few doubles wide has fewer distinct edges than bins: no interval is left empty-width.
+    const edges =
+        min === max ? splitEdges : splitEdges.filter((e, i) => i === 0 || e !== splitEdges[i - 1]);
+    const binCount = edges.length - 1;
+    const counts = new Array<number>(binCount).fill(0);
     for (const v of values) {
         // Last interval whose start is at or below v.
         let lo = 0;
-        let hi = count - 1;
+        let hi = binCount - 1;
         while (lo < hi) {
             const mid = Math.ceil((lo + hi) / 2);
             if (edges[mid] <= v) lo = mid;
@@ -614,7 +620,7 @@ export function buildResultHistogram(
             start: edges[i],
             end: edges[i + 1],
             count: c,
-            last: i === count - 1,
+            last: i === binCount - 1,
             decimals,
         })),
         included: values.length,

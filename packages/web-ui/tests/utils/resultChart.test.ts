@@ -1275,6 +1275,25 @@ describe('resultChart', () => {
             }
         });
 
+        it('keeps the edges of a range only a few doubles wide, with no empty-width intervals', () => {
+            for (const values of [
+                [0.123456789, 0.12345678900000001],
+                [0, 5e-324],
+                [1, 1 + 1e-15],
+            ]) {
+                const h = buildResultHistogram(column(values), 0, 10);
+                const last = h.bins[h.bins.length - 1];
+                expect(h.bins[0].start).toBe(values[0]);
+                expect(last.end).toBe(values[1]);
+                for (const bin of h.bins) expect(bin.end).toBeGreaterThan(bin.start);
+                // Two neighbouring doubles leave one interval, holding both.
+                expect(h.bins.map((b) => b.count)).toEqual(
+                    h.bins.length === 1 ? [2] : [1, ...Array(h.bins.length - 2).fill(0), 1],
+                );
+                expect(last.last).toBe(true);
+            }
+        });
+
         it('labels the exact boundary the counting used', () => {
             // 1/3 is printed as 0.3333, so the boundary is 0.3333 itself and 0.3333 starts the second interval.
             const h = buildResultHistogram(column([0, 0.3333, 1]), 0, 3);
