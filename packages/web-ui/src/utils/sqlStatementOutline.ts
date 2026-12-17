@@ -14,6 +14,8 @@ export interface StatementOutlineEntry {
     readonly line: number;
     /** The statement's code on one line. */
     readonly preview: string;
+    /** The statement's code as written, to tell statements apart after an edit. */
+    readonly text: string;
 }
 
 /**
@@ -48,6 +50,7 @@ export function buildStatementOutline(
             offset,
             start: range.start,
             line,
+            text: code,
             preview:
                 flat.length > STATEMENT_PREVIEW_LENGTH
                     ? `${flat.slice(0, STATEMENT_PREVIEW_LENGTH)}…`

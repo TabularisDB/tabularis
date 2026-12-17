@@ -2084,6 +2084,29 @@ describe('SqlEditorWrapper statement outline (#1867)', () => {
         expect(editor.setPosition).not.toHaveBeenCalled();
         expect(screen.getAllByRole('option')).toHaveLength(5);
     });
+
+    it('matches a stale pick by its full text, not by its one-line preview', () => {
+        const script = "SELECT 'a b';\nSELECT 2;";
+        render(
+            <SqlEditorWrapper
+                initialValue={script}
+                onChange={vi.fn()}
+                onRun={vi.fn()}
+                statementOutline
+            />,
+            {wrapper},
+        );
+        const {editor, pressShortcut, edit} = mountOutlineEditor(script);
+        pressShortcut();
+        const stale = screen.getAllByRole('option')[0];
+
+        // Its literal changes; the new one shows the same preview, but is another statement.
+        edit("SELECT 2;\nSELECT 'a  b';");
+        fireEvent.click(stale);
+
+        expect(editor.setPosition).not.toHaveBeenCalled();
+        expect(screen.getAllByRole('option')).toHaveLength(2);
+    });
 });
 
 describe('SqlEditorWrapper statement outline when the editor stops being active (#1867)', () => {

@@ -28,6 +28,7 @@ const entry = (line: number, preview: string): StatementOutlineEntry => ({
     start: line * 10,
     line,
     preview,
+    text: preview,
 });
 const ENTRIES = [
     entry(1, 'SELECT 1;'),

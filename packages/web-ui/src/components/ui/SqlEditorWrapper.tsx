@@ -284,7 +284,7 @@ const SqlEditorInternal = ({
                 // Follow the pick only when its text names one statement both before
                 // and after the edit. Otherwise the fresh list stays open for a new pick.
                 const sameText = (entries: readonly StatementOutlineEntry[]) =>
-                    entries.filter(({preview}) => preview === entry.preview);
+                    entries.filter(({text}) => text === entry.text);
                 const after = sameText(fresh?.entries ?? []);
                 target =
                     sameText(shown.entries).length === 1 && after.length === 1
