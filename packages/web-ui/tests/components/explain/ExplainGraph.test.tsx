@@ -357,6 +357,30 @@ describe('ExplainGraph', () => {
             expect(status().textContent).toBe('');
         });
 
+        it("does not bring an earlier plan's search back when that plan returns", () => {
+            const {replacePlan} = renderSearch();
+            typeQuery('order_items');
+
+            replacePlan({...searchPlan, root: {...searchPlan.root, id: 'other'}});
+            replacePlan(searchPlan);
+
+            expect(box()).toHaveValue('');
+            expect(status().textContent).toBe('');
+        });
+
+        it('ignores the Enter that confirms an IME candidate (keyCode 229, as Safari sends it)', () => {
+            const {onSelectNode} = renderSearch();
+            typeQuery('order_items');
+            onSelectNode.mockClear();
+
+            fireEvent.keyDown(box(), {key: 'Enter', keyCode: 229});
+            expect(onSelectNode).not.toHaveBeenCalled();
+            expect(status().textContent).toContain('"current":1');
+
+            fireEvent.keyDown(box(), {key: 'Enter'});
+            expect(onSelectNode).toHaveBeenCalledWith('scan_b');
+        });
+
         it('keeps the search across a re-render of the same plan', () => {
             const {replacePlan} = renderSearch();
             typeQuery('order_items');

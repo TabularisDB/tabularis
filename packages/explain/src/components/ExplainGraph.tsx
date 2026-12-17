@@ -23,9 +23,8 @@ const nodeTypes = {
     explainPlan: ExplainPlanNodeComponent,
 };
 
-/** The search box state. It remembers its plan so a replaced plan starts clean. */
+/** The search box state; it is reset whenever the plan is replaced. */
 interface PlanSearch {
-    plan: ExplainPlan;
     query: string;
     index: number;
 }
@@ -61,7 +60,15 @@ function ExplainGraphInner({
 
     const [search, setSearch] = useState<PlanSearch | null>(null);
     // A search made on an earlier plan is ignored, never carried over.
-    const activeSearch = search && search.plan === plan ? search : null;
+    // A replaced plan starts with a clean search. It is reset during render, so the
+    // old query is never shown for the new plan, and an earlier plan coming back
+    // does not bring its search back with it.
+    const [searchedPlan, setSearchedPlan] = useState(plan);
+    if (searchedPlan !== plan) {
+        setSearchedPlan(plan);
+        setSearch(null);
+    }
+    const activeSearch = searchedPlan === plan ? search : null;
     const query = activeSearch?.query ?? '';
     const matches = useMemo(() => findExplainSearchMatches(plan.root, query), [plan, query]);
     const currentIndex =
@@ -116,13 +123,13 @@ function ExplainGraphInner({
     // Selecting reuses the host's own selection, so the details panel follows.
     const showMatch = useCallback(
         (nextQuery: string, ids: string[], index: number) => {
-            setSearch({plan, query: nextQuery, index});
+            setSearch({query: nextQuery, index});
             const id = ids[index];
             if (!id) return;
             onSelectNode(id);
             void fitView({nodes: [{id}], padding: 0.5, maxZoom: 1.2, duration: 250});
         },
-        [plan, onSelectNode, fitView],
+        [onSelectNode, fitView],
     );
 
     const step = (delta: number) => {
@@ -154,7 +161,8 @@ function ExplainGraphInner({
                 }
                 onKeyDown={(e) => {
                     // Enter that confirms an input method's text is not a step.
-                    if (e.nativeEvent.isComposing) return;
+                    // Safari reports that Enter with isComposing false and keyCode 229.
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter') {
                         e.preventDefault();
                         step(e.shiftKey ? -1 : 1);
