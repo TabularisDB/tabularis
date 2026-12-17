@@ -560,7 +560,8 @@
     "historyInsightsStatusStable": "Стабильно",
     "historyInsightsStatusInsufficient": "Мало замеров (n={{current}}/{{prior}}, мин. {{min}})",
     "historyInsightsContributingExecutions": "Входящие выполнения ({{count}})",
-    "historyInsightsBackendError": "Не удалось загрузить серверную аналитику ({{error}}); показан локальный предпросмотр."
+    "historyInsightsBackendError": "Не удалось загрузить серверную аналитику ({{error}}); показан локальный предпросмотр.",
+    "localRelationships": "Local Relationships"
   },
   "mcp": {
     "title": "Интеграция MCP-сервера",
@@ -2086,7 +2087,10 @@
         "info": "Инфо",
         "muted": "Приглушённый"
       }
-    }
+    },
+    "relatedRecord": "Related Record",
+    "localRelationshipBadge": "Local",
+    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)"
   },
   "editRow": {
     "title": "Изменить строку",
@@ -3108,7 +3112,9 @@
     "foreignKey": "Внешний ключ",
     "foreignKeyDesc": "Ссылается на первичный или уникальный ключ в другой таблице",
     "relationship": "Связь",
-    "relationshipDesc": "Связь по внешнему ключу между дочерней и родительской таблицами"
+    "relationshipDesc": "Связь по внешнему ключу между дочерней и родительской таблицами",
+    "localRelationship": "Local Relationship",
+    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
   },
   "views": {
     "createView": "Создать представление",
@@ -4351,6 +4357,49 @@
       "unsupportedNotice": "Отслеживание цепочек блокировок не поддерживается этим драйвером базы данных.",
       "insufficientPrivilegesNotice": "Метаданные цепочек блокировок недоступны при текущих правах базы данных.",
       "unavailableNotice": "Метаданные цепочек блокировок сейчас недоступны на этом сервере."
+    }
+  },
+  "localRelationships": {
+    "title": "Local Relationships",
+    "subtitle": "Define metadata-only foreign key relationships between tables",
+    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
+    "manage": "Manage Local Relationships",
+    "toolbarButton": "Relationships",
+    "createHeading": "Add Relationship",
+    "editHeading": "Edit Relationship",
+    "cancelEdit": "Cancel edit",
+    "sourceTable": "Source Table",
+    "sourceColumn": "Source Column",
+    "targetTable": "Target Table",
+    "targetColumn": "Target Column",
+    "selectTable": "Select table...",
+    "selectColumn": "Select column...",
+    "labelOptional": "Label (optional)",
+    "labelPlaceholder": "e.g. orders_customer_code_fk",
+    "add": "Add",
+    "saveChanges": "Save Changes",
+    "existingHeading": "Defined Relationships ({{count}})",
+    "empty": "No local relationships defined for this scope yet.",
+    "edit": "Edit relationship",
+    "delete": "Delete relationship",
+    "errors": {
+      "missingSourceTable": "Please select a source table.",
+      "missingSourceColumn": "Please select a source column.",
+      "missingTargetTable": "Please select a target table.",
+      "missingTargetColumn": "Please select a target column.",
+      "identicalEndpoints": "Source and target column cannot be identical.",
+      "duplicate": "A local relationship with the same source and target already exists.",
+      "staleSourceTable": "The selected source table does not exist in the current schema.",
+      "staleSourceColumn": "The selected source column does not exist on the source table.",
+      "staleTargetTable": "The selected target table does not exist in the current schema.",
+      "staleTargetColumn": "The selected target column does not exist on the target table."
+    },
+    "stale": {
+      "sourceTable": "Source table no longer exists in the current schema.",
+      "sourceColumn": "Source column no longer exists on the source table.",
+      "targetTable": "Target table no longer exists in the current schema.",
+      "targetColumn": "Target column no longer exists on the target table.",
+      "generic": "This relationship references missing schema objects."
     }
   }
 }

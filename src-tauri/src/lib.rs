@@ -108,6 +108,9 @@ pub mod saved_queries_tests;
 pub mod saved_query_folders;
 #[cfg(test)]
 pub mod saved_query_folders_tests;
+pub mod local_relationships;
+#[cfg(test)]
+pub mod local_relationships_tests;
 pub mod schema_notes;
 #[cfg(test)]
 pub mod schema_notes_tests;

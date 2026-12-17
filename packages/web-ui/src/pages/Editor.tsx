@@ -262,6 +262,8 @@ import type {CommandScope} from '@/types/commands';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {createActiveEditorCommands} from '@/utils/editorCommands';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
+import type {LocalRelationship} from '@/types/localRelationships';
+import {buildNavigableForeignKeysForTable} from '@/utils/localRelationships';
 import {
     buildCellValueFilterClause,
     combineFilterClauses,
@@ -3758,13 +3760,48 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         runQuery,
     ]);
 
+    const [localRelationships, setLocalRelationships] = useState<LocalRelationship[]>([]);
+
+    const loadLocalRelationships = useCallback(async () => {
+        if (!activeConnectionId) {
+            setLocalRelationships([]);
+            return;
+        }
+        try {
+            const state = await client.call('get_local_relationships', {
+                connectionId: activeConnectionId,
+            });
+            setLocalRelationships(state.relationships);
+        } catch (err) {
+            console.warn('Failed to fetch local relationships:', err);
+        }
+    }, [activeConnectionId, client]);
+
+    useEffect(() => {
+        loadLocalRelationships();
+    }, [loadLocalRelationships]);
+
+    useEffect(() => {
+        const handleChanged = (event: Event) => {
+            const detail = (event as CustomEvent<{connectionId?: string}>).detail;
+            if (!detail?.connectionId || detail.connectionId === activeConnectionId) {
+                loadLocalRelationships();
+            }
+        };
+        window.addEventListener('tabularis:local-relationships-changed', handleChanged);
+        return () => {
+            window.removeEventListener('tabularis:local-relationships-changed', handleChanged);
+        };
+    }, [activeConnectionId, loadLocalRelationships]);
+
     const handleRefresh = useCallback(() => {
+        loadLocalRelationships();
         const currentTab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
         if (currentTab?.activeTable && activeConnectionId)
             return runQuery(undefined, currentTab.page, currentTab.id, {
                 background: !!currentTab.result,
             });
-    }, [activeConnectionId, runQuery]);
+    }, [activeConnectionId, loadLocalRelationships, runQuery]);
 
     const refreshSchedule = useMemo(
         () => getAutoRefreshSchedule(activeTabId ?? ''),
@@ -4043,6 +4080,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             )) ?? null,
         [client, runOnActiveTableTab],
     );
+
+    const navigableForeignKeys = useMemo(() => {
+        if (!activeTab) return [];
+        const merged = buildNavigableForeignKeysForTable(
+            activeTab.foreignKeys,
+            localRelationships,
+            activeTab.activeTable,
+            {
+                database: activeTab.database ?? activeDatabaseName,
+                schema: activeTabQuerySchema,
+            },
+        );
+        const colSet = activeTab.columnMetadata?.length
+            ? new Set(activeTab.columnMetadata.map((col) => col.name))
+            : null;
+        if (!colSet) return merged;
+        return merged.filter((fk) => !fk.isLocal || colSet.has(fk.column_name));
+    }, [activeTab, localRelationships, activeDatabaseName, activeTabQuerySchema]);
 
     const handleForeignKeyShowPanel = useCallback(
         (fk: ForeignKey, value: unknown) => {
@@ -8044,7 +8099,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 defaultValueColumns={activeTab.defaultValueColumns}
                                                 nullableColumns={activeTab.nullableColumns}
                                                 columnMetadata={activeTab.columnMetadata}
-                                                foreignKeys={activeTab.foreignKeys}
+                                                foreignKeys={navigableForeignKeys}
                                                 onForeignKeyNavigate={handleForeignKeyNavigate}
                                                 onForeignKeyShowPanel={handleForeignKeyShowPanel}
                                                 onForeignKeyHidePanel={() => setActiveFkQuery(null)}

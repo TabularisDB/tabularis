@@ -547,7 +547,8 @@
     "movePanel": "Mover panel",
     "refreshDatabaseList": "Actualizar lista de bases de datos",
     "databaseListUpToDate": "La lista de bases de datos está actualizada",
-    "allDatabasesRefreshed": "Bases de datos actualizadas: {{names}}"
+    "allDatabasesRefreshed": "Bases de datos actualizadas: {{names}}",
+    "localRelationships": "Relaciones locales"
   },
   "managed": {
     "denied": "Esta conexión la gestiona un administrador y no se puede modificar aquí.",
@@ -2102,7 +2103,10 @@
         "info": "Información",
         "muted": "Atenuado"
       }
-    }
+    },
+    "relatedRecord": "Registro relacionado",
+    "localRelationshipBadge": "Local",
+    "localRelationshipMultipleMatches": "Mostrando {{count}} filas de destino coincidentes (relación local)"
   },
   "editRow": {
     "title": "Editar Fila",
@@ -3060,7 +3064,9 @@
     "foreignKey": "Clave foránea",
     "foreignKeyDesc": "Hace referencia a una clave primaria o única en otra tabla",
     "relationship": "Relación",
-    "relationshipDesc": "Referencia de clave foránea entre tablas secundarias y principales"
+    "relationshipDesc": "Referencia de clave foránea entre tablas secundarias y principales",
+    "localRelationship": "Relación local",
+    "localRelationshipDesc": "Relación solo del espacio de trabajo (sin restricción física en la base de datos)"
   },
   "views": {
     "createView": "Crear Vista",
@@ -4240,6 +4246,49 @@
       "unsupportedNotice": "Este controlador de base de datos no admite el seguimiento de cadenas de bloqueo.",
       "insufficientPrivilegesNotice": "Los metadatos de cadenas de bloqueo no están disponibles con los privilegios actuales.",
       "unavailableNotice": "Los metadatos de cadenas de bloqueo no están disponibles actualmente en este servidor."
+    }
+  },
+  "localRelationships": {
+    "title": "Local Relationships",
+    "subtitle": "Define metadata-only foreign key relationships between tables",
+    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
+    "manage": "Manage Local Relationships",
+    "toolbarButton": "Relationships",
+    "createHeading": "Add Relationship",
+    "editHeading": "Edit Relationship",
+    "cancelEdit": "Cancel edit",
+    "sourceTable": "Source Table",
+    "sourceColumn": "Source Column",
+    "targetTable": "Target Table",
+    "targetColumn": "Target Column",
+    "selectTable": "Select table...",
+    "selectColumn": "Select column...",
+    "labelOptional": "Label (optional)",
+    "labelPlaceholder": "e.g. orders_customer_code_fk",
+    "add": "Add",
+    "saveChanges": "Save Changes",
+    "existingHeading": "Defined Relationships ({{count}})",
+    "empty": "No local relationships defined for this scope yet.",
+    "edit": "Edit relationship",
+    "delete": "Delete relationship",
+    "errors": {
+      "missingSourceTable": "Please select a source table.",
+      "missingSourceColumn": "Please select a source column.",
+      "missingTargetTable": "Please select a target table.",
+      "missingTargetColumn": "Please select a target column.",
+      "identicalEndpoints": "Source and target column cannot be identical.",
+      "duplicate": "A local relationship with the same source and target already exists.",
+      "staleSourceTable": "The selected source table does not exist in the current schema.",
+      "staleSourceColumn": "The selected source column does not exist on the source table.",
+      "staleTargetTable": "The selected target table does not exist in the current schema.",
+      "staleTargetColumn": "The selected target column does not exist on the target table."
+    },
+    "stale": {
+      "sourceTable": "Source table no longer exists in the current schema.",
+      "sourceColumn": "Source column no longer exists on the source table.",
+      "targetTable": "Target table no longer exists in the current schema.",
+      "targetColumn": "Target column no longer exists on the target table.",
+      "generic": "This relationship references missing schema objects."
     }
   }
 }

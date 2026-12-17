@@ -560,7 +560,8 @@
         "refreshDatabaseList": "重新整理資料庫清單",
         "databaseListUpToDate": "資料庫清單已是最新",
         "allDatabasesRefreshed": "資料庫已更新:{{names}}",
-        "historyInsightsBackendError": "無法載入伺服端洞察 ({{error}})，正在顯示本機預覽。"
+        "historyInsightsBackendError": "無法載入伺服端洞察 ({{error}})，正在顯示本機預覽。",
+        "localRelationships": "Local Relationships"
     },
     "mcp": {
         "title": "MCP 伺服器整合",
@@ -2125,7 +2126,10 @@
                 "info": "資訊",
                 "muted": "淡化"
             }
-        }
+        },
+        "relatedRecord": "Related Record",
+        "localRelationshipBadge": "Local",
+        "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)"
     },
     "editRow": {
         "title": "編輯列",
@@ -2352,15 +2356,15 @@
             "filter": "過濾條件",
             "indexCondition": "索引條件",
             "search": {
-              "label": "搜尋執行計畫",
-              "placeholder": "搜尋節點",
-              "previous": "上一個符合項目",
-              "next": "下一個符合項目",
-              "clear": "清除搜尋",
-              "count": "{{current}} / {{total}}",
-              "noMatches": "沒有符合項目",
-              "matchBadge": "符合",
-              "currentBadge": "目前符合"
+                "label": "搜尋執行計畫",
+                "placeholder": "搜尋節點",
+                "previous": "上一個符合項目",
+                "next": "下一個符合項目",
+                "clear": "清除搜尋",
+                "count": "{{current}} / {{total}}",
+                "noMatches": "沒有符合項目",
+                "matchBadge": "符合",
+                "currentBadge": "目前符合"
             },
             "relation": "資料表",
             "nodeType": "操作",
@@ -3129,7 +3133,9 @@
         "foreignKey": "外鍵",
         "foreignKeyDesc": "引用另一個表中的主鍵或唯一鍵",
         "relationship": "關聯",
-        "relationshipDesc": "連接子表與父表的外鍵引用"
+        "relationshipDesc": "連接子表與父表的外鍵引用",
+        "localRelationship": "Local Relationship",
+        "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
     },
     "views": {
         "createView": "建立檢視",
@@ -4366,5 +4372,48 @@
         "maxDateLabel": "{{column}} 最晚日期",
         "enumValuesLabel": "{{column}} 列舉值",
         "invalidIntegerRange": "欄位 {{column}} 的整數範圍不包含任何整數。"
+    },
+    "localRelationships": {
+        "title": "Local Relationships",
+        "subtitle": "Define metadata-only foreign key relationships between tables",
+        "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
+        "manage": "Manage Local Relationships",
+        "toolbarButton": "Relationships",
+        "createHeading": "Add Relationship",
+        "editHeading": "Edit Relationship",
+        "cancelEdit": "Cancel edit",
+        "sourceTable": "Source Table",
+        "sourceColumn": "Source Column",
+        "targetTable": "Target Table",
+        "targetColumn": "Target Column",
+        "selectTable": "Select table...",
+        "selectColumn": "Select column...",
+        "labelOptional": "Label (optional)",
+        "labelPlaceholder": "e.g. orders_customer_code_fk",
+        "add": "Add",
+        "saveChanges": "Save Changes",
+        "existingHeading": "Defined Relationships ({{count}})",
+        "empty": "No local relationships defined for this scope yet.",
+        "edit": "Edit relationship",
+        "delete": "Delete relationship",
+        "errors": {
+            "missingSourceTable": "Please select a source table.",
+            "missingSourceColumn": "Please select a source column.",
+            "missingTargetTable": "Please select a target table.",
+            "missingTargetColumn": "Please select a target column.",
+            "identicalEndpoints": "Source and target column cannot be identical.",
+            "duplicate": "A local relationship with the same source and target already exists.",
+            "staleSourceTable": "The selected source table does not exist in the current schema.",
+            "staleSourceColumn": "The selected source column does not exist on the source table.",
+            "staleTargetTable": "The selected target table does not exist in the current schema.",
+            "staleTargetColumn": "The selected target column does not exist on the target table."
+        },
+        "stale": {
+            "sourceTable": "Source table no longer exists in the current schema.",
+            "sourceColumn": "Source column no longer exists on the source table.",
+            "targetTable": "Target table no longer exists in the current schema.",
+            "targetColumn": "Target column no longer exists on the target table.",
+            "generic": "This relationship references missing schema objects."
+        }
     }
 }

@@ -560,7 +560,8 @@
     "historyInsightsStatusStable": "安定",
     "historyInsightsStatusInsufficient": "サンプル不足 (n={{current}}/{{prior}}, 最小 {{min}})",
     "historyInsightsContributingExecutions": "該当する実行履歴 ({{count}})",
-    "historyInsightsBackendError": "サーバーのインサイトを読み込めませんでした ({{error}})。ローカルプレビューを表示しています。"
+    "historyInsightsBackendError": "サーバーのインサイトを読み込めませんでした ({{error}})。ローカルプレビューを表示しています。",
+    "localRelationships": "Local Relationships"
   },
   "mcp": {
     "title": "MCP サーバー連携",
@@ -2086,7 +2087,10 @@
         "info": "情報",
         "muted": "控えめ"
       }
-    }
+    },
+    "relatedRecord": "Related Record",
+    "localRelationshipBadge": "Local",
+    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)"
   },
   "editRow": {
     "title": "行を編集",
@@ -3092,7 +3096,9 @@
     "foreignKey": "外部キー",
     "foreignKeyDesc": "別のテーブルの主キーまたは一意キーを参照します",
     "relationship": "リレーション",
-    "relationshipDesc": "子テーブルと親テーブルを結ぶ外部キー参照"
+    "relationshipDesc": "子テーブルと親テーブルを結ぶ外部キー参照",
+    "localRelationship": "Local Relationship",
+    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
   },
   "views": {
     "createView": "ビューを作成",
@@ -4326,6 +4332,49 @@
       "unsupportedNotice": "このデータベースドライバーはブロッキングチェーンの追跡に対応していません。",
       "insufficientPrivilegesNotice": "現在のデータベース権限ではブロッキングチェーンのメタデータを取得できません。",
       "unavailableNotice": "このサーバーでは現在ブロッキングチェーンのメタデータを利用できません。"
+    }
+  },
+  "localRelationships": {
+    "title": "Local Relationships",
+    "subtitle": "Define metadata-only foreign key relationships between tables",
+    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
+    "manage": "Manage Local Relationships",
+    "toolbarButton": "Relationships",
+    "createHeading": "Add Relationship",
+    "editHeading": "Edit Relationship",
+    "cancelEdit": "Cancel edit",
+    "sourceTable": "Source Table",
+    "sourceColumn": "Source Column",
+    "targetTable": "Target Table",
+    "targetColumn": "Target Column",
+    "selectTable": "Select table...",
+    "selectColumn": "Select column...",
+    "labelOptional": "Label (optional)",
+    "labelPlaceholder": "e.g. orders_customer_code_fk",
+    "add": "Add",
+    "saveChanges": "Save Changes",
+    "existingHeading": "Defined Relationships ({{count}})",
+    "empty": "No local relationships defined for this scope yet.",
+    "edit": "Edit relationship",
+    "delete": "Delete relationship",
+    "errors": {
+      "missingSourceTable": "Please select a source table.",
+      "missingSourceColumn": "Please select a source column.",
+      "missingTargetTable": "Please select a target table.",
+      "missingTargetColumn": "Please select a target column.",
+      "identicalEndpoints": "Source and target column cannot be identical.",
+      "duplicate": "A local relationship with the same source and target already exists.",
+      "staleSourceTable": "The selected source table does not exist in the current schema.",
+      "staleSourceColumn": "The selected source column does not exist on the source table.",
+      "staleTargetTable": "The selected target table does not exist in the current schema.",
+      "staleTargetColumn": "The selected target column does not exist on the target table."
+    },
+    "stale": {
+      "sourceTable": "Source table no longer exists in the current schema.",
+      "sourceColumn": "Source column no longer exists on the source table.",
+      "targetTable": "Target table no longer exists in the current schema.",
+      "targetColumn": "Target column no longer exists on the target table.",
+      "generic": "This relationship references missing schema objects."
     }
   }
 }

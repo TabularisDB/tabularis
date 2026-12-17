@@ -547,7 +547,8 @@
     "movePanel": "移动面板",
     "refreshDatabaseList": "刷新数据库列表",
     "databaseListUpToDate": "数据库列表已是最新",
-    "allDatabasesRefreshed": "数据库已更新:{{names}}"
+    "allDatabasesRefreshed": "数据库已更新:{{names}}",
+    "localRelationships": "Local Relationships"
   },
   "mcp": {
     "title": "MCP 服务器集成",
@@ -2049,7 +2050,10 @@
         "info": "信息",
         "muted": "弱化"
       }
-    }
+    },
+    "relatedRecord": "Related Record",
+    "localRelationshipBadge": "Local",
+    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)"
   },
   "editRow": {
     "title": "编辑行",
@@ -3031,7 +3035,9 @@
     "foreignKey": "外键",
     "foreignKeyDesc": "引用另一个表中的主键或唯一键",
     "relationship": "关系",
-    "relationshipDesc": "连接子表与父表的外键引用"
+    "relationshipDesc": "连接子表与父表的外键引用",
+    "localRelationship": "Local Relationship",
+    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
   },
   "views": {
     "createView": "创建视图",
@@ -4243,6 +4249,49 @@
       "unsupportedNotice": "此数据库驱动不支持阻塞链追踪。",
       "insufficientPrivilegesNotice": "当前数据库权限无法读取阻塞链元数据。",
       "unavailableNotice": "此服务器当前无法获取阻塞链元数据。"
+    }
+  },
+  "localRelationships": {
+    "title": "Local Relationships",
+    "subtitle": "Define metadata-only foreign key relationships between tables",
+    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
+    "manage": "Manage Local Relationships",
+    "toolbarButton": "Relationships",
+    "createHeading": "Add Relationship",
+    "editHeading": "Edit Relationship",
+    "cancelEdit": "Cancel edit",
+    "sourceTable": "Source Table",
+    "sourceColumn": "Source Column",
+    "targetTable": "Target Table",
+    "targetColumn": "Target Column",
+    "selectTable": "Select table...",
+    "selectColumn": "Select column...",
+    "labelOptional": "Label (optional)",
+    "labelPlaceholder": "e.g. orders_customer_code_fk",
+    "add": "Add",
+    "saveChanges": "Save Changes",
+    "existingHeading": "Defined Relationships ({{count}})",
+    "empty": "No local relationships defined for this scope yet.",
+    "edit": "Edit relationship",
+    "delete": "Delete relationship",
+    "errors": {
+      "missingSourceTable": "Please select a source table.",
+      "missingSourceColumn": "Please select a source column.",
+      "missingTargetTable": "Please select a target table.",
+      "missingTargetColumn": "Please select a target column.",
+      "identicalEndpoints": "Source and target column cannot be identical.",
+      "duplicate": "A local relationship with the same source and target already exists.",
+      "staleSourceTable": "The selected source table does not exist in the current schema.",
+      "staleSourceColumn": "The selected source column does not exist on the source table.",
+      "staleTargetTable": "The selected target table does not exist in the current schema.",
+      "staleTargetColumn": "The selected target column does not exist on the target table."
+    },
+    "stale": {
+      "sourceTable": "Source table no longer exists in the current schema.",
+      "sourceColumn": "Source column no longer exists on the source table.",
+      "targetTable": "Target table no longer exists in the current schema.",
+      "targetColumn": "Target column no longer exists on the target table.",
+      "generic": "This relationship references missing schema objects."
     }
   }
 }

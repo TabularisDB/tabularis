@@ -481,7 +481,11 @@ fn productivity_access(cmd: ProductivityRpcCommand) -> TenantAccess {
         | ProductivityRpcCommand::SetSchemaNote
         | ProductivityRpcCommand::SetSchemaNotesAiContext
         | ProductivityRpcCommand::ImportSchemaNotes
-        | ProductivityRpcCommand::ExportSchemaNotes => TenantAccess::DenyFailClosed,
+        | ProductivityRpcCommand::ExportSchemaNotes
+        | ProductivityRpcCommand::GetLocalRelationships
+        | ProductivityRpcCommand::CreateLocalRelationship
+        | ProductivityRpcCommand::UpdateLocalRelationship
+        | ProductivityRpcCommand::DeleteLocalRelationship => TenantAccess::DenyFailClosed,
     }
 }
 

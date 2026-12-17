@@ -26,10 +26,12 @@ vi.mock('@xyflow/react', () => ({
     ReactFlowProvider: ({children}: {children: ReactNode}) => <>{children}</>,
     ReactFlow: ({
         nodes,
+        edges,
         onNodeContextMenu,
         children,
     }: {
         nodes: Node[];
+        edges: Edge[];
         onNodeContextMenu: (event: React.MouseEvent, node: Node) => void;
         children?: ReactNode;
     }) => (
@@ -43,6 +45,14 @@ vi.mock('@xyflow/react', () => ({
                 >
                     {node.id}
                 </button>
+            ))}
+            {edges.map((edge) => (
+                <div
+                    key={edge.id}
+                    data-testid={`edge-${edge.id}`}
+                    data-local={String(Boolean(edge.data?.isLocal))}
+                    data-dasharray={String(edge.style?.strokeDasharray ?? '')}
+                />
             ))}
             {children}
         </div>
@@ -330,5 +340,54 @@ describe('SchemaDiagram Graphviz DOT export', () => {
                 kind: 'info',
             }),
         );
+    });
+});
+
+describe('SchemaDiagram local relationships', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.getSchema.mockResolvedValue(SCHEMA);
+    });
+
+    it('renders local relationship edges distinctly from physical FKs and drops stale ones on refresh', async () => {
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') {
+                return {
+                    relationships: [
+                        {
+                            id: 'local-1',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'public',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                    ],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        const {rerender} = render(
+            <SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />,
+        );
+
+        const physicalEdge = await screen.findByTestId('edge-e-orders-user_id-users-id');
+        expect(physicalEdge).toHaveAttribute('data-local', 'false');
+        expect(physicalEdge).toHaveAttribute('data-dasharray', '');
+
+        const localEdge = await screen.findByTestId('edge-local-local-1');
+        expect(localEdge).toHaveAttribute('data-local', 'true');
+        expect(localEdge).toHaveAttribute('data-dasharray', '6 4');
+
+        // Simulate schema refresh where audit_log no longer exists
+        mocks.getSchema.mockResolvedValue(SCHEMA.filter((t) => t.name !== 'audit_log'));
+        rerender(<SchemaDiagram connectionId="conn-1" refreshTrigger={1} schema="public" />);
+
+        await waitFor(() => expect(screen.queryByTestId('edge-local-local-1')).toBeNull());
+        expect(screen.getByTestId('edge-e-orders-user_id-users-id')).toBeInTheDocument();
     });
 });

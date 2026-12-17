@@ -1,11 +1,11 @@
 import {memo, useState} from 'react';
 import {Handle, Position, type Node, type NodeProps} from '@xyflow/react';
-import {Key, Link, Columns} from 'lucide-react';
+import {Key, Link, Columns, GitFork} from 'lucide-react';
 import clsx from 'clsx';
 
 export interface SchemaTableNodeData extends Record<string, unknown> {
     label: string;
-    columns: {name: string; type: string; isPk: boolean; isFk: boolean}[];
+    columns: {name: string; type: string; isPk: boolean; isFk: boolean; isLocalFk?: boolean}[];
 }
 
 export type SchemaTableNode = Node<SchemaTableNodeData, 'schemaTable'>;
@@ -37,6 +37,8 @@ export const SchemaTableNodeComponent = memo(({data}: NodeProps<SchemaTableNode>
                                 <Key size={10} className="text-semantic-pk shrink-0" />
                             ) : col.isFk ? (
                                 <Link size={10} className="text-semantic-fk shrink-0" />
+                            ) : col.isLocalFk ? (
+                                <GitFork size={10} className="text-accent-secondary shrink-0" />
                             ) : (
                                 <Columns size={10} className="text-surface-tertiary shrink-0" />
                             )}

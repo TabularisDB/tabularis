@@ -538,7 +538,8 @@
     "historyInsightsStatusStable": "Estável",
     "historyInsightsStatusInsufficient": "Amostras insuficientes (n={{current}}/{{prior}}, mín. {{min}})",
     "historyInsightsContributingExecutions": "Execuções associadas ({{count}})",
-    "historyInsightsBackendError": "Não foi possível carregar os insights do servidor ({{error}}); exibindo prévia local."
+    "historyInsightsBackendError": "Não foi possível carregar os insights do servidor ({{error}}); exibindo prévia local.",
+    "localRelationships": "Local Relationships"
   },
   "mcp": {
     "title": "Integração com Servidor MCP",
@@ -2128,7 +2129,10 @@
         "info": "Informação",
         "muted": "Atenuado"
       }
-    }
+    },
+    "relatedRecord": "Related Record",
+    "localRelationshipBadge": "Local",
+    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)"
   },
   "editRow": {
     "title": "Editar Linha",
@@ -3140,7 +3144,9 @@
     "foreignKey": "Chave estrangeira",
     "foreignKeyDesc": "Faz referência a uma chave primária ou exclusiva em outra tabela",
     "relationship": "Relacionamento",
-    "relationshipDesc": "Referência de chave estrangeira entre tabelas dependentes e principais"
+    "relationshipDesc": "Referência de chave estrangeira entre tabelas dependentes e principais",
+    "localRelationship": "Local Relationship",
+    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
   },
   "views": {
     "createView": "Criar View",
@@ -4447,6 +4453,49 @@
       "unsupportedNotice": "O rastreamento de cadeias de bloqueio não é suportado por este driver de banco de dados.",
       "insufficientPrivilegesNotice": "Os metadados de cadeia de bloqueio estão indisponíveis com os privilégios atuais do banco de dados.",
       "unavailableNotice": "Os metadados de cadeia de bloqueio estão indisponíveis neste servidor no momento."
+    }
+  },
+  "localRelationships": {
+    "title": "Local Relationships",
+    "subtitle": "Define metadata-only foreign key relationships between tables",
+    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
+    "manage": "Manage Local Relationships",
+    "toolbarButton": "Relationships",
+    "createHeading": "Add Relationship",
+    "editHeading": "Edit Relationship",
+    "cancelEdit": "Cancel edit",
+    "sourceTable": "Source Table",
+    "sourceColumn": "Source Column",
+    "targetTable": "Target Table",
+    "targetColumn": "Target Column",
+    "selectTable": "Select table...",
+    "selectColumn": "Select column...",
+    "labelOptional": "Label (optional)",
+    "labelPlaceholder": "e.g. orders_customer_code_fk",
+    "add": "Add",
+    "saveChanges": "Save Changes",
+    "existingHeading": "Defined Relationships ({{count}})",
+    "empty": "No local relationships defined for this scope yet.",
+    "edit": "Edit relationship",
+    "delete": "Delete relationship",
+    "errors": {
+      "missingSourceTable": "Please select a source table.",
+      "missingSourceColumn": "Please select a source column.",
+      "missingTargetTable": "Please select a target table.",
+      "missingTargetColumn": "Please select a target column.",
+      "identicalEndpoints": "Source and target column cannot be identical.",
+      "duplicate": "A local relationship with the same source and target already exists.",
+      "staleSourceTable": "The selected source table does not exist in the current schema.",
+      "staleSourceColumn": "The selected source column does not exist on the source table.",
+      "staleTargetTable": "The selected target table does not exist in the current schema.",
+      "staleTargetColumn": "The selected target column does not exist on the target table."
+    },
+    "stale": {
+      "sourceTable": "Source table no longer exists in the current schema.",
+      "sourceColumn": "Source column no longer exists on the source table.",
+      "targetTable": "Target table no longer exists in the current schema.",
+      "targetColumn": "Target column no longer exists on the target table.",
+      "generic": "This relationship references missing schema objects."
     }
   }
 }

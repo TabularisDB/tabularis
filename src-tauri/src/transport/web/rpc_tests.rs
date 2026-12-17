@@ -1192,6 +1192,10 @@ fn registers_saved_query_and_history_commands_with_database_authorization() {
         "set_schema_notes_ai_context",
         "import_schema_notes",
         "export_schema_notes",
+        "get_local_relationships",
+        "create_local_relationship",
+        "update_local_relationship",
+        "delete_local_relationship",
     ] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(

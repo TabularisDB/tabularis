@@ -555,7 +555,8 @@
     "movePanel": "Sposta pannello",
     "refreshDatabaseList": "Aggiorna elenco database",
     "databaseListUpToDate": "L'elenco dei database è aggiornato",
-    "allDatabasesRefreshed": "Database aggiornati: {{names}}"
+    "allDatabasesRefreshed": "Database aggiornati: {{names}}",
+    "localRelationships": "Relazioni locali"
   },
   "managed": {
     "denied": "Questa connessione è gestita da un amministratore e non può essere modificata qui.",
@@ -2142,7 +2143,10 @@
         "info": "Info",
         "muted": "Attenuato"
       }
-    }
+    },
+    "relatedRecord": "Record correlato",
+    "localRelationshipBadge": "Locale",
+    "localRelationshipMultipleMatches": "Visualizzazione di {{count}} righe di destinazione corrispondenti (relazione locale)"
   },
   "editRow": {
     "title": "Modifica riga",
@@ -3149,7 +3153,9 @@
     "foreignKey": "Chiave esterna",
     "foreignKeyDesc": "Fa riferimento a una chiave primaria o univoca in un'altra tabella",
     "relationship": "Relazione",
-    "relationshipDesc": "Riferimento di chiave esterna tra tabella figlia e genitore"
+    "relationshipDesc": "Riferimento di chiave esterna tra tabella figlia e genitore",
+    "localRelationship": "Relazione locale",
+    "localRelationshipDesc": "Relazione solo nel workspace (nessun vincolo fisico sul database)"
   },
   "views": {
     "createView": "Crea Vista",
@@ -4339,6 +4345,49 @@
       "unsupportedNotice": "Il tracciamento delle catene di blocco non è supportato da questo driver di database.",
       "insufficientPrivilegesNotice": "I metadati delle catene di blocco non sono disponibili con i privilegi correnti.",
       "unavailableNotice": "I metadati delle catene di blocco non sono attualmente disponibili su questo server."
+    }
+  },
+  "localRelationships": {
+    "title": "Relazioni locali",
+    "subtitle": "Definisci relazioni di chiave esterna solo metadata tra le tabelle",
+    "metadataOnlyNotice": "Solo metadati — queste relazioni sono salvate localmente nel workspace e non creano vincoli né eseguono DDL.",
+    "manage": "Gestisci relazioni locali",
+    "toolbarButton": "Relazioni",
+    "createHeading": "Aggiungi relazione",
+    "editHeading": "Modifica relazione",
+    "cancelEdit": "Annulla modifica",
+    "sourceTable": "Tabella sorgente",
+    "sourceColumn": "Colonna sorgente",
+    "targetTable": "Tabella destinazione",
+    "targetColumn": "Colonna destinazione",
+    "selectTable": "Seleziona tabella...",
+    "selectColumn": "Seleziona colonna...",
+    "labelOptional": "Etichetta (opzionale)",
+    "labelPlaceholder": "e.g. orders_customer_code_fk",
+    "add": "Aggiungi",
+    "saveChanges": "Salva modifiche",
+    "existingHeading": "Relazioni definite ({{count}})",
+    "empty": "Nessuna relazione locale definita per questo ambito.",
+    "edit": "Modifica relazione",
+    "delete": "Elimina relazione",
+    "errors": {
+      "missingSourceTable": "Please select a source table.",
+      "missingSourceColumn": "Please select a source column.",
+      "missingTargetTable": "Please select a target table.",
+      "missingTargetColumn": "Please select a target column.",
+      "identicalEndpoints": "Source and target column cannot be identical.",
+      "duplicate": "A local relationship with the same source and target already exists.",
+      "staleSourceTable": "The selected source table does not exist in the current schema.",
+      "staleSourceColumn": "The selected source column does not exist on the source table.",
+      "staleTargetTable": "The selected target table does not exist in the current schema.",
+      "staleTargetColumn": "The selected target column does not exist on the target table."
+    },
+    "stale": {
+      "sourceTable": "Source table no longer exists in the current schema.",
+      "sourceColumn": "Source column no longer exists on the source table.",
+      "targetTable": "Target table no longer exists in the current schema.",
+      "targetColumn": "Target column no longer exists on the target table.",
+      "generic": "This relationship references missing schema objects."
     }
   }
 }

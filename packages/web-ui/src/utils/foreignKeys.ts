@@ -25,14 +25,19 @@ const NUMERIC_TYPE_KEYWORDS = [
  * multiple distinct single-column FKs, the first occurrence wins so the
  * mapping stays deterministic across renders.
  */
-export function pickPrimaryForeignKeyByColumn(
-    fks: ForeignKey[] | undefined | null,
-): Map<string, ForeignKey> {
-    const result = new Map<string, ForeignKey>();
+export function pickPrimaryForeignKeyByColumn<T extends ForeignKey & {isLocal?: boolean}>(
+    fks: readonly T[] | undefined | null,
+): Map<string, T> {
+    const result = new Map<string, T>();
     if (!fks || fks.length === 0) return result;
 
-    const byConstraint = new Map<string, ForeignKey[]>();
+    const byConstraint = new Map<string, T[]>();
+    const localFks: T[] = [];
     for (const fk of fks) {
+        if (fk.isLocal) {
+            localFks.push(fk);
+            continue;
+        }
         const list = byConstraint.get(fk.name) ?? [];
         list.push(fk);
         byConstraint.set(fk.name, list);
@@ -41,6 +46,12 @@ export function pickPrimaryForeignKeyByColumn(
     for (const [, group] of byConstraint) {
         if (group.length !== 1) continue;
         const fk = group[0];
+        if (!result.has(fk.column_name)) {
+            result.set(fk.column_name, fk);
+        }
+    }
+
+    for (const fk of localFks) {
         if (!result.has(fk.column_name)) {
             result.set(fk.column_name, fk);
         }

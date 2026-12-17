@@ -58,6 +58,7 @@ import {
     FileUp,
     Sparkles,
     Type,
+    GitFork,
 } from 'lucide-react';
 import {bindPlatformConfirm} from '@/platform/dialogs';
 import {saveSqlFile} from '@/utils/sqlFileTransfer';
@@ -84,6 +85,7 @@ import type {NotebookMetadata} from '@/types/notebook';
 import {ContextMenu, type ContextMenuItem} from '@/components/ui/ContextMenu';
 import {SchemaModal} from '@/components/modals/SchemaModal';
 import {SchemaNotesModal} from '@/components/modals/SchemaNotesModal';
+import {LocalRelationshipsModal} from '@/components/modals/LocalRelationshipsModal';
 import {CreateTableModal} from '@/components/modals/CreateTableModal';
 import {CreateContainerModal} from '@/components/modals/CreateContainerModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -375,6 +377,9 @@ export const ExplorerSidebar = ({
     const [objectDetails, setObjectDetails] = useState<SchemaObjectDetails | null>(null);
     const [schemaModal, setSchemaModal] = useState<TableTarget | null>(null);
     const [schemaNotesModal, setSchemaNotesModal] = useState<TableTarget | null>(null);
+    const [localRelationshipsModal, setLocalRelationshipsModal] = useState<TableTarget | null>(
+        null,
+    );
     const [runRoutineModal, setRunRoutineModal] = useState<{
         routine: RoutineInfo;
         schema?: string;
@@ -4012,6 +4017,20 @@ export const ExplorerSidebar = ({
                                               });
                                           },
                                       },
+                                      {
+                                          label: t('sidebar.localRelationships'),
+                                          icon: GitFork,
+                                          disabled: !activeConnectionId,
+                                          action: () => {
+                                              if (!activeConnectionId) return;
+                                              setLocalRelationshipsModal({
+                                                  connectionId: activeConnectionId,
+                                                  tableName: contextMenu.id,
+                                                  schema: ctxSchema ?? activeSchema ?? undefined,
+                                                  database: ctxDatabase,
+                                              });
+                                          },
+                                      },
                                       activeCapabilities?.no_connection_required !== true
                                           ? {
                                                 label: t('sidebar.viewERDiagram'),
@@ -5437,6 +5456,17 @@ export const ExplorerSidebar = ({
                     target={schemaNotesModal}
                     connectionName={activeConnectionName || schemaNotesModal.connectionId}
                     onClose={() => setSchemaNotesModal(null)}
+                />
+            )}
+
+            {localRelationshipsModal && (
+                <LocalRelationshipsModal
+                    isOpen={true}
+                    onClose={() => setLocalRelationshipsModal(null)}
+                    connectionId={localRelationshipsModal.connectionId}
+                    database={localRelationshipsModal.database}
+                    schema={localRelationshipsModal.schema}
+                    initialSourceTable={localRelationshipsModal.tableName}
                 />
             )}
 

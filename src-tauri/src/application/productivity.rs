@@ -188,6 +188,22 @@ pub enum ProductivityCommand {
     ExportSchemaNotes {
         connection_id: String,
     },
+    GetLocalRelationships {
+        connection_id: String,
+    },
+    CreateLocalRelationship {
+        connection_id: String,
+        relationship: crate::local_relationships::LocalRelationshipInput,
+    },
+    UpdateLocalRelationship {
+        connection_id: String,
+        id: String,
+        relationship: crate::local_relationships::LocalRelationshipInput,
+    },
+    DeleteLocalRelationship {
+        connection_id: String,
+        id: String,
+    },
 }
 
 pub async fn execute(config_dir: &Path, command: ProductivityCommand) -> Result<Value, String> {
@@ -358,6 +374,34 @@ pub async fn execute(config_dir: &Path, command: ProductivityCommand) -> Result<
         )?),
         ProductivityCommand::ExportSchemaNotes { connection_id } => {
             json(super::schema_notes::export(config_dir, &connection_id)?)
+        }
+        ProductivityCommand::GetLocalRelationships { connection_id } => {
+            json(super::local_relationships::load(config_dir, &connection_id)?)
+        }
+        ProductivityCommand::CreateLocalRelationship {
+            connection_id,
+            relationship,
+        } => json(super::local_relationships::create(
+            config_dir,
+            &connection_id,
+            relationship,
+        )?),
+        ProductivityCommand::UpdateLocalRelationship {
+            connection_id,
+            id,
+            relationship,
+        } => json(super::local_relationships::update_item(
+            config_dir,
+            &connection_id,
+            &id,
+            relationship,
+        )?),
+        ProductivityCommand::DeleteLocalRelationship { connection_id, id } => {
+            json(super::local_relationships::delete(
+                config_dir,
+                &connection_id,
+                &id,
+            )?)
         }
     }
 }

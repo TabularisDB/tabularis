@@ -560,7 +560,8 @@
     "historyInsightsStatusStable": "Stable",
     "historyInsightsStatusInsufficient": "Insufficient samples (n={{current}}/{{prior}}, min {{min}})",
     "historyInsightsContributingExecutions": "Contributing executions ({{count}})",
-    "historyInsightsBackendError": "Could not load server insights ({{error}}); showing local preview."
+    "historyInsightsBackendError": "Could not load server insights ({{error}}); showing local preview.",
+    "localRelationships": "Local Relationships"
   },
   "mcp": {
     "title": "MCP Server Integration",
@@ -2147,7 +2148,10 @@
         "info": "Info",
         "muted": "Muted"
       }
-    }
+    },
+    "relatedRecord": "Related Record",
+    "localRelationshipBadge": "Local",
+    "localRelationshipMultipleMatches": "Showing {{count}} matching target rows (local relationship)"
   },
   "editRow": {
     "title": "Edit Row",
@@ -3158,7 +3162,9 @@
     "foreignKey": "Foreign Key",
     "foreignKeyDesc": "References a primary or unique key in another table",
     "relationship": "Relationship",
-    "relationshipDesc": "Foreign key reference connecting child and parent tables"
+    "relationshipDesc": "Foreign key reference connecting child and parent tables",
+    "localRelationship": "Local Relationship",
+    "localRelationshipDesc": "Workspace-only relationship (no physical database constraint)"
   },
   "views": {
     "createView": "Create View",
@@ -4445,6 +4451,49 @@
       "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
       "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
       "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
+    }
+  },
+  "localRelationships": {
+    "title": "Local Relationships",
+    "subtitle": "Define metadata-only foreign key relationships between tables",
+    "metadataOnlyNotice": "Metadata only — these relationships are stored locally in your workspace and never create database constraints or execute DDL.",
+    "manage": "Manage Local Relationships",
+    "toolbarButton": "Relationships",
+    "createHeading": "Add Relationship",
+    "editHeading": "Edit Relationship",
+    "cancelEdit": "Cancel edit",
+    "sourceTable": "Source Table",
+    "sourceColumn": "Source Column",
+    "targetTable": "Target Table",
+    "targetColumn": "Target Column",
+    "selectTable": "Select table...",
+    "selectColumn": "Select column...",
+    "labelOptional": "Label (optional)",
+    "labelPlaceholder": "e.g. orders_customer_code_fk",
+    "add": "Add",
+    "saveChanges": "Save Changes",
+    "existingHeading": "Defined Relationships ({{count}})",
+    "empty": "No local relationships defined for this scope yet.",
+    "edit": "Edit relationship",
+    "delete": "Delete relationship",
+    "errors": {
+      "missingSourceTable": "Please select a source table.",
+      "missingSourceColumn": "Please select a source column.",
+      "missingTargetTable": "Please select a target table.",
+      "missingTargetColumn": "Please select a target column.",
+      "identicalEndpoints": "Source and target column cannot be identical.",
+      "duplicate": "A local relationship with the same source and target already exists.",
+      "staleSourceTable": "The selected source table does not exist in the current schema.",
+      "staleSourceColumn": "The selected source column does not exist on the source table.",
+      "staleTargetTable": "The selected target table does not exist in the current schema.",
+      "staleTargetColumn": "The selected target column does not exist on the target table."
+    },
+    "stale": {
+      "sourceTable": "Source table no longer exists in the current schema.",
+      "sourceColumn": "Source column no longer exists on the source table.",
+      "targetTable": "Target table no longer exists in the current schema.",
+      "targetColumn": "Target column no longer exists on the target table.",
+      "generic": "This relationship references missing schema objects."
     }
   }
 }

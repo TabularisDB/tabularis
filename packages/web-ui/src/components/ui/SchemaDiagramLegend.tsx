@@ -109,6 +109,24 @@ export const SchemaDiagramLegend = memo((props: SchemaDiagramLegendProps) => {
                             </span>
                         </div>
                     </div>
+
+                    {/* Local Relationship Connector */}
+                    <div className="flex items-start gap-2.5">
+                        <div className="mt-0.5 p-1 rounded bg-surface-secondary shrink-0 flex items-center justify-center w-5 h-5">
+                            <div className="w-3 h-0 border-t-2 border-dashed border-accent-secondary" />
+                        </div>
+                        <div className="flex flex-col min-w-0">
+                            <span className="font-semibold text-accent-secondary text-xs leading-tight">
+                                {t('erDiagram.localRelationship', 'Local Relationship')}
+                            </span>
+                            <span className="text-[11px] text-muted leading-tight mt-0.5">
+                                {t(
+                                    'erDiagram.localRelationshipDesc',
+                                    'Workspace-only relationship (no physical database constraint)',
+                                )}
+                            </span>
+                        </div>
+                    </div>
                 </LegendPanel>
             )}
         </div>
