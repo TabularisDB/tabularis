@@ -4,6 +4,7 @@ import {HttpTransport} from '@/api/transports/httpTransport';
 import {TauriTransport} from '@/api/transports/tauriTransport';
 import serializationFixture from '../fixtures/transportSerialization.json';
 import {
+    APPROVAL_PREVIEW,
     createLiveWebContractServer,
     defineTransportContractSuite,
 } from './contract/transportContract';
@@ -110,6 +111,13 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
             return [];
         }
         if (command === 'decide_pending_approval') return null;
+        if (command === 'preview_pending_approval') {
+            expect(request).toEqual({
+                approvalId: 'approval-contract',
+                editedQuery: 'DELETE FROM orders WHERE id = 2',
+            });
+            return APPROVAL_PREVIEW;
+        }
         if (command === 'get_mcp_status') {
             expect(request).toBeUndefined();
             return [

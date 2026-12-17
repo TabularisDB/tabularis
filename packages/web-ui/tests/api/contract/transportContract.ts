@@ -2,6 +2,28 @@ import {createServer, type IncomingMessage, type ServerResponse} from 'node:http
 import type {AddressInfo} from 'node:net';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import type {TabularisTransport} from '@/api/client';
+import type {DmlPreview} from '@/api/contract';
+
+/** What a row preview of a pending approval answers on both transports. */
+export const APPROVAL_PREVIEW: DmlPreview = {
+    kind: 'delete',
+    target: '"orders"',
+    sourceSql: 'DELETE FROM orders WHERE id = 2',
+    connectionId: 'query-fixture',
+    schema: null,
+    database: null,
+    previewSql: 'SELECT 1',
+    assignedColumns: [],
+    hasFilter: true,
+    limit: 10,
+    matchedRows: 13,
+    truncated: true,
+    computedAt: '2026-12-17T10:00:05Z',
+    triggers: 0,
+    rules: 0,
+    rowSecurity: false,
+    result: {columns: ['id'], rows: [[2]], affected_rows: 0, truncated: true},
+};
 
 const QUERY_RESULT = {
     columns: ['value'],
@@ -263,6 +285,12 @@ export function defineTransportContractSuite(
                     reason: 'contract fixture',
                 }),
             ).resolves.toBeNull();
+            await expect(
+                harness.transport.call('preview_pending_approval', {
+                    approvalId: 'approval-contract',
+                    editedQuery: 'DELETE FROM orders WHERE id = 2',
+                }),
+            ).resolves.toEqual(APPROVAL_PREVIEW);
             await expect(
                 harness.transport.call('delete_ai_key', {provider: 'openai'}),
             ).resolves.toBeNull();
@@ -1222,6 +1250,13 @@ async function handleRequest(
                 reason: 'contract fixture',
             },
             response: null,
+        },
+        preview_pending_approval: {
+            request: {
+                approvalId: 'approval-contract',
+                editedQuery: 'DELETE FROM orders WHERE id = 2',
+            },
+            response: APPROVAL_PREVIEW,
         },
         delete_ai_key: {
             request: {provider: 'openai'},

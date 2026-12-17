@@ -61,6 +61,8 @@ struct CallAudit {
     status: String,
     error: Option<String>,
     approval_id: Option<String>,
+    preview_sql: Option<String>,
+    preview_stale: Option<bool>,
 }
 
 impl CallAudit {
@@ -76,6 +78,8 @@ impl CallAudit {
             status: "success".to_string(),
             error: None,
             approval_id: None,
+            preview_sql: None,
+            preview_stale: None,
         }
     }
 }
@@ -932,6 +936,8 @@ fn emit_audit(
         error: audit.error.clone(),
         client_hint: client_hint.clone(),
         approval_id: audit.approval_id.clone(),
+        preview_sql: audit.preview_sql.clone(),
+        preview_stale: audit.preview_stale,
     };
     if let Err(e) = ai_activity::append_and_rotate(&event, max_entries) {
         eprintln!("[MCP] Failed to write audit log: {}", e);
@@ -1349,6 +1355,8 @@ async fn tool_run_query(
         .await
         {
             Ok(PollOutcome::Decided(decision)) => {
+                audit.preview_sql = decision.preview_sql;
+                audit.preview_stale = decision.preview_stale;
                 if decision.decision == "approve" {
                     if let Some(edited) = decision
                         .edited_query

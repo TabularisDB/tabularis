@@ -415,6 +415,12 @@ export interface DmlPreview {
     result: QueryResult;
 }
 
+export interface PreviewPendingApprovalRequest {
+    approvalId: string;
+    /** The reviewer's text, when it differs from the requested one. */
+    editedQuery?: string;
+}
+
 export interface PreviewDeleteImpactRequest extends MetadataRequest {
     table: string;
     /** The identity of each row to delete, as `delete_record` gets it. */
@@ -1644,6 +1650,11 @@ export interface CommandMap {
     clear_ai_activity: CommandDefinition<undefined, void, 'sensitive'>;
     list_pending_approvals: CommandDefinition<undefined, PendingApproval[], 'sensitive'>;
     decide_pending_approval: CommandDefinition<ApprovalDecisionPayload, void, 'sensitive'>;
+    preview_pending_approval: CommandDefinition<
+        PreviewPendingApprovalRequest,
+        DmlPreview,
+        'sensitive'
+    >;
 
     get_config: CommandDefinition<undefined, PersistedConfig, 'local-admin'>;
     save_config: CommandDefinition<{config: PersistedConfig}, void, 'local-admin'>;

@@ -287,6 +287,7 @@ enum AiRpcCommand {
     ClearActivity,
     ListPendingApprovals,
     DecidePendingApproval,
+    PreviewPendingApproval,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -660,6 +661,13 @@ struct AiApprovalDecisionRequest {
     approval_id: String,
     decision: String,
     reason: Option<String>,
+    edited_query: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AiApprovalPreviewRequest {
+    approval_id: String,
     edited_query: Option<String>,
 }
 
@@ -2804,6 +2812,7 @@ impl AiRpcCommand {
             "clear_ai_activity" => Self::ClearActivity,
             "list_pending_approvals" => Self::ListPendingApprovals,
             "decide_pending_approval" => Self::DecidePendingApproval,
+            "preview_pending_approval" => Self::PreviewPendingApproval,
             _ => return None,
         })
     }
@@ -3318,6 +3327,13 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
                 approval_id: request.approval_id,
                 decision: request.decision,
                 reason: request.reason,
+                edited_query: request.edited_query,
+            }
+        }
+        AiRpcCommand::PreviewPendingApproval => {
+            let request: AiApprovalPreviewRequest = decode_payload(body)?;
+            AiCommand::PreviewPendingApproval {
+                approval_id: request.approval_id,
                 edited_query: request.edited_query,
             }
         }

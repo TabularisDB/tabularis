@@ -46,6 +46,12 @@ pub struct AiActivityEvent {
     pub error: Option<String>,
     pub client_hint: Option<String>,
     pub approval_id: Option<String>,
+    /// The `SELECT` of the last row preview the reviewer saw before deciding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_sql: Option<String>,
+    /// That preview was for a different text than `query`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_stale: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
