@@ -568,13 +568,16 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                 schema: null,
                 database: null,
                 previewSql:
-                    'SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 101',
+                    'SELECT "counted"."matching_rows", "sample".* FROM (SELECT pg_catalog.count(*) AS "matching_rows" FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1)) AS "counted" LEFT JOIN (SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 100) AS "sample" ON TRUE',
                 assignedColumns: ['status'],
                 hasFilter: true,
                 limit: 100,
+                matchedRows: 1,
                 truncated: false,
+                computedAt: '2026-12-17T10:00:05Z',
                 triggers: 0,
                 rules: 0,
+                rowSecurity: false,
                 result: {
                     columns: ['value'],
                     rows: [[1]],
