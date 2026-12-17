@@ -285,11 +285,22 @@ fn load_config_path(path: &Path) -> AppConfig {
 }
 
 fn write_config(path: &Path, config: &AppConfig) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Invalid config path".to_string())?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let content = serde_json::to_string_pretty(config).map_err(|error| error.to_string())?;
-    fs::write(path, content).map_err(|error| error.to_string())?;
+    // Write to a sibling temporary file and atomically replace `config.json` so
+    // concurrent standalone MCP reads never observe truncated/partial JSON.
+    let tmp_path = parent.join(format!("config.{}.tmp", Uuid::new_v4()));
+    if let Err(error) = fs::write(&tmp_path, &content) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error.to_string());
+    }
+    if let Err(error) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error.to_string());
+    }
     crate::config::cache_config(config);
     Ok(())
 }
@@ -395,6 +406,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         mcp_readonly_connections,
         mcp_disabled_default,
         mcp_disabled_connections,
+        mcp_allowed_connections,
         mcp_approval_mode,
         mcp_approval_timeout_seconds,
         mcp_preflight_explain,

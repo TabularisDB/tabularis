@@ -12,16 +12,17 @@ const REQUIRED_KEYS = [
 ] as const;
 
 describe('mcpConnections', () => {
-    it('allows all connections by default in opt-out mode unless listed', () => {
-        expect(isConnectionMcpEnabled('prod', false, ['prod'])).toBe(false);
-        expect(isConnectionMcpEnabled('staging', false, ['prod'])).toBe(true);
-        expect(isConnectionMcpEnabled('staging', false, [])).toBe(true);
+    it('allows all connections by default in opt-out mode unless in disabledList', () => {
+        expect(isConnectionMcpEnabled('prod', false, ['prod'], [])).toBe(false);
+        expect(isConnectionMcpEnabled('staging', false, ['prod'], [])).toBe(true);
+        expect(isConnectionMcpEnabled('staging', false, [], ['prod'])).toBe(true);
     });
 
-    it('blocks all connections in opt-in mode unless explicitly listed', () => {
-        expect(isConnectionMcpEnabled('staging', true, ['staging'])).toBe(true);
-        expect(isConnectionMcpEnabled('prod', true, ['staging'])).toBe(false);
-        expect(isConnectionMcpEnabled('prod', true, [])).toBe(false);
+    it('blocks all connections in opt-in mode unless listed in allowedList', () => {
+        expect(isConnectionMcpEnabled('staging', true, ['prod'], ['staging'])).toBe(true);
+        // A connection in disabledList must never become allowed just by flipping to opt-in mode.
+        expect(isConnectionMcpEnabled('prod', true, ['prod'], ['staging'])).toBe(false);
+        expect(isConnectionMcpEnabled('prod', true, ['prod'], [])).toBe(false);
     });
 
     it('toggles a connection id without mutating the source array', () => {

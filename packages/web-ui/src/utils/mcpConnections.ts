@@ -1,14 +1,16 @@
 /**
- * Returns whether a connection is exposed to MCP given the global default and
- * per-connection override list.
+ * Returns whether a connection is exposed to MCP given the global default,
+ * opt-out list (`disabledList`), and opt-in list (`allowedList`).
  */
 export function isConnectionMcpEnabled(
     connectionId: string,
     disabledDefault: boolean,
-    overrideList: readonly string[],
+    disabledList: readonly string[],
+    allowedList: readonly string[] = [],
 ): boolean {
-    const listed = overrideList.includes(connectionId);
-    return disabledDefault ? listed : !listed;
+    return disabledDefault
+        ? allowedList.includes(connectionId)
+        : !disabledList.includes(connectionId);
 }
 
 /**

@@ -61,8 +61,8 @@ fn opt_out_mode_hides_and_blocks_listed_connections() {
 
     let err = ensure_connection_enabled(&prod, &cfg).expect_err("prod should be blocked");
     assert_eq!(err.code, -32000);
-    assert!(err.message.contains("Production"));
     assert!(err.message.contains("disabled for MCP"));
+    assert!(!err.message.contains("Production"));
     assert!(ensure_connection_enabled(&stage, &cfg).is_ok());
 
     let resources = build_resources(&conns, &cfg);
@@ -102,10 +102,11 @@ fn opt_in_mode_hides_all_unless_explicitly_enabled() {
     assert_eq!(resources_none.len(), 1);
     assert_eq!(resources_none[0].uri, "tabularis://connections");
 
-    // Opt in only staging -> only staging exposed; production stays blocked.
+    // Opt in only staging -> only staging exposed; production stays blocked even if listed in disabled list.
     let cfg_stage_only = AppConfig {
         mcp_disabled_default: Some(true),
-        mcp_disabled_connections: Some(vec!["stage-1".to_string()]),
+        mcp_disabled_connections: Some(vec!["prod-1".to_string()]),
+        mcp_allowed_connections: Some(vec!["stage-1".to_string()]),
         ..AppConfig::default()
     };
     let filtered = filter_enabled_connections(&conns, &cfg_stage_only);

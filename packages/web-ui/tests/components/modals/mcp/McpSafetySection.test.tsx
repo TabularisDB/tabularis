@@ -88,11 +88,12 @@ describe('McpSafetySection connection access', () => {
         expect(updateSetting).toHaveBeenCalledWith('mcpDisabledConnections', ['prod-1']);
     });
 
-    it('switches to opt-in mode when mcpDisabledDefault is true', async () => {
+    it('switches to opt-in mode without inheriting disabled connections', async () => {
         vi.mocked(useSettings).mockReturnValue({
             settings: {
                 mcpDisabledDefault: true,
-                mcpDisabledConnections: ['stage-1'],
+                mcpDisabledConnections: ['prod-1'],
+                mcpAllowedConnections: ['stage-1'],
             },
             updateSetting,
         } as never);
@@ -109,6 +110,6 @@ describe('McpSafetySection connection access', () => {
         expect(stageCheckbox).toBeChecked();
 
         fireEvent.click(prodCheckbox);
-        expect(updateSetting).toHaveBeenCalledWith('mcpDisabledConnections', ['stage-1', 'prod-1']);
+        expect(updateSetting).toHaveBeenCalledWith('mcpAllowedConnections', ['stage-1', 'prod-1']);
     });
 });

@@ -598,10 +598,22 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
     let id = req.id.clone();
     let result = match req.method.as_str() {
         "initialize" => handle_initialize(req.params),
-        "resources/list" => handle_list_resources(&config::load_config_from_disk()).await,
-        "resources/read" => {
-            handle_read_resource(req.params, &config::load_config_from_disk()).await
-        }
+        "resources/list" => match config::load_trusted_config_from_disk() {
+            Ok(cfg) => handle_list_resources(&cfg).await,
+            Err(message) => Err(JsonRpcError {
+                code: -32000,
+                message,
+                data: None,
+            }),
+        },
+        "resources/read" => match config::load_trusted_config_from_disk() {
+            Ok(cfg) => handle_read_resource(req.params, &cfg).await,
+            Err(message) => Err(JsonRpcError {
+                code: -32000,
+                message,
+                data: None,
+            }),
+        },
         "tools/list" => handle_list_tools(&config::load_config_from_disk()),
         "tools/call" => handle_call_tool(req.params).await,
         _ => Err(JsonRpcError {
@@ -825,7 +837,8 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
 
 async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> {
     let start = std::time::Instant::now();
-    let app_config = config::load_config_from_disk();
+    let trusted_config = config::load_trusted_config_from_disk();
+    let app_config = trusted_config.as_ref().cloned().unwrap_or_default();
     let audit_enabled = app_config
         .ai_audit_enabled
         .unwrap_or(DEFAULT_AI_AUDIT_ENABLED);
@@ -863,7 +876,14 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
         .cloned();
 
     let mut audit = CallAudit::for_tool(&name);
-    let result = dispatch_tool(&name, args.as_ref(), &app_config, &session_id, &mut audit).await;
+    let result = match trusted_config {
+        Ok(ref cfg) => dispatch_tool(&name, args.as_ref(), cfg, &session_id, &mut audit).await,
+        Err(message) => Err(JsonRpcError {
+            code: -32000,
+            message,
+            data: None,
+        }),
+    };
 
     match &result {
         Ok(_) => {
@@ -1239,6 +1259,9 @@ async fn tool_run_query(
     let mut effective_query: String = query.to_string();
     let mut effective_kind = kind;
 
+    // Latest trusted config (re-loaded after blocking approval if applicable).
+    let mut active_config = config.clone();
+
     if approval == QueryApproval::Required {
         // Fail fast if the GUI is not running — otherwise we'd queue a
         // pending approval that nobody can approve and wait the full
@@ -1316,6 +1339,25 @@ async fn tool_run_query(
         {
             Ok(PollOutcome::Decided(decision)) => {
                 if decision.decision == "approve" {
+                    // Re-verify policy from disk in case the connection was disabled
+                    // or flipped read-only while the approval prompt was waiting.
+                    active_config = config::load_trusted_config_from_disk().map_err(|message| {
+                        audit.status = "error".to_string();
+                        audit.error = Some(message.clone());
+                        JsonRpcError {
+                            code: -32000,
+                            message,
+                            data: None,
+                        }
+                    })?;
+                    connection_access::ensure_connection_enabled(&conn, &active_config).map_err(
+                        |err| {
+                            audit.status = "error".to_string();
+                            audit.error = Some(err.message.clone());
+                            err
+                        },
+                    )?;
+
                     if let Some(edited) = decision
                         .edited_query
                         .as_deref()
@@ -1338,7 +1380,8 @@ async fn tool_run_query(
                         audit.query = Some(effective_query.clone());
                         audit.query_kind = Some(new_kind.to_string());
 
-                        if config::is_connection_readonly(config, &conn.id) && new_kind != "select"
+                        if config::is_connection_readonly(&active_config, &conn.id)
+                            && new_kind != "select"
                         {
                             audit.status = "blocked_readonly".to_string();
                             let msg = "Edited query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
@@ -1349,6 +1392,17 @@ async fn tool_run_query(
                                 data: None,
                             });
                         }
+                    } else if config::is_connection_readonly(&active_config, &conn.id)
+                        && effective_kind != "select"
+                    {
+                        audit.status = "blocked_readonly".to_string();
+                        let msg = "Query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
+                        audit.error = Some(msg.clone());
+                        return Err(JsonRpcError {
+                            code: -32000,
+                            message: msg,
+                            data: None,
+                        });
                     }
                 } else {
                     let reason = decision
@@ -1419,7 +1473,7 @@ async fn tool_run_query(
         && effective_kind == "select";
     let run_read_only =
         crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
-            || config::is_connection_readonly(config, &conn.id)
+            || config::is_connection_readonly(&active_config, &conn.id)
             || (approval == QueryApproval::ProtectedRead && !skip_read_only_transaction);
     let result = if run_read_only {
         driver

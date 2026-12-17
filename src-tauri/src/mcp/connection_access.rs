@@ -29,10 +29,7 @@ pub(super) fn ensure_connection_enabled(
     }
     Err(JsonRpcError {
         code: -32000,
-        message: format!(
-            "Connection \"{}\" is disabled for MCP. Enable it in MCP → Safety settings.",
-            conn.name
-        ),
+        message: "Connection is disabled for MCP. Enable it in MCP → Safety settings.".to_string(),
         data: None,
     })
 }

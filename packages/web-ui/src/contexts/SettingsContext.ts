@@ -173,6 +173,7 @@ export interface Settings {
     mcpReadonlyConnections?: string[];
     mcpDisabledDefault?: boolean;
     mcpDisabledConnections?: string[];
+    mcpAllowedConnections?: string[];
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
@@ -317,6 +318,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpReadonlyConnections: [],
     mcpDisabledDefault: false,
     mcpDisabledConnections: [],
+    mcpAllowedConnections: [],
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,

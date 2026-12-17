@@ -34,7 +34,9 @@ export function McpSafetySection() {
 
     const outputFormat = settings.mcpOutputFormat ?? 'json';
     const disabledDefault = settings.mcpDisabledDefault ?? false;
-    const disabledOverrideList = settings.mcpDisabledConnections ?? [];
+    const disabledList = settings.mcpDisabledConnections ?? [];
+    const allowedList = settings.mcpAllowedConnections ?? [];
+    const connectionAccessList = disabledDefault ? allowedList : disabledList;
     const readonlyDefault = settings.mcpReadonlyDefault ?? false;
     const overrideList = settings.mcpReadonlyConnections ?? [];
     const approvalMode = (settings.mcpApprovalMode ?? 'writes_only') as McpApprovalMode;
@@ -47,8 +49,12 @@ export function McpSafetySection() {
         updateSetting('mcpReadonlyConnections', toggleConnectionOverride(overrideList, id));
     };
 
-    const toggleDisabledConnection = (id: string) => {
-        updateSetting('mcpDisabledConnections', toggleConnectionOverride(disabledOverrideList, id));
+    const toggleConnectionAccess = (id: string) => {
+        if (disabledDefault) {
+            updateSetting('mcpAllowedConnections', toggleConnectionOverride(allowedList, id));
+        } else {
+            updateSetting('mcpDisabledConnections', toggleConnectionOverride(disabledList, id));
+        }
     };
 
     return (
@@ -103,7 +109,7 @@ export function McpSafetySection() {
                     >
                         <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
                             {connections.map((c) => {
-                                const checked = disabledOverrideList.includes(c.id);
+                                const checked = connectionAccessList.includes(c.id);
                                 return (
                                     <label
                                         key={c.id}
@@ -112,8 +118,8 @@ export function McpSafetySection() {
                                         <input
                                             type="checkbox"
                                             checked={checked}
-                                            onChange={() => toggleDisabledConnection(c.id)}
-                                            className="accent-accent-primary"
+                                            onChange={() => toggleConnectionAccess(c.id)}
+                                            className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                         />
                                         <span className="font-mono text-xs">{c.name}</span>
                                     </label>
