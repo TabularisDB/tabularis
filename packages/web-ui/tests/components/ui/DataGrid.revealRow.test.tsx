@@ -1,6 +1,6 @@
 import {act, fireEvent, render} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
-import type {ComponentProps} from 'react';
+import {useState, type ComponentProps} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DataGrid} from '@/components/ui/DataGrid';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
@@ -10,10 +10,12 @@ import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
-const {clientCall, readClipboardMock, scrollToIndexMock} = vi.hoisted(() => ({
+const {clientCall, readClipboardMock, scrollToIndexMock, virtualRows} = vi.hoisted(() => ({
     clientCall: vi.fn(),
     readClipboardMock: vi.fn(),
     scrollToIndexMock: vi.fn(),
+    // False until the test lets rows render, like a grid that has not been measured yet.
+    virtualRows: {rendered: true},
 }));
 
 vi.mock('@/hooks/useDatabase', () => ({
@@ -76,7 +78,7 @@ vi.mock('@tanstack/react-virtual', () => ({
             size: 35,
         }));
         return {
-            getVirtualItems: () => items,
+            getVirtualItems: () => (virtualRows.rendered ? items : []),
             getTotalSize: () => count * 35,
             scrollToIndex: scrollToIndexMock,
             scrollToOffset: vi.fn(),
@@ -93,6 +95,7 @@ vi.stubGlobal(
 );
 
 afterEach(() => {
+    virtualRows.rendered = true;
     clientCall.mockClear();
     readClipboardMock.mockReset();
     scrollToIndexMock.mockClear();
@@ -337,6 +340,60 @@ describe('DataGrid revealRowRequest (#1863)', () => {
         });
         expect(changedA).not.toHaveBeenCalled();
         expect(changedB).toHaveBeenCalled();
+    });
+
+    it('waits for rows to render, so the saved scroll offset does not undo the reveal', () => {
+        virtualRows.rendered = false;
+        const onHandled = vi.fn();
+        const grid = () => (
+            <DataGrid
+                columns={['id', 'city', 'lat', 'lng']}
+                data={PLACES}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+                initialScrollTop={500}
+                revealRowRequest={{rowIndex: 2, id: 1}}
+                onRevealRowHandled={onHandled}
+            />
+        );
+        const {rerender} = render(grid());
+        expect(scrollToIndexMock).not.toHaveBeenCalledWith(2, {align: 'center'});
+        expect(onHandled).not.toHaveBeenCalled();
+        virtualRows.rendered = true;
+        rerender(grid());
+        expect(scrollToIndexMock).toHaveBeenCalledWith(2, {align: 'center'});
+        expect(onHandled).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops an older row selection, so Ctrl/Cmd+V pastes into the revealed row', async () => {
+        readClipboardMock.mockResolvedValue('Paris');
+        const changed = vi.fn();
+        function Grid({request}: {request?: {rowIndex: number; id: number}}) {
+            const [selected, setSelected] = useState(new Set([0]));
+            return (
+                <DataGrid
+                    columns={['id', 'city', 'lat', 'lng']}
+                    data={PLACES}
+                    tableName="places"
+                    pkColumns={['id']}
+                    onPendingChange={changed}
+                    selectedRows={selected}
+                    onSelectionChange={setSelected}
+                    revealRowRequest={request}
+                    hiddenColumns={new Set([0])}
+                />
+            );
+        }
+        const view = render(<Grid />);
+        view.rerender(<Grid request={{rowIndex: 2, id: 1}} />);
+        changed.mockClear();
+
+        await act(async () => {
+            fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        });
+        expect(changed).toHaveBeenCalled();
+        expect(changed.mock.calls).toEqual([[{id: 3}, 'city', 'Paris']]);
     });
 
     it('ignores a record that is not in the result', () => {

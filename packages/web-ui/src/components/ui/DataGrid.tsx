@@ -4338,6 +4338,12 @@ export const DataGrid = React.memo(function DataGrid({
         return {replaced, skipped: skipped + writes.length - replaced};
     };
 
+    // A cursor moved by Find, the map or the duplicate key check is where paste goes;
+    // an older row selection would otherwise take the paste instead.
+    const dropRowSelection = useCallback(() => {
+        if (selectedRowIndices.size > 0) updateSelection(new Set());
+    }, [selectedRowIndices, updateSelection]);
+
     // Closing from the bar leaves the grid focused on the match it was on, the
     // way a browser leaves the selection on the text it found.
     const closeFind = useCallback(() => {
@@ -4345,11 +4351,12 @@ export const DataGrid = React.memo(function DataGrid({
         if (match) {
             setCellRange(null);
             setFocusedCell(match);
+            dropRowSelection();
         }
         claimActiveGrid(gridActivity.current);
         // The match can already be the selected cell; closing still returns focus.
         parentRef.current?.focus({preventScroll: true});
-    }, [closeFindBar]);
+    }, [closeFindBar, dropRowSelection]);
 
     // The map view asks for a source row (#1863): scroll to the record, then
     // focus its first visible cell. Both layouts, via the same reveal Find uses.
@@ -4376,8 +4383,11 @@ export const DataGrid = React.memo(function DataGrid({
     const revealColIndex = revealRowCell?.colIndex;
     useEffect(() => {
         if (revealRowCellIndex === undefined || revealColIndex === undefined) return;
+        // The initial offset is restored once rows render; revealing before it would be undone.
+        if (!hasRenderedRows) return;
         if (focusedRevealId !== revealRowId || revealedRowIdRef.current === revealRowId) return;
         revealedRowIdRef.current = revealRowId;
+        dropRowSelection();
         claimActiveGrid(gridActivity.current);
         parentRef.current?.focus({preventScroll: true});
         if (transposed) {
@@ -4387,7 +4397,9 @@ export const DataGrid = React.memo(function DataGrid({
         }
         onRevealRowHandled?.();
     }, [
+        dropRowSelection,
         focusedRevealId,
+        hasRenderedRows,
         onRevealRowHandled,
         revealColIndex,
         revealRowCellIndex,
@@ -4401,11 +4413,15 @@ export const DataGrid = React.memo(function DataGrid({
     // it, which scrolls it into view in either layout. It never edits a row.
     // The cursor can already be on that cell after a scroll, so each move asks for a reveal.
     const [duplicateKeyMove, setDuplicateKeyMove] = useState(0);
-    const goToDuplicateKeyRow = useCallback((cell: {rowIndex: number; colIndex: number}) => {
-        setCellRange(null);
-        setFocusedCell(cell);
-        setDuplicateKeyMove((move) => move + 1);
-    }, []);
+    const goToDuplicateKeyRow = useCallback(
+        (cell: {rowIndex: number; colIndex: number}) => {
+            setCellRange(null);
+            setFocusedCell(cell);
+            dropRowSelection();
+            setDuplicateKeyMove((move) => move + 1);
+        },
+        [dropRowSelection],
+    );
     const isRowPendingDelete = useCallback(
         (row: MergedRow) =>
             !!pkColumns &&
