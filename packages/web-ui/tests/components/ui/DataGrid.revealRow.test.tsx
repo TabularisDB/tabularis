@@ -3,6 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 import type {ComponentProps} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DataGrid} from '@/components/ui/DataGrid';
+import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 
 // Reveal a record from the result map (#1863), through the grid. The grid's own
 // behaviour is covered in DataGrid.test.tsx; these tests share its mocks.
@@ -287,6 +288,56 @@ describe('DataGrid revealRowRequest (#1863)', () => {
             }
         },
     );
+
+    it('takes Ctrl/Cmd+V over when its find bar closes', async () => {
+        readClipboardMock.mockResolvedValue('Paris');
+        const changedA = vi.fn();
+        const changedB = vi.fn();
+        const editable = {
+            columns: ['id', 'city', 'lat', 'lng'],
+            data: PLACES,
+            tableName: 'places',
+            pkColumns: ['id'],
+        };
+        const view = render(
+            <KeybindingsContext.Provider
+                value={{
+                    shortcuts: [],
+                    matchesShortcut: (event, id) =>
+                        id === 'find_in_grid' && event.ctrlKey && event.key === 'f',
+                    saveOverride: async () => {},
+                    resetOverride: async () => {},
+                    overrides: {},
+                    isMac: false,
+                }}
+            >
+                <div data-testid="a">
+                    <DataGrid {...editable} onPendingChange={changedA} />
+                </div>
+                <div data-testid="b">
+                    <DataGrid {...editable} onPendingChange={changedB} />
+                </div>
+            </KeybindingsContext.Provider>,
+        );
+        const cellOf = (grid: string) =>
+            view
+                .getByTestId(grid)
+                .querySelector<HTMLElement>('td[data-row-index="0"][data-col-index="1"]')!;
+        fireEvent.mouseDown(cellOf('a'));
+        fireEvent.click(cellOf('a'));
+        fireEvent.click(cellOf('b'));
+        const gridB = view.getByTestId('b').querySelector<HTMLElement>('div[tabindex="0"]')!;
+        fireEvent.keyDown(gridB, {key: 'f', ctrlKey: true});
+        fireEvent.click(view.getByRole('button', {name: 'dataGrid.find.close'}));
+        changedA.mockClear();
+        changedB.mockClear();
+
+        await act(async () => {
+            fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        });
+        expect(changedA).not.toHaveBeenCalled();
+        expect(changedB).toHaveBeenCalled();
+    });
 
     it('ignores a record that is not in the result', () => {
         const onHandled = vi.fn();
