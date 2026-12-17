@@ -1,5 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {inspectCellDependencies} from '@/utils/notebookDependencies';
+import {
+    findCellsWithOutdatedInputs,
+    findCellsWithPartialInputs,
+    inspectCellDependencies,
+} from '@/utils/notebookDependencies';
 import {reorderCells} from '@/utils/notebookDnd';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 
@@ -237,5 +241,102 @@ describe('inspectCellDependencies', () => {
                 'a',
             ]);
         });
+    });
+});
+
+describe('findCellsWithPartialInputs', () => {
+    const partial = new Set(['base']);
+    const find = (cells: NotebookCell[]) =>
+        findCellsWithPartialInputs(
+            cells,
+            cells.map((c) => c.id),
+            (c) => partial.has(c.id),
+        );
+
+    it('finds cells built from a partial result through any number of references', () => {
+        const cells = [
+            sql('base', 'SELECT * FROM big'),
+            sql('middle', 'SELECT * FROM {{cell_1}}'),
+            sql('check', 'SELECT * FROM {{cell_2}}'),
+            sql('other', 'SELECT 1'),
+        ];
+        // The partial cell itself is judged on its own rows.
+        expect(find(cells)).toEqual(new Set(['middle', 'check']));
+    });
+
+    it('stops at reference cycles', () => {
+        const cells = [sql('a', 'SELECT * FROM {{cell_2}}'), sql('b', 'SELECT * FROM {{cell_1}}')];
+        expect(find(cells)).toEqual(new Set());
+    });
+
+    it('follows a reference that a parameter fills in', () => {
+        const cells = [sql('base', 'SELECT * FROM big'), sql('check', 'SELECT * FROM @source')];
+        expect(find(cells)).toEqual(new Set());
+        const found = findCellsWithPartialInputs(
+            cells,
+            ['check'],
+            (c) => partial.has(c.id),
+            undefined,
+            (text) => text.replace('@source', '{{cell_1}}'),
+        );
+        expect(found).toEqual(new Set(['check']));
+    });
+});
+
+describe('findCellsWithOutdatedInputs', () => {
+    const ran = (at: number, content: string) => ({
+        result: {columns: ['n'], rows: [[1]], affected_rows: 0},
+        history: [{query: content, result: null, executionTime: 1, timestamp: at}],
+    });
+    const cell = (id: string, content: string, at: number, extra: Partial<NotebookCell> = {}) =>
+        sql(id, content, {...ran(at, content), ...extra});
+    const ownOutdated = (c: NotebookCell) => c.history?.[0]?.query !== c.content;
+    const find = (cells: NotebookCell[], ids = cells.map((c) => c.id)) =>
+        findCellsWithOutdatedInputs(cells, ids, ownOutdated);
+
+    it('finds a cell whose referenced cell ran again after it', () => {
+        const cells = [
+            cell('source', 'SELECT 1', 30),
+            cell('check', 'SELECT * FROM {{cell_1}}', 20),
+            cell('other', 'SELECT 2', 10),
+        ];
+        expect(find(cells)).toEqual(new Set(['check']));
+        cells[0] = cell('source', 'SELECT 1', 5);
+        expect(find(cells)).toEqual(new Set());
+    });
+
+    it('finds a cell whose input is outdated through any number of references', () => {
+        const cells = [
+            cell('base', 'SELECT 1', 1),
+            cell('middle', 'SELECT * FROM {{cell_1}}', 2),
+            cell('check', 'SELECT * FROM {{cell_2}}', 3),
+        ];
+        expect(find(cells)).toEqual(new Set());
+        cells[0] = {...cells[0], content: 'SELECT 2'};
+        expect(find(cells)).toEqual(new Set(['middle', 'check']));
+        expect(find(cells, ['check'])).toEqual(new Set(['check']));
+    });
+
+    it('ignores cells that never ran and stops at reference cycles', () => {
+        const cells = [
+            cell('a', 'SELECT * FROM {{cell_2}}', 1),
+            cell('b', 'SELECT * FROM {{cell_1}}', 2),
+            sql('fresh', 'SELECT * FROM {{cell_1}}'),
+        ];
+        // Returns instead of looping; a cell that never ran has no output to judge.
+        expect(find(cells).has('fresh')).toBe(false);
+    });
+
+    it('follows a reference that a parameter fills in', () => {
+        const cells = [cell('source', 'SELECT 1', 30), cell('check', 'SELECT * FROM @source', 20)];
+        expect(find(cells)).toEqual(new Set());
+        const found = findCellsWithOutdatedInputs(
+            cells,
+            ['check'],
+            () => false,
+            undefined,
+            (text) => text.replace('@source', '{{cell_1}}'),
+        );
+        expect(found).toEqual(new Set(['check']));
     });
 });
