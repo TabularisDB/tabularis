@@ -1268,6 +1268,10 @@
       "runAll": "运行所有语句",
       "runAllEditor": "运行所有语句（编辑器中）",
       "runStatementAndAdvance": "运行当前语句并移到下一句（编辑器中）",
+      "toggleBookmark": "切换书签（在编辑器中）",
+      "nextBookmark": "下一个书签（在编辑器中）",
+      "previousBookmark": "上一个书签（在编辑器中）",
+      "clearBookmarks": "清除书签（在编辑器中）",
       "tabSwitcher": "切换标签",
       "copySelection": "复制选区",
       "toggleSidebar": "切换侧边栏",
@@ -2115,6 +2119,12 @@
     "runStatement": "运行当前语句",
     "runAll": "全部运行",
     "runStatementAndAdvance": "运行当前语句并移到下一句",
+    "bookmarks": {
+      "toggle": "切换书签",
+      "next": "转到下一个书签",
+      "previous": "转到上一个书签",
+      "clear": "清除书签"
+    },
     "export": "导出",
     "connected": "已连接",
     "disconnected": "已断开",

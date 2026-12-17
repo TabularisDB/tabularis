@@ -1377,6 +1377,10 @@
       "runAll": "Esegui tutte le istruzioni",
       "runAllEditor": "Esegui tutte le istruzioni (nell'editor)",
       "runStatementAndAdvance": "Esegui istruzione e passa alla successiva (nell'editor)",
+      "toggleBookmark": "Attiva/disattiva segnalibro (nell’editor)",
+      "nextBookmark": "Segnalibro successivo (nell’editor)",
+      "previousBookmark": "Segnalibro precedente (nell’editor)",
+      "clearBookmarks": "Cancella segnalibri (nell’editor)",
       "tabSwitcher": "Cambia tab",
       "copySelection": "Copia selezione",
       "toggleSidebar": "Mostra/nascondi sidebar",
@@ -2190,6 +2194,12 @@
     "runStatement": "Esegui istruzione",
     "runAll": "Esegui tutto",
     "runStatementAndAdvance": "Esegui istruzione e passa alla successiva",
+    "bookmarks": {
+      "toggle": "Attiva/disattiva segnalibro",
+      "next": "Vai al segnalibro successivo",
+      "previous": "Vai al segnalibro precedente",
+      "clear": "Cancella segnalibri"
+    },
     "export": "Esporta",
     "connected": "Connesso",
     "disconnected": "Disconnesso",

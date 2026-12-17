@@ -1375,6 +1375,10 @@
       "runAll": "Run all statements",
       "runAllEditor": "Run all statements (in editor)",
       "runStatementAndAdvance": "Run statement and move to next (in editor)",
+      "toggleBookmark": "Toggle bookmark (in editor)",
+      "nextBookmark": "Next bookmark (in editor)",
+      "previousBookmark": "Previous bookmark (in editor)",
+      "clearBookmarks": "Clear bookmarks (in editor)",
       "tabSwitcher": "Switch tab",
       "copySelection": "Copy selection",
       "toggleSidebar": "Toggle sidebar",
@@ -2195,6 +2199,12 @@
     "runStatement": "Run Statement",
     "runAll": "Run All",
     "runStatementAndAdvance": "Run Statement and Move to Next",
+    "bookmarks": {
+      "toggle": "Toggle Bookmark",
+      "next": "Go to Next Bookmark",
+      "previous": "Go to Previous Bookmark",
+      "clear": "Clear Bookmarks"
+    },
     "export": "Export",
     "connected": "Connected",
     "disconnected": "Disconnected",

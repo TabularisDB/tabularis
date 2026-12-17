@@ -1324,6 +1324,10 @@
       "runAll": "すべてのステートメントを実行",
       "runAllEditor": "すべてのステートメントを実行 (エディタ内)",
       "runStatementAndAdvance": "ステートメントを実行して次へ移動 (エディタ内)",
+      "toggleBookmark": "ブックマークの切り替え（エディター内）",
+      "nextBookmark": "次のブックマーク（エディター内）",
+      "previousBookmark": "前のブックマーク（エディター内）",
+      "clearBookmarks": "ブックマークをすべて解除（エディター内）",
       "tabSwitcher": "タブを切り替え",
       "copySelection": "選択範囲をコピー",
       "toggleSidebar": "サイドバーを切り替え",
@@ -2152,6 +2156,12 @@
     "runStatement": "この文を実行",
     "runAll": "すべて実行",
     "runStatementAndAdvance": "この文を実行して次へ移動",
+    "bookmarks": {
+      "toggle": "ブックマークの切り替え",
+      "next": "次のブックマークへ移動",
+      "previous": "前のブックマークへ移動",
+      "clear": "ブックマークをすべて解除"
+    },
     "export": "エクスポート",
     "connected": "接続済み",
     "disconnected": "切断済み",

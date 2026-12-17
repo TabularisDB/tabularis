@@ -36,6 +36,7 @@ const monacoRenderState = vi.hoisted(() => ({
 const registerSqlFoldingProviderMock = vi.hoisted(() => vi.fn());
 const setSqlFoldingDialectMock = vi.hoisted(() => vi.fn());
 const installSqlFoldPreviewMock = vi.hoisted(() => vi.fn(() => ({dispose: vi.fn()})));
+const installSqlEditorBookmarksMock = vi.hoisted(() => vi.fn(() => ({dispose: vi.fn()})));
 const statementRunButtonsDisposeMock = vi.hoisted(() => vi.fn());
 const installStatementRunButtonsMock = vi.hoisted(() =>
     vi.fn((_editor: unknown, _monaco: unknown, _options: unknown) => ({
@@ -119,6 +120,11 @@ vi.mock('@/utils/sqlFolding', () => ({
 
 vi.mock('@/utils/sqlFoldPreview', () => ({
     installSqlFoldPreview: installSqlFoldPreviewMock,
+}));
+
+vi.mock('@/utils/sqlEditorBookmarks', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/utils/sqlEditorBookmarks')>()),
+    installSqlEditorBookmarks: installSqlEditorBookmarksMock,
 }));
 
 vi.mock('@/utils/sqlStatementRunButtons', () => ({
@@ -1133,6 +1139,73 @@ describe('SqlEditorWrapper', () => {
 
             expect(event.preventDefault).not.toHaveBeenCalled();
             expect(event.stopPropagation).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('Bookmark shortcuts', () => {
+        const pressBookmarkKey = (shortcutId: string, bookmarks: boolean, altGraph = false) => {
+            matchesShortcutMock.mockImplementation((_event, id) => id === shortcutId);
+            render(
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    bookmarks={bookmarks}
+                    editorKey={`bookmarks-${shortcutId}`}
+                />,
+                {wrapper},
+            );
+            const {keyDownHandlers, trigger} = mountCapturedEditor();
+            const browserEvent = new KeyboardEvent('keydown', {
+                key: 'k',
+                ctrlKey: true,
+                altKey: true,
+            });
+            vi.spyOn(browserEvent, 'getModifierState').mockImplementation(
+                (key) => altGraph && key === 'AltGraph',
+            );
+            const event = {
+                browserEvent,
+                preventDefault: vi.fn(),
+                stopPropagation: vi.fn(),
+            };
+            keyDownHandlers[0](event);
+            return {event, trigger};
+        };
+
+        it.each([
+            ['toggle_bookmark', 'tabularis.toggleBookmark'],
+            ['next_bookmark', 'tabularis.nextBookmark'],
+            ['previous_bookmark', 'tabularis.previousBookmark'],
+            ['clear_bookmarks', 'tabularis.clearBookmarks'],
+        ])('runs the editor action for %s', (shortcutId, actionId) => {
+            const {event, trigger} = pressBookmarkKey(shortcutId, true);
+
+            expect(installSqlEditorBookmarksMock).toHaveBeenCalledOnce();
+            expect(trigger).toHaveBeenCalledWith('keyboard', actionId, null);
+            expect(event.preventDefault).toHaveBeenCalledOnce();
+            expect(event.stopPropagation).toHaveBeenCalledOnce();
+        });
+
+        it('passes the shortcut tab id along and leaves AltGr characters alone', () => {
+            const {event, trigger} = pressBookmarkKey('toggle_bookmark', true, true);
+
+            expect(installSqlEditorBookmarksMock).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.anything(),
+                expect.objectContaining({toggle: expect.any(String)}),
+                'bookmarks-toggle_bookmark',
+            );
+            expect(trigger).not.toHaveBeenCalled();
+            expect(event.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it('leaves the keys to Monaco in editors without bookmarks', () => {
+            const {event, trigger} = pressBookmarkKey('toggle_bookmark', false);
+
+            expect(installSqlEditorBookmarksMock).not.toHaveBeenCalled();
+            expect(trigger).not.toHaveBeenCalled();
+            expect(event.preventDefault).not.toHaveBeenCalled();
         });
     });
 

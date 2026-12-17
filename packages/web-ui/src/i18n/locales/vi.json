@@ -1361,6 +1361,10 @@
       "runAll": "Chạy tất cả câu lệnh",
       "runAllEditor": "Chạy tất cả câu lệnh (trong trình soạn thảo)",
       "runStatementAndAdvance": "Chạy câu lệnh và chuyển đến câu tiếp theo (trong trình soạn thảo)",
+      "toggleBookmark": "Bật/tắt dấu trang (trong trình soạn thảo)",
+      "nextBookmark": "Dấu trang tiếp theo (trong trình soạn thảo)",
+      "previousBookmark": "Dấu trang trước (trong trình soạn thảo)",
+      "clearBookmarks": "Xóa các dấu trang (trong trình soạn thảo)",
       "tabSwitcher": "Chuyển tab",
       "copySelection": "Sao chép vùng chọn",
       "toggleSidebar": "Bật/tắt thanh bên",
@@ -2163,6 +2167,12 @@
     "runStatement": "Chạy câu lệnh",
     "runAll": "Chạy tất cả",
     "runStatementAndAdvance": "Chạy câu lệnh và chuyển đến câu tiếp theo",
+    "bookmarks": {
+      "toggle": "Bật/tắt dấu trang",
+      "next": "Đến dấu trang tiếp theo",
+      "previous": "Đến dấu trang trước",
+      "clear": "Xóa các dấu trang"
+    },
     "export": "Xuất",
     "connected": "Đã kết nối",
     "disconnected": "Đã ngắt kết nối",

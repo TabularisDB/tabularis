@@ -1374,6 +1374,10 @@
       "runAll": "Jalankan semua pernyataan",
       "runAllEditor": "Jalankan semua pernyataan (di editor)",
       "runStatementAndAdvance": "Jalankan pernyataan lalu pindah ke berikutnya (di editor)",
+      "toggleBookmark": "Alihkan penanda (di editor)",
+      "nextBookmark": "Penanda berikutnya (di editor)",
+      "previousBookmark": "Penanda sebelumnya (di editor)",
+      "clearBookmarks": "Hapus semua penanda (di editor)",
       "tabSwitcher": "Ganti tab",
       "copySelection": "Salin pilihan",
       "toggleSidebar": "Tampilkan/sembunyikan sidebar",
@@ -2187,6 +2191,12 @@
     "runStatement": "Jalankan Pernyataan",
     "runAll": "Jalankan Semua",
     "runStatementAndAdvance": "Jalankan Pernyataan lalu Pindah ke Berikutnya",
+    "bookmarks": {
+      "toggle": "Alihkan Penanda",
+      "next": "Ke Penanda Berikutnya",
+      "previous": "Ke Penanda Sebelumnya",
+      "clear": "Hapus Semua Penanda"
+    },
     "export": "Ekspor",
     "connected": "Terhubung",
     "disconnected": "Terputus",
