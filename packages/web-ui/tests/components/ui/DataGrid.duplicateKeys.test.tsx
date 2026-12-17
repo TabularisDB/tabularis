@@ -290,6 +290,18 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
             ['0', '1', '3', '5', '6', '7'].map((row) => `${row}:0:match`).sort(),
         );
     });
+
+    it('scrolls back to the first row when the cursor is already on it', () => {
+        const {grid} = renderGrid({transposed});
+        grid.focus();
+        fireEvent.keyDown(grid, {key: transposed ? 'ArrowRight' : 'ArrowDown'});
+        fireEvent.keyDown(grid, {key: 'F10', shiftKey: true});
+        fireEvent.click(screen.getByText(en.dataGrid.duplicateKeys.menu));
+        // The user scrolled away; the first duplicate is still the focused cell.
+        scrollToIndexMock.mockClear();
+        fireEvent.click(screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next}));
+        expect(scrollToIndexMock).toHaveBeenLastCalledWith(0, {align: 'auto'});
+    });
 });
 
 describe.each([false, true])(

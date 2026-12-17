@@ -4341,9 +4341,12 @@ export const DataGrid = React.memo(function DataGrid({
 
     // Duplicate key check (#1864): moving to a row puts the grid's cursor on
     // it, which scrolls it into view in either layout. It never edits a row.
+    // The cursor can already be on that cell after a scroll, so each move asks for a reveal.
+    const [duplicateKeyMove, setDuplicateKeyMove] = useState(0);
     const goToDuplicateKeyRow = useCallback((cell: {rowIndex: number; colIndex: number}) => {
         setCellRange(null);
         setFocusedCell(cell);
+        setDuplicateKeyMove((move) => move + 1);
     }, []);
     const duplicateKeys = useDuplicateKeys({
         rows: mergedRows,
@@ -4354,9 +4357,13 @@ export const DataGrid = React.memo(function DataGrid({
     });
     const {isOpen: isDuplicateKeysOpen, close: closeDuplicateKeysCheck} = duplicateKeys;
     // One highlight at a time: Find and the duplicate check close each other.
-    useEffect(() => {
-        if (isFindOpen) closeDuplicateKeysCheck();
-    }, [isFindOpen, closeDuplicateKeysCheck]);
+    const openFindAt = useCallback(
+        (cell: Parameters<typeof openFind>[0]) => {
+            closeDuplicateKeysCheck();
+            openFind(cell);
+        },
+        [closeDuplicateKeysCheck, openFind],
+    );
     const openDuplicateKeys = (colIndex: number) => {
         // A column in a column selection checks the whole selection, in screen order.
         const keyColumns =
@@ -4649,7 +4656,7 @@ export const DataGrid = React.memo(function DataGrid({
                 if (keybindings?.matchesShortcut(e.nativeEvent, 'find_in_grid')) {
                     e.preventDefault();
                     e.stopPropagation();
-                    openFind(focusedCell);
+                    openFindAt(focusedCell);
                     return;
                 }
                 // Not when a menu inside the grid already took this Escape.
@@ -4890,7 +4897,7 @@ export const DataGrid = React.memo(function DataGrid({
             revealedCells,
             updateSelection,
             keybindings,
-            openFind,
+            openFindAt,
             isFindOpen,
             closeFindBar,
             transposed,
@@ -5022,7 +5029,7 @@ export const DataGrid = React.memo(function DataGrid({
             return;
         }
         return runSelectionReveal(revealRow, revealCol);
-    }, [revealRow, revealCol, transposed, isFindBarFocused, runSelectionReveal]);
+    }, [revealRow, revealCol, duplicateKeyMove, transposed, isFindBarFocused, runSelectionReveal]);
 
     // Ending a preview resumes a deferred selection change, not an old selection.
     useEffect(() => {
@@ -5701,7 +5708,7 @@ export const DataGrid = React.memo(function DataGrid({
                     loadedRowCount={data.length}
                     totalRowCount={totalRows}
                     onClose={closeDuplicateKeys}
-                    onFind={() => openFind(focusedCell)}
+                    onFind={() => openFindAt(focusedCell)}
                 />
             )}
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- focus host for the spreadsheet keyboard model (arrows, ranges, copy); a full ARIA grid needs per-cell roles and activedescendant */}
