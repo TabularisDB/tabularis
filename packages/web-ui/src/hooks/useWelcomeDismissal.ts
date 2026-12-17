@@ -13,7 +13,11 @@ export function useWelcomeDismissal() {
     );
     const dismiss = useCallback(() => {
         if (browser) persistWebWelcomeDismissal();
-        else void updateSetting('showWelcome', false);
+        else {
+            void Promise.resolve(updateSetting('showWelcome', false)).catch(() => {
+                // SettingsProvider already logs the failure and rolls back state.
+            });
+        }
         setLocallyDismissed(true);
     }, [browser, updateSetting]);
 

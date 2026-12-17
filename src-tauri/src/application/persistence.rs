@@ -285,15 +285,30 @@ fn load_config_path(path: &Path) -> AppConfig {
 }
 
 fn write_config(path: &Path, config: &AppConfig) -> Result<(), String> {
+    use std::io::Write;
     let parent = path
         .parent()
         .ok_or_else(|| "Invalid config path".to_string())?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let content = serde_json::to_string_pretty(config).map_err(|error| error.to_string())?;
-    // Write to a sibling temporary file and atomically replace `config.json` so
-    // concurrent standalone MCP reads never observe truncated/partial JSON.
+    // Write to a sibling temporary file with restrictive creation permissions and
+    // atomically replace `config.json` so concurrent standalone MCP reads never
+    // observe truncated/partial JSON or widened temporary permissions.
     let tmp_path = parent.join(format!("config.{}.tmp", Uuid::new_v4()));
-    if let Err(error) = fs::write(&tmp_path, &content) {
+    let write_result = (|| -> Result<(), std::io::Error> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp_path)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
         let _ = fs::remove_file(&tmp_path);
         return Err(error.to_string());
     }
