@@ -3516,10 +3516,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const editorText = editor?.getValue() ?? activeTab.query ?? '';
         // Palette commands run the editor's own bookmark actions, then hand focus back to it.
         const runBookmarkAction = (command: SqlBookmarkCommand) => () =>
-            runSqlBookmarkCommand(editor, command, {
-                isEditorOpen,
-                openEditor: () => updateActiveTab({isEditorOpen: true}),
-            });
+            runSqlBookmarkCommand(editor, command);
         return createActiveEditorCommands({
             tabType: activeTab.type,
             hasConnection: !!activeConnectionId,
@@ -3529,7 +3526,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             canSaveSqlFile: canSaveSqlFile(activeTab),
             statementCount: splitBatchQueries(editorText, activeDialect).length,
             aiEnabled: settings.aiEnabled === true,
-            hasBookmarks: !!editor?.getAction(SQL_BOOKMARK_ACTIONS.toggle),
+            // Marks are only offered while they can be seen.
+            hasBookmarks: isEditorOpen && !!editor?.getAction(SQL_BOOKMARK_ACTIONS.toggle),
             labels: {
                 run: runLabel,
                 runStatementAndAdvance: t('editor.runStatementAndAdvance'),
@@ -3574,7 +3572,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         runLabel,
         settings.aiEnabled,
         t,
-        updateActiveTab,
     ]);
 
     const openExplainForQuery = useCallback(
@@ -7245,7 +7242,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 initialValue={tab.query}
                                 dialect={activeDialect}
                                 foldPreview
-                                bookmarks
+                                bookmarks={tab.type === 'console'}
                                 cursorStatus
                                 diagnostics={isActive ? sqlDiagnostics : undefined}
                                 inlineCompletion={isActive ? inlineCompletion : undefined}

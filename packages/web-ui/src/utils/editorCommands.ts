@@ -75,7 +75,7 @@ export function createActiveEditorCommands({
               }
             : {};
     const bookmarkCommands: EditorCommands = {};
-    if (hasBookmarks) {
+    if (hasBookmarks && tabType === 'console') {
         for (const key of [
             'toggleBookmark',
             'nextBookmark',

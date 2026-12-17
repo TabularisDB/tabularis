@@ -53,45 +53,14 @@ describe('getAdjacentBookmarkLine', () => {
 });
 
 describe('runSqlBookmarkCommand', () => {
-    const fakeEditor = () => {
+    it('focuses the editor and runs its bookmark action', () => {
         const calls: string[] = [];
-        return {
-            calls,
+        const editor = {
             focus: vi.fn(() => calls.push('focus')),
-            layout: vi.fn(() => calls.push('layout')),
             trigger: vi.fn((_source: string, id: string) => calls.push(id)),
         };
-    };
-
-    it('runs the action at once while the editor is shown', () => {
-        const editor = fakeEditor();
-        const openEditor = vi.fn();
-        runSqlBookmarkCommand(editor as never, 'next', {isEditorOpen: true, openEditor});
-        expect(editor.calls).toEqual(['focus', SQL_BOOKMARK_ACTIONS.next]);
-        expect(openEditor).not.toHaveBeenCalled();
-    });
-
-    it('shows a hidden editor before moving to a mark, and moves once it has its size', () => {
-        vi.useFakeTimers({toFake: ['requestAnimationFrame']});
-        try {
-            const editor = fakeEditor();
-            const openEditor = vi.fn();
-            runSqlBookmarkCommand(editor as never, 'previous', {isEditorOpen: false, openEditor});
-            expect(openEditor).toHaveBeenCalledTimes(1);
-            expect(editor.calls).toEqual([]);
-            vi.advanceTimersToNextFrame();
-            expect(editor.calls).toEqual(['layout', 'focus', SQL_BOOKMARK_ACTIONS.previous]);
-        } finally {
-            vi.useRealTimers();
-        }
-    });
-
-    it('toggles and clears without showing a hidden editor', () => {
-        const editor = fakeEditor();
-        const openEditor = vi.fn();
-        runSqlBookmarkCommand(editor as never, 'clear', {isEditorOpen: false, openEditor});
-        expect(openEditor).not.toHaveBeenCalled();
-        expect(editor.calls).toEqual(['focus', SQL_BOOKMARK_ACTIONS.clear]);
+        runSqlBookmarkCommand(editor as never, 'next');
+        expect(calls).toEqual(['focus', SQL_BOOKMARK_ACTIONS.next]);
     });
 });
 

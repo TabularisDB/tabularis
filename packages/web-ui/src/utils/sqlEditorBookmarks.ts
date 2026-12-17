@@ -31,23 +31,11 @@ export const SQL_BOOKMARK_SHORTCUTS: Record<SqlBookmarkCommand, string> = {
  * mark is scrolled into view.
  */
 export function runSqlBookmarkCommand(
-    editor: Pick<Monaco.editor.IStandaloneCodeEditor, 'focus' | 'trigger' | 'layout'> | undefined,
+    editor: Pick<Monaco.editor.IStandaloneCodeEditor, 'focus' | 'trigger'> | undefined,
     command: SqlBookmarkCommand,
-    {isEditorOpen, openEditor}: {isEditorOpen: boolean; openEditor: () => void},
 ): void {
-    const run = () => {
-        editor?.focus();
-        editor?.trigger('commandPalette', SQL_BOOKMARK_ACTIONS[command], null);
-    };
-    if (isEditorOpen || command === 'toggle' || command === 'clear') {
-        run();
-        return;
-    }
-    openEditor();
-    requestAnimationFrame(() => {
-        editor?.layout();
-        run();
-    });
+    editor?.focus();
+    editor?.trigger('commandPalette', SQL_BOOKMARK_ACTIONS[command], null);
 }
 
 /** The bookmark after `line` (or before it), wrapping around at either end. */
