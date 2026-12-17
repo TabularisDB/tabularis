@@ -320,6 +320,15 @@ export function createBuiltInCommandItems(
             'file',
         ]);
     }
+    if (editorCommands?.compactSql) {
+        addEditorCommand('editor.compact-sql', editorCommands.compactSql, [
+            'compact',
+            'minify',
+            'single',
+            'line',
+            'sql',
+        ]);
+    }
     if (editorCommands?.closeTab) {
         addEditorCommand(
             'tab.close-active',

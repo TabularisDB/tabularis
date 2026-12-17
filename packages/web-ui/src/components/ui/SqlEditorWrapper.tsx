@@ -24,6 +24,7 @@ import {
     type Statement,
 } from '@/utils/sqlSplitter';
 import {formatSql} from '@/utils/sqlFormat';
+import {COMPACT_SQL_ACTION_ID, compactSql, type CompactSqlRange} from '@/utils/sqlCompact';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -633,6 +634,83 @@ const SqlEditorInternal = ({
                         }
                     }
                 }
+            },
+        });
+
+        // Puts each selection, or the statement under the cursor, on one line
+        // for pasting into logs and chat. All ranges change in one edit, so a
+        // single undo restores the original text.
+        editor.addAction({
+            id: COMPACT_SQL_ACTION_ID,
+            label: t('editor.compactSql'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.55,
+            precondition: '!editorReadonly',
+            run: (ed) => {
+                const model = ed.getModel();
+                if (!model) return;
+                let ranges: Monaco.IRange[] = (ed.getSelections() ?? []).filter(
+                    (selection) => !selection.isEmpty(),
+                );
+                if (ranges.length === 0) {
+                    const position = ed.getPosition();
+                    if (!position) return;
+                    const statement = findStatementAtOffset(
+                        getStatements(model),
+                        model.getOffsetAt(position),
+                    );
+                    if (!statement) return;
+                    const start = model.getPositionAt(statement.range.start);
+                    const end = model.getPositionAt(statement.range.end);
+                    ranges = [
+                        {
+                            startLineNumber: start.lineNumber,
+                            startColumn: start.column,
+                            endLineNumber: end.lineNumber,
+                            endColumn: end.column,
+                        },
+                    ];
+                }
+                // Each range is read in the whole document, so a selection
+                // inside a string or next to unselected code keeps its meaning.
+                // Selections that touch are compacted as one range: on their
+                // own, both would drop the whitespace at the shared edge.
+                const sql = model.getValue();
+                const spans = ranges
+                    .map((range) => ({
+                        start: model.getOffsetAt({
+                            lineNumber: range.startLineNumber,
+                            column: range.startColumn,
+                        }),
+                        end: model.getOffsetAt({
+                            lineNumber: range.endLineNumber,
+                            column: range.endColumn,
+                        }),
+                    }))
+                    .sort((a, b) => a.start - b.start)
+                    .reduce<CompactSqlRange[]>((merged, span) => {
+                        const last = merged[merged.length - 1];
+                        if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+                        else merged.push(span);
+                        return merged;
+                    }, []);
+                const edits = spans.flatMap((span) => {
+                    const text = compactSql(sql, dialectRef.current, span);
+                    if (text === sql.slice(span.start, span.end)) return [];
+                    const start = model.getPositionAt(span.start);
+                    const end = model.getPositionAt(span.end);
+                    const range = {
+                        startLineNumber: start.lineNumber,
+                        startColumn: start.column,
+                        endLineNumber: end.lineNumber,
+                        endColumn: end.column,
+                    };
+                    return [{range, text, forceMoveMarkers: true}];
+                });
+                if (edits.length === 0) return;
+                ed.pushUndoStop();
+                ed.executeEdits('compactSql', edits);
+                ed.pushUndoStop();
             },
         });
 
