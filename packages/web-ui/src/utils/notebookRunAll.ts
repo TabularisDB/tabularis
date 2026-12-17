@@ -212,9 +212,11 @@ export async function executeNotebookPlan(
                 summary.executed++;
                 summary.succeeded++;
                 inputs[node.index] = {...node.cell, result: outcome.result, error: undefined};
-                // The expectation as it is now, so the summary agrees with the cell's badge.
+                // The expectation as it is now, so the summary agrees with the cell's badge,
+                // which gives no verdict once the cell was disabled during its run.
                 // A failed check is not an SQL error: dependents still run.
-                const check = readCells().find((cell) => cell.id === node.cell.id)?.rowCountCheck;
+                const live = readCells().find((cell) => cell.id === node.cell.id);
+                const check = live && !live.isDisabled ? live.rowCountCheck : undefined;
                 if (check) {
                     summary.checks.push({
                         ...location(node.index),

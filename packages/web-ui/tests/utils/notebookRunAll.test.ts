@@ -542,6 +542,21 @@ describe('notebookRunAll', () => {
             });
             expect(result).toMatchObject({succeeded: 1, checks: []});
         });
+
+        it('does not check a cell disabled while its query ran, but counts its result', async () => {
+            const cells = [makeCell({id: 'a', rowCountCheck: {kind: 'zero'}})];
+            let live = cells;
+            const execute = vi.fn(async () => {
+                live = [{...cells[0], isDisabled: true}];
+                return twoRows;
+            });
+            const result = await executeNotebookPlan(plan(cells), {
+                stopOnError: false,
+                readCells: () => live,
+                execute,
+            });
+            expect(result).toMatchObject({executed: 1, succeeded: 1, checks: []});
+        });
     });
 
     describe('findDisabledPrerequisites', () => {

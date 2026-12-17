@@ -3,6 +3,7 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {SqlCellResult} from '@/components/notebook/SqlCellResult';
 import type {QueryResult} from '@/types/editor';
+import type {RowCountCheck} from '@/types/notebook';
 import {chooseOption} from '../../support/select';
 
 vi.mock('react-i18next', () => {
@@ -230,6 +231,43 @@ describe('SqlCellResult row count check', () => {
         rerender(<SqlCellResult {...makeProps({...props, isLoading: true})} />);
         rerender(<SqlCellResult {...makeProps(props)} />);
         expect(header()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    describe('when the stored expectation changes', () => {
+        function renderControlled(rowCountCheck: RowCountCheck) {
+            const onRowCountCheckChange = vi.fn();
+            const props = {result: twoRows, onRowCountCheckChange};
+            const view = render(<SqlCellResult {...makeProps({...props, rowCountCheck})} />);
+            fireEvent.click(header());
+            const show = (next: RowCountCheck) =>
+                view.rerender(<SqlCellResult {...makeProps({...props, rowCountCheck: next})} />);
+            return {onRowCountCheckChange, show};
+        }
+
+        it('shows the restored count after an undo', () => {
+            const {onRowCountCheckChange, show} = renderControlled({kind: 'exactly', count: 2});
+            fireEvent.change(screen.getByLabelText(`${C}.count`), {target: {value: '3'}});
+            expect(onRowCountCheckChange).toHaveBeenLastCalledWith({kind: 'exactly', count: 3});
+            show({kind: 'exactly', count: 3});
+            show({kind: 'exactly', count: 2});
+            const count = screen.getByLabelText(`${C}.count`);
+            expect(count).toHaveValue(2);
+            expect(count).not.toHaveAttribute('aria-invalid', 'true');
+        });
+
+        it('drops text typed for an earlier expectation', () => {
+            const {onRowCountCheckChange, show} = renderControlled({kind: 'exactly', count: 1});
+            fireEvent.change(screen.getByLabelText(`${C}.count`), {target: {value: ''}});
+            expect(screen.getByLabelText(`${C}.count`)).toHaveAttribute('aria-invalid', 'true');
+            chooseOption(screen.getByLabelText(`${C}.expectation`), `${C}.zero`);
+            show({kind: 'zero'});
+            chooseOption(screen.getByLabelText(`${C}.expectation`), `${C}.exactly`);
+            expect(onRowCountCheckChange).toHaveBeenLastCalledWith({kind: 'exactly', count: 1});
+            show({kind: 'exactly', count: 1});
+            const count = screen.getByLabelText(`${C}.count`);
+            expect(count).toHaveValue(1);
+            expect(count).not.toHaveAttribute('aria-invalid', 'true');
+        });
     });
 
     it('stores only a whole count of 0 or more and says when the field is not one', () => {

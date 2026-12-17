@@ -60,16 +60,22 @@ export function RowCountCheckSection({
     ];
 
     const changeKind = (kind: string) => {
+        // A new expectation starts from its stored count, not text typed for an earlier one.
+        const count = check?.kind === 'exactly' ? check.count : 1;
+        setDraft({text: String(count), over: String(count)});
         if (kind === 'none') onChange(null);
         else if (kind === 'zero' || kind === 'atLeastOne') onChange({kind});
-        else if (kind === 'exactly')
-            onChange({kind, count: check?.kind === 'exactly' ? check.count : 1});
+        else if (kind === 'exactly') onChange({kind, count});
     };
     const changeCount = (text: string) => {
-        setDraft({text, over: storedCount});
         // Only a whole number of 0 or more is stored: an empty field is not 0.
         if (/^\d+$/.test(text.trim()) && Number.isSafeInteger(Number(text))) {
+            // The field then follows the stored count, so undoing it shows the old count.
+            const count = String(Number(text));
+            setDraft({text: count, over: count});
             onChange({kind: 'exactly', count: Number(text)});
+        } else {
+            setDraft({text, over: storedCount});
         }
     };
 
