@@ -200,6 +200,9 @@ const SchemaDiagramContent = ({
     // which the diagram nodes leave out; the HTML data dictionary needs it.
     const [allTables, setAllTables] = useState<TableSchema[]>([]);
     const [localRelationships, setLocalRelationships] = useState<LocalRelationship[]>([]);
+    const allTablesRef = useRef<TableSchema[]>([]);
+    const localRelationshipsRef = useRef<LocalRelationship[]>([]);
+    const relationshipsGenerationRef = useRef(0);
     const [relationshipsModal, setRelationshipsModal] = useState<{
         open: boolean;
         initialSourceTable?: string;
@@ -517,15 +520,18 @@ const SchemaDiagramContent = ({
 
     const handleRelationshipsChange = useCallback(
         (next: LocalRelationship[]) => {
+            relationshipsGenerationRef.current += 1;
+            localRelationshipsRef.current = next;
             setLocalRelationships(next);
-            if (allTables.length === 0) return;
-            const {nodes: layoutedNodes, edges: layoutedEdges} = buildGraph(allTables, next);
+            const tables = allTablesRef.current;
+            if (tables.length === 0) return;
+            const {nodes: layoutedNodes, edges: layoutedEdges} = buildGraph(tables, next);
             setAllNodes(layoutedNodes);
             setAllEdges(layoutedEdges);
             setNodes(layoutedNodes);
             setEdges(layoutedEdges);
         },
-        [allTables, buildGraph, setNodes, setEdges],
+        [buildGraph, setNodes, setEdges],
     );
 
     useEffect(() => {
@@ -538,11 +544,28 @@ const SchemaDiagramContent = ({
                 (payload) => {
                     if (cancelled) return;
                     if (payload?.connectionId && payload.connectionId !== connectionId) return;
+                    const requestGen = ++relationshipsGenerationRef.current;
                     void Promise.resolve(client.call('get_local_relationships', {connectionId}))
                         .then((state) => {
-                            if (!cancelled && state) {
-                                handleRelationshipsChange(state.relationships);
+                            if (
+                                cancelled ||
+                                relationshipsGenerationRef.current !== requestGen ||
+                                !state
+                            ) {
+                                return;
                             }
+                            localRelationshipsRef.current = state.relationships;
+                            setLocalRelationships(state.relationships);
+                            const tables = allTablesRef.current;
+                            if (tables.length === 0) return;
+                            const {nodes: layoutedNodes, edges: layoutedEdges} = buildGraph(
+                                tables,
+                                state.relationships,
+                            );
+                            setAllNodes(layoutedNodes);
+                            setAllEdges(layoutedEdges);
+                            setNodes(layoutedNodes);
+                            setEdges(layoutedEdges);
                         })
                         .catch(() => {});
                 },
@@ -558,15 +581,17 @@ const SchemaDiagramContent = ({
             cancelled = true;
             unsubscribe?.();
         };
-    }, [connectionId, client, platform, handleRelationshipsChange]);
+    }, [connectionId, client, platform, buildGraph, setNodes, setEdges]);
 
     // Main effect to load schema from backend
     useEffect(() => {
         let isMounted = true;
+        let fitTimeoutId: ReturnType<typeof setTimeout> | undefined;
 
         const loadSchema = async () => {
             if (!connectionId) return;
             setLoading(true);
+            const requestGen = ++relationshipsGenerationRef.current;
 
             try {
                 const [fetchedSchema, localRelState] = await Promise.all([
@@ -577,24 +602,34 @@ const SchemaDiagramContent = ({
                 ]);
                 if (!isMounted) return;
 
+                const relationships =
+                    relationshipsGenerationRef.current === requestGen
+                        ? localRelState.relationships
+                        : localRelationshipsRef.current;
+
+                if (relationshipsGenerationRef.current === requestGen) {
+                    localRelationshipsRef.current = relationships;
+                    setLocalRelationships(relationships);
+                }
+
                 const tableSet = new Set(fetchedSchema.map((t) => t.name));
                 const {nodes: layoutedNodes, edges: layoutedEdges} = buildGraph(
                     fetchedSchema,
-                    localRelState.relationships,
+                    relationships,
                 );
 
                 if (isMounted) {
                     // A table focused in the previous schema may not exist here.
                     setSelectedTable((prev) => (prev && tableSet.has(prev) ? prev : null));
+                    allTablesRef.current = fetchedSchema;
                     setAllTables(fetchedSchema);
-                    setLocalRelationships(localRelState.relationships);
                     setAllNodes(layoutedNodes);
                     setAllEdges(layoutedEdges);
                     setNodes(layoutedNodes);
                     setEdges(layoutedEdges);
 
                     // Fit view after rendering
-                    setTimeout(() => {
+                    fitTimeoutId = setTimeout(() => {
                         if (isMounted) {
                             fitView({padding: 0.2});
                         }
@@ -610,6 +645,7 @@ const SchemaDiagramContent = ({
                 if (isMounted) {
                     // Drop the previously loaded schema, so the canvas and every
                     // export never show it under the newly selected scope.
+                    allTablesRef.current = [];
                     setAllTables([]);
                     setAllNodes([]);
                     setAllEdges([]);
@@ -630,6 +666,9 @@ const SchemaDiagramContent = ({
 
         return () => {
             isMounted = false;
+            if (fitTimeoutId !== undefined) {
+                clearTimeout(fitTimeoutId);
+            }
         };
     }, [
         connectionId,

@@ -4336,3 +4336,129 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
         .collect();
     assert_eq!(profile_ids, vec!["prof-a"]);
 }
+
+#[test]
+fn update_connection_invalidates_local_relationships_only_when_server_identity_changes() {
+    let (_temp, runtime, state, _secrets) = fixture_with_secrets();
+    let config_dir = runtime.paths.config_dir();
+
+    let primary = save_connection(
+        &runtime,
+        &state,
+        "Prod DB".to_string(),
+        connection_params("secret"),
+        PluginSecretChanges::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let unrelated = save_connection(
+        &runtime,
+        &state,
+        "Other DB".to_string(),
+        connection_params("secret"),
+        PluginSecretChanges::default(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    let rel_input = crate::local_relationships::LocalRelationshipInput {
+        database: Some("app".to_string()),
+        source_schema: Some("public".to_string()),
+        source_table: "orders".to_string(),
+        source_column: "customer_code".to_string(),
+        target_schema: Some("public".to_string()),
+        target_table: "customers".to_string(),
+        target_column: "code".to_string(),
+        name: None,
+    };
+    super::local_relationships::create(config_dir, &primary.id, rel_input.clone()).unwrap();
+    super::local_relationships::create(config_dir, &unrelated.id, rel_input).unwrap();
+
+    // 1. Editing only display name preserves relationships
+    update_connection(
+        &runtime,
+        &state,
+        primary.id.clone(),
+        "Prod DB Renamed".to_string(),
+        connection_params("secret"),
+        PluginSecretChanges::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        super::local_relationships::load(config_dir, &primary.id)
+            .unwrap()
+            .relationships
+            .len(),
+        1
+    );
+
+    // 2. Changing server host clears relationships for that connection only
+    let mut replacement_params = connection_params("secret");
+    replacement_params.host = Some("replacement.internal".to_string());
+    update_connection(
+        &runtime,
+        &state,
+        primary.id.clone(),
+        "Replacement DB".to_string(),
+        replacement_params,
+        PluginSecretChanges::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        super::local_relationships::load(config_dir, &primary.id)
+            .unwrap()
+            .relationships
+            .is_empty()
+    );
+    assert_eq!(
+        super::local_relationships::load(config_dir, &unrelated.id)
+            .unwrap()
+            .relationships
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn update_connection_reports_error_when_old_local_relationships_cannot_be_removed() {
+    let (_temp, runtime, state, _secrets) = fixture_with_secrets();
+    let config_dir = runtime.paths.config_dir();
+
+    let primary = save_connection(
+        &runtime,
+        &state,
+        "Prod DB".to_string(),
+        connection_params("secret"),
+        PluginSecretChanges::default(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    // Place a non-empty directory at the sidecar path so fs::remove_file fails.
+    let bad_path = super::local_relationships::relationships_path(config_dir, &primary.id).unwrap();
+    std::fs::create_dir_all(bad_path.join("nested")).unwrap();
+
+    let mut replacement_params = connection_params("secret");
+    replacement_params.host = Some("replacement.internal".to_string());
+    let result = update_connection(
+        &runtime,
+        &state,
+        primary.id,
+        "Replacement DB".to_string(),
+        replacement_params,
+        PluginSecretChanges::default(),
+        None,
+        None,
+    );
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .contains("failed to clear local relationships"));
+}
