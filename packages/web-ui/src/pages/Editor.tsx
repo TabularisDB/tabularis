@@ -7222,6 +7222,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 initialValue={tab.query}
                                 dialect={activeDialect}
                                 foldPreview
+                                statementOutline={isActive}
                                 cursorStatus
                                 diagnostics={isActive ? sqlDiagnostics : undefined}
                                 inlineCompletion={isActive ? inlineCompletion : undefined}

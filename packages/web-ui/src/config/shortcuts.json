@@ -50,6 +50,16 @@
     "overridable": true
   },
   {
+    "id": "toggle_statement_outline",
+    "category": "editor",
+    "defaultMac": "⌘+⇧+O",
+    "defaultWin": "Ctrl+Shift+O",
+    "macMatch": {"metaKey": true, "shiftKey": true, "key": "o", "code": "KeyO"},
+    "winMatch": {"ctrlKey": true, "shiftKey": true, "key": "o", "code": "KeyO"},
+    "i18nKey": "settings.shortcuts.toggleStatementOutline",
+    "overridable": true
+  },
+  {
     "id": "new_tab",
     "category": "editor",
     "defaultMac": "⌘+T",

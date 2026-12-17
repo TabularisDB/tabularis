@@ -31,7 +31,16 @@ import {registerPendingEditorFlush} from '@/utils/pendingEditorChanges';
 import type {RunContext} from '@/utils/runTarget';
 import {registerSqlFoldingProvider, setSqlFoldingDialect} from '@/utils/sqlFolding';
 import {installSqlFoldPreview} from '@/utils/sqlFoldPreview';
-import {installStatementRunButtons} from '@/utils/sqlStatementRunButtons';
+import {
+    installStatementRunButtons,
+    STATEMENT_RUN_BUTTONS_DEBOUNCE_MS,
+} from '@/utils/sqlStatementRunButtons';
+import {
+    buildStatementOutline,
+    findCurrentOutlineIndex,
+    type StatementOutlineEntry,
+} from '@/utils/sqlStatementOutline';
+import {SqlStatementOutline} from './SqlStatementOutline';
 import {
     useSqlDiagnostics,
     type SqlDiagnosticsOptions,
@@ -76,6 +85,13 @@ interface SqlEditorWrapperProps {
      * the button with its actual target. Requires `dialect`.
      */
     onRunContextChange?: (context: RunContext) => void;
+    /**
+     * Offers the statement outline: a panel listing each statement with its line
+     * and a preview, opened by the `toggle_statement_outline` shortcut or the
+     * context menu. Omit to leave it out; pass `false` for an editor that is not
+     * the active one, which closes it. Choosing an entry only moves the caret.
+     */
+    statementOutline?: boolean;
     /** Shows the complete query when hovering a collapsed fold. */
     foldPreview?: boolean;
     /**
@@ -149,6 +165,7 @@ const SqlEditorInternal = ({
     onRunStatement,
     onRunContextChange,
     foldPreview = false,
+    statementOutline,
     cursorStatus = false,
     diagnostics,
     inlineCompletion,
@@ -210,6 +227,120 @@ const SqlEditorInternal = ({
         }
         return lastSplitRef.current.statements;
     }, []);
+    const statementOutlineRef = useRef(statementOutline);
+    statementOutlineRef.current = statementOutline;
+    // The entries are read from the model's text at `versionId`: an entry is only
+    // trusted while the model is still at that version.
+    const [outline, setOutline] = useState<{
+        entries: StatementOutlineEntry[];
+        currentIndex: number;
+        versionId: number;
+    } | null>(null);
+    const outlineRef = useRef(outline);
+    outlineRef.current = outline;
+    const readOutline = useCallback(
+        (editor: Parameters<OnMount>[0]) => {
+            const model = editor.getModel();
+            if (!model) return null;
+            const entries = buildStatementOutline(
+                model.getValue(),
+                getStatements(model),
+                dialectRef.current,
+            );
+            const position = editor.getPosition();
+            return {
+                entries,
+                currentIndex: findCurrentOutlineIndex(
+                    entries,
+                    position ? model.getOffsetAt(position) : 0,
+                ),
+                versionId: model.getVersionId(),
+            };
+        },
+        [getStatements],
+    );
+    const toggleStatementOutline = useCallback(() => {
+        const editor = editorRef.current;
+        if (!editor || !statementOutlineRef.current) return;
+        setOutline(outlineRef.current ? null : readOutline(editor));
+    }, [readOutline]);
+    const toggleStatementOutlineRef = useRef(toggleStatementOutline);
+    toggleStatementOutlineRef.current = toggleStatementOutline;
+    const closeStatementOutline = useCallback(() => {
+        setOutline(null);
+        editorRef.current?.focus();
+    }, []);
+    const goToOutlineEntry = useCallback(
+        (entry: StatementOutlineEntry) => {
+            const editor = editorRef.current;
+            const model = editor?.getModel();
+            const shown = outlineRef.current;
+            if (!editor || !model || !shown) return;
+            let target: StatementOutlineEntry | undefined = entry;
+            if (model.getVersionId() !== shown.versionId) {
+                // The text changed since the list was built: never apply its offset.
+                const fresh = readOutline(editor);
+                setOutline(fresh);
+                // Follow the statement the user picked: the one with the same text
+                // nearest to its old place in the list, else the same place.
+                const index = Math.max(shown.entries.indexOf(entry), 0);
+                const sameText = (fresh?.entries ?? [])
+                    .filter(({preview}) => preview === entry.preview)
+                    .sort(
+                        (a, b) =>
+                            Math.abs(fresh!.entries.indexOf(a) - index) -
+                            Math.abs(fresh!.entries.indexOf(b) - index),
+                    );
+                target = sameText[0] ?? fresh?.entries[Math.min(index, fresh.entries.length - 1)];
+            }
+            if (!target) return;
+            const position = model.getPositionAt(target.offset);
+            editor.setPosition(position);
+            editor.revealPositionInCenterIfOutsideViewport(position);
+            editor.focus();
+        },
+        [readOutline],
+    );
+    const outlineOpen = outline !== null;
+    // Keeps the open outline in step with the buffer: the list is rebuilt once
+    // typing settles, and the current statement follows the caret.
+    useEffect(() => {
+        if (!outlineOpen || !mountedEditor) return;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const refresh = () => {
+            timer = null;
+            setOutline(readOutline(mountedEditor));
+        };
+        const schedule = () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(refresh, STATEMENT_RUN_BUTTONS_DEBOUNCE_MS);
+        };
+        const disposables = [
+            mountedEditor.onDidChangeModelContent(schedule),
+            mountedEditor.onDidChangeModel(schedule),
+            mountedEditor.onDidChangeCursorSelection(() => {
+                const shown = outlineRef.current;
+                const model = mountedEditor.getModel();
+                const position = mountedEditor.getPosition();
+                if (!shown || !model || !position) return;
+                const currentIndex = findCurrentOutlineIndex(
+                    shown.entries,
+                    model.getOffsetAt(position),
+                );
+                if (currentIndex !== shown.currentIndex) setOutline({...shown, currentIndex});
+            }),
+        ];
+        return () => {
+            if (timer) clearTimeout(timer);
+            disposables.forEach((disposable) => disposable.dispose());
+        };
+    }, [outlineOpen, mountedEditor, readOutline]);
+    // When this editor stops being the active one its outline goes away.
+    useEffect(() => {
+        if (!statementOutline) return;
+        return () => setOutline(null);
+    }, [statementOutline]);
+
     const editorTheme = useEditorTheme();
     const {settings, updateSetting} = useSettings();
     const {matchesShortcut} = useKeybindings();
@@ -506,6 +637,16 @@ const SqlEditorInternal = ({
             },
         });
 
+        if (statementOutline !== undefined) {
+            editor.addAction({
+                id: 'tabularis.toggleStatementOutline',
+                label: t('editor.statementOutline.toggle'),
+                contextMenuGroupId: 'navigation',
+                contextMenuOrder: 1.5,
+                run: () => toggleStatementOutlineRef.current(),
+            });
+        }
+
         // Register custom Cut/Copy/Paste actions using the Tauri clipboard API.
         // Monaco's built-ins rely on document.execCommand, which silently fails
         // inside the WebView on some Linux setups.
@@ -769,6 +910,16 @@ const SqlEditorInternal = ({
                 return;
             }
 
+            if (
+                statementOutlineRef.current &&
+                matchesShortcutRef.current(e.browserEvent, 'toggle_statement_outline')
+            ) {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleStatementOutlineRef.current();
+                return;
+            }
+
             const zoom = getEditorZoomAction(e.browserEvent, matchesShortcutRef.current);
             if (zoom) {
                 e.preventDefault();
@@ -891,7 +1042,7 @@ const SqlEditorInternal = ({
     const monacoElement = (
         <MonacoEditor
             // With the indicator, the wrapper below takes the height instead.
-            height={cursorStatus || vimEnabled ? '100%' : height}
+            height={cursorStatus || vimEnabled || statementOutline !== undefined ? '100%' : height}
             defaultLanguage="sql"
             theme={getMonacoThemeId(editorTheme.id)}
             defaultValue={initialValue}
@@ -945,7 +1096,7 @@ const SqlEditorInternal = ({
         />
     );
 
-    if (!cursorStatus && !vimEnabled) return monacoElement;
+    if (!cursorStatus && !vimEnabled && statementOutline === undefined) return monacoElement;
 
     return (
         <div className="flex min-h-0 w-full flex-col" style={{height}}>
@@ -953,6 +1104,14 @@ const SqlEditorInternal = ({
                 {monacoElement}
                 {cursorStatus && editorCursorStatus && (
                     <SqlEditorCursorStatus status={editorCursorStatus} />
+                )}
+                {statementOutline && outline && (
+                    <SqlStatementOutline
+                        entries={outline.entries}
+                        currentIndex={outline.currentIndex}
+                        onSelect={goToOutlineEntry}
+                        onClose={closeStatementOutline}
+                    />
                 )}
             </div>
             {vimEnabled && (
