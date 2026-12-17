@@ -653,6 +653,10 @@
     "noConnectionsHint": "Gumawa ng iyong unang koneksyon para makapagsimula.",
     "searchPlaceholder": "Maghanap ng koneksyon...",
     "noSearchResults": "Walang koneksyong tumugma sa \"{{query}}\"",
+    "allDrivers": "Lahat ng driver",
+    "filterByDriver": "I-filter ayon sa driver",
+    "noDriverResults": "Walang nahanap na koneksyon para sa {{driver}}",
+    "clearDriverFilter": "I-clear ang filter",
     "gridView": "Grid view",
     "listView": "List view",
     "selectedCount": "{{count}} napili",
@@ -1859,6 +1863,21 @@
       "replaceSummary": "Mga cell na pinalitan: {{replaced}} · Nilaktawan: {{skipped}}",
       "replaceLoadedRowsHint": "Mga naka-load na row lang ang maaaring baguhin. Hindi pa mailalapat ang mga pagbabago hangga’t hindi sine-save."
     },
+    "duplicateKeys": {
+      "menu": "Hanapin ang mga dobleng key",
+      "menuColumns": "Hanapin ang mga dobleng key ({{count}} na column)",
+      "label": "Mga dobleng key",
+      "key": "Key:",
+      "columnAt": "{{name}} (column {{position}})",
+      "masked": "Hindi puwedeng maging key ang mga naka-mask na column: {{columns}}",
+      "none": "Walang umuulit na key",
+      "summary": "Mga umuulit na key: {{groups}} · Mga row: {{rows}}",
+      "group": "Key {{group}} ng {{groups}} ({{values}}) sa mga row {{rows}}",
+      "announcement": "Row {{row}}, key {{group}} ng {{groups}}",
+      "previous": "Nakaraang dobleng row",
+      "next": "Susunod na dobleng row",
+      "close": "Isara ang mga dobleng key"
+    },
     "noRowIdentity": "Hindi ma-edit ang mga row: walang primary key ang \"{{table}}\", kaya kailangang kasama sa resulta ang lahat ng column ng table. Piliin ang lahat ng column (hal. SELECT *) o magdagdag ng primary key.",
     "resizeRelatedPanel": "I-drag para baguhin ang laki ng panel",
     "keylessRowNotFound": "Walang row na tumugma sa mga orihinal na value habang ina-update ang \"{{column}}\". Walang primary key ang table at maaaring nagbago ang data — i-refresh at subukang muli.",
@@ -2312,6 +2331,17 @@
       "loops": "Loops",
       "filter": "Filter",
       "indexCondition": "Index Cond.",
+      "search": {
+        "label": "Maghanap sa plan",
+        "placeholder": "Maghanap ng mga node",
+        "previous": "Nakaraang tugma",
+        "next": "Susunod na tugma",
+        "clear": "I-clear ang paghahanap",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Walang tugma",
+        "matchBadge": "Tugma",
+        "currentBadge": "Kasalukuyang tugma"
+      },
       "relation": "Table",
       "nodeType": "Operasyon",
       "rawOutput": "Raw Output",
@@ -2656,6 +2686,30 @@
         "null": "Ang value ay NULL.",
         "notNumeric": "Hindi numero ang value: {{raw}}"
       },
+      "rowCountCheck": {
+        "section": "Pagsusuri ng bilang ng row",
+        "expectation": "Inaasahang mga row",
+        "none": "Walang pagsusuri",
+        "zero": "Walang row",
+        "atLeastOne": "Kahit isang row",
+        "exactly": "Eksaktong bilang",
+        "count": "Mga row",
+        "countInvalid": "Maglagay ng buong numero na 0 o higit pa. {{expected}} pa rin ang inaasahan ng pagsusuri.",
+        "expectedAtLeastOne": "kahit 1",
+        "passed": "Pumasa: nakakuha ng {{observed}}, inaasahan ang {{expected}}",
+        "failed": "Bumagsak: nakakuha ng {{observed}}, inaasahan ang {{expected}}",
+        "partial": "Hindi tiyak: ang unang {{observed}} na row lang ang na-load, inaasahan ang {{expected}}",
+        "noResultSet": "Hindi tiyak: walang ibinalik na result set ang statement",
+        "partialInput": "Hindi tiyak: bahagi lang ng mga row ang na-load ng tinukoy na cell",
+        "notRun": "Hindi pa nasusuri: patakbuhin ang cell",
+        "outdated": "Luma na: nagbago ang SQL, mga parameter, o isang tinutukoy na cell mula noong huling takbo",
+        "error": "Hindi nasuri: pumalya ang query",
+        "disabled": "Hindi nasuri: naka-disable ang cell",
+        "summary": "Mga pagsusuri ng bilang ng row: {{counts}}",
+        "summaryPassed": "pumasa",
+        "summaryFailed": "bumagsak",
+        "summaryInconclusive": "hindi tiyak"
+      },
       "sectionQueryPlan": "Query Plan",
       "queryPlanOutdated": "Nagbago ang query o koneksyon. Patakbuhin muli para i-refresh ang plan.",
       "queryPlanUnresolved": "Matagumpay na patakbuhin ang mga naka-reference na cell bago ipaliwanag ang query na ito: {{refs}}",
@@ -2744,6 +2798,7 @@
           "schemaCell": "Binago ang database (cell {{n}})",
           "chartCell": "Binago ang chart (cell {{n}})",
           "kpiCell": "Binago ang KPI (cell {{n}})",
+          "rowCountCheckCell": "Binago ang pagsusuri ng bilang ng row (cell {{n}})",
           "parallelCell": "Tina-toggle ang parallel (cell {{n}})",
           "disableCell": "Na-disable ang cell {{n}}",
           "enableCell": "Na-enable ang cell {{n}}",
@@ -2844,6 +2899,19 @@
       "loadFailed": "Hindi ma-load ang chart",
       "retry": "Subukang muli",
       "maxSeries": "Hanggang {{max}} series nang sabay",
+      "typeHistogram": "Histogram",
+      "bins": "Mga bin",
+      "histogramColumn": "Column",
+      "histogramCount": "Mga row",
+      "histogramInterval": "Interval",
+      "histogramSkipped": "nilaktawan: {{count}} (NULL o hindi finite na numero)",
+      "histogramSummary": "Histogram ng {{column}}: {{count}} na value sa {{bins}} na interval",
+      "emptyHistogramSeveralValuesTitle": "Isang value column lang ang ipinapakita ng histogram",
+      "emptyHistogramSeveralValuesHint": "Pumili ng iisang column.",
+      "emptyHistogramMaskedTitle": "Naka-mask ang column na ito",
+      "emptyHistogramMaskedHint": "Maibubunyag ng mga interval nito ang mga naka-mask na value. Pumili ng ibang column, o baguhin ang column masking sa privacy settings.",
+      "emptyHistogramNoValuesTitle": "Walang numerong mabibilang",
+      "emptyHistogramNoValuesHint": "Ang bawat naka-plot na value sa column na ito ay NULL o hindi finite na numero.",
       "summary": "{{type}} chart ng {{values}} ayon sa {{label}}, mga row na naka-plot: {{count}}"
     },
     "multiResult": {
@@ -4223,7 +4291,8 @@
       "state": "Estado",
       "duration": "Tagal",
       "statement": "Kasalukuyang Statement",
-      "actions": "Mga Aksyon"
+      "actions": "Mga Aksyon",
+      "blocking": "Pagharang"
     },
     "queryModal": {
       "title": "Session #{{id}} — Kasalukuyang Statement"
@@ -4235,6 +4304,26 @@
     "confirmTerminate": {
       "title": "Wakasan ang server session?",
       "message": "Wakasan ang session #{{id}} (user: {{user}})? Sapilitang isasara ang kasalukuyang query at koneksyon nito."
+    },
+    "blocking": {
+      "sectionLabel": "Kadena ng pagharang",
+      "chainTitle": "Kadena ng pagharang",
+      "upstreamGroupLabel": "Mga naunang sesyong humaharang",
+      "headLabel": "Pinagmulan:",
+      "headTag": "pinagmulan",
+      "cycleBadge": "Siklo",
+      "cycleNotice": "May naiulat na siklo ng paghihintay sa lock sa mga sesyong ito; walang iisang ugat na tagaharang na matutukoy.",
+      "missingSession": "hindi nakikita",
+      "missingNotice": "Wala sa kasalukuyang listahan ang humaharang na sesyon {{ids}} (maaaring natapos na o nangangailangan ng mas mataas na pribilehiyo).",
+      "blockingSessionsLabel": "Humaharang:",
+      "waitingOnSingle": "Naghihintay sa #{{id}}",
+      "waitingOnMultiple": "Naghihintay sa {{count}}",
+      "blockingCount": "Humaharang ng {{count}}",
+      "inspectSession": "Suriin ang sesyon #{{id}}",
+      "noActiveStatement": "Walang aktibong pahayag na naiulat para sa sesyong ito.",
+      "unsupportedNotice": "Hindi sinusuportahan ng database driver na ito ang pagsubaybay sa kadena ng pagharang.",
+      "insufficientPrivilegesNotice": "Hindi magagamit ang metadata ng kadena ng pagharang sa kasalukuyang mga pribilehiyo ng database.",
+      "unavailableNotice": "Kasalukuyang hindi magagamit ang metadata ng kadena ng pagharang sa server na ito."
     }
   }
 }

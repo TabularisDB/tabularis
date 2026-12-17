@@ -640,6 +640,10 @@
     "noConnectionsHint": "Erstelle deine erste Verbindung, um loszulegen.",
     "searchPlaceholder": "Verbindungen suchen...",
     "noSearchResults": "Keine Verbindung entspricht \"{{query}}\"",
+    "allDrivers": "Alle Treiber",
+    "filterByDriver": "Nach Treiber filtern",
+    "noDriverResults": "Keine Verbindungen für {{driver}} gefunden",
+    "clearDriverFilter": "Filter zurücksetzen",
     "gridView": "Rasteransicht",
     "listView": "Listenansicht",
     "selectedCount": "{{count}} ausgewählt",
@@ -1833,6 +1837,21 @@
       "replaceSummary": "Zellen ersetzt: {{replaced}} · Übersprungen: {{skipped}}",
       "replaceLoadedRowsHint": "Nur geladene Zeilen können geändert werden. Änderungen werden erst beim Speichern übernommen."
     },
+    "duplicateKeys": {
+      "menu": "Doppelte Schlüssel finden",
+      "menuColumns": "Doppelte Schlüssel finden ({{count}} Spalten)",
+      "label": "Doppelte Schlüssel",
+      "key": "Schlüssel:",
+      "columnAt": "{{name}} (Spalte {{position}})",
+      "masked": "Maskierte Spalten können kein Schlüssel sein: {{columns}}",
+      "none": "Keine wiederholten Schlüssel",
+      "summary": "Wiederholte Schlüssel: {{groups}} · Zeilen: {{rows}}",
+      "group": "Schlüssel {{group}} von {{groups}} ({{values}}) in Zeilen {{rows}}",
+      "announcement": "Zeile {{row}}, Schlüssel {{group}} von {{groups}}",
+      "previous": "Vorherige doppelte Zeile",
+      "next": "Nächste doppelte Zeile",
+      "close": "Doppelte Schlüssel schließen"
+    },
     "noRowIdentity": "Zeilen können nicht bearbeitet werden: \"{{table}}\" hat keinen Primärschlüssel, daher muss das Ergebnis alle Spalten der Tabelle enthalten. Wählen Sie alle Spalten aus (z. B. SELECT *) oder fügen Sie einen Primärschlüssel hinzu.",
     "resizeRelatedPanel": "Ziehen, um die Größe des Bereichs zu ändern",
     "keylessRowNotFound": "Beim Aktualisieren von \"{{column}}\" stimmte keine Zeile mit den ursprünglichen Werten überein. Die Tabelle hat keinen Primärschlüssel und die Daten haben sich möglicherweise geändert – aktualisieren und erneut versuchen.",
@@ -2287,6 +2306,17 @@
       "loops": "Schleifen",
       "filter": "Filter",
       "indexCondition": "Index-Bedingung",
+      "search": {
+        "label": "Plan durchsuchen",
+        "placeholder": "Knoten suchen",
+        "previous": "Vorheriger Treffer",
+        "next": "Nächster Treffer",
+        "clear": "Suche löschen",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Keine Treffer",
+        "matchBadge": "Treffer",
+        "currentBadge": "Aktueller Treffer"
+      },
       "relation": "Tabelle",
       "nodeType": "Operation",
       "rawOutput": "Rohausgabe",
@@ -2631,6 +2661,30 @@
         "null": "Der Wert ist NULL.",
         "notNumeric": "Der Wert ist keine Zahl: {{raw}}"
       },
+      "rowCountCheck": {
+        "section": "Zeilenanzahl-Prüfung",
+        "expectation": "Erwartete Zeilen",
+        "none": "Keine Prüfung",
+        "zero": "Keine Zeilen",
+        "atLeastOne": "Mindestens eine Zeile",
+        "exactly": "Genaue Anzahl",
+        "count": "Zeilen",
+        "countInvalid": "Gib eine ganze Zahl ab 0 ein. Die Prüfung erwartet weiterhin {{expected}}.",
+        "expectedAtLeastOne": "mindestens 1",
+        "passed": "Bestanden: {{observed}} erhalten, {{expected}} erwartet",
+        "failed": "Fehlgeschlagen: {{observed}} erhalten, {{expected}} erwartet",
+        "partial": "Nicht eindeutig: nur die ersten {{observed}} Zeilen sind geladen, {{expected}} erwartet",
+        "noResultSet": "Nicht eindeutig: die Anweisung lieferte keine Ergebnismenge",
+        "partialInput": "Nicht eindeutig: eine referenzierte Zelle hat nur einen Teil ihrer Zeilen geladen",
+        "notRun": "Noch nicht geprüft: führe die Zelle aus",
+        "outdated": "Veraltet: SQL, Parameter oder eine referenzierte Zelle haben sich seit der letzten Ausführung geändert",
+        "error": "Nicht geprüft: die Abfrage ist fehlgeschlagen",
+        "disabled": "Nicht geprüft: die Zelle ist deaktiviert",
+        "summary": "Zeilenanzahl-Prüfungen: {{counts}}",
+        "summaryPassed": "bestanden",
+        "summaryFailed": "fehlgeschlagen",
+        "summaryInconclusive": "nicht eindeutig"
+      },
       "sectionQueryPlan": "Abfrageplan",
       "queryPlanOutdated": "Die Abfrage oder Verbindung wurde geändert. Erneut ausführen, um den Plan zu aktualisieren.",
       "queryPlanUnresolved": "Referenzierte Zellen erfolgreich ausführen, bevor diese Abfrage erklärt wird: {{refs}}",
@@ -2719,6 +2773,7 @@
           "schemaCell": "Datenbank geändert (Zelle {{n}})",
           "chartCell": "Diagramm geändert (Zelle {{n}})",
           "kpiCell": "KPI geändert (Zelle {{n}})",
+          "rowCountCheckCell": "Zeilenanzahl-Prüfung geändert (Zelle {{n}})",
           "parallelCell": "Parallel umgeschaltet (Zelle {{n}})",
           "disableCell": "Zelle {{n}} deaktiviert",
           "enableCell": "Zelle {{n}} aktiviert",
@@ -2819,6 +2874,19 @@
       "loadFailed": "Diagramm konnte nicht geladen werden",
       "retry": "Erneut versuchen",
       "maxSeries": "Bis zu {{max}} Reihen gleichzeitig",
+      "typeHistogram": "Histogramm",
+      "bins": "Klassen",
+      "histogramColumn": "Spalte",
+      "histogramCount": "Zeilen",
+      "histogramInterval": "Intervall",
+      "histogramSkipped": "übersprungen: {{count}} (NULL oder keine endliche Zahl)",
+      "histogramSummary": "Histogramm von {{column}}: {{count}} Werte in {{bins}} Intervallen",
+      "emptyHistogramSeveralValuesTitle": "Ein Histogramm zeigt eine Wertespalte",
+      "emptyHistogramSeveralValuesHint": "Wähle eine einzelne Spalte.",
+      "emptyHistogramMaskedTitle": "Diese Spalte ist maskiert",
+      "emptyHistogramMaskedHint": "Ihre Intervalle würden die maskierten Werte verraten. Wähle eine andere Spalte oder ändere die Spaltenmaskierung in den Datenschutzeinstellungen.",
+      "emptyHistogramNoValuesTitle": "Keine Zahlen zum Zählen",
+      "emptyHistogramNoValuesHint": "Jeder dargestellte Wert dieser Spalte ist NULL oder keine endliche Zahl.",
       "summary": "Diagramm ({{type}}) von {{values}} nach {{label}}, dargestellte Zeilen: {{count}}"
     },
     "multiResult": {
@@ -4210,7 +4278,8 @@
       "state": "Status",
       "duration": "Dauer",
       "statement": "Aktuelle Anweisung",
-      "actions": "Aktionen"
+      "actions": "Aktionen",
+      "blocking": "Blockierung"
     },
     "queryModal": {
       "title": "Sitzung #{{id}} — Aktuelle Anweisung"
@@ -4222,6 +4291,26 @@
     "confirmTerminate": {
       "title": "Serversitzung beenden?",
       "message": "Sitzung #{{id}} (Benutzer: {{user}}) beenden? Die aktuelle Abfrage und Verbindung werden sofort geschlossen."
+    },
+    "blocking": {
+      "sectionLabel": "Blockierungskette",
+      "chainTitle": "Blockierungskette",
+      "upstreamGroupLabel": "Vorgelagerte blockierende Sitzungen",
+      "headLabel": "Ursache:",
+      "headTag": "Ursache",
+      "cycleBadge": "Zyklus",
+      "cycleNotice": "Zwischen diesen Sitzungen wurde ein Sperr-Wartezyklus gemeldet; eine einzelne Ursachensitzung lässt sich nicht bestimmen.",
+      "missingSession": "nicht sichtbar",
+      "missingNotice": "Blockierende Sitzung(en) {{ids}} fehlen in der aktuellen Sitzungsliste (möglicherweise beendet oder höhere Rechte erforderlich).",
+      "blockingSessionsLabel": "Blockiert:",
+      "waitingOnSingle": "Wartet auf #{{id}}",
+      "waitingOnMultiple": "Wartet auf {{count}}",
+      "blockingCount": "Blockiert {{count}}",
+      "inspectSession": "Sitzung #{{id}} prüfen",
+      "noActiveStatement": "Für diese Sitzung wurde keine aktive Anweisung gemeldet.",
+      "unsupportedNotice": "Die Verfolgung von Blockierungsketten wird von diesem Datenbanktreiber nicht unterstützt.",
+      "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
+      "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
   }
 }

@@ -653,6 +653,10 @@
     "noConnectionsHint": "Créez votre première connexion pour commencer.",
     "searchPlaceholder": "Rechercher des connexions...",
     "noSearchResults": "Aucune connexion ne correspond à \"{{query}}\"",
+    "allDrivers": "Tous les pilotes",
+    "filterByDriver": "Filtrer par pilote",
+    "noDriverResults": "Aucune connexion trouvée pour {{driver}}",
+    "clearDriverFilter": "Effacer le filtre",
     "gridView": "Vue grille",
     "listView": "Vue liste",
     "selectedCount": "{{count}} sélectionnée(s)",
@@ -1867,6 +1871,21 @@
       "replaceSummary": "Cellules modifiées : {{replaced}} · Ignorées : {{skipped}}",
       "replaceLoadedRowsHint": "Seules les lignes chargées peuvent être modifiées. Les modifications restent en attente jusqu’à leur enregistrement."
     },
+    "duplicateKeys": {
+      "menu": "Trouver les clés en double",
+      "menuColumns": "Trouver les clés en double ({{count}} colonnes)",
+      "label": "Clés en double",
+      "key": "Clé :",
+      "columnAt": "{{name}} (colonne {{position}})",
+      "masked": "Les colonnes masquées ne peuvent pas servir de clé : {{columns}}",
+      "none": "Aucune clé répétée",
+      "summary": "Clés répétées : {{groups}} · Lignes : {{rows}}",
+      "group": "Clé {{group}} sur {{groups}} ({{values}}) aux lignes {{rows}}",
+      "announcement": "Ligne {{row}}, clé {{group}} sur {{groups}}",
+      "previous": "Ligne en double précédente",
+      "next": "Ligne en double suivante",
+      "close": "Fermer les clés en double"
+    },
     "noRowIdentity": "Impossible de modifier les lignes : \"{{table}}\" n'a pas de clé primaire, la modification nécessite donc que le résultat inclue toutes les colonnes de la table. Sélectionnez toutes les colonnes (p. ex. SELECT *) ou ajoutez une clé primaire.",
     "resizeRelatedPanel": "Faites glisser pour redimensionner le panneau",
     "keylessRowNotFound": "Aucune ligne ne correspond aux valeurs d'origine lors de la mise à jour de \"{{column}}\". La table n'a pas de clé primaire et les données ont peut-être changé : actualisez puis réessayez.",
@@ -2321,6 +2340,17 @@
       "loops": "Boucles",
       "filter": "Filtre",
       "indexCondition": "Condition d’index",
+      "search": {
+        "label": "Rechercher dans le plan",
+        "placeholder": "Rechercher des nœuds",
+        "previous": "Résultat précédent",
+        "next": "Résultat suivant",
+        "clear": "Effacer la recherche",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Aucun résultat",
+        "matchBadge": "Résultat",
+        "currentBadge": "Résultat actuel"
+      },
       "relation": "Table",
       "nodeType": "Opération",
       "rawOutput": "Sortie brute",
@@ -2666,6 +2696,30 @@
         "null": "La valeur est NULL.",
         "notNumeric": "La valeur n'est pas un nombre : {{raw}}"
       },
+      "rowCountCheck": {
+        "section": "Vérification du nombre de lignes",
+        "expectation": "Lignes attendues",
+        "none": "Aucune vérification",
+        "zero": "Aucune ligne",
+        "atLeastOne": "Au moins une ligne",
+        "exactly": "Nombre exact",
+        "count": "Lignes",
+        "countInvalid": "Saisissez un nombre entier supérieur ou égal à 0. La vérification attend toujours {{expected}}.",
+        "expectedAtLeastOne": "au moins 1",
+        "passed": "Réussie : {{observed}} obtenues, {{expected}} attendues",
+        "failed": "Échouée : {{observed}} obtenues, {{expected}} attendues",
+        "partial": "Non concluante : seules les {{observed}} premières lignes sont chargées, {{expected}} attendues",
+        "noResultSet": "Non concluante : l'instruction n'a renvoyé aucun jeu de résultats",
+        "partialInput": "Non concluante : une cellule référencée n'a chargé qu'une partie de ses lignes",
+        "notRun": "Pas encore vérifiée : exécutez la cellule",
+        "outdated": "Obsolète : le SQL, les paramètres ou une cellule référencée ont changé depuis la dernière exécution",
+        "error": "Non vérifiée : la requête a échoué",
+        "disabled": "Non vérifiée : la cellule est désactivée",
+        "summary": "Vérifications du nombre de lignes : {{counts}}",
+        "summaryPassed": "réussies",
+        "summaryFailed": "échouées",
+        "summaryInconclusive": "non concluantes"
+      },
       "sectionQueryPlan": "Plan de requête",
       "queryPlanOutdated": "La requête ou la connexion a changé. Réexécutez la requête pour actualiser le plan.",
       "queryPlanUnresolved": "Exécutez avec succès les cellules référencées avant d’expliquer cette requête : {{refs}}",
@@ -2754,6 +2808,7 @@
           "schemaCell": "Base de données modifiée (cellule {{n}})",
           "chartCell": "Graphique modifié (cellule {{n}})",
           "kpiCell": "KPI modifié (cellule {{n}})",
+          "rowCountCheckCell": "Vérification du nombre de lignes modifiée (cellule {{n}})",
           "parallelCell": "Parallèle basculé (cellule {{n}})",
           "disableCell": "Cellule {{n}} désactivée",
           "enableCell": "Cellule {{n}} activée",
@@ -2854,6 +2909,19 @@
       "loadFailed": "Impossible de charger le graphique",
       "retry": "Réessayer",
       "maxSeries": "Jusqu'à {{max}} séries à la fois",
+      "typeHistogram": "Histogramme",
+      "bins": "Classes",
+      "histogramColumn": "Colonne",
+      "histogramCount": "Lignes",
+      "histogramInterval": "Intervalle",
+      "histogramSkipped": "ignorées : {{count}} (NULL ou nombre non fini)",
+      "histogramSummary": "Histogramme de {{column}} : {{count}} valeurs dans {{bins}} intervalles",
+      "emptyHistogramSeveralValuesTitle": "Un histogramme affiche une seule colonne de valeurs",
+      "emptyHistogramSeveralValuesHint": "Choisissez une seule colonne.",
+      "emptyHistogramMaskedTitle": "Cette colonne est masquée",
+      "emptyHistogramMaskedHint": "Ses intervalles révéleraient les valeurs masquées. Choisissez une autre colonne ou modifiez le masquage des colonnes dans les paramètres de confidentialité.",
+      "emptyHistogramNoValuesTitle": "Aucun nombre à compter",
+      "emptyHistogramNoValuesHint": "Toutes les valeurs tracées de cette colonne sont NULL ou ne sont pas des nombres finis.",
       "summary": "Graphique ({{type}}) de {{values}} par {{label}}, lignes tracées : {{count}}"
     },
     "multiResult": {
@@ -4281,7 +4349,8 @@
       "state": "État",
       "duration": "Durée",
       "statement": "Instruction actuelle",
-      "actions": "Actions"
+      "actions": "Actions",
+      "blocking": "Blocage"
     },
     "queryModal": {
       "title": "Session #{{id}} — Instruction actuelle"
@@ -4293,6 +4362,26 @@
     "confirmTerminate": {
       "title": "Terminer la session serveur ?",
       "message": "Terminer la session #{{id}} (utilisateur : {{user}}) ? Sa requête en cours et sa connexion seront fermées de force."
+    },
+    "blocking": {
+      "sectionLabel": "Chaîne de blocage",
+      "chainTitle": "Chaîne de blocage",
+      "upstreamGroupLabel": "Sessions bloquantes en amont",
+      "headLabel": "Origine :",
+      "headTag": "origine",
+      "cycleBadge": "Cycle",
+      "cycleNotice": "Un cycle d'attente de verrous a été détecté entre ces sessions ; aucun bloqueur racine unique ne peut être déterminé.",
+      "missingSession": "non visible",
+      "missingNotice": "La ou les sessions bloquantes {{ids}} sont absentes de la liste actuelle (elles sont peut-être terminées ou nécessitent des privilèges plus élevés).",
+      "blockingSessionsLabel": "Bloque :",
+      "waitingOnSingle": "En attente de #{{id}}",
+      "waitingOnMultiple": "En attente de {{count}}",
+      "blockingCount": "Bloque {{count}}",
+      "inspectSession": "Inspecter la session #{{id}}",
+      "noActiveStatement": "Aucune requête active signalée pour cette session.",
+      "unsupportedNotice": "Le suivi des chaînes de blocage n'est pas pris en charge par ce pilote de base de données.",
+      "insufficientPrivilegesNotice": "Les métadonnées de chaîne de blocage sont indisponibles avec les privilèges actuels.",
+      "unavailableNotice": "Les métadonnées de chaîne de blocage sont actuellement indisponibles sur ce serveur."
     }
   }
 }

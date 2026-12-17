@@ -653,6 +653,10 @@
     "noConnectionsHint": "最初の接続を作成して始めましょう。",
     "searchPlaceholder": "接続を検索...",
     "noSearchResults": "「{{query}}」に一致する接続はありません",
+    "allDrivers": "すべてのドライバー",
+    "filterByDriver": "ドライバーで絞り込み",
+    "noDriverResults": "{{driver}} の接続が見つかりません",
+    "clearDriverFilter": "フィルターをクリア",
     "gridView": "グリッド表示",
     "listView": "リスト表示",
     "selectedCount": "{{count}} 件選択中",
@@ -1843,6 +1847,21 @@
       "replaceSummary": "置換したセル: {{replaced}} 件 · スキップ: {{skipped}} 件",
       "replaceLoadedRowsHint": "読み込み済みの行だけを置換できます。変更は保存するまで確定されません。"
     },
+    "duplicateKeys": {
+      "menu": "重複キーを検索",
+      "menuColumns": "重複キーを検索 ({{count}} 列)",
+      "label": "重複キー",
+      "key": "キー:",
+      "columnAt": "{{name}} (列 {{position}})",
+      "masked": "マスクされた列はキーにできません: {{columns}}",
+      "none": "重複するキーはありません",
+      "summary": "重複キー: {{groups}} · 行: {{rows}}",
+      "group": "キー {{group}} / {{groups}} ({{values}}) 行 {{rows}}",
+      "announcement": "行 {{row}}、キー {{group}} / {{groups}}",
+      "previous": "前の重複行",
+      "next": "次の重複行",
+      "close": "重複キーを閉じる"
+    },
     "noRowIdentity": "行を編集できません: \"{{table}}\" には主キーがないため、編集には結果にテーブルの全列が含まれている必要があります。すべての列を選択する(例: SELECT *)か、主キーを追加してください。",
     "resizeRelatedPanel": "ドラッグしてパネルのサイズを変更",
     "keylessRowNotFound": "\"{{column}}\" の更新時に元の値に一致する行が見つかりませんでした。テーブルに主キーがなく、データが変更された可能性があります。再読み込みして再試行してください。",
@@ -2292,6 +2311,17 @@
       "loops": "ループ",
       "filter": "フィルター",
       "indexCondition": "インデックス条件",
+      "search": {
+        "label": "プランを検索",
+        "placeholder": "ノードを検索",
+        "previous": "前の一致",
+        "next": "次の一致",
+        "clear": "検索をクリア",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "一致なし",
+        "matchBadge": "一致",
+        "currentBadge": "現在の一致"
+      },
       "relation": "テーブル",
       "nodeType": "操作",
       "rawOutput": "生出力",
@@ -2636,6 +2666,30 @@
         "null": "値は NULL です。",
         "notNumeric": "値は数値ではありません: {{raw}}"
       },
+      "rowCountCheck": {
+        "section": "行数チェック",
+        "expectation": "期待する行数",
+        "none": "チェックなし",
+        "zero": "0 行",
+        "atLeastOne": "1 行以上",
+        "exactly": "正確な行数",
+        "count": "行数",
+        "countInvalid": "0 以上の整数を入力してください。チェックは引き続き {{expected}} を期待しています。",
+        "expectedAtLeastOne": "1 以上",
+        "passed": "合格: {{observed}} 行 (期待値 {{expected}})",
+        "failed": "不合格: {{observed}} 行 (期待値 {{expected}})",
+        "partial": "判定不能: 読み込まれたのは最初の {{observed}} 行のみ (期待値 {{expected}})",
+        "noResultSet": "判定不能: ステートメントは結果セットを返しませんでした",
+        "partialInput": "判定不能: 参照先のセルは行の一部しか読み込んでいません",
+        "notRun": "未チェック: セルを実行してください",
+        "outdated": "古い結果: 前回の実行後に SQL、パラメーター、または参照先のセルが変更されました",
+        "error": "未チェック: クエリが失敗しました",
+        "disabled": "未チェック: セルは無効です",
+        "summary": "行数チェック: {{counts}}",
+        "summaryPassed": "合格",
+        "summaryFailed": "不合格",
+        "summaryInconclusive": "判定不能"
+      },
       "sectionQueryPlan": "クエリプラン",
       "queryPlanOutdated": "クエリまたは接続が変更されました。再実行してプランを更新してください。",
       "queryPlanUnresolved": "このクエリを説明する前に、参照先のセルを正常に実行してください：{{refs}}",
@@ -2724,6 +2778,7 @@
           "schemaCell": "データベースを変更（セル {{n}}）",
           "chartCell": "チャートを変更（セル {{n}}）",
           "kpiCell": "KPI を変更（セル {{n}}）",
+          "rowCountCheckCell": "行数チェックを変更 (セル {{n}})",
           "parallelCell": "並列を切り替え（セル {{n}}）",
           "disableCell": "セル {{n}} を無効化",
           "enableCell": "セル {{n}} を有効化",
@@ -2824,6 +2879,19 @@
       "loadFailed": "グラフを読み込めませんでした",
       "retry": "再試行",
       "maxSeries": "同時に表示できる系列は最大 {{max}} 件です",
+      "typeHistogram": "ヒストグラム",
+      "bins": "ビン数",
+      "histogramColumn": "列",
+      "histogramCount": "行数",
+      "histogramInterval": "区間",
+      "histogramSkipped": "スキップ: {{count}} 件 (NULL または有限の数値ではない)",
+      "histogramSummary": "{{column}} のヒストグラム: {{bins}} 区間に {{count}} 個の値",
+      "emptyHistogramSeveralValuesTitle": "ヒストグラムは 1 つの値列のみを表示します",
+      "emptyHistogramSeveralValuesHint": "列を 1 つだけ選択してください。",
+      "emptyHistogramMaskedTitle": "この列はマスクされています",
+      "emptyHistogramMaskedHint": "区間からマスクされた値がわかってしまいます。別の列を選ぶか、プライバシー設定で列のマスクを変更してください。",
+      "emptyHistogramNoValuesTitle": "数える数値がありません",
+      "emptyHistogramNoValuesHint": "この列で描画対象の値はすべて NULL か、有限の数値ではありません。",
       "summary": "{{label}} 別の {{values}} の{{type}}チャート、描画した行: {{count}}"
     },
     "multiResult": {
@@ -4225,7 +4293,8 @@
       "state": "状態",
       "duration": "経過時間",
       "statement": "現在のステートメント",
-      "actions": "操作"
+      "actions": "操作",
+      "blocking": "ブロッキング"
     },
     "queryModal": {
       "title": "セッション #{{id}} — 現在のステートメント"
@@ -4237,6 +4306,26 @@
     "confirmTerminate": {
       "title": "サーバーセッションを終了しますか？",
       "message": "セッション #{{id}}（ユーザー: {{user}}）を終了しますか？現在のクエリと接続は強制的に閉じられます。"
+    },
+    "blocking": {
+      "sectionLabel": "ブロッキングチェーン",
+      "chainTitle": "ブロッキングチェーン",
+      "upstreamGroupLabel": "上流のブロッキングセッション",
+      "headLabel": "先頭:",
+      "headTag": "先頭",
+      "cycleBadge": "循環",
+      "cycleNotice": "これらのセッション間でロック待ちの循環が検出されました。単一のルートブロッカーを特定できません。",
+      "missingSession": "非表示",
+      "missingNotice": "ブロッカーセッション {{ids}} は現在のセッション一覧にありません（終了したか、より高い権限が必要な可能性があります）。",
+      "blockingSessionsLabel": "ブロック中:",
+      "waitingOnSingle": "#{{id}} を待機中",
+      "waitingOnMultiple": "{{count}} 件を待機中",
+      "blockingCount": "{{count}} 件をブロック中",
+      "inspectSession": "セッション #{{id}} を確認",
+      "noActiveStatement": "このセッションで報告されているアクティブなステートメントはありません。",
+      "unsupportedNotice": "このデータベースドライバーはブロッキングチェーンの追跡に対応していません。",
+      "insufficientPrivilegesNotice": "現在のデータベース権限ではブロッキングチェーンのメタデータを取得できません。",
+      "unavailableNotice": "このサーバーでは現在ブロッキングチェーンのメタデータを利用できません。"
     }
   }
 }

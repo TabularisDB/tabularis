@@ -650,6 +650,10 @@
     "noConnectionsHint": "Tạo kết nối đầu tiên để bắt đầu.",
     "searchPlaceholder": "Tìm kết nối...",
     "noSearchResults": "Không có kết nối nào khớp với \"{{query}}\"",
+    "allDrivers": "Tất cả trình điều khiển",
+    "filterByDriver": "Lọc theo trình điều khiển",
+    "noDriverResults": "Không tìm thấy kết nối nào cho {{driver}}",
+    "clearDriverFilter": "Xóa bộ lọc",
     "gridView": "Dạng lưới",
     "listView": "Dạng danh sách",
     "selectedCount": "Đã chọn {{count}}",
@@ -1883,6 +1887,21 @@
       "replaceSummary": "Số ô đã thay: {{replaced}} · Bỏ qua: {{skipped}}",
       "replaceLoadedRowsHint": "Chỉ có thể thay thế trong các dòng đã tải. Các thay đổi chỉ có hiệu lực sau khi lưu."
     },
+    "duplicateKeys": {
+      "menu": "Tìm khóa trùng lặp",
+      "menuColumns": "Tìm khóa trùng lặp ({{count}} cột)",
+      "label": "Khóa trùng lặp",
+      "key": "Khóa:",
+      "columnAt": "{{name}} (cột {{position}})",
+      "masked": "Không thể dùng cột bị che làm khóa: {{columns}}",
+      "none": "Không có khóa lặp lại",
+      "summary": "Khóa lặp lại: {{groups}} · Hàng: {{rows}}",
+      "group": "Khóa {{group}}/{{groups}} ({{values}}) ở các hàng {{rows}}",
+      "announcement": "Hàng {{row}}, khóa {{group}}/{{groups}}",
+      "previous": "Hàng trùng lặp trước",
+      "next": "Hàng trùng lặp tiếp theo",
+      "close": "Đóng khóa trùng lặp"
+    },
     "noRowIdentity": "Không sửa được dòng: \"{{table}}\" không có khóa chính, nên muốn sửa thì kết quả phải chứa đủ mọi cột của bảng. Hãy chọn tất cả cột (ví dụ SELECT *) hoặc thêm khóa chính.",
     "resizeRelatedPanel": "Kéo để đổi kích thước bảng",
     "keylessRowNotFound": "Không có dòng nào khớp với giá trị ban đầu khi cập nhật \"{{column}}\". Bảng không có khóa chính và dữ liệu có thể đã thay đổi — hãy làm mới rồi thử lại.",
@@ -2323,6 +2342,17 @@
       "loops": "Số vòng lặp",
       "filter": "Bộ lọc",
       "indexCondition": "Điều kiện index",
+      "search": {
+        "label": "Tìm trong kế hoạch",
+        "placeholder": "Tìm nút",
+        "previous": "Kết quả trước",
+        "next": "Kết quả tiếp theo",
+        "clear": "Xóa tìm kiếm",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Không có kết quả",
+        "matchBadge": "Khớp",
+        "currentBadge": "Khớp hiện tại"
+      },
       "relation": "Bảng",
       "nodeType": "Thao tác",
       "rawOutput": "Đầu ra gốc",
@@ -2667,6 +2697,30 @@
         "null": "Giá trị là NULL.",
         "notNumeric": "Giá trị không phải là số: {{raw}}"
       },
+      "rowCountCheck": {
+        "section": "Kiểm tra số hàng",
+        "expectation": "Số hàng mong đợi",
+        "none": "Không kiểm tra",
+        "zero": "Không có hàng",
+        "atLeastOne": "Ít nhất một hàng",
+        "exactly": "Số chính xác",
+        "count": "Số hàng",
+        "countInvalid": "Nhập số nguyên từ 0 trở lên. Phép kiểm tra vẫn mong đợi {{expected}}.",
+        "expectedAtLeastOne": "ít nhất 1",
+        "passed": "Đạt: nhận {{observed}}, mong đợi {{expected}}",
+        "failed": "Không đạt: nhận {{observed}}, mong đợi {{expected}}",
+        "partial": "Chưa kết luận: chỉ {{observed}} hàng đầu tiên được tải, mong đợi {{expected}}",
+        "noResultSet": "Chưa kết luận: câu lệnh không trả về tập kết quả",
+        "partialInput": "Chưa kết luận: ô được tham chiếu chỉ tải một phần các hàng",
+        "notRun": "Chưa kiểm tra: hãy chạy ô",
+        "outdated": "Đã cũ: SQL, tham số hoặc một ô được tham chiếu đã thay đổi từ lần chạy trước",
+        "error": "Không kiểm tra: truy vấn bị lỗi",
+        "disabled": "Không kiểm tra: ô đang bị tắt",
+        "summary": "Kiểm tra số hàng: {{counts}}",
+        "summaryPassed": "đạt",
+        "summaryFailed": "không đạt",
+        "summaryInconclusive": "chưa kết luận"
+      },
       "sectionQueryPlan": "Kế hoạch truy vấn",
       "queryPlanOutdated": "Truy vấn hoặc kết nối đã thay đổi. Hãy chạy lại để làm mới kế hoạch.",
       "queryPlanUnresolved": "Hãy chạy thành công các ô được tham chiếu trước khi explain truy vấn này: {{refs}}",
@@ -2755,6 +2809,7 @@
           "schemaCell": "Đã đổi cơ sở dữ liệu (ô {{n}})",
           "chartCell": "Đã đổi biểu đồ (ô {{n}})",
           "kpiCell": "Đã thay đổi KPI (ô {{n}})",
+          "rowCountCheckCell": "Đã đổi kiểm tra số hàng (ô {{n}})",
           "parallelCell": "Đã bật/tắt chạy song song (ô {{n}})",
           "disableCell": "Đã tắt ô {{n}}",
           "enableCell": "Đã bật ô {{n}}",
@@ -2849,6 +2904,19 @@
       "emptyPieTooManySlicesHint": "Biểu đồ tròn hiển thị tối đa {{max}} lát. Hãy lọc hoặc nhóm các dòng, hoặc dùng biểu đồ cột.",
       "showGrid": "Hiện lưới",
       "maxSeries": "Tối đa {{max}} chuỗi dữ liệu cùng lúc",
+      "typeHistogram": "Biểu đồ tần suất",
+      "bins": "Số khoảng",
+      "histogramColumn": "Cột",
+      "histogramCount": "Số hàng",
+      "histogramInterval": "Khoảng",
+      "histogramSkipped": "bỏ qua: {{count}} (NULL hoặc không phải số hữu hạn)",
+      "histogramSummary": "Biểu đồ tần suất của {{column}}: {{count}} giá trị trong {{bins}} khoảng",
+      "emptyHistogramSeveralValuesTitle": "Biểu đồ tần suất chỉ hiển thị một cột giá trị",
+      "emptyHistogramSeveralValuesHint": "Hãy chọn một cột.",
+      "emptyHistogramMaskedTitle": "Cột này đang được che",
+      "emptyHistogramMaskedHint": "Các khoảng sẽ để lộ giá trị bị che. Hãy chọn cột khác, hoặc thay đổi cài đặt che cột trong phần quyền riêng tư.",
+      "emptyHistogramNoValuesTitle": "Không có số nào để đếm",
+      "emptyHistogramNoValuesHint": "Mọi giá trị được vẽ trong cột này đều là NULL hoặc không phải số hữu hạn.",
       "summary": "Biểu đồ {{type}} của {{values}} theo {{label}}, số dòng được vẽ: {{count}}"
     },
     "multiResult": {
@@ -4275,7 +4343,8 @@
       "state": "Trạng thái",
       "duration": "Thời lượng",
       "statement": "Câu lệnh hiện tại",
-      "actions": "Thao tác"
+      "actions": "Thao tác",
+      "blocking": "Chặn"
     },
     "queryModal": {
       "title": "Phiên #{{id}} — Câu lệnh hiện tại"
@@ -4287,6 +4356,26 @@
     "confirmTerminate": {
       "title": "Ngắt phiên máy chủ?",
       "message": "Ngắt phiên #{{id}} (người dùng: {{user}})? Truy vấn hiện tại và kết nối của nó sẽ bị đóng cưỡng bức."
+    },
+    "blocking": {
+      "sectionLabel": "Chuỗi chặn",
+      "chainTitle": "Chuỗi chặn",
+      "upstreamGroupLabel": "Các phiên chặn phía trên",
+      "headLabel": "Nguồn:",
+      "headTag": "nguồn",
+      "cycleBadge": "Vòng lặp",
+      "cycleNotice": "Phát hiện vòng lặp chờ khóa giữa các phiên này; không thể xác định một phiên chặn gốc duy nhất.",
+      "missingSession": "không hiển thị",
+      "missingNotice": "Các phiên chặn {{ids}} không có trong danh sách phiên hiện tại (có thể đã kết thúc hoặc cần quyền cao hơn).",
+      "blockingSessionsLabel": "Đang chặn:",
+      "waitingOnSingle": "Đang chờ #{{id}}",
+      "waitingOnMultiple": "Đang chờ {{count}}",
+      "blockingCount": "Đang chặn {{count}}",
+      "inspectSession": "Kiểm tra phiên #{{id}}",
+      "noActiveStatement": "Không có câu lệnh đang hoạt động nào được báo cáo cho phiên này.",
+      "unsupportedNotice": "Trình điều khiển cơ sở dữ liệu này không hỗ trợ theo dõi chuỗi chặn.",
+      "insufficientPrivilegesNotice": "Không thể đọc siêu dữ liệu chuỗi chặn với quyền cơ sở dữ liệu hiện tại.",
+      "unavailableNotice": "Siêu dữ liệu chuỗi chặn hiện không khả dụng trên máy chủ này."
     }
   }
 }

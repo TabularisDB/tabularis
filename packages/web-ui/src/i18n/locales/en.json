@@ -653,6 +653,10 @@
     "noConnectionsHint": "Create your first connection to get started.",
     "searchPlaceholder": "Search connections...",
     "noSearchResults": "No connections match \"{{query}}\"",
+    "allDrivers": "All drivers",
+    "filterByDriver": "Filter by driver",
+    "noDriverResults": "No connections found for {{driver}}",
+    "clearDriverFilter": "Clear filter",
     "gridView": "Grid view",
     "listView": "List view",
     "selectedCount": "{{count}} selected",
@@ -1900,6 +1904,21 @@
       "replaceSummary": "Cells replaced: {{replaced}} · Skipped: {{skipped}}",
       "replaceLoadedRowsHint": "Only loaded rows can be replaced. Changes are pending until saved."
     },
+    "duplicateKeys": {
+      "menu": "Find duplicate keys",
+      "menuColumns": "Find duplicate keys ({{count}} columns)",
+      "label": "Duplicate keys",
+      "key": "Key:",
+      "columnAt": "{{name}} (column {{position}})",
+      "masked": "Masked columns can't be a key: {{columns}}",
+      "none": "No repeated keys",
+      "summary": "Repeated keys: {{groups}} · Rows: {{rows}}",
+      "group": "Key {{group}} of {{groups}} ({{values}}) in rows {{rows}}",
+      "announcement": "Row {{row}}, key {{group}} of {{groups}}",
+      "previous": "Previous duplicate row",
+      "next": "Next duplicate row",
+      "close": "Close duplicate keys"
+    },
     "noRowIdentity": "Rows can't be edited: \"{{table}}\" has no primary key, so editing requires the result to include all table columns. Select all columns (e.g. SELECT *) or add a primary key.",
     "resizeRelatedPanel": "Drag to resize panel",
     "keylessRowNotFound": "No row matched the original values while updating \"{{column}}\". The table has no primary key and its data may have changed — refresh and retry.",
@@ -2358,6 +2377,17 @@
       "loops": "Loops",
       "filter": "Filter",
       "indexCondition": "Index Cond.",
+      "search": {
+        "label": "Search plan",
+        "placeholder": "Search nodes",
+        "previous": "Previous match",
+        "next": "Next match",
+        "clear": "Clear search",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "No matches",
+        "matchBadge": "Match",
+        "currentBadge": "Current match"
+      },
       "relation": "Table",
       "nodeType": "Operation",
       "rawOutput": "Raw Output",
@@ -2702,6 +2732,30 @@
         "null": "The value is NULL.",
         "notNumeric": "The value is not a number: {{raw}}"
       },
+      "rowCountCheck": {
+        "section": "Row count check",
+        "expectation": "Expected rows",
+        "none": "No check",
+        "zero": "No rows",
+        "atLeastOne": "At least one row",
+        "exactly": "Exact count",
+        "count": "Rows",
+        "countInvalid": "Enter a whole number of 0 or more. The check still expects {{expected}}.",
+        "expectedAtLeastOne": "at least 1",
+        "passed": "Passed: got {{observed}}, expected {{expected}}",
+        "failed": "Failed: got {{observed}}, expected {{expected}}",
+        "partial": "Inconclusive: only the first {{observed}} rows are loaded, expected {{expected}}",
+        "noResultSet": "Inconclusive: the statement returned no result set",
+        "partialInput": "Inconclusive: a referenced cell loaded only part of its rows",
+        "notRun": "Not checked yet: run the cell",
+        "outdated": "Outdated: the SQL, the parameters or a referenced cell changed since the last run",
+        "error": "Not checked: the query failed",
+        "disabled": "Not checked: the cell is disabled",
+        "summary": "Row count checks: {{counts}}",
+        "summaryPassed": "passed",
+        "summaryFailed": "failed",
+        "summaryInconclusive": "inconclusive"
+      },
       "sectionQueryPlan": "Query Plan",
       "queryPlanOutdated": "The query or connection changed. Re-run to refresh the plan.",
       "queryPlanUnresolved": "Run referenced cells successfully before explaining this query: {{refs}}",
@@ -2790,6 +2844,7 @@
           "schemaCell": "Changed database (cell {{n}})",
           "chartCell": "Changed chart (cell {{n}})",
           "kpiCell": "Changed KPI (cell {{n}})",
+          "rowCountCheckCell": "Changed row count check (cell {{n}})",
           "parallelCell": "Toggled parallel (cell {{n}})",
           "disableCell": "Disabled cell {{n}}",
           "enableCell": "Enabled cell {{n}}",
@@ -2890,6 +2945,19 @@
       "loadFailed": "Couldn't load the chart",
       "retry": "Try again",
       "maxSeries": "Up to {{max}} series at a time",
+      "typeHistogram": "Histogram",
+      "bins": "Bins",
+      "histogramColumn": "Column",
+      "histogramCount": "Rows",
+      "histogramInterval": "Interval",
+      "histogramSkipped": "skipped: {{count}} (NULL or not a finite number)",
+      "histogramSummary": "Histogram of {{column}}: {{count}} values in {{bins}} intervals",
+      "emptyHistogramSeveralValuesTitle": "A histogram shows one value column",
+      "emptyHistogramSeveralValuesHint": "Pick a single column.",
+      "emptyHistogramMaskedTitle": "This column is masked",
+      "emptyHistogramMaskedHint": "Its intervals would reveal the masked values. Pick another column, or change column masking in the privacy settings.",
+      "emptyHistogramNoValuesTitle": "No numbers to count",
+      "emptyHistogramNoValuesHint": "Every plotted value in this column is NULL or not a finite number.",
       "summary": "{{type}} chart of {{values}} by {{label}}, rows plotted: {{count}}"
     },
     "multiResult": {
@@ -4342,7 +4410,8 @@
       "state": "State",
       "duration": "Duration",
       "statement": "Current Statement",
-      "actions": "Actions"
+      "actions": "Actions",
+      "blocking": "Blocking"
     },
     "queryModal": {
       "title": "Session #{{id}} — Current Statement"
@@ -4354,6 +4423,28 @@
     "confirmTerminate": {
       "title": "Terminate server session?",
       "message": "Terminate session #{{id}} (user: {{user}})? Its current query and connection will be forcefully closed."
+    },
+    "blocking": {
+      "sectionLabel": "Blocking chain",
+      "chainTitle": "Blocking chain",
+      "upstreamGroupLabel": "Upstream blocking sessions",
+      "headLabel": "Head:",
+      "headTag": "head",
+      "cycleBadge": "Cycle",
+      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "missingSession": "not visible",
+      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "blockingSessionsLabel": "Blocking:",
+      "waitingOnSingle": "Waiting on #{{id}}",
+      "waitingOnMultiple_one": "Waiting on {{count}} session",
+      "waitingOnMultiple_other": "Waiting on {{count}} sessions",
+      "blockingCount_one": "Blocking {{count}} session",
+      "blockingCount_other": "Blocking {{count}} sessions",
+      "inspectSession": "Inspect session #{{id}}",
+      "noActiveStatement": "No active statement reported for this session.",
+      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
+      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
+      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
     }
   }
 }

@@ -674,6 +674,10 @@
     "noConnectionsHint": "Crea la tua prima connessione per iniziare.",
     "searchPlaceholder": "Cerca connessioni...",
     "noSearchResults": "Nessuna connessione corrisponde a \"{{query}}\"",
+    "allDrivers": "Tutti i driver",
+    "filterByDriver": "Filtra per driver",
+    "noDriverResults": "Nessuna connessione trovata per {{driver}}",
+    "clearDriverFilter": "Cancella filtro",
     "gridView": "Vista griglia",
     "listView": "Vista lista",
     "selectedCount": "{{count}} selezionate",
@@ -1900,6 +1904,21 @@
       "replaceSummary": "Celle sostituite: {{replaced}} · Ignorate: {{skipped}}",
       "replaceLoadedRowsHint": "Si possono modificare solo le righe caricate. Le modifiche rimangono in sospeso fino al salvataggio."
     },
+    "duplicateKeys": {
+      "menu": "Trova chiavi duplicate",
+      "menuColumns": "Trova chiavi duplicate ({{count}} colonne)",
+      "label": "Chiavi duplicate",
+      "key": "Chiave:",
+      "columnAt": "{{name}} (colonna {{position}})",
+      "masked": "Le colonne mascherate non possono essere una chiave: {{columns}}",
+      "none": "Nessuna chiave ripetuta",
+      "summary": "Chiavi ripetute: {{groups}} · Righe: {{rows}}",
+      "group": "Chiave {{group}} di {{groups}} ({{values}}) nelle righe {{rows}}",
+      "announcement": "Riga {{row}}, chiave {{group}} di {{groups}}",
+      "previous": "Riga duplicata precedente",
+      "next": "Riga duplicata successiva",
+      "close": "Chiudi chiavi duplicate"
+    },
     "noRowIdentity": "Impossibile modificare le righe: \"{{table}}\" non ha una chiave primaria, quindi la modifica richiede che il risultato includa tutte le colonne della tabella. Seleziona tutte le colonne (es. SELECT *) o aggiungi una chiave primaria.",
     "resizeRelatedPanel": "Trascina per ridimensionare il pannello",
     "keylessRowNotFound": "Nessuna riga corrisponde ai valori originali durante l'aggiornamento di \"{{column}}\". La tabella non ha una chiave primaria e i dati potrebbero essere cambiati: aggiorna e riprova.",
@@ -2348,6 +2367,17 @@
       "loops": "Cicli",
       "filter": "Filtro",
       "indexCondition": "Cond. Indice",
+      "search": {
+        "label": "Cerca nel piano",
+        "placeholder": "Cerca nodi",
+        "previous": "Risultato precedente",
+        "next": "Risultato successivo",
+        "clear": "Cancella ricerca",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "Nessun risultato",
+        "matchBadge": "Risultato",
+        "currentBadge": "Risultato corrente"
+      },
       "relation": "Tabella",
       "nodeType": "Operazione",
       "rawOutput": "Output Grezzo",
@@ -2693,6 +2723,30 @@
         "null": "Il valore è NULL.",
         "notNumeric": "Il valore non è un numero: {{raw}}"
       },
+      "rowCountCheck": {
+        "section": "Controllo del numero di righe",
+        "expectation": "Righe attese",
+        "none": "Nessun controllo",
+        "zero": "Nessuna riga",
+        "atLeastOne": "Almeno una riga",
+        "exactly": "Numero esatto",
+        "count": "Righe",
+        "countInvalid": "Inserisci un numero intero pari o superiore a 0. Il controllo si aspetta ancora {{expected}}.",
+        "expectedAtLeastOne": "almeno 1",
+        "passed": "Superato: ottenute {{observed}}, attese {{expected}}",
+        "failed": "Non superato: ottenute {{observed}}, attese {{expected}}",
+        "partial": "Non conclusivo: sono caricate solo le prime {{observed}} righe, attese {{expected}}",
+        "noResultSet": "Non conclusivo: l'istruzione non ha restituito un insieme di risultati",
+        "partialInput": "Non conclusivo: una cella referenziata ha caricato solo una parte delle sue righe",
+        "notRun": "Non ancora controllato: esegui la cella",
+        "outdated": "Obsoleto: SQL, parametri o una cella referenziata sono cambiati dall'ultima esecuzione",
+        "error": "Non controllato: la query non è riuscita",
+        "disabled": "Non controllato: la cella è disattivata",
+        "summary": "Controlli del numero di righe: {{counts}}",
+        "summaryPassed": "superati",
+        "summaryFailed": "non superati",
+        "summaryInconclusive": "non conclusivi"
+      },
       "sectionQueryPlan": "Piano di query",
       "queryPlanOutdated": "La query o la connessione è cambiata. Esegui di nuovo per aggiornare il piano.",
       "queryPlanUnresolved": "Esegui correttamente le celle referenziate prima di spiegare questa query: {{refs}}",
@@ -2781,6 +2835,7 @@
           "schemaCell": "Database cambiato (cella {{n}})",
           "chartCell": "Grafico cambiato (cella {{n}})",
           "kpiCell": "KPI modificato (cella {{n}})",
+          "rowCountCheckCell": "Controllo del numero di righe modificato (cella {{n}})",
           "parallelCell": "Parallelo commutato (cella {{n}})",
           "disableCell": "Cella {{n}} disattivata",
           "enableCell": "Cella {{n}} attivata",
@@ -2881,6 +2936,19 @@
       "loadFailed": "Impossibile caricare il grafico",
       "retry": "Riprova",
       "maxSeries": "Fino a {{max}} serie alla volta",
+      "typeHistogram": "Istogramma",
+      "bins": "Classi",
+      "histogramColumn": "Colonna",
+      "histogramCount": "Righe",
+      "histogramInterval": "Intervallo",
+      "histogramSkipped": "saltati: {{count}} (NULL o numero non finito)",
+      "histogramSummary": "Istogramma di {{column}}: {{count}} valori in {{bins}} intervalli",
+      "emptyHistogramSeveralValuesTitle": "Un istogramma mostra una sola colonna di valori",
+      "emptyHistogramSeveralValuesHint": "Scegli una sola colonna.",
+      "emptyHistogramMaskedTitle": "Questa colonna è mascherata",
+      "emptyHistogramMaskedHint": "I suoi intervalli rivelerebbero i valori mascherati. Scegli un'altra colonna o modifica il mascheramento delle colonne nelle impostazioni sulla privacy.",
+      "emptyHistogramNoValuesTitle": "Nessun numero da contare",
+      "emptyHistogramNoValuesHint": "Ogni valore tracciato in questa colonna è NULL o non è un numero finito.",
       "summary": "Grafico a {{type}} di {{values}} per {{label}}, righe tracciate: {{count}}"
     },
     "multiResult": {
@@ -4238,7 +4306,8 @@
       "state": "Stato",
       "duration": "Durata",
       "statement": "Istruzione corrente",
-      "actions": "Azioni"
+      "actions": "Azioni",
+      "blocking": "Blocco"
     },
     "queryModal": {
       "title": "Sessione #{{id}} — Istruzione corrente"
@@ -4250,6 +4319,26 @@
     "confirmTerminate": {
       "title": "Terminare la sessione del server?",
       "message": "Terminare la sessione #{{id}} (utente: {{user}})? La query corrente e la connessione verranno chiuse forzatamente."
+    },
+    "blocking": {
+      "sectionLabel": "Catena di blocco",
+      "chainTitle": "Catena di blocco",
+      "upstreamGroupLabel": "Sessioni bloccanti a monte",
+      "headLabel": "Origine:",
+      "headTag": "origine",
+      "cycleBadge": "Ciclo",
+      "cycleNotice": "È stato rilevato un ciclo di attesa tra queste sessioni; non è possibile determinare un singolo bloccante radice.",
+      "missingSession": "non visibile",
+      "missingNotice": "Le sessioni bloccanti {{ids}} non sono presenti nell'elenco corrente (potrebbero essere terminate o richiedere privilegi superiori).",
+      "blockingSessionsLabel": "Blocca:",
+      "waitingOnSingle": "In attesa di #{{id}}",
+      "waitingOnMultiple": "In attesa di {{count}}",
+      "blockingCount": "Blocca {{count}}",
+      "inspectSession": "Ispeziona sessione #{{id}}",
+      "noActiveStatement": "Nessuna istruzione attiva segnalata per questa sessione.",
+      "unsupportedNotice": "Il tracciamento delle catene di blocco non è supportato da questo driver di database.",
+      "insufficientPrivilegesNotice": "I metadati delle catene di blocco non sono disponibili con i privilegi correnti.",
+      "unavailableNotice": "I metadati delle catene di blocco non sono attualmente disponibili su questo server."
     }
   }
 }

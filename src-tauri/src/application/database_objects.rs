@@ -1,7 +1,7 @@
 use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
 use crate::models::{
     ColumnDefinition, ConnectionParams, DbPrivilegeCatalog, DbUserGrantSet, DbUserInfo,
-    RoutineCallArg, RoutineParameter, ServerSession,
+    RoutineCallArg, RoutineParameter, ServerSession, ServerSessionWaitsResult,
 };
 use crate::runtime::RuntimeContext;
 use serde::Serialize;
@@ -256,6 +256,9 @@ pub enum DatabaseObjectCommand {
         grant: bool,
     },
     ListServerSessions {
+        connection_id: String,
+    },
+    ListServerSessionWaits {
         connection_id: String,
     },
     CancelServerSession {
@@ -739,6 +742,9 @@ pub async fn execute(
         }
         DatabaseObjectCommand::ListServerSessions { connection_id } => {
             json(list_server_sessions(runtime, session_id, &connection_id).await?)
+        }
+        DatabaseObjectCommand::ListServerSessionWaits { connection_id } => {
+            json(list_server_session_waits(runtime, session_id, &connection_id).await?)
         }
         DatabaseObjectCommand::CancelServerSession {
             connection_id,
@@ -1391,6 +1397,16 @@ pub async fn list_server_sessions(
     let (driver, params) =
         connected_driver_and_params(runtime, session_id, connection_id, None).await?;
     driver.list_server_sessions(&params).await
+}
+
+pub async fn list_server_session_waits(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<ServerSessionWaitsResult, String> {
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver.list_server_session_waits(&params).await
 }
 
 pub async fn cancel_server_session(

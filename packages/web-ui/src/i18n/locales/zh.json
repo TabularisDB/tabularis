@@ -640,6 +640,10 @@
     "noConnectionsHint": "创建您的第一个连接以开始使用。",
     "searchPlaceholder": "搜索连接...",
     "noSearchResults": "无匹配 \"{{query}}\" 的连接",
+    "allDrivers": "全部驱动",
+    "filterByDriver": "按驱动筛选",
+    "noDriverResults": "未找到 {{driver}} 的连接",
+    "clearDriverFilter": "清除筛选",
     "gridView": "网格视图",
     "listView": "列表视图",
     "selectedCount": "已选择 {{count}} 个",
@@ -1805,6 +1809,21 @@
       "replaceSummary": "已替换 {{replaced}} 个单元格，跳过 {{skipped}} 个",
       "replaceLoadedRowsHint": "只能替换已加载行中的内容。更改会在保存后生效。"
     },
+    "duplicateKeys": {
+      "menu": "查找重复键",
+      "menuColumns": "查找重复键（{{count}} 列）",
+      "label": "重复键",
+      "key": "键：",
+      "columnAt": "{{name}}（第 {{position}} 列）",
+      "masked": "被遮盖的列不能作为键：{{columns}}",
+      "none": "没有重复的键",
+      "summary": "重复的键：{{groups}} · 行：{{rows}}",
+      "group": "键 {{group}}/{{groups}}（{{values}}）位于第 {{rows}} 行",
+      "announcement": "第 {{row}} 行，键 {{group}}/{{groups}}",
+      "previous": "上一个重复行",
+      "next": "下一个重复行",
+      "close": "关闭重复键"
+    },
     "noRowIdentity": "无法编辑行:\"{{table}}\" 没有主键,因此编辑要求结果包含表的所有列。请选择所有列(例如 SELECT *)或添加主键。",
     "resizeRelatedPanel": "拖动以调整面板大小",
     "keylessRowNotFound": "更新 \"{{column}}\" 时没有行与原始值匹配。该表没有主键,数据可能已更改,请刷新后重试。",
@@ -2255,6 +2274,17 @@
       "loops": "循环",
       "filter": "过滤条件",
       "indexCondition": "索引条件",
+      "search": {
+        "label": "搜索执行计划",
+        "placeholder": "搜索节点",
+        "previous": "上一个匹配项",
+        "next": "下一个匹配项",
+        "clear": "清除搜索",
+        "count": "{{current}} / {{total}}",
+        "noMatches": "没有匹配项",
+        "matchBadge": "匹配",
+        "currentBadge": "当前匹配"
+      },
       "relation": "表",
       "nodeType": "操作",
       "rawOutput": "原始输出",
@@ -2598,6 +2628,30 @@
         "null": "该值为 NULL。",
         "notNumeric": "该值不是数字：{{raw}}"
       },
+      "rowCountCheck": {
+        "section": "行数检查",
+        "expectation": "预期行数",
+        "none": "不检查",
+        "zero": "没有行",
+        "atLeastOne": "至少一行",
+        "exactly": "精确行数",
+        "count": "行数",
+        "countInvalid": "请输入大于或等于 0 的整数。检查仍预期 {{expected}}。",
+        "expectedAtLeastOne": "至少 1",
+        "passed": "通过：得到 {{observed}}，预期 {{expected}}",
+        "failed": "未通过：得到 {{observed}}，预期 {{expected}}",
+        "partial": "无法判断：只加载了前 {{observed}} 行，预期 {{expected}}",
+        "noResultSet": "无法判断：该语句没有返回结果集",
+        "partialInput": "无法判断：被引用的单元格只加载了部分行",
+        "notRun": "尚未检查：请运行单元格",
+        "outdated": "已过期：自上次运行后 SQL、参数或引用的单元格已更改",
+        "error": "未检查：查询失败",
+        "disabled": "未检查：单元格已禁用",
+        "summary": "行数检查：{{counts}}",
+        "summaryPassed": "通过",
+        "summaryFailed": "未通过",
+        "summaryInconclusive": "无法判断"
+      },
       "sectionQueryPlan": "查询计划",
       "queryPlanOutdated": "查询或连接已更改。请重新运行以刷新查询计划。",
       "queryPlanUnresolved": "解释此查询之前，请先成功运行引用的单元格：{{refs}}",
@@ -2686,6 +2740,7 @@
           "schemaCell": "更改了数据库（单元格 {{n}}）",
           "chartCell": "更改了图表（单元格 {{n}}）",
           "kpiCell": "更改了 KPI（单元格 {{n}}）",
+          "rowCountCheckCell": "更改了行数检查（单元格 {{n}}）",
           "parallelCell": "切换了并行（单元格 {{n}}）",
           "disableCell": "已禁用单元格 {{n}}",
           "enableCell": "已启用单元格 {{n}}",
@@ -2778,6 +2833,19 @@
       "loadFailed": "无法加载图表",
       "retry": "重试",
       "maxSeries": "最多同时显示 {{max}} 个系列",
+      "typeHistogram": "直方图",
+      "bins": "分箱数",
+      "histogramColumn": "列",
+      "histogramCount": "行数",
+      "histogramInterval": "区间",
+      "histogramSkipped": "已跳过：{{count}}（NULL 或非有限数字）",
+      "histogramSummary": "{{column}} 的直方图：{{bins}} 个区间中共 {{count}} 个值",
+      "emptyHistogramSeveralValuesTitle": "直方图只显示一个数值列",
+      "emptyHistogramSeveralValuesHint": "请只选择一列。",
+      "emptyHistogramMaskedTitle": "此列已遮蔽",
+      "emptyHistogramMaskedHint": "其区间会泄露被遮蔽的值。请选择其他列，或在隐私设置中更改列遮蔽。",
+      "emptyHistogramNoValuesTitle": "没有可统计的数字",
+      "emptyHistogramNoValuesHint": "此列中所有绘制的值都是 NULL 或非有限数字。",
       "summary": "按 {{label}} 显示 {{values}} 的{{type}}图，已绘制行数：{{count}}"
     },
     "multiResult": {
@@ -4142,7 +4210,8 @@
       "state": "状态",
       "duration": "持续时间",
       "statement": "当前语句",
-      "actions": "操作"
+      "actions": "操作",
+      "blocking": "阻塞"
     },
     "queryModal": {
       "title": "会话 #{{id}} — 当前语句"
@@ -4154,6 +4223,26 @@
     "confirmTerminate": {
       "title": "终止服务器会话？",
       "message": "终止会话 #{{id}}（用户：{{user}}）？其当前查询和连接将被强制关闭。"
+    },
+    "blocking": {
+      "sectionLabel": "阻塞链",
+      "chainTitle": "阻塞链",
+      "upstreamGroupLabel": "上游阻塞会话",
+      "headLabel": "源头:",
+      "headTag": "源头",
+      "cycleBadge": "循环",
+      "cycleNotice": "这些会话之间存在锁等待循环；无法确定单一的根阻塞会话。",
+      "missingSession": "不可见",
+      "missingNotice": "阻塞会话 {{ids}} 未出现在当前会话列表中（可能已结束或需要更高权限）。",
+      "blockingSessionsLabel": "正在阻塞:",
+      "waitingOnSingle": "等待 #{{id}}",
+      "waitingOnMultiple": "等待 {{count}} 个",
+      "blockingCount": "阻塞 {{count}} 个",
+      "inspectSession": "检查会话 #{{id}}",
+      "noActiveStatement": "此会话没有报告活动语句。",
+      "unsupportedNotice": "此数据库驱动不支持阻塞链追踪。",
+      "insufficientPrivilegesNotice": "当前数据库权限无法读取阻塞链元数据。",
+      "unavailableNotice": "此服务器当前无法获取阻塞链元数据。"
     }
   }
 }
