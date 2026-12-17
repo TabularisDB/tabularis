@@ -1,6 +1,6 @@
 # Install the Tabularis desktop app on Windows from the latest stable GitHub release.
 #
-#   irm https://tabularis.dev/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex
 #
 # Downloads the x64 setup.exe, checks it against the SHA-256 digest that GitHub
 # lists for the release asset, and runs it silently. The installer puts
@@ -19,7 +19,7 @@
     $releasesPage = "https://github.com/$repo/releases/latest"
 
     if ($env:OS -ne 'Windows_NT') {
-        throw 'This script installs Tabularis on Windows. On macOS and Linux, run: curl -fsSL https://tabularis.dev/install.sh | sh'
+        throw 'This script installs Tabularis on Windows. On macOS and Linux, run: curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh'
     }
 
     # A 32-bit PowerShell on 64-bit Windows reports x86 here and the real
@@ -59,7 +59,7 @@
         Write-Host "Downloading $($asset.name)"
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $installer -UseBasicParsing
 
-        $actual = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+        $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
         if ($actual -ne $expected) {
             throw "$($asset.name) doesn't match the digest GitHub lists for it (expected $expected, got $actual). Nothing was installed."
         }
@@ -71,11 +71,11 @@
             throw "The installer exited with code $($process.ExitCode)."
         }
     } finally {
-        Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
     }
 
     $exe = Join-Path $env:LOCALAPPDATA 'tabularis\tabularis.exe'
-    if (Test-Path $exe) {
+    if (Test-Path -LiteralPath $exe) {
         Write-Host "Installed Tabularis $version in $(Split-Path $exe). Open it from the Start menu."
     } else {
         Write-Host "Installed Tabularis $version. Open it from the Start menu."

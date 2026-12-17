@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install the Tabularis desktop app from the latest stable GitHub release.
 #
-#   curl -fsSL https://tabularis.dev/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh
 #
 # macOS (Apple silicon or Intel): tabularis.app goes to /Applications, or to
 # ~/Applications when /Applications isn't writable.
@@ -11,7 +11,7 @@
 # those package managers) the AppImage goes to ~/.local/bin/tabularis with a
 # menu entry. To choose, set TABULARIS_INSTALL_METHOD to deb, rpm or appimage:
 #
-#   curl -fsSL https://tabularis.dev/install.sh | TABULARIS_INSTALL_METHOD=appimage sh
+#   curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | TABULARIS_INSTALL_METHOD=appimage sh
 #
 # Every download is checked against the SHA-256 digest that GitHub lists for
 # the release asset before anything is installed.
@@ -173,8 +173,25 @@ install_macos() {
 	if [ -e "$apps/tabularis.app" ] && [ ! -w "$apps/tabularis.app" ]; then
 		fail "$apps/tabularis.app exists and you can't replace it. Remove it, or run the script as its owner. Nothing was installed."
 	fi
-	rm -rf "$apps/tabularis.app"
-	mv "$tmp/app/tabularis.app" "$apps/tabularis.app"
+	# Copy the new app next to the old one first, then swap them with renames, so a
+	# failed copy leaves the installed app as it was.
+	staged="$apps/.tabularis.app.new.$$"
+	old="$apps/.tabularis.app.old.$$"
+	rm -rf "$staged" "$old"
+	if ! mv "$tmp/app/tabularis.app" "$staged"; then
+		rm -rf "$staged"
+		fail "couldn't copy tabularis.app into $apps. Nothing was changed."
+	fi
+	if [ -e "$apps/tabularis.app" ] && ! mv "$apps/tabularis.app" "$old"; then
+		rm -rf "$staged"
+		fail "couldn't move the installed $apps/tabularis.app aside. Nothing was changed."
+	fi
+	if ! mv "$staged" "$apps/tabularis.app"; then
+		if [ -e "$old" ]; then mv "$old" "$apps/tabularis.app" || true; fi
+		rm -rf "$staged"
+		fail "couldn't put the new tabularis.app in place. The previous one was kept."
+	fi
+	rm -rf "$old"
 	say "Installed Tabularis $version in $apps/tabularis.app"
 	say "Open it from Launchpad, or run: open -a \"$apps/tabularis.app\""
 }
@@ -209,10 +226,13 @@ install_appimage() {
 	apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 	mkdir -p "$bin_dir" "$apps_dir"
 	target="$bin_dir/tabularis"
-	# Moving into place replaces a running copy without "text file busy".
-	cp "$asset_file" "$target.new"
-	chmod 755 "$target.new"
-	mv -f "$target.new" "$target"
+	# Moving into place replaces a running copy without "text file busy". The
+	# staging file is our own, so two installs at once can't mix their copies.
+	staged=$(mktemp "$bin_dir/.tabularis.XXXXXX")
+	if ! { cp "$asset_file" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$target"; }; then
+		rm -f "$staged"
+		fail "couldn't write $target. Nothing was changed."
+	fi
 
 	cat >"$apps_dir/tabularis.desktop" <<EOF
 [Desktop Entry]
@@ -287,7 +307,7 @@ main() {
 	case "$(uname -s)" in
 	Darwin) os=macos ;;
 	Linux) os=linux ;;
-	*) fail "this script installs Tabularis on macOS and Linux. On Windows, run in PowerShell: irm https://tabularis.dev/install.ps1 | iex" ;;
+	*) fail "this script installs Tabularis on macOS and Linux. On Windows, run in PowerShell: irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex" ;;
 	esac
 
 	tmp=$(mktemp -d 2>/dev/null || mktemp -d -t tabularis)

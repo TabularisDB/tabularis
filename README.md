@@ -74,11 +74,11 @@ sudo snap install tabularis       # Linux
 Or use the [install script](#install-script) for your system:
 
 ```bash
-curl -fsSL https://tabularis.dev/install.sh | sh    # macOS and Linux
+curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh    # macOS and Linux
 ```
 
 ```powershell
-irm https://tabularis.dev/install.ps1 | iex         # Windows (PowerShell)
+irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex    # Windows (PowerShell)
 ```
 
 Or grab an installer directly:
@@ -194,20 +194,20 @@ One command picks the right package from the [latest release](https://github.com
 **macOS and Linux**
 
 ```bash
-curl -fsSL https://tabularis.dev/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh
 ```
 
 - **macOS** (Apple silicon or Intel): installs `tabularis.app` in `/Applications`, or in `~/Applications` when `/Applications` isn't writable.
 - **Linux** (x86_64): installs the `.deb` with apt, or the `.rpm` with dnf, yum or zypper, as root or through sudo. Otherwise (no root or sudo, or none of those package managers) it puts the AppImage in `~/.local/bin/tabularis` with a menu entry. To choose, set `TABULARIS_INSTALL_METHOD` to `deb`, `rpm` or `appimage` on the `sh` side of the pipe:
 
   ```bash
-  curl -fsSL https://tabularis.dev/install.sh | TABULARIS_INSTALL_METHOD=appimage sh
+  curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | TABULARIS_INSTALL_METHOD=appimage sh
   ```
 
 **Windows** (x64)
 
 ```powershell
-irm https://tabularis.dev/install.ps1 | iex
+irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex
 ```
 
 Runs the setup.exe silently. It installs for the current user, so no administrator rights are needed.
