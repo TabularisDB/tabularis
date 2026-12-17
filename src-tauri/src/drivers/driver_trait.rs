@@ -1115,6 +1115,20 @@ pub trait DatabaseDriver: Send + Sync {
     /// connections have nothing to do.
     async fn release_session(&self, _session_id: &str) {}
 
+    /// Rolls back and releases `session_id` without borrowing the driver.
+    ///
+    /// [`Self::execute_in_transaction`] spawns it when its future is dropped
+    /// (a cancelled import) before the session was released. Drivers that do
+    /// not pin connections have nothing to do.
+    fn abandoned_transaction_cleanup(
+        &self,
+        _params: &ConnectionParams,
+        _schema: Option<&str>,
+        _session_id: &str,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        None
+    }
+
     /// Runs `queries` in one transaction: either all of them apply, or none
     /// does and the first failure is returned. Returns one result per query.
     ///
@@ -1139,6 +1153,7 @@ pub trait DatabaseDriver: Send + Sync {
             Some(SqlDialect::Mssql) => "BEGIN TRANSACTION",
             _ => "BEGIN",
         };
+        let mut cleanup = SpawnOnDrop(self.abandoned_transaction_cleanup(params, schema, &session));
         let outcome = async {
             let (_, in_transaction) = self
                 .execute_query_in_session(params, begin, None, 1, schema, Some(&session))
@@ -1177,6 +1192,7 @@ pub trait DatabaseDriver: Send + Sync {
         }
         .await;
         self.release_session(&session).await;
+        cleanup.0 = None;
         outcome
     }
 
@@ -1683,4 +1699,15 @@ pub trait DatabaseDriver: Send + Sync {
         params: &ConnectionParams,
         schema: Option<&str>,
     ) -> Result<HashMap<String, Vec<ForeignKey>>, String>;
+}
+
+/// Spawns the held future when dropped, so it outlives a cancelled caller.
+struct SpawnOnDrop(Option<futures::future::BoxFuture<'static, ()>>);
+
+impl Drop for SpawnOnDrop {
+    fn drop(&mut self) {
+        if let (Some(task), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(task);
+        }
+    }
 }
