@@ -1,4 +1,4 @@
-import {render} from '@testing-library/react';
+import {fireEvent, render} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
 import type {ComponentProps} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -165,6 +165,69 @@ describe('DataGrid revealRowRequest (#1863)', () => {
             />,
         );
         expect(scrollToIndexMock).toHaveBeenCalledWith(1, {align: 'center'});
+    });
+
+    it('does not scroll or focus again when the grid renders again after a reveal', () => {
+        const grid = (onRevealRowHandled: () => void, data = PLACES) => (
+            <DataGrid
+                columns={['id', 'city', 'lat', 'lng']}
+                data={data}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+                revealRowRequest={{rowIndex: 1, id: 1}}
+                onRevealRowHandled={onRevealRowHandled}
+            />
+        );
+        const {rerender} = render(grid(vi.fn()));
+        expect(scrollToIndexMock).toHaveBeenCalledWith(1, {align: 'center'});
+        scrollToIndexMock.mockClear();
+        const later = vi.fn();
+        rerender(grid(later));
+        rerender(grid(later, [...PLACES]));
+        expect(scrollToIndexMock).not.toHaveBeenCalled();
+        expect(later).not.toHaveBeenCalled();
+    });
+
+    it('takes Ctrl/Cmd+A over from a grid clicked before the reveal', () => {
+        const selectA = vi.fn();
+        const selectB = vi.fn();
+        const grids = (request?: {rowIndex: number; id: number}) => (
+            <>
+                <div data-testid="a">
+                    <DataGrid
+                        columns={['id', 'city', 'lat', 'lng']}
+                        data={PLACES}
+                        selectedRows={new Set()}
+                        onSelectionChange={selectA}
+                        readonly
+                    />
+                </div>
+                <div data-testid="b">
+                    <DataGrid
+                        columns={['id', 'city', 'lat', 'lng']}
+                        data={PLACES}
+                        selectedRows={new Set()}
+                        onSelectionChange={selectB}
+                        readonly
+                        revealRowRequest={request}
+                    />
+                </div>
+            </>
+        );
+        const view = render(grids());
+        const cellOf = (grid: string) =>
+            view
+                .getByTestId(grid)
+                .querySelector<HTMLElement>('td[data-row-index="0"][data-col-index="1"]')!;
+        fireEvent.mouseDown(cellOf('a'));
+        view.rerender(grids({rowIndex: 2, id: 1}));
+        selectA.mockClear();
+        selectB.mockClear();
+
+        fireEvent.keyDown(document, {key: 'a', ctrlKey: true});
+        expect(selectA).not.toHaveBeenCalled();
+        expect(selectB).toHaveBeenCalledWith(new Set([0, 1, 2]));
     });
 
     it('ignores a record that is not in the result', () => {
