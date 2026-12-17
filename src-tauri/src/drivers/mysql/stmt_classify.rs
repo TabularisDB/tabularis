@@ -23,10 +23,10 @@ pub(super) fn is_single_statement(query: &str) -> bool {
         .contains(';')
 }
 
-/// For `CREATE [OR REPLACE] DEFINER = …` statements the object-type
-/// keyword (`PROCEDURE`/`FUNCTION`/`VIEW`/`TRIGGER`/`EVENT`/`TABLE`)
-/// follows the definer clause. Returns the slice starting at that
-/// keyword, or `None` if the definer clause cannot be skipped.
+/// For `CREATE [OR REPLACE] DEFINER = …` and `ALTER DEFINER = …`
+/// statements the object-type keyword
+/// (`PROCEDURE`/`FUNCTION`/`VIEW`/`TRIGGER`/`EVENT`/`TABLE`) follows the
+/// definer clause. Returns the slice starting at that keyword, or `None` if the definer clause cannot be skipped.
 ///
 /// The definer value is NOT always a single token: MySQL accepts spaced
 /// quoted forms such as `'root' @ 'localhost'`, backtick-quoted
@@ -41,9 +41,9 @@ pub(super) fn is_single_statement(query: &str) -> bool {
 /// `procedure@localhost` is not mistaken for the `PROCEDURE` keyword.
 pub(super) fn after_definer_clause(head: &str) -> Option<&str> {
     // `head` is already uppercased and known to start with
-    // `CREATE [OR REPLACE] DEFINER`, so a plain `find` is sufficient
-    // here — there is no risk of matching `DEFINER` inside a quoted
-    // body before the clause itself.
+    // `CREATE [OR REPLACE] DEFINER` or `ALTER DEFINER`, so a plain `find`
+    // is sufficient here — there is no risk of matching `DEFINER` inside
+    // a quoted body before the clause itself.
     let definer_idx = head.find("DEFINER")?;
     let after_eq = head[definer_idx + "DEFINER".len()..]
         .trim_start()
@@ -171,16 +171,17 @@ fn is_keyword_boundary(bytes: &[u8], idx: usize) -> bool {
     idx >= bytes.len() || bytes[idx].is_ascii_whitespace()
 }
 
-/// Returns `true` when a `CREATE [OR REPLACE] DEFINER = …` statement's
-/// object-type keyword — the first top-level object keyword after the
-/// definer clause — is `PROCEDURE` or `FUNCTION`. This is tighter than
-/// `contains` over the full statement, which would overmatch when a
-/// VIEW's `SELECT` body mentions ` PROCEDURE`/` FUNCTION`, and it
-/// tolerates spaced definer forms such as `'root' @ 'localhost'`.
-pub(super) fn definer_stmt_is_routine(head: &str) -> bool {
+/// Returns `true` when the object-type keyword of a
+/// `CREATE [OR REPLACE] DEFINER = …` or `ALTER DEFINER = …` statement — the
+/// first top-level object keyword after the definer clause — names a stored
+/// program: `PROCEDURE`, `FUNCTION`, `TRIGGER` or `EVENT`. This is tighter
+/// than `contains` over the full statement, which would overmatch when a
+/// VIEW's `SELECT` body mentions one of those words, and it tolerates
+/// spaced definer forms such as `'root' @ 'localhost'`.
+pub(super) fn definer_stmt_is_stored_program(head: &str) -> bool {
     matches!(
         after_definer_clause(head).and_then(|rest| rest.split_whitespace().next()),
-        Some("PROCEDURE" | "FUNCTION")
+        Some("PROCEDURE" | "FUNCTION" | "TRIGGER" | "EVENT")
     )
 }
 
@@ -219,19 +220,23 @@ fn token_matches(tok: &str, kw: &str) -> bool {
     }
 }
 
+/// Whether `query` has to bypass the prepared-statement protocol, which
+/// rejects it with server error 1295: transaction control, table locks, and
+/// the DDL of stored programs (procedures, functions, triggers and events).
+/// A `BEGIN … END` body holds inner `;`, so [`is_single_statement`] alone
+/// would leave such DDL on the prepared protocol.
 pub(super) fn is_text_protocol_stmt(query: &str) -> bool {
     let head = crate::drivers::common::strip_leading_sql_comments_for(query, *HASH_COMMENTS)
         .to_uppercase();
-    let is_create_definer_routine =
-        starts_with_keywords(&head, &["CREATE", "DEFINER"]) && definer_stmt_is_routine(&head);
-    // MariaDB allows `CREATE OR REPLACE [DEFINER = …] PROCEDURE|FUNCTION`,
+    // MariaDB allows `CREATE OR REPLACE [DEFINER = …]` for stored programs,
     // which is likewise rejected by the prepared-statement protocol. MySQL
-    // does NOT support `OR REPLACE` for routines, but the same text-protocol
+    // does NOT support `OR REPLACE` for them, but the same text-protocol
     // routing applies whenever such a statement is submitted against a
-    // MariaDB backend.
-    let is_create_or_replace_routine =
-        starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "DEFINER"])
-            && definer_stmt_is_routine(&head);
+    // MariaDB backend. `ALTER DEFINER = … EVENT` is valid on both.
+    let is_definer_stored_program = (starts_with_keywords(&head, &["CREATE", "DEFINER"])
+        || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "DEFINER"])
+        || starts_with_keywords(&head, &["ALTER", "DEFINER"]))
+        && definer_stmt_is_stored_program(&head);
 
     head.starts_with("BEGIN")
         || head.starts_with("START TRANSACTION")
@@ -252,8 +257,14 @@ pub(super) fn is_text_protocol_stmt(query: &str) -> bool {
         // fragile `starts_with` form would miss the double space.
         || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "PROCEDURE"])
         || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "FUNCTION"])
-        || is_create_definer_routine
-        || is_create_or_replace_routine
+        || starts_with_keywords(&head, &["CREATE", "TRIGGER"])
+        || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "TRIGGER"])
+        || starts_with_keywords(&head, &["DROP", "TRIGGER"])
+        || starts_with_keywords(&head, &["CREATE", "EVENT"])
+        || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "EVENT"])
+        || starts_with_keywords(&head, &["ALTER", "EVENT"])
+        || starts_with_keywords(&head, &["DROP", "EVENT"])
+        || is_definer_stored_program
 }
 
 fn skip_ws_and_mysql_comments(s: &str) -> &str {
