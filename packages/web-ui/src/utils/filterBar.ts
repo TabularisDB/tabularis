@@ -86,6 +86,17 @@ const STRING_TYPES = [
 
 const MAX_AUTOCOMPLETE_SUGGESTIONS = 10;
 
+function isStringColumnType(dataType: string): boolean {
+    const lower = dataType.toLowerCase();
+    return STRING_TYPES.some((t) => lower.includes(t));
+}
+
+// Quoted members are dropped first, so `enum('point')` is not read as `int`.
+function isNumericColumnType(dataType: string): boolean {
+    const type = dataType.toLowerCase().replace(/'[^']*'/g, '');
+    return NUMERIC_TYPES.some((t) => type.includes(t));
+}
+
 /**
  * Returns column suggestions matching the given prefix (case-insensitive, max 10).
  */
@@ -128,7 +139,7 @@ export function replaceCurrentWord(input: string, cursorPos: number, replacement
 export function getOperatorsForType(dataType: string): FilterOperator[] {
     const lower = dataType.toLowerCase();
     const isNumeric = NUMERIC_TYPES.some((t) => lower.includes(t));
-    const isString = STRING_TYPES.some((t) => lower.includes(t));
+    const isString = isStringColumnType(dataType);
 
     const base: FilterOperator[] = ['=', '!=', 'IS NULL', 'IS NOT NULL'];
 
@@ -233,6 +244,11 @@ export function buildSingleFilterClause(
         }
         const boolean = declaredBooleanFilterLiteral(value, columnType, driver);
         if (boolean !== undefined) return boolean;
+        // A bare number compared with a text column is coerced: PostgreSQL
+        // rejects the query, and `= 00501` can match '501' instead of '00501'.
+        if (columnType && isStringColumnType(columnType) && /^-?\d+(\.\d+)?$/.test(value)) {
+            return quoteLiteral(value, driver);
+        }
         // Escape at clause construction, including values the picker already quoted.
         // Stored filter values stay dialect-independent when the picker reopens.
         return quoteIfNeeded(
@@ -550,6 +566,8 @@ export const VALUE_PICKER_LIMIT = 100;
 export interface DistinctValue {
     value: string;
     count: number;
+    /** The database returned the value as text, not as a number or boolean. */
+    isText?: boolean;
 }
 
 /** Binary and document types whose values can't be picked from a list. */
@@ -660,7 +678,11 @@ export function parseDistinctValues(rows: unknown[][]): DistinctValue[] {
         if (!Array.isArray(row) || row.length < 2) continue;
         const [value, count] = row;
         if (value === null || value === undefined) continue;
-        values.push({value: stringifyCell(value), count: Number(count) || 0});
+        values.push({
+            value: stringifyCell(value),
+            count: Number(count) || 0,
+            isText: typeof value === 'string',
+        });
     }
     return values;
 }
@@ -678,15 +700,22 @@ export function filterDistinctValues(values: DistinctValue[], search: string): D
  * the builder would otherwise misread it: number-like text in a string
  * column, commas (IN lists), edge whitespace (trimmed by IN) or quote
  * characters (a wrapped value would be taken as already quoted).
+ *
+ * Number-like text is also quoted when the database returned it as text and
+ * the column isn't declared numeric: a MySQL `ENUM('0','1')` compares an
+ * unquoted number by member position, and an untyped SQLite column holding
+ * `'2025'` never equals `2025`. Declared numeric columns stay unquoted, since
+ * big integers and decimals also arrive as text.
  */
-export function formatPickedValue(value: string, dataType: string): string {
-    const isString = STRING_TYPES.some((t) => dataType.toLowerCase().includes(t));
+export function formatPickedValue(value: string, dataType: string, isText = false): string {
+    const numberLike = /^-?\d+(\.\d+)?$/.test(value);
     const needsQuotes =
         value === '' ||
         value !== value.trim() ||
         value.includes(',') ||
         /['"]/.test(value) ||
-        (isString && /^-?\d+(\.\d+)?$/.test(value));
+        (numberLike &&
+            (isStringColumnType(dataType) || (isText && !isNumericColumnType(dataType))));
     // Stored in the dialect-independent standard form; the clause builder
     // converts it for the active dialect.
     return needsQuotes ? quoteLiteral(value, null) : value;
@@ -699,7 +728,7 @@ export function formatPickedValue(value: string, dataType: string): string {
  */
 export function applyPickedValues(
     filter: StructuredFilter,
-    values: string[],
+    values: readonly DistinctValue[],
     dataType: string,
 ): StructuredFilter {
     if (values.length === 0) return filter;
@@ -709,7 +738,7 @@ export function applyPickedValues(
     return {
         ...filter,
         operator,
-        value: values.map((v) => formatPickedValue(v, dataType)).join(', '),
+        value: values.map((v) => formatPickedValue(v.value, dataType, v.isText)).join(', '),
     };
 }
 

@@ -96,6 +96,7 @@ fn pg_params() -> ConnectionParams {
 async fn run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResult, String> {
     execute_query(
         runtime,
+        &Arc::new(tabularis_lib::runtime::state::ApplicationState::default()),
         &QueryCancellationState::default(),
         QueryRequestScope {
             session_id: None,
@@ -117,6 +118,7 @@ async fn run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResu
 async fn script(runtime: &RuntimeContext, tab: &str, statements: &[&str]) {
     let results = execute_query_batch(
         runtime,
+        &Arc::new(tabularis_lib::runtime::state::ApplicationState::default()),
         &QueryCancellationState::default(),
         QueryRequestScope {
             session_id: None,

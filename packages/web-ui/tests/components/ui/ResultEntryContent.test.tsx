@@ -1,13 +1,16 @@
-import {describe, it, expect, vi, beforeEach} from 'vitest';
+import {describe, it, expect, vi, beforeAll, beforeEach} from 'vitest';
 import {fireEvent, render, screen} from '@testing-library/react';
 import {ResultEntryContent} from '@/components/ui/ResultEntryContent';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
 import type {QueryResult, QueryResultEntry} from '@/types/editor';
+import {preloadChartOnPointerEnter} from '../../helpers/resultChart';
 
 vi.mock('@/components/ui/DataGrid', () => ({
     DataGrid: () => <div data-testid="mock-data-grid" />,
 }));
 
+// The chart reads the column masking settings, as the grid does.
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
 vi.mock('@/hooks/useChartPalette', () => ({
     useChartPalette: () => ({
         series: ['var(--a)', 'var(--b)'],
@@ -122,6 +125,17 @@ describe('ResultEntryContent grid/chart toggle', () => {
 
     const chartButton = () => screen.getByRole('button', {name: 'editor.resultChart.viewChart'});
     const gridButton = () => screen.getByRole('button', {name: 'editor.resultChart.viewGrid'});
+
+    beforeAll(async () => {
+        const {unmount} = render(
+            <ResultEntryContent entry={makeEntry('preload')} {...gridProps} allowChart />,
+        );
+        try {
+            await preloadChartOnPointerEnter(chartButton());
+        } finally {
+            unmount();
+        }
+    }, 30_000);
 
     beforeEach(() => {
         resetResultChartStates();

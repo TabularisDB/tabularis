@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis ist ein quelloffener Desktop-SQL-Workspace mit 3 integrierten Datenbanktreibern und 30 veröffentlichten Plugins, darunter DuckDB, ClickHouse, Redis und Firestore. Dank des integrierten MCP-Servers können Claude, Cursor und Devin (vormals Windsurf) dein Schema lesen und Abfragen ausführen, direkt in der App, die du ohnehin schon nutzt.
+Tabularis ist ein quelloffener SQL-Arbeitsbereich für MySQL/MariaDB, SQLite und PostgreSQL. Über Plugins stehen [30+ weitere Treiber](https://tabularis.dev/plugins/drivers) zur Verfügung. Mit dem MCP-Server können KI-Agenten Schemas erkunden und Abfragen ausführen. Schreibzugriffe erfordern standardmäßig eine Freigabe.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -61,7 +61,7 @@ Tabularis ist ein quelloffener Desktop-SQL-Workspace mit 3 integrierten Datenban
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="Einführungsvideo zu Tabularis ansehen">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-de" title="Einführungsvideo zu Tabularis ansehen">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, ein Desktop-SQL-Workspace, mit Abfrage-Editor und Datentabelle" />
   </a>
 </div>
@@ -76,11 +76,11 @@ sudo snap install tabularis       # Linux
 
 Oder lade direkt einen Installer herunter:
 
-- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64-setup.exe)
+- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64-setup.exe)
 
-- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64.dmg)
+- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64.dmg)
 
-- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis-0.36.0-1.x86_64.rpm)
+- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis-0.37.0-1.x86_64.rpm)
 
 Die Benutzeroberfläche der App ist auf Englisch, Italienisch, Spanisch, Chinesisch (vereinfacht), Französisch, Deutsch, Japanisch, Russisch, Koreanisch, Tagalog und brasilianischem Portugiesisch verfügbar.
 
@@ -97,14 +97,14 @@ Die Benutzeroberfläche der App ist auf Englisch, Italienisch, Spanisch, Chinesi
 | Plugins in **jeder Sprache** (JSON-RPC über stdio)                             |                  ✅                  |              Java-/Eclipse-Plugins              | JavaScript-Plugins |                 ❌                 |
 | KI-Text-to-SQL mit **lokalen Modellen** (Ollama)                               |                  ✅                  |          Cloud-basierter KI-Assistent           |         ❌         |                 ❌                 |
 | Visual EXPLAIN mit interaktiven Plan-Graphen                                   |                  ✅                  |                       ✅                        |         ❌         |                 ❌                 |
-| Datenbanken ab Werk                                                            | 3 integriert + 30 Treiber-Plugins |                      100+                       |        20+         |                ~10                 |
+| Verfügbare Treiber | MySQL/MariaDB, SQLite, PostgreSQL + [30+ weitere Treiber](https://tabularis.dev/plugins/drivers) |                      100+                       |        20+         |                ~10                 |
 
 > [!NOTE]
 > Vergleich mit Stand Juni 2026; die Funktionen anderer Tools können sich seitdem geändert haben. Wer Dutzende Treiber braucht, ist mit DBeaver besser bedient. Tabularis konzentriert sich darauf, wenige Datenbanken gut zu unterstützen.
 
 ### Datenbankunterstützung
 
-PostgreSQL, MySQL/MariaDB und SQLite sind integriert. Der integrierte PostgreSQL-Treiber ist zugunsten des [PostgreSQL-Plugins](https://github.com/TabularisDB/tabularis-postgresql-plugin) veraltet, das Tabularis automatisch installiert. Alles andere ist ein Plugin. Der aktuelle Stand entspricht der [Treiber- & Plugin-Abdeckung](https://tabularis.dev/plugins/drivers) auf der Website:
+Tabularis installiert das PostgreSQL-Plugin standardmäßig automatisch. Der [Treiberkatalog](https://tabularis.dev/plugins/drivers) zeigt die aktuelle Anzahl installierbarer Plugins. Hier sind einige Beispiele.
 
 **Veröffentlicht**
 
@@ -132,11 +132,11 @@ PostgreSQL, MySQL/MariaDB und SQLite sind integriert. Der integrierte PostgreSQL
 | ------------ | ---------------------------------------------------------------------------- |
 | In Arbeit      | InfluxDB                     |
 | Demnächst      | Snowflake                    |
-| Spezifiziert   | Amazon Redshift, TiDB        |
+| Spezifiziert   | TiDB        |
 | Offen          | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> **Veröffentlichte** Treiber lassen sich aus der [Plugin-Registry](https://tabularis.dev/plugins) installieren. Alles andere steht auf dem [Bounty-Board](https://tabularis.dev/plugins/bounties): übernimm eines, sponsere eines oder [fordere eine Datenbank an](https://github.com/TabularisDB/tabularis/discussions).
+> **Veröffentlichte** Treiber lassen sich aus der [Plugin-Registry](https://tabularis.dev/plugins) installieren. Treiberanfragen stehen auf dem [Bounty-Board](https://tabularis.dev/plugins/bounties): übernimm eines, sponsere eines oder [fordere eine Datenbank an](https://github.com/TabularisDB/tabularis/discussions).
 
 ## Installation
 
@@ -344,8 +344,13 @@ tabularis --mcp
 Unterstützte Clients:
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+Leseabfragen laufen standardmäßig ohne Rückfrage. Schreibzugriffe, Schemaänderungen und unbekannte Anweisungen erfordern eine Freigabe in Tabularis. Der MCP-Schreibschutz kann sie global oder für einzelne Verbindungen sperren.
 
 Verfügbare Tools:
 
@@ -355,7 +360,7 @@ Verfügbare Tools:
 | `list_databases`   | Alle Datenbanken einer Verbindung auflisten                          |
 | `list_tables`      | Tabellen einer Verbindung auflisten (optional nach Schema gefiltert) |
 | `describe_table`   | Vollständiges Schema abrufen: Spalten, Indizes, Fremdschlüssel       |
-| `run_query`        | Beliebige SQL-Abfrage ausführen und Ergebnisse zurückgeben           |
+| `run_query`        | SQL gemäß den Verbindungsrechten und MCP-Einstellungen ausführen |
 
 ## Tech-Stack
 

@@ -20,7 +20,7 @@ vi.mock('@/hooks/useDatabase', () => ({
 }));
 
 const KEY = UI_STATE_KEYS.filterPresets.key;
-const SCOPE = filterPresetsScope('shop', null, 'orders');
+const SCOPE = filterPresetsScope('shop', 'sales', 'orders');
 
 const column = (name: string, data_type: string): TableColumn => ({
     name,
@@ -75,7 +75,7 @@ const baseProps = {
     columnMetadata: COLUMNS,
     tableName: 'orders',
     presetDatabase: 'shop',
-    presetSchema: null,
+    presetSchema: 'sales',
 };
 
 // Preset changes wait for the stored presets to load, so the shared store gets a
@@ -104,6 +104,7 @@ describe('TableToolbar filter presets', () => {
         vi.mocked(useDatabase).mockReturnValue({
             activeDriver: null,
             activeConnectionId: 'conn-1',
+            activeSchema: 'public',
         } as ReturnType<typeof useDatabase>);
     });
 
@@ -188,6 +189,33 @@ describe('TableToolbar filter presets', () => {
         // Applied rows get fresh ids, never the ids stored in the preset.
         expect(filters.map((f: StructuredFilter) => f.id)).not.toContain('f1');
         expect(screen.getByDisplayValue(expected)).toBeInTheDocument();
+    });
+
+    it('does not submit a preset again on WHERE blur or compact Apply while props are unchanged', () => {
+        seed([preset({})]);
+        const onUpdate = vi.fn();
+        render(<TableToolbar {...baseProps} initialLimit={100} onUpdate={onUpdate} />);
+
+        fireEvent.click(presetItem(openMenu(), 'Pending'));
+        const expected = buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS);
+        expect(onUpdate).toHaveBeenCalledExactlyOnceWith(
+            expected,
+            '',
+            100,
+            {
+                filters: [expect.objectContaining({column: 'status', value: 'pending'})],
+                combinator: 'AND',
+            },
+            expect.any(Function),
+            expect.any(Function),
+        );
+
+        const where = screen.getByRole('combobox', {name: 'toolbar.filters'});
+        const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+        fireEvent.blur(where, {relatedTarget: null});
+        fireEvent.click(apply);
+        expect(onUpdate).toHaveBeenCalledOnce();
+        expect(where).toHaveValue(expected);
     });
 
     it('disables conditions on removed columns and says so', () => {

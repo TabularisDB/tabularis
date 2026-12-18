@@ -1,3 +1,4 @@
+pub mod access_control;
 pub mod ai;
 pub mod api;
 pub mod connection_files;
@@ -6,16 +7,19 @@ pub mod connections;
 pub mod data_files;
 pub mod database_objects;
 pub mod database_transfers;
+pub mod delete_impact;
 pub mod dml_preview;
 pub mod file_transfers;
 pub mod generic_exports;
 pub mod host_settings;
+pub mod import_row_modes;
 pub mod linked_folder_git;
 pub mod linked_folder_search;
 pub mod linked_folders;
 pub mod managed_policy;
 pub mod mcp_host;
 pub mod metadata;
+pub mod missing_database;
 pub mod notebooks;
 pub mod operations;
 pub mod persistence;
@@ -39,10 +43,16 @@ pub mod table_transfers;
 pub mod themes;
 pub mod tunnels;
 pub mod ui_state;
+pub mod xlsx_import;
 
+pub use access_control::{
+    AccessGrant, AccessGrantKey, AccessGrantStore, AccessScope, AuthenticatedPrincipal,
+    ConnectionAccessTarget, DatabaseCheck, GrantCommitOutcome, GrantFilter, GrantMutationKind,
+    TENANT_ACCESS_DENIED,
+};
 pub use api::{
-    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    RequestLease, RuntimeApplicationApi,
+    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel, RequestLease,
+    RuntimeApplicationApi,
 };
 pub use managed_policy::{
     ConnectionAction, ConnectionCapabilities, ConnectionPolicyMode, ManagedConnectionPolicy,

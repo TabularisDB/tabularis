@@ -1,8 +1,8 @@
 use super::build_mysql_pk_where;
 use super::helpers::{
     inline_str_placeholders, mysql_bytes_literal, mysql_column_types, mysql_spatial_column_type,
-    mysql_spatial_srid_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, SpatialSrsLookup, qualified_name,
+    mysql_spatial_srid_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup, mysql_string_literal,
+    mysql_supports_srs_lookup, qualified_name, SpatialSrsLookup,
 };
 use super::{is_text_protocol_stmt, push_mysql_update_value, MysqlDriver, TextProto};
 use crate::drivers::driver_trait::DatabaseDriver;
@@ -270,8 +270,67 @@ fn spaced_definer_view_with_routine_words_in_body_is_not_text_protocol() {
     }
 }
 
+#[test]
+fn routes_mysql_trigger_and_event_ddl_through_text_protocol() {
+    for sql in [
+        "CREATE TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE  TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "create trigger t_ins after insert on a for each row set @x = 1;",
+        "DROP TRIGGER IF EXISTS t_ins;",
+        "DROP   TRIGGER t_ins;",
+        "CREATE EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "CREATE  EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "ALTER EVENT e_purge DISABLE;",
+        "ALTER  EVENT e_purge DISABLE;",
+        "DROP EVENT IF EXISTS e_purge;",
+        "DROP  EVENT e_purge;",
+        "CREATE OR REPLACE TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE OR  REPLACE EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "CREATE DEFINER=`root`@`localhost` TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE  DEFINER=`root`@`localhost`   TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE DEFINER = 'root' @ 'localhost' TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE OR REPLACE DEFINER=`root`@`localhost` TRIGGER t_ins AFTER INSERT ON a FOR EACH ROW SET @x = 1;",
+        "CREATE DEFINER=`root`@`localhost` EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "CREATE DEFINER = 'root' @ 'localhost' EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "CREATE OR  REPLACE DEFINER = 'root' @ 'localhost' EVENT e_purge ON SCHEDULE EVERY 1 DAY DO DELETE FROM logs;",
+        "ALTER DEFINER=`root`@`localhost` EVENT e_purge DISABLE;",
+        "ALTER  DEFINER = 'root' @ 'localhost' EVENT e_purge DISABLE;",
+        // The inner `;` is what kept these off the single-statement text path.
+        "CREATE TRIGGER t_ins AFTER INSERT ON a\nFOR EACH ROW\nBEGIN\n    INSERT INTO log(id) VALUES (NEW.id);\n    SET @x = 1;\nEND",
+        "CREATE DEFINER=`root`@`localhost` EVENT e_purge\nON SCHEDULE EVERY 1 DAY\nDO\nBEGIN\n    DELETE FROM logs;\n    SET @x = 1;\nEND",
+        "-- audit inserts\nCREATE TRIGGER t_ins AFTER INSERT ON a\nFOR EACH ROW\nBEGIN\n    INSERT INTO log(id) VALUES (NEW.id);\nEND",
+    ] {
+        assert!(
+            is_text_protocol_stmt(sql),
+            "expected text protocol routing for {sql}"
+        );
+    }
+}
+
+#[test]
+fn keeps_trigger_and_event_lookalikes_out_of_text_protocol_classifier() {
+    for sql in [
+        "SELECT * FROM triggers_log",
+        "INSERT INTO event_log(name) VALUES ('CREATE TRIGGER')",
+        "SHOW TRIGGERS",
+        "SHOW EVENTS",
+        "DROP TABLE IF EXISTS event",
+        "CREATE DEFINER=`root`@`localhost` VIEW v AS SELECT 'call TRIGGER foo' AS col",
+        "CREATE OR REPLACE DEFINER = 'root' @ 'localhost' VIEW v AS SELECT event AS EVENT FROM logs",
+        "CREATE DEFINER=`root`@`localhost` VIEW v AS SELECT 1 AS TRIGGER ",
+        "ALTER DEFINER=`root`@`localhost` VIEW v AS SELECT 1 AS EVENT ",
+    ] {
+        assert!(
+            !is_text_protocol_stmt(sql),
+            "did not expect text protocol routing for {sql}"
+        );
+    }
+}
+
 mod column_default_sql_tests {
-    use super::super::helpers::{mysql_default_sql, mysql_on_update, mysql_server_flags};
+    use super::super::helpers::{
+        mysql_default_sql, mysql_on_update, mysql_server_flags, sql_mode_has_no_backslash_escapes,
+    };
 
     fn mysql(raw: Option<&str>, extra: &str, data_type: &str) -> Option<String> {
         mysql_default_sql(raw, extra, data_type, false, false)
@@ -455,6 +514,24 @@ mod column_default_sql_tests {
             ),
             (true, true)
         );
+    }
+
+    #[test]
+    fn sql_mode_has_no_backslash_escapes_matches_exact_token_only() {
+        assert!(!sql_mode_has_no_backslash_escapes(""));
+        assert!(!sql_mode_has_no_backslash_escapes(
+            "NO_BACKSLASH_ESCAPES_SUFFIX"
+        ));
+        assert!(!sql_mode_has_no_backslash_escapes(
+            "STRICT_TRANS_TABLES,PREFIX_NO_BACKSLASH_ESCAPES"
+        ));
+        assert!(sql_mode_has_no_backslash_escapes("no_backslash_escapes"));
+        assert!(sql_mode_has_no_backslash_escapes(
+            "  No_Backslash_Escapes  "
+        ));
+        assert!(sql_mode_has_no_backslash_escapes(
+            "ONLY_FULL_GROUP_BY, NO_BACKSLASH_ESCAPES ,STRICT_ALL_TABLES"
+        ));
     }
 }
 
@@ -1433,7 +1510,10 @@ mod spatial_srid_tests {
             Some("point SRID unknown".to_string())
         );
         // A column that is not spatial has no reference system.
-        assert_eq!(mysql_spatial_column_type("varchar(255)", "v", &lookup), None);
+        assert_eq!(
+            mysql_spatial_column_type("varchar(255)", "v", &lookup),
+            None
+        );
     }
 
     #[test]
@@ -1700,5 +1780,75 @@ mod column_sources {
         assert_eq!(sets[0].column_sources.len(), sets[0].columns.len());
         assert_eq!(sets[0].column_sources[0].as_ref().unwrap().table, "orders");
         assert!(sets[0].column_sources[1].is_none());
+    }
+}
+
+mod transactional_target_table {
+    use super::super::stmt_classify::extract_transactional_target_table;
+
+    #[test]
+    fn extracts_unqualified_and_qualified_dml_targets() {
+        assert_eq!(
+            extract_transactional_target_table("INSERT INTO items (id) VALUES (1)"),
+            Some((None, "items".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table(
+                "INSERT IGNORE INTO `shop`.`my``orders` (`id`) VALUES (1)"
+            ),
+            Some((Some("shop".into()), "my`orders".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table(
+                "-- header\n# note\n/* block */ REPLACE INTO logs VALUES (1)"
+            ),
+            Some((None, "logs".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("UPDATE `users` SET name = 'a' WHERE id = 1"),
+            Some((None, "users".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("DELETE IGNORE FROM audit_log WHERE id = 1"),
+            Some((None, "audit_log".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("SELECT * FROM items"),
+            None
+        );
+    }
+
+    #[test]
+    fn implicit_commit_statements_are_rejected_while_dml_and_temp_tables_pass() {
+        use super::super::stmt_classify::validate_transactional_mysql_statements;
+
+        for bad in [
+            "CREATE TABLE tmp_bad (id INT)",
+            "-- lead\nDROP TABLE items",
+            "ALTER TABLE items ADD COLUMN x INT",
+            "TRUNCATE TABLE items",
+            "RENAME TABLE a TO b",
+            "LOCK TABLES items WRITE",
+            "SET PASSWORD FOR 'u'@'%' = 'p'",
+        ] {
+            let err = validate_transactional_mysql_statements(&[
+                "INSERT INTO items VALUES (1)".into(),
+                bad.into(),
+            ])
+            .unwrap_err();
+            assert!(
+                err.contains("implicit commit"),
+                "expected implicit commit rejection for {bad}, got: {err}"
+            );
+        }
+
+        validate_transactional_mysql_statements(&[
+            "CREATE TEMPORARY TABLE scratch (id INT)".into(),
+            "INSERT INTO items VALUES (1)".into(),
+            "UPDATE items SET name = 'ok' WHERE id = 1".into(),
+            "DELETE FROM items WHERE id = 2".into(),
+            "DROP TEMPORARY TABLE IF EXISTS scratch".into(),
+        ])
+        .unwrap();
     }
 }

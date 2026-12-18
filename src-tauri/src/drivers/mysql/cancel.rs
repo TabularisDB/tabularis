@@ -27,7 +27,7 @@ fn parse_text_connection_id(value: &str) -> Result<u64, String> {
 
 /// How long a stopped statement gets to end after `KILL QUERY`, and how long
 /// the second connection that sends it may take.
-const CANCEL_GRACE: Duration = Duration::from_secs(5);
+pub(super) const CANCEL_GRACE: Duration = Duration::from_secs(5);
 
 /// A pooled connection a run is using, with the server's id for it.
 ///
@@ -60,8 +60,19 @@ impl InFlight {
             .expect("connection taken only by release or drop")
     }
 
+    pub(super) fn killer(&self) -> Killer {
+        self.killer.clone()
+    }
+
     pub(super) fn release(mut self) {
         drop(self.conn.take());
+    }
+
+    /// Closes this connection immediately without returning it to the pool.
+    pub(super) fn detach(mut self) {
+        if let Some(conn) = self.conn.take() {
+            drop(conn.detach());
+        }
     }
 
     /// Runs one statement under the connection's query timeout. When it runs
@@ -81,28 +92,43 @@ impl InFlight {
     ) -> Result<Result<QueryResult, String>, String> {
         let killer = self.killer.clone();
         let run = exec_on_mysql_conn(self.conn(), query, limit, page, text);
-        let Some(timeout) = crate::pool_manager::query_timeout(params) else {
-            return Ok(run.await);
-        };
-        tokio::pin!(run);
-        if let Ok(outcome) = tokio::time::timeout(timeout, &mut run).await {
-            return Ok(outcome);
-        }
-        killer.kill_query().await;
-        let stopped = format!(
-            "Query stopped after {} s by the connection's query timeout",
-            timeout.as_secs()
-        );
-        match tokio::time::timeout(CANCEL_GRACE, run).await {
-            // Finished between the timeout and the kill.
-            Ok(Ok(result)) => Ok(Ok(result)),
-            Ok(Err(e)) if is_query_interrupted(&e) => Ok(Err(stopped)),
-            // Failed for its own reason before the kill landed.
-            Ok(Err(e)) => Ok(Err(e)),
-            Err(_) => Err(format!(
-                "{stopped}. The server did not confirm the stop, so the connection was closed."
-            )),
-        }
+        within_query_timeout(params, killer, run).await
+    }
+}
+
+/// Runs `run`, a statement on the connection `killer` stops, under the
+/// connection's query timeout. When it runs over, the server is asked to stop
+/// it and it fails with a "stopped after N s" error.
+///
+/// The outer `Err` means the statement was still running after
+/// [`CANCEL_GRACE`]: drop the run's [`InFlight`] without releasing it, so the
+/// connection is closed.
+pub(super) async fn within_query_timeout<T>(
+    params: &ConnectionParams,
+    killer: Killer,
+    run: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<Result<T, String>, String> {
+    let Some(timeout) = crate::pool_manager::query_timeout(params) else {
+        return Ok(run.await);
+    };
+    tokio::pin!(run);
+    if let Ok(outcome) = tokio::time::timeout(timeout, &mut run).await {
+        return Ok(outcome);
+    }
+    killer.kill_query().await;
+    let stopped = format!(
+        "Query stopped after {} s by the connection's query timeout",
+        timeout.as_secs()
+    );
+    match tokio::time::timeout(CANCEL_GRACE, run).await {
+        // Finished between the timeout and the kill.
+        Ok(Ok(result)) => Ok(Ok(result)),
+        Ok(Err(e)) if is_query_interrupted(&e) => Ok(Err(stopped)),
+        // Failed for its own reason before the kill landed.
+        Ok(Err(e)) => Ok(Err(e)),
+        Err(_) => Err(format!(
+            "{stopped}. The server did not confirm the stop, so the connection was closed."
+        )),
     }
 }
 
@@ -124,7 +150,7 @@ impl Drop for InFlight {
 }
 
 #[derive(Clone)]
-struct Killer {
+pub(super) struct Killer {
     pool: Pool<MySql>,
     /// The connection id from the handshake: 32 bits, which is the low half
     /// of the id on a server whose ids are wider. See [`full_connection_id`].
@@ -135,7 +161,7 @@ impl Killer {
     /// Sends `KILL QUERY` over a new connection built from the pool's options,
     /// so a full pool can't hold it up. Failures are logged: the caller closes
     /// the connection either way.
-    async fn kill_query(self) {
+    pub(super) async fn kill_query(self) {
         let options = self.pool.connect_options();
         let announced_id = self.announced_id;
         let kill = async {

@@ -93,12 +93,14 @@ vi.mock('@/components/notebook/NotebookToolbar', () => ({
         onExportHtml,
         onExportSql,
         onExportMarkdown,
+        onExportIpynb,
     }: ComponentProps<typeof NotebookToolbar>) => (
         <>
             <button onClick={onExport}>Export Notebook</button>
             <button onClick={onExportHtml}>Export HTML</button>
             <button onClick={onExportSql}>Export SQL</button>
             <button onClick={onExportMarkdown}>Export Markdown</button>
+            <button onClick={onExportIpynb}>Export Jupyter</button>
         </>
     ),
 }));
@@ -152,7 +154,7 @@ describe('NotebookView exports with the real SQL editor', () => {
         mockWriteFile.mockResolvedValue(undefined);
     });
 
-    it.each(['Export Markdown', 'Export SQL', 'Export HTML', 'Export Notebook'])(
+    it.each(['Export Markdown', 'Export SQL', 'Export HTML', 'Export Notebook', 'Export Jupyter'])(
         '%s includes an edit typed just before, inside the editor debounce',
         async (button) => {
             renderNotebook();

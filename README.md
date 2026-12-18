@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis is an open-source desktop SQL workspace with 3 built-in database drivers and [30 installable driver plugins](https://tabularis.dev/plugins/drivers), including DuckDB, ClickHouse, Redis and Firestore. Its built-in MCP server lets Claude, Cursor and Devin (formerly Windsurf) read your schema and run queries in the same app you already use.
+Tabularis is an open-source SQL workspace for MySQL/MariaDB, SQLite and PostgreSQL, with [30+ additional drivers](https://tabularis.dev/plugins/drivers) available through plugins. Its MCP server lets AI agents explore schemas and run queries, with approval required for writes by default.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -58,7 +58,7 @@ Tabularis is an open-source desktop SQL workspace with 3 built-in database drive
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="Watch the Tabularis overview video">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-en" title="Watch the Tabularis overview video">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, a desktop SQL workspace, showing its query editor and data grid" />
   </a>
 </div>
@@ -71,13 +71,23 @@ brew install --cask tabularis     # macOS
 sudo snap install tabularis       # Linux
 ```
 
+Or use the [install script](#install-script) for your system:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh    # macOS and Linux
+```
+
+```powershell
+irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex    # Windows (PowerShell)
+```
+
 Or grab an installer directly:
 
-- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64-setup.exe)
+- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64-setup.exe)
 
-- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64.dmg)
+- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64.dmg)
 
-- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis-0.36.0-1.x86_64.rpm)
+- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis-0.37.0-1.x86_64.rpm)
 
 The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chinese (Traditional), French, German, Japanese, Russian, Korean, Tagalog, Portuguese (Brazilian), Vietnamese, Arabic and Indonesian.
 
@@ -89,6 +99,7 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
 - [Why tabularis?](#why-tabularis)
   - [Database support](#database-support)
 - [Installation](#installation)
+  - [Install script](#install-script)
   - [Windows](#windows)
   - [macOS](#macos)
   - [Linux (Snap)](#linux-snap)
@@ -131,14 +142,14 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
 | Plugins in **any language** (JSON-RPC over stdio)                  |                ✅                |      Java/Eclipse plugins      | JavaScript plugins |          ❌           |
 | AI text-to-SQL with **local models** (Ollama)                      |                ✅                |    Cloud-based AI assistant    |         ❌         |          ❌           |
 | Visual EXPLAIN with interactive plan graphs                        |                ✅                |               ✅               |         ❌         |          ❌           |
-| Database drivers available                                         | 3 built-in + 30 driver plugins |              100+              |        20+         |          ~10          |
+| Database drivers available | MySQL/MariaDB, SQLite, PostgreSQL + [30+ additional drivers](https://tabularis.dev/plugins/drivers) |              100+              |        20+         |          ~10          |
 
 > [!NOTE]
 > Comparison as of June 2026; features in other tools may have changed since. If you need dozens of drivers, use DBeaver. Tabularis focuses on doing a few databases well.
 
 ### Database support
 
-PostgreSQL, MySQL/MariaDB and SQLite ship built in. Everything else is a plugin. The built-in PostgreSQL driver is deprecated in favour of the [PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin), which Tabularis installs automatically. The [driver catalog](https://tabularis.dev/plugins/drivers) lists 30 installable plugins. Of these, 26 are published on [Tabularium](https://registry.tabularis.dev). Four more are available through the [legacy registry](./plugins/registry.json): Redis (Go), Redis (Rust), IBM Informix and Cloudflare D1 (HTTP API).
+By default, Tabularis automatically installs the official PostgreSQL plugin. The [driver catalog](https://tabularis.dev/plugins/drivers) shows the current number of installable driver plugins, including PostgreSQL. It combines [Tabularium](https://registry.tabularis.dev) with the [legacy registry](./plugins/registry.json). The table below lists examples.
 
 **Shipped**
 
@@ -166,15 +177,42 @@ PostgreSQL, MySQL/MariaDB and SQLite ship built in. Everything else is a plugin.
 | ----------- | ---------------------------------------------------------------------------- |
 | In progress    | InfluxDB                     |
 | Coming soon    | Snowflake                    |
-| Scoped         | Amazon Redshift, TiDB        |
+| Scoped         | TiDB        |
 | Open           | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> **Shipped** drivers are installable from the [plugin registry](https://tabularis.dev/plugins). Everything else is on the [bounty board](https://tabularis.dev/plugins/bounties): claim one, sponsor one, or [request a database](https://github.com/TabularisDB/tabularis/discussions).
+> **Shipped** drivers are installable from the [plugin registry](https://tabularis.dev/plugins). Driver requests are on the [bounty board](https://tabularis.dev/plugins/bounties): claim one, sponsor one, or [request a database](https://github.com/TabularisDB/tabularis/discussions).
 
 Tabularium also publishes [7 themes](https://tabularis.dev/plugins/themes), [Neon](https://registry.tabularis.dev/plugins/neon) for cloud database management and [Google Gemini](https://registry.tabularis.dev/plugins/gemini) as an AI assistant.
 
 ## Installation
+
+### Install script
+
+One command picks the right package from the [latest release](https://github.com/TabularisDB/tabularis/releases/latest), checks it against the SHA-256 digest GitHub lists for it, and installs it.
+
+**macOS and Linux**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh
+```
+
+- **macOS** (Apple silicon or Intel): installs `tabularis.app` in `/Applications`, or in `~/Applications` when `/Applications` isn't writable.
+- **Linux** (x86_64): installs the `.deb` with apt, or the `.rpm` with dnf, yum or zypper, as root or through sudo. Otherwise (no root or sudo, or none of those package managers) it puts the AppImage in `~/.local/bin/tabularis` with a menu entry. To choose, set `TABULARIS_INSTALL_METHOD` to `deb`, `rpm` or `appimage` on the `sh` side of the pipe:
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | TABULARIS_INSTALL_METHOD=appimage sh
+  ```
+
+**Windows** (x64)
+
+```powershell
+irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex
+```
+
+Runs the setup.exe silently. It installs for the current user, so no administrator rights are needed.
+
+Read the scripts before running them: [`scripts/install.sh`](scripts/install.sh) and [`scripts/install.ps1`](scripts/install.ps1).
 
 ### Windows
 
@@ -414,7 +452,9 @@ Tabularis includes a built-in **MCP (Model Context Protocol) server** that lets 
 tabularis --mcp
 ```
 
-**One-click setup** for Claude Desktop, Cursor, and Windsurf: open **Settings → MCP Server Integration**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
+**One-click setup** for Claude Desktop, Claude Code, Codex, Cursor, Windsurf and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
+
+Reads run without a prompt by default. Writes, schema changes and unrecognized statements require approval in Tabularis. Enable MCP read-only mode globally or per connection to block them.
 
 #### Available tools
 
@@ -426,7 +466,7 @@ Once connected, your AI agent can:
 | `list_databases`   | List all databases available for a connection             |
 | `list_tables`      | List tables in a connection (with optional schema filter) |
 | `describe_table`   | Get full schema: columns, indexes, foreign keys           |
-| `run_query`        | Execute any SQL query and return results                  |
+| `run_query`        | Run SQL under the connection’s permissions and MCP safety settings |
 
 Every tool accepts an optional `output_format` argument. JSON is the default, preserving the existing response format for all clients. You can choose JSON or [TOON](https://toonformat.dev/) as the default under **Settings → MCP Server Integration**; a tool call's `output_format` argument overrides that preference. TOON is especially compact for tabular query results passed to an LLM. MCP transport remains JSON-RPC in either mode; only the text inside the tool result changes.
 

@@ -2,6 +2,7 @@
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::runtime::RuntimeContext;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -19,11 +20,32 @@ pub use operation::{
 pub use pending::{PendingChange, StatementOutcome};
 pub use run::{manual_commit_run, SessionRun};
 
+tokio::task_local! {
+    static CURRENT_GRANT_EPOCH: Option<u64>;
+}
+
+/// Run `future` with the admitted tenant grant epoch bound to the task so any
+/// pinned tab/transaction sessions opened during the request carry that epoch
+/// and include it in their driver session key.
+pub async fn scope_grant_epoch<F, T>(epoch: Option<u64>, future: F) -> T
+where
+    F: Future<Output = T>,
+{
+    CURRENT_GRANT_EPOCH.scope(epoch, future).await
+}
+
+fn current_grant_epoch() -> Option<u64> {
+    CURRENT_GRANT_EPOCH.try_with(|epoch| *epoch).ok().flatten()
+}
+
 struct Session {
     /// Tells this session apart from one created later under the same key.
     instance: u64,
     owner: Option<Uuid>,
     connection_id: String,
+    /// The tenant grant epoch the session was admitted under (see
+    /// [`scope_grant_epoch`]).
+    grant_epoch: Option<u64>,
     /// Window scope the first run started in, when one was active. A
     /// rollback of a write grant reaches only that window's `web:` sessions;
     /// desktop windows stay shared.
@@ -75,8 +97,15 @@ fn sessions() -> &'static Mutex<HashMap<String, Session>> {
     SESSIONS.get_or_init(Default::default)
 }
 
+/// The session key, which also names the driver session. A tenant request
+/// carries its grant epoch in it, so a session admitted under an older grant
+/// is never reused after the grant changed.
 pub fn key(owner: Option<Uuid>, connection_id: &str, tab_id: &str) -> String {
-    serde_json::to_string(&(owner, connection_id, tab_id)).expect("session key is serializable")
+    let key = match current_grant_epoch() {
+        Some(epoch) => serde_json::to_string(&(owner, connection_id, tab_id, epoch)),
+        None => serde_json::to_string(&(owner, connection_id, tab_id)),
+    };
+    key.expect("session key is serializable")
 }
 
 /// Start a run in a tab session. Refused while an idle rollback holds the
@@ -142,6 +171,7 @@ impl Session {
             instance: INSTANCES.fetch_add(1, Ordering::Relaxed),
             owner,
             connection_id: connection_id.to_string(),
+            grant_epoch: current_grant_epoch(),
             caller_key: None,
             tab_id: tab_id.to_string(),
             driver,
@@ -769,5 +799,36 @@ pub async fn release_provisioned_connection(runtime: &RuntimeContext, connection
         .map(|detached| (detached.key, detached.instance));
     for (key, instance) in closing.into_iter().chain(detached) {
         wait_released(&key, instance).await;
+    }
+}
+
+/// Release the tab sessions of `session_ids` on a connection admitted under a
+/// tenant grant epoch older than `committed_epoch`, and wait until each is
+/// released, including one an operation still uses, which goes once it ends.
+/// Sessions admitted under the committed epoch or a later one stay.
+pub async fn release_tenant_connection_older_than(
+    runtime: &RuntimeContext,
+    session_ids: &[Uuid],
+    connection_id: &str,
+    committed_epoch: u64,
+) {
+    if session_ids.is_empty() {
+        return;
+    }
+    let mut detached = detach_where(
+        |session| {
+            session.connection_id == connection_id
+                && session
+                    .owner
+                    .is_some_and(|owner| session_ids.contains(&owner))
+                && session.grant_epoch.unwrap_or(0) < committed_epoch
+        },
+        Some(runtime),
+    );
+    for detached in &mut detached {
+        detached.release_in_background();
+    }
+    for detached in detached {
+        wait_released(&detached.key, detached.instance).await;
     }
 }

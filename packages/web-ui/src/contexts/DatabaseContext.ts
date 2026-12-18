@@ -60,6 +60,7 @@ export interface SavedConnection {
         /** Commit mode of new editor tabs; absent means auto-commit. */
         transaction_mode?: TransactionMode;
         mcp_approval_mode?: McpApprovalMode | null;
+        mcp_skip_read_only_transaction?: boolean;
         host?: string;
         database: string | string[];
         default_database?: string;

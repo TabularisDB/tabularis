@@ -3,6 +3,7 @@ use crate::runtime::events::RuntimeEvents;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -91,6 +92,7 @@ struct EventBusInner {
     config: EventBusConfig,
     state: Mutex<EventBusState>,
     redactor: SecretRedactor,
+    tenant_scoped: AtomicBool,
 }
 
 #[derive(Default)]
@@ -136,6 +138,7 @@ impl WebEventBus {
                 config,
                 state: Mutex::new(EventBusState::default()),
                 redactor: SecretRedactor::default(),
+                tenant_scoped: AtomicBool::new(false),
             }),
         }
     }
@@ -214,6 +217,10 @@ impl WebEventBus {
         self.lock_state().sessions.remove(&session_id);
     }
 
+    pub fn set_tenant_scoped(&self, enabled: bool) {
+        self.inner.tenant_scoped.store(enabled, Ordering::Release);
+    }
+
     pub fn heartbeat_interval(&self) -> Duration {
         self.inner.config.heartbeat_interval
     }
@@ -231,6 +238,7 @@ impl WebEventBus {
             | "database-dropped"
             | "schema-changed"
             | "batch-statement-complete"
+            | "transactional-batch-progress"
             | "session-transaction-state"
             | "session-transaction-ended"
             | "query-status"
@@ -269,6 +277,12 @@ impl WebEventBus {
     ) -> Result<(), String> {
         let required = Self::authorization_for(event)
             .ok_or_else(|| format!("Web event is not registered: {event}"))?;
+        if target_session.is_none()
+            && required == AuthorizationLevel::Database
+            && self.inner.tenant_scoped.load(Ordering::Acquire)
+        {
+            return Ok(());
+        }
         let mut payload = payload;
         self.inner.redactor.redact_value(&mut payload);
         let now = Instant::now();

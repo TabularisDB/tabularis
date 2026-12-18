@@ -4212,3 +4212,127 @@ fn provider_save_racing_a_profile_delete_keeps_the_link() {
         .expect("delete should finish once the provider save releases the connections file lock");
     assert_profile_link_survives_racing_delete(&runtime, &profile.id, save_result, delete_result);
 }
+
+#[test]
+fn filter_connections_file_for_principal_filters_groups_tags_and_credential_profiles() {
+    use crate::application::{AccessGrant, AccessGrantStore, AuthenticatedPrincipal};
+    use crate::models::{ConnectionGroup, ConnectionTag, CredentialProfile};
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = AccessGrantStore::empty();
+    store
+        .commit_upsert(
+            temp.path(),
+            AccessGrant {
+                tenant_id: "tenant-a".into(),
+                user_id: "alice".into(),
+                connection_id: "conn-a".into(),
+                allowed_databases: Some(vec!["app_prod".into()]),
+            },
+        )
+        .unwrap();
+
+    let mut params_a = connection_params("secret-a");
+    params_a.credential_profile_id = Some("prof-a".into());
+    params_a.database = DatabaseSelection::Multiple(vec!["app_prod".into(), "reporting".into()]);
+    let mut params_b = connection_params("secret-b");
+    params_b.credential_profile_id = Some("prof-b".into());
+
+    let mut file = ConnectionsFile {
+        connections: vec![
+            SavedConnection {
+                id: "conn-a".into(),
+                name: "Conn A".into(),
+                params: params_a,
+                plugin_secret_keys: Vec::new(),
+                managed: true,
+                group_id: Some("grp-child".into()),
+                sort_order: None,
+                detect_json_in_text_columns: None,
+                appearance: None,
+                tag_ids: Some(vec!["tag-a".into()]),
+                environment: None,
+            },
+            SavedConnection {
+                id: "conn-b".into(),
+                name: "Conn B".into(),
+                params: params_b,
+                plugin_secret_keys: Vec::new(),
+                managed: true,
+                group_id: Some("grp-bob".into()),
+                sort_order: None,
+                detect_json_in_text_columns: None,
+                appearance: None,
+                tag_ids: Some(vec!["tag-b".into()]),
+                environment: None,
+            },
+        ],
+        groups: vec![
+            ConnectionGroup {
+                id: "grp-root".into(),
+                name: "Root".into(),
+                parent_id: None,
+                sort_order: 0,
+                collapsed: false,
+            },
+            ConnectionGroup {
+                id: "grp-child".into(),
+                name: "Child".into(),
+                parent_id: Some("grp-root".into()),
+                sort_order: 1,
+                collapsed: false,
+            },
+            ConnectionGroup {
+                id: "grp-bob".into(),
+                name: "Bob".into(),
+                parent_id: None,
+                sort_order: 2,
+                collapsed: false,
+            },
+        ],
+        tags: vec![
+            ConnectionTag {
+                id: "tag-a".into(),
+                name: "Tag A".into(),
+                color: "#111111".into(),
+            },
+            ConnectionTag {
+                id: "tag-b".into(),
+                name: "Tag B".into(),
+                color: "#222222".into(),
+            },
+        ],
+        credential_profiles: vec![
+            CredentialProfile {
+                id: "prof-a".into(),
+                name: "Alice Profile".into(),
+                username: "alice_db".into(),
+            },
+            CredentialProfile {
+                id: "prof-b".into(),
+                name: "Bob Profile".into(),
+                username: "bob_db".into(),
+            },
+        ],
+    };
+
+    let alice = AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+    filter_connections_file_for_principal(&store, &alice, &mut file);
+
+    assert_eq!(file.connections.len(), 1);
+    assert_eq!(file.connections[0].id, "conn-a");
+    assert_eq!(
+        file.connections[0].params.database,
+        DatabaseSelection::Single("app_prod".into())
+    );
+    let group_ids: Vec<&str> = file.groups.iter().map(|g| g.id.as_str()).collect();
+    assert_eq!(group_ids, vec!["grp-root", "grp-child"]);
+    let tag_ids: Vec<&str> = file.tags.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(tag_ids, vec!["tag-a"]);
+    let profile_ids: Vec<&str> = file
+        .credential_profiles
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(profile_ids, vec!["prof-a"]);
+}

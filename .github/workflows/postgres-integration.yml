@@ -39,6 +39,7 @@ jobs:
           # One port for TCP and for the socket file name (.s.PGSQL.54320).
           PGPORT: "54320"
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --volume /tmp/tabularis-pg-socket:/var/run/postgresql
           --health-cmd "pg_isready -U postgres -d testdb"
           --health-interval 5s
@@ -95,6 +96,18 @@ jobs:
           RUST_TEST_THREADS: "1"
           TABULARIS_TEST_PSQL: psql postgresql://postgres:password@127.0.0.1:54320/testdb
         run: cargo test --test postgres_plugin_table_copy -- --include-ignored
+
+      - name: Import row modes through the plugin
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+        run: cargo test --test postgres_plugin_import_row_modes -- --include-ignored
+
+      - name: Delete impact preview through the plugin
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+        run: cargo test --test postgres_plugin_delete_impact -- --include-ignored
 
       - name: Release schema changes at the transaction boundary through the plugin
         working-directory: src-tauri

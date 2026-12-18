@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import type {NotebookCell} from '@/types/notebook';
+import type {DialectInput} from '@/utils/sqlSplitter';
 import {
     extractOutline,
     filterOutlineEntries,
+    filterOutlineNeedsAttention,
     getUnnamedCellsWithContent,
     type SqlCellExecutionStatus,
 } from '@/utils/notebookOutline';
@@ -24,7 +26,11 @@ import {useSettings} from '@/hooks/useSettings';
 
 interface NotebookOutlineProps {
     cells: NotebookCell[];
+    /** The connection's SQL syntax, for which cell references are code. */
+    dialect?: DialectInput;
     onScrollToCell: (cellId: string) => void;
+    onClose?: () => void;
+    closeRef?: React.Ref<HTMLButtonElement>;
     onCellNameGenerated?: (cellId: string, name: string) => void;
 }
 
@@ -69,21 +75,15 @@ function OutlineAiButton({
     };
 
     return (
-        <span
-            role="button"
-            tabIndex={0}
+        <button
+            type="button"
             onClick={handleClick}
-            onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    handleClick(e as unknown as React.MouseEvent);
-                }
-            }}
+            aria-label={t('editor.notebook.aiGenerateOutlineNames')}
             className="p-0.5 text-muted hover:text-accent-secondary transition-colors rounded"
             title={t('editor.notebook.aiGenerateOutlineNames')}
         >
             {isGenerating ? <Loader2 size={10} className="animate-spin" /> : <Sparkles size={10} />}
-        </span>
+        </button>
     );
 }
 
@@ -168,19 +168,24 @@ function SqlStatusIndicator({status}: {status?: SqlCellExecutionStatus}) {
 
 export function NotebookOutline({
     cells,
+    dialect,
     onScrollToCell,
+    onClose,
+    closeRef,
     onCellNameGenerated,
 }: NotebookOutlineProps) {
     const {t} = useTranslation();
     const searchInputRef = useRef<HTMLInputElement>(null);
-    const entries = useMemo(() => extractOutline(cells), [cells]);
+    const entries = useMemo(() => extractOutline(cells, dialect), [cells, dialect]);
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
 
-    const filteredEntries = useMemo(
-        () => filterOutlineEntries(entries, searchQuery),
-        [entries, searchQuery],
-    );
+    const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
+
+    const filteredEntries = useMemo(() => {
+        const searched = filterOutlineEntries(entries, searchQuery);
+        return needsAttentionOnly ? filterOutlineNeedsAttention(searched) : searched;
+    }, [entries, searchQuery, needsAttentionOnly]);
 
     const handleClear = () => {
         setSearchQuery('');
@@ -190,25 +195,33 @@ export function NotebookOutline({
     if (entries.length === 0) return null;
 
     return (
-        <div className="mb-3 bg-base border border-default rounded-lg overflow-hidden">
-            <button
-                type="button"
-                onClick={() => setIsCollapsed((v) => !v)}
-                className="w-full flex items-center gap-1.5 px-3 py-1.5 bg-elevated border-b border-default hover:bg-base/40 transition-colors"
-            >
-                <ChevronDown
-                    size={12}
-                    className={`text-muted transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
-                />
-                <List size={12} className="text-muted" />
-                <span className="text-[10px] font-semibold uppercase text-muted flex-1 text-left">
-                    {t('editor.notebook.outline')}
-                </span>
+        <div className="notebook-outline mb-3 bg-base border border-default rounded-lg overflow-hidden">
+            <div className="flex items-center bg-elevated border-b border-default">
+                <button
+                    type="button"
+                    onClick={onClose ?? (() => setIsCollapsed((v) => !v))}
+                    aria-label={onClose ? t('common.close') : undefined}
+                    aria-expanded={onClose ? undefined : !isCollapsed}
+                    ref={closeRef}
+                    className="flex-1 flex items-center gap-1.5 px-3 py-1.5 hover:bg-base/40 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                >
+                    {!onClose && (
+                        <ChevronDown
+                            size={12}
+                            className={`text-muted transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
+                        />
+                    )}
+                    <List size={12} className="text-muted" />
+                    <span className="text-[10px] font-semibold uppercase text-muted flex-1 text-left">
+                        {t('editor.notebook.outline')}
+                    </span>
+                    {onClose && <X size={14} className="text-muted" />}
+                </button>
                 {onCellNameGenerated && (
                     <OutlineAiButton cells={cells} onCellNameGenerated={onCellNameGenerated} />
                 )}
-            </button>
-            {!isCollapsed && (
+            </div>
+            {(onClose || !isCollapsed) && (
                 <div className="px-3 py-2 space-y-2">
                     <div className="relative flex items-center">
                         <Search
@@ -246,9 +259,24 @@ export function NotebookOutline({
                             </button>
                         )}
                     </div>
+                    <button
+                        type="button"
+                        aria-pressed={needsAttentionOnly}
+                        onClick={() => setNeedsAttentionOnly((v) => !v)}
+                        className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                            needsAttentionOnly
+                                ? 'border-accent-warning text-accent-warning'
+                                : 'border-default text-muted hover:text-primary'
+                        }`}
+                    >
+                        <AlertCircle size={10} aria-hidden="true" />
+                        {t('editor.notebook.needsAttention')}
+                    </button>
                     {filteredEntries.length === 0 ? (
                         <div className="py-2 text-center text-xs text-muted">
-                            {t('editor.notebook.noOutlineMatches')}
+                            {needsAttentionOnly && entries.length > 0 && !searchQuery.trim()
+                                ? t('editor.notebook.noAttentionEntries')
+                                : t('editor.notebook.noOutlineMatches')}
                         </div>
                     ) : (
                         <div className="space-y-0.5">

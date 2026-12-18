@@ -155,6 +155,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
 | `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
+| `server_session_blocking_chains` | bool | `true` if the driver supports reporting session-to-session lock wait relationships via `list_server_session_waits` so the Sessions view can trace blocking chains. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
 | `folder_based` | bool | `true` for plugins that connect to a directory rather than a single file (e.g. CSV plugin). Replaces host/port with a folder picker. |
@@ -653,6 +654,8 @@ Add an optional `ui_extensions` array to your manifest:
 | `editor.workspace.content` | Full-height main editor workspace | `pluginId`, `workspaceId`, `connectionId`, `driver`, `schema`, `connectionName?` | Provider-owned service UI; only the owning plugin renders |
 | `explorer.services` | Scrollable Explorer Structure body, before schema/tree sections | `connectionId`, `connectionName`, `driver`, `schema` | Native provider service rows opening main tabs |
 | `explorer.connection.actions` | Connection explorer, below its header | `connectionId`, `connectionName`, `driver`, `schema` | Connection-specific service tools |
+| `explorer.view.context-menu.items` | Below built-in actions on an Explorer view | `connectionId`, `driver`, `schema`, `database`, `objectName`, `objectType: "view"`, `onClose` | Diagram a view without loading its rows |
+| `explorer.table.context-menu.items` | Below built-in actions on an Explorer table | `connectionId`, `driver`, `schema`, `database`, `objectName`, `objectType: "table"`, `onClose` | Inspect table metadata |
 | `sidebar.footer.actions` | Narrow navigation icon rail footer (icon-sized controls) | `connectionId`, `driver` | Status indicators, quick actions |
 | `settings.plugin.actions` | Per-plugin actions in Settings modal | `targetPluginId` | Diagnostics, re-auth buttons |
 | `settings.plugin.before_settings` | Content above plugin settings form | `targetPluginId` | OAuth panels, status banners |
@@ -660,6 +663,30 @@ Add an optional `ui_extensions` array to your manifest:
 | `connection-modal.setup` | Add Connection after choosing the driver; General when editing | `driver`, `connectionId`, `isEditing`, `onConnectionCreated`, `onClose` | Provider-owned login and connection import; only the selected driver plugin renders. Requires runtime API `0.4.1` |
 | `connection-modal.connection_content` | Inside the connection form | `driver`, `database`, `connectionName`, `onDatabaseChange` | Custom connection fields; the callback is bridged over host RPC |
 | `connection-modal.extra_fields` | Below host/port in the connection form | `driver`, `extra`, `setExtraField`, `credentialFieldsHidden`, `setCredentialFieldsHidden`, `secretFields`, `setSecretField` | Plugin-specific connection fields (e.g. AWS region), including values stored per connection in the OS keychain. `setCredentialFieldsHidden(true)` hides and clears the host username/password inputs for drivers that authenticate without a login; while hidden the host also ignores the login of an imported connection string and drops the stored password on save. These callbacks are host RPC methods; callback functions are not cloned into the guest context. |
+
+### Explorer object menus
+
+To add an action to MySQL views, include this entry in `ui_extensions`.
+
+```json
+{
+  "slot": "explorer.view.context-menu.items",
+  "module": "ui/dist/index.js",
+  "driver": "mysql"
+}
+```
+
+Omit `driver` to support all drivers. Register the table slot separately to
+support tables. Materialized views have a separate menu and receive neither slot.
+
+The context identifies the clicked object even when another schema or database
+is active. `objectName` is unqualified. In a flat multi-database tree, both
+`schema` and `database` hold the database name. In a nested tree they identify
+the schema and its parent database separately. Missing qualifiers are `null`.
+The host sets `database` to `null` for file and folder drivers, and while driver capabilities are unavailable, to keep local paths private.
+
+Call `context.onClose()` when the action finishes. Closing the menu unmounts
+the plugin frame, so keep it open while displaying a plugin modal.
 
 ### Provider-owned connection setup
 
@@ -1437,10 +1464,10 @@ A name does not identify a routine in every dialect. Where yours overloads, add
 ```
 
 Tabularis labels the sidebar and palette entries with it, so overloads are
-distinguishable, and sends it back as `identity_args` on the two reads below and
-on the optional `get_routine_edit_script` and `drop_routine` management RPCs, so
-each one acts on the routine the user clicked. Without it, every read takes the
-first match and the reader cannot tell which one they got.
+distinguishable, and sends it back as `identity_args` on the two reads below
+and on the optional `build_routine_call_sql`, `get_routine_edit_script` and
+`drop_routine` management RPCs, so each one acts on the routine the user
+clicked. Without it, a read may take the first match.
 
 Three rules, because the field is a key and not a label:
 
@@ -1535,6 +1562,30 @@ Terminate a server session (e.g. `KILL CONNECTION <id>` in MySQL, `pg_terminate_
 **Params:** `{ "params": ConnectionParams, "session_id": string }`
 
 **Result:** `null`
+
+---
+
+#### `list_server_session_waits`
+
+Optional read-only RPC gated by `capabilities.server_session_blocking_chains: true`. Returns current waiter-to-blocker session ID relationships so Tabularis can trace blocking chains in the **Sessions** view. Drivers that do not declare `server_session_blocking_chains: true` are never called and inherit `status: "unsupported"` from the host.
+
+**Params:** `{ "params": ConnectionParams }`
+
+**Result:**
+```json
+{
+  "status": "available",
+  "waits": [
+    {
+      "waiting_session_id": "21",
+      "blocking_session_id": "14"
+    }
+  ],
+  "message": null
+}
+```
+
+`status` is one of `"available"`, `"unsupported"`, `"insufficient_privileges"`, or `"unavailable"`. Omit self-edges and the observer connection's own ID, and deduplicate `(waiting_session_id, blocking_session_id)` pairs.
 
 ---
 
@@ -2029,6 +2080,8 @@ Return foreign keys for all tables at once.
 
 **Result:** `{ "users": [ /* FKs */ ], "orders": [ /* FKs */ ] }`
 
+> **Delete impact preview:** Before rows are deleted from the data grid, Tabularis calls this method for the table's schema and, for a driver with `schemas`, for every schema `get_schemas` lists (a table in another schema can reference the table), finds the foreign keys that reference the table, and counts the referencing rows with `SELECT COUNT(*)` queries sent through `execute_read_only_query` (cascades are followed up to 3 levels). This runs only for drivers with a `sql_dialect`, and only when the references carry `on_delete` (`CASCADE`, `SET NULL`, `SET DEFAULT`, `RESTRICT` or `NO ACTION`). If this method returns an error for the table's own schema, or no reference reports `on_delete`, the delete goes on without the preview, as before; an error for another schema, or from `get_schemas`, makes the preview say that references from there were not counted. Table and schema names are compared exactly, except with `sql_dialect: "sqlite"`, where ASCII case is ignored as SQLite does. Identifiers are quoted with `identifier_quote` and values are written as escaped SQL literals.
+
 ---
 
 ### Table Query Templates
@@ -2339,6 +2392,21 @@ The dialog fills both columns from the existing column, so an unchanged default 
 **Params:** `{ "params": ConnectionParams, "schema": string | null, "table": string, "fk_name": string, "column": string, "ref_table": string, "ref_column": string, "on_delete": string | null, "on_update": string | null }`
 
 **Result:** `["ALTER TABLE orders ADD CONSTRAINT fk_user FOREIGN KEY (user_id) REFERENCES users(id)"]`
+
+---
+
+#### `build_routine_call_sql`
+
+Optional. Returns a routine invocation script for the editor without running
+it. A `-32601` falls back to the host's generic call syntax.
+
+**Params:** `{ "params": ConnectionParams, "schema": string | null, "routine_name": string, "routine_type": "PROCEDURE" | "FUNCTION", "args": [{ "name": string, "mode": string, "value": string | null, "is_raw": bool }], "identity_args"?: string }`
+
+`params` is scoped to the selected database. If `identity_args` is present,
+use the selected routine's signature to disambiguate invocation, for example
+with casts to types looked up in the database catalog.
+
+**Result:** A SQL string.
 
 ---
 

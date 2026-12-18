@@ -29,6 +29,7 @@ import {fuzzyFilter} from '@/utils/fuzzy';
 import {resolvePins} from '@/utils/explorerPins';
 import {useExplorerPins} from '@/hooks/useExplorerPins';
 import {useExplorerExpanded} from '@/hooks/useExplorerExpanded';
+import {useTableDecorations} from '@/hooks/useTableDecorations';
 import {expansionKey} from '@/utils/explorerExpansion';
 import {onActivationKey} from '@/utils/keyboardEvents';
 
@@ -207,6 +208,14 @@ export const SidebarSchemaItem = ({
         byName,
     );
 
+    const tableDecorations = useTableDecorations({
+        connectionId,
+        driver,
+        database,
+        schema: schemaName,
+        tables,
+    });
+
     const renderTable = (table: (typeof tables)[number]) => (
         <SidebarTableItem
             key={table.name}
@@ -226,6 +235,7 @@ export const SidebarSchemaItem = ({
             schemaVersion={schemaVersion}
             schema={schemaName}
             database={database}
+            decoration={tableDecorations.get(table.name) ?? null}
         />
     );
 

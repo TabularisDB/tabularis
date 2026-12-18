@@ -8,7 +8,7 @@
 
 # Tabularis
 
-يقدّم Tabularis بيئة عمل مفتوحة المصدر للتعامل مع SQL على سطح المكتب. يتضمن ثلاثة مشغّلات لقواعد البيانات، ويمكن توسيعه عبر [30 إضافة أخرى](https://tabularis.dev/plugins/drivers) تدعم قواعد مثل DuckDB وClickHouse وRedis وFirestore. ويتيح خادم MCP المدمج لأدوات مثل Claude وCursor وDevin (المعروف سابقًا باسم Windsurf) قراءة مخطط قاعدة البيانات وتنفيذ الاستعلامات من التطبيق الذي تستخدمه بالفعل.
+Tabularis بيئة عمل SQL مفتوحة المصدر تدعم MySQL/MariaDB وSQLite وPostgreSQL، مع [أكثر من 30 مشغّلًا إضافيًا](https://tabularis.dev/plugins/drivers) عبر الإضافات. يتيح خادم MCP لوكلاء الذكاء الاصطناعي استكشاف المخططات وتنفيذ الاستعلامات. تتطلب عمليات الكتابة موافقة وفق الإعدادات الافتراضية.
 
 <p align="center">
   <b><a href="https://tabularis.dev">الموقع</a></b> ·
@@ -63,7 +63,7 @@
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="شاهد الفيديو التعريفي بتطبيق Tabularis">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-ar" title="شاهد الفيديو التعريفي بتطبيق Tabularis">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="عرض لتطبيق Tabularis يبيّن محرر استعلامات SQL وشبكة البيانات" />
   </a>
 </div>
@@ -82,11 +82,11 @@ sudo snap install tabularis       # Linux
 
 أو نزّل برنامج التثبيت المناسب لنظامك مباشرة:
 
-- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64-setup.exe)
+- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64-setup.exe)
 
-- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64.dmg)
+- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64.dmg)
 
-- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis-0.36.0-1.x86_64.rpm)
+- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis-0.37.0-1.x86_64.rpm)
 
 تتوفر واجهة التطبيق بالإنجليزية والإيطالية والإسبانية والصينية المبسطة والصينية التقليدية والفرنسية والألمانية واليابانية والروسية والكورية والتاغالوغية والبرتغالية البرازيلية والفيتنامية والعربية والإندونيسية.
 
@@ -140,14 +140,14 @@ sudo snap install tabularis       # Linux
 | إضافات **بأي لغة برمجة** (JSON-RPC عبر الإدخال والإخراج القياسيين) | ✅ | إضافات Java/Eclipse | إضافات JavaScript | ❌ |
 | توليد SQL من النص باستخدام **نماذج محلية** (Ollama) | ✅ | مساعد ذكاء اصطناعي سحابي | ❌ | ❌ |
 | عرض EXPLAIN بصريًا مع مخططات تفاعلية لخطط التنفيذ | ✅ | ✅ | ❌ | ❌ |
-| مشغّلات قواعد البيانات المتاحة | 3 مدمجة و30 إضافة | أكثر من 100 | أكثر من 20 | نحو 10 |
+| مشغّلات قواعد البيانات المتاحة | MySQL/MariaDB, SQLite, PostgreSQL + [أكثر من 30 مشغّلًا إضافيًا](https://tabularis.dev/plugins/drivers) | أكثر من 100 | أكثر من 20 | نحو 10 |
 
 > [!NOTE]
 > تعكس المقارنة حالة الأدوات في يونيو 2026، وقد تكون خصائصها تغيّرت منذ ذلك الوقت. إذا كنت بحاجة إلى عشرات المشغّلات، فاستخدم DBeaver. يركّز Tabularis على إتقان العمل مع مجموعة أصغر من قواعد البيانات.
 
 ### قواعد البيانات المدعومة
 
-يتضمن التطبيق مشغّلات PostgreSQL وMySQL/MariaDB وSQLite، وتتوفر المشغّلات الأخرى على هيئة إضافات. يجري الاستغناء تدريجيًا عن مشغّل PostgreSQL المدمج لصالح [إضافة PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin) التي يثبّتها Tabularis تلقائيًا. يسرد [دليل المشغّلات](https://tabularis.dev/plugins/drivers) 30 إضافة قابلة للتثبيت، منها 26 منشورة في [Tabularium](https://registry.tabularis.dev). وتتوفر أربع إضافات أخرى عبر [السجل القديم](../../plugins/registry.json)، وهي Redis (Go) وRedis (Rust) وIBM Informix وCloudflare D1 (HTTP API).
+يثبّت Tabularis إضافة PostgreSQL تلقائيًا وفق الإعدادات الافتراضية. يعرض [دليل المشغّلات](https://tabularis.dev/plugins/drivers) العدد الحالي للإضافات المتاحة للتثبيت. وفيما يلي بعض الأمثلة.
 
 **المشغّلات المتاحة للتثبيت**
 
@@ -175,11 +175,11 @@ sudo snap install tabularis       # Linux
 | ----------- | ---------------------------------------------------------------------------- |
 | قيد التطوير | InfluxDB |
 | قريبًا | Snowflake |
-| حُدّد نطاق العمل | Amazon Redshift، TiDB |
+| حُدّد نطاق العمل | TiDB |
 | مفتوح للمساهمين | Etcd، SQL Anywhere |
 
 > [!NOTE]
-> يمكنك تثبيت **المشغّلات المتاحة** من [سجل الإضافات](https://tabularis.dev/plugins). أما بقية المشغّلات فتجدها في [لوحة المكافآت](https://tabularis.dev/plugins/bounties)، حيث يمكنك تولّي تطوير مشغّل أو تمويله أو [طلب دعم قاعدة بيانات](https://github.com/TabularisDB/tabularis/discussions).
+> يمكنك تثبيت **المشغّلات المتاحة** من [سجل الإضافات](https://tabularis.dev/plugins). وتجد طلبات المشغّلات في [لوحة المكافآت](https://tabularis.dev/plugins/bounties)، حيث يمكنك تولّي تطوير مشغّل أو تمويله أو [طلب دعم قاعدة بيانات](https://github.com/TabularisDB/tabularis/discussions).
 
 ينشر Tabularium أيضًا [سبعة مظاهر](https://tabularis.dev/plugins/themes)، وإضافة [Neon](https://registry.tabularis.dev/plugins/neon) لإدارة قواعد البيانات السحابية، ومساعد الذكاء الاصطناعي [Google Gemini](https://registry.tabularis.dev/plugins/gemini).
 
@@ -454,7 +454,9 @@ tabularis --mcp
 
 </div>
 
-**الإعداد بنقرة واحدة** متاح لـ Claude Desktop وCursor وWindsurf. افتح **الإعدادات ← تكامل خادم MCP**، واختر **تثبيت الإعدادات** بجوار اسم العميل، ثم أعد تشغيل العميل. يشرح الويكي أيضًا طريقة الإعداد اليدوي.
+**الإعداد بنقرة واحدة** متاح لـ Claude Desktop وClaude Code وCodex وCursor وWindsurf وAntigravity. افتح **الإعدادات ← تكامل خادم MCP**، واختر **تثبيت الإعدادات** بجوار اسم العميل، ثم أعد تشغيل العميل. يشرح الويكي أيضًا طريقة الإعداد اليدوي.
+
+تُنفّذ استعلامات القراءة افتراضيًا دون طلب تأكيد. تتطلب عمليات الكتابة وتغييرات المخطط والتعليمات غير المعروفة موافقة في Tabularis. ويمكن حظرها بتفعيل وضع القراءة فقط في MCP لكل الاتصالات أو لاتصال معيّن.
 
 #### الأدوات المتاحة
 
@@ -466,7 +468,7 @@ tabularis --mcp
 | `list_databases` | سرد قواعد البيانات المتاحة ضمن اتصال معيّن |
 | `list_tables` | سرد جداول الاتصال مع إمكانية تصفيتها حسب المخطط |
 | `describe_table` | عرض مخطط الجدول كاملًا، بما فيه الأعمدة والفهارس والمفاتيح الأجنبية |
-| `run_query` | تنفيذ أي استعلام SQL وإرجاع نتائجه |
+| `run_query`        | تنفيذ SQL وفق صلاحيات الاتصال وإعدادات MCP |
 
 تقبل كل أداة المعامل الاختياري `output_format`. الصيغة الافتراضية هي JSON لتظل الاستجابات متوافقة مع العملاء الحاليين. ويمكن اختيار JSON أو [TOON](https://toonformat.dev/) كصيغة افتراضية من **الإعدادات ← تكامل خادم MCP**. إذا مرّرت `output_format` عند استدعاء الأداة فإنه يتقدّم على هذا التفضيل. تتميز TOON بصغر حجمها عند إرسال نتائج الاستعلامات الجدولية إلى نموذج لغوي كبير. ويظل MCP يستخدم JSON-RPC للنقل في الحالتين، ويتغيّر فقط النص داخل نتيجة الأداة.
 

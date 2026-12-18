@@ -96,7 +96,10 @@ test('runs provider setup, connection RPC, workspace and native components throu
     });
     try {
         await page.reload();
-        await page.getByText('Sandbox provider fixture', {exact: true}).dblclick();
+        await page
+            .locator(`[data-connection-id="${connection.id}"]`)
+            .getByRole('button', {name: 'Connect', exact: true})
+            .click();
         await expect(page).toHaveURL(new RegExp(`/connections/${connection.id}/editor`), {
             timeout: 15_000,
         });

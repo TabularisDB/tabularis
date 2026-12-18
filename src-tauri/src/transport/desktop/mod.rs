@@ -471,6 +471,8 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::execute_query,
             commands::execute_plugin_read_only_query,
             commands::execute_query_batch,
+            commands::execute_transactional_batch,
+            commands::cancel_transactional_batch,
             commands::release_query_session,
             commands::commit_query_session,
             commands::rollback_query_session,
@@ -478,6 +480,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::get_server_now,
             commands::explain_query_plan,
             commands::preview_dml_changes,
+            commands::preview_delete_impact,
             commands::count_query,
             commands::grant_temporary_writes,
             commands::lock_temporary_writes,
@@ -601,6 +604,8 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             chatgpt::open_chatgpt_usage,
             // Clipboard Import
             clipboard_import::execute_clipboard_import,
+            clipboard_import::preview_xlsx_import,
+            clipboard_import::execute_xlsx_import,
             ai_commands::get_ai_schema_context,
             commands::get_schema_snapshot,
             // DDL generation
@@ -639,6 +644,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::apply_db_user_privileges,
             // Server sessions
             commands::list_server_sessions,
+            commands::list_server_session_waits,
             commands::cancel_server_session,
             commands::terminate_server_session,
             // MCP

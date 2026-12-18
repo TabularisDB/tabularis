@@ -1644,6 +1644,10 @@ async fn routes_database_object_commands_through_the_shared_application_api() {
             serde_json::json!({"connectionId": connection}),
         ),
         (
+            "list_server_session_waits",
+            serde_json::json!({"connectionId": connection}),
+        ),
+        (
             "cancel_server_session",
             serde_json::json!({"connectionId": connection, "sessionId": "42"}),
         ),
@@ -1723,6 +1727,14 @@ async fn routes_query_execution_commands_through_the_shared_application_api() {
             serde_json::json!({
                 "connectionId": "connection-1",
                 "sql": "UPDATE orders SET status = 'paid' WHERE id = 1"
+            }),
+        ),
+        (
+            "preview_delete_impact",
+            serde_json::json!({
+                "connectionId": "connection-1",
+                "table": "orders",
+                "rows": [{"id": 1}]
             }),
         ),
     ];
@@ -2807,6 +2819,14 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             serde_json::json!({"connectionId":"db", "queries":["BEGIN"], "sessionId":"tab"}),
         ),
         (
+            "execute_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queries":["INSERT INTO t VALUES (1)"], "queryRequestId":"req-1"}),
+        ),
+        (
+            "cancel_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queryRequestId":"req-1"}),
+        ),
+        (
             "count_query",
             serde_json::json!({"connectionId":"db", "query":"SELECT 1", "sessionId":"tab"}),
         ),
@@ -2833,6 +2853,12 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             QueryCommand::ReleaseSession {
                 query_session_id, ..
             } => assert_eq!(query_session_id, "tab"),
+            QueryCommand::ExecuteTransactionalBatch {
+                query_request_id, ..
+            }
+            | QueryCommand::CancelTransactionalBatch {
+                query_request_id, ..
+            } => assert_eq!(query_request_id.as_deref(), Some("req-1")),
             _ => panic!("unexpected query command"),
         }
     }
@@ -2874,6 +2900,14 @@ fn decodes_merged_database_commands_and_tab_sessions() {
         (
             "execute_clipboard_import",
             serde_json::json!({"req":{"connection_id":"db", "table_name":"test", "columns":[], "rows":[], "create_table":true, "if_exists":"fail"}}),
+        ),
+        (
+            "preview_xlsx_import",
+            serde_json::json!({"uploadToken":"tok-1", "sheetName":"Sheet1", "hasHeaderRow":true}),
+        ),
+        (
+            "execute_xlsx_import",
+            serde_json::json!({"uploadToken":"tok-1", "req":{"connection_id":"db", "table_name":"test", "sheet_name":"Sheet1", "has_header_row":true, "column_indices":[], "columns":[], "create_table":true, "if_exists":"fail"}}),
         ),
     ] {
         decode_database_object_command(
@@ -3104,6 +3138,14 @@ fn decodes_database_scope_and_routine_overload_for_web_commands() {
     assert!(
         matches!(command, DatabaseObjectCommand::GetRoutineParameters { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args == "integer")
     );
+
+    let body = br#"{"connectionId":"connection","database":"secondary","schema":"public","routineName":"calculate","routineType":"FUNCTION","identityArgs":"","args":[]}"#;
+    let command =
+        decode_database_object_command(DatabaseObjectRpcCommand::BuildRoutineCallSql, body)
+            .unwrap();
+    assert!(
+        matches!(command, DatabaseObjectCommand::BuildRoutineCallSql { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args.is_empty())
+    );
 }
 
 #[tokio::test]
@@ -3239,10 +3281,12 @@ async fn connection_approval_authorization_on_create_and_update() {
     use serde_json::json;
 
     for saved in [None, Some("all")] {
-        let base = json!({"driver":"postgres","host":"trusted","database":"db"});
+        let base = json!({"driver":"mysql","host":"trusted","database":"db"});
         let mut stored = base.clone();
+        let saved_skip = saved.is_some();
         if let Some(mode) = saved {
             stored["mcp_approval_mode"] = json!(mode);
+            stored["mcp_skip_read_only_transaction"] = json!(true);
         }
         for managed in [false, true] {
             let mut app = FixtureApplication::new(Duration::ZERO);
@@ -3297,6 +3341,34 @@ async fn connection_approval_authorization_on_create_and_update() {
                                 StatusCode::FORBIDDEN
                             },
                             "{role:?} {managed} {command} {saved:?} {field:?}"
+                        );
+                    }
+                    for skip in [false, true] {
+                        let mut params = base.clone();
+                        params["mcp_skip_read_only_transaction"] = json!(skip);
+                        let unchanged = if command == "save_connection" {
+                            !skip
+                        } else {
+                            skip == saved_skip
+                        };
+                        let allowed =
+                            !managed && (role == AuthorizationLevel::LocalAdmin || unchanged);
+                        let response = dispatch_json(
+                            &dispatcher,
+                            command,
+                            connection_policy_payload(command, params),
+                            Some(Uuid::new_v4()),
+                            role,
+                        )
+                        .await;
+                        assert_eq!(
+                            response.status(),
+                            if allowed {
+                                StatusCode::OK
+                            } else {
+                                StatusCode::FORBIDDEN
+                            },
+                            "{role:?} {managed} {command} {saved_skip} {skip}"
                         );
                     }
                 }

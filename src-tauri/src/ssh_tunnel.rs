@@ -111,6 +111,9 @@ pub struct SshTunnel {
     /// Unique per opened tunnel, so a tunnel replaced under the same cache
     /// key can be told apart from the one a connection used.
     pub generation: u64,
+    /// Ordered `(cache_key, generation)` pairs for any jump-host hops this
+    /// tunnel dialed through when opened.
+    pub(crate) parent_hops: Vec<(String, u64)>,
     backend: TunnelBackend,
 }
 
@@ -124,6 +127,14 @@ pub static TUNNELS: OnceLock<Mutex<HashMap<String, SshTunnel>>> = OnceLock::new(
 
 pub fn get_tunnels() -> &'static Mutex<HashMap<String, SshTunnel>> {
     TUNNELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn host_key_alias_arg(ssh_host: &str, ssh_port: u16) -> String {
+    if ssh_port == DEFAULT_SSH_PORT {
+        format!("HostKeyAlias={}", ssh_host)
+    } else {
+        format!("HostKeyAlias=[{}]:{}", ssh_host, ssh_port)
+    }
 }
 
 fn create_ssh_command() -> Command {
@@ -334,21 +345,28 @@ impl SshTunnel {
 
         let via_proxy_forward = connect_host != ssh_host || connect_port != ssh_port;
         let destination = if !ssh_user.trim().is_empty() {
-            format!("{}@{}", ssh_user, connect_host)
+            format!("{}@{}", ssh_user, ssh_host)
         } else {
-            connect_host.to_string()
+            ssh_host.to_string()
         };
 
-        if connect_port != DEFAULT_SSH_PORT {
+        if via_proxy_forward || connect_port != DEFAULT_SSH_PORT {
             args.push("-p".to_string());
             args.push(connect_port.to_string());
         }
 
         if via_proxy_forward {
-            // Dial the local proxy forward, but look up host keys under the
-            // real bastion name.
+            // Keep the logical bastion name as the SSH destination so ~/.ssh/config
+            // Host blocks still match, while routing TCP to the local forward and
+            // checking host keys under the logical bastion identity.
             args.push("-o".to_string());
-            args.push(format!("HostKeyAlias={}", ssh_host));
+            args.push(format!("Hostname={}", connect_host));
+            args.push("-o".to_string());
+            args.push("ProxyJump=none".to_string());
+            args.push("-o".to_string());
+            args.push("ProxyCommand=none".to_string());
+            args.push("-o".to_string());
+            args.push(host_key_alias_arg(ssh_host, ssh_port));
         }
 
         push_identity_args(&mut args, ssh_key_file);
@@ -499,6 +517,7 @@ impl SshTunnel {
             local_port,
             socks5_credentials: None,
             generation: next_generation(),
+            parent_hops: Vec::new(),
             backend: TunnelBackend::SystemSsh(child_arc),
         })
     }
@@ -758,6 +777,7 @@ impl SshTunnel {
                 local_port,
                 socks5_credentials,
                 generation: next_generation(),
+                parent_hops: Vec::new(),
                 backend: TunnelBackend::Russh(running),
             }),
             Ok(Err(err)) => Err(err),
@@ -807,6 +827,7 @@ impl SshTunnel {
             local_port,
             socks5_credentials,
             generation: next_generation(),
+            parent_hops: Vec::new(),
             backend: TunnelBackend::Russh(Arc::new(AtomicBool::new(running))),
         }
     }
@@ -849,9 +870,12 @@ pub fn test_ssh_connection(
         ssh_key_passphrase,
         ssh_allow_passphrase_prompt,
         None,
+        None,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn test_ssh_connection_with_askpass(
     ssh_host: &str,
     ssh_port: u16,
@@ -861,11 +885,15 @@ pub fn test_ssh_connection_with_askpass(
     ssh_key_passphrase: Option<&str>,
     ssh_allow_passphrase_prompt: bool,
     askpass_server: Option<crate::askpass::AskpassServer>,
+    tcp_host: Option<&str>,
+    tcp_port: Option<u16>,
 ) -> Result<String, String> {
     let use_system_ssh = should_use_system_ssh(ssh_password, ssh_key_file);
+    let connect_host = tcp_host.unwrap_or(ssh_host);
+    let connect_port = tcp_port.unwrap_or(ssh_port);
     eprintln!(
-        "[SSH Test] Testing connection to {}:{} as {} (UseSystemSSH={}, AllowPrompt={})",
-        ssh_host, ssh_port, ssh_user, use_system_ssh, ssh_allow_passphrase_prompt
+        "[SSH Test] Testing connection to {}:{} (Connect={}:{}) as {} (UseSystemSSH={}, AllowPrompt={})",
+        ssh_host, ssh_port, connect_host, connect_port, ssh_user, use_system_ssh, ssh_allow_passphrase_prompt
     );
 
     if use_system_ssh {
@@ -878,6 +906,8 @@ pub fn test_ssh_connection_with_askpass(
             ssh_key_passphrase,
             ssh_allow_passphrase_prompt,
             askpass_server,
+            connect_host,
+            connect_port,
         ) {
             Err(e) if should_fall_back_to_russh(&e, ssh_password, ssh_key_passphrase) => {
                 eprintln!(
@@ -891,6 +921,8 @@ pub fn test_ssh_connection_with_askpass(
                     ssh_password,
                     ssh_key_file,
                     ssh_key_passphrase,
+                    connect_host,
+                    connect_port,
                 )
             }
             other => other,
@@ -903,11 +935,72 @@ pub fn test_ssh_connection_with_askpass(
             ssh_password,
             ssh_key_file,
             ssh_key_passphrase,
+            connect_host,
+            connect_port,
         )
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_test_ssh_system_args(
+    ssh_host: &str,
+    ssh_port: u16,
+    ssh_user: &str,
+    ssh_password: Option<&str>,
+    ssh_key_file: Option<&str>,
+    ssh_key_passphrase: Option<&str>,
+    ssh_allow_passphrase_prompt: bool,
+    connect_host: &str,
+    connect_port: u16,
+) -> Vec<String> {
+    let via_forward = connect_host != ssh_host || connect_port != ssh_port;
+    let destination = format!("{}@{}", ssh_user, ssh_host);
+
+    let mut args = Vec::with_capacity(24);
+    args.extend([
+        "-o".to_string(),
+        batch_mode_arg(
+            ssh_allow_passphrase_prompt,
+            ssh_password,
+            ssh_key_passphrase,
+        )
+        .to_string(),
+        "-o".to_string(),
+        "ConnectTimeout=10".to_string(),
+        "-o".to_string(),
+        "StrictHostKeyChecking=accept-new".to_string(),
+    ]);
+
+    if via_forward || connect_port != DEFAULT_SSH_PORT {
+        args.push("-p".to_string());
+        args.push(connect_port.to_string());
+    }
+
+    if via_forward {
+        args.push("-o".to_string());
+        args.push(format!("Hostname={}", connect_host));
+        args.push("-o".to_string());
+        args.push("ProxyJump=none".to_string());
+        args.push("-o".to_string());
+        args.push("ProxyCommand=none".to_string());
+        args.push("-o".to_string());
+        args.push(host_key_alias_arg(ssh_host, ssh_port));
+    }
+
+    if let Some(key) = ssh_key_file.filter(|k| !k.trim().is_empty()) {
+        args.push("-o".to_string());
+        args.push("IdentitiesOnly=yes".to_string());
+        args.push("-i".to_string());
+        args.push(key.to_string());
+    }
+
+    args.push(destination);
+    args.push("exit".to_string());
+    args
+}
+
 /// Test SSH connection using system ssh command (supports ~/.ssh/config)
+#[allow(clippy::too_many_arguments)]
 fn test_ssh_connection_system(
     ssh_host: &str,
     ssh_port: u16,
@@ -917,41 +1010,22 @@ fn test_ssh_connection_system(
     ssh_key_passphrase: Option<&str>,
     ssh_allow_passphrase_prompt: bool,
     askpass_server: Option<crate::askpass::AskpassServer>,
+    connect_host: &str,
+    connect_port: u16,
 ) -> Result<String, String> {
     eprintln!("[SSH Test] Using system SSH (supports ~/.ssh/config)");
 
-    // Create owned strings to avoid lifetime issues
-    let port_string = ssh_port.to_string();
-    let destination = format!("{}@{}", ssh_user, ssh_host);
-
-    let mut args = Vec::with_capacity(16);
-    args.extend([
-        "-o",
-        batch_mode_arg(
-            ssh_allow_passphrase_prompt,
-            ssh_password,
-            ssh_key_passphrase,
-        ),
-        "-o",
-        "ConnectTimeout=10",
-        "-o",
-        "StrictHostKeyChecking=accept-new",
-    ]);
-
-    if ssh_port != DEFAULT_SSH_PORT {
-        args.push("-p");
-        args.push(&port_string);
-    }
-
-    if let Some(key) = ssh_key_file.filter(|k| !k.trim().is_empty()) {
-        args.push("-o");
-        args.push("IdentitiesOnly=yes");
-        args.push("-i");
-        args.push(key);
-    }
-
-    args.push(&destination);
-    args.push("exit");
+    let args = build_test_ssh_system_args(
+        ssh_host,
+        ssh_port,
+        ssh_user,
+        ssh_password,
+        ssh_key_file,
+        ssh_key_passphrase,
+        ssh_allow_passphrase_prompt,
+        connect_host,
+        connect_port,
+    );
 
     eprintln!("[SSH Test] Executing: ssh {:?}", args);
 
@@ -991,6 +1065,7 @@ fn test_ssh_connection_system(
 }
 
 /// Async helper for testing SSH connection
+#[allow(clippy::too_many_arguments)]
 async fn test_ssh_connection_russh_async(
     ssh_host: &str,
     ssh_port: u16,
@@ -998,9 +1073,11 @@ async fn test_ssh_connection_russh_async(
     ssh_password: Option<&str>,
     ssh_key_file: Option<&str>,
     ssh_key_passphrase: Option<&str>,
+    connect_host: &str,
+    connect_port: u16,
 ) -> Result<String, String> {
     let config = Arc::new(client::Config::default());
-    let addr = format!("{}:{}", ssh_host, ssh_port);
+    let addr = format!("{}:{}", connect_host, connect_port);
     let mut handle = client::connect(
         config,
         addr,
@@ -1040,6 +1117,7 @@ async fn test_ssh_connection_russh_async(
 }
 
 /// Test SSH connection using russh (for password authentication)
+#[allow(clippy::too_many_arguments)]
 fn test_ssh_connection_russh(
     ssh_host: &str,
     ssh_port: u16,
@@ -1047,6 +1125,8 @@ fn test_ssh_connection_russh(
     ssh_password: Option<&str>,
     ssh_key_file: Option<&str>,
     ssh_key_passphrase: Option<&str>,
+    connect_host: &str,
+    connect_port: u16,
 ) -> Result<String, String> {
     eprintln!("[SSH Test] Using russh for authentication");
 
@@ -1056,6 +1136,7 @@ fn test_ssh_connection_russh(
     let ssh_password = ssh_password.map(|s| s.to_string());
     let ssh_key_file = ssh_key_file.map(|s| s.to_string());
     let ssh_key_passphrase = ssh_key_passphrase.map(|s| s.to_string());
+    let connect_host = connect_host.to_string();
 
     // Use std::thread::spawn to run in a completely separate OS thread
     // This avoids any Tokio runtime nesting issues
@@ -1069,6 +1150,8 @@ fn test_ssh_connection_russh(
             ssh_password.as_deref(),
             ssh_key_file.as_deref(),
             ssh_key_passphrase.as_deref(),
+            &connect_host,
+            connect_port,
         ))
     })
     .join()
@@ -1378,6 +1461,7 @@ mod tests {
                 local_port: 0,
                 socks5_credentials: None,
                 generation: next_generation(),
+                parent_hops: Vec::new(),
                 backend: TunnelBackend::SystemSsh(Arc::new(Mutex::new(child))),
             };
             assert!(tunnel.is_alive());
@@ -1619,6 +1703,69 @@ mod tests {
                 password_for_prompt("Verification code:", "account-secret"),
                 ""
             );
+        }
+    }
+
+    mod test_ssh_system_args_tests {
+        use super::*;
+
+        #[test]
+        fn test_direct_connection_omits_host_key_alias() {
+            let args = build_test_ssh_system_args(
+                "bastion.internal",
+                22,
+                "deploy",
+                None,
+                None,
+                None,
+                false,
+                "bastion.internal",
+                22,
+            );
+            assert!(!args.iter().any(|a| a.starts_with("HostKeyAlias=")));
+            assert!(args.contains(&"deploy@bastion.internal".to_string()));
+        }
+
+        #[test]
+        fn test_forwarded_jump_hop_dials_local_port_with_host_key_alias() {
+            let args = build_test_ssh_system_args(
+                "db-bastion.internal",
+                22,
+                "deploy",
+                None,
+                Some("/home/u/.ssh/id_ed25519"),
+                None,
+                false,
+                "127.0.0.1",
+                54321,
+            );
+            assert!(args.contains(&"-p".to_string()));
+            assert!(args.contains(&"54321".to_string()));
+            assert!(args.contains(&"Hostname=127.0.0.1".to_string()));
+            assert!(args.contains(&"ProxyJump=none".to_string()));
+            assert!(args.contains(&"ProxyCommand=none".to_string()));
+            assert!(args.contains(&"HostKeyAlias=db-bastion.internal".to_string()));
+            assert!(args.contains(&"deploy@db-bastion.internal".to_string()));
+        }
+
+        #[test]
+        fn test_forwarded_jump_hop_preserves_non_default_port_in_host_key_alias() {
+            let args = build_test_ssh_system_args(
+                "db-bastion.internal",
+                2222,
+                "deploy",
+                None,
+                Some("/home/u/.ssh/id_ed25519"),
+                None,
+                false,
+                "127.0.0.1",
+                54321,
+            );
+            assert!(args.contains(&"-p".to_string()));
+            assert!(args.contains(&"54321".to_string()));
+            assert!(args.contains(&"Hostname=127.0.0.1".to_string()));
+            assert!(args.contains(&"HostKeyAlias=[db-bastion.internal]:2222".to_string()));
+            assert!(args.contains(&"deploy@db-bastion.internal".to_string()));
         }
     }
 }

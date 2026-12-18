@@ -29,6 +29,12 @@
       "module": "ui/save-file.js",
       "api_version": "0.4.2",
       "order": 1
+    },
+    {
+      "slot": "explorer.table.context-menu.items",
+      "module": "ui/save-file.js",
+      "driver": "sqlite",
+      "api_version": "0.4.2"
     }
   ]
 }

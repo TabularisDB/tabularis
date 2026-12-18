@@ -113,6 +113,8 @@ export interface DialectOptions {
      * of what follows.
      */
     readonly lineCommentRequiresSpace: boolean;
+    /** Whether a bare CR ends a line comment (LF always does). */
+    readonly lineCommentEndsOnCR: boolean;
     /**
      * Triple-quoted `'''…'''` and `"""…"""` strings that may span lines
      * (GoogleSQL), for the `'` and `"` quotes of kind `string`. Escapes follow
@@ -146,6 +148,12 @@ export interface DialectOptions {
      * `BEGIN ATOMIC … END`: a `;` inside the body does not end the statement.
      */
     readonly atomicBodies: boolean;
+    /**
+     * MySQL stored program bodies, `CREATE PROCEDURE | FUNCTION | TRIGGER |
+     * EVENT … BEGIN … END`: a `;` inside the body does not end the statement,
+     * so the routine runs as one without a `DELIMITER` change.
+     */
+    readonly routineBodies: boolean;
 }
 
 /**
@@ -188,12 +196,14 @@ const POSTGRES: DialectOptions = {
     executableComments: false,
     nestedBlockComments: true,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: true,
+    routineBodies: false,
 };
 
 const MYSQL: DialectOptions = {
@@ -215,12 +225,14 @@ const MYSQL: DialectOptions = {
     executableComments: true,
     nestedBlockComments: false,
     lineCommentRequiresSpace: true,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: false,
+    routineBodies: true,
 };
 
 const MSSQL: DialectOptions = {
@@ -247,12 +259,14 @@ const MSSQL: DialectOptions = {
     // T-SQL block comments nest (documented behavior).
     nestedBlockComments: true,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: false,
+    routineBodies: false,
 };
 
 const SQLITE: DialectOptions = {
@@ -275,12 +289,14 @@ const SQLITE: DialectOptions = {
     executableComments: false,
     nestedBlockComments: false,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: false,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
     psqlBlocks: false,
     triggerBodies: true,
     atomicBodies: false,
+    routineBodies: false,
 };
 
 const ORACLE: DialectOptions = {
@@ -298,12 +314,14 @@ const ORACLE: DialectOptions = {
     executableComments: false,
     nestedBlockComments: false,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: false,
+    routineBodies: false,
 };
 
 const GENERIC: DialectOptions = {
@@ -321,12 +339,14 @@ const GENERIC: DialectOptions = {
     executableComments: false,
     nestedBlockComments: false,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
     psqlBlocks: false,
     triggerBodies: false,
     atomicBodies: false,
+    routineBodies: false,
 };
 
 const DIALECT_TABLE: Readonly<Record<Dialect, DialectOptions>> = {
@@ -416,5 +436,6 @@ export function scanNonCodeSpans(sql: string, dialect?: DialectInput): NonCodeSp
 }
 
 export {isSelect, returnsResultSet, isExplainable, stripLeadingComments} from './classify';
+export {skipTrivia} from './scriptBlocks';
 
 export {findStatementAtOffset, findNextStatementStart} from './statementAt';
