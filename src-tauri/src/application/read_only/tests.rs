@@ -185,6 +185,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
         None,
         None,
         None,
+        false,
         None,
     )
     .await
@@ -206,6 +207,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
             None,
             None,
             None,
+            false,
             None
         )
         .await
@@ -224,6 +226,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
         None,
         None,
         None,
+        false,
         None,
         None,
     )
@@ -243,6 +246,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
         None,
         None,
         None,
+        false,
         None,
         None
     )
@@ -477,6 +481,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
             None,
             None,
             None,
+            false,
             None,
         )
         .await
@@ -509,6 +514,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
             None,
             None,
             None,
+            false,
             None,
         )
         .await
@@ -535,10 +541,10 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
             tokio::task::yield_now().await;
         }
 
-        let driver = std::sync::Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-        let session =
-            crate::application::query_sessions::register(None, "protected", "tab", driver);
-        crate::application::query_sessions::report(&runtime, None, "protected", Some("tab"), true);
+        // A tab run leaves a transaction open, which holds the grant.
+        let driver: std::sync::Arc<dyn crate::drivers::driver_trait::DatabaseDriver> =
+            std::sync::Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+        report_tab_run(&runtime, driver.clone(), true);
         unlock::set_now_for_test(Some(unlock::unix(2_000)));
         unlock::execute(
             &runtime,
@@ -564,6 +570,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
             None,
             None,
             None,
+            false,
             None,
         )
         .await
@@ -576,8 +583,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
         .await
         .unwrap();
         assert!(deferred.active && deferred.held_for_transaction);
-        crate::application::query_sessions::report(&runtime, None, "protected", Some("tab"), false);
-        drop(session);
+        report_tab_run(&runtime, driver, false);
         let locked_after_query =
             unlock::execute(&runtime, "protected", unlock::WriteUnlockCommand::Status)
                 .await
@@ -587,4 +593,22 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
     .await;
 
     unlock::clear_grants_for_test();
+}
+
+/// Run a statement in the `protected` connection's tab and report whether it
+/// left a transaction open.
+fn report_tab_run(
+    runtime: &crate::runtime::RuntimeContext,
+    driver: std::sync::Arc<dyn crate::drivers::driver_trait::DatabaseDriver>,
+    in_transaction: bool,
+) {
+    let run = crate::application::query_sessions::register(None, "protected", "tab", driver, false)
+        .unwrap();
+    crate::application::query_sessions::report(
+        runtime,
+        run,
+        Some(in_transaction),
+        Default::default(),
+        Default::default(),
+    );
 }

@@ -9,6 +9,7 @@ import {loadResultChart} from '@/components/ui/loadResultChart';
 import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
 import {serializePkKey} from '@/utils/dataGrid';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
+import {recordTabTransactionState, resetTabTransactions} from '@/hooks/useTabTransactions';
 import type {Tab, QueryResult} from '@/types/editor';
 import {preloadChartOnPointerEnter} from '../helpers/resultChart';
 
@@ -18,7 +19,12 @@ const mocks = vi.hoisted(() => ({
     noop: vi.fn(),
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
-    capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'},
+    capabilities: {
+        schemas: true,
+        sql_dialect: 'postgresql',
+        identifier_quote: '"',
+        manual_commit: true,
+    },
     driver: {id: 'postgres', is_builtin: true},
     t: (key: string, options?: Record<string, unknown>) =>
         key === 'toolbar.autoRefresh.failed' ? String(options?.error) : key,
@@ -402,6 +408,81 @@ describe('Editor data toolbar in chart view', () => {
         expectGridOnlyActions(false);
         expect(screen.queryByTitle('editor.submitChanges')).not.toBeInTheDocument();
         expect(screen.queryByTitle('editor.undoGridEdit')).not.toBeInTheDocument();
+    });
+});
+
+describe('Editor grid edits in a Manual commit tab', () => {
+    beforeEach(() => {
+        resetResultChartStates();
+    });
+
+    // The save shortcut must not outlive a test that failed before its end.
+    afterEach(() => {
+        mocks.noop.mockReset();
+    });
+
+    // Staged before the tab went Manual, or restored by Undo since.
+    const manualTab = (): Tab => ({...consoleTab(), transactionMode: 'manual'});
+
+    it('offers no Submit, which would commit outside the transaction', () => {
+        render(<Harness initialTabs={[manualTab()]} />);
+
+        expect(screen.getByText('editor.transaction.gridReadOnly')).toBeInTheDocument();
+        expect(screen.queryByTitle('editor.submitChanges')).not.toBeInTheDocument();
+        expect(screen.getByTitle('editor.rollbackChanges')).toBeInTheDocument();
+    });
+
+    const pressSave = async () => {
+        mocks.client.call.mockClear();
+        fireEvent.keyDown(window, {key: 's', ctrlKey: true});
+        await act(async () => {});
+    };
+    const saveShortcut = (_event: unknown, action: unknown) => action === 'save_grid_changes';
+    // Applies to every staged edit, whatever row is selected.
+    const applyToAll = () =>
+        fireEvent.click(screen.getByRole('checkbox', {name: 'editor.applyToAll'}));
+
+    it('submits staged edits with the save shortcut in auto-commit', async () => {
+        mocks.noop.mockImplementation(saveShortcut);
+        render(<Harness initialTabs={[consoleTab()]} />);
+        applyToAll();
+
+        await pressSave();
+
+        expect(mocks.client.call).toHaveBeenCalledWith('update_record', expect.anything());
+    });
+
+    it('does not submit an edit that Undo restored in Manual commit', async () => {
+        mocks.noop.mockImplementation(saveShortcut);
+        render(<Harness initialTabs={[consoleTab()]} />);
+        applyToAll();
+        fireEvent.click(screen.getByTitle('editor.rollbackChanges'));
+        fireEvent.click(screen.getByRole('button', {name: 'editor.transaction.manualCommit'}));
+        fireEvent.click(screen.getByTitle('editor.undoGridEdit'));
+        expect(JSON.stringify(readTab('console-1').pendingChanges)).toContain('revenue');
+
+        await pressSave();
+
+        expect(mocks.client.call).not.toHaveBeenCalledWith('update_record', expect.anything());
+    });
+
+    it('offers no Submit in an auto-commit tab that holds a transaction', () => {
+        // A rerun closed while it ran opened it after the switch went to Auto.
+        recordTabTransactionState({
+            session_id: 'console-1',
+            connection_id: 'connection-1',
+            in_transaction: true,
+            pending_statements: 1,
+        });
+        render(<Harness initialTabs={[consoleTab()]} />);
+
+        expect(screen.queryByTitle('editor.submitChanges')).not.toBeInTheDocument();
+        act(() => resetTabTransactions());
+    });
+
+    it('keeps Submit in an auto-commit tab', () => {
+        render(<Harness initialTabs={[consoleTab()]} />);
+        expect(screen.getByTitle('editor.submitChanges')).toBeInTheDocument();
     });
 });
 

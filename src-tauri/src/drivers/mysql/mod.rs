@@ -1920,7 +1920,9 @@ pub async fn execute_in_transaction(
     let mut preflight_text = text;
     if text.enabled {
         let killer = run.killer();
-        match cancel::within_query_timeout(params, killer, conn_no_backslash_escapes(run.conn())).await? {
+        match cancel::within_query_timeout(params, killer, conn_no_backslash_escapes(run.conn()))
+            .await?
+        {
             Ok(no_bs) => preflight_text.no_backslash_escapes = no_bs,
             Err(error) => {
                 run.release();
@@ -2665,6 +2667,8 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    // Comes with tab sessions for this driver (#1745).
+                    manual_commit: false,
                     table_copy: false,
                     transactional_batch: true,
                     table_export: None,

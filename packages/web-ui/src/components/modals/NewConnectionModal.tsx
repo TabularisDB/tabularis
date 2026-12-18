@@ -35,6 +35,7 @@ import {
 import {TagSelector} from './NewConnectionModal/TagSelector';
 import {EnvironmentSelect} from './NewConnectionModal/EnvironmentSelect';
 import {McpApprovalSelect} from './NewConnectionModal/McpApprovalSelect';
+import {TransactionModeSelect} from './NewConnectionModal/TransactionModeSelect';
 import {UpdateTooltip} from '@/components/ui/UpdateTooltip';
 import type {McpApprovalMode} from '@/types/ai';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
@@ -98,7 +99,8 @@ import {
     supportsQueryTimeout,
 } from '@/utils/driverCapabilities';
 import {toErrorMessage} from '@/utils/errors';
-import {supportsReadOnlyQueries} from '@/utils/connectionPolicy';
+import {effectiveConnectionCapabilities, supportsReadOnlyQueries} from '@/utils/connectionPolicy';
+import {manualCommitSupport, type TransactionMode} from '@/utils/transactionMode';
 import {classifyConnectionError, type ClassifiedConnectionError} from '@/utils/connectionErrors';
 import {ConnectionDiagnosticsModal} from './connection/ConnectionDiagnosticsModal';
 import {testStepLabelKey, type ConnectionTestLogEntry} from '@/utils/connectionTest';
@@ -161,6 +163,7 @@ const paradigmAccent = (p: string): string => PARADIGM_ACCENT[p] ?? '#64748b';
 interface ConnectionParams {
     driver: string;
     read_only?: boolean;
+    transaction_mode?: TransactionMode;
     mcp_approval_mode?: McpApprovalMode | null;
     mcp_skip_read_only_transaction?: boolean;
     host?: string;
@@ -2580,6 +2583,7 @@ export const NewConnectionModal = ({
                       ...initialConnection?.params,
                       driver,
                       mcp_approval_mode: formData.mcp_approval_mode,
+                      transaction_mode: formData.transaction_mode,
                       // Initialization projects multi-database selections into UI state;
                       // provider metadata edits must keep the original binding intact.
                       database: initialConnection?.params.database ?? formData.database,
@@ -3627,6 +3631,19 @@ export const NewConnectionModal = ({
         />
     );
 
+    const transactionModeField = (
+        <TransactionModeSelect
+            value={formData.transaction_mode}
+            support={manualCommitSupport(
+                effectiveConnectionCapabilities(
+                    activeDriver?.capabilities ?? null,
+                    formData.read_only,
+                ),
+            )}
+            onChange={(mode) => updateField('transaction_mode', mode)}
+        />
+    );
+
     // ── rendered Advanced tab content (driver-specific options + startup SQL) ──
     const advancedTabContent = (
         <div className="space-y-4">
@@ -3656,6 +3673,7 @@ export const NewConnectionModal = ({
                     )}
                 </p>
             </div>
+            {transactionModeField}
             {mcpApprovalField}
             {localAdmin && driver === 'mysql' && (
                 <div className="space-y-1">
@@ -5479,7 +5497,10 @@ export const NewConnectionModal = ({
                                 sshTabContent
                             ) : activeTab === 'advanced' ? (
                                 hasPluginSetup ? (
-                                    mcpApprovalField
+                                    <div className="space-y-4">
+                                        {transactionModeField}
+                                        {mcpApprovalField}
+                                    </div>
                                 ) : (
                                     advancedTabContent
                                 )
