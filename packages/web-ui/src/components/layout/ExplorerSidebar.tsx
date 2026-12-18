@@ -87,6 +87,7 @@ import {SchemaModal} from '@/components/modals/SchemaModal';
 import {SchemaNotesModal} from '@/components/modals/SchemaNotesModal';
 import {LocalRelationshipsModal} from '@/components/modals/LocalRelationshipsModal';
 import {resolveCanonicalRelationshipScope} from '@/utils/localRelationships';
+import {buildTableSchemaDiagramRouteParams} from '@/utils/schemaDiagram';
 import {CreateTableModal} from '@/components/modals/CreateTableModal';
 import {CreateContainerModal} from '@/components/modals/CreateContainerModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -1544,18 +1545,18 @@ export const ExplorerSidebar = ({
                                                 <button
                                                     onClick={async () => {
                                                         try {
-                                                            await openSchemaDiagram({
-                                                                connectionId:
-                                                                    activeConnectionId || '',
-                                                                connectionName:
-                                                                    activeConnectionName ||
-                                                                    'Unknown',
-                                                                databaseName:
-                                                                    activeDatabaseName || 'Unknown',
-                                                                ...(activeSchema
-                                                                    ? {schema: activeSchema}
-                                                                    : {}),
-                                                            });
+                                                            await openSchemaDiagram(
+                                                                buildTableSchemaDiagramRouteParams({
+                                                                    connectionId:
+                                                                        activeConnectionId || '',
+                                                                    connectionName:
+                                                                        activeConnectionName ||
+                                                                        'Unknown',
+                                                                    activeDatabaseName,
+                                                                    ctxSchema: activeSchema,
+                                                                    isFlatMultiDb: isMultiDb,
+                                                                }),
+                                                            );
                                                         } catch (e) {
                                                             console.error(
                                                                 'Failed to open ER Diagram window:',
@@ -1643,13 +1644,16 @@ export const ExplorerSidebar = ({
                                     <button
                                         onClick={async () => {
                                             try {
-                                                await openSchemaDiagram({
-                                                    connectionId: activeConnectionId || '',
-                                                    connectionName:
-                                                        activeConnectionName || 'Unknown',
-                                                    databaseName: activeDatabaseName || 'Unknown',
-                                                    ...(activeSchema ? {schema: activeSchema} : {}),
-                                                });
+                                                await openSchemaDiagram(
+                                                    buildTableSchemaDiagramRouteParams({
+                                                        connectionId: activeConnectionId || '',
+                                                        connectionName:
+                                                            activeConnectionName || 'Unknown',
+                                                        activeDatabaseName,
+                                                        ctxSchema: activeSchema,
+                                                        isFlatMultiDb: isMultiDb,
+                                                    }),
+                                                );
                                             } catch (e) {
                                                 console.error(
                                                     'Failed to open ER Diagram window:',
@@ -4047,22 +4051,20 @@ export const ExplorerSidebar = ({
                                                 icon: Network,
                                                 action: async () => {
                                                     try {
-                                                        await openSchemaDiagram({
-                                                            connectionId: activeConnectionId || '',
-                                                            connectionName:
-                                                                activeConnectionName || 'Unknown',
-                                                            databaseName:
-                                                                ctxDatabase ||
-                                                                activeDatabaseName ||
-                                                                'Unknown',
-                                                            focusTable: contextMenu.id,
-                                                            ...(ctxSchema
-                                                                ? {schema: ctxSchema}
-                                                                : {}),
-                                                            ...(ctxDatabase
-                                                                ? {database: ctxDatabase}
-                                                                : {}),
-                                                        });
+                                                        await openSchemaDiagram(
+                                                            buildTableSchemaDiagramRouteParams({
+                                                                connectionId:
+                                                                    activeConnectionId || '',
+                                                                connectionName:
+                                                                    activeConnectionName ||
+                                                                    'Unknown',
+                                                                tableName: contextMenu.id,
+                                                                activeDatabaseName,
+                                                                ctxDatabase,
+                                                                ctxSchema,
+                                                                isFlatMultiDb: isMultiDb,
+                                                            }),
+                                                        );
                                                     } catch (e) {
                                                         console.error(
                                                             'Failed to open ER Diagram window:',

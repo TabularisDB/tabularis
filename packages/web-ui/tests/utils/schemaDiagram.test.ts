@@ -1,5 +1,6 @@
 import {describe, it, expect, beforeEach} from 'vitest';
 import {
+    buildTableSchemaDiagramRouteParams,
     parseConnectionParams,
     formatDiagramTitle,
     isFullscreenActive,
@@ -8,6 +9,7 @@ import {
     resolveDiagramSchema,
     type ConnectionParams,
 } from '@/utils/schemaDiagram';
+import {resolveCanonicalRelationshipScope} from '@/utils/localRelationships';
 
 describe('schemaDiagram', () => {
     describe('resolveDiagramSchema', () => {
@@ -225,6 +227,124 @@ describe('schemaDiagram', () => {
             // Negative edges don't make sense, but function should still work
             expect(shouldAnimateEdges(-1)).toBe(true);
             expect(shouldAnimateEdges(-100)).toBe(true);
+        });
+    });
+
+    describe('buildTableSchemaDiagramRouteParams and canonical scope consistency', () => {
+        it('omits schema for flat multi-db MySQL and matches sidebar/grid canonical scope', () => {
+            const routeParams = buildTableSchemaDiagramRouteParams({
+                connectionId: 'conn-1',
+                connectionName: 'MySQL Multi',
+                tableName: 'orders',
+                activeDatabaseName: 'shop',
+                ctxSchema: 'billing',
+                isFlatMultiDb: true,
+            });
+            expect(routeParams).toEqual({
+                connectionId: 'conn-1',
+                connectionName: 'MySQL Multi',
+                databaseName: 'billing',
+                focusTable: 'orders',
+            });
+            expect(routeParams.schema).toBeUndefined();
+
+            // SchemaDiagramPage derives isSchemaCapable from initialSchema
+            const isSchemaCapable = !!routeParams.schema;
+            const diagramScope = resolveCanonicalRelationshipScope({
+                database: routeParams.database,
+                activeDatabaseName: routeParams.databaseName,
+                schema: isSchemaCapable ? routeParams.schema : undefined,
+                isFlatMultiDb: false,
+            });
+            const gridScope = resolveCanonicalRelationshipScope({
+                activeDatabaseName: 'shop',
+                schema: 'billing',
+                isFlatMultiDb: true,
+            });
+            expect(diagramScope).toEqual({database: 'billing'});
+            expect(diagramScope).toEqual(gridScope);
+        });
+
+        it('preserves schema and database for schema-capable connections', () => {
+            const routeParams = buildTableSchemaDiagramRouteParams({
+                connectionId: 'conn-2',
+                connectionName: 'Postgres',
+                tableName: 'orders',
+                activeDatabaseName: 'app_db',
+                ctxDatabase: 'analytics_db',
+                ctxSchema: 'sales',
+                isFlatMultiDb: false,
+            });
+            expect(routeParams).toEqual({
+                connectionId: 'conn-2',
+                connectionName: 'Postgres',
+                databaseName: 'analytics_db',
+                database: 'analytics_db',
+                schema: 'sales',
+                focusTable: 'orders',
+            });
+            const diagramScope = resolveCanonicalRelationshipScope({
+                database: routeParams.database,
+                activeDatabaseName: routeParams.databaseName,
+                schema: routeParams.schema,
+                isFlatMultiDb: false,
+            });
+            const gridScope = resolveCanonicalRelationshipScope({
+                database: 'analytics_db',
+                activeDatabaseName: 'app_db',
+                schema: 'sales',
+                isFlatMultiDb: false,
+            });
+            expect(diagramScope).toEqual({database: 'analytics_db', schema: 'sales'});
+            expect(diagramScope).toEqual(gridScope);
+        });
+
+        it('matches single-selected-database MySQL and SQLite canonical scopes', () => {
+            const mysqlSingle = buildTableSchemaDiagramRouteParams({
+                connectionId: 'conn-3',
+                connectionName: 'MySQL Single',
+                tableName: 'orders',
+                activeDatabaseName: 'shop',
+                isFlatMultiDb: false,
+            });
+            expect(mysqlSingle.schema).toBeUndefined();
+            expect(
+                resolveCanonicalRelationshipScope({
+                    activeDatabaseName: mysqlSingle.databaseName,
+                    isFlatMultiDb: false,
+                }),
+            ).toEqual({database: 'shop'});
+        });
+
+        it('builds header diagram route params without focusTable for flat multi-db MySQL and schema-capable connections', () => {
+            const mysqlHeader = buildTableSchemaDiagramRouteParams({
+                connectionId: 'conn-4',
+                connectionName: 'MySQL Multi',
+                activeDatabaseName: 'shop',
+                ctxSchema: 'billing',
+                isFlatMultiDb: true,
+            });
+            expect(mysqlHeader).toEqual({
+                connectionId: 'conn-4',
+                connectionName: 'MySQL Multi',
+                databaseName: 'billing',
+            });
+            expect(mysqlHeader.schema).toBeUndefined();
+            expect(mysqlHeader.focusTable).toBeUndefined();
+
+            const postgresHeader = buildTableSchemaDiagramRouteParams({
+                connectionId: 'conn-5',
+                connectionName: 'Postgres',
+                activeDatabaseName: 'app_db',
+                ctxSchema: 'public',
+                isFlatMultiDb: false,
+            });
+            expect(postgresHeader).toEqual({
+                connectionId: 'conn-5',
+                connectionName: 'Postgres',
+                databaseName: 'app_db',
+                schema: 'public',
+            });
         });
     });
 });

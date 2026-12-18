@@ -38,7 +38,6 @@ import {McpApprovalSelect} from './NewConnectionModal/McpApprovalSelect';
 import {UpdateTooltip} from '@/components/ui/UpdateTooltip';
 import type {McpApprovalMode} from '@/types/ai';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
-import {hasConnectionServerIdentityChanged} from '@/utils/localRelationships';
 import {useLocalAdminAccess} from '@/hooks/useLocalAdminAccess';
 import {choosePlatformSavePath, choosePlatformServerPath} from '@/platform/dialogs';
 import clsx from 'clsx';
@@ -2742,22 +2741,6 @@ export const NewConnectionModal = ({
                             id: initialConnection.id,
                             appearance: appearancePayload,
                         });
-                        if (
-                            hasConnectionServerIdentityChanged(
-                                initialConnection.params,
-                                updated?.params ?? params,
-                            )
-                        ) {
-                            window.dispatchEvent(
-                                new CustomEvent('tabularis:local-relationships-changed', {
-                                    detail: {connectionId: initialConnection.id},
-                                }),
-                            );
-                            void platform.publishRouteEvent(
-                                'tabularis:local-relationships-changed',
-                                {connectionId: initialConnection.id},
-                            );
-                        }
                     } else {
                         const saved = await client.call('save_connection', {
                             name,

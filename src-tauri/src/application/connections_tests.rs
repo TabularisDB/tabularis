@@ -4338,7 +4338,7 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
 }
 
 #[test]
-fn update_connection_invalidates_local_relationships_only_when_server_identity_changes() {
+fn update_connection_preserves_local_relationships_across_server_edits() {
     let (_temp, runtime, state, _secrets) = fixture_with_secrets();
     let config_dir = runtime.paths.config_dir();
 
@@ -4346,16 +4346,6 @@ fn update_connection_invalidates_local_relationships_only_when_server_identity_c
         &runtime,
         &state,
         "Prod DB".to_string(),
-        connection_params("secret"),
-        PluginSecretChanges::default(),
-        None,
-        None,
-    )
-    .unwrap();
-    let unrelated = save_connection(
-        &runtime,
-        &state,
-        "Other DB".to_string(),
         connection_params("secret"),
         PluginSecretChanges::default(),
         None,
@@ -4373,92 +4363,29 @@ fn update_connection_invalidates_local_relationships_only_when_server_identity_c
         target_column: "code".to_string(),
         name: None,
     };
-    super::local_relationships::create(config_dir, &primary.id, rel_input.clone()).unwrap();
-    super::local_relationships::create(config_dir, &unrelated.id, rel_input).unwrap();
+    crate::application::local_relationships::create(config_dir, &primary.id, rel_input).unwrap();
 
-    // 1. Editing only display name preserves relationships
-    update_connection(
-        &runtime,
-        &state,
-        primary.id.clone(),
-        "Prod DB Renamed".to_string(),
-        connection_params("secret"),
-        PluginSecretChanges::default(),
-        None,
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        super::local_relationships::load(config_dir, &primary.id)
-            .unwrap()
-            .relationships
-            .len(),
-        1
-    );
+    // Changing host, port, unix_socket_path, and driver must not delete saved local relationships.
+    let mut edited_params = connection_params("secret");
+    edited_params.driver = "mysql".to_string();
+    edited_params.host = Some("replacement.internal".to_string());
+    edited_params.port = Some(3307);
+    edited_params.unix_socket_path = Some("/tmp/mysql.sock".to_string());
 
-    // 2. Changing server host clears relationships for that connection only
-    let mut replacement_params = connection_params("secret");
-    replacement_params.host = Some("replacement.internal".to_string());
     update_connection(
         &runtime,
         &state,
         primary.id.clone(),
         "Replacement DB".to_string(),
-        replacement_params,
-        PluginSecretChanges::default(),
-        None,
-        None,
-    )
-    .unwrap();
-    assert!(
-        super::local_relationships::load(config_dir, &primary.id)
-            .unwrap()
-            .relationships
-            .is_empty()
-    );
-    assert_eq!(
-        super::local_relationships::load(config_dir, &unrelated.id)
-            .unwrap()
-            .relationships
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn update_connection_reports_error_when_old_local_relationships_cannot_be_removed() {
-    let (_temp, runtime, state, _secrets) = fixture_with_secrets();
-    let config_dir = runtime.paths.config_dir();
-
-    let primary = save_connection(
-        &runtime,
-        &state,
-        "Prod DB".to_string(),
-        connection_params("secret"),
+        edited_params,
         PluginSecretChanges::default(),
         None,
         None,
     )
     .unwrap();
 
-    // Place a non-empty directory at the sidecar path so fs::remove_file fails.
-    let bad_path = super::local_relationships::relationships_path(config_dir, &primary.id).unwrap();
-    std::fs::create_dir_all(bad_path.join("nested")).unwrap();
-
-    let mut replacement_params = connection_params("secret");
-    replacement_params.host = Some("replacement.internal".to_string());
-    let result = update_connection(
-        &runtime,
-        &state,
-        primary.id,
-        "Replacement DB".to_string(),
-        replacement_params,
-        PluginSecretChanges::default(),
-        None,
-        None,
-    );
-    assert!(result.is_err());
-    assert!(result
-        .unwrap_err()
-        .contains("failed to clear local relationships"));
+    let loaded = crate::application::local_relationships::load(config_dir, &primary.id).unwrap();
+    assert_eq!(loaded.relationships.len(), 1);
+    assert_eq!(loaded.relationships[0].source_table, "orders");
+    assert_eq!(loaded.relationships[0].target_table, "customers");
 }

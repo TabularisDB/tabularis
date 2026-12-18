@@ -178,14 +178,17 @@ const LocalRelationshipsModalContent = ({
         (next: LocalRelationship[]) => {
             setLoadedRelationships(next);
             onRelationshipsChange?.(next);
-            window.dispatchEvent(
-                new CustomEvent('tabularis:local-relationships-changed', {
-                    detail: {connectionId},
-                }),
-            );
-            void platform?.publishRouteEvent('tabularis:local-relationships-changed', {
-                connectionId,
-            });
+            if (typeof platform?.publishRouteEvent === 'function') {
+                void platform.publishRouteEvent('tabularis:local-relationships-changed', {
+                    connectionId,
+                });
+            } else {
+                window.dispatchEvent(
+                    new CustomEvent('tabularis:local-relationships-changed', {
+                        detail: {connectionId},
+                    }),
+                );
+            }
         },
         [connectionId, onRelationshipsChange, platform],
     );

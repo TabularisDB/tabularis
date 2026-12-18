@@ -39,36 +39,6 @@ export function resolveCanonicalRelationshipScope(params: {
     };
 }
 
-export interface ConnectionServerIdentityInput {
-    driver?: string | null;
-    host?: string | null;
-    port?: number | null;
-    unix_socket_path?: string | null;
-    database?: string | string[] | null;
-}
-
-export function connectionServerIdentity(params: ConnectionServerIdentityInput): string {
-    const driver = (params.driver ?? '').trim();
-    const host = params.host?.trim().toLowerCase() || null;
-    const port = params.port ?? null;
-    const socket = params.unix_socket_path?.trim() || null;
-    let fileTarget: string | null = null;
-    if (!host && port === null && !socket) {
-        const primary = Array.isArray(params.database)
-            ? (params.database[0] ?? '')
-            : (params.database ?? '');
-        fileTarget = primary.trim() || null;
-    }
-    return JSON.stringify([driver, host, port, socket, fileTarget]);
-}
-
-export function hasConnectionServerIdentityChanged(
-    previous: ConnectionServerIdentityInput,
-    next: ConnectionServerIdentityInput,
-): boolean {
-    return connectionServerIdentity(previous) !== connectionServerIdentity(next);
-}
-
 export function sameDatabaseScope(
     relDatabase: string | undefined,
     activeDatabase: string | null | undefined,

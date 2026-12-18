@@ -1536,38 +1536,6 @@ async fn invalidate_connection_metadata(
     }
 }
 
-fn connection_server_identity(
-    params: &ConnectionParams,
-) -> (
-    String,
-    Option<String>,
-    Option<u16>,
-    Option<String>,
-    Option<String>,
-) {
-    let driver = params.driver.trim().to_string();
-    let host = params
-        .host
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_lowercase);
-    let port = params.port;
-    let unix_socket_path = params
-        .unix_socket_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let file_target = if host.is_none() && port.is_none() && unix_socket_path.is_none() {
-        let primary = params.database.primary().trim().to_string();
-        (!primary.is_empty()).then_some(primary)
-    } else {
-        None
-    };
-    (driver, host, port, unix_socket_path, file_target)
-}
-
 fn update_connection(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
@@ -1578,7 +1546,7 @@ fn update_connection(
     detect_json_in_text_columns: Option<bool>,
     environment: Option<String>,
 ) -> Result<SavedConnection, String> {
-    let (connection, previous_database, server_identity_changed) =
+    let (connection, previous_database) =
         modify_connections_file(runtime, state, |file, writes| {
             let index = file
                 .connections
@@ -1641,12 +1609,9 @@ fn update_connection(
                 environment,
                 managed: existing.managed,
             };
-            let previous_database = existing.params.database.clone();
-            let server_identity_changed =
-                connection_server_identity(&existing.params)
-                    != connection_server_identity(&connection.params);
+            let previous_database = existing.params.database;
             file.connections[index] = connection.clone();
-            Ok((connection, previous_database, server_identity_changed))
+            Ok((connection, previous_database))
         })?;
     if !connection.params.save_in_keychain.unwrap_or(false) {
         for suffix in [DB_SECRET_SUFFIX, SSH_SECRET_SUFFIX, SSH_PASSPHRASE_SUFFIX] {
@@ -1662,17 +1627,6 @@ fn update_connection(
         }
     }
     crate::credential_cache::invalidate_all_for_connection(&state.credential_cache, &connection.id);
-    if server_identity_changed {
-        super::local_relationships::remove_for_connection(
-            runtime.paths.config_dir(),
-            &connection.id,
-        )
-        .map_err(|error| {
-            format!(
-                "Updated connection, but failed to clear local relationships for the previous server: {error}"
-            )
-        })?;
-    }
     if let Some(database) = crate::models::single_db_before_multi_transition(
         &previous_database,
         &connection.params.database,

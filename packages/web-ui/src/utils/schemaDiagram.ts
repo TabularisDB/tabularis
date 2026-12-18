@@ -1,3 +1,5 @@
+import type {SchemaDiagramRouteParams} from '@/routing';
+
 /**
  * Schema Diagram utilities
  * Extracted from SchemaDiagramPage.tsx for testability
@@ -22,6 +24,30 @@ export function parseConnectionParams(searchParams: URLSearchParams): Connection
         connectionId: searchParams.get('connectionId'),
         connectionName: searchParams.get('connectionName') || 'Unknown',
         databaseName: searchParams.get('databaseName') || 'Unknown',
+    };
+}
+
+export function buildTableSchemaDiagramRouteParams(params: {
+    connectionId: string;
+    connectionName: string;
+    tableName?: string;
+    activeDatabaseName?: string | null;
+    ctxDatabase?: string | null;
+    ctxSchema?: string | null;
+    isFlatMultiDb: boolean;
+}): SchemaDiagramRouteParams {
+    const databaseName = params.isFlatMultiDb
+        ? params.ctxSchema || params.ctxDatabase || params.activeDatabaseName || 'Unknown'
+        : params.ctxDatabase || params.activeDatabaseName || 'Unknown';
+    const schema = params.isFlatMultiDb ? undefined : params.ctxSchema || undefined;
+    const database = params.isFlatMultiDb ? undefined : params.ctxDatabase || undefined;
+    return {
+        connectionId: params.connectionId,
+        connectionName: params.connectionName,
+        databaseName,
+        ...(params.tableName ? {focusTable: params.tableName} : {}),
+        ...(schema ? {schema} : {}),
+        ...(database ? {database} : {}),
     };
 }
 

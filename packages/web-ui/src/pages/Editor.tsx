@@ -3799,17 +3799,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [loadLocalRelationships]);
 
     useEffect(() => {
-        const handleChanged = (event: Event) => {
-            const detail = (event as CustomEvent<{connectionId?: string}>).detail;
-            if (!detail?.connectionId || detail.connectionId === activeConnectionId) {
-                loadLocalRelationships();
-            }
-        };
-        window.addEventListener('tabularis:local-relationships-changed', handleChanged);
-
-        let cancelled = false;
-        let unsubscribe: (() => void) | undefined;
         if (typeof platform.subscribeRouteEvent === 'function') {
+            let cancelled = false;
+            let unsubscribe: (() => void) | undefined;
             void platform
                 .subscribeRouteEvent<{connectionId?: string}>(
                     'tabularis:local-relationships-changed',
@@ -3827,12 +3819,22 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         unsubscribe = unsub;
                     }
                 });
+
+            return () => {
+                cancelled = true;
+                unsubscribe?.();
+            };
         }
 
+        const handleChanged = (event: Event) => {
+            const detail = (event as CustomEvent<{connectionId?: string}>).detail;
+            if (!detail?.connectionId || detail.connectionId === activeConnectionId) {
+                loadLocalRelationships();
+            }
+        };
+        window.addEventListener('tabularis:local-relationships-changed', handleChanged);
         return () => {
-            cancelled = true;
             window.removeEventListener('tabularis:local-relationships-changed', handleChanged);
-            unsubscribe?.();
         };
     }, [activeConnectionId, loadLocalRelationships, platform]);
 

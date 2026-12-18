@@ -3,12 +3,10 @@ import type {ForeignKey, TableSchema} from '@/types/editor';
 import type {LocalRelationship} from '@/types/localRelationships';
 import {
     buildNavigableForeignKeysForTable,
-    connectionServerIdentity,
     filterLocalRelationshipsForDiagram,
     filterLocalRelationshipsForDiagramRender,
     filterLocalRelationshipsForTable,
     getLocalRelationshipStatus,
-    hasConnectionServerIdentityChanged,
     localRelationshipToNavigableForeignKey,
     resolveCanonicalRelationshipScope,
     sameDatabaseScope,
@@ -167,54 +165,6 @@ describe('localRelationships', () => {
                 {database: 'shop', schema: 'public'},
             );
             expect(rendered.map((r) => r.id)).toEqual(['rel-same']);
-        });
-
-        it('detects server identity changes while preserving unrelated edits', () => {
-            const base = {
-                driver: 'postgres',
-                host: 'prod-db.internal',
-                port: 5432,
-                database: 'app',
-            };
-            // Display name / credentials / multi-db selection do not change server identity
-            expect(
-                hasConnectionServerIdentityChanged(base, {
-                    ...base,
-                    host: 'PROD-DB.INTERNAL',
-                    database: ['app', 'analytics'],
-                }),
-            ).toBe(false);
-
-            // Changing host, port, or driver changes server identity
-            expect(
-                hasConnectionServerIdentityChanged(base, {
-                    ...base,
-                    host: 'staging-db.internal',
-                }),
-            ).toBe(true);
-            expect(
-                hasConnectionServerIdentityChanged(base, {
-                    ...base,
-                    port: 5433,
-                }),
-            ).toBe(true);
-            expect(
-                hasConnectionServerIdentityChanged(base, {
-                    ...base,
-                    driver: 'mysql',
-                }),
-            ).toBe(true);
-
-            // File-backed driver (SQLite): changing file path changes identity
-            expect(
-                hasConnectionServerIdentityChanged(
-                    {driver: 'sqlite', database: '/data/a.db'},
-                    {driver: 'sqlite', database: '/data/b.db'},
-                ),
-            ).toBe(true);
-            expect(connectionServerIdentity(base)).not.toBe(
-                connectionServerIdentity({...base, host: 'other'}),
-            );
         });
     });
 

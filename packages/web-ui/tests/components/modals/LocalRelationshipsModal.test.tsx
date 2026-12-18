@@ -3,6 +3,8 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {TableSchema} from '@/types/editor';
 import type {LocalRelationship} from '@/types/localRelationships';
 import {LocalRelationshipsModal} from '@/components/modals/LocalRelationshipsModal';
+import {PlatformCapabilitiesContext} from '@/contexts/PlatformCapabilitiesContext';
+import type {PlatformCapabilities} from '@/platform/capabilities';
 
 const mocks = vi.hoisted(() => ({
     clientCall: vi.fn(),
@@ -273,5 +275,41 @@ describe('LocalRelationshipsModal', () => {
                 }),
             }),
         );
+    });
+
+    it('publishes only via platform route events when platform capabilities are present', async () => {
+        const publishRouteEvent = vi.fn().mockResolvedValue(undefined);
+        const windowListener = vi.fn();
+        window.addEventListener('tabularis:local-relationships-changed', windowListener);
+
+        mocks.clientCall.mockResolvedValue({relationships: []});
+        try {
+            render(
+                <PlatformCapabilitiesContext.Provider
+                    value={{publishRouteEvent} as unknown as PlatformCapabilities}
+                >
+                    <LocalRelationshipsModal
+                        isOpen={true}
+                        onClose={() => {}}
+                        connectionId="conn-1"
+                        database="shop"
+                        schema="public"
+                        tables={TABLES}
+                        relationships={[EXISTING]}
+                    />
+                </PlatformCapabilitiesContext.Provider>,
+            );
+
+            fireEvent.click(screen.getByRole('button', {name: 'localRelationships.delete'}));
+            await waitFor(() =>
+                expect(publishRouteEvent).toHaveBeenCalledWith(
+                    'tabularis:local-relationships-changed',
+                    {connectionId: 'conn-1'},
+                ),
+            );
+            expect(windowListener).not.toHaveBeenCalled();
+        } finally {
+            window.removeEventListener('tabularis:local-relationships-changed', windowListener);
+        }
     });
 });
