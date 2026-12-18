@@ -6,6 +6,15 @@ fn preview(sql: &str) -> PreviewQuery {
     build(&statement, 100).unwrap_or_else(|e| panic!("{sql}: {e}"))
 }
 
+/// The statement around a sample: the count of `source` beside the sample rows.
+fn counted(source: &str, sample: &str) -> String {
+    format!(
+        "SELECT \"counted\".\"matching_rows\", \"sample\".* \
+         FROM (SELECT pg_catalog.count(*) AS \"matching_rows\" FROM {source}) AS \"counted\" \
+         LEFT JOIN ({sample}) AS \"sample\" ON TRUE"
+    )
+}
+
 fn rejection(sql: &str) -> Rejection {
     match parse(sql).and_then(|statement| build(&statement, 100)) {
         Ok(query) => panic!("{sql} was accepted as {}", query.sql),
@@ -18,9 +27,12 @@ fn update_shows_current_and_proposed_values_side_by_side() {
     let query = preview("UPDATE public.orders SET status = 'paid' WHERE id = 42");
     assert_eq!(
         query.sql,
-        "SELECT \"status\" AS \"status (current)\", 'paid' AS \"status (proposed)\", \
-         \"orders\".* FROM \"public\".\"orders\" \
-         WHERE (\"id\" OPERATOR(pg_catalog.=) 42) LIMIT 101"
+        counted(
+            "\"public\".\"orders\" WHERE (\"id\" OPERATOR(pg_catalog.=) 42)",
+            "SELECT \"status\" AS \"status (current)\", 'paid' AS \"status (proposed)\", \
+             \"orders\".* FROM \"public\".\"orders\" \
+             WHERE (\"id\" OPERATOR(pg_catalog.=) 42) LIMIT 100"
+        )
     );
     assert_eq!(query.assigned_columns, vec!["status"]);
     assert!(query.has_filter);
@@ -31,8 +43,11 @@ fn delete_selects_the_targeted_rows() {
     let query = preview("delete from orders where status = 'void';");
     assert_eq!(
         query.sql,
-        "SELECT \"orders\".* FROM \"orders\" \
-         WHERE (\"status\" OPERATOR(pg_catalog.=) 'void') LIMIT 101"
+        counted(
+            "\"orders\" WHERE (\"status\" OPERATOR(pg_catalog.=) 'void')",
+            "SELECT \"orders\".* FROM \"orders\" \
+             WHERE (\"status\" OPERATOR(pg_catalog.=) 'void') LIMIT 100"
+        )
     );
     assert!(query.assigned_columns.is_empty());
 }
@@ -44,17 +59,42 @@ fn a_statement_without_where_is_flagged() {
 }
 
 #[test]
-fn the_limit_fetches_one_extra_row_to_detect_truncation() {
+fn the_limit_applies_to_the_sample_and_not_to_the_count() {
     let statement = parse("DELETE FROM t").unwrap();
-    assert!(build(&statement, 5).unwrap().sql.ends_with(" LIMIT 6"));
+    assert_eq!(
+        build(&statement, 5).unwrap().sql,
+        counted("\"t\"", "SELECT \"t\".* FROM \"t\" LIMIT 5")
+    );
+}
+
+#[test]
+fn the_count_and_the_sample_read_the_same_rows() {
+    for sql in [
+        "UPDATE public.orders AS o SET total = o.total * 2 WHERE o.id IN (1, 2) AND o.note IS NULL",
+        "DELETE FROM orders WHERE total BETWEEN 1 AND 5 OR name ILIKE 'a%'",
+        "UPDATE orders SET note = NULL",
+    ] {
+        let query = preview(sql).sql;
+        let (count, sample) = query
+            .split_once(") AS \"counted\" LEFT JOIN (")
+            .unwrap_or_else(|| panic!("{sql}: no count beside the sample in {query}"));
+        let source = count
+            .split_once("count(*) AS \"matching_rows\" FROM ")
+            .unwrap()
+            .1;
+        assert!(
+            sample.contains(&format!(".* FROM {source} LIMIT 100")),
+            "{sql}: the sample does not read {source}: {sample}"
+        );
+    }
 }
 
 #[test]
 fn several_assignments_keep_their_order() {
     let query = preview("UPDATE t SET b = b + 1, a = NULL");
     assert_eq!(query.assigned_columns, vec!["b", "a"]);
-    assert!(query.sql.starts_with(
-        "SELECT \"b\" AS \"b (current)\", (\"b\" OPERATOR(pg_catalog.+) 1) AS \"b (proposed)\", \
+    assert!(query.sql.contains(
+        "LEFT JOIN (SELECT \"b\" AS \"b (current)\", (\"b\" OPERATOR(pg_catalog.+) 1) AS \"b (proposed)\", \
          \"a\" AS \"a (current)\", NULL AS \"a (proposed)\", \"t\".*"
     ));
 }
@@ -64,9 +104,12 @@ fn identifiers_fold_like_postgres_and_quotes_survive() {
     let query = preview(r#"UPDATE "My Schema"."Order""s" SET "Status" = 'it''s' WHERE Id = 1"#);
     assert_eq!(
         query.sql,
-        "SELECT \"Status\" AS \"Status (current)\", 'it''s' AS \"Status (proposed)\", \
-         \"Order\"\"s\".* FROM \"My Schema\".\"Order\"\"s\" \
-         WHERE (\"id\" OPERATOR(pg_catalog.=) 1) LIMIT 101"
+        counted(
+            "\"My Schema\".\"Order\"\"s\" WHERE (\"id\" OPERATOR(pg_catalog.=) 1)",
+            "SELECT \"Status\" AS \"Status (current)\", 'it''s' AS \"Status (proposed)\", \
+             \"Order\"\"s\".* FROM \"My Schema\".\"Order\"\"s\" \
+             WHERE (\"id\" OPERATOR(pg_catalog.=) 1) LIMIT 100"
+        )
     );
 }
 
@@ -75,10 +118,13 @@ fn an_alias_is_kept_and_may_qualify_columns() {
     let query = preview("UPDATE orders AS o SET total = o.total * 2 WHERE o.id = 1");
     assert_eq!(
         query.sql,
-        "SELECT \"total\" AS \"total (current)\", \
-         (\"o\".\"total\" OPERATOR(pg_catalog.*) 2) AS \"total (proposed)\", \
-         \"o\".* FROM \"orders\" AS \"o\" \
-         WHERE (\"o\".\"id\" OPERATOR(pg_catalog.=) 1) LIMIT 101"
+        counted(
+            "\"orders\" AS \"o\" WHERE (\"o\".\"id\" OPERATOR(pg_catalog.=) 1)",
+            "SELECT \"total\" AS \"total (current)\", \
+             (\"o\".\"total\" OPERATOR(pg_catalog.*) 2) AS \"total (proposed)\", \
+             \"o\".* FROM \"orders\" AS \"o\" \
+             WHERE (\"o\".\"id\" OPERATOR(pg_catalog.=) 1) LIMIT 100"
+        )
     );
     assert!(preview("DELETE FROM orders o WHERE o.id = 1")
         .sql
@@ -133,7 +179,7 @@ fn precedence_follows_postgres() {
     assert!(query.sql.ends_with(
         "WHERE ((\"a\" OPERATOR(pg_catalog.=) 1) OR ((\"b\" OPERATOR(pg_catalog.=) 2) AND \
          (NOT (\"c\" OPERATOR(pg_catalog.=) (((OPERATOR(pg_catalog.-) 3) OPERATOR(pg_catalog.*) 2) \
-         OPERATOR(pg_catalog.+) 1))))) LIMIT 101"
+         OPERATOR(pg_catalog.+) 1))))) LIMIT 100) AS \"sample\" ON TRUE"
     ));
 }
 
@@ -142,7 +188,7 @@ fn comments_are_ignored() {
     let query = preview("/* fix /* nested */ */ DELETE FROM t -- old rows\nWHERE id = 1");
     assert!(query
         .sql
-        .ends_with("WHERE (\"id\" OPERATOR(pg_catalog.=) 1) LIMIT 101"));
+        .ends_with("WHERE (\"id\" OPERATOR(pg_catalog.=) 1) LIMIT 100) AS \"sample\" ON TRUE"));
 }
 
 #[test]
@@ -319,9 +365,9 @@ fn oversized_statements_are_rejected_as_too_large() {
 fn is_binds_looser_than_comparison_like_postgresql() {
     // PostgreSQL 9.5+ parses `a = b IS NULL` as `(a = b) IS NULL`.
     let query = preview("DELETE FROM t WHERE a = b IS NULL");
-    assert!(query
-        .sql
-        .ends_with("WHERE ((\"a\" OPERATOR(pg_catalog.=) \"b\") IS NULL) LIMIT 101"));
+    assert!(query.sql.ends_with(
+        "WHERE ((\"a\" OPERATOR(pg_catalog.=) \"b\") IS NULL) LIMIT 100) AS \"sample\" ON TRUE"
+    ));
 }
 
 #[test]

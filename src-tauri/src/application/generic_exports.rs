@@ -440,6 +440,8 @@ pub async fn generate_ai_activity_csv() -> Result<String, String> {
             "error",
             "client_hint",
             "approval_id",
+            "preview_sql",
+            "preview_stale",
         ])
         .map_err(|error| error.to_string())?;
     let timezone = display_timezone();
@@ -461,6 +463,11 @@ pub async fn generate_ai_activity_csv() -> Result<String, String> {
                 event.error.unwrap_or_default(),
                 event.client_hint.unwrap_or_default(),
                 event.approval_id.unwrap_or_default(),
+                event.preview_sql.unwrap_or_default(),
+                event
+                    .preview_stale
+                    .map(|stale| stale.to_string())
+                    .unwrap_or_default(),
             ])
             .map_err(|error| error.to_string())?;
     }
