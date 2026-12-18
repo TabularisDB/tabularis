@@ -8,6 +8,13 @@ export type InferredSqlType =
 
 export interface InferredColumn {
     name: string;
+    /**
+     * The header as the source wrote it, before `name` was sanitized for a
+     * new table (lowercased, `_` for other characters). Used to map the
+     * column onto an existing table, whose columns can differ only in case.
+     * Missing when the source has no header row.
+     */
+    sourceName?: string;
     sqlType: InferredSqlType;
     nullable: boolean;
     sampleValues: string[];
@@ -246,6 +253,11 @@ function sanitizeColumnName(name: string, index: number): string {
     return sanitized || `col_${index + 1}`;
 }
 
+function sourceNameAt(sourceNames: string[] | null, index: number): {sourceName?: string} {
+    const sourceName = sourceNames?.[index]?.trim();
+    return sourceName ? {sourceName} : {};
+}
+
 function deduplicateNames(names: string[]): string[] {
     // Reserve every original name so a generated suffix cannot steal a later header.
     const used = new Set(names);
@@ -411,10 +423,12 @@ export function parseClipboardText(
     rawRows = normalizeRows(rawRows);
 
     let headers: string[];
+    let sourceNames: string[] | null = null;
     let dataRows: string[][];
 
     if (presetHeaders) {
         headers = deduplicateNames(presetHeaders.map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = presetHeaders;
         dataRows = rawRows;
         hasHeaderRow = false;
     } else {
@@ -424,6 +438,7 @@ export function parseClipboardText(
 
         if (hasHeaderRow) {
             headers = deduplicateNames(firstRow.map((h, i) => sanitizeColumnName(h, i)));
+            sourceNames = firstRow;
             dataRows = rest;
         } else {
             headers = Array.from({length: rawRows[0].length}, (_, i) => `col_${i + 1}`);
@@ -442,7 +457,14 @@ export function parseClipboardText(
         if (confidence === 'low') {
             warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
         }
-        return {name, sqlType: type, nullable, sampleValues: nonEmpty.slice(0, 5), confidence};
+        return {
+            name,
+            ...sourceNameAt(sourceNames, i),
+            sqlType: type,
+            nullable,
+            sampleValues: nonEmpty.slice(0, 5),
+            confidence,
+        };
     });
 
     return {
@@ -486,13 +508,16 @@ export function reParseWithHeaderOption(
     rawRows = normalizeRows(rawRows);
 
     let headers: string[];
+    let sourceNames: string[] | null = null;
     let dataRows: string[][];
 
     if (presetHeaders) {
         headers = deduplicateNames(presetHeaders.map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = presetHeaders;
         dataRows = rawRows;
     } else if (hasHeaderRow) {
         headers = deduplicateNames(rawRows[0].map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = rawRows[0];
         dataRows = rawRows.slice(1);
     } else {
         headers = Array.from({length: rawRows[0].length}, (_, i) => `col_${i + 1}`);
@@ -506,7 +531,14 @@ export function reParseWithHeaderOption(
         const nonEmpty = values.filter((v) => v !== '');
         const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
-        return {name, sqlType: type, nullable, sampleValues: nonEmpty.slice(0, 5), confidence};
+        return {
+            name,
+            ...sourceNameAt(sourceNames, i),
+            sqlType: type,
+            nullable,
+            sampleValues: nonEmpty.slice(0, 5),
+            confidence,
+        };
     });
 
     return {

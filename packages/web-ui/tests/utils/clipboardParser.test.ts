@@ -470,3 +470,32 @@ describe('leading zeros', () => {
         expect(type('r')).toBe('REAL');
     });
 });
+
+describe('Source header names', () => {
+    it('keeps each header as the source wrote it next to the sanitized name', () => {
+        const result = parseClipboardText('ID\tCustomer Name\n1\tAda\n2\tBob');
+        expect(result.headers).toEqual(['id', 'customer_name']);
+        expect(result.inferredColumns.map((c) => c.sourceName)).toEqual(['ID', 'Customer Name']);
+    });
+
+    it('keeps JSON keys and headers that sanitize to the same name', () => {
+        const result = parseClipboardText('[{"ID":42,"id":7,"v":"x"}]');
+        expect(result.headers).toEqual(['id', 'id_1', 'v']);
+        expect(result.inferredColumns.map((c) => c.sourceName)).toEqual(['ID', 'id', 'v']);
+    });
+
+    it('has no source name for generated headers', () => {
+        const text = 'Ada\t1\nBob\t2';
+        const parsed = parseClipboardText(text);
+        const result = reParseWithHeaderOption(text, false, parsed);
+        expect(result.headers).toEqual(['col_1', 'col_2']);
+        expect(result.inferredColumns.every((c) => c.sourceName === undefined)).toBe(true);
+    });
+
+    it('keeps the source names when the header row is turned back on', () => {
+        const text = 'ID\tName\n1\tAda';
+        const parsed = reParseWithHeaderOption(text, false, parseClipboardText(text));
+        const result = reParseWithHeaderOption(text, true, parsed);
+        expect(result.inferredColumns.map((c) => c.sourceName)).toEqual(['ID', 'Name']);
+    });
+});
