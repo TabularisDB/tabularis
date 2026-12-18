@@ -2151,6 +2151,31 @@
         "info": "Info",
         "muted": "Redup"
       }
+    },
+    "conflict": {
+      "title": "Perubahan baris berkonflik",
+      "subtitle": "{{count}} baris berubah atau dihapus di server sejak dimuat.",
+      "subtitleWithSaved": "{{saved}} perubahan tanpa konflik disimpan. {{count}} baris berubah atau dihapus di server.",
+      "choosePerRow": "Pilih tindakan untuk setiap baris yang berkonflik:",
+      "overwriteAll": "Timpa semua",
+      "discardAll": "Buang semua",
+      "skipAll": "Lewati semua",
+      "statusModified": "Diubah di server",
+      "statusDeleted": "Dihapus di server",
+      "statusUnknown": "Konflik (0 baris cocok)",
+      "rowActionGroup": "Resolusi konflik untuk {{row}}",
+      "actionOverwrite": "Timpa",
+      "actionDiscard": "Buang suntingan",
+      "actionSkip": "Lewati baris",
+      "overwriteDisabledDeleted": "Tidak dapat menimpa baris yang dihapus di server",
+      "colColumn": "Kolom",
+      "colOriginal": "Asli",
+      "colEdited": "Suntingan Anda",
+      "colServer": "Nilai server saat ini",
+      "deletedValue": "(dihapus di server)",
+      "unavailable": "(tidak tersedia)",
+      "applyResolutions": "Terapkan resolusi",
+      "immediateZeroAffected": "Tidak ada baris yang diperbarui karena data berubah atau dihapus di server. Muat ulang lalu coba lagi."
     }
   },
   "editRow": {

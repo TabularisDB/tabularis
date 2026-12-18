@@ -421,6 +421,34 @@ fn sqlite_push_pk_val(
     Ok(())
 }
 
+fn sqlite_push_expected_where(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    pk_map: &HashMap<String, serde_json::Value>,
+    expected_values: &HashMap<String, serde_json::Value>,
+) -> Result<(), String> {
+    let mut pairs: Vec<(&String, &serde_json::Value)> = expected_values
+        .iter()
+        .filter(|(col, _)| !pk_map.contains_key(*col))
+        .collect();
+    pairs.sort_by_key(|(k, _)| k.as_str());
+    for (col, val) in pairs {
+        qb.push(" AND ");
+        if val.is_null() {
+            qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
+        } else {
+            qb.push(format!("\"{}\" = ", escape_identifier(col)));
+            sqlite_push_pk_val(qb, val)?;
+            // Expected text values must compare case-sensitively even when the
+            // column is declared with a case-insensitive collation like NOCASE.
+            if matches!(val, serde_json::Value::String(s) if parse_unsafe_bigint_string(s).is_none())
+            {
+                qb.push(" COLLATE BINARY");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn sqlite_push_pk_where(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     pk_map: &HashMap<String, serde_json::Value>,
@@ -516,6 +544,30 @@ pub async fn update_record(
     new_val: serde_json::Value,
     max_blob_size: u64,
 ) -> Result<u64, String> {
+    update_record_with_expected(
+        params,
+        table,
+        pk_map,
+        col_name,
+        new_val,
+        None,
+        max_blob_size,
+    )
+    .await
+}
+
+pub async fn update_record_with_expected(
+    params: &ConnectionParams,
+    table: &str,
+    pk_map: &HashMap<String, serde_json::Value>,
+    col_name: &str,
+    new_val: serde_json::Value,
+    expected_values: Option<&HashMap<String, serde_json::Value>>,
+    max_blob_size: u64,
+) -> Result<u64, String> {
+    if pk_map.is_empty() {
+        return Err("pk_map must not be empty".into());
+    }
     if is_generated_column(params, table, col_name).await? {
         return Err(format!("Cannot update generated column: {col_name}"));
     }
@@ -560,6 +612,9 @@ pub async fn update_record(
 
     qb.push(" WHERE ");
     sqlite_push_pk_where(&mut qb, pk_map)?;
+    if let Some(expected) = expected_values {
+        sqlite_push_expected_where(&mut qb, pk_map, expected)?;
+    }
 
     let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
     Ok(result.rows_affected())
@@ -1404,6 +1459,7 @@ impl SqliteDriver {
                     column_stats: false,
                     query_classification: false,
                     query_timeout: true,
+                    optimistic_concurrency: true,
                     alter_column: false,
                     create_foreign_keys: false,
                     no_connection_required: false,
@@ -1760,6 +1816,29 @@ impl DatabaseDriver for SqliteDriver {
         max_blob_size: u64,
     ) -> Result<u64, String> {
         update_record(params, table, pk_map, col_name, new_val, max_blob_size).await
+    }
+
+    async fn update_record_with_expected(
+        &self,
+        params: &crate::models::ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        _schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        update_record_with_expected(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            expected_values,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(

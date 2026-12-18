@@ -49,6 +49,7 @@ describe('tabCleaner', () => {
                 executionTime: 123,
                 isLoading: true,
                 pendingChanges: {'1': {pkOriginalValue: 1, changes: {name: 'new'}}},
+                pendingOriginalValues: {'{"id":1}': {name: 'old'}},
                 pendingDeletions: {'1': 1},
                 selectedRows: [0, 1, 2],
             };
@@ -84,6 +85,7 @@ describe('tabCleaner', () => {
             expect(cleaned).not.toHaveProperty('executionTime');
             expect(cleaned).not.toHaveProperty('isLoading');
             expect(cleaned).not.toHaveProperty('pendingChanges');
+            expect(cleaned).not.toHaveProperty('pendingOriginalValues');
             expect(cleaned).not.toHaveProperty('pendingDeletions');
             expect(cleaned).not.toHaveProperty('selectedRows');
         });

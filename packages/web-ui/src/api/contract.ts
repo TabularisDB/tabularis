@@ -1578,7 +1578,11 @@ export interface CommandMap {
 
     delete_record: CommandDefinition<RecordIdentityRequest, number, 'database'>;
     update_record: CommandDefinition<
-        RecordIdentityRequest & {colName: string; newVal: unknown},
+        RecordIdentityRequest & {
+            colName: string;
+            newVal: unknown;
+            expectedValues?: Record<string, unknown>;
+        },
         number,
         'database'
     >;
