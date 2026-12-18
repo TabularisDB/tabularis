@@ -211,6 +211,8 @@ const SchemaDiagramContent = ({
         if (exportMenu) setExportMenu(null);
     }
     const imageExportInFlight = useRef(false);
+    // Bumped whenever a schema load starts, so a stale export restore can be skipped.
+    const graphGenerationRef = useRef(0);
 
     // Callback per gestire il click su una tabella
     const handleTableClick = useCallback((tableId: string) => {
@@ -346,6 +348,7 @@ const SchemaDiagramContent = ({
             setExportingImage(true);
             const renderedNodes = nodes;
             const renderedEdges = edges;
+            const exportGeneration = graphGenerationRef.current;
             try {
                 // Render every node for the capture: while a table is focused,
                 // `nodes` holds only the filtered subgraph.
@@ -376,8 +379,11 @@ const SchemaDiagramContent = ({
             } catch (err) {
                 showAlert(String(err), {kind: 'error'});
             } finally {
-                setNodes(renderedNodes);
-                setEdges(renderedEdges);
+                // Skip the restore if a schema load started meanwhile.
+                if (graphGenerationRef.current === exportGeneration) {
+                    setNodes(renderedNodes);
+                    setEdges(renderedEdges);
+                }
                 setExportingImage(false);
                 imageExportInFlight.current = false;
             }
@@ -447,6 +453,7 @@ const SchemaDiagramContent = ({
 
         const loadSchema = async () => {
             if (!connectionId) return;
+            graphGenerationRef.current += 1;
             setLoading(true);
 
             try {
