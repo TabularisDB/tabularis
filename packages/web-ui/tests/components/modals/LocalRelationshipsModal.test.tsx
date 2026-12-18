@@ -312,4 +312,214 @@ describe('LocalRelationshipsModal', () => {
             window.removeEventListener('tabularis:local-relationships-changed', windowListener);
         }
     });
+
+    it('loads target columns from targetSchema instead of same-named table in active schema when editing', async () => {
+        const crossSchemaRel: LocalRelationship = {
+            ...EXISTING,
+            sourceSchema: 'sales',
+            targetSchema: 'core',
+            targetTable: 'customers',
+            targetColumn: 'core_id',
+        };
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_columns') {
+                return [
+                    {
+                        name: 'core_id',
+                        data_type: 'int',
+                        is_pk: true,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                    {
+                        name: 'email',
+                        data_type: 'varchar',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (command === 'update_local_relationship') {
+                return {
+                    relationships: [{...crossSchemaRel, targetColumn: 'email'}],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(
+            <LocalRelationshipsModal
+                isOpen={true}
+                onClose={() => {}}
+                connectionId="conn-1"
+                database="shop"
+                schema="sales"
+                tables={TABLES}
+                relationships={[crossSchemaRel]}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.edit'}));
+
+        await waitFor(() =>
+            expect(mocks.clientCall).toHaveBeenCalledWith('get_columns', {
+                connectionId: 'conn-1',
+                tableName: 'customers',
+                schema: 'core',
+                database: 'shop',
+            }),
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.targetColumn'}));
+        expect(await screen.findByRole('option', {name: 'email'})).toBeInTheDocument();
+        expect(screen.queryByRole('option', {name: 'code'})).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('option', {name: 'email'}));
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.saveChanges'}));
+
+        await waitFor(() =>
+            expect(mocks.clientCall).toHaveBeenCalledWith('update_local_relationship', {
+                connectionId: 'conn-1',
+                id: 'rel-1',
+                relationship: expect.objectContaining({
+                    sourceSchema: 'sales',
+                    targetSchema: 'core',
+                    targetTable: 'customers',
+                    targetColumn: 'email',
+                }),
+            }),
+        );
+    });
+
+    it('ignores a delayed initial get_local_relationships response after a mutation succeeds', async () => {
+        let resolveInitial!: (value: {relationships: LocalRelationship[]}) => void;
+        const initialLoad = new Promise<{relationships: LocalRelationship[]}>((resolve) => {
+            resolveInitial = resolve;
+        });
+        const createdRel: LocalRelationship = {
+            ...EXISTING,
+            id: 'rel-new',
+            name: 'created_before_initial_load',
+        };
+
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') {
+                return initialLoad;
+            }
+            if (command === 'create_local_relationship') {
+                return {relationships: [createdRel]};
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(
+            <LocalRelationshipsModal
+                isOpen={true}
+                onClose={() => {}}
+                connectionId="conn-1"
+                database="shop"
+                schema="public"
+                tables={TABLES}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.sourceTable'}));
+        fireEvent.click(screen.getByRole('option', {name: 'orders'}));
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.sourceColumn'}));
+        fireEvent.click(screen.getByRole('option', {name: 'customer_code'}));
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.targetTable'}));
+        fireEvent.click(screen.getByRole('option', {name: 'customers'}));
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.targetColumn'}));
+        fireEvent.click(screen.getByRole('option', {name: 'code'}));
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.add'}));
+
+        expect(await screen.findByText('created_before_initial_load')).toBeInTheDocument();
+
+        resolveInitial({relationships: []});
+        await Promise.resolve();
+
+        expect(screen.getByText('created_before_initial_load')).toBeInTheDocument();
+    });
+
+    it('loads source columns from sourceSchema instead of same-named table in active schema when editing', async () => {
+        const crossSourceRel: LocalRelationship = {
+            ...EXISTING,
+            sourceSchema: 'billing',
+            sourceTable: 'orders',
+            sourceColumn: 'billing_id',
+            targetSchema: 'sales',
+            targetTable: 'customers',
+            targetColumn: 'code',
+        };
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_columns') {
+                return [
+                    {
+                        name: 'billing_id',
+                        data_type: 'int',
+                        is_pk: true,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                    {
+                        name: 'billing_ref',
+                        data_type: 'varchar',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (command === 'update_local_relationship') {
+                return {
+                    relationships: [{...crossSourceRel, sourceColumn: 'billing_ref'}],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(
+            <LocalRelationshipsModal
+                isOpen={true}
+                onClose={() => {}}
+                connectionId="conn-1"
+                database="shop"
+                schema="sales"
+                tables={TABLES}
+                relationships={[crossSourceRel]}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.edit'}));
+
+        await waitFor(() =>
+            expect(mocks.clientCall).toHaveBeenCalledWith('get_columns', {
+                connectionId: 'conn-1',
+                tableName: 'orders',
+                schema: 'billing',
+                database: 'shop',
+            }),
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.sourceColumn'}));
+        expect(await screen.findByRole('option', {name: 'billing_ref'})).toBeInTheDocument();
+        expect(screen.queryByRole('option', {name: 'customer_code'})).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('option', {name: 'billing_ref'}));
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.saveChanges'}));
+
+        await waitFor(() =>
+            expect(mocks.clientCall).toHaveBeenCalledWith('update_local_relationship', {
+                connectionId: 'conn-1',
+                id: 'rel-1',
+                relationship: expect.objectContaining({
+                    sourceSchema: 'billing',
+                    sourceTable: 'orders',
+                    sourceColumn: 'billing_ref',
+                    targetSchema: 'sales',
+                }),
+            }),
+        );
+    });
 });

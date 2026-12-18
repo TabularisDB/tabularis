@@ -68,6 +68,18 @@ const nodeTypes = {
     schemaTable: SchemaTableNodeComponent,
 };
 
+const normalizeLocalRelationships = (response: unknown): LocalRelationship[] => {
+    if (
+        response &&
+        typeof response === 'object' &&
+        'relationships' in response &&
+        Array.isArray((response as {relationships?: unknown}).relationships)
+    ) {
+        return (response as {relationships: LocalRelationship[]}).relationships;
+    }
+    return [];
+};
+
 const ANIMATION_THRESHOLD = 50;
 
 type SchemaExportFormat = 'mermaid' | 'dbml' | 'markdown' | 'dot' | 'html';
@@ -554,13 +566,14 @@ const SchemaDiagramContent = ({
                             ) {
                                 return;
                             }
-                            localRelationshipsRef.current = state.relationships;
-                            setLocalRelationships(state.relationships);
+                            const nextRelationships = normalizeLocalRelationships(state);
+                            localRelationshipsRef.current = nextRelationships;
+                            setLocalRelationships(nextRelationships);
                             const tables = allTablesRef.current;
                             if (tables.length === 0) return;
                             const {nodes: layoutedNodes, edges: layoutedEdges} = buildGraph(
                                 tables,
-                                state.relationships,
+                                nextRelationships,
                             );
                             setAllNodes(layoutedNodes);
                             setAllEdges(layoutedEdges);
@@ -594,17 +607,17 @@ const SchemaDiagramContent = ({
             const requestGen = ++relationshipsGenerationRef.current;
 
             try {
-                const [fetchedSchema, localRelState] = await Promise.all([
+                const [fetchedSchema, localRelList] = await Promise.all([
                     getSchema(connectionId, undefined, schema, database),
                     Promise.resolve(client.call('get_local_relationships', {connectionId}))
-                        .then((res) => res ?? {relationships: [] as LocalRelationship[]})
-                        .catch(() => ({relationships: [] as LocalRelationship[]})),
+                        .then((res) => normalizeLocalRelationships(res))
+                        .catch(() => [] as LocalRelationship[]),
                 ]);
                 if (!isMounted) return;
 
                 const relationships =
                     relationshipsGenerationRef.current === requestGen
-                        ? localRelState.relationships
+                        ? localRelList
                         : localRelationshipsRef.current;
 
                 if (relationshipsGenerationRef.current === requestGen) {

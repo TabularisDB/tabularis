@@ -1,4 +1,4 @@
-import {useCallback, useContext, useEffect, useId, useMemo, useState} from 'react';
+import {useCallback, useContext, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, ArrowRight, GitFork, Loader2, Pencil, Plus, Trash2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
@@ -66,9 +66,11 @@ const LocalRelationshipsModalContent = ({
 
     const [loadedTables, setLoadedTables] = useState<TableSchema[]>([]);
     const [loadedRelationships, setLoadedRelationships] = useState<LocalRelationship[]>([]);
+    const [crossSchemaColumns, setCrossSchemaColumns] = useState<Record<string, string[]>>({});
     const [loading, setLoading] = useState(() => externalRelationships === undefined);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const relationshipsGenerationRef = useRef(0);
 
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editingDatabase, setEditingDatabase] = useState<string | undefined>(undefined);
@@ -93,21 +95,39 @@ const LocalRelationshipsModalContent = ({
         [tables],
     );
 
-    const columnsForTable = useCallback(
-        (tableName: string): string[] => {
+    const crossSchemaDatabase =
+        (editingId ? editingDatabase : undefined) ?? snapshotDatabase ?? database;
+
+    const makeCrossSchemaColumnKey = (
+        effectiveDatabase: string | undefined,
+        endpointSchema: string,
+        tableName: string,
+    ): string => `${effectiveDatabase ?? ''}\0${endpointSchema}\0${tableName}`;
+
+    const columnsForEndpoint = useCallback(
+        (tableName: string, endpointSchema?: string): string[] => {
+            if (!tableName) return [];
+            if (endpointSchema && endpointSchema !== schema) {
+                const key = makeCrossSchemaColumnKey(
+                    crossSchemaDatabase,
+                    endpointSchema,
+                    tableName,
+                );
+                return crossSchemaColumns[key] ?? [];
+            }
             const table = tables.find((entry) => entry.name === tableName);
             return table ? table.columns.map((col) => col.name) : [];
         },
-        [tables],
+        [tables, schema, crossSchemaColumns, crossSchemaDatabase],
     );
 
     const sourceColumns = useMemo(
-        () => columnsForTable(sourceTable),
-        [columnsForTable, sourceTable],
+        () => columnsForEndpoint(sourceTable, editingId ? editingSourceSchema : schema),
+        [columnsForEndpoint, sourceTable, editingId, editingSourceSchema, schema],
     );
     const targetColumns = useMemo(
-        () => columnsForTable(targetTable),
-        [columnsForTable, targetTable],
+        () => columnsForEndpoint(targetTable, editingId ? editingTargetSchema : schema),
+        [columnsForEndpoint, targetTable, editingId, editingTargetSchema, schema],
     );
 
     const resetForm = useCallback((defaultSource?: string) => {
@@ -150,22 +170,80 @@ const LocalRelationshipsModalContent = ({
     }, [connectionId, schema, snapshotSchema, database, snapshotDatabase, client, externalTables]);
 
     useEffect(() => {
+        if (!editingId) return;
+        const targets: Array<{endpointSchema: string; tableName: string; key: string}> = [];
+        const addIfNeeded = (endpointSchema: string | undefined, tableName: string) => {
+            if (!endpointSchema || endpointSchema === schema || !tableName) return;
+            const key = makeCrossSchemaColumnKey(crossSchemaDatabase, endpointSchema, tableName);
+            if (Object.prototype.hasOwnProperty.call(crossSchemaColumns, key)) return;
+            if (!targets.some((entry) => entry.key === key)) {
+                targets.push({endpointSchema, tableName, key});
+            }
+        };
+        addIfNeeded(editingSourceSchema, sourceTable);
+        addIfNeeded(editingTargetSchema, targetTable);
+        if (targets.length === 0) return;
+
+        let cancelled = false;
+        void Promise.all(
+            targets.map(async ({endpointSchema, tableName, key}) => {
+                try {
+                    const cols = await client.call('get_columns', {
+                        connectionId,
+                        tableName,
+                        schema: endpointSchema,
+                        ...(crossSchemaDatabase ? {database: crossSchemaDatabase} : {}),
+                    });
+                    return [key, Array.isArray(cols) ? cols.map((col) => col.name) : []] as const;
+                } catch {
+                    return [key, [] as string[]] as const;
+                }
+            }),
+        ).then((entries) => {
+            if (cancelled) return;
+            setCrossSchemaColumns((prev) => {
+                const next = {...prev};
+                for (const [key, cols] of entries) {
+                    next[key] = cols;
+                }
+                return next;
+            });
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        editingId,
+        crossSchemaDatabase,
+        editingSourceSchema,
+        editingTargetSchema,
+        sourceTable,
+        targetTable,
+        schema,
+        connectionId,
+        client,
+        crossSchemaColumns,
+    ]);
+
+    useEffect(() => {
         if (externalRelationships !== undefined) return;
         let cancelled = false;
+        const requestGen = ++relationshipsGenerationRef.current;
         client
             .call('get_local_relationships', {connectionId})
             .then((state) => {
-                if (!cancelled) {
+                if (!cancelled && relationshipsGenerationRef.current === requestGen) {
                     setLoadedRelationships(state.relationships);
                 }
             })
             .catch((err: unknown) => {
-                if (!cancelled) {
+                if (!cancelled && relationshipsGenerationRef.current === requestGen) {
                     setError(toErrorMessage(err));
                 }
             })
             .finally(() => {
-                if (!cancelled) {
+                if (!cancelled && relationshipsGenerationRef.current === requestGen) {
                     setLoading(false);
                 }
             });
@@ -176,7 +254,9 @@ const LocalRelationshipsModalContent = ({
 
     const applyUpdatedState = useCallback(
         (next: LocalRelationship[]) => {
+            relationshipsGenerationRef.current += 1;
             setLoadedRelationships(next);
+            setLoading(false);
             onRelationshipsChange?.(next);
             if (typeof platform?.publishRouteEvent === 'function') {
                 void platform.publishRouteEvent('tabularis:local-relationships-changed', {
