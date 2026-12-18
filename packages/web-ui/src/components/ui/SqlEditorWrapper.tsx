@@ -246,6 +246,7 @@ const SqlEditorInternal = ({
         entries: StatementOutlineEntry[];
         currentIndex: number;
         versionId: number;
+        dialect: DialectInput;
     } | null>(null);
     const outlineRef = useRef(outline);
     outlineRef.current = outline;
@@ -266,6 +267,7 @@ const SqlEditorInternal = ({
                     position ? model.getOffsetAt(position) : 0,
                 ),
                 versionId: model.getVersionId(),
+                dialect: dialectRef.current,
             };
         },
         [getStatements],
@@ -288,8 +290,8 @@ const SqlEditorInternal = ({
             const shown = outlineRef.current;
             if (!editor || !model || !shown) return;
             let target: StatementOutlineEntry | undefined = entry;
-            if (model.getVersionId() !== shown.versionId) {
-                // The text changed since the list was built: never apply its offset.
+            if (model.getVersionId() !== shown.versionId || shown.dialect !== dialectRef.current) {
+                // The text or dialect changed since the list was built: never apply its offset.
                 const fresh = readOutline(editor);
                 setOutline(fresh);
                 // Follow the pick only when its text names one statement both before
@@ -312,7 +314,7 @@ const SqlEditorInternal = ({
     );
     const outlineOpen = outline !== null;
     // Keeps the open outline in step with the buffer: the list is rebuilt once
-    // typing settles, and the current statement follows the caret.
+    // typing settles or the dialect changes, and the current statement follows the caret.
     useEffect(() => {
         if (!outlineOpen || !mountedEditor) return;
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -324,6 +326,7 @@ const SqlEditorInternal = ({
             if (timer) clearTimeout(timer);
             timer = setTimeout(refresh, STATEMENT_RUN_BUTTONS_DEBOUNCE_MS);
         };
+        if (outlineRef.current && outlineRef.current.dialect !== dialect) schedule();
         const disposables = [
             mountedEditor.onDidChangeModelContent(schedule),
             mountedEditor.onDidChangeModel(schedule),
@@ -343,7 +346,7 @@ const SqlEditorInternal = ({
             if (timer) clearTimeout(timer);
             disposables.forEach((disposable) => disposable.dispose());
         };
-    }, [outlineOpen, mountedEditor, readOutline]);
+    }, [outlineOpen, mountedEditor, readOutline, dialect]);
     // When this editor stops being the active one its outline goes away.
     useEffect(() => {
         if (!statementOutline) return;

@@ -2022,6 +2022,8 @@ describe('SqlEditorWrapper statement outline (#1867)', () => {
         const monaco = {
             KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
             KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
+            // Used by the current-statement highlight once a dialect is set.
+            Range: vi.fn(),
         };
         act(() => {
             monacoRenderState.onMount?.(editor, monaco);
@@ -2131,6 +2133,28 @@ describe('SqlEditorWrapper statement outline (#1867)', () => {
 
         // And the debounced rebuild lists the new statement too.
         await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4));
+    });
+
+    it('rebuilds the open list when the dialect changes without an edit', async () => {
+        const script = 'SELECT 1; SELECT 2;';
+        const props = {
+            initialValue: script,
+            onChange: vi.fn(),
+            onRun: vi.fn(),
+            statementOutline: true,
+        };
+        const {rerender} = render(<SqlEditorWrapper {...props} dialect="postgres" />, {wrapper});
+        const {editor, pressShortcut} = mountOutlineEditor(script);
+        pressShortcut();
+        const stale = screen.getAllByRole('option')[1];
+        expect(screen.getAllByRole('option')).toHaveLength(2);
+
+        // MSSQL does not split on the semicolon, so the same text is one statement.
+        rerender(<SqlEditorWrapper {...props} dialect="mssql" />);
+        // A pick from the old list, before the rebuild, never jumps to an old boundary.
+        fireEvent.click(stale);
+        expect(editor.setPosition).not.toHaveBeenCalled();
+        await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
     });
 
     it('does not guess between repeated statements after an edit: it refreshes the list instead', () => {
