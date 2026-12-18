@@ -4922,5 +4922,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "يُرسل إلى مضيف Tabularis ويُمرّر إلى AWS CLI عبر stdin ولا يُحفظ أبدًا.",
     "submit": "مصادقة"
+  },
+  "tenant": {
+    "accessDenied": "تم إلغاء الوصول إلى هذا الاتصال أو قاعدة البيانات أو أنه غير مسموح به لحسابك."
   }
 }

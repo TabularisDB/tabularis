@@ -4648,5 +4648,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "Ipinapadala sa Tabularis host at ipinapasa sa AWS CLI gamit ang stdin. Hindi kailanman sine-save.",
     "submit": "I-authenticate"
+  },
+  "tenant": {
+    "accessDenied": "Ang access sa koneksyon o database na ito ay binawi o hindi pinapayagan para sa iyong account."
   }
 }

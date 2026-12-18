@@ -4566,5 +4566,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "发送到 Tabularis 主机并通过 stdin 传递给 AWS CLI，绝不会保存。",
     "submit": "验证"
+  },
+  "tenant": {
+    "accessDenied": "此连接或数据库的访问权限已被撤销，或您的账号无权访问。"
   }
 }

@@ -283,7 +283,7 @@ impl WebEventBus {
         let required = Self::authorization_for(event)
             .ok_or_else(|| format!("Web event is not registered: {event}"))?;
         if target_session.is_none()
-            && required == AuthorizationLevel::Database
+            && (required == AuthorizationLevel::Database || event == "ui-state://changed")
             && self.inner.tenant_scoped.load(Ordering::Acquire)
         {
             return Ok(());

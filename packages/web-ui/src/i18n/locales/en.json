@@ -4775,5 +4775,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "Sent to the Tabularis host and passed to the AWS CLI via stdin. Never stored.",
     "submit": "Authenticate"
+  },
+  "tenant": {
+    "accessDenied": "Access to this connection or database was revoked or is not permitted for your account."
   }
 }
