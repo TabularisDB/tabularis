@@ -2772,6 +2772,8 @@
       "exportSqlEmpty": "لا يحتوي هذا الدفتر على SQL لتصديره.",
       "exportMarkdown": "تصدير Markdown",
       "exportMarkdownEmpty": "لا يحتوي هذا الدفتر على محتوى لتصديره.",
+      "exportIpynb": "تصدير دفتر Jupyter (.ipynb)",
+      "exportIpynbSuccess": "تم تصدير الدفتر. تبقى مراجع الخلايا والمعاملات كما كُتبت، لذا قد تحتاج إلى تعديل قبل تشغيل SQL في مكان آخر.",
       "parameters": "المعلمات",
       "paramName": "الاسم",
       "paramValue": "القيمة",

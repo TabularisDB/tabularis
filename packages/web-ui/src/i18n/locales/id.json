@@ -2695,6 +2695,8 @@
       "exportSqlEmpty": "Notebook ini tidak memiliki SQL untuk diekspor.",
       "exportMarkdown": "Ekspor Markdown",
       "exportMarkdownEmpty": "Notebook ini tidak memiliki konten untuk diekspor.",
+      "exportIpynb": "Ekspor Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "Notebook diekspor. Rujukan sel dan parameter disimpan apa adanya, jadi mungkin perlu diubah sebelum SQL dijalankan di tempat lain.",
       "parameters": "Parameter",
       "paramName": "nama",
       "paramValue": "nilai",

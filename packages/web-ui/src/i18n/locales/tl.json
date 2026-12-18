@@ -2657,6 +2657,8 @@
       "exportSqlEmpty": "Walang SQL na mai-export sa notebook na ito.",
       "exportMarkdown": "I-export bilang Markdown",
       "exportMarkdownEmpty": "Walang nilalamang mai-export sa notebook na ito.",
+      "exportIpynb": "I-export bilang Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "Na-export ang notebook. Nananatili ang mga reference sa cell at mga parameter gaya ng pagkakasulat, kaya maaaring kailangan itong baguhin bago patakbuhin ang SQL sa ibang lugar.",
       "parameters": "Mga Parameter",
       "paramName": "pangalan",
       "paramValue": "halaga",

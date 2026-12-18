@@ -2606,6 +2606,8 @@
       "exportSqlEmpty": "Este notebook no tiene SQL para exportar.",
       "exportMarkdown": "Exportar Markdown",
       "exportMarkdownEmpty": "Este notebook no tiene contenido para exportar.",
+      "exportIpynb": "Exportar notebook de Jupyter (.ipynb)",
+      "exportIpynbSuccess": "Notebook exportado. Las referencias a celdas y los parámetros se mantienen tal como están escritos, por lo que pueden necesitar cambios antes de ejecutar el SQL en otro lugar.",
       "parameters": "Parámetros",
       "paramName": "nombre",
       "paramValue": "valor",

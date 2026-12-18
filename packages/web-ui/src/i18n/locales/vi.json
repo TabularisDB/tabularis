@@ -2668,6 +2668,8 @@
       "exportSqlEmpty": "Sổ tay này không có SQL để xuất.",
       "exportMarkdown": "Xuất Markdown",
       "exportMarkdownEmpty": "Sổ tay này không có nội dung để xuất.",
+      "exportIpynb": "Xuất Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "Đã xuất notebook. Tham chiếu ô và tham số được giữ nguyên như đã viết, nên có thể cần sửa trước khi chạy SQL ở nơi khác.",
       "parameters": "Tham số",
       "paramName": "tên",
       "paramValue": "giá trị",
