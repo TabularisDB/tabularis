@@ -7531,6 +7531,23 @@
       vertical-align: top;
     }
   }
+  .\[\&_\.react-flow\\_\\_edge\:focus-visible\]\:outline {
+    & .react-flow__edge:focus-visible {
+      outline-style: var(--tw-outline-style);
+      outline-width: 1px;
+    }
+  }
+  .\[\&_\.react-flow\\_\\_edge\:focus-visible\]\:outline-2 {
+    & .react-flow__edge:focus-visible {
+      outline-style: var(--tw-outline-style);
+      outline-width: 2px;
+    }
+  }
+  .\[\&_\.react-flow\\_\\_edge\:focus-visible\]\:outline-focus {
+    & .react-flow__edge:focus-visible {
+      outline-color: var(--color-focus);
+    }
+  }
   .\[\&_a\]\:cursor-pointer {
     & a {
       cursor: pointer;
