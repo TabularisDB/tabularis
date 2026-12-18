@@ -559,7 +559,8 @@
     "historyInsightsStatusStable": "Stabil",
     "historyInsightsStatusInsufficient": "Sampel tidak cukup (n={{current}}/{{prior}}, min {{min}})",
     "historyInsightsContributingExecutions": "Eksekusi yang berkontribusi ({{count}})",
-    "historyInsightsBackendError": "Tidak dapat memuat insight server ({{error}}); menampilkan pratinjau lokal."
+    "historyInsightsBackendError": "Tidak dapat memuat insight server ({{error}}); menampilkan pratinjau lokal.",
+    "localRelationships": "Relasi Lokal"
   },
   "mcp": {
     "title": "Integrasi Server MCP",
@@ -2151,7 +2152,17 @@
         "info": "Info",
         "muted": "Redup"
       }
-    }
+    },
+    "relatedRecord": "Rekaman Terkait",
+    "localRelationshipBadge": "Lokal",
+    "localRelationshipMultipleMatches": "Menampilkan {{count}} baris target yang cocok (relasi lokal)",
+    "refreshRelatedRecord": "Segarkan rekaman terkait",
+    "openReferencedTableInNewTab": "Buka tabel yang dirujuk di tab baru",
+    "closeRelatedPanel": "Tutup panel",
+    "fetchingRelatedRecords": "Mengambil rekaman terkait...",
+    "failedToLoadReferencedRecord": "Gagal memuat rekaman yang dirujuk",
+    "noRelatedRecordsFound": "Tidak ada rekaman terkait yang ditemukan.",
+    "openLocalReferenced": "Buka baris terkait di {{table}} (lokal)"
   },
   "editRow": {
     "title": "Edit Baris",
@@ -3225,7 +3236,9 @@
     "foreignKey": "Foreign Key",
     "foreignKeyDesc": "Merujuk primary key atau unique key di tabel lain",
     "relationship": "Relasi",
-    "relationshipDesc": "Referensi foreign key yang menghubungkan tabel anak dan tabel induk"
+    "relationshipDesc": "Referensi foreign key yang menghubungkan tabel anak dan tabel induk",
+    "localRelationship": "Relasi Lokal",
+    "localRelationshipDesc": "Relasi khusus ruang kerja (tanpa batasan fisik basis data)"
   },
   "views": {
     "createView": "Buat View",
@@ -4510,5 +4523,48 @@
     "maxDateLabel": "Tanggal maksimum {{column}}",
     "enumValuesLabel": "Nilai enum {{column}}",
     "invalidIntegerRange": "Rentang bilangan bulat untuk kolom {{column}} tidak memuat bilangan bulat."
+  },
+  "localRelationships": {
+    "title": "Relasi Lokal",
+    "subtitle": "Tentukan relasi kunci asing khusus metadata antar tabel",
+    "metadataOnlyNotice": "Hanya metadata — relasi ini disimpan secara lokal di ruang kerja Anda dan tidak pernah membuat batasan basis data atau menjalankan DDL.",
+    "manage": "Kelola Relasi Lokal",
+    "toolbarButton": "Relasi",
+    "createHeading": "Tambah Relasi",
+    "editHeading": "Edit Relasi",
+    "cancelEdit": "Batalkan edit",
+    "sourceTable": "Tabel Sumber",
+    "sourceColumn": "Kolom Sumber",
+    "targetTable": "Tabel Target",
+    "targetColumn": "Kolom Target",
+    "selectTable": "Pilih tabel...",
+    "selectColumn": "Pilih kolom...",
+    "labelOptional": "Label (opsional)",
+    "labelPlaceholder": "mis. orders_customer_code_fk",
+    "add": "Tambah",
+    "saveChanges": "Simpan Perubahan",
+    "existingHeading": "Relasi Terdefinisi ({{count}})",
+    "empty": "Belum ada relasi lokal yang ditentukan untuk cakupan ini.",
+    "edit": "Edit relasi",
+    "delete": "Hapus relasi",
+    "errors": {
+      "missingSourceTable": "Silakan pilih tabel sumber.",
+      "missingSourceColumn": "Silakan pilih kolom sumber.",
+      "missingTargetTable": "Silakan pilih tabel target.",
+      "missingTargetColumn": "Silakan pilih kolom target.",
+      "identicalEndpoints": "Kolom sumber dan target tidak boleh identik.",
+      "duplicate": "Relasi lokal dengan sumber dan target yang sama sudah ada.",
+      "staleSourceTable": "Tabel sumber yang dipilih tidak ada di skema saat ini.",
+      "staleSourceColumn": "Kolom sumber yang dipilih tidak ada di tabel sumber.",
+      "staleTargetTable": "Tabel target yang dipilih tidak ada di skema saat ini.",
+      "staleTargetColumn": "Kolom target yang dipilih tidak ada di tabel target."
+    },
+    "stale": {
+      "sourceTable": "Tabel sumber tidak lagi ada di skema saat ini.",
+      "sourceColumn": "Kolom sumber tidak lagi ada di tabel sumber.",
+      "targetTable": "Tabel target tidak lagi ada di skema saat ini.",
+      "targetColumn": "Kolom target tidak lagi ada di tabel target.",
+      "generic": "Relasi ini merujuk ke objek skema yang hilang."
+    }
   }
 }

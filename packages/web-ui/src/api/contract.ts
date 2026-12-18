@@ -45,6 +45,7 @@ import type {
     QueryHistoryResponse,
 } from '@/types/queryHistory';
 import type {SchemaNoteTarget, SchemaNotesState} from '@/types/schemaNotes';
+import type {LocalRelationshipInput, LocalRelationshipsState} from '@/types/localRelationships';
 import type {UserOverrides} from '@/utils/keybindings';
 import type {K8sResourceType} from '@/utils/k8sResourceTypes';
 import type {NotebookMetadata} from '@/types/notebook';
@@ -1568,6 +1569,27 @@ export interface CommandMap {
         'database'
     >;
     export_schema_notes: CommandDefinition<ConnectionIdRequest, string, 'database'>;
+
+    get_local_relationships: CommandDefinition<
+        ConnectionIdRequest,
+        LocalRelationshipsState,
+        'database'
+    >;
+    create_local_relationship: CommandDefinition<
+        ConnectionIdRequest & {relationship: LocalRelationshipInput},
+        LocalRelationshipsState,
+        'database'
+    >;
+    update_local_relationship: CommandDefinition<
+        ConnectionIdRequest & {id: string; relationship: LocalRelationshipInput},
+        LocalRelationshipsState,
+        'database'
+    >;
+    delete_local_relationship: CommandDefinition<
+        ConnectionIdRequest & {id: string},
+        LocalRelationshipsState,
+        'database'
+    >;
 
     create_notebook: CommandDefinition<NotebookContentRequest, void, 'database'>;
     save_notebook: CommandDefinition<NotebookContentRequest, void, 'database'>;

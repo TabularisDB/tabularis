@@ -547,7 +547,8 @@
     "movePanel": "Panel verschieben",
     "refreshDatabaseList": "Datenbankliste aktualisieren",
     "databaseListUpToDate": "Datenbankliste ist aktuell",
-    "allDatabasesRefreshed": "Datenbanken aktualisiert: {{names}}"
+    "allDatabasesRefreshed": "Datenbanken aktualisiert: {{names}}",
+    "localRelationships": "Lokale Beziehungen"
   },
   "mcp": {
     "title": "MCP-Server-Integration",
@@ -2089,7 +2090,17 @@
         "info": "Info",
         "muted": "Gedämpft"
       }
-    }
+    },
+    "relatedRecord": "Verknüpfter Datensatz",
+    "localRelationshipBadge": "Lokal",
+    "localRelationshipMultipleMatches": "{{count}} passende Zielzeilen werden angezeigt (lokale Beziehung)",
+    "refreshRelatedRecord": "Verknüpften Datensatz aktualisieren",
+    "openReferencedTableInNewTab": "Referenzierte Tabelle in neuem Tab öffnen",
+    "closeRelatedPanel": "Bereich schließen",
+    "fetchingRelatedRecords": "Verknüpfte Datensätze werden geladen...",
+    "failedToLoadReferencedRecord": "Referenzierter Datensatz konnte nicht geladen werden",
+    "noRelatedRecordsFound": "Keine verknüpften Datensätze gefunden.",
+    "openLocalReferenced": "Verknüpfte Zeile in {{table}} öffnen (lokal)"
   },
   "editRow": {
     "title": "Zeile bearbeiten",
@@ -3165,7 +3176,9 @@
     "foreignKey": "Fremdschlüssel",
     "foreignKeyDesc": "Verweist auf einen Primär- oder eindeutigen Schlüssel einer anderen Tabelle",
     "relationship": "Beziehung",
-    "relationshipDesc": "Fremdschlüssel-Referenz zwischen untergeordneter und übergeordneter Tabelle"
+    "relationshipDesc": "Fremdschlüssel-Referenz zwischen untergeordneter und übergeordneter Tabelle",
+    "localRelationship": "Lokale Beziehung",
+    "localRelationshipDesc": "Nur im Arbeitsbereich gespeicherte Beziehung (keine physische Datenbank-Einschränkung)"
   },
   "views": {
     "createView": "Ansicht erstellen",
@@ -4389,6 +4402,49 @@
       "unsupportedNotice": "Die Verfolgung von Blockierungsketten wird von diesem Datenbanktreiber nicht unterstützt.",
       "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
       "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
+    }
+  },
+  "localRelationships": {
+    "title": "Lokale Beziehungen",
+    "subtitle": "Metadaten-basierte Fremdschlüsselbeziehungen zwischen Tabellen definieren",
+    "metadataOnlyNotice": "Nur Metadaten — diese Beziehungen werden lokal im Arbeitsbereich gespeichert und erstellen niemals Datenbank-Constraints oder führen DDL aus.",
+    "manage": "Lokale Beziehungen verwalten",
+    "toolbarButton": "Beziehungen",
+    "createHeading": "Beziehung hinzufügen",
+    "editHeading": "Beziehung bearbeiten",
+    "cancelEdit": "Bearbeitung abbrechen",
+    "sourceTable": "Quelltabelle",
+    "sourceColumn": "Quellspalte",
+    "targetTable": "Zieltabelle",
+    "targetColumn": "Zielspalte",
+    "selectTable": "Tabelle auswählen...",
+    "selectColumn": "Spalte auswählen...",
+    "labelOptional": "Bezeichnung (optional)",
+    "labelPlaceholder": "z. B. orders_customer_code_fk",
+    "add": "Hinzufügen",
+    "saveChanges": "Änderungen speichern",
+    "existingHeading": "Definierte Beziehungen ({{count}})",
+    "empty": "Für diesen Bereich sind noch keine lokalen Beziehungen definiert.",
+    "edit": "Beziehung bearbeiten",
+    "delete": "Beziehung löschen",
+    "errors": {
+      "missingSourceTable": "Bitte wählen Sie eine Quelltabelle aus.",
+      "missingSourceColumn": "Bitte wählen Sie eine Quellspalte aus.",
+      "missingTargetTable": "Bitte wählen Sie eine Zieltabelle aus.",
+      "missingTargetColumn": "Bitte wählen Sie eine Zielspalte aus.",
+      "identicalEndpoints": "Quell- und Zielspalte dürfen nicht identisch sein.",
+      "duplicate": "Eine lokale Beziehung mit derselben Quelle und demselben Ziel existiert bereits.",
+      "staleSourceTable": "Die ausgewählte Quelltabelle existiert nicht im aktuellen Schema.",
+      "staleSourceColumn": "Die ausgewählte Quellspalte existiert nicht in der Quelltabelle.",
+      "staleTargetTable": "Die ausgewählte Zieltabelle existiert nicht im aktuellen Schema.",
+      "staleTargetColumn": "Die ausgewählte Zielspalte existiert nicht in der Zieltabelle."
+    },
+    "stale": {
+      "sourceTable": "Quelltabelle existiert im aktuellen Schema nicht mehr.",
+      "sourceColumn": "Quellspalte existiert in der Quelltabelle nicht mehr.",
+      "targetTable": "Zieltabelle existiert im aktuellen Schema nicht mehr.",
+      "targetColumn": "Zielspalte existiert in der Zieltabelle nicht mehr.",
+      "generic": "Diese Beziehung verweist auf fehlende Schemaobjekte."
     }
   }
 }

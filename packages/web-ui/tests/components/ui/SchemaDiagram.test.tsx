@@ -13,7 +13,16 @@ const mocks = vi.hoisted(() => ({
     reactFlow: {fitView: () => {}, zoomIn: () => {}, zoomOut: () => {}},
     searchParams: new URLSearchParams(),
     settings: {settings: {}},
-    platform: {},
+    routeListener: null as ((payload: {connectionId?: string}) => void) | null,
+    routeUnsubscribe: vi.fn(),
+    platform: {
+        subscribeRouteEvent: vi.fn(
+            async (_event: string, handler: (payload: {connectionId?: string}) => void) => {
+                mocks.routeListener = handler;
+                return mocks.routeUnsubscribe;
+            },
+        ),
+    },
     clientCall: vi.fn(),
     client: {} as {call: (...args: unknown[]) => unknown},
 }));
@@ -26,10 +35,12 @@ vi.mock('@xyflow/react', () => ({
     ReactFlowProvider: ({children}: {children: ReactNode}) => <>{children}</>,
     ReactFlow: ({
         nodes,
+        edges,
         onNodeContextMenu,
         children,
     }: {
         nodes: Node[];
+        edges: Edge[];
         onNodeContextMenu: (event: React.MouseEvent, node: Node) => void;
         children?: ReactNode;
     }) => (
@@ -43,6 +54,14 @@ vi.mock('@xyflow/react', () => ({
                 >
                     {node.id}
                 </button>
+            ))}
+            {edges.map((edge) => (
+                <div
+                    key={edge.id}
+                    data-testid={`edge-${edge.id}`}
+                    data-local={String(Boolean(edge.data?.isLocal))}
+                    data-dasharray={String(edge.style?.strokeDasharray ?? '')}
+                />
             ))}
             {children}
         </div>
@@ -330,5 +349,327 @@ describe('SchemaDiagram Graphviz DOT export', () => {
                 kind: 'info',
             }),
         );
+    });
+});
+
+describe('SchemaDiagram local relationships', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.getSchema.mockResolvedValue(SCHEMA);
+    });
+
+    it('renders local relationship edges distinctly from physical FKs and drops stale ones on refresh', async () => {
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') {
+                return {
+                    relationships: [
+                        {
+                            id: 'local-1',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'public',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                    ],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        const {rerender} = render(
+            <SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />,
+        );
+
+        const physicalEdge = await screen.findByTestId('edge-e-orders-user_id-users-id');
+        expect(physicalEdge).toHaveAttribute('data-local', 'false');
+        expect(physicalEdge).toHaveAttribute('data-dasharray', '');
+
+        const localEdge = await screen.findByTestId('edge-local-local-1');
+        expect(localEdge).toHaveAttribute('data-local', 'true');
+        expect(localEdge).toHaveAttribute('data-dasharray', '6 4');
+
+        // Simulate schema refresh where audit_log no longer exists
+        mocks.getSchema.mockResolvedValue(SCHEMA.filter((t) => t.name !== 'audit_log'));
+        rerender(<SchemaDiagram connectionId="conn-1" refreshTrigger={1} schema="public" />);
+
+        await waitFor(() => expect(screen.queryByTestId('edge-local-local-1')).toBeNull());
+        expect(screen.getByTestId('edge-e-orders-user_id-users-id')).toBeInTheDocument();
+    });
+
+    it('uses relationshipDatabase for scoping local relationships independently of getSchema database', async () => {
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') {
+                return {
+                    relationships: [
+                        {
+                            id: 'local-db-match',
+                            database: 'app_db',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'public',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                        {
+                            id: 'local-db-other',
+                            database: 'other_db',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'public',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                    ],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(
+            <SchemaDiagram
+                connectionId="conn-1"
+                refreshTrigger={0}
+                schema="public"
+                relationshipDatabase="app_db"
+            />,
+        );
+
+        expect(await screen.findByTestId('edge-local-local-db-match')).toBeInTheDocument();
+        expect(screen.queryByTestId('edge-local-local-db-other')).toBeNull();
+    });
+
+    it('rejects cross-schema local relationships whose target table only shares a name in the active schema', async () => {
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') {
+                return {
+                    relationships: [
+                        {
+                            id: 'local-cross-schema',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'archive',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                    ],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />);
+        await screen.findByTestId('node-users');
+        expect(screen.queryByTestId('edge-local-local-cross-schema')).toBeNull();
+    });
+
+    it('preserves newer relationship update when initial getSchema resolves later', async () => {
+        let resolveSchema!: (tables: TableSchema[]) => void;
+        mocks.getSchema.mockReturnValue(
+            new Promise<TableSchema[]>((resolve) => {
+                resolveSchema = resolve;
+            }),
+        );
+
+        let callCount = 0;
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') {
+                callCount += 1;
+                if (callCount === 1) {
+                    return {relationships: []};
+                }
+                return {
+                    relationships: [
+                        {
+                            id: 'local-newer',
+                            sourceSchema: 'public',
+                            sourceTable: 'audit_log',
+                            sourceColumn: 'id',
+                            targetSchema: 'public',
+                            targetTable: 'users',
+                            targetColumn: 'id',
+                            createdAt: '2026-01-01T00:00:00Z',
+                            updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                    ],
+                };
+            }
+            throw new Error(`unexpected ${command}`);
+        });
+
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />);
+        await waitFor(() => expect(mocks.routeListener).not.toBeNull());
+
+        // Newer event-triggered reload completes while initial getSchema is still pending
+        mocks.routeListener?.({connectionId: 'conn-1'});
+        await waitFor(() => expect(callCount).toBe(2));
+
+        // Now initial getSchema resolves; it must preserve local-newer
+        resolveSchema(SCHEMA);
+        expect(await screen.findByTestId('edge-local-local-newer')).toBeInTheDocument();
+    });
+
+    it('ignores out-of-order earlier event reload when a newer reload finishes first', async () => {
+        let resolveFirstEvent!: (val: unknown) => void;
+        let resolveSecondEvent!: (val: unknown) => void;
+        let callCount = 0;
+        mocks.clientCall.mockImplementation((command: string) => {
+            if (command === 'get_local_relationships') {
+                callCount += 1;
+                if (callCount === 1) {
+                    return Promise.resolve({relationships: []});
+                }
+                if (callCount === 2) {
+                    return new Promise((resolve) => {
+                        resolveFirstEvent = resolve;
+                    });
+                }
+                return new Promise((resolve) => {
+                    resolveSecondEvent = resolve;
+                });
+            }
+            return Promise.reject(new Error(`unexpected ${command}`));
+        });
+
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />);
+        await screen.findByTestId('node-users');
+
+        mocks.routeListener?.({connectionId: 'conn-1'});
+        mocks.routeListener?.({connectionId: 'conn-1'});
+
+        // Second event resolves first with local-new
+        resolveSecondEvent({
+            relationships: [
+                {
+                    id: 'local-new',
+                    sourceSchema: 'public',
+                    sourceTable: 'audit_log',
+                    sourceColumn: 'id',
+                    targetSchema: 'public',
+                    targetTable: 'users',
+                    targetColumn: 'id',
+                    createdAt: '2026-01-01T00:00:00Z',
+                    updatedAt: '2026-01-01T00:00:00Z',
+                },
+            ],
+        });
+        expect(await screen.findByTestId('edge-local-local-new')).toBeInTheDocument();
+
+        // First event resolves later with stale local-old; must be ignored
+        resolveFirstEvent({
+            relationships: [
+                {
+                    id: 'local-old',
+                    sourceSchema: 'public',
+                    sourceTable: 'audit_log',
+                    sourceColumn: 'id',
+                    targetSchema: 'public',
+                    targetTable: 'users',
+                    targetColumn: 'id',
+                    createdAt: '2026-01-01T00:00:00Z',
+                    updatedAt: '2026-01-01T00:00:00Z',
+                },
+            ],
+        });
+        await waitFor(() => expect(screen.queryByTestId('edge-local-local-old')).toBeNull());
+        expect(screen.getByTestId('edge-local-local-new')).toBeInTheDocument();
+    });
+
+    it('invalidates an outstanding read when a local mutation succeeds', async () => {
+        let resolveStaleRead!: (val: unknown) => void;
+        let callCount = 0;
+        mocks.clientCall.mockImplementation((command: string) => {
+            if (command === 'get_local_relationships') {
+                callCount += 1;
+                if (callCount === 1) {
+                    return Promise.resolve({
+                        relationships: [
+                            {
+                                id: 'local-initial',
+                                sourceSchema: 'public',
+                                sourceTable: 'audit_log',
+                                sourceColumn: 'id',
+                                targetSchema: 'public',
+                                targetTable: 'users',
+                                targetColumn: 'id',
+                                createdAt: '2026-01-01T00:00:00Z',
+                                updatedAt: '2026-01-01T00:00:00Z',
+                            },
+                        ],
+                    });
+                }
+                return new Promise((resolve) => {
+                    resolveStaleRead = resolve;
+                });
+            }
+            if (command === 'delete_local_relationship') {
+                return Promise.resolve({relationships: []});
+            }
+            return Promise.reject(new Error(`unexpected ${command}`));
+        });
+
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />);
+        expect(await screen.findByTestId('edge-local-local-initial')).toBeInTheDocument();
+
+        // Trigger an outstanding event read
+        mocks.routeListener?.({connectionId: 'conn-1'});
+
+        // Perform a mutation via LocalRelationshipsModal
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.manage'}));
+        fireEvent.click(screen.getByRole('button', {name: 'localRelationships.delete'}));
+        await waitFor(() => expect(screen.queryByTestId('edge-local-local-initial')).toBeNull());
+
+        // Stale read resolves afterwards with old relationship; must be ignored
+        resolveStaleRead({
+            relationships: [
+                {
+                    id: 'local-initial',
+                    sourceSchema: 'public',
+                    sourceTable: 'audit_log',
+                    sourceColumn: 'id',
+                    targetSchema: 'public',
+                    targetTable: 'users',
+                    targetColumn: 'id',
+                    createdAt: '2026-01-01T00:00:00Z',
+                    updatedAt: '2026-01-01T00:00:00Z',
+                },
+            ],
+        });
+        await waitFor(() => expect(screen.queryByTestId('edge-local-local-initial')).toBeNull());
+    });
+
+    it('cleans up route subscription and ignores pending responses on unmount', async () => {
+        let resolvePendingRead!: (val: unknown) => void;
+        mocks.clientCall.mockImplementation((command: string) => {
+            if (command === 'get_local_relationships') {
+                return new Promise((resolve) => {
+                    resolvePendingRead = resolve;
+                });
+            }
+            return Promise.reject(new Error(`unexpected ${command}`));
+        });
+
+        const {unmount} = render(
+            <SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />,
+        );
+        await waitFor(() => expect(mocks.routeListener).not.toBeNull());
+
+        unmount();
+        expect(mocks.routeUnsubscribe).toHaveBeenCalled();
+
+        // Resolving after unmount should not throw
+        resolvePendingRead({relationships: []});
     });
 });

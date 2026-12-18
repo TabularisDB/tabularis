@@ -560,7 +560,8 @@
     "historyInsightsStatusStable": "مستقر",
     "historyInsightsStatusInsufficient": "عيّنات غير كافية (n={{current}}/{{prior}}، الحد الأدنى {{min}})",
     "historyInsightsContributingExecutions": "عمليات التنفيذ المساهمة ({{count}})",
-    "historyInsightsBackendError": "تعذّر تحميل رؤى الخادم ({{error}})؛ يتم عرض معاينة محلية."
+    "historyInsightsBackendError": "تعذّر تحميل رؤى الخادم ({{error}})؛ يتم عرض معاينة محلية.",
+    "localRelationships": "العلاقات المحلية"
   },
   "mcp": {
     "title": "تكامل خادم MCP",
@@ -2216,7 +2217,17 @@
         "info": "معلومات",
         "muted": "باهت"
       }
-    }
+    },
+    "relatedRecord": "سجل مرتبط",
+    "localRelationshipBadge": "محلي",
+    "localRelationshipMultipleMatches": "عرض {{count}} صفوف مطابقة في الجدول الهدف (علاقة محلية)",
+    "refreshRelatedRecord": "تحديث السجل المرتبط",
+    "openReferencedTableInNewTab": "فتح الجدول المشار إليه في تبويب جديد",
+    "closeRelatedPanel": "إغلاق اللوحة",
+    "fetchingRelatedRecords": "جاري جلب السجلات المرتبطة...",
+    "failedToLoadReferencedRecord": "فشل تحميل السجل المشار إليه",
+    "noRelatedRecordsFound": "لم يتم العثور على سجلات مرتبطة.",
+    "openLocalReferenced": "فتح الصف المرتبط في {{table}} (محلي)"
   },
   "editRow": {
     "title": "تعديل الصف",
@@ -3307,7 +3318,9 @@
     "foreignKey": "المفتاح الخارجي",
     "foreignKeyDesc": "يشير إلى مفتاح أساسي أو فريد في جدول آخر",
     "relationship": "العلاقة",
-    "relationshipDesc": "مرجع مفتاح خارجي يربط الجدول الفرعي بالجدول الأصل"
+    "relationshipDesc": "مرجع مفتاح خارجي يربط الجدول الفرعي بالجدول الأصل",
+    "localRelationship": "علاقة محلية",
+    "localRelationshipDesc": "علاقة على مستوى مساحة العمل فقط (بدون قيد فعلي في قاعدة البيانات)"
   },
   "views": {
     "createView": "إنشاء طريقة عرض",
@@ -4689,5 +4702,48 @@
     "maxDateLabel": "أقصى تاريخ لـ {{column}}",
     "enumValuesLabel": "قيم التعداد لـ {{column}}",
     "invalidIntegerRange": "نطاق الأعداد الصحيحة للعمود {{column}} لا يحتوي على أي عدد صحيح."
+  },
+  "localRelationships": {
+    "title": "العلاقات المحلية",
+    "subtitle": "تحديد علاقات المفاتيح الخارجية كبيانات وصفية فقط بين الجداول",
+    "metadataOnlyNotice": "بيانات وصفية فقط — يتم حفظ هذه العلاقات محلياً في مساحة العمل ولا تنشئ قيوداً في قاعدة البيانات ولا تنفذ DDL أبداً.",
+    "manage": "إدارة العلاقات المحلية",
+    "toolbarButton": "العلاقات",
+    "createHeading": "إضافة علاقة",
+    "editHeading": "تعديل العلاقة",
+    "cancelEdit": "إلغاء التعديل",
+    "sourceTable": "الجدول المصدر",
+    "sourceColumn": "العمود المصدر",
+    "targetTable": "الجدول الهدف",
+    "targetColumn": "العمود الهدف",
+    "selectTable": "اختر جدولاً...",
+    "selectColumn": "اختر عموداً...",
+    "labelOptional": "تسمية (اختياري)",
+    "labelPlaceholder": "مثال: orders_customer_code_fk",
+    "add": "إضافة",
+    "saveChanges": "حفظ التغييرات",
+    "existingHeading": "العلاقات المعرفة ({{count}})",
+    "empty": "لم يتم تعريف أي علاقات محلية لهذا النطاق بعد.",
+    "edit": "تعديل العلاقة",
+    "delete": "حذف العلاقة",
+    "errors": {
+      "missingSourceTable": "يرجى اختيار الجدول المصدر.",
+      "missingSourceColumn": "يرجى اختيار العمود المصدر.",
+      "missingTargetTable": "يرجى اختيار الجدول الهدف.",
+      "missingTargetColumn": "يرجى اختيار العمود الهدف.",
+      "identicalEndpoints": "لا يمكن أن يكون العمود المصدر والعمود الهدف متطابقين.",
+      "duplicate": "توجد بالفعل علاقة محلية بنفس المصدر والهدف.",
+      "staleSourceTable": "الجدول المصدر المحدد غير موجود في المخطط الحالي.",
+      "staleSourceColumn": "العمود المصدر المحدد غير موجود في الجدول المصدر.",
+      "staleTargetTable": "الجدول الهدف المحدد غير موجود في المخطط الحالي.",
+      "staleTargetColumn": "العمود الهدف المحدد غير موجود في الجدول الهدف."
+    },
+    "stale": {
+      "sourceTable": "لم يعد الجدول المصدر موجوداً في المخطط الحالي.",
+      "sourceColumn": "لم يعد العمود المصدر موجوداً في الجدول المصدر.",
+      "targetTable": "لم يعد الجدول الهدف موجوداً في المخطط الحالي.",
+      "targetColumn": "لم يعد العمود الهدف موجوداً في الجدول الهدف.",
+      "generic": "تشير هذه العلاقة إلى كائنات مخطط مفقودة."
+    }
   }
 }

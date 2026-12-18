@@ -558,7 +558,8 @@
     "historyInsightsStatusStable": "Ổn định",
     "historyInsightsStatusInsufficient": "Chưa đủ mẫu (n={{current}}/{{prior}}, tối thiểu {{min}})",
     "historyInsightsContributingExecutions": "Các lần chạy đóng góp ({{count}})",
-    "historyInsightsBackendError": "Không thể tải thông tin chi tiết từ máy chủ ({{error}}); hiển thị bản xem trước cục bộ."
+    "historyInsightsBackendError": "Không thể tải thông tin chi tiết từ máy chủ ({{error}}); hiển thị bản xem trước cục bộ.",
+    "localRelationships": "Quan hệ cục bộ"
   },
   "mcp": {
     "title": "Tích hợp MCP Server",
@@ -2127,7 +2128,17 @@
         "info": "Thông tin",
         "muted": "Mờ"
       }
-    }
+    },
+    "relatedRecord": "Bản ghi liên quan",
+    "localRelationshipBadge": "Cục bộ",
+    "localRelationshipMultipleMatches": "Đang hiển thị {{count}} hàng đích khớp (quan hệ cục bộ)",
+    "refreshRelatedRecord": "Làm mới bản ghi liên quan",
+    "openReferencedTableInNewTab": "Mở bảng được tham chiếu trong tab mới",
+    "closeRelatedPanel": "Đóng bảng",
+    "fetchingRelatedRecords": "Đang tải các bản ghi liên quan...",
+    "failedToLoadReferencedRecord": "Không thể tải bản ghi được tham chiếu",
+    "noRelatedRecordsFound": "Không tìm thấy bản ghi liên quan.",
+    "openLocalReferenced": "Mở hàng liên quan trong {{table}} (cục bộ)"
   },
   "editRow": {
     "title": "Sửa dòng",
@@ -3195,7 +3206,9 @@
     "foreignKey": "Khóa ngoại",
     "foreignKeyDesc": "Tham chiếu khóa chính hoặc khóa duy nhất trong bảng khác",
     "relationship": "Quan hệ",
-    "relationshipDesc": "Tham chiếu khóa ngoại kết nối bảng con và bảng cha"
+    "relationshipDesc": "Tham chiếu khóa ngoại kết nối bảng con và bảng cha",
+    "localRelationship": "Quan hệ cục bộ",
+    "localRelationshipDesc": "Quan hệ chỉ trong không gian làm việc (không có ràng buộc vật lý)"
   },
   "views": {
     "createView": "Tạo view",
@@ -4454,6 +4467,49 @@
       "unsupportedNotice": "Trình điều khiển cơ sở dữ liệu này không hỗ trợ theo dõi chuỗi chặn.",
       "insufficientPrivilegesNotice": "Không thể đọc siêu dữ liệu chuỗi chặn với quyền cơ sở dữ liệu hiện tại.",
       "unavailableNotice": "Siêu dữ liệu chuỗi chặn hiện không khả dụng trên máy chủ này."
+    }
+  },
+  "localRelationships": {
+    "title": "Quan hệ cục bộ",
+    "subtitle": "Định nghĩa các quan hệ khóa ngoại chỉ siêu dữ liệu giữa các bảng",
+    "metadataOnlyNotice": "Chỉ siêu dữ liệu — các quan hệ này được lưu cục bộ trong không gian làm việc của bạn và không bao giờ tạo ràng buộc cơ sở dữ liệu hay thực thi DDL.",
+    "manage": "Quản lý quan hệ cục bộ",
+    "toolbarButton": "Quan hệ",
+    "createHeading": "Thêm quan hệ",
+    "editHeading": "Chỉnh sửa quan hệ",
+    "cancelEdit": "Hủy chỉnh sửa",
+    "sourceTable": "Bảng nguồn",
+    "sourceColumn": "Cột nguồn",
+    "targetTable": "Bảng đích",
+    "targetColumn": "Cột đích",
+    "selectTable": "Chọn bảng...",
+    "selectColumn": "Chọn cột...",
+    "labelOptional": "Nhãn (tùy chọn)",
+    "labelPlaceholder": "vd: orders_customer_code_fk",
+    "add": "Thêm",
+    "saveChanges": "Lưu thay đổi",
+    "existingHeading": "Các quan hệ đã định nghĩa ({{count}})",
+    "empty": "Chưa có quan hệ cục bộ nào được định nghĩa cho phạm vi này.",
+    "edit": "Chỉnh sửa quan hệ",
+    "delete": "Xóa quan hệ",
+    "errors": {
+      "missingSourceTable": "Vui lòng chọn bảng nguồn.",
+      "missingSourceColumn": "Vui lòng chọn cột nguồn.",
+      "missingTargetTable": "Vui lòng chọn bảng đích.",
+      "missingTargetColumn": "Vui lòng chọn cột đích.",
+      "identicalEndpoints": "Cột nguồn và cột đích không được giống nhau.",
+      "duplicate": "Đã tồn tại quan hệ cục bộ với cùng nguồn và đích.",
+      "staleSourceTable": "Bảng nguồn đã chọn không tồn tại trong lược đồ hiện tại.",
+      "staleSourceColumn": "Cột nguồn đã chọn không tồn tại trong bảng nguồn.",
+      "staleTargetTable": "Bảng đích đã chọn không tồn tại trong lược đồ hiện tại.",
+      "staleTargetColumn": "Cột đích đã chọn không tồn tại trong bảng đích."
+    },
+    "stale": {
+      "sourceTable": "Bảng nguồn không còn tồn tại trong lược đồ hiện tại.",
+      "sourceColumn": "Cột nguồn không còn tồn tại trong bảng nguồn.",
+      "targetTable": "Bảng đích không còn tồn tại trong lược đồ hiện tại.",
+      "targetColumn": "Cột đích không còn tồn tại trong bảng đích.",
+      "generic": "Quan hệ này tham chiếu đến các đối tượng lược đồ bị thiếu."
     }
   }
 }

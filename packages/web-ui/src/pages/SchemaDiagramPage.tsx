@@ -5,6 +5,7 @@ import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {SchemaDiagram} from '@/components/ui/SchemaDiagram';
 import {useDiagramLayout} from '@/hooks/useDiagramLayout';
 import {resolveDiagramSchema, toggleFullscreen} from '@/utils/schemaDiagram';
+import {resolveCanonicalRelationshipScope} from '@/utils/localRelationships';
 import {Maximize2, Minimize2, RefreshCw} from 'lucide-react';
 import {useTranslation} from 'react-i18next';
 import {DatabaseProvider} from '@/contexts/DatabaseProvider';
@@ -67,6 +68,13 @@ export const SchemaDiagramPage = () => {
         setSelectedSchema(schema);
         setRefreshTrigger((prev) => prev + 1);
     };
+
+    const relationshipScope = resolveCanonicalRelationshipScope({
+        database,
+        activeDatabaseName: databaseName !== 'Unknown' ? databaseName : undefined,
+        schema: isSchemaCapable ? selectedSchema : undefined,
+        isFlatMultiDb: false,
+    });
 
     const {ref, visible} = useDiagramLayout(!!connectionId);
     const [fullscreenFailed, setFullscreenFailed] = useState(false);
@@ -176,6 +184,8 @@ export const SchemaDiagramPage = () => {
                             refreshTrigger={refreshTrigger}
                             schema={selectedSchema}
                             database={database}
+                            relationshipDatabase={relationshipScope.database}
+                            relationshipSchema={relationshipScope.schema ?? null}
                         />
                     </div>
                 </div>

@@ -16,6 +16,7 @@ pub mod import_row_modes;
 pub mod linked_folder_git;
 pub mod linked_folder_search;
 pub mod linked_folders;
+pub mod local_relationships;
 pub mod managed_policy;
 pub mod mcp_host;
 pub mod metadata;

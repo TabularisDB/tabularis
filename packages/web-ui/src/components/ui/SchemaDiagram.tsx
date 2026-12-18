@@ -33,7 +33,14 @@ import {
     ChevronDown,
     Lock,
     LockOpen,
+    GitFork,
 } from 'lucide-react';
+import {LocalRelationshipsModal} from '@/components/modals/LocalRelationshipsModal';
+import type {LocalRelationship} from '@/types/localRelationships';
+import {
+    filterLocalRelationshipsForDiagram,
+    filterLocalRelationshipsForDiagramRender,
+} from '@/utils/localRelationships';
 import {
     generateMermaidErDiagram,
     generateDbml,
@@ -59,6 +66,18 @@ import {exportDiagramImage, type DiagramImageFormat} from '@/utils/schemaDiagram
 
 const nodeTypes = {
     schemaTable: SchemaTableNodeComponent,
+};
+
+const normalizeLocalRelationships = (response: unknown): LocalRelationship[] => {
+    if (
+        response &&
+        typeof response === 'object' &&
+        'relationships' in response &&
+        Array.isArray((response as {relationships?: unknown}).relationships)
+    ) {
+        return (response as {relationships: LocalRelationship[]}).relationships;
+    }
+    return [];
 };
 
 const ANIMATION_THRESHOLD = 50;
@@ -147,6 +166,8 @@ interface SchemaDiagramContentProps {
     refreshTrigger: number;
     schema?: string;
     database?: string;
+    relationshipDatabase?: string;
+    relationshipSchema?: string | null;
 }
 
 const SchemaDiagramContent = ({
@@ -154,7 +175,12 @@ const SchemaDiagramContent = ({
     refreshTrigger,
     schema,
     database,
+    relationshipDatabase,
+    relationshipSchema,
 }: SchemaDiagramContentProps) => {
+    const effectiveRelationshipDatabase = relationshipDatabase ?? database;
+    const effectiveRelationshipSchema =
+        relationshipSchema === undefined ? schema : (relationshipSchema ?? undefined);
     const {t} = useTranslation();
     const {getSchema} = useEditor();
     const {showAlert} = useAlert();
@@ -185,6 +211,14 @@ const SchemaDiagramContent = ({
     // The full metadata (nullability, defaults, comments, every foreign key),
     // which the diagram nodes leave out; the HTML data dictionary needs it.
     const [allTables, setAllTables] = useState<TableSchema[]>([]);
+    const [localRelationships, setLocalRelationships] = useState<LocalRelationship[]>([]);
+    const allTablesRef = useRef<TableSchema[]>([]);
+    const localRelationshipsRef = useRef<LocalRelationship[]>([]);
+    const relationshipsGenerationRef = useRef(0);
+    const [relationshipsModal, setRelationshipsModal] = useState<{
+        open: boolean;
+        initialSourceTable?: string;
+    }>({open: false});
     const [contextMenu, setContextMenu] = useState<{
         x: number;
         y: number;
@@ -415,68 +449,192 @@ const SchemaDiagramContent = ({
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [zoomIn, zoomOut, visible, sheetOpen]);
+    const buildGraph = useCallback(
+        (fetchedSchema: TableSchema[], relationships: readonly LocalRelationship[]) => {
+            const initialNodes: Node[] = [];
+            const initialEdges: Edge[] = [];
+            const tableSet = new Set(fetchedSchema.map((t) => t.name));
+            const activeLocal = filterLocalRelationshipsForDiagramRender(
+                relationships,
+                fetchedSchema,
+                {
+                    database: effectiveRelationshipDatabase,
+                    schema: effectiveRelationshipSchema,
+                },
+            );
+
+            const localColumnsByTable = new Map<string, Set<string>>();
+            for (const rel of activeLocal) {
+                const set = localColumnsByTable.get(rel.sourceTable) ?? new Set<string>();
+                set.add(rel.sourceColumn);
+                localColumnsByTable.set(rel.sourceTable, set);
+            }
+
+            fetchedSchema.forEach((table) => {
+                const fkColumnNames = new Set(table.foreign_keys.map((fk) => fk.column_name));
+                const localFkColumnNames = localColumnsByTable.get(table.name);
+
+                initialNodes.push({
+                    id: table.name,
+                    type: 'schemaTable',
+                    position: {x: 0, y: 0},
+                    data: {
+                        label: table.name,
+                        columns: table.columns.map((c) => ({
+                            name: c.name,
+                            type: formatColumnType(c),
+                            isPk: c.is_pk,
+                            isFk: fkColumnNames.has(c.name),
+                            isLocalFk: localFkColumnNames?.has(c.name) ?? false,
+                        })),
+                    },
+                });
+
+                table.foreign_keys.forEach((fk) => {
+                    if (tableSet.has(fk.ref_table)) {
+                        initialEdges.push({
+                            id: `e-${table.name}-${fk.column_name}-${fk.ref_table}-${fk.ref_column}`,
+                            source: table.name,
+                            target: fk.ref_table,
+                            sourceHandle: fk.column_name,
+                            targetHandle: fk.ref_column,
+                            animated: initialEdges.length < ANIMATION_THRESHOLD,
+                            style: {stroke: 'var(--accent-primary)', strokeWidth: 1.5},
+                            type: 'smoothstep',
+                        });
+                    }
+                });
+            });
+
+            activeLocal.forEach((rel) => {
+                initialEdges.push({
+                    id: `local-${rel.id}`,
+                    source: rel.sourceTable,
+                    target: rel.targetTable,
+                    sourceHandle: rel.sourceColumn,
+                    targetHandle: rel.targetColumn,
+                    animated: false,
+                    ...(rel.name ? {label: rel.name} : {}),
+                    data: {isLocal: true, localRelationshipId: rel.id},
+                    style: {
+                        stroke: 'var(--accent-secondary)',
+                        strokeWidth: 1.5,
+                        strokeDasharray: '6 4',
+                    },
+                    type: 'smoothstep',
+                });
+            });
+
+            return getLayoutedElements(initialNodes, initialEdges, layoutDirection);
+        },
+        [effectiveRelationshipDatabase, effectiveRelationshipSchema, layoutDirection],
+    );
+
+    const handleRelationshipsChange = useCallback(
+        (next: LocalRelationship[]) => {
+            relationshipsGenerationRef.current += 1;
+            localRelationshipsRef.current = next;
+            setLocalRelationships(next);
+            const tables = allTablesRef.current;
+            if (tables.length === 0) return;
+            const {nodes: layoutedNodes, edges: layoutedEdges} = buildGraph(tables, next);
+            setAllNodes(layoutedNodes);
+            setAllEdges(layoutedEdges);
+            setNodes(layoutedNodes);
+            setEdges(layoutedEdges);
+        },
+        [buildGraph, setNodes, setEdges],
+    );
+
+    useEffect(() => {
+        if (!connectionId || typeof platform.subscribeRouteEvent !== 'function') return;
+        let cancelled = false;
+        let unsubscribe: (() => void) | undefined;
+        void platform
+            .subscribeRouteEvent<{connectionId?: string}>(
+                'tabularis:local-relationships-changed',
+                (payload) => {
+                    if (cancelled) return;
+                    if (payload?.connectionId && payload.connectionId !== connectionId) return;
+                    const requestGen = ++relationshipsGenerationRef.current;
+                    void Promise.resolve(client.call('get_local_relationships', {connectionId}))
+                        .then((state) => {
+                            if (
+                                cancelled ||
+                                relationshipsGenerationRef.current !== requestGen ||
+                                !state
+                            ) {
+                                return;
+                            }
+                            const nextRelationships = normalizeLocalRelationships(state);
+                            localRelationshipsRef.current = nextRelationships;
+                            setLocalRelationships(nextRelationships);
+                            const tables = allTablesRef.current;
+                            if (tables.length === 0) return;
+                            const {nodes: layoutedNodes, edges: layoutedEdges} = buildGraph(
+                                tables,
+                                nextRelationships,
+                            );
+                            setAllNodes(layoutedNodes);
+                            setAllEdges(layoutedEdges);
+                            setNodes(layoutedNodes);
+                            setEdges(layoutedEdges);
+                        })
+                        .catch(() => {});
+                },
+            )
+            .then((unsub) => {
+                if (cancelled) {
+                    unsub();
+                } else {
+                    unsubscribe = unsub;
+                }
+            });
+        return () => {
+            cancelled = true;
+            unsubscribe?.();
+        };
+    }, [connectionId, client, platform, buildGraph, setNodes, setEdges]);
+
     // Main effect to load schema from backend
     useEffect(() => {
         let isMounted = true;
+        let fitTimeoutId: ReturnType<typeof setTimeout> | undefined;
 
         const loadSchema = async () => {
             if (!connectionId) return;
             setLoading(true);
+            const requestGen = ++relationshipsGenerationRef.current;
 
             try {
-                const fetchedSchema = await getSchema(connectionId, undefined, schema, database);
+                const [fetchedSchema, localRelList] = await Promise.all([
+                    getSchema(connectionId, undefined, schema, database),
+                    Promise.resolve(client.call('get_local_relationships', {connectionId}))
+                        .then((res) => normalizeLocalRelationships(res))
+                        .catch(() => [] as LocalRelationship[]),
+                ]);
                 if (!isMounted) return;
 
-                // Build nodes and edges with optimizations
-                const initialNodes: Node[] = [];
-                const initialEdges: Edge[] = [];
+                const relationships =
+                    relationshipsGenerationRef.current === requestGen
+                        ? localRelList
+                        : localRelationshipsRef.current;
+
+                if (relationshipsGenerationRef.current === requestGen) {
+                    localRelationshipsRef.current = relationships;
+                    setLocalRelationships(relationships);
+                }
+
                 const tableSet = new Set(fetchedSchema.map((t) => t.name));
-
-                fetchedSchema.forEach((table) => {
-                    // Build FK lookup Set ONCE per table for O(1) lookups
-                    const fkColumnNames = new Set(table.foreign_keys.map((fk) => fk.column_name));
-
-                    initialNodes.push({
-                        id: table.name,
-                        type: 'schemaTable',
-                        position: {x: 0, y: 0},
-                        data: {
-                            label: table.name,
-                            columns: table.columns.map((c) => ({
-                                name: c.name,
-                                type: formatColumnType(c),
-                                isPk: c.is_pk,
-                                isFk: fkColumnNames.has(c.name), // O(1) lookup
-                            })),
-                        },
-                    });
-
-                    table.foreign_keys.forEach((fk) => {
-                        if (tableSet.has(fk.ref_table)) {
-                            initialEdges.push({
-                                id: `e-${table.name}-${fk.column_name}-${fk.ref_table}-${fk.ref_column}`,
-                                source: table.name,
-                                target: fk.ref_table,
-                                sourceHandle: fk.column_name,
-                                targetHandle: fk.ref_column,
-                                animated: initialEdges.length < ANIMATION_THRESHOLD, // Conditional animation
-                                style: {stroke: 'var(--accent-primary)', strokeWidth: 1.5},
-                                type: 'smoothstep',
-                            });
-                        }
-                    });
-                });
-
-                // Calculate layout
-                const {nodes: layoutedNodes, edges: layoutedEdges} = getLayoutedElements(
-                    initialNodes,
-                    initialEdges,
-                    layoutDirection,
+                const {nodes: layoutedNodes, edges: layoutedEdges} = buildGraph(
+                    fetchedSchema,
+                    relationships,
                 );
 
                 if (isMounted) {
                     // A table focused in the previous schema may not exist here.
                     setSelectedTable((prev) => (prev && tableSet.has(prev) ? prev : null));
+                    allTablesRef.current = fetchedSchema;
                     setAllTables(fetchedSchema);
                     setAllNodes(layoutedNodes);
                     setAllEdges(layoutedEdges);
@@ -484,7 +642,7 @@ const SchemaDiagramContent = ({
                     setEdges(layoutedEdges);
 
                     // Fit view after rendering
-                    setTimeout(() => {
+                    fitTimeoutId = setTimeout(() => {
                         if (isMounted) {
                             fitView({padding: 0.2});
                         }
@@ -500,6 +658,7 @@ const SchemaDiagramContent = ({
                 if (isMounted) {
                     // Drop the previously loaded schema, so the canvas and every
                     // export never show it under the newly selected scope.
+                    allTablesRef.current = [];
                     setAllTables([]);
                     setAllNodes([]);
                     setAllEdges([]);
@@ -520,15 +679,19 @@ const SchemaDiagramContent = ({
 
         return () => {
             isMounted = false;
+            if (fitTimeoutId !== undefined) {
+                clearTimeout(fitTimeoutId);
+            }
         };
     }, [
         connectionId,
         refreshTrigger,
         getSchema,
+        buildGraph,
+        client,
         fitView,
         setNodes,
         setEdges,
-        layoutDirection,
         schema,
         database,
         showAlert,
@@ -661,6 +824,23 @@ const SchemaDiagramContent = ({
                     {!compact && <ChevronDown size={14} />}
                 </button>
 
+                <button
+                    type="button"
+                    aria-label={t('localRelationships.manage')}
+                    title={t('localRelationships.manage')}
+                    disabled={!allTables.length}
+                    onClick={() =>
+                        setRelationshipsModal({
+                            open: true,
+                            initialSourceTable: selectedTable ?? undefined,
+                        })
+                    }
+                    className="flex items-center gap-2 px-3 py-2 bg-elevated hover:bg-surface-secondary text-primary rounded-lg border border-strong shadow-lg text-sm font-medium disabled:opacity-50"
+                >
+                    <GitFork size={16} className="text-accent-secondary" />
+                    {!compact && <span>{t('localRelationships.toolbarButton')}</span>}
+                </button>
+
                 {selectedTable && (
                     <button
                         onClick={handleResetView}
@@ -705,6 +885,22 @@ const SchemaDiagramContent = ({
                                                     {t('erDiagram.foreignKey')}:{' '}
                                                     {fk.ref_schema && `${fk.ref_schema}.`}
                                                     {fk.ref_table}.{fk.ref_column}
+                                                </div>
+                                            ))}
+                                        {filterLocalRelationshipsForDiagram(localRelationships, {
+                                            database: effectiveRelationshipDatabase,
+                                            schema: effectiveRelationshipSchema,
+                                        })
+                                            .filter(
+                                                (rel) =>
+                                                    rel.sourceTable === focused.name &&
+                                                    rel.sourceColumn === column.name,
+                                            )
+                                            .map((rel) => (
+                                                <div key={rel.id} className="text-accent-secondary">
+                                                    {t('erDiagram.localRelationship')}:{' '}
+                                                    {rel.targetSchema && `${rel.targetSchema}.`}
+                                                    {rel.targetTable}.{rel.targetColumn}
                                                 </div>
                                             ))}
                                     </li>
@@ -833,6 +1029,16 @@ const SchemaDiagramContent = ({
                                 setSelectedTable(contextMenu.tableId);
                             },
                         },
+                        {
+                            label: t('localRelationships.manage'),
+                            icon: GitFork,
+                            action: () => {
+                                setRelationshipsModal({
+                                    open: true,
+                                    initialSourceTable: contextMenu.tableId,
+                                });
+                            },
+                        },
                         ...(selectedTable
                             ? [
                                   {
@@ -847,6 +1053,22 @@ const SchemaDiagramContent = ({
                     ]}
                 />
             )}
+
+            {relationshipsModal.open && (
+                <LocalRelationshipsModal
+                    isOpen={relationshipsModal.open}
+                    onClose={() => setRelationshipsModal({open: false})}
+                    connectionId={connectionId}
+                    database={effectiveRelationshipDatabase}
+                    snapshotDatabase={database}
+                    schema={effectiveRelationshipSchema}
+                    snapshotSchema={schema}
+                    initialSourceTable={relationshipsModal.initialSourceTable}
+                    tables={allTables}
+                    relationships={localRelationships}
+                    onRelationshipsChange={handleRelationshipsChange}
+                />
+            )}
         </div>
     );
 };
@@ -856,6 +1078,8 @@ interface SchemaDiagramProps {
     refreshTrigger: number;
     schema?: string;
     database?: string;
+    relationshipDatabase?: string;
+    relationshipSchema?: string | null;
 }
 
 export const SchemaDiagram = ({
@@ -863,6 +1087,8 @@ export const SchemaDiagram = ({
     refreshTrigger,
     schema,
     database,
+    relationshipDatabase,
+    relationshipSchema,
 }: SchemaDiagramProps) => (
     <ReactFlowProvider>
         <SchemaDiagramContent
@@ -870,6 +1096,8 @@ export const SchemaDiagram = ({
             refreshTrigger={refreshTrigger}
             schema={schema}
             database={database}
+            relationshipDatabase={relationshipDatabase}
+            relationshipSchema={relationshipSchema}
         />
     </ReactFlowProvider>
 );

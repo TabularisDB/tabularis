@@ -5,6 +5,7 @@ import {MiniResultGrid} from './MiniResultGrid';
 import {useReferencedRecord} from '@/hooks/useReferencedRecord';
 import type {ForeignKey} from '@/types/editor';
 import type {DriverCapabilities} from '@/types/plugins';
+import type {NavigableForeignKey} from '@/utils/localRelationships';
 
 interface RelatedRecordsPanelProps {
     activeFkQuery: {
@@ -37,6 +38,7 @@ export function RelatedRecordsPanel({
 }: RelatedRecordsPanelProps) {
     const {t} = useTranslation();
     const {fk, value, sourceColumnType} = activeFkQuery;
+    const isLocal = (fk as NavigableForeignKey).isLocal === true;
 
     const {result, error, isLoading, loadRecord} = useReferencedRecord({
         connectionId,
@@ -114,8 +116,13 @@ export function RelatedRecordsPanel({
             <div className="flex items-center justify-between px-4 py-2 border-b border-strong select-none bg-overlay/50 backdrop-blur-sm grow-0 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-semibold text-secondary uppercase tracking-wider">
-                        Related Record
+                        {t('dataGrid.relatedRecord', 'Related Record')}
                     </span>
+                    {isLocal && (
+                        <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-accent-secondary/15 text-accent-secondary border border-accent-secondary/30">
+                            {t('dataGrid.localRelationshipBadge', 'Local')}
+                        </span>
+                    )}
                     <span
                         className="text-xs px-2 py-0.5 rounded bg-surface-tertiary/40 border border-strong font-mono truncate text-accent-info max-w-[200px]"
                         title={tableLabel}
@@ -134,7 +141,8 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={loadRecord}
                         className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-all disabled:opacity-40"
-                        title="Refresh related record"
+                        title={t('dataGrid.refreshRelatedRecord')}
+                        aria-label={t('dataGrid.refreshRelatedRecord')}
                         disabled={isLoading}
                     >
                         <RefreshCw
@@ -148,7 +156,8 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={() => onNavigateToTab(fk, value)}
                         className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-all"
-                        title="Open referenced table in new tab"
+                        title={t('dataGrid.openReferencedTableInNewTab')}
+                        aria-label={t('dataGrid.openReferencedTableInNewTab')}
                     >
                         <ExternalLink size={14} />
                     </button>
@@ -160,7 +169,8 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={onClose}
                         className="p-1 rounded text-muted hover:text-accent-error hover:bg-accent-error/10 transition-all"
-                        title="Close panel"
+                        title={t('dataGrid.closeRelatedPanel')}
+                        aria-label={t('dataGrid.closeRelatedPanel')}
                     >
                         <X size={14} />
                     </button>
@@ -173,24 +183,39 @@ export function RelatedRecordsPanel({
                     <div className="absolute inset-0 flex items-center justify-center text-muted gap-2.5">
                         <RefreshCw size={18} className="animate-spin text-accent" />
                         <span className="text-sm font-medium animate-pulse">
-                            Fetching related records...
+                            {t('dataGrid.fetchingRelatedRecords')}
                         </span>
                     </div>
                 ) : error ? (
                     <div className="h-full flex flex-col items-center justify-center p-4 text-center">
                         <AlertCircle size={32} className="text-accent-error mb-2 animate-bounce" />
                         <span className="text-sm font-medium text-primary mb-1">
-                            Failed to load referenced record
+                            {t('dataGrid.failedToLoadReferencedRecord')}
                         </span>
                         <span className="text-xs text-muted font-mono max-w-md bg-accent-error/5 border border-accent-error/20 rounded p-2 overflow-auto max-h-[80px] custom-scrollbar">
                             {error}
                         </span>
                     </div>
                 ) : result ? (
-                    <MiniResultGrid columns={result.columns} rows={result.rows} loading={false} />
+                    <div className="flex flex-col h-full min-h-0">
+                        {isLocal && result.rows.length > 1 && (
+                            <div className="px-3 py-1.5 text-xs bg-accent-warning/10 text-accent-warning border-b border-accent-warning/25 shrink-0">
+                                {t('dataGrid.localRelationshipMultipleMatches', {
+                                    count: result.rows.length,
+                                })}
+                            </div>
+                        )}
+                        <div className="flex-1 min-h-0">
+                            <MiniResultGrid
+                                columns={result.columns}
+                                rows={result.rows}
+                                loading={false}
+                            />
+                        </div>
+                    </div>
                 ) : (
                     <div className="h-full flex items-center justify-center text-muted text-sm italic">
-                        No related records found.
+                        {t('dataGrid.noRelatedRecordsFound')}
                     </div>
                 )}
             </div>

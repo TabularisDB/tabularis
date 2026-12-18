@@ -560,7 +560,8 @@
         "refreshDatabaseList": "重新整理資料庫清單",
         "databaseListUpToDate": "資料庫清單已是最新",
         "allDatabasesRefreshed": "資料庫已更新:{{names}}",
-        "historyInsightsBackendError": "無法載入伺服端洞察 ({{error}})，正在顯示本機預覽。"
+        "historyInsightsBackendError": "無法載入伺服端洞察 ({{error}})，正在顯示本機預覽。",
+        "localRelationships": "本機關聯"
     },
     "mcp": {
         "title": "MCP 伺服器整合",
@@ -2137,7 +2138,17 @@
                 "info": "資訊",
                 "muted": "淡化"
             }
-        }
+        },
+        "relatedRecord": "關聯記錄",
+        "localRelationshipBadge": "本機",
+        "localRelationshipMultipleMatches": "正在顯示 {{count}} 筆相符的目標列（本機關聯）",
+        "refreshRelatedRecord": "重新整理關聯記錄",
+        "openReferencedTableInNewTab": "在新分頁中開啟參照資料表",
+        "closeRelatedPanel": "關閉面板",
+        "fetchingRelatedRecords": "正在擷取關聯記錄...",
+        "failedToLoadReferencedRecord": "載入參照記錄失敗",
+        "noRelatedRecordsFound": "找不到關聯記錄。",
+        "openLocalReferenced": "在 {{table}} 中開啟關聯列（本機）"
     },
     "editRow": {
         "title": "編輯列",
@@ -2399,15 +2410,15 @@
             "filter": "過濾條件",
             "indexCondition": "索引條件",
             "search": {
-              "label": "搜尋執行計畫",
-              "placeholder": "搜尋節點",
-              "previous": "上一個符合項目",
-              "next": "下一個符合項目",
-              "clear": "清除搜尋",
-              "count": "{{current}} / {{total}}",
-              "noMatches": "沒有符合項目",
-              "matchBadge": "符合",
-              "currentBadge": "目前符合"
+                "label": "搜尋執行計畫",
+                "placeholder": "搜尋節點",
+                "previous": "上一個符合項目",
+                "next": "下一個符合項目",
+                "clear": "清除搜尋",
+                "count": "{{current}} / {{total}}",
+                "noMatches": "沒有符合項目",
+                "matchBadge": "符合",
+                "currentBadge": "目前符合"
             },
             "relation": "資料表",
             "nodeType": "操作",
@@ -3207,7 +3218,9 @@
         "foreignKey": "外鍵",
         "foreignKeyDesc": "引用另一個表中的主鍵或唯一鍵",
         "relationship": "關聯",
-        "relationshipDesc": "連接子表與父表的外鍵引用"
+        "relationshipDesc": "連接子表與父表的外鍵引用",
+        "localRelationship": "本機關聯",
+        "localRelationshipDesc": "僅限工作區的關聯（無實體資料庫約束）"
     },
     "views": {
         "createView": "建立檢視",
@@ -4444,5 +4457,48 @@
         "maxDateLabel": "{{column}} 最晚日期",
         "enumValuesLabel": "{{column}} 列舉值",
         "invalidIntegerRange": "欄位 {{column}} 的整數範圍不包含任何整數。"
+    },
+    "localRelationships": {
+        "title": "本機關聯",
+        "subtitle": "在資料表之間定義僅限中繼資料的外鍵關聯",
+        "metadataOnlyNotice": "僅限中繼資料 — 這些關聯僅儲存在您的工作區本機中，絕不會建立資料庫約束或執行 DDL。",
+        "manage": "管理本機關聯",
+        "toolbarButton": "關聯",
+        "createHeading": "新增關聯",
+        "editHeading": "編輯關聯",
+        "cancelEdit": "取消編輯",
+        "sourceTable": "來源資料表",
+        "sourceColumn": "來源欄位",
+        "targetTable": "目標資料表",
+        "targetColumn": "目標欄位",
+        "selectTable": "選擇資料表...",
+        "selectColumn": "選擇欄位...",
+        "labelOptional": "標籤（選填）",
+        "labelPlaceholder": "例如 orders_customer_code_fk",
+        "add": "新增",
+        "saveChanges": "儲存變更",
+        "existingHeading": "已定義的關聯 ({{count}})",
+        "empty": "此範圍尚未定義本機關聯。",
+        "edit": "編輯關聯",
+        "delete": "刪除關聯",
+        "errors": {
+            "missingSourceTable": "請選擇來源資料表。",
+            "missingSourceColumn": "請選擇來源欄位。",
+            "missingTargetTable": "請選擇目標資料表。",
+            "missingTargetColumn": "請選擇目標欄位。",
+            "identicalEndpoints": "來源欄位與目標欄位不可相同。",
+            "duplicate": "已存在相同來源與目標的本機關聯。",
+            "staleSourceTable": "所選來源資料表在目前結構描述中不存在。",
+            "staleSourceColumn": "所選來源欄位在來源資料表中不存在。",
+            "staleTargetTable": "所選目標資料表在目前結構描述中不存在。",
+            "staleTargetColumn": "所選目標欄位在目標資料表中不存在。"
+        },
+        "stale": {
+            "sourceTable": "來源資料表在目前結構描述中已不存在。",
+            "sourceColumn": "來源欄位在來源資料表中已不存在。",
+            "targetTable": "目標資料表在目前結構描述中已不存在。",
+            "targetColumn": "目標欄位在目標資料表中已不存在。",
+            "generic": "此關聯參照了遺失的結構描述物件。"
+        }
     }
 }

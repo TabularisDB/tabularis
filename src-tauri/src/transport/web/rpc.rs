@@ -367,6 +367,10 @@ enum ProductivityRpcCommand {
     SetSchemaNotesAiContext,
     ImportSchemaNotes,
     ExportSchemaNotes,
+    GetLocalRelationships,
+    CreateLocalRelationship,
+    UpdateLocalRelationship,
+    DeleteLocalRelationship,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -912,6 +916,21 @@ struct SetSchemaNotesAiContextRequest {
 struct ImportSchemaNotesRequest {
     connection_id: String,
     contents: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateLocalRelationshipRequest {
+    connection_id: String,
+    relationship: crate::local_relationships::LocalRelationshipInput,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateLocalRelationshipRequest {
+    connection_id: String,
+    id: String,
+    relationship: crate::local_relationships::LocalRelationshipInput,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2935,6 +2954,10 @@ impl ProductivityRpcCommand {
             "set_schema_notes_ai_context" => Self::SetSchemaNotesAiContext,
             "import_schema_notes" => Self::ImportSchemaNotes,
             "export_schema_notes" => Self::ExportSchemaNotes,
+            "get_local_relationships" => Self::GetLocalRelationships,
+            "create_local_relationship" => Self::CreateLocalRelationship,
+            "update_local_relationship" => Self::UpdateLocalRelationship,
+            "delete_local_relationship" => Self::DeleteLocalRelationship,
             _ => return None,
         })
     }
@@ -3947,6 +3970,34 @@ fn decode_productivity_command(
             let request: ConnectionIdRequest = decode_payload(body)?;
             ProductivityCommand::ExportSchemaNotes {
                 connection_id: request.connection_id,
+            }
+        }
+        ProductivityRpcCommand::GetLocalRelationships => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            ProductivityCommand::GetLocalRelationships {
+                connection_id: request.connection_id,
+            }
+        }
+        ProductivityRpcCommand::CreateLocalRelationship => {
+            let request: CreateLocalRelationshipRequest = decode_payload(body)?;
+            ProductivityCommand::CreateLocalRelationship {
+                connection_id: request.connection_id,
+                relationship: request.relationship,
+            }
+        }
+        ProductivityRpcCommand::UpdateLocalRelationship => {
+            let request: UpdateLocalRelationshipRequest = decode_payload(body)?;
+            ProductivityCommand::UpdateLocalRelationship {
+                connection_id: request.connection_id,
+                id: request.id,
+                relationship: request.relationship,
+            }
+        }
+        ProductivityRpcCommand::DeleteLocalRelationship => {
+            let request: ConnectionItemRequest = decode_payload(body)?;
+            ProductivityCommand::DeleteLocalRelationship {
+                connection_id: request.connection_id,
+                id: request.id,
             }
         }
     })

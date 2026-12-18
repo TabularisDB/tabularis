@@ -560,7 +560,8 @@
     "historyInsightsStatusStable": "Stable",
     "historyInsightsStatusInsufficient": "Échantillons insuffisants (n={{current}}/{{prior}}, min {{min}})",
     "historyInsightsContributingExecutions": "Exécutions contributives ({{count}})",
-    "historyInsightsBackendError": "Impossible de charger les analyses du serveur ({{error}}) ; affichage de l’aperçu local."
+    "historyInsightsBackendError": "Impossible de charger les analyses du serveur ({{error}}) ; affichage de l’aperçu local.",
+    "localRelationships": "Relations locales"
   },
   "mcp": {
     "title": "Intégration du serveur MCP",
@@ -2126,7 +2127,17 @@
         "info": "Info",
         "muted": "Atténué"
       }
-    }
+    },
+    "relatedRecord": "Enregistrement associé",
+    "localRelationshipBadge": "Local",
+    "localRelationshipMultipleMatches": "Affichage de {{count}} lignes cibles correspondantes (relation locale)",
+    "refreshRelatedRecord": "Actualiser l’enregistrement associé",
+    "openReferencedTableInNewTab": "Ouvrir la table référencée dans un nouvel onglet",
+    "closeRelatedPanel": "Fermer le panneau",
+    "fetchingRelatedRecords": "Récupération des enregistrements associés...",
+    "failedToLoadReferencedRecord": "Échec du chargement de l’enregistrement référencé",
+    "noRelatedRecordsFound": "Aucun enregistrement associé trouvé.",
+    "openLocalReferenced": "Ouvrir la ligne associée dans {{table}} (locale)"
   },
   "editRow": {
     "title": "Modifier la ligne",
@@ -3200,7 +3211,9 @@
     "foreignKey": "Clé étrangère",
     "foreignKeyDesc": "Fait référence à une clé primaire ou unique dans une autre table",
     "relationship": "Relation",
-    "relationshipDesc": "Référence de clé étrangère reliant les tables enfants et parentes"
+    "relationshipDesc": "Référence de clé étrangère reliant les tables enfants et parentes",
+    "localRelationship": "Relation locale",
+    "localRelationshipDesc": "Relation locale uniquement (aucune contrainte physique en base de données)"
   },
   "views": {
     "createView": "Créer une vue",
@@ -4460,6 +4473,49 @@
       "unsupportedNotice": "Le suivi des chaînes de blocage n'est pas pris en charge par ce pilote de base de données.",
       "insufficientPrivilegesNotice": "Les métadonnées de chaîne de blocage sont indisponibles avec les privilèges actuels.",
       "unavailableNotice": "Les métadonnées de chaîne de blocage sont actuellement indisponibles sur ce serveur."
+    }
+  },
+  "localRelationships": {
+    "title": "Relations locales",
+    "subtitle": "Définir des relations de clé étrangère uniquement en métadonnées",
+    "metadataOnlyNotice": "Métadonnées uniquement — ces relations sont stockées localement dans votre espace de travail et ne créent jamais de contraintes ni n’exécutent de DDL.",
+    "manage": "Gérer les relations locales",
+    "toolbarButton": "Relations",
+    "createHeading": "Ajouter une relation",
+    "editHeading": "Modifier la relation",
+    "cancelEdit": "Annuler la modification",
+    "sourceTable": "Table source",
+    "sourceColumn": "Colonne source",
+    "targetTable": "Table cible",
+    "targetColumn": "Colonne cible",
+    "selectTable": "Sélectionner une table...",
+    "selectColumn": "Sélectionner une colonne...",
+    "labelOptional": "Libellé (optionnel)",
+    "labelPlaceholder": "ex. orders_customer_code_fk",
+    "add": "Ajouter",
+    "saveChanges": "Enregistrer",
+    "existingHeading": "Relations définies ({{count}})",
+    "empty": "Aucune relation locale définie pour cette portée.",
+    "edit": "Modifier la relation",
+    "delete": "Supprimer la relation",
+    "errors": {
+      "missingSourceTable": "Veuillez sélectionner une table source.",
+      "missingSourceColumn": "Veuillez sélectionner une colonne source.",
+      "missingTargetTable": "Veuillez sélectionner une table cible.",
+      "missingTargetColumn": "Veuillez sélectionner une colonne cible.",
+      "identicalEndpoints": "Les colonnes source et cible ne peuvent pas être identiques.",
+      "duplicate": "Une relation locale avec la même source et cible existe déjà.",
+      "staleSourceTable": "La table source sélectionnée n’existe pas dans le schéma actuel.",
+      "staleSourceColumn": "La colonne source sélectionnée n’existe pas dans la table source.",
+      "staleTargetTable": "La table cible sélectionnée n’existe pas dans le schéma actuel.",
+      "staleTargetColumn": "La colonne cible sélectionnée n’existe pas dans la table cible."
+    },
+    "stale": {
+      "sourceTable": "La table source n’existe plus dans le schéma actuel.",
+      "sourceColumn": "La colonne source n’existe plus dans la table source.",
+      "targetTable": "La table cible n’existe plus dans le schéma actuel.",
+      "targetColumn": "La colonne cible n’existe plus dans la table cible.",
+      "generic": "Cette relation référence des objets de schéma manquants."
     }
   }
 }

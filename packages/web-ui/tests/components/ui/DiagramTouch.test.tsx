@@ -96,7 +96,11 @@ beforeEach(() => {
     mocks.params = new URLSearchParams();
     mocks.getSchema.mockResolvedValue(tables);
     mocks.client.call.mockImplementation(
-        async (_, {tableName}) => tables.find((table) => table.name === tableName)?.columns,
+        async (command: string, payload?: {tableName?: string}) => {
+            if (command === 'get_local_relationships') return {relationships: []};
+            if (command === 'get_schemas') return ['shop', 'audit'];
+            return tables.find((table) => table.name === payload?.tableName)?.columns;
+        },
     );
 });
 
@@ -432,7 +436,11 @@ describe('VisualQueryBuilder touch controls', () => {
                     shop: {tables: [{name: 'users'}, {name: 'orders'}, {name: 'sales'}]},
                 },
             };
-            mocks.client.call.mockResolvedValue([{name: 'id'}, {name: 'user.id'}]);
+            mocks.client.call.mockImplementation(async (command: string) => {
+                if (command === 'get_local_relationships') return {relationships: []};
+                if (command === 'get_schemas') return ['shop', 'audit'];
+                return [{name: 'id'}, {name: 'user.id'}];
+            });
             const {rerender} = render(builder());
             click('queryBuilder.settings');
             for (const [index, name] of ['users', 'orders', 'sales'].entries()) {
@@ -572,11 +580,12 @@ describe('SchemaDiagram touch controls', () => {
             const user = userEvent.setup();
             mocks.viewport = 'wide';
             mocks.params = new URLSearchParams('connectionId=connection&database=org&schema=shop');
-            mocks.client.call.mockResolvedValue([
-                'shop',
-                'next',
-                ...Array.from({length: count - 2}, (_, i) => `s${i}`),
-            ]);
+            const schemas = ['shop', 'next', ...Array.from({length: count - 2}, (_, i) => `s${i}`)];
+            mocks.client.call.mockImplementation(async (command: string) => {
+                if (command === 'get_local_relationships') return {relationships: []};
+                if (command === 'get_schemas') return schemas;
+                return [];
+            });
             const {rerender} = render(<SchemaDiagramPage />);
             await screen.findByText('orders');
             const canvas = screen.getByTestId('rf__wrapper');
@@ -632,7 +641,11 @@ describe('SchemaDiagram touch controls', () => {
         const user = userEvent.setup();
         mocks.viewport = 'wide';
         mocks.params = new URLSearchParams('connectionId=connection&database=org&schema=shop');
-        mocks.client.call.mockResolvedValue(['shop', 'next']);
+        mocks.client.call.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') return {relationships: []};
+            if (command === 'get_schemas') return ['shop', 'next'];
+            return [];
+        });
         const {rerender} = render(<SchemaDiagramPage />);
         await screen.findByText('orders');
         const canvas = screen.getByTestId('rf__wrapper');
@@ -668,7 +681,11 @@ describe('SchemaDiagram touch controls', () => {
     it('does not delete diagram nodes from the page schema picker', async () => {
         const user = userEvent.setup();
         mocks.params = new URLSearchParams('connectionId=connection&schema=shop');
-        mocks.client.call.mockResolvedValue(['shop', 'audit']);
+        mocks.client.call.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') return {relationships: []};
+            if (command === 'get_schemas') return ['shop', 'audit'];
+            return [];
+        });
         render(<SchemaDiagramPage />);
         const node = (await screen.findByText('orders')).closest<HTMLElement>('.react-flow__node')!;
         node.focus();
@@ -684,7 +701,11 @@ describe('SchemaDiagram touch controls', () => {
     it('keeps the schema unchanged after tabbing from static legend text', async () => {
         const user = userEvent.setup();
         mocks.params = new URLSearchParams('connectionId=connection&schema=shop');
-        mocks.client.call.mockResolvedValue(['shop', 'audit']);
+        mocks.client.call.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') return {relationships: []};
+            if (command === 'get_schemas') return ['shop', 'audit'];
+            return [];
+        });
         render(<SchemaDiagramPage />);
         await screen.findByText('orders');
         for (const shift of [false, true]) {
@@ -737,7 +758,11 @@ describe('SchemaDiagram touch controls', () => {
     it.each([2, 20])('contains keyboard focus across the portal for %i tables', async (count) => {
         const user = userEvent.setup();
         mocks.params = new URLSearchParams('connectionId=connection&database=main&schema=shop');
-        mocks.client.call.mockResolvedValue(['shop', 'audit']);
+        mocks.client.call.mockImplementation(async (command: string) => {
+            if (command === 'get_local_relationships') return {relationships: []};
+            if (command === 'get_schemas') return ['shop', 'audit'];
+            return [];
+        });
         mocks.getSchema.mockResolvedValue(
             Array.from({length: count}, (_, index) => ({
                 name: `table_${index}`,

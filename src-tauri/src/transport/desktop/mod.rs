@@ -25,6 +25,7 @@ pub mod export;
 pub mod external_url;
 pub mod health_check;
 pub mod linked_folders;
+pub mod local_relationships;
 pub mod log_commands;
 pub mod mcp;
 pub mod notebooks;
@@ -534,6 +535,10 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             schema_notes::set_schema_notes_ai_context,
             schema_notes::import_schema_notes,
             schema_notes::export_schema_notes,
+            local_relationships::get_local_relationships,
+            local_relationships::create_local_relationship,
+            local_relationships::update_local_relationship,
+            local_relationships::delete_local_relationship,
             // Config
             config::get_schema_preference,
             config::set_schema_preference,

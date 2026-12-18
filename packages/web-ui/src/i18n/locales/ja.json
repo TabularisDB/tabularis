@@ -560,7 +560,8 @@
     "historyInsightsStatusStable": "安定",
     "historyInsightsStatusInsufficient": "サンプル不足 (n={{current}}/{{prior}}, 最小 {{min}})",
     "historyInsightsContributingExecutions": "該当する実行履歴 ({{count}})",
-    "historyInsightsBackendError": "サーバーのインサイトを読み込めませんでした ({{error}})。ローカルプレビューを表示しています。"
+    "historyInsightsBackendError": "サーバーのインサイトを読み込めませんでした ({{error}})。ローカルプレビューを表示しています。",
+    "localRelationships": "ローカルリレーション"
   },
   "mcp": {
     "title": "MCP サーバー連携",
@@ -2098,7 +2099,17 @@
         "info": "情報",
         "muted": "控えめ"
       }
-    }
+    },
+    "relatedRecord": "関連レコード",
+    "localRelationshipBadge": "ローカル",
+    "localRelationshipMultipleMatches": "一致する {{count}} 件のターゲット行を表示しています（ローカルリレーション）",
+    "refreshRelatedRecord": "関連レコードを更新",
+    "openReferencedTableInNewTab": "参照先テーブルを新しいタブで開く",
+    "closeRelatedPanel": "パネルを閉じる",
+    "fetchingRelatedRecords": "関連レコードを取得中...",
+    "failedToLoadReferencedRecord": "参照レコードの読み込みに失敗しました",
+    "noRelatedRecordsFound": "関連レコードが見つかりませんでした。",
+    "openLocalReferenced": "{{table}} の関連行を開く（ローカル）"
   },
   "editRow": {
     "title": "行を編集",
@@ -3170,7 +3181,9 @@
     "foreignKey": "外部キー",
     "foreignKeyDesc": "別のテーブルの主キーまたは一意キーを参照します",
     "relationship": "リレーション",
-    "relationshipDesc": "子テーブルと親テーブルを結ぶ外部キー参照"
+    "relationshipDesc": "子テーブルと親テーブルを結ぶ外部キー参照",
+    "localRelationship": "ローカルリレーション",
+    "localRelationshipDesc": "ワークスペース専用のリレーション（物理的なDB制約なし）"
   },
   "views": {
     "createView": "ビューを作成",
@@ -4404,6 +4417,49 @@
       "unsupportedNotice": "このデータベースドライバーはブロッキングチェーンの追跡に対応していません。",
       "insufficientPrivilegesNotice": "現在のデータベース権限ではブロッキングチェーンのメタデータを取得できません。",
       "unavailableNotice": "このサーバーでは現在ブロッキングチェーンのメタデータを利用できません。"
+    }
+  },
+  "localRelationships": {
+    "title": "ローカルリレーション",
+    "subtitle": "テーブル間のメタデータのみの外部キーリレーションを定義します",
+    "metadataOnlyNotice": "メタデータのみ — これらのリレーションはワークスペースにローカル保存され、データベース制約の作成やDDLの実行は行いません。",
+    "manage": "ローカルリレーションを管理",
+    "toolbarButton": "リレーション",
+    "createHeading": "リレーションを追加",
+    "editHeading": "リレーションを編集",
+    "cancelEdit": "編集をキャンセル",
+    "sourceTable": "ソーステーブル",
+    "sourceColumn": "ソースカラム",
+    "targetTable": "ターゲットテーブル",
+    "targetColumn": "ターゲットカラム",
+    "selectTable": "テーブルを選択...",
+    "selectColumn": "カラムを選択...",
+    "labelOptional": "ラベル（任意）",
+    "labelPlaceholder": "例: orders_customer_code_fk",
+    "add": "追加",
+    "saveChanges": "変更を保存",
+    "existingHeading": "定義済みのリレーション ({{count}})",
+    "empty": "このスコープにはまだローカルリレーションが定義されていません。",
+    "edit": "リレーションを編集",
+    "delete": "リレーションを削除",
+    "errors": {
+      "missingSourceTable": "ソーステーブルを選択してください。",
+      "missingSourceColumn": "ソースカラムを選択してください。",
+      "missingTargetTable": "ターゲットテーブルを選択してください。",
+      "missingTargetColumn": "ターゲットカラムを選択してください。",
+      "identicalEndpoints": "ソースカラムとターゲットカラムを同じにすることはできません。",
+      "duplicate": "同じソースとターゲットのローカルリレーションが既に存在します。",
+      "staleSourceTable": "選択されたソーステーブルは現在のスキーマに存在しません。",
+      "staleSourceColumn": "選択されたソースカラムはソーステーブルに存在しません。",
+      "staleTargetTable": "選択されたターゲットテーブルは現在のスキーマに存在しません。",
+      "staleTargetColumn": "選択されたターゲットカラムはターゲットテーブルに存在しません。"
+    },
+    "stale": {
+      "sourceTable": "ソーステーブルは現在のスキーマに存在しなくなりました。",
+      "sourceColumn": "ソースカラムはソーステーブルに存在しなくなりました。",
+      "targetTable": "ターゲットテーブルは現在のスキーマに存在しなくなりました。",
+      "targetColumn": "ターゲットカラムはターゲットテーブルに存在しなくなりました。",
+      "generic": "このリレーションは存在しないスキーマオブジェクトを参照しています。"
     }
   }
 }

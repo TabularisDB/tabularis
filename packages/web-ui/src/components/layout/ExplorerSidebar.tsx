@@ -58,6 +58,7 @@ import {
     FileUp,
     Sparkles,
     Type,
+    GitFork,
 } from 'lucide-react';
 import {bindPlatformConfirm} from '@/platform/dialogs';
 import {saveSqlFile} from '@/utils/sqlFileTransfer';
@@ -84,6 +85,9 @@ import type {NotebookMetadata} from '@/types/notebook';
 import {ContextMenu, type ContextMenuItem} from '@/components/ui/ContextMenu';
 import {SchemaModal} from '@/components/modals/SchemaModal';
 import {SchemaNotesModal} from '@/components/modals/SchemaNotesModal';
+import {LocalRelationshipsModal} from '@/components/modals/LocalRelationshipsModal';
+import {resolveCanonicalRelationshipScope} from '@/utils/localRelationships';
+import {buildTableSchemaDiagramRouteParams} from '@/utils/schemaDiagram';
 import {CreateTableModal} from '@/components/modals/CreateTableModal';
 import {CreateContainerModal} from '@/components/modals/CreateContainerModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -375,6 +379,9 @@ export const ExplorerSidebar = ({
     const [objectDetails, setObjectDetails] = useState<SchemaObjectDetails | null>(null);
     const [schemaModal, setSchemaModal] = useState<TableTarget | null>(null);
     const [schemaNotesModal, setSchemaNotesModal] = useState<TableTarget | null>(null);
+    const [localRelationshipsModal, setLocalRelationshipsModal] = useState<
+        (TableTarget & {snapshotDatabase?: string; snapshotSchema?: string}) | null
+    >(null);
     const [runRoutineModal, setRunRoutineModal] = useState<{
         routine: RoutineInfo;
         schema?: string;
@@ -1538,18 +1545,18 @@ export const ExplorerSidebar = ({
                                                 <button
                                                     onClick={async () => {
                                                         try {
-                                                            await openSchemaDiagram({
-                                                                connectionId:
-                                                                    activeConnectionId || '',
-                                                                connectionName:
-                                                                    activeConnectionName ||
-                                                                    'Unknown',
-                                                                databaseName:
-                                                                    activeDatabaseName || 'Unknown',
-                                                                ...(activeSchema
-                                                                    ? {schema: activeSchema}
-                                                                    : {}),
-                                                            });
+                                                            await openSchemaDiagram(
+                                                                buildTableSchemaDiagramRouteParams({
+                                                                    connectionId:
+                                                                        activeConnectionId || '',
+                                                                    connectionName:
+                                                                        activeConnectionName ||
+                                                                        'Unknown',
+                                                                    activeDatabaseName,
+                                                                    ctxSchema: activeSchema,
+                                                                    isFlatMultiDb: isMultiDb,
+                                                                }),
+                                                            );
                                                         } catch (e) {
                                                             console.error(
                                                                 'Failed to open ER Diagram window:',
@@ -1637,13 +1644,16 @@ export const ExplorerSidebar = ({
                                     <button
                                         onClick={async () => {
                                             try {
-                                                await openSchemaDiagram({
-                                                    connectionId: activeConnectionId || '',
-                                                    connectionName:
-                                                        activeConnectionName || 'Unknown',
-                                                    databaseName: activeDatabaseName || 'Unknown',
-                                                    ...(activeSchema ? {schema: activeSchema} : {}),
-                                                });
+                                                await openSchemaDiagram(
+                                                    buildTableSchemaDiagramRouteParams({
+                                                        connectionId: activeConnectionId || '',
+                                                        connectionName:
+                                                            activeConnectionName || 'Unknown',
+                                                        activeDatabaseName,
+                                                        ctxSchema: activeSchema,
+                                                        isFlatMultiDb: isMultiDb,
+                                                    }),
+                                                );
                                             } catch (e) {
                                                 console.error(
                                                     'Failed to open ER Diagram window:',
@@ -4012,28 +4022,49 @@ export const ExplorerSidebar = ({
                                               });
                                           },
                                       },
+                                      {
+                                          label: t('sidebar.localRelationships'),
+                                          icon: GitFork,
+                                          disabled: !activeConnectionId,
+                                          action: () => {
+                                              if (!activeConnectionId) return;
+                                              const scope = resolveCanonicalRelationshipScope({
+                                                  database: ctxDatabase,
+                                                  activeDatabaseName,
+                                                  schema: ctxSchema ?? activeSchema,
+                                                  isFlatMultiDb: isMultiDb,
+                                              });
+                                              setLocalRelationshipsModal({
+                                                  connectionId: activeConnectionId,
+                                                  tableName: contextMenu.id,
+                                                  schema: scope.schema,
+                                                  database: scope.database,
+                                                  snapshotDatabase: ctxDatabase,
+                                                  snapshotSchema:
+                                                      ctxSchema ?? activeSchema ?? undefined,
+                                              });
+                                          },
+                                      },
                                       activeCapabilities?.no_connection_required !== true
                                           ? {
                                                 label: t('sidebar.viewERDiagram'),
                                                 icon: Network,
                                                 action: async () => {
                                                     try {
-                                                        await openSchemaDiagram({
-                                                            connectionId: activeConnectionId || '',
-                                                            connectionName:
-                                                                activeConnectionName || 'Unknown',
-                                                            databaseName:
-                                                                ctxDatabase ||
-                                                                activeDatabaseName ||
-                                                                'Unknown',
-                                                            focusTable: contextMenu.id,
-                                                            ...(ctxSchema
-                                                                ? {schema: ctxSchema}
-                                                                : {}),
-                                                            ...(ctxDatabase
-                                                                ? {database: ctxDatabase}
-                                                                : {}),
-                                                        });
+                                                        await openSchemaDiagram(
+                                                            buildTableSchemaDiagramRouteParams({
+                                                                connectionId:
+                                                                    activeConnectionId || '',
+                                                                connectionName:
+                                                                    activeConnectionName ||
+                                                                    'Unknown',
+                                                                tableName: contextMenu.id,
+                                                                activeDatabaseName,
+                                                                ctxDatabase,
+                                                                ctxSchema,
+                                                                isFlatMultiDb: isMultiDb,
+                                                            }),
+                                                        );
                                                     } catch (e) {
                                                         console.error(
                                                             'Failed to open ER Diagram window:',
@@ -5437,6 +5468,19 @@ export const ExplorerSidebar = ({
                     target={schemaNotesModal}
                     connectionName={activeConnectionName || schemaNotesModal.connectionId}
                     onClose={() => setSchemaNotesModal(null)}
+                />
+            )}
+
+            {localRelationshipsModal && (
+                <LocalRelationshipsModal
+                    isOpen={true}
+                    onClose={() => setLocalRelationshipsModal(null)}
+                    connectionId={localRelationshipsModal.connectionId}
+                    database={localRelationshipsModal.database}
+                    snapshotDatabase={localRelationshipsModal.snapshotDatabase}
+                    schema={localRelationshipsModal.schema}
+                    snapshotSchema={localRelationshipsModal.snapshotSchema}
+                    initialSourceTable={localRelationshipsModal.tableName}
                 />
             )}
 

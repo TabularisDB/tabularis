@@ -547,7 +547,8 @@
     "movePanel": "Mover panel",
     "refreshDatabaseList": "Actualizar lista de bases de datos",
     "databaseListUpToDate": "La lista de bases de datos está actualizada",
-    "allDatabasesRefreshed": "Bases de datos actualizadas: {{names}}"
+    "allDatabasesRefreshed": "Bases de datos actualizadas: {{names}}",
+    "localRelationships": "Relaciones locales"
   },
   "managed": {
     "denied": "Esta conexión la gestiona un administrador y no se puede modificar aquí.",
@@ -2114,7 +2115,17 @@
         "info": "Información",
         "muted": "Atenuado"
       }
-    }
+    },
+    "relatedRecord": "Registro relacionado",
+    "localRelationshipBadge": "Local",
+    "localRelationshipMultipleMatches": "Mostrando {{count}} filas de destino coincidentes (relación local)",
+    "refreshRelatedRecord": "Actualizar registro relacionado",
+    "openReferencedTableInNewTab": "Abrir tabla referenciada en una nueva pestaña",
+    "closeRelatedPanel": "Cerrar panel",
+    "fetchingRelatedRecords": "Obteniendo registros relacionados...",
+    "failedToLoadReferencedRecord": "Error al cargar el registro referenciado",
+    "noRelatedRecordsFound": "No se encontraron registros relacionados.",
+    "openLocalReferenced": "Abrir fila relacionada en {{table}} (local)"
   },
   "editRow": {
     "title": "Editar Fila",
@@ -3138,7 +3149,9 @@
     "foreignKey": "Clave foránea",
     "foreignKeyDesc": "Hace referencia a una clave primaria o única en otra tabla",
     "relationship": "Relación",
-    "relationshipDesc": "Referencia de clave foránea entre tablas secundarias y principales"
+    "relationshipDesc": "Referencia de clave foránea entre tablas secundarias y principales",
+    "localRelationship": "Relación local",
+    "localRelationshipDesc": "Relación solo del espacio de trabajo (sin restricción física en la base de datos)"
   },
   "views": {
     "createView": "Crear Vista",
@@ -4318,6 +4331,49 @@
       "unsupportedNotice": "Este controlador de base de datos no admite el seguimiento de cadenas de bloqueo.",
       "insufficientPrivilegesNotice": "Los metadatos de cadenas de bloqueo no están disponibles con los privilegios actuales.",
       "unavailableNotice": "Los metadatos de cadenas de bloqueo no están disponibles actualmente en este servidor."
+    }
+  },
+  "localRelationships": {
+    "title": "Relaciones locales",
+    "subtitle": "Define relaciones de clave foránea solo de metadatos entre tablas",
+    "metadataOnlyNotice": "Solo metadatos — estas relaciones se guardan localmente en tu espacio de trabajo y nunca crean restricciones ni ejecutan DDL.",
+    "manage": "Gestionar relaciones locales",
+    "toolbarButton": "Relaciones",
+    "createHeading": "Añadir relación",
+    "editHeading": "Editar relación",
+    "cancelEdit": "Cancelar edición",
+    "sourceTable": "Tabla de origen",
+    "sourceColumn": "Columna de origen",
+    "targetTable": "Tabla de destino",
+    "targetColumn": "Columna de destino",
+    "selectTable": "Seleccionar tabla...",
+    "selectColumn": "Seleccionar columna...",
+    "labelOptional": "Etiqueta (opcional)",
+    "labelPlaceholder": "p. ej. orders_customer_code_fk",
+    "add": "Añadir",
+    "saveChanges": "Guardar cambios",
+    "existingHeading": "Relaciones definidas ({{count}})",
+    "empty": "Aún no hay relaciones locales definidas para este ámbito.",
+    "edit": "Editar relación",
+    "delete": "Eliminar relación",
+    "errors": {
+      "missingSourceTable": "Selecciona una tabla de origen.",
+      "missingSourceColumn": "Selecciona una columna de origen.",
+      "missingTargetTable": "Selecciona una tabla de destino.",
+      "missingTargetColumn": "Selecciona una columna de destino.",
+      "identicalEndpoints": "La columna de origen y de destino no pueden ser idénticas.",
+      "duplicate": "Ya existe una relación local con el mismo origen y destino.",
+      "staleSourceTable": "La tabla de origen seleccionada no existe en el esquema actual.",
+      "staleSourceColumn": "La columna de origen seleccionada no existe en la tabla de origen.",
+      "staleTargetTable": "La tabla de destino seleccionada no existe en el esquema actual.",
+      "staleTargetColumn": "La columna de destino seleccionada no existe en la tabla de destino."
+    },
+    "stale": {
+      "sourceTable": "La tabla de origen ya no existe en el esquema actual.",
+      "sourceColumn": "La columna de origen ya no existe en la tabla de origen.",
+      "targetTable": "La tabla de destino ya no existe en el esquema actual.",
+      "targetColumn": "La columna de destino ya no existe en la tabla de destino.",
+      "generic": "Esta relación hace referencia a objetos de esquema faltantes."
     }
   }
 }
