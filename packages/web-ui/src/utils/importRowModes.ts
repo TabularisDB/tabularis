@@ -46,16 +46,17 @@ export function unmappedKeyColumns(key: string[], mapped: string[]): string[] {
 /**
  * The target column each source column maps to by name, or `null` (#1918).
  *
- * `sources[i]` lists the names to try for column `i`, best first (the header
- * as the source wrote it, then its sanitized form); an empty list leaves the
- * column unmapped. `taken` holds targets other columns already use. Each
- * target goes to one column at most.
+ * `sources[i]` lists the names to try for column `i`: the header as the
+ * source wrote it, then other forms of it (its sanitized name); an empty list
+ * leaves the column unmapped. `taken` holds targets other columns already
+ * use. Each target goes to one column at most.
  *
- * Every column is tried by exact name before any is tried ignoring case, so a
- * column named `ID` gets the target `ID` even if another column named `Id`
- * comes first. A case-insensitive match counts only when it is unambiguous:
- * `"id"` and `"ID"` can be two columns of one table, so a source `Id` maps to
- * neither of them.
+ * Every column's first name is tried exactly before any name is tried
+ * ignoring case, so a column named `ID` gets the target `ID` even if another
+ * column named `Id` comes first. The other forms are only tried ignoring case,
+ * since a sanitized name is lowercased anyway. A case-insensitive match counts
+ * only when it is unambiguous: `"id"` and `"ID"` can be two columns of one
+ * table, so a source `Id` maps to neither of them.
  */
 export function autoMapColumns(
     sources: string[][],
@@ -75,17 +76,19 @@ export function autoMapColumns(
     };
 
     const result: (string | null)[] = sources.map(() => null);
+    const claim = (i: number, target: string | undefined) => {
+        if (result[i] !== null || target === undefined || used.has(target)) return;
+        result[i] = target;
+        used.add(target);
+    };
+    sources.forEach((names, i) => {
+        if (names.length > 0) claim(i, exact(names[0]));
+    });
     const depth = Math.max(0, ...sources.map((names) => names.length));
-    for (const match of [exact, ignoringCase]) {
-        for (let level = 0; level < depth; level++) {
-            sources.forEach((names, i) => {
-                if (result[i] !== null || level >= names.length) return;
-                const target = match(names[level]);
-                if (target === undefined || used.has(target)) return;
-                result[i] = target;
-                used.add(target);
-            });
-        }
+    for (let level = 0; level < depth; level++) {
+        sources.forEach((names, i) => {
+            if (level < names.length) claim(i, ignoringCase(names[level]));
+        });
     }
     return result;
 }

@@ -113,6 +113,9 @@ describe('autoMapColumns', () => {
         expect(autoMapColumns([['Customer Name', 'customer_name']], ['customer_name'])).toEqual([
             'customer_name',
         ]);
+        // The sanitized name is lowercased, so it only counts when unambiguous.
+        expect(autoMapColumns([['Id', 'id']], ['id', 'ID'])).toEqual([null]);
+        expect(autoMapColumns([['Id', 'id']], ['id'])).toEqual(['id']);
     });
 
     it('skips columns without names and leaves the taken targets alone', () => {
