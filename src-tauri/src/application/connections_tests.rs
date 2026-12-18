@@ -498,7 +498,7 @@ async fn browser_active_connections_are_isolated_by_session() {
     let session_a = Uuid::new_v4();
     let session_b = Uuid::new_v4();
 
-    execute_for_session(
+    let generation = execute_for_session(
         &runtime,
         &state,
         Some(session_a),
@@ -508,6 +508,7 @@ async fn browser_active_connections_are_isolated_by_session() {
     )
     .await
     .unwrap();
+    assert!(generation.is_u64(), "the hold generation is returned");
     execute_for_session(
         &runtime,
         &state,

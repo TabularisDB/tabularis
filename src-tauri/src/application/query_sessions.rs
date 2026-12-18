@@ -282,6 +282,42 @@ fn take_matching_filtered(
         .collect()
 }
 
+/// Tab sessions taken out of the registry by [`take_connection`], to be
+/// released by [`release_taken`]. A tab session registered after the take is
+/// not among them.
+pub struct TakenTabSessions(Vec<(String, Session)>);
+
+/// Take the tab sessions of `owners` on `connection_id` out of the registry
+/// without releasing them. Synchronous, so it can run under another lock.
+pub fn take_connection(owners: &[Option<Uuid>], connection_id: &str) -> TakenTabSessions {
+    TakenTabSessions(
+        owners
+            .iter()
+            .flat_map(|owner| take_matching(*owner, Some(connection_id)))
+            .collect(),
+    )
+}
+
+/// Release tab sessions taken by [`take_connection`]. Returns how many there were.
+pub fn release_taken(runtime: &RuntimeContext, taken: TakenTabSessions) -> usize {
+    let count = taken.0.len();
+    for (key, session) in taken.0 {
+        emit_state(runtime, session.owner, &session.tab_id, false);
+        tokio::spawn(async move {
+            session.driver.release_session(&key).await;
+        });
+    }
+    count
+}
+
+#[cfg(test)]
+pub(crate) fn is_registered(owner: Option<Uuid>, connection_id: &str, tab_id: &str) -> bool {
+    sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&key(owner, connection_id, tab_id))
+}
+
 fn connection_run_active(owner: Option<Uuid>, connection_id: &str) -> bool {
     connection_runs()
         .lock()
@@ -411,15 +447,7 @@ pub async fn release_connection(
     owner: Option<Uuid>,
     connection_id: &str,
 ) -> usize {
-    let released = take_matching(owner, Some(connection_id));
-    let count = released.len();
-    for (key, session) in released {
-        emit_state(runtime, owner, &session.tab_id, false);
-        tokio::spawn(async move {
-            session.driver.release_session(&key).await;
-        });
-    }
-    count
+    release_taken(runtime, take_connection(&[owner], connection_id))
 }
 
 pub fn clear_owner(owner: Uuid) {

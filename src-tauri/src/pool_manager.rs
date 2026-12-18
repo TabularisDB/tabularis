@@ -1113,11 +1113,7 @@ async fn close_pools_with_prefix<P: PoolClose>(
         let mut pools = pools.write().await;
         remove_pools_with_prefix(&mut pools, prefix)
     };
-    for (key, pool) in removed {
-        log::info!("Closing {label} connection pool (key: {key})");
-        pool.close_pool().await;
-        log::info!("{label} connection pool closed (key: {key})");
-    }
+    close_removed_pools(removed, label).await;
 }
 
 /// Close the writable pools of a saved connection and leave its `read_only:`
@@ -1195,6 +1191,95 @@ pub async fn close_pools_for_connection_id_within(
     let close =
         tokio::spawn(async move { close_pools_for_connection_id(&driver, &connection_id).await });
     tokio::time::timeout(limit, close).await.is_ok()
+}
+
+/// Pools of one saved connection that have left the registry but are not
+/// closed yet. See [`retire_pools_for_connection_id`].
+pub(crate) enum RetiredPools {
+    MySql(Vec<(String, Pool<MySql>)>),
+    Sqlite(Vec<(String, Pool<Sqlite>)>),
+    None,
+}
+
+/// Take every pool of a saved connection out of the registry without closing
+/// it. A pool opened for the connection afterwards is a new one, so closing
+/// the returned pools later never closes it.
+#[cfg(test)]
+pub(crate) async fn retire_pools_for_connection_id(
+    driver: &str,
+    connection_id: &str,
+) -> RetiredPools {
+    retire_pools_for_connection_id_with(driver, connection_id, || ())
+        .await
+        .0
+}
+
+/// Like [`retire_pools_for_connection_id`], and runs `while_retiring` under
+/// the driver's pool registry write lock, after the pools have left it. No
+/// pool can be opened for the connection between the two, so state that
+/// `while_retiring` takes belongs to the retired pools and not to a pool
+/// opened later.
+pub(crate) async fn retire_pools_for_connection_id_with<T>(
+    driver: &str,
+    connection_id: &str,
+    while_retiring: impl FnOnce() -> T,
+) -> (RetiredPools, T) {
+    retire_pools_for_connection_id_if(driver, connection_id, || Some(while_retiring()))
+        .await
+        .expect("`while_retiring` always retires")
+}
+
+/// Like [`retire_pools_for_connection_id_with`], but `take` runs first, under
+/// the same write lock, and the pools are retired only when it returns
+/// `Some`. Returns `None`, with every pool left in the registry, when it
+/// returns `None`.
+pub(crate) async fn retire_pools_for_connection_id_if<T>(
+    driver: &str,
+    connection_id: &str,
+    take: impl FnOnce() -> Option<T>,
+) -> Option<(RetiredPools, T)> {
+    let prefix = connection_pool_prefix(driver, connection_id);
+    match driver {
+        "mysql" => {
+            let mut pools = MYSQL_POOLS.write().await;
+            let value = take()?;
+            let retired = remove_pools_with_prefix(&mut pools, &prefix);
+            Some((RetiredPools::MySql(retired), value))
+        }
+        "sqlite" => {
+            let mut pools = SQLITE_POOLS.write().await;
+            let value = take()?;
+            let retired = remove_pools_with_prefix(&mut pools, &prefix);
+            Some((RetiredPools::Sqlite(retired), value))
+        }
+        _ => take().map(|value| (RetiredPools::None, value)),
+    }
+}
+
+async fn close_removed_pools<P: PoolClose>(removed: Vec<(String, P)>, label: &str) {
+    for (key, pool) in removed {
+        log::info!("Closing {label} connection pool (key: {key})");
+        pool.close_pool().await;
+        log::info!("{label} connection pool closed (key: {key})");
+    }
+}
+
+impl RetiredPools {
+    async fn close(self) {
+        match self {
+            Self::MySql(pools) => close_removed_pools(pools, "MySQL").await,
+            Self::Sqlite(pools) => close_removed_pools(pools, "SQLite").await,
+            Self::None => {}
+        }
+    }
+
+    /// Close the retired pools, waiting at most `limit`. A pool with a
+    /// connection still checked out finishes closing in the background once it
+    /// is returned. Returns false when `limit` passed first.
+    pub(crate) async fn close_within(self, limit: std::time::Duration) -> bool {
+        let close = tokio::spawn(self.close());
+        tokio::time::timeout(limit, close).await.is_ok()
+    }
 }
 
 /// Close all connection pools (useful on app shutdown)
