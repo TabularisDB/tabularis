@@ -154,6 +154,7 @@ export function ClipboardImportModal({
         async (inferred: InferredColumn[]): Promise<SchemaColumn[]> => {
             const base = inferred.map((c, i) => ({
                 name: c.name,
+                sourceName: c.sourceName,
                 sqlType: c.sqlType,
                 nullable: c.nullable,
                 confidence: c.confidence,
@@ -383,17 +384,22 @@ export function ClipboardImportModal({
         };
     }, [client, destination, tableName, activeConnectionId, targetSchema]);
 
-    // Auto-map parsed columns to target columns by name (exact first, then
-    // case-insensitive when unambiguous) when entering append mode, when the
-    // target column list changes, or when parsed columns are rebuilt (sheet
-    // switch, header toggle, or new source).
+    // Auto-map parsed columns to target columns by name (the source header
+    // first, then the sanitized name; exact before case-insensitive) when
+    // entering append mode, when the target column list changes, or when
+    // parsed columns are rebuilt (sheet switch, header toggle, or new source).
     useEffect(() => {
         if (importMode !== 'append' || targetColumns.length === 0 || !parsed) return;
         const targetNames = targetColumns.map((c) => c.name);
         setColumns((prev) => {
+            // Only columns still to be mapped get a guess; the targets the
+            // others already use stay theirs.
             const guesses = autoMapColumns(
-                prev.map((c) => c.name),
+                prev.map((c) =>
+                    c.isNewColumn || c.targetColumn ? [] : [c.sourceName ?? c.name, c.name],
+                ),
                 targetNames,
+                prev.flatMap((c) => (c.isNewColumn || !c.targetColumn ? [] : [c.targetColumn])),
             );
             return prev.map((c, i) => ({
                 ...c,

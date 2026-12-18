@@ -45,21 +45,47 @@ export function unmappedKeyColumns(key: string[], mapped: string[]): string[] {
 
 /**
  * The target column each source column maps to by name, or `null` (#1918).
- * An exact name wins. Otherwise a case-insensitive match is used only when it
- * is unambiguous: one target column with that name in any case, not already
- * matched exactly by another source column. `"id"` and `"ID"` can be two
- * columns of one table, so neither may stand in for the other.
+ *
+ * `sources[i]` lists the names to try for column `i`, best first (the header
+ * as the source wrote it, then its sanitized form); an empty list leaves the
+ * column unmapped. `taken` holds targets other columns already use. Each
+ * target goes to one column at most.
+ *
+ * Every column is tried by exact name before any is tried ignoring case, so a
+ * column named `ID` gets the target `ID` even if another column named `Id`
+ * comes first. A case-insensitive match counts only when it is unambiguous:
+ * `"id"` and `"ID"` can be two columns of one table, so a source `Id` maps to
+ * neither of them.
  */
-export function autoMapColumns(sources: string[], targets: string[]): (string | null)[] {
-    const exact = new Set(targets.filter((t) => sources.includes(t)));
+export function autoMapColumns(
+    sources: string[][],
+    targets: string[],
+    taken: string[] = [],
+): (string | null)[] {
+    const used = new Set(taken);
     const byLower = new Map<string, string[]>();
     for (const t of targets) {
         const lower = t.toLowerCase();
         byLower.set(lower, [...(byLower.get(lower) ?? []), t]);
     }
-    return sources.map((s) => {
-        if (targets.includes(s)) return s;
-        const candidates = byLower.get(s.toLowerCase()) ?? [];
-        return candidates.length === 1 && !exact.has(candidates[0]) ? candidates[0] : null;
-    });
+    const exact = (name: string) => (targets.includes(name) ? name : undefined);
+    const ignoringCase = (name: string) => {
+        const candidates = byLower.get(name.toLowerCase()) ?? [];
+        return candidates.length === 1 ? candidates[0] : undefined;
+    };
+
+    const result: (string | null)[] = sources.map(() => null);
+    const depth = Math.max(0, ...sources.map((names) => names.length));
+    for (const match of [exact, ignoringCase]) {
+        for (let level = 0; level < depth; level++) {
+            sources.forEach((names, i) => {
+                if (result[i] !== null || level >= names.length) return;
+                const target = match(names[level]);
+                if (target === undefined || used.has(target)) return;
+                result[i] = target;
+                used.add(target);
+            });
+        }
+    }
+    return result;
 }

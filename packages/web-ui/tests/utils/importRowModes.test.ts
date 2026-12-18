@@ -82,29 +82,51 @@ describe('unmappedKeyColumns', () => {
 });
 
 describe('autoMapColumns', () => {
+    const one = (...names: string[]) => names.map((n) => [n]);
+
     it('maps columns that differ only in case to their exact namesakes', () => {
-        expect(autoMapColumns(['id', 'ID', 'v'], ['id', 'ID', 'v'])).toEqual(['id', 'ID', 'v']);
-        expect(autoMapColumns(['ID', 'id'], ['id', 'ID'])).toEqual(['ID', 'id']);
+        expect(autoMapColumns(one('id', 'ID', 'v'), ['id', 'ID', 'v'])).toEqual(['id', 'ID', 'v']);
+        expect(autoMapColumns(one('ID', 'id'), ['id', 'ID'])).toEqual(['ID', 'id']);
     });
 
     it('falls back to a case-insensitive match when it is unambiguous', () => {
-        expect(autoMapColumns(['Name', 'EMAIL'], ['name', 'email', 'age'])).toEqual([
+        expect(autoMapColumns(one('Name', 'EMAIL'), ['name', 'email', 'age'])).toEqual([
             'name',
             'email',
         ]);
     });
 
     it('leaves a column unmapped when its name in another case fits several targets', () => {
-        expect(autoMapColumns(['Id'], ['id', 'ID'])).toEqual([null]);
+        expect(autoMapColumns(one('Id'), ['id', 'ID'])).toEqual([null]);
     });
 
-    it('does not reuse a target that another column matches exactly', () => {
-        expect(autoMapColumns(['id', 'Id'], ['id'])).toEqual(['id', null]);
-        expect(autoMapColumns(['Id', 'id'], ['id'])).toEqual([null, 'id']);
+    it('gives each target to one column, exact matches first', () => {
+        expect(autoMapColumns(one('id', 'Id'), ['id'])).toEqual(['id', null]);
+        expect(autoMapColumns(one('Id', 'id'), ['id'])).toEqual([null, 'id']);
+        expect(autoMapColumns(one('Name', 'NAME'), ['name'])).toEqual(['name', null]);
+    });
+
+    it('tries the sanitized name after the source header', () => {
+        // `ID` is sanitized to `id` for a new table; the header picks the target.
+        expect(autoMapColumns([['ID', 'id']], ['id', 'ID'])).toEqual(['ID']);
+        // `Customer Name` only matches as `customer_name`.
+        expect(autoMapColumns([['Customer Name', 'customer_name']], ['customer_name'])).toEqual([
+            'customer_name',
+        ]);
+    });
+
+    it('skips columns without names and leaves the taken targets alone', () => {
+        // The first column keeps a mapping of its own, the second is new.
+        expect(autoMapColumns([[], [], ['Id']], ['id', 'other'], ['other'])).toEqual([
+            null,
+            null,
+            'id',
+        ]);
+        expect(autoMapColumns(one('id'), ['id'], ['id'])).toEqual([null]);
     });
 
     it('leaves columns without a namesake unmapped', () => {
-        expect(autoMapColumns(['extra'], ['id'])).toEqual([null]);
-        expect(autoMapColumns(['id'], [])).toEqual([null]);
+        expect(autoMapColumns(one('extra'), ['id'])).toEqual([null]);
+        expect(autoMapColumns(one('id'), [])).toEqual([null]);
     });
 });

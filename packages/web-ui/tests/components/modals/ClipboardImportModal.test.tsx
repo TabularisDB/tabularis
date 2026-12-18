@@ -762,6 +762,28 @@ describe('ClipboardImportModal row modes', () => {
         );
     });
 
+    it('maps a source header to the target column with its exact case (#1918)', async () => {
+        vi.mocked(readText).mockResolvedValue('[{"ID":42,"v":"x"}]');
+        mockTable([tableColumn('id'), tableColumn('ID', true), tableColumn('v')]);
+        await appendToItems();
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeEnabled(),
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                req: expect.objectContaining({
+                    columns: [
+                        expect.objectContaining({name: 'ID'}),
+                        expect.objectContaining({name: 'v'}),
+                    ],
+                }),
+            }),
+        );
+    });
+
     it('sends the row mode and key with an XLSX import', async () => {
         vi.mocked(open).mockResolvedValue('/tmp/items.xlsx');
         mockTable([tableColumn('sku', true), tableColumn('name')]);
