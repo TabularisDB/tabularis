@@ -1,4 +1,25 @@
-import {SUPPORTED_LANGUAGES, type AppLanguage} from './config';
+/**
+ * Single source of truth for supported languages.
+ */
+export const SUPPORTED_LANGUAGES = [
+    {id: 'en', label: 'English'},
+    {id: 'it', label: 'Italiano'},
+    {id: 'es', label: 'Español'},
+    {id: 'zh', label: '中文'},
+    {id: 'zh-TW', label: '繁體中文'},
+    {id: 'fr', label: 'Français'},
+    {id: 'de', label: 'Deutsch'},
+    {id: 'ja', label: '日本語'},
+    {id: 'ru', label: 'Русский'},
+    {id: 'ko', label: '한국어'},
+    {id: 'tl', label: 'Tagalog'},
+    {id: 'pt-BR', label: 'Português (Brasil)'},
+    {id: 'vi', label: 'Tiếng Việt'},
+    {id: 'ar', label: 'العربية'},
+    {id: 'id', label: 'Bahasa Indonesia'},
+] as const;
+
+export type AppLanguage = 'auto' | (typeof SUPPORTED_LANGUAGES)[number]['id'];
 
 type SupportedLanguageId = (typeof SUPPORTED_LANGUAGES)[number]['id'];
 

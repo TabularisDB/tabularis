@@ -25,6 +25,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
   - [Your First Code Contribution](#your-first-code-contribution)
   - [Testing a Pull Request Build](#testing-a-pull-request-build)
   - [Improving The Documentation](#improving-the-documentation)
+  - [Translations](#translations)
 - [Styleguides](#styleguides)
   - [Commit Messages](#commit-messages)
   - [Pull Request Labels](#pull-request-labels)
@@ -264,7 +265,7 @@ Before opening a pull request, ensure your branch satisfies the quality standard
 - [ ] **Typecheck**: `pnpm exec tsc -b` (or `pnpm typecheck`) completes with zero errors.
 - [ ] **Lint & Design Tokens**: `pnpm lint` passes cleanly. Use theme tokens from `src/theme/tokens.css` (never hardcode arbitrary hex/RGB colors).
 - [ ] **Accessibility**: Maintain keyboard navigation, visible focus outlines, and appropriate ARIA attributes for interactive elements ([Accessibility Rules](./.rules/accessibility.md)).
-- [ ] **Internationalization**: If adding user-visible strings, declare translation keys in `packages/web-ui/src/i18n/locales/` instead of hardcoding text in JSX.
+- [ ] **Internationalization**: Follow the [translation workflow](#translations) when adding user-visible strings.
 - [ ] **Issue Reference**: Include `Closes #<issue-number>` or `Fixes #<issue-number>` in your PR description.
 
 ### Testing a Pull Request Build
@@ -278,6 +279,23 @@ If you reported a bug and a maintainer points you to such a build, that is the f
 Documentation improvements are always welcome! Whether fixing typos, clarifying complex workflows, or expanding guides:
 - For repository documentation and guides, edit Markdown files directly in the repository and submit a PR with the `docs:` prefix.
 - For website documentation, tutorials, and wiki pages, visit [tabularis.dev](https://tabularis.dev/) and its documentation source.
+
+### Translations
+
+Tabularis uses [Lingui](https://lingui.dev) and Tolgee for translations. The source language is English. Existing i18next keys are extracted from the bundled English dictionary during the migration.
+
+Write new user-facing strings in English using a Lingui macro:
+
+```tsx
+import { useLingui } from "@lingui/react/macro";
+
+const { t } = useLingui();
+return <button>{t`Add Connection`}</button>;
+```
+
+`pnpm tauri dev` regenerates the catalogs (`packages/web-ui/src/locales/<lng>/messages.po` and the compiled `messages.ts`) automatically on save, so you never edit them by hand — commit the regenerated catalogs alongside your change. If you forget, CI regenerates and commits them on your PR. Strings without a translation fall back to English. After extracting you _may_ fill in other locales' `.po` files, but it is entirely optional; leave them and a translator (or the maintainers) will.
+
+**For translators.** Translations live in [Tolgee](https://tolgee.io), not in the repository: source strings are pushed there, translated, reviewed, and delivered to the app over the air — so a corrected translation reaches users without waiting for a release. You never need to touch `.po` files or open a PR to translate. If you'd like to help translate Tabularis, or want a new language added, open an [issue](https://github.com/TabularisDB/tabularis/issues) or ping us on [Discord](https://discord.com/invite/K2hmhfHRSt) and we'll get you set up.
 
 ## Styleguides
 

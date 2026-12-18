@@ -1,5 +1,5 @@
 import {createContext} from 'react';
-import type {AppLanguage} from '@/i18n/config';
+import type {AppLanguage} from '@/i18n/language';
 import {DEFAULT_MASKING_PATTERNS} from '@/utils/columnMasking';
 import type {AutocompleteKeywordCase} from '@/utils/autocomplete';
 import type {NullDisplay} from '@/utils/nullDisplay';

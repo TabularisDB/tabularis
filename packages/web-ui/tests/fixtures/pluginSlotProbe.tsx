@@ -44,7 +44,7 @@ export async function renderWithSlotProbe(children: ReactNode, slots: SlotName[]
       <TabularisClientProvider client={client}>
         <MemoryRouter><PluginSlotProvider>{children}</PluginSlotProvider></MemoryRouter>
       </TabularisClientProvider>
-    </SettingsContext.Provider>,
+    </SettingsContext.Provider>
   );
   return render(children, { wrapper });
 }

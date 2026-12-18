@@ -3,9 +3,12 @@ import '@/polyfills';
 
 import React, {Suspense} from 'react';
 import ReactDOM from 'react-dom/client';
+import {I18nProvider} from '@lingui/react';
 import {App} from '@/App';
 import '@/index.css';
 import '@/i18n/config';
+import {i18n} from '@/i18n/lingui';
+import {startTranslationUpdates} from '@/i18n/translationUpdates';
 import {DatabaseProvider} from '@/contexts/DatabaseProvider';
 import {ToastProvider} from '@/contexts/ToastProvider';
 import {SettingsProvider} from '@/contexts/SettingsProvider';
@@ -43,42 +46,46 @@ async function startApplication() {
                   session?.capabilities.serverFileBrowser ?? false,
               );
     registerActivePlatformCapabilities(platformCapabilities);
+    const stopTranslationUpdates = await startTranslationUpdates();
+    import.meta.hot?.dispose(stopTranslationUpdates);
 
     ReactDOM.createRoot(rootElement).render(
-        <React.StrictMode>
-            <Suspense fallback={<LoadingState />}>
-                <TabularisClientProvider client={tabularisClient}>
-                    <UiStateProvider>
-                        <PlatformCapabilitiesProvider capabilities={platformCapabilities}>
-                            <WebSessionProvider session={session}>
-                                <ConnectionCapabilitiesProvider session={session}>
-                                    <UpdateProvider session={session}>
-                                        <ThemeProvider>
-                                            <SettingsProvider>
-                                                <ToastProvider>
-                                                    <BrowserCapabilityFallbacks />
-                                                    <DatabaseProvider>
-                                                        <SavedQueriesProvider>
-                                                            <QueryHistoryProvider>
-                                                                <EditorProvider>
-                                                                    <ProductionGuardProvider>
-                                                                        <App />
-                                                                    </ProductionGuardProvider>
-                                                                </EditorProvider>
-                                                            </QueryHistoryProvider>
-                                                        </SavedQueriesProvider>
-                                                    </DatabaseProvider>
-                                                </ToastProvider>
-                                            </SettingsProvider>
-                                        </ThemeProvider>
-                                    </UpdateProvider>
-                                </ConnectionCapabilitiesProvider>
-                            </WebSessionProvider>
-                        </PlatformCapabilitiesProvider>
-                    </UiStateProvider>
-                </TabularisClientProvider>
-            </Suspense>
-        </React.StrictMode>,
+        <I18nProvider i18n={i18n}>
+            <React.StrictMode>
+                <Suspense fallback={<LoadingState />}>
+                    <TabularisClientProvider client={tabularisClient}>
+                        <UiStateProvider>
+                            <PlatformCapabilitiesProvider capabilities={platformCapabilities}>
+                                <WebSessionProvider session={session}>
+                                    <ConnectionCapabilitiesProvider session={session}>
+                                        <UpdateProvider session={session}>
+                                            <ThemeProvider>
+                                                <SettingsProvider>
+                                                    <ToastProvider>
+                                                        <BrowserCapabilityFallbacks />
+                                                        <DatabaseProvider>
+                                                            <SavedQueriesProvider>
+                                                                <QueryHistoryProvider>
+                                                                    <EditorProvider>
+                                                                        <ProductionGuardProvider>
+                                                                            <App />
+                                                                        </ProductionGuardProvider>
+                                                                    </EditorProvider>
+                                                                </QueryHistoryProvider>
+                                                            </SavedQueriesProvider>
+                                                        </DatabaseProvider>
+                                                    </ToastProvider>
+                                                </SettingsProvider>
+                                            </ThemeProvider>
+                                        </UpdateProvider>
+                                    </ConnectionCapabilitiesProvider>
+                                </WebSessionProvider>
+                            </PlatformCapabilitiesProvider>
+                        </UiStateProvider>
+                    </TabularisClientProvider>
+                </Suspense>
+            </React.StrictMode>
+        </I18nProvider>,
     );
 }
 
