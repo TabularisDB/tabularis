@@ -2138,6 +2138,25 @@
     "newRow": "新建行",
     "editing": "编辑中：{{table}}",
     "rowsRetrieved": "已检索 {{count}} 行",
+    "pinnedResult": {
+      "pin": "固定结果",
+      "replace": "替换固定",
+      "unpin": "取消固定",
+      "live": "当前结果",
+      "pinnedAt": "已固定 {{time}}",
+      "switchLabel": "显示的结果",
+      "title": "已固定的结果",
+      "capturedAt": "捕获于 {{time}}",
+      "rows": "已加载行数：{{count}}",
+      "page": "第 {{page}} 页",
+      "truncated": "仅固定了已加载的行",
+      "maskedNotCopied": "已遮蔽的列未被复制",
+      "unavailable": {
+        "loading": "请等待查询完成后再固定",
+        "noColumns": "只能固定包含列的结果",
+        "tooLarge": "此结果过大，无法固定（上限 {{size}} MB）"
+      }
+    },
     "columnsCount_one": "{{count}} 列",
     "columnsCount_other": "{{count}} 列",
     "timing": {

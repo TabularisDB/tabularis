@@ -2275,6 +2275,25 @@
     "newRow": "صف جديد",
     "editing": "جارٍ التعديل: {{table}}",
     "rowsRetrieved": "الصفوف المسترجعة: {{count}}",
+    "pinnedResult": {
+      "pin": "تثبيت النتيجة",
+      "replace": "استبدال المثبَّت",
+      "unpin": "إلغاء التثبيت",
+      "live": "النتيجة الحالية",
+      "pinnedAt": "مثبَّتة {{time}}",
+      "switchLabel": "النتيجة المعروضة",
+      "title": "النتيجة المثبَّتة",
+      "capturedAt": "التُقطت {{time}}",
+      "rows": "الصفوف المحمَّلة: {{count}}",
+      "page": "الصفحة {{page}}",
+      "truncated": "ثُبِّتت الصفوف المحمَّلة فقط",
+      "maskedNotCopied": "لم تُنسخ الأعمدة المقنَّعة",
+      "unavailable": {
+        "loading": "انتظر انتهاء الاستعلام قبل التثبيت",
+        "noColumns": "يمكن تثبيت نتيجة تحتوي على أعمدة فقط",
+        "tooLarge": "هذه النتيجة أكبر من أن تُثبَّت (الحد {{size}} ميغابايت)"
+      }
+    },
     "columnsCount_zero": "لا توجد أعمدة",
     "columnsCount_one": "عمود واحد",
     "columnsCount_two": "عمودان",

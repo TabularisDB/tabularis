@@ -2213,6 +2213,25 @@
     "newRow": "Nuova riga",
     "editing": "Modifica: {{table}}",
     "rowsRetrieved": "{{count}} righe recuperate",
+    "pinnedResult": {
+      "pin": "Fissa risultato",
+      "replace": "Sostituisci fissato",
+      "unpin": "Rimuovi fissaggio",
+      "live": "Risultato attuale",
+      "pinnedAt": "Fissato {{time}}",
+      "switchLabel": "Risultato mostrato",
+      "title": "Risultato fissato",
+      "capturedAt": "Acquisito {{time}}",
+      "rows": "Righe caricate: {{count}}",
+      "page": "pagina {{page}}",
+      "truncated": "Sono state fissate solo le righe caricate",
+      "maskedNotCopied": "Le colonne mascherate non sono state copiate",
+      "unavailable": {
+        "loading": "Attendi la fine della query prima di fissare",
+        "noColumns": "Si può fissare solo un risultato con colonne",
+        "tooLarge": "Questo risultato è troppo grande da fissare (limite {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} colonna",
     "columnsCount_other": "{{count}} colonne",
     "timing": {

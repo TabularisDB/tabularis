@@ -2175,6 +2175,25 @@
     "newRow": "新規行",
     "editing": "編集中: {{table}}",
     "rowsRetrieved": "{{count}} 行を取得しました",
+    "pinnedResult": {
+      "pin": "結果をピン留め",
+      "replace": "ピン留めを置き換え",
+      "unpin": "ピン留めを解除",
+      "live": "現在の結果",
+      "pinnedAt": "ピン留め {{time}}",
+      "switchLabel": "表示する結果",
+      "title": "ピン留めした結果",
+      "capturedAt": "取得 {{time}}",
+      "rows": "読み込んだ行: {{count}}",
+      "page": "{{page}} ページ",
+      "truncated": "読み込んだ行だけをピン留めしました",
+      "maskedNotCopied": "マスクされた列はコピーされていません",
+      "unavailable": {
+        "loading": "クエリの完了を待ってからピン留めしてください",
+        "noColumns": "列のある結果だけをピン留めできます",
+        "tooLarge": "この結果は大きすぎてピン留めできません (上限 {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} 列",
     "columnsCount_other": "{{count}} 列",
     "timing": {
