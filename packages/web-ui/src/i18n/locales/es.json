@@ -3511,6 +3511,8 @@
     "title": "Importar datos",
     "subtitle": "Carga datos estructurados del portapapeles o de un archivo y revísalos antes de importarlos",
     "selectTablePlaceholder": "Seleccionar una tabla...",
+    "database": "Base de datos",
+    "selectDatabasePlaceholder": "Selecciona una base de datos...",
     "contextMenuLabel": "Importar datos...",
     "firstRowHeader": "Primera fila como encabezado",
     "tableName": "Nombre de tabla",

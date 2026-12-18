@@ -3518,6 +3518,8 @@
     "title": "导入数据",
     "subtitle": "从剪贴板或文件加载结构化数据，并在导入前检查",
     "selectTablePlaceholder": "选择一个表...",
+    "database": "数据库",
+    "selectDatabasePlaceholder": "选择一个数据库...",
     "contextMenuLabel": "导入数据...",
     "firstRowHeader": "第一行作为标题",
     "tableName": "表名",

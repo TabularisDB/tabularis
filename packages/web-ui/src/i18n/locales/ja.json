@@ -3597,6 +3597,8 @@
     "title": "データのインポート",
     "subtitle": "クリップボードまたはファイルから構造化データを読み込み、インポート前に確認します",
     "selectTablePlaceholder": "テーブルを選択...",
+    "database": "データベース",
+    "selectDatabasePlaceholder": "データベースを選択...",
     "contextMenuLabel": "データのインポート...",
     "firstRowHeader": "最初の行をヘッダーとして扱う",
     "tableName": "テーブル名",
