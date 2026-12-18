@@ -1,3 +1,7 @@
+use crate::ai_activity::{has_multiple_statements, has_multiple_statements_for_capabilities};
+use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
+use crate::drivers::sql_syntax::SqlSyntax;
+
 /// Check if a query is a SELECT statement.
 ///
 /// Leading SQL comments are stripped before checking, matching
@@ -52,7 +56,7 @@ pub fn strip_leading_sql_comments_for(query: &str, hash_comments: bool) -> &str 
     s
 }
 
-/// Returns true if a statement's leading keyword produces a row stream.
+/// Returns true if a SQLite statement produces a row stream.
 /// Used by drivers to pick between the fetch-rows path and the
 /// execute-and-collect-affected-rows path so INSERT/UPDATE/DELETE no
 /// longer hardcode `affected_rows: 0`.
@@ -71,36 +75,111 @@ pub fn strip_leading_sql_comments_for(query: &str, hash_comments: bool) -> &str 
 /// path: the fetch path stops reading at the editor's row limit, after the
 /// cursor has already moved past every fetched row.
 pub fn returns_result_set(query: &str) -> bool {
-    returns_result_set_for(query, false)
+    classify_result_set(query, false, true)
 }
 
 /// [`returns_result_set`] for a driver whose resolved syntax has `#` line
 /// comments (`hash_comments`), so `# note\nSELECT 1` still fetches rows.
 pub fn returns_result_set_for(query: &str, hash_comments: bool) -> bool {
-    let head = strip_leading_sql_comments_for(query, hash_comments)
+    classify_result_set(query, hash_comments, false)
+}
+
+fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) -> bool {
+    let body = strip_leading_sql_comments_for(query, hash_comments);
+    let head = body
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .next()
         .unwrap_or("")
         .to_uppercase();
-    matches!(
-        head.as_str(),
-        "SELECT"
-            | "WITH"
-            | "SHOW"
-            | "EXPLAIN"
-            | "DESCRIBE"
-            | "DESC"
-            | "VALUES"
-            | "TABLE"
-            | "PRAGMA"
-            | "CALL"
-            | "ANALYZE"
-            | "CHECK"
-            | "CHECKSUM"
-            | "OPTIMIZE"
-            | "REPAIR"
-            | "HELP"
-    )
+    match head.as_str() {
+        "SELECT" | "WITH" | "SHOW" | "EXPLAIN" | "DESCRIBE" | "DESC" | "VALUES" | "TABLE"
+        | "PRAGMA" | "CALL" | "ANALYZE" | "CHECK" | "CHECKSUM" | "OPTIMIZE" | "REPAIR" | "HELP" => {
+            true
+        }
+        // `INSERT … RETURNING id` (PostgreSQL, SQLite, MariaDB) sends rows back
+        // like a SELECT; executing it for a row count would drop them.
+        "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE" => {
+            // `hash_comments` is set for MySQL/MariaDB only, which is also the
+            // one dialect whose `--` comments need a space after them and
+            // whose strings read a backslash as an escape.
+            has_returning_clause(
+                body,
+                ScanRules {
+                    hash_comments,
+                    line_comment_requires_space: hash_comments,
+                    backslash_escapes: hash_comments,
+                    dollar_quoting: false,
+                    negative_limit_unbounded: false,
+                },
+                sqlite_syntax,
+            )
+        }
+        _ => false,
+    }
+}
+
+/// Whether the statement has a `RETURNING` clause of its own: a top-level
+/// token, not one inside a comment, a string, a quoted name or a
+/// parenthesized subquery. The keyword may touch punctuation
+/// (`RETURNING*`), so only the leading word of a token is compared.
+fn has_returning_clause(statement: &str, rules: ScanRules, sqlite_syntax: bool) -> bool {
+    let tokens = tokenize_sql_with_syntax(statement, rules, sqlite_syntax);
+    tokens.iter().enumerate().any(|(index, (token, _))| {
+        let word_end = token
+            .find(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '_' | '$'))
+            .unwrap_or(token.len());
+        if !token[..word_end].eq_ignore_ascii_case("RETURNING") {
+            return false;
+        }
+
+        if !rules.hash_comments {
+            return true;
+        }
+
+        // MySQL accepts RETURNING as an unquoted identifier. Look at the
+        // neighbouring tokens, accounting for punctuation glued to a word.
+        let previous = index.checked_sub(1).map_or("", |i| tokens[i].0.as_str());
+        let next = if word_end < token.len() {
+            &token[word_end..]
+        } else {
+            tokens.get(index + 1).map_or("", |(next, _)| next.as_str())
+        };
+        mysql_returning_clause_context(previous, next)
+    })
+}
+
+fn mysql_returning_clause_context(previous: &str, next: &str) -> bool {
+    // The keyword comes after a complete DML clause. These tokens still
+    // expect an identifier or expression, so RETURNING may be part of it.
+    const EXPECTS_OPERAND: &[&str] = &[
+        "AND", "AS", "BETWEEN", "BY", "CASE", "DELETE", "DIV", "ELSE", "FROM", "HAVING", "IN",
+        "INSERT", "INTO", "IS", "JOIN", "LIKE", "MOD", "NOT", "ON", "OR", "REGEXP", "REPLACE",
+        "RLIKE", "SELECT", "SET", "THEN", "UPDATE", "USING", "WHEN", "WHERE", "XOR",
+    ];
+    if previous.ends_with(|ch| ",.=<>+-*/%|&^!~".contains(ch))
+        || EXPECTS_OPERAND
+            .iter()
+            .any(|keyword| previous.eq_ignore_ascii_case(keyword))
+    {
+        return false;
+    }
+
+    // A clause needs a projection. Allow a wildcard and unary operators
+    // (e.g. RETURNING -id) but reject punctuation that continues a name
+    // or a binary comparison, as well as the next statement clause.
+    const CONTINUES_STATEMENT: &[&str] = &[
+        "AND", "ASC", "BETWEEN", "DESC", "FROM", "GROUP", "HAVING", "IN", "IS", "LIKE", "LIMIT",
+        "ON", "OR", "ORDER", "REGEXP", "RLIKE", "SET", "USING", "VALUES", "WHERE", "XOR",
+    ];
+    let qualified_name = next
+        .strip_prefix('.')
+        .is_some_and(|suffix| !suffix.starts_with(|ch: char| ch.is_ascii_digit()));
+    !next.is_empty()
+        && !qualified_name
+        && !next.starts_with(|ch| ",;=<>/%|&^".contains(ch))
+        && !CONTINUES_STATEMENT
+            .iter()
+            .any(|keyword| next.eq_ignore_ascii_case(keyword))
 }
 
 /// Check if a query type supports EXPLAIN.
@@ -130,6 +209,53 @@ pub fn is_explainable_query_for(query: &str, hash_comments: bool) -> bool {
         || upper.starts_with("WITH")
         || upper.starts_with("TABLE")
         || upper.starts_with("MERGE")
+}
+
+/// Error returned when an EXPLAIN target holds more than one statement.
+pub const EXPLAIN_MULTIPLE_STATEMENTS: &str =
+    "EXPLAIN runs on a single statement. Remove the other statements and try again.";
+
+/// Error returned when an EXPLAIN target is not a statement EXPLAIN accepts.
+pub const EXPLAIN_NOT_EXPLAINABLE: &str = "EXPLAIN is only supported for DML statements (SELECT, INSERT, UPDATE, DELETE, REPLACE). DDL statements like CREATE, DROP, or ALTER cannot be explained.";
+
+/// Check that `query` is exactly one statement that EXPLAIN accepts, as a
+/// driver declaring `capabilities` would read it.
+///
+/// Drivers build their EXPLAIN by prefixing the query (`EXPLAIN … {query}`).
+/// A second statement after a `;` would then run as itself on drivers that
+/// execute every statement of a string (SQLite, MySQL over the text
+/// protocol), and a target that starts with `ANALYZE` or `EXPLAIN` would turn
+/// the prefix into `EXPLAIN ANALYZE`, which executes. Both are refused here,
+/// before any driver sees the query. The statement count fails closed: a `;`
+/// that any of the driver's lexer profiles sees as a separator counts.
+pub fn check_explainable_statement(
+    query: &str,
+    capabilities: &DriverCapabilities,
+) -> Result<(), String> {
+    let hash_comments = SqlSyntax::resolve(capabilities).hash_comments;
+    if has_multiple_statements_for_capabilities(query, Some(capabilities)) {
+        return Err(EXPLAIN_MULTIPLE_STATEMENTS.to_string());
+    }
+    if !is_explainable_query_for(query, hash_comments) {
+        return Err(EXPLAIN_NOT_EXPLAINABLE.to_string());
+    }
+    Ok(())
+}
+
+/// [`check_explainable_statement`] for a built-in driver that knows its own
+/// `dialect` and comment rules but has no capabilities at hand.
+pub fn check_explainable_statement_for_dialect(
+    query: &str,
+    dialect: SqlDialect,
+    hash_comments: bool,
+) -> Result<(), String> {
+    if has_multiple_statements(query, Some(dialect)) {
+        return Err(EXPLAIN_MULTIPLE_STATEMENTS.to_string());
+    }
+    if !is_explainable_query_for(query, hash_comments) {
+        return Err(EXPLAIN_NOT_EXPLAINABLE.to_string());
+    }
+    Ok(())
 }
 
 /// Calculate offset for pagination
@@ -336,6 +462,21 @@ fn dollar_quote_end(chars: &[(usize, char)], i: usize) -> Option<usize> {
 /// its starting byte offset so callers can slice the original input
 /// instead of rebuilding it from tokens.
 fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
+    tokenize_sql_with_syntax(sql, rules, false)
+}
+
+fn sqlite_bracket_end(chars: &[(usize, char)], start: usize) -> usize {
+    chars[start + 1..]
+        .iter()
+        .position(|&(_, ch)| ch == ']')
+        .map_or(chars.len(), |offset| start + offset + 2)
+}
+
+fn tokenize_sql_with_syntax(
+    sql: &str,
+    rules: ScanRules,
+    sqlite_syntax: bool,
+) -> Vec<(String, usize)> {
     let mut tokens: Vec<(String, usize)> = Vec::new();
     let chars: Vec<(usize, char)> = sql.char_indices().collect();
     let len = chars.len();
@@ -352,6 +493,25 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
 
         // A quote or parenthesis inside a comment must not open a token.
         if let Some(end) = comment_end(&chars, i, rules) {
+            i = end;
+            continue;
+        }
+
+        if sqlite_syntax && matches!(c, '[' | '?') {
+            let end = if c == '[' {
+                sqlite_bracket_end(&chars, i)
+            } else {
+                // SQLite's positional parameters are `?` and `?NNN`.
+                i + 1
+                    + chars[i + 1..]
+                        .iter()
+                        .take_while(|(_, ch)| ch.is_ascii_digit())
+                        .count()
+            };
+            tokens.push((
+                chars[i..end].iter().map(|&(_, ch)| ch).collect(),
+                start_byte,
+            ));
             i = end;
             continue;
         }
@@ -396,6 +556,12 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                     }
                 }
                 let ch = chars[i].1;
+                if sqlite_syntax && ch == '[' {
+                    let end = sqlite_bracket_end(&chars, i);
+                    token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
+                    i = end;
+                    continue;
+                }
                 token.push(ch);
                 if ch == '(' {
                     depth += 1;
@@ -445,6 +611,7 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                 || ch == '\''
                 || ch == '"'
                 || ch == '`'
+                || (sqlite_syntax && matches!(ch, '[' | '?'))
                 || comment_end(&chars, i, rules).is_some()
             {
                 break;

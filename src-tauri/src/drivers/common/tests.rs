@@ -1,12 +1,15 @@
+use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
+
 use super::{
     build_paginated_query, build_paginated_query_for, calculate_query_timing,
-    calculate_query_timing_from_start, decode_blob_wire_format, encode_blob, encode_blob_full,
-    full_type_if_distinct, has_unread_row_limit, i64_to_json, is_explainable_query,
-    is_explainable_query_for, is_select_query, is_select_query_for, parse_unsafe_bigint_string,
-    returns_result_set, returns_result_set_for, strip_leading_sql_comments,
-    strip_leading_sql_comments_for, strip_limit_offset, transaction_effect, u64_to_json, ScanRules,
-    TransactionEffect, DEFAULT_MAX_BLOB_SIZE, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT,
-    MAX_BLOB_PREVIEW_SIZE,
+    calculate_query_timing_from_start, check_explainable_statement,
+    check_explainable_statement_for_dialect, decode_blob_wire_format, encode_blob,
+    encode_blob_full, full_type_if_distinct, has_unread_row_limit, i64_to_json,
+    is_explainable_query, is_explainable_query_for, is_select_query, is_select_query_for,
+    parse_unsafe_bigint_string, returns_result_set, returns_result_set_for,
+    strip_leading_sql_comments, strip_leading_sql_comments_for, strip_limit_offset,
+    transaction_effect, u64_to_json, ScanRules, TransactionEffect, DEFAULT_MAX_BLOB_SIZE,
+    JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT, MAX_BLOB_PREVIEW_SIZE,
 };
 
 const MYSQL: ScanRules = ScanRules {
@@ -178,6 +181,101 @@ fn test_returns_result_set_for_hash_comments() {
     use crate::drivers::sql_syntax::SqlSyntax;
     assert!(SqlSyntax::preset(Some(SqlDialect::Mysql)).hash_comments);
     assert!(!SqlSyntax::preset(Some(SqlDialect::Postgres)).hash_comments);
+}
+
+#[test]
+fn test_returns_result_set_for_dml_with_returning() {
+    for q in [
+        "INSERT INTO t (a) VALUES (1) RETURNING id",
+        "insert into t values (1) returning *",
+        "UPDATE t SET a = 1 WHERE id = 2 RETURNING a, id",
+        "DELETE FROM t WHERE id = 1 RETURNING *;",
+        "-- header\nDELETE FROM t RETURNING id",
+        "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE RETURNING t.id",
+        "REPLACE INTO t VALUES (1) RETURNING id",
+        "INSERT INTO t SELECT * FROM s RETURNING\n  id",
+        // The keyword may touch punctuation.
+        "DELETE FROM t RETURNING*",
+        "UPDATE t SET a = 1 RETURNING*;",
+    ] {
+        assert!(returns_result_set(q), "{q}");
+    }
+    for q in [
+        "INSERT INTO t (a) VALUES (1)",
+        "INSERT INTO t (note) VALUES ('RETURNING soon')",
+        "INSERT INTO t (\"returning\") VALUES (1)",
+        "INSERT INTO t SELECT * FROM (SELECT 1 AS returning) s",
+        "UPDATE t SET a = 1",
+        "CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql",
+        // A RETURNING in a comment is not a clause.
+        "UPDATE orders SET status = 'closed' WHERE id = 1 -- RETURNING is not needed here",
+        "UPDATE orders SET status = 'closed' --RETURNING id",
+        "DELETE FROM t /* RETURNING id */ WHERE id = 1",
+        // A longer name that starts with the keyword is not the clause.
+        "UPDATE t SET returning_count = 1",
+        "UPDATE t SET returning$flag = 1",
+        "UPDATE t SET returningé = 1",
+    ] {
+        assert!(!returns_result_set(q), "{q}");
+    }
+    // MySQL/MariaDB: `#` starts a comment, and `--` needs a space after it.
+    assert!(!returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 # RETURNING id",
+        true
+    ));
+    assert!(!returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 -- RETURNING id",
+        true
+    ));
+    assert!(returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 RETURNING id",
+        true
+    ));
+}
+
+#[test]
+fn test_mysql_dml_with_returning_identifier_does_not_fetch_rows() {
+    for query in [
+        "UPDATE metrics SET returning = 7 WHERE id = 1",
+        "UPDATE metrics SET returning=7 WHERE id = 1",
+        "UPDATE metrics SET returning /* column */ = 7 WHERE id = 1",
+        "UPDATE m2 SET x = returning + 1 WHERE id = 1",
+        "UPDATE m2 SET x = returning WHERE id = 1",
+        "UPDATE m2 SET x= /* RHS */ returning WHERE id = 1",
+        "UPDATE m2 SET x = 9 WHERE returning > 0",
+        "DELETE FROM m2 WHERE returning IS NULL",
+        "DELETE FROM m2 WHERE id = 1 AND returning",
+        "DELETE FROM m2 WHERE id+ returning > 0",
+        "DELETE FROM m2 WHERE id = returning;",
+        "DELETE FROM returning WHERE id = 1",
+        "INSERT INTO m2 VALUES (1, 0) ON DUPLICATE KEY UPDATE x = returning",
+        "INSERT INTO m2 SELECT id, returning FROM source",
+        "INSERT INTO m2 SELECT id returning FROM source",
+        "DELETE FROM m2 WHERE source.returning > 0",
+        "DELETE FROM m2 WHERE `source`.returning > 0",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_mariadb_dml_returning_still_fetches_rows() {
+    for query in [
+        "INSERT INTO t (a) VALUES (1) RETURNING id",
+        "INSERT INTO t SET a = 1 RETURNING (id + 1)",
+        "REPLACE INTO t VALUES (1) returning*",
+        "DELETE FROM t WHERE id = 1 RETURNING -id",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_sqlite_brackets_and_positional_parameters() {
+    assert!(!returns_result_set("UPDATE t SET [before RETURNING after] = 1"));
+    assert!(!returns_result_set("UPDATE t SET x = ([before ) RETURNING after])"));
+    assert!(returns_result_set("UPDATE t SET x=?RETURNING x"));
+    assert!(returns_result_set("UPDATE t SET x=?1RETURNING x"));
 }
 
 #[test]
@@ -1874,4 +1972,75 @@ fn full_type_if_distinct_trims_the_kept_value() {
         full_type_if_distinct("char", Some(" char(10) ".into())),
         Some("char(10)".into())
     );
+}
+
+#[test]
+fn check_explainable_statement_accepts_one_explainable_statement() {
+    for dialect in [SqlDialect::Sqlite, SqlDialect::Mysql, SqlDialect::Postgres] {
+        for query in [
+            "SELECT * FROM users",
+            "SELECT 1;",
+            "DELETE FROM users WHERE id = 1;  ",
+            "-- note\nUPDATE users SET name = 'a;b'",
+            "SELECT ';' AS semi",
+        ] {
+            assert!(
+                check_explainable_statement_for_dialect(query, dialect, false).is_ok(),
+                "{dialect:?} {query:?}"
+            );
+        }
+    }
+    assert!(
+        check_explainable_statement_for_dialect("# note\nSELECT 1", SqlDialect::Mysql, true)
+            .is_ok()
+    );
+}
+
+#[test]
+fn check_explainable_statement_refuses_a_second_statement() {
+    for (dialect, query) in [
+        (SqlDialect::Sqlite, "SELECT 1; DELETE FROM users"),
+        (SqlDialect::Sqlite, "SELECT 1;DELETE FROM users;"),
+        (SqlDialect::Mysql, "SELECT 1 # '\n; DROP TABLE users"),
+        (SqlDialect::Mysql, "SELECT 'a\\'; DROP TABLE users; -- '"),
+        (
+            SqlDialect::Postgres,
+            "SELECT 1; SELECT pg_terminate_backend(1)",
+        ),
+    ] {
+        let error = check_explainable_statement_for_dialect(query, dialect, true).unwrap_err();
+        assert!(
+            error.contains("single statement"),
+            "{dialect:?} {query:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn check_explainable_statement_refuses_executing_prefixes() {
+    for query in [
+        "ANALYZE DELETE FROM users",
+        "ANALYZE SELECT 1",
+        "EXPLAIN ANALYZE DELETE FROM users",
+        "CREATE TABLE t (id INT)",
+        "",
+    ] {
+        assert!(
+            check_explainable_statement_for_dialect(query, SqlDialect::Mysql, true).is_err(),
+            "{query:?}"
+        );
+    }
+}
+
+#[test]
+fn check_explainable_statement_uses_the_driver_capabilities() {
+    let mysql = DriverCapabilities {
+        sql_dialect: Some(SqlDialect::Mysql),
+        ..Default::default()
+    };
+    assert!(check_explainable_statement("SELECT 1", &mysql).is_ok());
+    assert!(check_explainable_statement("SELECT 1 # '\n; DELETE FROM t", &mysql).is_err());
+    // No dialect: every lexer profile, so the strictest reading wins.
+    let unknown = DriverCapabilities::default();
+    assert!(check_explainable_statement("SELECT 1; DELETE FROM t", &unknown).is_err());
 }

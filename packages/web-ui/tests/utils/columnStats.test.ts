@@ -313,8 +313,8 @@ describe('columnStats', () => {
                 min: null,
                 max: null,
                 topValues: [
-                    {value: 'open', count: 3},
-                    {value: 'closed', count: 1},
+                    {value: 'open', count: 3, isText: true},
+                    {value: 'closed', count: 1, isText: true},
                 ],
                 filtered: true,
             });
@@ -486,8 +486,8 @@ describe('columnStats for plugin drivers (#1137)', () => {
                 min: 1,
                 max: 9,
                 topValues: [
-                    {value: '1', count: 5},
-                    {value: '{"nested":true}', count: 1},
+                    {value: '1', count: 5, isText: false},
+                    {value: '{"nested":true}', count: 1, isText: false},
                 ],
                 filtered: true,
                 sampleSize: null,
