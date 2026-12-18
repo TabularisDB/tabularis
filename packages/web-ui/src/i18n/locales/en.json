@@ -3740,6 +3740,8 @@
     "rowModeSkip": "Insert new rows, skip rows whose key exists",
     "matchKey": "Match rows by",
     "matchKeyOption": "Key ({{columns}})",
+    "matchKeyPlaceholder": "Choose a key",
+    "matchKeyGone": "The chosen key is no longer on this table. Choose a key to import.",
     "keyNotMapped": "Map the key column(s) {{columns}} to match rows",
     "successByKey": "{{inserted}} inserted, {{updated}} updated, {{skipped}} skipped in \"{{table}}\"",
     "sheetLabel": "Sheet"

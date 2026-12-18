@@ -3704,6 +3704,8 @@
     "rowModeSkip": "Insérer les nouvelles lignes, ignorer celles dont la clé existe",
     "matchKey": "Faire correspondre les lignes par",
     "matchKeyOption": "Clé ({{columns}})",
+    "matchKeyPlaceholder": "Choisir une clé",
+    "matchKeyGone": "La clé choisie n'existe plus sur cette table. Choisissez une clé pour importer.",
     "keyNotMapped": "Associez la ou les colonnes clés {{columns}} pour faire correspondre les lignes",
     "successByKey": "{{inserted}} insérées, {{updated}} mises à jour, {{skipped}} ignorées dans \"{{table}}\"",
     "sheetLabel": "Feuille"

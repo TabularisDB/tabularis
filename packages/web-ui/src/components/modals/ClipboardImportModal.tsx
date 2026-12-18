@@ -337,12 +337,17 @@ export function ClipboardImportModal({
     // reloaded without it): the user picks again before importing.
     const keyIndex =
         chosenKey === null ? 0 : tableKeys.findIndex((k) => sameKeyColumns(k, chosenKey));
+    // A keyed mode keeps the key it starts with (the first one when none was
+    // picked), so a reload that puts another key first doesn't switch it.
     const setRowMode = (mode: ImportRowMode) =>
-        setRowChoice((c) => ({
-            destination,
-            mode,
-            key: c.destination === destination ? c.key : null,
-        }));
+        setRowChoice((c) => {
+            const key = c.destination === destination ? c.key : null;
+            return {
+                destination,
+                mode,
+                key: key ?? (mode === 'insert' ? null : (tableKeys[0] ?? null)),
+            };
+        });
     const setKeyIndex = (index: number) =>
         setRowChoice((c) => ({
             destination,
@@ -919,6 +924,9 @@ export function ClipboardImportModal({
                                                                 String(i),
                                                             )}
                                                             onChange={(v) => setKeyIndex(Number(v))}
+                                                            placeholder={t(
+                                                                'clipboardImport.matchKeyPlaceholder',
+                                                            )}
                                                             searchable={false}
                                                             ariaLabel={t(
                                                                 'clipboardImport.matchKey',
@@ -942,6 +950,17 @@ export function ClipboardImportModal({
                                                             })}
                                                         </span>
                                                     ))}
+                                                {chosenKeyGone && (
+                                                    <div className="flex items-center gap-2 text-xs text-accent-warning">
+                                                        <AlertTriangle
+                                                            size={12}
+                                                            className="shrink-0"
+                                                        />
+                                                        <span>
+                                                            {t('clipboardImport.matchKeyGone')}
+                                                        </span>
+                                                    </div>
+                                                )}
                                                 {missingKeyColumns.length > 0 && (
                                                     <div className="flex items-center gap-2 text-xs text-accent-warning">
                                                         <AlertTriangle

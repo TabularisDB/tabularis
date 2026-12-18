@@ -1915,9 +1915,12 @@ pub async fn execute_in_transaction(
 ) -> Result<Vec<QueryResult>, String> {
     let mut run = acquire_mysql_conn(params, schema).await?;
     let text = TextProto::protocol_only(force_text_protocol(params));
+    // The preflight lookups run under the query timeout like the writes. An
+    // outer `Err` drops `run` unreleased, which closes the connection.
     let mut preflight_text = text;
     if text.enabled {
-        match conn_no_backslash_escapes(run.conn()).await {
+        let killer = run.killer();
+        match cancel::within_query_timeout(params, killer, conn_no_backslash_escapes(run.conn())).await? {
             Ok(no_bs) => preflight_text.no_backslash_escapes = no_bs,
             Err(error) => {
                 run.release();
@@ -1925,8 +1928,13 @@ pub async fn execute_in_transaction(
             }
         }
     }
-    if let Err(error) =
-        ensure_transactional_mysql_engines(run.conn(), preflight_text, schema, queries).await
+    let killer = run.killer();
+    if let Err(error) = cancel::within_query_timeout(
+        params,
+        killer,
+        ensure_transactional_mysql_engines(run.conn(), preflight_text, schema, queries),
+    )
+    .await?
     {
         run.release();
         return Err(error);

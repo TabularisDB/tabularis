@@ -3693,6 +3693,8 @@
     "rowModeSkip": "Ipasok ang mga bagong row, laktawan ang may umiiral na key",
     "matchKey": "Itugma ang mga row ayon sa",
     "matchKeyOption": "Key ({{columns}})",
+    "matchKeyPlaceholder": "Pumili ng key",
+    "matchKeyGone": "Wala na sa table na ito ang napiling key. Pumili ng key para mag-import.",
     "keyNotMapped": "I-map ang key column {{columns}} para maitugma ang mga row",
     "successByKey": "{{inserted}} naipasok, {{updated}} na-update, {{skipped}} nilaktawan sa \"{{table}}\"",
     "sheetLabel": "Sheet"

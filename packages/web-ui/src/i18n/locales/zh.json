@@ -3569,6 +3569,8 @@
     "rowModeSkip": "插入新行，跳过键已存在的行",
     "matchKey": "匹配行依据",
     "matchKeyOption": "键 ({{columns}})",
+    "matchKeyPlaceholder": "选择键",
+    "matchKeyGone": "所选的键已不在此表中。请选择一个键再导入。",
     "keyNotMapped": "请映射键列 {{columns}} 以匹配行",
     "successByKey": "在“{{table}}”中插入 {{inserted}} 行、更新 {{updated}} 行、跳过 {{skipped}} 行",
     "sheetLabel": "工作表"
