@@ -151,7 +151,10 @@ async fn ollama_num_ctx_is_left_out_until_the_user_sets_it() {
     let unset = http::setting_variables(&manifest, None);
     let saved = std::collections::HashMap::from([("num_ctx".to_string(), json!(8192))]);
     let set = http::setting_variables(&manifest, Some(&saved));
-    for (settings, expected) in [(unset, None), (set, Some(json!(8192)))] {
+    // The AI settings tab saves null when the user clears the field again.
+    let cleared = std::collections::HashMap::from([("num_ctx".to_string(), Value::Null)]);
+    let cleared = http::setting_variables(&manifest, Some(&cleared));
+    for (settings, expected) in [(unset, None), (set, Some(json!(8192))), (cleared, None)] {
         let (addr, state, task) = fixture(vec![(
             StatusCode::OK,
             json!({"message":{"content":"SELECT 1;"}}),
@@ -172,6 +175,15 @@ async fn ollama_num_ctx_is_left_out_until_the_user_sets_it() {
         assert_eq!(options["temperature"], json!(0.0));
         task.abort();
     }
+}
+
+#[test]
+fn an_empty_saved_setting_falls_back_to_the_manifest_default() {
+    let manifest = parse_manifest(tests::package("ollama").to_string().as_bytes()).unwrap();
+    let saved = std::collections::HashMap::from([("port".to_string(), Value::Null)]);
+    let settings = http::setting_variables(&manifest, Some(&saved));
+    assert_eq!(settings["port"], json!(11434));
+    assert_eq!(settings["num_ctx"], Value::Null);
 }
 
 #[test]

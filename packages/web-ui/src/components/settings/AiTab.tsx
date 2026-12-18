@@ -714,9 +714,12 @@ export function AiTab() {
                                                 required={definition.required}
                                                 onChange={(event) =>
                                                     void save(
-                                                        definition.type === 'number'
-                                                            ? Number(event.target.value)
-                                                            : event.target.value,
+                                                        definition.type !== 'number'
+                                                            ? event.target.value
+                                                            : event.target.value === ''
+                                                              ? // Empty means the default; Number('') would save 0.
+                                                                null
+                                                              : Number(event.target.value),
                                                     )
                                                 }
                                                 className="w-full bg-base border border-strong rounded-lg px-3 py-2 text-primary text-sm focus:outline-none focus:border-focus transition-colors"

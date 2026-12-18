@@ -7,8 +7,8 @@ use std::time::Duration;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The `settings` a recipe can reference: manifest defaults, overridden by saved values.
-/// A declared setting that is neither required nor set resolves to `null`, which
-/// `recipe::render` treats as unset and leaves out of the request body.
+/// An empty (`null`) saved value means the default. A declared setting that is neither
+/// required nor set resolves to `null`, which `recipe::render` leaves out of the body.
 pub(crate) fn setting_variables(
     manifest: &AssistantManifest,
     saved: Option<&std::collections::HashMap<String, Value>>,
@@ -26,7 +26,11 @@ pub(crate) fn setting_variables(
         }
     }
     if let Some(saved) = saved {
-        settings.extend(saved.clone());
+        for (key, value) in saved {
+            if !value.is_null() {
+                settings.insert(key.clone(), value.clone());
+            }
+        }
     }
     settings
 }
