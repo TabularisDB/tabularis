@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {importKeys, unmappedKeyColumns} from '@/utils/importRowModes';
+import {autoMapColumns, importKeys, unmappedKeyColumns} from '@/utils/importRowModes';
 import type {Index, TableColumn} from '@/types/schema';
 
 const column = (name: string, is_pk = false): TableColumn => ({
@@ -78,5 +78,33 @@ describe('unmappedKeyColumns', () => {
 
     it('does not take a column that differs only in case for a key column', () => {
         expect(unmappedKeyColumns(['ID'], ['id', 'name'])).toEqual(['ID']);
+    });
+});
+
+describe('autoMapColumns', () => {
+    it('maps columns that differ only in case to their exact namesakes', () => {
+        expect(autoMapColumns(['id', 'ID', 'v'], ['id', 'ID', 'v'])).toEqual(['id', 'ID', 'v']);
+        expect(autoMapColumns(['ID', 'id'], ['id', 'ID'])).toEqual(['ID', 'id']);
+    });
+
+    it('falls back to a case-insensitive match when it is unambiguous', () => {
+        expect(autoMapColumns(['Name', 'EMAIL'], ['name', 'email', 'age'])).toEqual([
+            'name',
+            'email',
+        ]);
+    });
+
+    it('leaves a column unmapped when its name in another case fits several targets', () => {
+        expect(autoMapColumns(['Id'], ['id', 'ID'])).toEqual([null]);
+    });
+
+    it('does not reuse a target that another column matches exactly', () => {
+        expect(autoMapColumns(['id', 'Id'], ['id'])).toEqual(['id', null]);
+        expect(autoMapColumns(['Id', 'id'], ['id'])).toEqual([null, 'id']);
+    });
+
+    it('leaves columns without a namesake unmapped', () => {
+        expect(autoMapColumns(['extra'], ['id'])).toEqual([null]);
+        expect(autoMapColumns(['id'], [])).toEqual([null]);
     });
 });

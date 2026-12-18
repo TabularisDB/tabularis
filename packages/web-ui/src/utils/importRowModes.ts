@@ -42,3 +42,24 @@ export function importKeys(columns: TableColumn[], indexes: Index[]): string[][]
 export function unmappedKeyColumns(key: string[], mapped: string[]): string[] {
     return key.filter((k) => !mapped.includes(k));
 }
+
+/**
+ * The target column each source column maps to by name, or `null` (#1918).
+ * An exact name wins. Otherwise a case-insensitive match is used only when it
+ * is unambiguous: one target column with that name in any case, not already
+ * matched exactly by another source column. `"id"` and `"ID"` can be two
+ * columns of one table, so neither may stand in for the other.
+ */
+export function autoMapColumns(sources: string[], targets: string[]): (string | null)[] {
+    const exact = new Set(targets.filter((t) => sources.includes(t)));
+    const byLower = new Map<string, string[]>();
+    for (const t of targets) {
+        const lower = t.toLowerCase();
+        byLower.set(lower, [...(byLower.get(lower) ?? []), t]);
+    }
+    return sources.map((s) => {
+        if (targets.includes(s)) return s;
+        const candidates = byLower.get(s.toLowerCase()) ?? [];
+        return candidates.length === 1 && !exact.has(candidates[0]) ? candidates[0] : null;
+    });
+}

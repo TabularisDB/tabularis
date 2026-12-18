@@ -40,6 +40,7 @@ import {resolveCreateTableSchema} from '@/utils/createTable';
 import {TABLE_TRANSFER_DEADLINE_MS} from '@/utils/tableTransfer';
 import {
     IMPORT_ROW_MODES,
+    autoMapColumns,
     importKeys,
     sameKeyColumns,
     unmappedKeyColumns,
@@ -382,20 +383,23 @@ export function ClipboardImportModal({
         };
     }, [client, destination, tableName, activeConnectionId, targetSchema]);
 
-    // Auto-map parsed columns to target columns by name (case-insensitive) when
-    // entering append mode, when the target column list changes, or when parsed
-    // columns are rebuilt (sheet switch, header toggle, or new source).
+    // Auto-map parsed columns to target columns by name (exact first, then
+    // case-insensitive when unambiguous) when entering append mode, when the
+    // target column list changes, or when parsed columns are rebuilt (sheet
+    // switch, header toggle, or new source).
     useEffect(() => {
         if (importMode !== 'append' || targetColumns.length === 0 || !parsed) return;
-        const lookup = new Map(targetColumns.map((c) => [c.name.toLowerCase(), c.name]));
-        setColumns((prev) =>
-            prev.map((c) => ({
+        const targetNames = targetColumns.map((c) => c.name);
+        setColumns((prev) => {
+            const guesses = autoMapColumns(
+                prev.map((c) => c.name),
+                targetNames,
+            );
+            return prev.map((c, i) => ({
                 ...c,
-                targetColumn: c.isNewColumn
-                    ? null
-                    : (c.targetColumn ?? lookup.get(c.name.toLowerCase()) ?? null),
-            })),
-        );
+                targetColumn: c.isNewColumn ? null : (c.targetColumn ?? guesses[i]),
+            }));
+        });
     }, [importMode, targetColumns, parsed]);
 
     // Auto-switch mode when table already exists
