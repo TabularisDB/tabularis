@@ -2,10 +2,10 @@ import type {QueryResult} from '@/types/editor';
 import {contrastRatio, TEXT_CONTRAST} from '@/utils/themeContrast';
 
 /** Which presentation a result panel shows. */
-export type ResultView = 'grid' | 'chart';
+export type ResultView = 'grid' | 'chart' | 'map';
 
 /** Chart types offered for ordinary query results. */
-export const RESULT_CHART_TYPES = ['bar', 'line', 'area', 'scatter', 'pie'] as const;
+export const RESULT_CHART_TYPES = ['bar', 'line', 'area', 'scatter', 'pie', 'histogram'] as const;
 export type ResultChartType = (typeof RESULT_CHART_TYPES)[number];
 
 /**
@@ -87,6 +87,8 @@ export interface ResultChartConfig {
      * moves columns keeps plotting the same ones.
      */
     columns: readonly string[];
+    /** Histograms: number of equal-width intervals (see `clampHistogramBins`). */
+    bins?: number;
     /** Bar charts: print each bar's value at its end. */
     showValues?: boolean;
 }
@@ -174,25 +176,40 @@ export const MAX_PIE_SLICES = 8;
  * - `pieSeveralValues`: a pie shows a single value column;
  * - `pieNotPositive`: slices are shares of a total, so no value can be
  *   negative and at least one must be above zero;
- * - `pieTooManySlices`: more slices than the pie can show.
+ * - `pieTooManySlices`: more slices than the pie can show;
+ * - `histogramSeveralValues`: a histogram shows a single value column;
+ * - `histogramMasked`: the column is masked in the grid, and its intervals
+ *   would show its values;
+ * - `histogramNoValues`: no plotted row has a finite number in the column.
  */
 export type ChartTypeUnavailableReason =
     | 'scatterNoNumericX'
     | 'scatterNoPairs'
     | 'pieSeveralValues'
     | 'pieNotPositive'
-    | 'pieTooManySlices';
+    | 'pieTooManySlices'
+    | 'histogramSeveralValues'
+    | 'histogramMasked'
+    | 'histogramNoValues';
 
 /**
  * Why `type` can't draw `config` over `result`, or null when it can. Bar, line
- * and area charts draw any config of a chartable result.
+ * and area charts draw any config of a chartable result. `masked` holds the
+ * columns the grid masks.
  */
 export function getChartTypeUnavailableReason(
     type: ResultChartType,
     config: ResultChartConfig,
     result: QueryResult,
     maxSlices = MAX_PIE_SLICES,
+    masked: ReadonlySet<number> = new Set(),
 ): ChartTypeUnavailableReason | null {
+    if (type === 'histogram') {
+        if (config.valueIndices.length > 1) return 'histogramSeveralValues';
+        const index = config.valueIndices[0];
+        if (masked.has(index)) return 'histogramMasked';
+        return buildResultHistogram(result, index, 1).included === 0 ? 'histogramNoValues' : null;
+    }
     if (type === 'scatter') {
         const numericX =
             config.labelIndex !== ROW_NUMBER &&
@@ -268,7 +285,11 @@ function sameColumns(a: readonly string[], b: readonly string[]): boolean {
  * Where column `index` of `from` is in `to`: the same name, and the same copy
  * of it when the name repeats. null when it is gone.
  */
-function remapColumn(index: number, from: readonly string[], to: readonly string[]): number | null {
+export function remapColumn(
+    index: number,
+    from: readonly string[],
+    to: readonly string[],
+): number | null {
     if (index === ROW_NUMBER) return ROW_NUMBER;
     const name = from[index];
     if (name === undefined) return null;
@@ -300,11 +321,12 @@ export function reconcileResultChartConfig(
     const remap = (index: number) =>
         moved ? remapColumn(index, config.columns, result.columns) : index;
     const type = config.type;
+    const bins = config.bins;
 
     const showValues = config.showValues;
     const fallback = () => {
         const defaults = buildDefaultResultChartConfig(result);
-        return defaults ? {...defaults, type, showValues} : null;
+        return defaults ? {...defaults, type, bins, showValues} : null;
     };
 
     const labelIndex = remap(config.labelIndex);
@@ -323,7 +345,14 @@ export function reconcileResultChartConfig(
         const valueIndex = pickDefaultValueColumn(result, numeric, labelIndex);
         // X holds the only numeric column: start over rather than plot nothing.
         if (valueIndex === undefined) return fallback();
-        return {type, labelIndex, valueIndices: [valueIndex], columns: result.columns, showValues};
+        return {
+            type,
+            labelIndex,
+            valueIndices: [valueIndex],
+            columns: result.columns,
+            bins,
+            showValues,
+        };
     }
 
     if (
@@ -333,13 +362,13 @@ export function reconcileResultChartConfig(
     ) {
         return config;
     }
-    return {type, labelIndex, valueIndices, columns: result.columns, showValues};
+    return {type, labelIndex, valueIndices, columns: result.columns, bins, showValues};
 }
 
 /**
  * Adds or removes a Y column, never leaving the chart without one and never
- * going past `maxSeries`. A pie shows one column, so there picking a column
- * replaces the selection.
+ * going past `maxSeries`. A pie or a histogram shows one column, so there
+ * picking a column replaces the selection.
  */
 export function toggleChartValueColumn(
     config: ResultChartConfig,
@@ -349,6 +378,13 @@ export function toggleChartValueColumn(
     if (config.type === 'pie') {
         const only = config.valueIndices.length === 1 && config.valueIndices[0] === index;
         return only ? config : {...config, valueIndices: [index]};
+    }
+    if (config.type === 'histogram') {
+        const only = config.valueIndices.length === 1 && config.valueIndices[0] === index;
+        if (only) return config;
+        // A histogram has no X axis, so it can count the column that was on X.
+        const labelIndex = index === config.labelIndex ? ROW_NUMBER : config.labelIndex;
+        return {...config, labelIndex, valueIndices: [index]};
     }
     const selected = config.valueIndices.includes(index);
     if (selected) {
@@ -486,6 +522,186 @@ export function shapePieSlices(data: ResultChartPoint[], key: string): ResultPie
         total += value;
     }
     return slices.map((slice) => ({...slice, share: slice.value / total}));
+}
+
+/** Fewest and most intervals a histogram offers, and the one it starts with. */
+export const MIN_HISTOGRAM_BINS = 1;
+export const MAX_HISTOGRAM_BINS = 50;
+export const DEFAULT_HISTOGRAM_BINS = 10;
+
+/** A whole bin count within the offered range; the default when there is none. */
+export function clampHistogramBins(bins: unknown): number {
+    if (typeof bins !== 'number' || !Number.isFinite(bins)) return DEFAULT_HISTOGRAM_BINS;
+    return Math.min(MAX_HISTOGRAM_BINS, Math.max(MIN_HISTOGRAM_BINS, Math.round(bins)));
+}
+
+/**
+ * One interval of a histogram. It holds the values from `start` up to, but
+ * not including, `end`; the last interval also holds `end`, the maximum.
+ */
+export interface HistogramBin {
+    start: number;
+    end: number;
+    count: number;
+    /** The last interval, closed on both sides. */
+    last: boolean;
+    /** Decimals the edges were rounded to, so the label prints them exactly. */
+    decimals?: number;
+}
+
+export interface ResultHistogram {
+    bins: HistogramBin[];
+    /** Values counted in the intervals. */
+    included: number;
+    /** Plotted rows left out: NULL, or not a finite number (`1e999`). */
+    skipped: number;
+}
+
+/**
+ * Counts the finite numbers of column `index` in the plotted rows (the first
+ * `maxPoints`) into `bins` equal-width intervals from the minimum to the
+ * maximum. Each value is counted once: a value on an inner boundary goes to
+ * the interval that starts there, and the maximum to the last interval. A
+ * column with one distinct value gets a single interval. The edges are
+ * rounded to the precision their labels print (the ends outwards), so a
+ * label shows the exact boundary that the counting used.
+ */
+export function buildResultHistogram(
+    result: QueryResult,
+    index: number,
+    bins: number,
+    maxPoints = MAX_CHART_POINTS,
+): ResultHistogram {
+    const rowCount = Math.min(result.rows.length, maxPoints);
+    const values: number[] = [];
+    for (let r = 0; r < rowCount; r++) {
+        const n = toChartNumber(result.rows[r][index]);
+        if (n !== null && Number.isFinite(n)) values.push(n);
+    }
+    const skipped = rowCount - values.length;
+    if (values.length === 0) return {bins: [], included: 0, skipped};
+
+    let min = values[0];
+    let max = values[0];
+    for (const v of values) {
+        if (v < min) min = v;
+        if (v > max) max = v;
+    }
+    const count = min === max ? 1 : clampHistogramBins(bins);
+    const span = max - min;
+    // Split the range without overflow when it is wider than the largest double.
+    const edgeAt = (i: number) =>
+        Number.isFinite(span * count)
+            ? min + (span * i) / count
+            : (min / count) * (count - i) + (max / count) * i;
+    const width = Number.isFinite(span) ? span / count : max / count - min / count;
+    // A width that underflows to 0 still needs every digit of the span.
+    const decimals = histogramEdgeDecimals(width > 0 ? width : span);
+    const splitEdges = Array.from({length: count + 1}, (_, i) => {
+        if (min === max) return min;
+        if (i === 0) return roundHistogramEdge(min, decimals, 'floor');
+        if (i === count) return roundHistogramEdge(max, decimals, 'ceil');
+        return roundHistogramEdge(edgeAt(i), decimals, 'nearest');
+    });
+    // A range only a few doubles wide has fewer distinct edges than bins: no interval is left empty-width.
+    const edges =
+        min === max ? splitEdges : splitEdges.filter((e, i) => i === 0 || e !== splitEdges[i - 1]);
+    const binCount = edges.length - 1;
+    const counts = new Array<number>(binCount).fill(0);
+    for (const v of values) {
+        // Last interval whose start is at or below v.
+        let lo = 0;
+        let hi = binCount - 1;
+        while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (edges[mid] <= v) lo = mid;
+            else hi = mid - 1;
+        }
+        counts[lo]++;
+    }
+    return {
+        bins: counts.map((c, i) => ({
+            start: edges[i],
+            end: edges[i + 1],
+            count: c,
+            last: i === binCount - 1,
+            decimals,
+        })),
+        included: values.length,
+        skipped,
+    };
+}
+
+/** Decimals that tell apart edges spaced `width` apart: two past the width's first digit. */
+function histogramEdgeDecimals(width: number): number {
+    return width > 0 ? Math.max(4, Math.ceil(-Math.log10(width)) + 2) : 4;
+}
+
+/**
+ * Rounds an edge to `decimals`. The step is at most a hundredth of the
+ * interval width, so the edges keep their order.
+ */
+function roundHistogramEdge(
+    value: number,
+    decimals: number,
+    mode: 'floor' | 'nearest' | 'ceil',
+): number {
+    // toFixed stops at 100 decimals; intervals that narrow are left as they are.
+    if (decimals > 100) return value;
+    const nearest = Number(value.toFixed(decimals));
+    const unit = 10 ** -decimals;
+    if (mode === 'floor' && nearest > value) return Number((nearest - unit).toFixed(decimals));
+    if (mode === 'ceil' && nearest < value) return Number((nearest + unit).toFixed(decimals));
+    return nearest;
+}
+
+/**
+ * Formats an interval edge with enough decimals to tell it from the next
+ * edge, however narrow the intervals, and without digit grouping, whose
+ * comma (`1,000`) would read as the separator between the two ends. Past 20
+ * decimals it switches to scientific notation (`3.33E-23`).
+ */
+function formatHistogramEdge(value: number, decimals: number, locale: string): string {
+    if (decimals <= 20 || value === 0) {
+        return safeNumberFormat(locale, {
+            maximumFractionDigits: Math.min(20, decimals),
+            useGrouping: false,
+        }).format(value);
+    }
+    const significant = decimals + Math.floor(Math.log10(Math.abs(value))) + 1;
+    return safeNumberFormat(locale, {
+        notation: 'scientific',
+        maximumSignificantDigits: Math.min(21, Math.max(1, significant)),
+    }).format(value);
+}
+
+/**
+ * An interval in the notation that says which ends it holds: `[10, 20)`,
+ * and `[90, 100]` for the last one (`[0,5; 1)` where the decimal mark is a
+ * comma). A single-value column reads `[5, 5]`.
+ */
+export function formatHistogramBin(bin: HistogramBin, locale: string): string {
+    const decimals = histogramBinDecimals(bin);
+    const start = formatHistogramEdge(bin.start, decimals, locale);
+    const end = formatHistogramEdge(bin.end, decimals, locale);
+    // A decimal comma (`0,5`) would blur the ends, so those locales use a semicolon.
+    const separator = formatChartValue(1.5, locale).includes(',') ? '; ' : ', ';
+    return `[${start}${separator}${end}${bin.last ? ']' : ')'}`;
+}
+
+/**
+ * Axis ticks: where each interval starts, compact (`1.4K`) unless that would
+ * give two intervals the same tick.
+ */
+export function formatHistogramTicks(bins: HistogramBin[], locale: string): string[] {
+    const compact = bins.map((bin) => formatChartTick(bin.start, locale));
+    if (new Set(compact).size === compact.length) return compact;
+    return bins.map((bin) => formatHistogramEdge(bin.start, histogramBinDecimals(bin), locale));
+}
+
+/** A rounded interval can be a little narrower than the rest, so its own width can't say. */
+function histogramBinDecimals(bin: HistogramBin): number {
+    return bin.decimals ?? histogramEdgeDecimals(bin.end - bin.start);
 }
 
 /**

@@ -69,6 +69,67 @@ describe('ResultChartPlot', () => {
         ).not.toHaveAttribute('stroke-dasharray');
     });
 
+    it('draws histogram intervals as wide bars with a hairline between them', () => {
+        const {container} = render(
+            <ResultChartPlot
+                type="histogram"
+                data={[
+                    {label: '[0, 10)', c0: 1},
+                    {label: '[10, 20)', c0: 1},
+                    {label: '[20, 30]', c0: 1},
+                ]}
+                series={[{key: 'c0', name: 'Rows', color: '#111111'}]}
+                palette={palette}
+                locale="en"
+                labelFormat={null}
+                animate={false}
+            />,
+        );
+        const bars = [...container.querySelectorAll('.recharts-bar-rectangle path')].map((p) => ({
+            x: Number(p.getAttribute('x')),
+            width: Number(p.getAttribute('width')),
+        }));
+        expect(bars).toHaveLength(3);
+        // Wider than a bar chart's capped bars, with only a hairline between them.
+        for (const bar of bars) expect(bar.width).toBeGreaterThan(24);
+        expect(bars[1].x - (bars[0].x + bars[0].width)).toBeLessThan(3);
+        // Counts are whole numbers, so the axis never offers 0.25 of a row.
+        const ticks = [
+            ...container.querySelectorAll(
+                '.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value',
+            ),
+        ].map((t) => t.textContent);
+        expect(ticks.length).toBeGreaterThan(1);
+        for (const tick of ticks) expect(tick).toMatch(/^\d+$/);
+    });
+
+    it('reads histogram intervals from the keyboard', () => {
+        const {container} = render(
+            <ResultChartPlot
+                type="histogram"
+                data={[
+                    {label: '[0, 10)', c0: 1},
+                    {label: '[10, 20)', c0: 3},
+                    {label: '[20, 30]', c0: 2},
+                ]}
+                series={[{key: 'c0', name: 'Rows', color: '#111111'}]}
+                palette={palette}
+                locale="en"
+                labelFormat={{
+                    tick: (label) => label.slice(1, label.indexOf(',')),
+                    full: (label) => label,
+                }}
+                animate={false}
+            />,
+        );
+        const svg = container.querySelector('svg.recharts-surface')!;
+        expect(svg).toHaveAttribute('tabindex', '0');
+        fireEvent.focus(svg);
+        fireEvent.keyDown(svg, {key: 'ArrowRight'});
+        expect(screen.getByText('[10, 20)')).toBeInTheDocument();
+        expect(screen.getByText('Rows')).toBeInTheDocument();
+    });
+
     it('draws a dashed second line', () => {
         const {container} = render(
             <ResultChartPlot

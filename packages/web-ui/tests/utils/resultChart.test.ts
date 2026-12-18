@@ -40,6 +40,13 @@ import {
     setChartLabelColumn,
     shapeResultChartData,
     toggleChartValueColumn,
+    DEFAULT_HISTOGRAM_BINS,
+    MAX_HISTOGRAM_BINS,
+    MIN_HISTOGRAM_BINS,
+    buildResultHistogram,
+    clampHistogramBins,
+    formatHistogramBin,
+    formatHistogramTicks,
     type ResultChartConfig,
 } from '@/utils/resultChart';
 import type {QueryResult} from '@/types/editor';
@@ -73,7 +80,14 @@ const monthly = makeResult(
 describe('resultChart', () => {
     describe('RESULT_CHART_TYPES', () => {
         it('offers bar, line, area, scatter and pie charts', () => {
-            expect(RESULT_CHART_TYPES).toEqual(['bar', 'line', 'area', 'scatter', 'pie']);
+            expect(RESULT_CHART_TYPES).toEqual([
+                'bar',
+                'line',
+                'area',
+                'scatter',
+                'pie',
+                'histogram',
+            ]);
         });
     });
 
@@ -1169,6 +1183,290 @@ describe('resultChart', () => {
 
         it('keeps some air when bars would be narrower than the cap', () => {
             expect(getBarCategoryGap(600, 60, 3)).toBeCloseTo(1);
+        });
+    });
+
+    describe('histogram (#1862)', () => {
+        const column = (values: unknown[]): QueryResult => ({
+            columns: ['v'],
+            rows: values.map((v) => [v]),
+            affected_rows: 0,
+        });
+        const counts = (values: unknown[], bins: number) =>
+            buildResultHistogram(column(values), 0, bins).bins.map((b) => b.count);
+
+        describe('values exactly on a boundary', () => {
+            it('counts an inner boundary in the interval that starts there', () => {
+                // 0..100 in 10 intervals: every multiple of 10 is a boundary.
+                const h = buildResultHistogram(column([0, 10, 20, 50, 90, 100]), 0, 10);
+                expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1, 0, 0, 1, 0, 0, 0, 2]);
+            });
+
+            it('counts the maximum in the last interval, which is closed', () => {
+                const h = buildResultHistogram(column([0, 5, 10]), 0, 2);
+                expect(h.bins).toMatchObject([
+                    {start: 0, end: 5, count: 1, last: false},
+                    {start: 5, end: 10, count: 2, last: true},
+                ]);
+            });
+
+            it('places decimal boundaries where the labels say, despite float error', () => {
+                // (0.3 - 0) / 0.1 is 2.9999999999999996, so floor() alone would put 0.3 in [0.2, 0.3).
+                const values = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+                const h = buildResultHistogram(column(values), 0, 10);
+                expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
+                for (const v of values) {
+                    const bin = h.bins.find(
+                        (b) => v >= b.start && (b.last ? v <= b.end : v < b.end),
+                    );
+                    expect(bin).toBeDefined();
+                }
+            });
+
+            it('handles boundaries on both sides of zero', () => {
+                // -10..10 in 4 intervals of 5: -5, 0 and 5 start an interval.
+                expect(counts([-10, -5, 0, 5, 10], 4)).toEqual([1, 1, 1, 2]);
+                expect(counts([-10, -5.0001, -5, -0.0001, 0], 2)).toEqual([2, 3]);
+            });
+
+            it('labels which ends an interval holds', () => {
+                const [first, last] = buildResultHistogram(column([0, 5, 10]), 0, 2).bins;
+                expect(formatHistogramBin(first, 'en')).toBe('[0, 5)');
+                expect(formatHistogramBin(last, 'en')).toBe('[5, 10]');
+                // A decimal comma would blur the ends.
+                expect(formatHistogramBin({...first, end: 0.5}, 'de')).toBe('[0; 0,5)');
+            });
+        });
+
+        it('keeps every interval label and tick distinct, however narrow', () => {
+            const tenths = (lo: number, hi: number) =>
+                buildResultHistogram(
+                    column(Array.from({length: 11}, (_, i) => lo + ((hi - lo) * i) / 10)),
+                    0,
+                    10,
+                ).bins;
+            for (const bins of [tenths(0, 0.001), tenths(1_000_000, 1_000_010), tenths(0, 1e-9)]) {
+                const labels = bins.map((b) => formatHistogramBin(b, 'en'));
+                expect(new Set(labels).size).toBe(10);
+                expect(new Set(formatHistogramTicks(bins, 'en')).size).toBe(10);
+            }
+            expect(formatHistogramBin(tenths(0, 0.001)[1], 'en')).toBe('[0.0001, 0.0002)');
+            expect(formatHistogramTicks(tenths(1_000_000, 1_000_010), 'en')[1]).toBe('1000001');
+            // Grouping commas would read as the separator.
+            expect(formatHistogramBin(tenths(1000, 5000)[0], 'en')).toBe('[1000, 1400)');
+            // Compact ticks when they stay distinct.
+            expect(formatHistogramTicks(tenths(1000, 5000), 'en')[1]).toBe('1.4K');
+        });
+
+        it('splits ranges wider than the largest double', () => {
+            for (const values of [
+                [-1e308, 1e308],
+                [0, 1e308],
+                [-1.7e308, 0, 1.7e308],
+            ]) {
+                const h = buildResultHistogram(column(values), 0, 10);
+                const edges = [h.bins[0].start, ...h.bins.map((b) => b.end)];
+                for (const edge of edges) expect(Number.isFinite(edge)).toBe(true);
+                for (let i = 1; i < edges.length; i++)
+                    expect(edges[i]).toBeGreaterThan(edges[i - 1]);
+                expect(h.bins[0].count).toBe(1);
+                expect(h.bins[9].count).toBe(1);
+                expect(h.bins.reduce((sum, b) => sum + b.count, 0)).toBe(values.length);
+            }
+        });
+
+        it('keeps the edges of a range only a few doubles wide, with no empty-width intervals', () => {
+            for (const values of [
+                [0.123456789, 0.12345678900000001],
+                [0, 5e-324],
+                [1, 1 + 1e-15],
+            ]) {
+                const h = buildResultHistogram(column(values), 0, 10);
+                const last = h.bins[h.bins.length - 1];
+                expect(h.bins[0].start).toBe(values[0]);
+                expect(last.end).toBe(values[1]);
+                for (const bin of h.bins) expect(bin.end).toBeGreaterThan(bin.start);
+                // Two neighbouring doubles leave one interval, holding both.
+                expect(h.bins.map((b) => b.count)).toEqual(
+                    h.bins.length === 1 ? [2] : [1, ...Array(h.bins.length - 2).fill(0), 1],
+                );
+                expect(last.last).toBe(true);
+            }
+        });
+
+        it('labels the exact boundary the counting used', () => {
+            // 1/3 is printed as 0.3333, so the boundary is 0.3333 itself and 0.3333 starts the second interval.
+            const h = buildResultHistogram(column([0, 0.3333, 1]), 0, 3);
+            expect(h.bins.map((b) => formatHistogramBin(b, 'en'))).toEqual([
+                '[0, 0.3333)',
+                '[0.3333, 0.6667)',
+                '[0.6667, 1]',
+            ]);
+            expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1]);
+            // The ends round outwards, so the minimum and maximum stay inside the labels.
+            const ends = buildResultHistogram(column([0.123456, 0.987654]), 0, 2).bins;
+            expect(ends.map((b) => formatHistogramBin(b, 'en'))).toEqual([
+                '[0.1234, 0.5556)',
+                '[0.5556, 0.9877]',
+            ]);
+        });
+
+        it('prints every edge in full when a rounded interval is a little narrower', () => {
+            // 0..0.09995 in 10 intervals rounds to edges like 0.01999 and 0.02999,
+            // one 0.01 wide: its width alone would print them as 0.02 and 0.03.
+            const h = buildResultHistogram(column([0, 0.09995]), 0, 10);
+            for (const bin of h.bins) {
+                const [start, end] = formatHistogramBin(bin, 'en').slice(1, -1).split(', ');
+                expect([Number(start), Number(end)]).toEqual([bin.start, bin.end]);
+            }
+            expect(formatHistogramBin(h.bins[2], 'en')).toBe('[0.01999, 0.02999)');
+        });
+
+        it('prints tiny edges in full in scientific notation too', () => {
+            const h = buildResultHistogram(column([0, 9.995e-23]), 0, 10);
+            expect(formatHistogramBin(h.bins[2], 'en')).toBe('[1.999E-23, 2.999E-23)');
+        });
+
+        it('labels very small ranges in scientific notation', () => {
+            const h = buildResultHistogram(column([0, 5e-23, 1e-22]), 0, 3);
+            const labels = h.bins.map((b) => formatHistogramBin(b, 'en'));
+            expect(labels).toEqual(['[0, 3.33E-23)', '[3.33E-23, 6.67E-23)', '[6.67E-23, 1E-22]']);
+            expect(new Set(formatHistogramTicks(h.bins, 'en')).size).toBe(3);
+            expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1]);
+        });
+
+        it('counts every included value exactly once', () => {
+            const values = Array.from({length: 997}, (_, i) => ((i * 7919) % 1000) / 7 - 50);
+            const h = buildResultHistogram(column(values), 0, 13);
+            expect(h.included).toBe(997);
+            expect(h.bins.reduce((sum, b) => sum + b.count, 0)).toBe(997);
+            expect(h.bins).toHaveLength(13);
+        });
+
+        it('skips NULLs and values that are not finite numbers', () => {
+            const h = buildResultHistogram(column([1, null, undefined, '1e999', 'abc', 2]), 0, 2);
+            expect(h.included).toBe(2);
+            expect(h.skipped).toBe(4);
+            expect(h.bins.map((b) => b.count)).toEqual([1, 1]);
+        });
+
+        it('reads exact numerics sent as strings and bigints', () => {
+            expect(counts(['1', '2.0', BigInt(3)], 3)).toEqual([1, 1, 1]);
+        });
+
+        it('gives a constant column a single interval', () => {
+            const h = buildResultHistogram(column([7, 7, null, 7]), 0, 10);
+            expect(h.bins).toMatchObject([{start: 7, end: 7, count: 3, last: true}]);
+            expect(formatHistogramBin(h.bins[0], 'en')).toBe('[7, 7]');
+        });
+
+        it('has no intervals when nothing can be counted', () => {
+            const h = buildResultHistogram(column([null, '1e999']), 0, 10);
+            expect(h).toEqual({bins: [], included: 0, skipped: 2});
+        });
+
+        it('only reads the rows a chart plots', () => {
+            const values = [...Array.from({length: MAX_CHART_POINTS}, () => 1), 1_000_000];
+            const h = buildResultHistogram(column(values), 0, 10);
+            expect(h.included).toBe(MAX_CHART_POINTS);
+            expect(h.bins).toHaveLength(1);
+        });
+
+        it('keeps the bin count whole and in range', () => {
+            expect(clampHistogramBins(undefined)).toBe(DEFAULT_HISTOGRAM_BINS);
+            expect(clampHistogramBins(Number.NaN)).toBe(DEFAULT_HISTOGRAM_BINS);
+            expect(clampHistogramBins(0)).toBe(MIN_HISTOGRAM_BINS);
+            expect(clampHistogramBins(-4)).toBe(MIN_HISTOGRAM_BINS);
+            expect(clampHistogramBins(7.6)).toBe(8);
+            expect(clampHistogramBins(10_000)).toBe(MAX_HISTOGRAM_BINS);
+            // A stored config out of range is drawn with a safe count.
+            expect(buildResultHistogram(column([0, 1]), 0, 1e6).bins).toHaveLength(
+                MAX_HISTOGRAM_BINS,
+            );
+        });
+
+        describe('config', () => {
+            const result: QueryResult = {
+                columns: ['region', 'latency', 'size', 'email'],
+                rows: [
+                    ['a', 1, 10, 5],
+                    ['b', 2, null, 6],
+                ],
+                affected_rows: 0,
+            };
+            const config: ResultChartConfig = {
+                type: 'histogram',
+                labelIndex: 0,
+                valueIndices: [1],
+                columns: result.columns,
+                bins: 12,
+            };
+
+            it('keeps the bin count when columns move', () => {
+                const moved = {
+                    ...result,
+                    columns: ['latency', 'region', 'size', 'email'],
+                    rows: result.rows.map(([region, latency, ...rest]) => [
+                        latency,
+                        region,
+                        ...rest,
+                    ]),
+                };
+                expect(reconcileResultChartConfig(config, moved)).toEqual({
+                    ...config,
+                    labelIndex: 1,
+                    valueIndices: [0],
+                    columns: moved.columns,
+                });
+            });
+
+            it('swaps the counted column instead of adding one', () => {
+                expect(toggleChartValueColumn(config, 2).valueIndices).toEqual([2]);
+                expect(toggleChartValueColumn(config, 1)).toBe(config);
+            });
+
+            it('can count the column that was on the X axis', () => {
+                const onX = {...config, labelIndex: 2};
+                expect(toggleChartValueColumn(onX, 2)).toEqual({
+                    ...onX,
+                    labelIndex: ROW_NUMBER,
+                    valueIndices: [2],
+                });
+            });
+
+            it('says why a histogram cannot be drawn', () => {
+                expect(getChartTypeUnavailableReason('histogram', config, result)).toBeNull();
+                expect(
+                    getChartTypeUnavailableReason(
+                        'histogram',
+                        {...config, valueIndices: [1, 2]},
+                        result,
+                    ),
+                ).toBe('histogramSeveralValues');
+                expect(
+                    getChartTypeUnavailableReason(
+                        'histogram',
+                        {...config, valueIndices: [3]},
+                        result,
+                        MAX_PIE_SLICES,
+                        new Set([3]),
+                    ),
+                ).toBe('histogramMasked');
+                const infinite = {...result, rows: [['a', '1e999', 1, 1]]};
+                expect(getChartTypeUnavailableReason('histogram', config, infinite)).toBe(
+                    'histogramNoValues',
+                );
+                // Masking only limits the histogram: a bar chart is unchanged here.
+                expect(
+                    getChartTypeUnavailableReason(
+                        'bar',
+                        config,
+                        result,
+                        MAX_PIE_SLICES,
+                        new Set([1]),
+                    ),
+                ).toBeNull();
+            });
         });
     });
 

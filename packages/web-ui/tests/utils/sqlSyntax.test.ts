@@ -119,6 +119,7 @@ describe('sqlSyntax', () => {
                 psqlBlocks: false,
                 triggerBodies: false,
                 atomicBodies: false,
+                routineBodies: false,
             });
         });
 

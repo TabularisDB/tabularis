@@ -45,6 +45,12 @@ interface NotebookCellWrapperProps {
     onSchemaChange?: (schema: string) => void;
     isDragging?: boolean;
     compactControls?: boolean;
+    /** The notebook parameters or a referenced cell changed since this cell last ran. */
+    isInputOutdated?: boolean;
+    /** A referenced cell loaded only part of its rows. */
+    isInputPartial?: boolean;
+    /** The cell's SQL with the notebook parameters filled in, for its row count check. */
+    checkedSql?: string;
     dragHandleProps?: {
         onDragStart: (e: React.DragEvent) => void;
         onDragEnd: (e: React.DragEvent) => void;
@@ -195,6 +201,9 @@ export function NotebookCellWrapper(props: NotebookCellWrapperProps) {
         activeSchema,
         isDragging,
         getReferenceSuggestions,
+        isInputOutdated,
+        isInputPartial,
+        checkedSql,
     } = props;
     const toggleQueryPlan = () => onUpdate({isQueryPlanVisible: !cell.isQueryPlanVisible});
     return (
@@ -221,6 +230,10 @@ export function NotebookCellWrapper(props: NotebookCellWrapperProps) {
                     onKpiConfigChange={(config) => onUpdate({kpiConfig: config})}
                     onToggleKpiVisible={(visible) => onUpdate({isKpiVisible: visible})}
                     onToggleQueryPlanVisible={toggleQueryPlan}
+                    onRowCountCheckChange={(rowCountCheck) => onUpdate({rowCountCheck})}
+                    isInputOutdated={isInputOutdated}
+                    isInputPartial={isInputPartial}
+                    checkedSql={checkedSql}
                     connectionId={connectionId}
                     explainQuery={explainQuery}
                     explainError={explainError}
