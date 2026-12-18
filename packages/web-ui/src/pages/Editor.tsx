@@ -7528,6 +7528,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         )}
                         {pinnedResult?.showing ? (
                             <PinnedResultView
+                                // A new grid per tab and capture, so nothing opened in one pin stays beside another.
+                                key={`${activeTab.id}:${pinnedResult.pinned.capturedAt}`}
                                 pinned={pinnedResult.pinned}
                                 replaceUnavailable={pinUnavailableMessage}
                                 commandTargetRef={dataGridCommandTargetRef}

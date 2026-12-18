@@ -512,6 +512,30 @@ describe('Editor pinned result', () => {
         expect(gridText()).not.toContain('West');
     });
 
+    it('gives each tab and each capture its own pinned grid', () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+        try {
+            render(<Harness initialTabs={[consoleTab('a'), consoleTab('b', secondRun)]} />);
+            fireEvent.click(button('editor.pinnedResult.pin'));
+            act(() => switchTab('b'));
+            fireEvent.click(button('editor.pinnedResult.pin'));
+            const pinB = pinnedView();
+
+            // Both pins were taken at the same moment; only the tab tells them apart.
+            act(() => switchTab('a'));
+            const pinA = pinnedView();
+            expect(pinA).not.toBe(pinB);
+
+            now.mockReturnValue(2000);
+            fireEvent.click(
+                within(pinA!).getByRole('button', {name: 'editor.pinnedResult.replace'}),
+            );
+            expect(pinnedView()).not.toBe(pinA);
+        } finally {
+            now.mockRestore();
+        }
+    });
+
     it('never keeps a masked value, even after masking is turned off', () => {
         const users: QueryResult = {
             columns: ['id', 'email'],
