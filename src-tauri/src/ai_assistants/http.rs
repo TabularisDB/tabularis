@@ -6,6 +6,31 @@ use std::time::Duration;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The `settings` a recipe can reference: manifest defaults, overridden by saved values.
+/// A declared setting that is neither required nor set resolves to `null`, which
+/// `recipe::render` treats as unset and leaves out of the request body.
+pub(crate) fn setting_variables(
+    manifest: &AssistantManifest,
+    saved: Option<&std::collections::HashMap<String, Value>>,
+) -> serde_json::Map<String, Value> {
+    let mut settings = serde_json::Map::new();
+    for definition in &manifest.settings {
+        match &definition.default {
+            Some(value) => {
+                settings.insert(definition.key.clone(), value.clone());
+            }
+            None if !definition.required => {
+                settings.insert(definition.key.clone(), Value::Null);
+            }
+            None => {}
+        }
+    }
+    if let Some(saved) = saved {
+        settings.extend(saved.clone());
+    }
+    settings
+}
+
 pub async fn call(
     runtime: &RuntimeContext,
     cache: &CredentialCache,
@@ -78,23 +103,12 @@ fn provider_values(
     manifest: &AssistantManifest,
 ) -> (serde_json::Map<String, Value>, Option<String>) {
     let config = crate::application::persistence::load_config(runtime);
-    let mut settings = manifest
-        .settings
-        .iter()
-        .filter_map(|definition| {
-            definition
-                .default
-                .clone()
-                .map(|value| (definition.key.clone(), value))
-        })
-        .collect::<serde_json::Map<_, _>>();
-    if let Some(plugin) = config
+    let saved = config
         .plugins
         .as_ref()
         .and_then(|plugins| plugins.get(&manifest.id))
-    {
-        settings.extend(plugin.settings.clone());
-    }
+        .map(|plugin| &plugin.settings);
+    let settings = setting_variables(manifest, saved);
     let key = if manifest.ai_assistant.authentication == Authentication::ApiKey {
         crate::application::ai::get_api_key(runtime, cache, &manifest.id).ok()
     } else {
