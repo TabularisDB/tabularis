@@ -5,6 +5,7 @@ import {
     type CopyFormat,
     type CopyNullLabel,
     type ERDiagramLayout,
+    type ManualCommitCloseAction,
     type WindowDecorationsMode,
 } from '@/contexts/SettingsContext';
 import {
@@ -222,12 +223,37 @@ export function GeneralTab() {
                 </SettingRow>
 
                 <SettingRow
+                    label={t('settings.editorStatementRunButtons')}
+                    description={t('settings.editorStatementRunButtonsDesc')}
+                >
+                    <SettingToggle
+                        checked={settings.editorStatementRunButtons !== false}
+                        onChange={(v) => updateSetting('editorStatementRunButtons', v)}
+                    />
+                </SettingRow>
+
+                <SettingRow
                     label={t('settings.safetyConfirmationDelay')}
                     description={t('settings.safetyConfirmationDelayDesc')}
                 >
                     <SettingToggle
                         checked={settings.safetyConfirmationDelayEnabled === true}
                         onChange={(v) => updateSetting('safetyConfirmationDelayEnabled', v)}
+                    />
+                </SettingRow>
+
+                <SettingRow
+                    label={t('settings.manualCommitCloseAction')}
+                    description={t('settings.manualCommitCloseActionDesc')}
+                >
+                    <SettingButtonGroup<ManualCommitCloseAction>
+                        value={settings.manualCommitCloseAction ?? 'ask'}
+                        onChange={(value) => updateSetting('manualCommitCloseAction', value)}
+                        options={[
+                            {value: 'ask', label: t('settings.manualCommitCloseAsk')},
+                            {value: 'commit', label: t('editor.transaction.commit')},
+                            {value: 'rollback', label: t('editor.transaction.rollback')},
+                        ]}
                     />
                 </SettingRow>
 

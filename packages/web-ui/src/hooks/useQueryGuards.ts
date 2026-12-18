@@ -1,14 +1,16 @@
 import {useCallback} from 'react';
 import {useDatabase} from './useDatabase';
+import {useDriverManifests} from './useDriverManifests';
 import {useDangerousQueryGuard, type PendingDangerousQuery} from './useDangerousQueryGuard';
 import {useProductionGuard} from './useProductionGuard';
+import {resolveConnectionCapabilities} from '@/utils/driverCapabilities';
 import {isProductionConnection} from '@/utils/environment';
 import {passQueryGuards} from '@/utils/queryGuard';
 
 interface QueryGuards {
     pending: PendingDangerousQuery | null;
     isPending: boolean;
-    guardQuery: (sqlOrQueries: string | string[]) => Promise<boolean>;
+    guardQuery: (sqlOrQueries: string | string[], signal?: AbortSignal) => Promise<boolean>;
     resolve: (confirmed: boolean) => void;
 }
 
@@ -18,25 +20,37 @@ interface QueryGuards {
  * dangerous-query prompt so a write never displays two confirmations.
  */
 export function useQueryGuards(connectionId: string | null | undefined): QueryGuards {
-    const {connections} = useDatabase();
+    const {connections, connectionDataMap, activeConnectionId, activeCapabilities} = useDatabase();
+    const drivers = useDriverManifests();
+    const capabilities = resolveConnectionCapabilities({
+        connectionId,
+        connections,
+        connectionDataMap,
+        activeConnectionId,
+        activeCapabilities,
+        drivers,
+    });
     const isProduction = isProductionConnection(connections, connectionId);
     const {
         pending,
         isPending,
         guardQuery: guardDangerousQuery,
         resolve,
-    } = useDangerousQueryGuard(!isProduction);
+    } = useDangerousQueryGuard(!isProduction, capabilities);
     const guardProductionWrite = useProductionGuard();
 
     const guardQuery = useCallback(
-        (sqlOrQueries: string | string[]) => {
+        (sqlOrQueries: string | string[], signal?: AbortSignal) => {
             const productionSql = Array.isArray(sqlOrQueries)
-                ? sqlOrQueries.join(';\n')
+                ? sqlOrQueries.join('\n;\n')
                 : sqlOrQueries;
 
             return passQueryGuards({
-                guardProduction: () => guardProductionWrite(connectionId, productionSql),
-                guardDangerousQuery: () => guardDangerousQuery(sqlOrQueries),
+                guardProduction: () =>
+                    signal
+                        ? guardProductionWrite(connectionId, productionSql, signal)
+                        : guardProductionWrite(connectionId, productionSql),
+                guardDangerousQuery: () => guardDangerousQuery(sqlOrQueries, signal),
             });
         },
         [connectionId, guardDangerousQuery, guardProductionWrite],

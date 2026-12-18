@@ -1,5 +1,13 @@
+import {
+    formatShortcut,
+    type ShortcutCategory,
+    type ShortcutDef,
+    type UserOverrides,
+} from './keybindings';
+
 /**
- * Filtering helpers for the Settings → Shortcuts search field.
+ * Filtering helpers for the shortcut search field (Settings → Shortcuts and
+ * the keyboard shortcut overlay).
  *
  * A row matches when its translated action label contains the query, or when
  * its displayed key combination contains the query once both are normalised:
@@ -72,5 +80,33 @@ export function matchesShortcutSearch(
     return (
         normalizedQuery.length > 0 &&
         normalizeShortcutText(row.shortcut, isMac).includes(normalizedQuery)
+    );
+}
+
+/** Order in which shortcut categories are listed. */
+export const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
+    'editor',
+    'navigation',
+    'data_grid',
+    'notebook',
+];
+
+/**
+ * Returns the shortcuts whose translated label or effective key combination
+ * (user overrides applied, for the current platform) match the query.
+ */
+export function filterShortcuts<T extends ShortcutDef>(
+    shortcuts: readonly T[],
+    query: string,
+    getLabel: (shortcut: T) => string,
+    overrides: UserOverrides,
+    isMac: boolean,
+): T[] {
+    return shortcuts.filter((shortcut) =>
+        matchesShortcutSearch(
+            {label: getLabel(shortcut), shortcut: formatShortcut(shortcut, overrides, isMac)},
+            query,
+            isMac,
+        ),
     );
 }

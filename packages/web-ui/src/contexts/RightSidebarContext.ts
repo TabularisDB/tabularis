@@ -3,6 +3,15 @@ import {createContext, type MutableRefObject} from 'react';
 export type RightSidebarPanel = 'row-editor' | null;
 
 export interface RowEditorPanelData {
+    /** Identifies the grid that owns the editor in a multi-result or split view. */
+    owner?: string;
+    /** Original serialized primary key, or tempId for a pending insertion. */
+    recordKey?: string;
+    readOnly?: boolean;
+    extensionsEnabled?: boolean;
+    /** Keep the touch form and its explicit draft controls until the editor closes. */
+    touchMode?: boolean;
+    returnFocusTo?: () => HTMLElement | null;
     rowData: Record<string, unknown>;
     originalRowData?: Record<string, unknown>;
     rowIndex: number;
@@ -33,6 +42,7 @@ export interface RightSidebarContextValue {
     activePanel: RightSidebarPanel;
     rowEditorData: RowEditorPanelData | null;
     isPinned: boolean;
+    hasDraft: boolean;
     // Stable action refs — identity never changes
     openRowEditor: (data: RowEditorPanelData) => void;
     updateRowEditorData: (data: Partial<RowEditorPanelData>) => void;
@@ -40,8 +50,9 @@ export interface RightSidebarContextValue {
     toggle: () => void;
     setActivePanel: (panel: RightSidebarPanel) => void;
     togglePin: () => void;
-    // Ref for the onChange handler — set by DataGrid, called by RowEditorPanel
-    onChangeRef: MutableRefObject<((colName: string, value: unknown) => void) | null>;
+    setHasDraft: (hasDraft: boolean) => void;
+    // Returns whether the owning grid accepted the field into its pending changes.
+    onChangeRef: MutableRefObject<((colName: string, value: unknown) => boolean) | null>;
 }
 
 export const RightSidebarContext = createContext<RightSidebarContextValue | undefined>(undefined);

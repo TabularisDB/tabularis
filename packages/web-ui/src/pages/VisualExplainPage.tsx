@@ -4,7 +4,7 @@ import {useTranslation} from 'react-i18next';
 import {FileJson, FolderOpen, Loader2, RefreshCw} from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
 import type {ExplainPlan} from '@tabularis/explain';
-import {parseExplain, withSourceLabel} from '@tabularis/explain';
+import {normalizePlanTimings, parseExplain, withSourceLabel} from '@tabularis/explain';
 import {VisualExplainView} from '@/components/explain/VisualExplainView';
 import {getExplainFileName, parseExplainFileParam} from '@/utils/explainImport';
 import {parseVisualExplainDeepLink} from '@/utils/aiActivity';
@@ -93,7 +93,8 @@ export const VisualExplainPage = ({
                         SESSION_RESPONSE_TIMEOUT_MS,
                     );
                     if (!session) throw new Error(t('visualExplainPage.sessionExpired'));
-                    return session.plan;
+                    // The window that ran the plan may still be on an older build.
+                    return normalizePlanTimings(session.plan);
                 });
                 const received = session as VisualExplainSession | null;
                 if (!received || cancelled || version !== source.current) return;

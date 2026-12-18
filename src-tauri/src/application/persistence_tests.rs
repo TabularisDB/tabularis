@@ -69,6 +69,55 @@ fn editor_minimap_survives_partial_updates_and_config_reload() {
 }
 
 #[test]
+fn interface_scale_survives_partial_updates_and_config_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    assert!(load_config(&runtime).interface_scale.is_none());
+
+    save_config(
+        &runtime,
+        serde_json::from_value(serde_json::json!({"interfaceScale": 125})).unwrap(),
+    )
+    .unwrap();
+    save_config(
+        &runtime,
+        serde_json::from_value(serde_json::json!({"fontSize": 16})).unwrap(),
+    )
+    .unwrap();
+
+    let reloaded = load_config(&runtime);
+    assert_eq!(reloaded.interface_scale, Some(125));
+    assert_eq!(reloaded.font_size, Some(16));
+}
+
+#[test]
+fn editor_statement_run_buttons_survives_partial_updates_and_config_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    assert!(load_config(&runtime).editor_statement_run_buttons.is_none());
+
+    for enabled in [false, true] {
+        save_config(
+            &runtime,
+            serde_json::from_value(serde_json::json!({"editorStatementRunButtons": enabled}))
+                .unwrap(),
+        )
+        .unwrap();
+        save_config(
+            &runtime,
+            serde_json::from_value(serde_json::json!({"fontSize": 16})).unwrap(),
+        )
+        .unwrap();
+        let reloaded = load_config(&runtime);
+        assert_eq!(reloaded.editor_statement_run_buttons, Some(enabled));
+        assert_eq!(
+            serde_json::to_value(reloaded).unwrap()["editorStatementRunButtons"],
+            enabled
+        );
+    }
+}
+
+#[test]
 fn editor_vim_mode_survives_partial_updates_and_config_reload() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime(temp.path());
@@ -425,6 +474,7 @@ fn saves_all_grid_preferences_and_preserves_them_on_partial_updates() {
         "nullDisplay": "emptySet",
         "tabLayout": "vertical",
         "resultZebraStripes": false,
+        "resultGridDensity": "compact",
         "rowEditorFollowSelection": false,
         "stickyColumnHeaders": false
     });
@@ -475,4 +525,38 @@ fn database_backup_plan_survives_unrelated_config_updates() {
     )
     .unwrap();
     assert_eq!(load_config(&runtime).database_backup_plan, Some(plan));
+}
+
+#[test]
+fn save_config_rejects_malformed_config_without_overwriting_restrictions() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    let config_path = temp.path().join(CONFIG_FILE);
+    let malformed = "{ \"mcpDisabledConnections\": [\"prod\"], broken";
+    std::fs::write(&config_path, malformed).unwrap();
+
+    let result = save_config(
+        &runtime,
+        AppConfig {
+            language: Some("fr".to_string()),
+            ..Default::default()
+        },
+    );
+
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), malformed);
+}
+
+#[test]
+fn set_last_active_connection_for_desktop_rejects_malformed_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    let config_path = temp.path().join(CONFIG_FILE);
+    let malformed = "{ \"mcpDisabledConnections\": [\"prod\"], broken";
+    std::fs::write(&config_path, malformed).unwrap();
+
+    let result = set_last_active_connection_for_desktop(&runtime, Some("conn-1".to_string()));
+
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), malformed);
 }

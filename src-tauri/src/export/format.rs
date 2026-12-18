@@ -7,6 +7,7 @@ pub enum ExportFormat {
     Ndjson,
     Markdown,
     Html,
+    Xlsx,
 }
 
 impl ExportFormat {
@@ -17,6 +18,7 @@ impl ExportFormat {
             "ndjson" => Ok(Self::Ndjson),
             "markdown" | "md" => Ok(Self::Markdown),
             "html" => Ok(Self::Html),
+            "xlsx" => Ok(Self::Xlsx),
             other => Err(format!("Unsupported export format: {}", other)),
         }
     }
@@ -28,6 +30,7 @@ impl ExportFormat {
             Self::Ndjson => "ndjson",
             Self::Markdown => "md",
             Self::Html => "html",
+            Self::Xlsx => "xlsx",
         }
     }
 
@@ -38,6 +41,7 @@ impl ExportFormat {
             Self::Ndjson => "application/x-ndjson",
             Self::Markdown => "text/markdown",
             Self::Html => "text/html",
+            Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         }
     }
 }

@@ -1,7 +1,8 @@
 use super::auth::{
     AuthenticatedSession, AuthenticationError, IssuedSession, LocalSessionSecurity,
     LocalSessionSecurityConfig, RemoteAuthentication, RemoteSessionSecurityConfig,
-    CSRF_HEADER_NAME, PROXY_SECRET_HEADER_NAME, PROXY_USER_HEADER_NAME, SESSION_COOKIE_NAME,
+    CSRF_HEADER_NAME, PROXY_SECRET_HEADER_NAME, PROXY_TENANT_HEADER_NAME, PROXY_USER_HEADER_NAME,
+    SESSION_COOKIE_NAME,
 };
 use super::contract::SessionNegotiation;
 use super::events::{ClientEventMessage, EventConnection, ServerEventMessage, WebEventBus};
@@ -11,7 +12,7 @@ use super::rpc::{managed_denial, RequestId, RpcAccessPolicy, RpcDispatcher};
 use crate::application::file_transfers::{
     FileTransferStore, TransferReader, UploadError, MAX_FILE_TRANSFER_BYTES,
 };
-use crate::application::{ApplicationApi, AuthorizationLevel};
+use crate::application::{AccessScope, ApplicationApi, AuthorizationLevel};
 use crate::application::{ConnectionAction, ManagedConnectionPolicy};
 use crate::cli::WebAuthMode;
 use axum::body::{Body, Bytes};
@@ -73,6 +74,7 @@ pub struct WebServerOptions {
     pub allowed_origins: Vec<String>,
     pub allow_high_risk: bool,
     pub connection_policy: ManagedConnectionPolicy,
+    pub access_scope: AccessScope,
     pub server_file_browser_roots: Vec<PathBuf>,
     pub application: Arc<dyn ApplicationApi>,
     pub events: WebEventBus,
@@ -89,6 +91,7 @@ struct WebServerState {
     mcp_host_configuration: bool,
     server_file_browser: bool,
     connection_policy: ManagedConnectionPolicy,
+    access_scope: AccessScope,
 }
 
 #[derive(Deserialize)]
@@ -127,6 +130,17 @@ pub async fn run(options: WebServerOptions) -> Result<(), String> {
                 .into(),
         );
     }
+    validate_access_scope(&options, provisioning_token.is_some())?;
+    if options.access_scope.is_tenant() {
+        options
+            .application
+            .load_and_prune_access_grants()
+            .await
+            .map_err(|error| format!("Failed to load access grants: {}", error.message))?;
+    }
+    options
+        .events
+        .set_tenant_scoped(options.access_scope.is_tenant());
     reject_short_credentials(&options).await?;
     let public_base = super::base_path::PublicBasePath::for_build(
         &options.web_root,
@@ -219,7 +233,7 @@ pub async fn run(options: WebServerOptions) -> Result<(), String> {
             options.events.redactor().clone(),
         )
     });
-    let result = serve_with_configuration(
+    let result = serve_with_configuration_and_scope(
         listener,
         options.web_root,
         options.data_dir,
@@ -229,6 +243,7 @@ pub async fn run(options: WebServerOptions) -> Result<(), String> {
         options.events,
         server_file_browser_roots,
         options.connection_policy,
+        options.access_scope,
         provisioning_token,
         public_base,
         shutdown_signal(),
@@ -262,6 +277,42 @@ fn validate_connection_policy(options: &WebServerOptions) -> Result<(), String> 
     Ok(())
 }
 
+fn validate_access_scope(
+    options: &WebServerOptions,
+    has_provisioning_token: bool,
+) -> Result<(), String> {
+    if !options.access_scope.is_tenant() {
+        return Ok(());
+    }
+    if options.auth != Some(WebAuthMode::Proxy) {
+        return Err("--access-scope tenant requires --auth proxy".to_string());
+    }
+    if !options.connection_policy.is_managed_only()
+        || options.connection_policy.capabilities().can_edit_branding
+        || options
+            .connection_policy
+            .capabilities()
+            .can_edit_organization
+    {
+        return Err(
+            "--access-scope tenant requires --connection-mode managed-only without \
+             --managed-allow-branding or --managed-allow-organization"
+                .to_string(),
+        );
+    }
+    if !has_provisioning_token {
+        return Err(
+            "--access-scope tenant requires TABULARIS_PROVISIONING_TOKEN or \
+             TABULARIS_PROVISIONING_TOKEN_FILE"
+                .to_string(),
+        );
+    }
+    if options.allow_high_risk {
+        return Err("--access-scope tenant cannot be combined with --allow-high-risk".to_string());
+    }
+    Ok(())
+}
+
 const SECRET_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn internal_context() -> crate::application::ApplicationRequestContext {
@@ -271,6 +322,9 @@ fn internal_context() -> crate::application::ApplicationRequestContext {
         cancellation_id: None,
         authorization: AuthorizationLevel::Session,
         session_id: None,
+        lease: Default::default(),
+        principal: None,
+        grant_epoch: None,
     }
 }
 
@@ -433,6 +487,7 @@ where
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_with_configuration<F>(
     listener: TcpListener,
     web_root: PathBuf,
@@ -450,6 +505,44 @@ pub(crate) async fn serve_with_configuration<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    serve_with_configuration_and_scope(
+        listener,
+        web_root,
+        data_dir,
+        plugins_dir,
+        security,
+        application,
+        events,
+        server_file_browser_roots,
+        connection_policy,
+        AccessScope::Instance,
+        provisioning_token,
+        public_base,
+        shutdown,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn serve_with_configuration_and_scope<F>(
+    listener: TcpListener,
+    web_root: PathBuf,
+    data_dir: PathBuf,
+    plugins_dir: PathBuf,
+    security: LocalSessionSecurity,
+    application: Arc<dyn ApplicationApi>,
+    events: WebEventBus,
+    server_file_browser_roots: Arc<[PathBuf]>,
+    connection_policy: ManagedConnectionPolicy,
+    access_scope: AccessScope,
+    provisioning_token: Option<super::provisioning::ProvisioningToken>,
+    public_base: super::base_path::PublicBasePath,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    events.set_tenant_scoped(access_scope.is_tenant());
     let (router, state) = router(
         web_root,
         data_dir,
@@ -459,6 +552,7 @@ where
         events,
         server_file_browser_roots,
         connection_policy,
+        access_scope,
         provisioning_token,
     );
     let router = router.layer(middleware::from_fn_with_state(
@@ -489,6 +583,7 @@ async fn reclaim_expired_sessions(state: WebServerState) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn router(
     web_root: PathBuf,
     data_dir: PathBuf,
@@ -498,6 +593,7 @@ fn router(
     events: WebEventBus,
     server_file_browser_roots: Arc<[PathBuf]>,
     connection_policy: ManagedConnectionPolicy,
+    access_scope: AccessScope,
     provisioning_token: Option<super::provisioning::ProvisioningToken>,
 ) -> (Router, WebServerState) {
     let index = web_root.join("index.html");
@@ -511,6 +607,7 @@ fn router(
             token,
             security.clone(),
             application.clone(),
+            events.clone(),
             events.redactor().clone(),
         )
     });
@@ -522,6 +619,7 @@ fn router(
                 mcp_host_configuration,
                 server_file_browser_roots,
                 connection_policy,
+                access_scope,
                 secret_redactor: events.redactor().clone(),
             },
         ),
@@ -532,6 +630,7 @@ fn router(
         mcp_host_configuration,
         server_file_browser,
         connection_policy,
+        access_scope,
     };
 
     let standard_routes = Router::new()
@@ -736,7 +835,8 @@ async fn session(
                 state.server_file_browser
                     && session.authorization() == AuthorizationLevel::LocalAdmin,
             )
-            .with_connection_policy(&state.connection_policy),
+            .with_connection_policy(&state.connection_policy)
+            .with_principal(session.principal().cloned()),
         ),
     )
 }
@@ -764,15 +864,17 @@ async fn rpc(
 ) -> Response {
     let session_id = session.event_scope();
     let request_id_text = request_id.0.clone();
+    let principal = session.principal().cloned();
     let response = state
         .rpc
-        .dispatch(
+        .dispatch_with_principal(
             &command,
             request_id,
             &headers,
             body,
             Some(session_id),
             session.authorization(),
+            principal.clone(),
         )
         .await;
     let audited_command = if response.status() == StatusCode::NOT_FOUND {
@@ -780,12 +882,16 @@ async fn rpc(
     } else {
         command.as_str()
     };
+    let principal_detail = principal
+        .as_ref()
+        .map(|p| format!(" tenant={} user={}", p.tenant_id, p.user_id))
+        .unwrap_or_default();
     audit_event(
         "rpc",
         &request_id_text,
         Some(session_id),
         &format!(
-            "command={audited_command} status={}",
+            "command={audited_command} status={}{principal_detail}",
             response.status().as_u16()
         ),
     );
@@ -1412,6 +1518,7 @@ async fn security_gate(
     // A session cookie identifies the browser but never proves that this
     // request passed through the trusted gateway. Apply this before cookie
     // authentication, including the WebSocket upgrade path.
+    let mut verified_tenant_principal = None;
     if state.security.proxy_authentication() {
         let secret = request
             .headers()
@@ -1421,7 +1528,27 @@ async fn security_gate(
             .headers()
             .get(PROXY_USER_HEADER_NAME)
             .and_then(|v| v.to_str().ok());
-        if !matches!((secret, user), (Some(secret), Some(user)) if state.security.verify_proxy_request(secret, user))
+        if state.access_scope.is_tenant() {
+            let tenant = request
+                .headers()
+                .get(PROXY_TENANT_HEADER_NAME)
+                .and_then(|v| v.to_str().ok());
+            let Some(principal) = (match (secret, user, tenant) {
+                (Some(secret), Some(user), Some(tenant)) => state
+                    .security
+                    .verify_proxy_request_with_tenant(secret, user, tenant),
+                _ => None,
+            }) else {
+                audit_event(
+                    "authentication",
+                    request_id,
+                    None,
+                    "method=proxy outcome=denied reason=gateway",
+                );
+                return status_response(StatusCode::UNAUTHORIZED);
+            };
+            verified_tenant_principal = Some(principal);
+        } else if !matches!((secret, user), (Some(secret), Some(user)) if state.security.verify_proxy_request(secret, user))
         {
             audit_event(
                 "authentication",
@@ -1434,9 +1561,33 @@ async fn security_gate(
     }
 
     let mut issued_session = None;
-    let session = session_cookie_value(request.headers().get(COOKIE))
+    let existing_session = session_cookie_value(request.headers().get(COOKIE))
         .and_then(|cookie_value| state.security.authenticate(cookie_value));
-    let session = match session {
+    let existing_session = match (existing_session, verified_tenant_principal.as_ref()) {
+        (Some(session), Some(request_principal))
+            if session.principal() != Some(request_principal) =>
+        {
+            // Cookie-to-principal mismatch: immediately invalidate the old session
+            // across all stores so a cookie can never cross identity boundaries.
+            let old_session_id = session.event_scope();
+            state.security.logout(&session);
+            state.events.remove_session(old_session_id);
+            state.rpc.clear_session(old_session_id);
+            state.transfers.cleanup_session(old_session_id);
+            audit_event(
+                "authentication",
+                request_id,
+                Some(old_session_id),
+                &format!(
+                    "method=proxy outcome=invalidated_mismatch tenant={} user={}",
+                    request_principal.tenant_id, request_principal.user_id
+                ),
+            );
+            None
+        }
+        (session, _) => session,
+    };
+    let session = match existing_session {
         Some(session) => session,
         None if state.security.proxy_authentication() => {
             let secret = request
@@ -1447,33 +1598,75 @@ async fn security_gate(
                 .headers()
                 .get(PROXY_USER_HEADER_NAME)
                 .and_then(|value| value.to_str().ok());
-            let (Some(secret), Some(user)) = (secret, user) else {
-                audit_event(
-                    "authentication",
-                    request_id,
-                    None,
-                    "method=proxy outcome=denied reason=missing_headers",
-                );
-                return status_response(StatusCode::UNAUTHORIZED);
-            };
-            match state.security.authenticate_proxy(secret, user) {
-                Ok(issued) => {
-                    let session = state
-                        .security
-                        .authenticate(&issued.cookie_value)
-                        .expect("a newly issued proxy session is active");
+            if state.access_scope.is_tenant() {
+                let tenant = request
+                    .headers()
+                    .get(PROXY_TENANT_HEADER_NAME)
+                    .and_then(|value| value.to_str().ok());
+                let (Some(secret), Some(user), Some(tenant)) = (secret, user, tenant) else {
                     audit_event(
                         "authentication",
                         request_id,
-                        Some(issued.session_id()),
-                        "method=proxy outcome=success",
+                        None,
+                        "method=proxy outcome=denied reason=missing_headers",
                     );
-                    issued_session = Some(issued);
-                    session
+                    return status_response(StatusCode::UNAUTHORIZED);
+                };
+                match state
+                    .security
+                    .authenticate_proxy_with_principal(secret, user, tenant)
+                {
+                    Ok((issued, principal)) => {
+                        let session = state
+                            .security
+                            .authenticate(&issued.cookie_value)
+                            .expect("a newly issued proxy session is active");
+                        audit_event(
+                            "authentication",
+                            request_id,
+                            Some(issued.session_id()),
+                            &format!(
+                                "method=proxy tenant={} user={} outcome=success",
+                                principal.tenant_id, principal.user_id
+                            ),
+                        );
+                        issued_session = Some(issued);
+                        session
+                    }
+                    Err(error) => {
+                        audit_authentication_error(request_id, "proxy", error);
+                        return authentication_error_response(error, false, None);
+                    }
                 }
-                Err(error) => {
-                    audit_authentication_error(request_id, "proxy", error);
-                    return authentication_error_response(error, false, None);
+            } else {
+                let (Some(secret), Some(user)) = (secret, user) else {
+                    audit_event(
+                        "authentication",
+                        request_id,
+                        None,
+                        "method=proxy outcome=denied reason=missing_headers",
+                    );
+                    return status_response(StatusCode::UNAUTHORIZED);
+                };
+                match state.security.authenticate_proxy(secret, user) {
+                    Ok(issued) => {
+                        let session = state
+                            .security
+                            .authenticate(&issued.cookie_value)
+                            .expect("a newly issued proxy session is active");
+                        audit_event(
+                            "authentication",
+                            request_id,
+                            Some(issued.session_id()),
+                            "method=proxy outcome=success",
+                        );
+                        issued_session = Some(issued);
+                        session
+                    }
+                    Err(error) => {
+                        audit_authentication_error(request_id, "proxy", error);
+                        return authentication_error_response(error, false, None);
+                    }
                 }
             }
         }
@@ -1506,6 +1699,7 @@ async fn security_gate(
 
     request.headers_mut().remove(PROXY_SECRET_HEADER_NAME);
     request.headers_mut().remove(PROXY_USER_HEADER_NAME);
+    request.headers_mut().remove(PROXY_TENANT_HEADER_NAME);
     let expires_at = Instant::from_std(session.expires_at);
     request.extensions_mut().insert(session);
     // Include body extraction: a slow request must not recreate state after expiry cleanup.

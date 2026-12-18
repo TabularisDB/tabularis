@@ -1,0 +1,391 @@
+//! What to do when a driver reports that a database is gone.
+//!
+//! This is the same split as a `DROP DATABASE` executed inside the app (#525):
+//! one database of a multi-database session is pruned, and a session whose
+//! only database is gone is torn down. The saved connection is left pointing
+//! at that database, so recreating it later connects again unchanged.
+//! "Disconnected" is the live session.
+
+use super::connections::{
+    disconnect_connection, remove_selected_database, saved_connection, RemovedDatabase,
+};
+use crate::models::DatabaseSelection;
+use crate::runtime::{state::ApplicationState, RuntimeContext};
+use once_cell::sync::Lazy;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
+
+/// Reduced selection kept for the live session when pruning could not be
+/// written. Keyed by the connections file plus the connection id, so one
+/// process can hold several files. A later user selection, or disconnect,
+/// drops the entry and the saved record is used again.
+static LIVE_SELECTIONS: Lazy<Mutex<HashMap<String, DatabaseSelection>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn live_selections() -> std::sync::MutexGuard<'static, HashMap<String, DatabaseSelection>> {
+    LIVE_SELECTIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+fn live_selection_key(runtime: &RuntimeContext, connection_id: &str) -> String {
+    let mut key = runtime
+        .paths
+        .connections_file()
+        .to_string_lossy()
+        .into_owned();
+    key.push('\n');
+    key.push_str(connection_id);
+    key
+}
+
+pub(crate) fn remember_live_selection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    selection: DatabaseSelection,
+) {
+    live_selections().insert(live_selection_key(runtime, connection_id), selection);
+}
+
+pub(crate) fn clear_live_selection(runtime: &RuntimeContext, connection_id: &str) {
+    live_selections().remove(&live_selection_key(runtime, connection_id));
+}
+
+pub(crate) fn take_live_selection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+) -> Option<DatabaseSelection> {
+    live_selections().remove(&live_selection_key(runtime, connection_id))
+}
+
+/// Put a selection back when the write that displaced it did not land, unless
+/// a newer prune already recorded one.
+pub(crate) fn restore_live_selection_if_absent(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    selection: DatabaseSelection,
+) {
+    live_selections()
+        .entry(live_selection_key(runtime, connection_id))
+        .or_insert(selection);
+}
+
+/// Replace `database` with the reduced selection from a prune whose write
+/// failed. No entry means the saved record is what the session should use.
+pub(crate) fn apply_live_selection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    database: &mut DatabaseSelection,
+) {
+    if let Some(selection) = live_selections().get(&live_selection_key(runtime, connection_id)) {
+        *database = selection.clone();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MissingDatabaseAction {
+    /// The name is not part of this session's selection (a typo, or a
+    /// database the user never selected).
+    Ignore,
+    /// Drop it from a multi-database selection and keep the session.
+    Prune { remaining: Vec<String> },
+    /// The session's only database is gone. Close the session.
+    TearDownSession,
+}
+
+/// `missing` is compared to the session selection, not to a live server list.
+/// An incomplete privilege-limited catalog must not be what decides this.
+/// The session selection is the reduced one kept after a failed persist, when
+/// that exists, and the saved record otherwise.
+pub fn missing_database_action(
+    selection: &DatabaseSelection,
+    missing: &str,
+) -> MissingDatabaseAction {
+    let missing = missing.trim();
+    if missing.is_empty() {
+        return MissingDatabaseAction::Ignore;
+    }
+    let selected = selection.as_vec();
+    if !selected.iter().any(|name| name == missing) {
+        return MissingDatabaseAction::Ignore;
+    }
+    let remaining: Vec<String> = selected
+        .into_iter()
+        .filter(|name| name != missing)
+        .collect();
+    if remaining.is_empty() {
+        MissingDatabaseAction::TearDownSession
+    } else {
+        MissingDatabaseAction::Prune { remaining }
+    }
+}
+
+/// React to a driver error string. A message that is not "database not found"
+/// is ignored. The original error is still returned to the caller.
+pub async fn note_driver_failure(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    explicit_database: Option<&str>,
+    error: &str,
+) {
+    let Some(database) = named_database(runtime, connection_id, explicit_database, error).await
+    else {
+        return;
+    };
+    note_missing_database(runtime, state, session_id, connection_id, &database).await;
+}
+
+/// The saved driver is read from `connections.json` under a blocking mutex.
+/// That lookup runs off the async worker, then classification uses it.
+async fn named_database(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    explicit_database: Option<&str>,
+    error: &str,
+) -> Option<String> {
+    let runtime = runtime.clone();
+    let connection_label = connection_id.to_string();
+    let connection_id = connection_label.clone();
+    let explicit_database = explicit_database.map(str::to_string);
+    let error = error.to_string();
+    match tokio::task::spawn_blocking(move || {
+        named_database_blocking(
+            &runtime,
+            &connection_id,
+            explicit_database.as_deref(),
+            &error,
+        )
+    })
+    .await
+    {
+        Ok(database) => database,
+        Err(error) => {
+            log::warn!("Could not classify a driver error for {connection_label}: {error}");
+            None
+        }
+    }
+}
+
+fn named_database_blocking(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    explicit_database: Option<&str>,
+    error: &str,
+) -> Option<String> {
+    let saved = match saved_connection(runtime, connection_id) {
+        Ok(saved) => saved,
+        Err(error) => {
+            log::warn!(
+                "Could not read connection {connection_id} to classify a driver error: {error}"
+            );
+            return None;
+        }
+    };
+    let class = crate::drivers::db_error::classify_message(&saved.params.driver, error);
+    let crate::drivers::db_error::DbErrorClass::DatabaseNotFound { database } = class else {
+        return None;
+    };
+    let name = if let Some(name) = database.filter(|name| !name.trim().is_empty()) {
+        name
+    } else if let Some(name) = explicit_database
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        name.to_string()
+    } else {
+        let name = saved.params.database.primary().trim().to_string();
+        if name.is_empty() {
+            return None;
+        }
+        name
+    };
+    // SQLite result code 14 means some file could not be opened. ATTACH and
+    // VACUUM INTO report it for a path that is not this session's database,
+    // and the message does not name the session file. Only treat it as a
+    // missing database when that file is actually gone, the same path the
+    // ping stats.
+    if sqlite_session_file_is_still_there(&saved.params.driver, &saved.params.database) {
+        return None;
+    }
+    Some(name)
+}
+
+fn sqlite_session_file_is_still_there(
+    driver: &str,
+    selection: &crate::models::DatabaseSelection,
+) -> bool {
+    if !driver.trim().eq_ignore_ascii_case("sqlite") {
+        return false;
+    }
+    let session = selection.primary().trim();
+    match crate::drivers::db_error::sqlite_ping_path(session) {
+        Some(path) => path.exists(),
+        // In-memory databases and `file:` URIs are not a plain path. Code 14
+        // on those sessions is about another file, not a deleted session file.
+        None => true,
+    }
+}
+
+/// Prune or tear down, then tell the UI with `database-dropped`. The UI
+/// applies the same split to its in-memory selection (including all-databases
+/// mode, which is not stored on the saved connection).
+pub async fn note_missing_database(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    database: &str,
+) {
+    let saved = match saved_connection(runtime, connection_id) {
+        Ok(saved) => saved,
+        Err(error) => {
+            log::warn!(
+                "Missing database {database} on {connection_id} has no saved connection: {error}"
+            );
+            emit_database_dropped(runtime, session_id, connection_id, database);
+            return;
+        }
+    };
+    let mut selection = saved.params.database.clone();
+    apply_live_selection(runtime, connection_id, &mut selection);
+    let action = missing_database_action(&selection, database);
+    // Tests park here so two prunes can both snapshot the selection before
+    // either one writes it.
+    #[cfg(test)]
+    tests::wait_for_concurrent_snapshots(connection_id).await;
+    match &action {
+        MissingDatabaseAction::Ignore => {}
+        MissingDatabaseAction::Prune { .. } => {
+            let mut params = saved.params.clone();
+            params.connection_id = Some(connection_id.to_string());
+            let had_pool = pool_open(&params, database).await;
+            crate::pool_manager::close_database_pool(&params, database.trim()).await;
+            match remove_selected_database(runtime, state, connection_id, database).await {
+                Ok(RemovedDatabase::Applied {
+                    removed_was_primary,
+                    persisted: false,
+                    error,
+                }) => {
+                    let detail = error.unwrap_or_else(|| "unknown error".to_string());
+                    log::warn!(
+                        "Failed to persist pruned selection for {connection_id} after {database} disappeared: {detail}"
+                    );
+                    if removed_was_primary && had_pool {
+                        spawn_reopen(runtime, connection_id);
+                    }
+                }
+                Ok(RemovedDatabase::Applied {
+                    removed_was_primary,
+                    persisted: true,
+                    ..
+                }) => {
+                    if removed_was_primary && had_pool {
+                        spawn_reopen(runtime, connection_id);
+                    }
+                }
+                Ok(RemovedDatabase::Emptied) => {
+                    // A concurrent prune already removed every other database.
+                    // The session's last name is gone; close it without
+                    // rewriting the saved connection.
+                    if let Err(error) =
+                        disconnect_connection(runtime, Some(state), session_id, connection_id).await
+                    {
+                        log::warn!(
+                            "Failed to tear down session {connection_id} after {database} disappeared: {error}"
+                        );
+                    }
+                }
+                Ok(RemovedDatabase::AlreadyAbsent) => {}
+                Err(error) => {
+                    log::warn!(
+                        "Failed to persist pruned selection for {connection_id} after {database} disappeared: {error}"
+                    );
+                }
+            }
+        }
+        MissingDatabaseAction::TearDownSession => {
+            // Closes every pool and unregisters the health check. The saved
+            // database name is not rewritten.
+            if let Err(error) =
+                disconnect_connection(runtime, Some(state), session_id, connection_id).await
+            {
+                log::warn!(
+                    "Failed to tear down session {connection_id} after {database} disappeared: {error}"
+                );
+            }
+        }
+    }
+    log::info!(
+        "Database {database} on {connection_id} is gone ({action:?}); the saved connection was not deleted"
+    );
+    emit_database_dropped(runtime, session_id, connection_id, database);
+}
+
+async fn pool_open(params: &crate::models::ConnectionParams, database: &str) -> bool {
+    let id = params.connection_id.as_deref();
+    crate::pool_manager::has_pool(params, id).await
+        || crate::pool_manager::has_pool_for_database(params, Some(database), id).await
+}
+
+fn spawn_reopen(runtime: &RuntimeContext, connection_id: &str) {
+    // The query or ping that noticed the drop should not wait on a fresh
+    // handshake. Recovery opens the selection committed under the file lock,
+    // including the reduced one kept in memory when that write failed.
+    let runtime = runtime.clone();
+    let connection_id = connection_id.to_string();
+    crate::async_rt::spawn(async move {
+        reopen_primary_pool(&runtime, &connection_id).await;
+    });
+}
+
+async fn reopen_primary_pool(runtime: &RuntimeContext, connection_id: &str) {
+    let Ok(saved) = saved_connection(runtime, connection_id) else {
+        return;
+    };
+    let mut params = saved.params;
+    apply_live_selection(runtime, connection_id, &mut params.database);
+    params.connection_id = Some(connection_id.to_string());
+    let opened = match params.driver.as_str() {
+        "mysql" => crate::pool_manager::get_mysql_pool_with_id(&params, Some(connection_id))
+            .await
+            .map(|_| ()),
+        "sqlite" => crate::pool_manager::get_sqlite_pool_with_id(&params, Some(connection_id))
+            .await
+            .map(|_| ()),
+        _ => return,
+    };
+    if let Err(error) = opened {
+        log::warn!(
+            "No replacement pool for {connection_id} after its current database disappeared: {error}"
+        );
+    }
+}
+
+fn emit_database_dropped(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    database: &str,
+) {
+    let payload = serde_json::json!({
+        "connectionId": connection_id,
+        "database": database,
+    });
+    let result = if let Some(session_id) = session_id {
+        runtime
+            .events
+            .emit_to(session_id, "database-dropped", payload)
+    } else {
+        runtime.events.emit("database-dropped", payload)
+    };
+    if let Err(error) = result {
+        log::warn!("Failed to emit database-dropped for {connection_id}: {error}");
+    }
+}
+
+#[cfg(test)]
+#[path = "missing_database_tests.rs"]
+mod tests;

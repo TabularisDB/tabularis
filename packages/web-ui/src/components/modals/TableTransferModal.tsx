@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {ArrowRight, CheckCircle2, Loader2, TriangleAlert, X, XCircle} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
@@ -38,8 +39,7 @@ interface TableTransferModalProps {
 
 type Step = 'target' | 'review' | 'run';
 
-const FIELD_CLASS =
-    'w-full bg-base border border-strong rounded-lg px-3 py-2 text-sm text-primary focus:border-focus focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50';
+const LABEL_CLASS = 'text-xs font-semibold text-muted uppercase';
 const PRIMARY_BUTTON_CLASS =
     'px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 const GHOST_BUTTON_CLASS =
@@ -320,91 +320,94 @@ export const TableTransferModal = ({
 
                     {step === 'target' && (
                         <div className="flex flex-col gap-3">
-                            <label className="flex flex-col gap-1 text-xs font-semibold text-muted uppercase">
-                                {t('tableRowTransfer.targetConnection')}
-                                <select
-                                    className={FIELD_CLASS}
+                            <div className="flex flex-col gap-1">
+                                <label
+                                    htmlFor={`${idPrefix}-target-connection`}
+                                    className={LABEL_CLASS}
+                                >
+                                    {t('tableRowTransfer.targetConnection')}
+                                </label>
+                                <Select
+                                    id={`${idPrefix}-target-connection`}
+                                    ariaLabel={t('tableRowTransfer.targetConnection')}
+                                    variant="form"
                                     value={targetConnectionId}
                                     disabled={busy}
-                                    onChange={(event) =>
-                                        void onTargetConnection(event.target.value)
-                                    }
-                                >
-                                    <option value="">
-                                        {t('tableRowTransfer.selectPlaceholder')}
-                                    </option>
-                                    {targetConnections.map((connection) => (
-                                        <option key={connection.id} value={connection.id}>
-                                            {connection.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
+                                    onChange={(value) => void onTargetConnection(value)}
+                                    options={['', ...targetConnections.map((c) => c.id)]}
+                                    labels={{
+                                        '': t('tableRowTransfer.selectPlaceholder'),
+                                        ...Object.fromEntries(
+                                            targetConnections.map((c) => [c.id, c.name]),
+                                        ),
+                                    }}
+                                />
+                            </div>
                             {capabilities && targetConnections.length === 0 && (
                                 <p className="text-xs text-muted">
                                     {t('tableRowTransfer.noTargets')}
                                 </p>
                             )}
                             {databaseOptions.length > 0 && (
-                                <label className="flex flex-col gap-1 text-xs font-semibold text-muted uppercase">
-                                    {t('tableRowTransfer.targetDatabase')}
-                                    <select
-                                        className={FIELD_CLASS}
+                                <div className="flex flex-col gap-1">
+                                    <label
+                                        htmlFor={`${idPrefix}-target-database`}
+                                        className={LABEL_CLASS}
+                                    >
+                                        {t('tableRowTransfer.targetDatabase')}
+                                    </label>
+                                    <Select
+                                        id={`${idPrefix}-target-database`}
+                                        ariaLabel={t('tableRowTransfer.targetDatabase')}
+                                        variant="form"
                                         value={targetDatabase}
                                         disabled={busy}
-                                        onChange={(event) =>
-                                            void onTargetDatabase(event.target.value)
-                                        }
-                                    >
-                                        {databaseOptions.map((database) => (
-                                            <option key={database} value={database}>
-                                                {database}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
+                                        onChange={(value) => void onTargetDatabase(value)}
+                                        options={databaseOptions}
+                                    />
+                                </div>
                             )}
                             {schemas.length > 0 && (
-                                <label className="flex flex-col gap-1 text-xs font-semibold text-muted uppercase">
-                                    {t('tableRowTransfer.targetSchema')}
-                                    <select
-                                        className={FIELD_CLASS}
+                                <div className="flex flex-col gap-1">
+                                    <label
+                                        htmlFor={`${idPrefix}-target-schema`}
+                                        className={LABEL_CLASS}
+                                    >
+                                        {t('tableRowTransfer.targetSchema')}
+                                    </label>
+                                    <Select
+                                        id={`${idPrefix}-target-schema`}
+                                        ariaLabel={t('tableRowTransfer.targetSchema')}
+                                        variant="form"
                                         value={targetSchema}
                                         disabled={busy}
-                                        onChange={(event) =>
-                                            void onTargetSchema(event.target.value)
-                                        }
-                                    >
-                                        {schemas.map((schema) => (
-                                            <option key={schema} value={schema}>
-                                                {schema}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
+                                        onChange={(value) => void onTargetSchema(value)}
+                                        options={schemas}
+                                    />
+                                </div>
                             )}
                             {targetConnectionId !== '' && (
-                                <label className="flex flex-col gap-1 text-xs font-semibold text-muted uppercase">
-                                    {t('tableRowTransfer.targetTable')}
-                                    <select
-                                        className={FIELD_CLASS}
+                                <div className="flex flex-col gap-1">
+                                    <label
+                                        htmlFor={`${idPrefix}-target-table`}
+                                        className={LABEL_CLASS}
+                                    >
+                                        {t('tableRowTransfer.targetTable')}
+                                    </label>
+                                    <Select
+                                        id={`${idPrefix}-target-table`}
+                                        ariaLabel={t('tableRowTransfer.targetTable')}
+                                        variant="form"
                                         value={targetTable}
                                         disabled={busy}
-                                        onChange={(event) => {
-                                            setTargetTable(event.target.value);
+                                        onChange={(value) => {
+                                            setTargetTable(value);
                                             setTargetColumns([]);
                                         }}
-                                    >
-                                        <option value="">
-                                            {t('tableRowTransfer.selectPlaceholder')}
-                                        </option>
-                                        {targetTables.map((table) => (
-                                            <option key={table} value={table}>
-                                                {table}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
+                                        options={['', ...targetTables]}
+                                        labels={{'': t('tableRowTransfer.selectPlaceholder')}}
+                                    />
+                                </div>
                             )}
                             {targetConnectionId !== '' && !busy && targetTables.length === 0 && (
                                 <p className="text-xs text-muted">
@@ -475,38 +478,31 @@ export const TableTransferModal = ({
                                                     {column.sourceType}
                                                 </td>
                                                 <td className="p-2">
-                                                    <select
-                                                        aria-label={t(
+                                                    <Select
+                                                        variant="form"
+                                                        ariaLabel={t(
                                                             'tableRowTransfer.targetColumnFor',
                                                             {
                                                                 column: column.sourceColumn,
                                                             },
                                                         )}
-                                                        className={FIELD_CLASS}
                                                         value={
                                                             column.skipped
                                                                 ? ''
                                                                 : (column.targetColumn ?? '')
                                                         }
                                                         disabled={busy}
-                                                        onChange={(event) =>
+                                                        onChange={(value) =>
                                                             void onMapColumn(
                                                                 column.sourceColumn,
-                                                                event.target.value === ''
-                                                                    ? null
-                                                                    : event.target.value,
+                                                                value === '' ? null : value,
                                                             )
                                                         }
-                                                    >
-                                                        <option value="">
-                                                            {t('tableRowTransfer.skipColumn')}
-                                                        </option>
-                                                        {targetColumns.map((name) => (
-                                                            <option key={name} value={name}>
-                                                                {name}
-                                                            </option>
-                                                        ))}
-                                                    </select>
+                                                        options={['', ...targetColumns]}
+                                                        labels={{
+                                                            '': t('tableRowTransfer.skipColumn'),
+                                                        }}
+                                                    />
                                                 </td>
                                                 <td className="p-2 font-mono text-secondary">
                                                     {column.targetType ?? '—'}

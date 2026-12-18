@@ -1,12 +1,14 @@
 import type {ComponentProps} from 'react';
 import {act, fireEvent, render, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {invoke} from '@tauri-apps/api/core';
 import {parsePostgresJson} from '@tabularis/explain';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {NotebookCellWrapper} from '../../../src/components/notebook/NotebookCellWrapper';
+import {NotebookCellWrapper} from '@/components/notebook/NotebookCellWrapper';
 import {duplicateCell} from '@/utils/notebook';
-import type {SqlCellEditor} from '../../../src/components/notebook/SqlCellEditor';
-import type {VisualExplainViewProps} from '../../../src/components/explain/VisualExplainView';
+import type {SqlCellEditor} from '@/components/notebook/SqlCellEditor';
+import type {SqlCellResult} from '@/components/notebook/SqlCellResult';
+import type {VisualExplainViewProps} from '@/components/explain/VisualExplainView';
 
 vi.mock('@/hooks/useTabularisClient', () => import('../../support/tauriBackedHooks'));
 vi.mock('@/hooks/usePlatformCapabilities', () => import('../../support/tauriBackedHooks'));
@@ -20,26 +22,26 @@ vi.mock('react-i18next', () => {
     return {useTranslation: () => ({t})};
 });
 vi.mock('lucide-react', () => vi.importActual('lucide-react'));
-vi.mock('../../../src/hooks/useDatabase', () => ({
+vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => ({...database, connections: []}),
 }));
-vi.mock('../../../src/hooks/useSettings', () => ({
+vi.mock('@/hooks/useSettings', () => ({
     useSettings: () => ({settings: {aiEnabled: false}}),
 }));
-vi.mock('../../../src/hooks/useDrivers', () => ({
+vi.mock('@/hooks/useDrivers', () => ({
     useDrivers: () => ({allDrivers: []}),
 }));
-vi.mock('../../../src/utils/driverUI', () => ({getConnectionIcon: () => null}));
-vi.mock('../../../src/components/notebook/CellNameAiButton', () => ({
+vi.mock('@/utils/driverUI', () => ({getConnectionIcon: () => null}));
+vi.mock('@/components/notebook/CellNameAiButton', () => ({
     CellNameAiButton: () => null,
 }));
-vi.mock('../../../src/components/notebook/CellHistoryPanel', () => ({
+vi.mock('@/components/notebook/CellHistoryPanel', () => ({
     CellHistoryPanel: () => null,
 }));
-vi.mock('../../../src/components/notebook/MarkdownCell', () => ({
+vi.mock('@/components/notebook/MarkdownCell', () => ({
     MarkdownCell: () => <div data-testid="markdown">Markdown content</div>,
 }));
-vi.mock('../../../src/components/notebook/SqlCellEditor', () => ({
+vi.mock('@/components/notebook/SqlCellEditor', () => ({
     SqlCellEditor: (props: ComponentProps<typeof SqlCellEditor>) => (
         <textarea
             aria-label="SQL editor"
@@ -49,8 +51,14 @@ vi.mock('../../../src/components/notebook/SqlCellEditor', () => ({
         />
     ),
 }));
-vi.mock('../../../src/components/notebook/SqlCellResult', () => ({SqlCellResult: () => null}));
-vi.mock('../../../src/components/explain/VisualExplainView', () => ({
+vi.mock('@/components/notebook/SqlCellResult', () => ({
+    SqlCellResult: ({onRowCountCheckChange, sql}: ComponentProps<typeof SqlCellResult>) => (
+        <button data-sql={sql} onClick={() => onRowCountCheckChange?.({kind: 'zero'})}>
+            Expect no rows
+        </button>
+    ),
+}));
+vi.mock('@/components/explain/VisualExplainView', () => ({
     VisualExplainView: (props: VisualExplainViewProps) => (
         <section data-testid="explain-view">
             {props.plan && <div data-testid="plan">{props.plan.root.node_type}</div>}
@@ -330,6 +338,143 @@ describe('NotebookCellWrapper query plans', () => {
     });
 });
 
+describe('NotebookCellWrapper run affected action', () => {
+    const label = 'editor.notebook.execution.runAffected';
+
+    it('activates through the keyboard and has an accessible name and focus style', async () => {
+        const action = vi.fn();
+        const user = userEvent.setup();
+        render(<NotebookCellWrapper {...makeProps()} onRunAffected={action} />);
+        const button = screen.getByRole('button', {name: label});
+        expect(button).toHaveClass('focus-visible:outline-focus');
+        expect(button).toHaveAttribute('title', label);
+        button.focus();
+        expect(button).toHaveFocus();
+        await user.keyboard('{Enter}');
+        expect(action).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        {isDisabled: true, isRunBusy: false, reason: 'editor.notebook.runDisabledReason'},
+        {isDisabled: false, isRunBusy: true, reason: 'editor.notebook.execution.busy'},
+    ])('disables the action with $reason', ({isDisabled, isRunBusy, reason}) => {
+        const props = makeProps();
+        const action = vi.fn();
+        render(
+            <NotebookCellWrapper
+                {...props}
+                cell={{...props.cell, isDisabled}}
+                isRunBusy={isRunBusy}
+                onRunAffected={action}
+            />,
+        );
+        const button = screen.getByRole('button', {name: label});
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', reason);
+        fireEvent.click(button);
+        expect(action).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        {type: 'markdown', content: '# Notes'},
+        {type: 'sql', content: '   '},
+    ] as const)('does not offer the action for $type content "$content"', ({type, content}) => {
+        const props = makeProps();
+        render(
+            <NotebookCellWrapper
+                {...props}
+                cell={{...props.cell, type, content}}
+                onRunAffected={vi.fn()}
+            />,
+        );
+        expect(screen.queryByRole('button', {name: label})).not.toBeInTheDocument();
+    });
+});
+
+describe('NotebookCellWrapper run above and run below actions', () => {
+    const above = 'editor.notebook.execution.runAbove';
+    const below = 'editor.notebook.execution.runBelow';
+
+    it('runs each side through the keyboard, with a visible focus style', async () => {
+        const onRunAbove = vi.fn();
+        const onRunBelow = vi.fn();
+        const user = userEvent.setup();
+        render(
+            <NotebookCellWrapper
+                {...makeProps()}
+                onRunAbove={onRunAbove}
+                canRunAbove
+                onRunBelow={onRunBelow}
+                canRunBelow
+            />,
+        );
+        for (const [label, action] of [
+            [above, onRunAbove],
+            [below, onRunBelow],
+        ] as const) {
+            const button = screen.getByRole('button', {name: label});
+            expect(button).toHaveClass('focus-visible:outline-focus');
+            expect(button).toHaveAttribute('title', label);
+            button.focus();
+            await user.keyboard('{Enter}');
+            expect(action).toHaveBeenCalledOnce();
+        }
+    });
+
+    it('disables a side with nothing to run and says why', () => {
+        const onRunBelow = vi.fn();
+        render(
+            <NotebookCellWrapper
+                {...makeProps()}
+                onRunAbove={vi.fn()}
+                canRunAbove={false}
+                onRunBelow={onRunBelow}
+                canRunBelow={false}
+            />,
+        );
+        const up = screen.getByRole('button', {name: above});
+        expect(up).toBeDisabled();
+        expect(up).toHaveAttribute('title', 'editor.notebook.execution.noneAbove');
+        const button = screen.getByRole('button', {name: below});
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', 'editor.notebook.execution.noneBelow');
+        fireEvent.click(button);
+        expect(onRunBelow).not.toHaveBeenCalled();
+    });
+
+    it('offers both sides on a Markdown or disabled cell, and blocks them while a run is busy', () => {
+        const props = makeProps();
+        const {rerender} = render(
+            <NotebookCellWrapper
+                {...props}
+                cell={{id: 'cell-2', type: 'markdown', content: '# Notes'}}
+                onRunAbove={vi.fn()}
+                canRunAbove
+                onRunBelow={vi.fn()}
+                canRunBelow
+            />,
+        );
+        expect(screen.getByRole('button', {name: above})).toBeEnabled();
+        expect(screen.getByRole('button', {name: below})).toBeEnabled();
+        rerender(
+            <NotebookCellWrapper
+                {...props}
+                cell={{...props.cell, isDisabled: true}}
+                onRunAbove={vi.fn()}
+                canRunAbove
+                onRunBelow={vi.fn()}
+                canRunBelow
+                isRunBusy
+            />,
+        );
+        for (const label of [above, below]) {
+            const button = screen.getByRole('button', {name: label});
+            expect(button).toBeDisabled();
+            expect(button).toHaveAttribute('title', 'editor.notebook.execution.busy');
+        }
+    });
+});
+
 describe('NotebookCellWrapper duplicate action', () => {
     const label = 'editor.notebook.duplicateCellToEnd';
 
@@ -487,5 +632,68 @@ describe('NotebookCellWrapper enable/disable toggle', () => {
         expect(screen.queryByRole('button', {name: disableLabel})).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: enableLabel})).not.toBeInTheDocument();
         expect(screen.queryByText('editor.notebook.cellDisabled')).not.toBeInTheDocument();
+    });
+});
+
+describe('NotebookCellWrapper result alias', () => {
+    beforeEach(() => {
+        database.getConnectionData.mockReset().mockReturnValue(undefined);
+    });
+
+    it('saves an accepted alias and leaves a refused one unsaved', () => {
+        const props = makeProps();
+        const checkAlias = vi.fn((alias: string) =>
+            alias === 'sales'
+                ? ({ok: true, alias: 'sales'} as const)
+                : ({ok: false, issue: 'reserved'} as const),
+        );
+        render(<NotebookCellWrapper {...props} checkAlias={checkAlias} />);
+        fireEvent.click(screen.getByRole('button', {name: 'editor.notebook.alias.add'}));
+        const input = screen.getByRole('textbox', {name: 'editor.notebook.alias.label'});
+        fireEvent.change(input, {target: {value: 'cell_1'}});
+        fireEvent.keyDown(input, {key: 'Enter'});
+        expect(props.onUpdate).not.toHaveBeenCalled();
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            'editor.notebook.alias.issues.reserved',
+        );
+        fireEvent.change(input, {target: {value: 'sales'}});
+        fireEvent.keyDown(input, {key: 'Enter'});
+        expect(checkAlias).toHaveBeenLastCalledWith('sales');
+        expect(props.onUpdate).toHaveBeenCalledExactlyOnceWith({alias: 'sales'});
+    });
+
+    it('shows no alias control on Markdown cells', () => {
+        const props = makeProps();
+        render(
+            <NotebookCellWrapper
+                {...props}
+                cell={{id: 'md', type: 'markdown', content: '# Notes'}}
+                checkAlias={vi.fn()}
+            />,
+        );
+        expect(screen.queryByRole('button', {name: 'editor.notebook.alias.add'})).toBeNull();
+    });
+});
+
+describe('NotebookCellWrapper row count check', () => {
+    it('stores a changed expectation on the cell without running anything', async () => {
+        mockInvoke.mockReset();
+        const props = makeProps();
+        render(<NotebookCellWrapper {...props} />);
+        await settle();
+        fireEvent.click(screen.getByRole('button', {name: 'Expect no rows'}));
+        expect(props.onUpdate).toHaveBeenCalledWith({rowCountCheck: {kind: 'zero'}});
+        expect(props.onRun).not.toHaveBeenCalled();
+        expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
+    it('judges the result on the SQL with its parameters filled in', async () => {
+        const props = makeProps();
+        const {rerender} = render(<NotebookCellWrapper {...props} />);
+        await settle();
+        const result = () => screen.getByRole('button', {name: 'Expect no rows'});
+        expect(result()).toHaveAttribute('data-sql', 'SELECT * FROM widgets');
+        rerender(<NotebookCellWrapper {...props} checkedSql="SELECT * FROM gadgets" />);
+        expect(result()).toHaveAttribute('data-sql', 'SELECT * FROM gadgets');
     });
 });

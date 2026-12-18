@@ -1,4 +1,5 @@
 import {useState, useEffect, useCallback} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {X, Save, Loader2, AlertTriangle, Link} from 'lucide-react';
 import {SqlPreview} from '@/components/ui/SqlPreview';
@@ -198,16 +199,6 @@ export const CreateForeignKeyModal = ({
         }
     };
 
-    const selectClass =
-        'w-full bg-base border border-strong rounded-lg px-3 py-2 text-primary text-sm focus:border-focus focus:outline-none appearance-none cursor-pointer hover:bg-elevated transition-colors';
-    const selectStyle = {
-        backgroundImage: `url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%239ca3af' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e")`,
-        backgroundPosition: `right 0.5rem center`,
-        backgroundRepeat: `no-repeat`,
-        backgroundSize: `1.5em 1.5em`,
-        paddingRight: `2.5rem`,
-    };
-
     return (
         <Modal
             isOpen={isOpen}
@@ -270,35 +261,25 @@ export const CreateForeignKeyModal = ({
                             <label className="block text-xs uppercase font-bold text-muted mb-1">
                                 {t('createFk.column')}
                             </label>
-                            <select
+                            <Select
+                                variant="form"
+                                ariaLabel={t('createFk.column')}
                                 value={localColumn}
-                                onChange={(e) => setLocalColumn(e.target.value)}
-                                className={selectClass}
-                                style={selectStyle}
-                            >
-                                {localColumns.map((c) => (
-                                    <option key={c.name} value={c.name}>
-                                        {c.name}
-                                    </option>
-                                ))}
-                            </select>
+                                onChange={setLocalColumn}
+                                options={localColumns.map((c) => c.name)}
+                            />
                         </div>
                         <div>
                             <label className="block text-xs uppercase font-bold text-muted mb-1">
                                 {t('createFk.refTable')}
                             </label>
-                            <select
+                            <Select
+                                variant="form"
+                                ariaLabel={t('createFk.refTable')}
                                 value={refTable}
-                                onChange={(e) => setRefTable(e.target.value)}
-                                className={selectClass}
-                                style={selectStyle}
-                            >
-                                {tables.map((t_info) => (
-                                    <option key={t_info.name} value={t_info.name}>
-                                        {t_info.name}
-                                    </option>
-                                ))}
-                            </select>
+                                onChange={setRefTable}
+                                options={tables.map((t_info) => t_info.name)}
+                            />
                         </div>
                     </div>
 
@@ -314,18 +295,13 @@ export const CreateForeignKeyModal = ({
                                     {t('common.loading')}
                                 </div>
                             ) : (
-                                <select
+                                <Select
+                                    variant="form"
+                                    ariaLabel={t('createFk.refColumn')}
                                     value={refColumn}
-                                    onChange={(e) => setRefColumn(e.target.value)}
-                                    className={selectClass}
-                                    style={selectStyle}
-                                >
-                                    {refColumns.map((c) => (
-                                        <option key={c.name} value={c.name}>
-                                            {c.name}
-                                        </option>
-                                    ))}
-                                </select>
+                                    onChange={setRefColumn}
+                                    options={refColumns.map((c) => c.name)}
+                                />
                             )}
                         </div>
                     </div>
@@ -336,35 +312,25 @@ export const CreateForeignKeyModal = ({
                             <label className="block text-xs uppercase font-bold text-muted mb-1">
                                 {t('createFk.onUpdate')}
                             </label>
-                            <select
+                            <Select
+                                variant="form"
+                                ariaLabel={t('createFk.onUpdate')}
                                 value={onUpdate}
-                                onChange={(e) => setOnUpdate(e.target.value)}
-                                className={selectClass}
-                                style={selectStyle}
-                            >
-                                {ON_ACTIONS.map((a) => (
-                                    <option key={a} value={a}>
-                                        {a}
-                                    </option>
-                                ))}
-                            </select>
+                                onChange={setOnUpdate}
+                                options={ON_ACTIONS}
+                            />
                         </div>
                         <div>
                             <label className="block text-xs uppercase font-bold text-muted mb-1">
                                 {t('createFk.onDelete')}
                             </label>
-                            <select
+                            <Select
+                                variant="form"
+                                ariaLabel={t('createFk.onDelete')}
                                 value={onDelete}
-                                onChange={(e) => setOnDelete(e.target.value)}
-                                className={selectClass}
-                                style={selectStyle}
-                            >
-                                {ON_ACTIONS.map((a) => (
-                                    <option key={a} value={a}>
-                                        {a}
-                                    </option>
-                                ))}
-                            </select>
+                                onChange={setOnDelete}
+                                options={ON_ACTIONS}
+                            />
                         </div>
                     </div>
 

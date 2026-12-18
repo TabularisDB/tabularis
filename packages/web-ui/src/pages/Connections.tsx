@@ -5,6 +5,7 @@ import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import {SlotAnchor} from '@/components/ui/SlotAnchor';
 import {LoadingState} from '@/components/ui/LoadingState';
+import {Select} from '@/components/ui/Select';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExportConnectionsModal, type ExportMode} from '@/components/modals/ExportConnectionsModal';
 import {
@@ -24,25 +25,31 @@ import {
     FolderTree,
     ChevronDown,
     AppWindow,
-    ArrowLeftRight,
+    Link,
     Loader2,
 } from 'lucide-react';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useConfirmDisconnect} from '@/hooks/useConfirmDisconnect';
 import {useDrivers} from '@/hooks/useDrivers';
 import {useSettings} from '@/hooks/useSettings';
 import clsx from 'clsx';
 import {ContextMenu} from '@/components/ui/ContextMenu';
 import type {SavedConnection} from '@/contexts/DatabaseContext';
 import {flattenGroupTree} from '@/utils/groupTree';
+import {
+    buildConnectionUrl,
+    CONNECTION_URL_TUNNEL_NAMES,
+    type ConnectionUrlTunnel,
+} from '@/utils/connectionUrl';
 import {toErrorMessage} from '@/utils/errors';
 import {
     connectionOrderAfterMove,
+    getDriverLabel,
     planGroupDrop,
     connectionDropZone,
     groupDropZone,
     type ConnectionDropPosition,
     type GroupDropPosition,
-    migrationDirectionForDriver,
 } from '@/utils/connections';
 import {fuzzyFilter} from '@/utils/fuzzy';
 import {useOpenConnectionInNewWindow} from '@/hooks/useOpenConnectionInNewWindow';
@@ -53,23 +60,15 @@ import {GroupHeader} from '@/components/connections/GroupHeader';
 import {ConnectionCard} from '@/components/connections/ConnectionCard';
 import {ConnectionListItem} from '@/components/connections/ConnectionListItem';
 import {ConnectionErrorBanner} from '@/components/ConnectionErrorBanner';
-import {PostgresPluginMigrationBanner} from '@/components/banners/PostgresPluginMigrationBanner';
 import {BetaBadge} from '@/components/ui/BetaBadge';
 import {useCreateSqliteDatabase} from '@/hooks/useCreateSqliteDatabase';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
+import {useToast} from '@/hooks/useToast';
 import {saveGeneratedFile} from '@/utils/connectionFiles';
 import {requestOpenDataFiles} from '@/utils/dataFiles';
 import {buildEditorRoute, type ConnectionsRouteState} from '@/routing';
-import {
-    useBuiltinPostgresMigration,
-    type MigrationOutcome,
-} from '@/hooks/useBuiltinDriverMigration';
-import {useConnectionCatalogue} from '@/hooks/useConnectionCatalogue';
-import {useToast} from '@/hooks/useToast';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
-import {buildPluginIssueUrl, resolvePluginRepoUrl} from '@/utils/pluginIssueReport';
-import {APP_VERSION} from '@/version';
 
 const NewConnectionModal = lazy(() =>
     import('../components/modals/NewConnectionModal').then((m) => ({
@@ -81,11 +80,8 @@ const ImportFromAppModal = lazy(() =>
         default: m.ImportFromAppModal,
     })),
 );
-const MigrationChecklistModal = lazy(() =>
-    import('../components/modals/MigrationChecklistModal').then((m) => ({
-        default: m.MigrationChecklistModal,
-    })),
-);
+
+const ALL_DRIVERS_FILTER = '__all__';
 
 let autoConnectAttempted = false;
 
@@ -93,6 +89,7 @@ export const Connections = () => {
     const {t} = useTranslation();
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
+    const {showToast} = useToast();
     const caps = useConnectionCapabilities();
     // Bulk selection only exists to export, move or delete.
     const canSelect = caps.canExport || caps.canEditOrganization || caps.canDelete;
@@ -117,17 +114,14 @@ export const Connections = () => {
         loadConnections,
         connections: contextConnections,
     } = useDatabase();
-    const {drivers, allDrivers, installedPlugins} = useDrivers();
+    const {drivers, allDrivers} = useDrivers();
+    const confirmDisconnect = useConfirmDisconnect();
     const {tags, refresh: refreshTags} = useConnectionTags();
     const openConnectionInNewWindow = useOpenConnectionInNewWindow();
     const {createSqliteDatabase, isCreating: isCreatingSqliteDatabase} = useCreateSqliteDatabase();
-    const migration = useBuiltinPostgresMigration();
-    const {registry: catalogueRegistry} = useConnectionCatalogue(false);
-    const {showToast} = useToast();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isImportAppModalOpen, setIsImportAppModalOpen] = useState(false);
     const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
-    const [isMigrationChecklistOpen, setIsMigrationChecklistOpen] = useState(false);
     const importMenuBtnRef = useRef<HTMLButtonElement>(null);
     const [importMenuPos, setImportMenuPos] = useState({top: 0, right: 0});
     const closeImportMenu = useCallback(() => setIsImportMenuOpen(false), []);
@@ -155,6 +149,7 @@ export const Connections = () => {
     });
     const [connectingId, setConnectingId] = useState<string | null>(null);
     const [search, setSearch] = useState('');
+    const [driverFilter, setDriverFilter] = useState<string>(ALL_DRIVERS_FILTER);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
     const [isCreatingGroup, setIsCreatingGroup] = useState(false);
     const [newGroupName, setNewGroupName] = useState('');
@@ -208,145 +203,6 @@ export const Connections = () => {
     // the only way back — the per-connection action stays bidirectional even
     // after this toast is dismissed.
     //
-    // Called directly where migrateConnection resolves (in handleMigrate's
-    // onConfirm below), not from a useEffect watching a "lastOutcome" piece of
-    // hook state — `migrateConnection` already resolves with the outcome, so
-    // routing it through state just to re-derive a toast from it on the next
-    // render violated .rules/react.md #2 (no synchronous setState-in-effect)
-    // for no benefit. It also meant every migrateConnection call anywhere —
-    // including MigrationChecklistModal's bulk "Migrate N selected" loop,
-    // which has its own per-row status UI — set that same shared state and
-    // fired this toast a second time on top of the checklist's own feedback.
-    const {builtinId, pluginId: defaultPluginId, undoMigration} = migration;
-    const showMigrationOutcomeToast = useCallback(
-        (outcome: MigrationOutcome) => {
-            const handleUndo = () => {
-                void undoMigration(outcome.connectionId).then((result) => {
-                    if (!result.ok) {
-                        showToast(
-                            t('migration.toast.undoFailed', {
-                                name: outcome.connectionName,
-                                error: result.error ?? 'unknown error',
-                            }),
-                            {kind: 'error', duration: 0},
-                        );
-                    }
-                });
-            };
-
-            const handleReportIssue = (failureMode: 'connection' | 'process') => {
-                const pluginId = outcome.pluginId ?? defaultPluginId;
-                const registryEntry = catalogueRegistry.find((p) => p.id === pluginId);
-                const repoUrl = resolvePluginRepoUrl(pluginId, registryEntry?.repo_url);
-                if (!repoUrl) {
-                    // No registry entry and no known fallback — nothing to link to; the
-                    // toast action simply has nowhere to send the user.
-                    return;
-                }
-                const installed = installedPlugins.find((p) => p.id === pluginId);
-                const url = buildPluginIssueUrl({
-                    pluginId,
-                    pluginVersion:
-                        installed?.version ?? registryEntry?.installed_version ?? 'unknown',
-                    repoUrl,
-                    appVersion: APP_VERSION,
-                    os: navigator.platform,
-                    template: 'migration-failure',
-                    failureMode,
-                    error: outcome.error ?? outcome.startupError ?? 'unknown error',
-                    migratedFromDriver: builtinId,
-                });
-                void platform.openExternalUrl(url);
-            };
-
-            if (outcome.status === 'ok') {
-                showToast(t('migration.toast.success', {name: outcome.connectionName}), {
-                    kind: 'success',
-                    duration: 0,
-                    actions: [{label: t('migration.toast.undo'), onClick: handleUndo}],
-                });
-            } else if (outcome.status === 'connection' && outcome.preexisting) {
-                // The built-in driver couldn't reach this host either — not a
-                // plugin regression, so no "Report an issue" action.
-                showToast(
-                    t('migration.toast.connectionFailurePreexisting', {
-                        name: outcome.connectionName,
-                        error: outcome.error,
-                    }),
-                    {
-                        kind: 'warning',
-                        duration: 0,
-                        actions: [{label: t('migration.toast.undo'), onClick: handleUndo}],
-                    },
-                );
-            } else if (outcome.status === 'connection') {
-                showToast(
-                    t('migration.toast.connectionFailure', {
-                        name: outcome.connectionName,
-                        error: outcome.error,
-                    }),
-                    {
-                        kind: 'error',
-                        duration: 0,
-                        actions: [
-                            {label: t('migration.toast.undo'), onClick: handleUndo},
-                            {
-                                label: t('migration.toast.reportIssue'),
-                                onClick: () => handleReportIssue('connection'),
-                            },
-                        ],
-                    },
-                );
-            } else if (outcome.status === 'process') {
-                showToast(
-                    outcome.startupError
-                        ? t('migration.toast.processFailureWithError', {
-                              name: outcome.connectionName,
-                              error: outcome.startupError,
-                          })
-                        : t('migration.toast.processFailure', {name: outcome.connectionName}),
-                    {
-                        kind: 'error',
-                        duration: 0,
-                        actions: [
-                            {label: t('migration.toast.undo'), onClick: handleUndo},
-                            {
-                                label: t('migration.toast.reportIssue'),
-                                onClick: () => handleReportIssue('process'),
-                            },
-                        ],
-                    },
-                );
-            } else {
-                // status === "failed": something unexpected happened before the driver
-                // flip could even be confirmed (e.g. the connection vanished
-                // concurrently, or the write itself errored) — Undo is still offered
-                // since flipping back to the built-in driver is safe either way.
-                showToast(
-                    t('migration.toast.failed', {
-                        name: outcome.connectionName,
-                        error: outcome.error ?? 'unknown error',
-                    }),
-                    {
-                        kind: 'error',
-                        duration: 0,
-                        actions: [{label: t('migration.toast.undo'), onClick: handleUndo}],
-                    },
-                );
-            }
-        },
-        [
-            builtinId,
-            defaultPluginId,
-            undoMigration,
-            catalogueRegistry,
-            installedPlugins,
-            platform,
-            showToast,
-            t,
-        ],
-    );
-
     useEffect(() => {
         if (autoConnectAttempted) return;
         // Dedicated connection windows have their own URL-driven restore flow.
@@ -642,6 +498,15 @@ export const Connections = () => {
 
     const clearSelection = () => setSelectedIds(new Set());
 
+    // Editing or deleting an open connection disconnects it first, which asks
+    // about its Manual commit transactions. False when the user keeps them.
+    const closeBeforeChange = async (id: string): Promise<boolean> => {
+        if (!isConnectionOpenAnywhere(id)) return true;
+        if (!(await confirmDisconnect(id))) return false;
+        await disconnect(id);
+        return true;
+    };
+
     const handleBulkDelete = () => {
         const ids = [...selectedIds];
         if (ids.length === 0) return;
@@ -652,7 +517,7 @@ export const Connections = () => {
                 setConfirmModal(null);
                 try {
                     for (const id of ids) {
-                        if (isConnectionOpenAnywhere(id)) await disconnect(id);
+                        if (!(await closeBeforeChange(id))) break;
                         await client.call('delete_connection', {id});
                     }
                 } catch (e) {
@@ -735,6 +600,32 @@ export const Connections = () => {
         }
     };
 
+    // The drivers the connection-string import knows, so a copied URL uses a
+    // scheme that imports back to the same driver (plugins included).
+    const connectionUrlDrivers = useMemo(
+        () => drivers.map((item) => ({id: item.id, capabilities: item.capabilities})),
+        [drivers],
+    );
+
+    const handleCopyConnectionUrl = useCallback(
+        async (url: string, tunnel?: ConnectionUrlTunnel) => {
+            try {
+                await platform.writeClipboard(url);
+                showToast(
+                    tunnel
+                        ? t('connections.connectionUrlCopiedTunnel', {
+                              tunnel: CONNECTION_URL_TUNNEL_NAMES[tunnel],
+                          })
+                        : t('connections.connectionUrlCopied'),
+                    {kind: 'success'},
+                );
+            } catch {
+                showToast(t('connections.connectionUrlCopyFailed'), {kind: 'error'});
+            }
+        },
+        [platform, showToast, t],
+    );
+
     const handleOpenInNewWindow = async (conn: SavedConnection) => {
         setError(null);
         setConnectingId(conn.id);
@@ -752,6 +643,7 @@ export const Connections = () => {
 
     const handleDisconnect = async (connId: string) => {
         setError(null);
+        if (!(await confirmDisconnect(connId))) return;
         try {
             await disconnect(connId);
         } catch (e) {
@@ -766,7 +658,7 @@ export const Connections = () => {
             onConfirm: async () => {
                 setConfirmModal(null);
                 try {
-                    if (isConnectionOpenAnywhere(id)) await disconnect(id);
+                    if (!(await closeBeforeChange(id))) return;
                     await client.call('delete_connection', {id});
                     void loadConnections();
                 } catch (e) {
@@ -781,51 +673,8 @@ export const Connections = () => {
     // connection gets an extra warning: the driver flip drops the stored URI
     // (by design), so re-entering it after switching is the tradeoff being
     // confirmed, not a surprise discovered after the fact.
-    const handleMigrate = (conn: SavedConnection, direction: 'to-plugin' | 'to-builtin') => {
-        const isUriBased = conn.params.connection_uri_in_keychain === true;
-        if (direction === 'to-plugin') {
-            setConfirmModal({
-                title: t('migration.confirm.title'),
-                message: isUriBased
-                    ? t('migration.confirm.uriMessage', {name: conn.name})
-                    : t('migration.confirm.message', {name: conn.name}),
-                confirmLabel: isUriBased
-                    ? t('migration.confirm.confirmLabelUri')
-                    : t('migration.confirm.confirmLabel'),
-                variant: isUriBased ? 'warning' : 'info',
-                onConfirm: () => {
-                    setConfirmModal(null);
-                    void migration.migrateConnection(conn.id).then(showMigrationOutcomeToast);
-                },
-            });
-        } else {
-            setConfirmModal({
-                title: t('migration.confirm.undoTitle'),
-                message: t('migration.confirm.undoMessage', {name: conn.name}),
-                confirmLabel: t('migration.confirm.undoConfirmLabel'),
-                variant: 'info',
-                onConfirm: () => {
-                    setConfirmModal(null);
-                    void migration.undoMigration(conn.id).then((result) => {
-                        if (!result.ok) {
-                            showToast(
-                                t('migration.toast.undoFailed', {
-                                    name: conn.name,
-                                    error: result.error ?? 'unknown error',
-                                }),
-                                {kind: 'error', duration: 0},
-                            );
-                        }
-                    });
-                },
-            });
-        }
-    };
-
     const openEdit = async (conn: SavedConnection) => {
-        if (isConnectionOpenAnywhere(conn.id)) {
-            await disconnect(conn.id);
-        }
+        if (!(await closeBeforeChange(conn.id))) return;
         setEditingConnection(conn);
         setIsModalOpen(true);
     };
@@ -851,21 +700,88 @@ export const Connections = () => {
                 .join(' ')}`;
     }, [tags]);
 
+    const driverById = useMemo(() => new Map(allDrivers.map((d) => [d.id, d])), [allDrivers]);
+
+    const availableDrivers = useMemo(() => {
+        const seen = new Set<SavedConnection['params']['driver']>();
+        for (const conn of connections) {
+            seen.add(conn.params.driver);
+        }
+        return Array.from(seen)
+            .map((id) => ({id, label: getDriverLabel(driverById.get(id) ?? id)}))
+            .sort((a, b) => a.label.localeCompare(b.label));
+    }, [connections, driverById]);
+
+    const effectiveDriverFilter =
+        driverFilter !== ALL_DRIVERS_FILTER && availableDrivers.some((d) => d.id === driverFilter)
+            ? driverFilter
+            : ALL_DRIVERS_FILTER;
+
+    // Reset during render rather than in an effect so react-hooks/set-state-in-effect stays happy.
+    if (
+        driverFilter !== ALL_DRIVERS_FILTER &&
+        !availableDrivers.some((d) => d.id === driverFilter)
+    ) {
+        setDriverFilter(ALL_DRIVERS_FILTER);
+    }
+
+    const hasSearch = search.trim().length > 0;
+    const hasDriverFilter = effectiveDriverFilter !== ALL_DRIVERS_FILTER;
+    const hasActiveFilter = hasSearch || hasDriverFilter;
+
+    const driverFilterOptions = useMemo(
+        () => [ALL_DRIVERS_FILTER, ...availableDrivers.map((d) => d.id)],
+        [availableDrivers],
+    );
+
+    const driverFilterLabels = useMemo(() => {
+        const labels: Record<string, string> = {[ALL_DRIVERS_FILTER]: t('connections.allDrivers')};
+        for (const driver of availableDrivers) {
+            labels[driver.id] = driver.label;
+        }
+        return labels;
+    }, [availableDrivers, t]);
+
     const filteredGroupedConnections = useMemo(() => {
-        if (!search.trim()) return groupedConnections;
+        if (!hasActiveFilter) return groupedConnections;
         const result: Record<string, SavedConnection[]> = {};
         for (const groupId in groupedConnections) {
-            const filteredConns = fuzzyFilter(groupedConnections[groupId], search, searchTarget);
+            const driverConns = hasDriverFilter
+                ? groupedConnections[groupId].filter(
+                      (conn) => conn.params.driver === effectiveDriverFilter,
+                  )
+                : groupedConnections[groupId];
+            const filteredConns = hasSearch
+                ? fuzzyFilter(driverConns, search, searchTarget)
+                : driverConns;
             if (filteredConns.length > 0) {
                 result[groupId] = filteredConns;
             }
         }
         return result;
-    }, [groupedConnections, search, searchTarget]);
+    }, [
+        groupedConnections,
+        hasActiveFilter,
+        hasDriverFilter,
+        effectiveDriverFilter,
+        hasSearch,
+        search,
+        searchTarget,
+    ]);
 
     const filteredUngroupedConnections = useMemo(() => {
-        return fuzzyFilter(ungroupedConnections, search, searchTarget);
-    }, [ungroupedConnections, search, searchTarget]);
+        const driverConns = hasDriverFilter
+            ? ungroupedConnections.filter((conn) => conn.params.driver === effectiveDriverFilter)
+            : ungroupedConnections;
+        return hasSearch ? fuzzyFilter(driverConns, search, searchTarget) : driverConns;
+    }, [
+        ungroupedConnections,
+        hasDriverFilter,
+        effectiveDriverFilter,
+        hasSearch,
+        search,
+        searchTarget,
+    ]);
 
     const openCount = connections.filter((c) => isConnectionOpenAnywhere(c.id)).length;
     // Connections open in THIS window — gates the "Open in New Window" action,
@@ -900,12 +816,6 @@ export const Connections = () => {
         dropAxis: connectionDrop?.axis ?? 'y',
         selectionActive: selectedIds.size > 0,
         onToggleSelect: canSelect ? () => toggleSelect(conn.id) : undefined,
-        onMigrate: caps.canUpdate
-            ? () => {
-                  const direction = migrationDirectionForDriver(conn.params.driver, allDrivers);
-                  if (direction) handleMigrate(conn, direction);
-              }
-            : undefined,
     });
 
     const handleConnectionMouseDown = (
@@ -1078,7 +988,7 @@ export const Connections = () => {
         return children.map((group) => {
             const groupConns = filteredGroupedConnections[group.id] || [];
             const isCollapsed = collapsedGroups.has(group.id);
-            if (search.trim() && !hasAnyMatchingDescendant(group.id, search)) {
+            if (hasActiveFilter && !hasAnyMatchingDescendant(group.id, search)) {
                 return null;
             }
             const indentPx = Math.min(depth, 6) * 16;
@@ -1162,7 +1072,7 @@ export const Connections = () => {
     };
 
     const hasAnyMatchingDescendant = (rootGroupId: string, query: string): boolean => {
-        const lc = query.toLowerCase();
+        const lc = query.trim().toLowerCase();
         const stack: string[] = [rootGroupId];
         const visited = new Set<string>();
         while (stack.length > 0) {
@@ -1172,7 +1082,7 @@ export const Connections = () => {
             const conns = filteredGroupedConnections[id] || [];
             if (conns.length > 0) return true;
             const g = connectionGroups.find((x) => x.id === id);
-            if (g && g.name.toLowerCase().includes(lc)) return true;
+            if (lc && !hasDriverFilter && g && g.name.toLowerCase().includes(lc)) return true;
             const kids = groupsByParent.get(id) ?? [];
             for (const kid of kids) stack.push(kid.id);
         }
@@ -1193,6 +1103,31 @@ export const Connections = () => {
         }
         return total;
     };
+
+    const emptyFilterNotice = Object.keys(filteredGroupedConnections).length === 0 &&
+        filteredUngroupedConnections.length === 0 &&
+        hasActiveFilter && (
+            <div className="text-center py-12 text-sm text-muted space-y-2">
+                <p>
+                    {hasSearch
+                        ? t('connections.noSearchResults', {query: search})
+                        : t('connections.noDriverResults', {
+                              driver:
+                                  driverFilterLabels[effectiveDriverFilter] ??
+                                  effectiveDriverFilter,
+                          })}
+                </p>
+                {hasDriverFilter && (
+                    <button
+                        type="button"
+                        onClick={() => setDriverFilter(ALL_DRIVERS_FILTER)}
+                        className="mt-2 text-xs text-accent hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus rounded px-2 py-1"
+                    >
+                        {t('connections.clearDriverFilter')}
+                    </button>
+                )}
+            </div>
+        );
 
     return (
         <div className="h-full flex flex-col overflow-hidden bg-base">
@@ -1356,18 +1291,6 @@ export const Connections = () => {
             )}
 
             {/* ── Built-in → plugin migration banner ────────────────────────────── */}
-            {migration.banner?.visible && (
-                <PostgresPluginMigrationBanner
-                    variant={migration.banner.variant}
-                    removalDate={
-                        allDrivers.find((d) => d.id === migration.builtinId)?.deprecated
-                            ?.removal_date
-                    }
-                    onDismiss={migration.dismissBanner}
-                    onReview={() => setIsMigrationChecklistOpen(true)}
-                />
-            )}
-
             {/* ── Selection bar (bulk actions) ──────────────────────────────────── */}
             {selectedIds.size > 0 && (
                 <div className="flex items-center gap-2.5 px-6 py-2.5 bg-elevated border-b border-accent-primary/40 shadow-sm shrink-0">
@@ -1514,6 +1437,17 @@ export const Connections = () => {
                                     </button>
                                 )}
                             </div>
+                            <Select
+                                ariaLabel={t('connections.filterByDriver')}
+                                value={effectiveDriverFilter}
+                                options={driverFilterOptions}
+                                labels={driverFilterLabels}
+                                onChange={setDriverFilter}
+                                variant="field"
+                                active={hasDriverFilter}
+                                className="shrink-0"
+                                triggerClassName="bg-elevated rounded-xl py-2.5 min-w-36"
+                            />
 
                             {/* New Group button or input */}
                             {!caps.canEditOrganization ? null : isCreatingGroup ? (
@@ -1645,13 +1579,7 @@ export const Connections = () => {
                                     </div>
                                 )}
 
-                                {Object.keys(filteredGroupedConnections).length === 0 &&
-                                    filteredUngroupedConnections.length === 0 &&
-                                    search && (
-                                        <div className="text-center py-12 text-sm text-muted">
-                                            {t('connections.noSearchResults', {query: search})}
-                                        </div>
-                                    )}
+                                {emptyFilterNotice}
                             </div>
                         ) : (
                             /* ── List view ──────────────────────────────────────────────── */
@@ -1686,13 +1614,7 @@ export const Connections = () => {
                                     </div>
                                 )}
 
-                                {Object.keys(filteredGroupedConnections).length === 0 &&
-                                    filteredUngroupedConnections.length === 0 &&
-                                    search && (
-                                        <div className="text-center py-12 text-sm text-muted">
-                                            {t('connections.noSearchResults', {query: search})}
-                                        </div>
-                                    )}
+                                {emptyFilterNotice}
                             </div>
                         )}
                     </>
@@ -1725,25 +1647,6 @@ export const Connections = () => {
                         isOpen={isImportAppModalOpen}
                         onClose={() => setIsImportAppModalOpen(false)}
                         onImported={() => void loadConnections()}
-                    />
-                )}
-                {isMigrationChecklistOpen && (
-                    <MigrationChecklistModal
-                        isOpen={isMigrationChecklistOpen}
-                        onClose={() => setIsMigrationChecklistOpen(false)}
-                        connections={migration.builtinConnections}
-                        manifest={allDrivers.find((d) => d.id === migration.pluginId)}
-                        repoUrl={resolvePluginRepoUrl(
-                            migration.pluginId,
-                            catalogueRegistry.find((p) => p.id === migration.pluginId)?.repo_url,
-                        )}
-                        pluginVersion={
-                            installedPlugins.find((p) => p.id === migration.pluginId)?.version ??
-                            catalogueRegistry.find((p) => p.id === migration.pluginId)
-                                ?.installed_version ??
-                            'unknown'
-                        }
-                        migrateConnection={migration.migrateConnection}
                     />
                 )}
             </Suspense>
@@ -1826,26 +1729,24 @@ export const Connections = () => {
                                         if (conn) void handleOpenInNewWindow(conn);
                                     },
                                 },
-                                // Bidirectional "Switch to plugin" / "Switch back to builtin"
-                                // per-connection action. Direction is driven by the current
-                                // driver — always available, even after the banner is
-                                // dismissed. Uses the same confirm flow as the card button.
+                                // Only for drivers whose connection-string scheme is known;
+                                // hidden otherwise. The password is never part of the URL.
                                 ...(() => {
-                                    if (!conn || !caps.canUpdate) return [];
-                                    const direction = migrationDirectionForDriver(
-                                        conn.params.driver,
-                                        allDrivers,
+                                    if (!conn) return [];
+                                    const connectionUrl = buildConnectionUrl(
+                                        conn.params,
+                                        connectionUrlDrivers,
                                     );
-                                    if (!direction) return [];
+                                    if (!connectionUrl.success) return [];
                                     return [
-                                        {separator: true as const},
                                         {
-                                            label:
-                                                direction === 'to-plugin'
-                                                    ? t('migration.switchToPlugin')
-                                                    : t('migration.switchToBuiltin'),
-                                            icon: ArrowLeftRight,
-                                            action: () => handleMigrate(conn, direction),
+                                            label: t('connections.copyAsConnectionUrl'),
+                                            icon: Link,
+                                            action: () =>
+                                                void handleCopyConnectionUrl(
+                                                    connectionUrl.url,
+                                                    connectionUrl.tunnel,
+                                                ),
                                         },
                                     ];
                                 })(),

@@ -88,6 +88,7 @@ describe('plugin isolation acceptance contract', () => {
             'api.toast',
             'api.setting.set',
             'api.openUrl',
+            'api.saveFile',
             'api.oauth.googleToken',
             'slot.onDatabaseChange',
             'slot.setExtraField',
@@ -124,7 +125,6 @@ describe('plugin isolation acceptance contract', () => {
         expect(projectFile('src-tauri/src/drivers/sqlite/mod.rs')).toContain(
             'PRAGMA query_only = ON',
         );
-        expect(projectFile('src-tauri/src/drivers/postgres/mod.rs')).toContain('BEGIN READ ONLY');
         expect(projectFile('src-tauri/src/drivers/mysql/mod.rs')).toContain(
             'START TRANSACTION READ ONLY',
         );
@@ -138,6 +138,7 @@ describe('plugin isolation acceptance contract', () => {
             'usePluginModal',
             'usePluginTheme',
             'openUrl',
+            'saveFile',
         ]) {
             expect(
                 guest + projectFile('packages/web-ui/src/plugins/sandbox/guestHooks.ts'),
@@ -169,13 +170,18 @@ describe('plugin isolation acceptance contract', () => {
         const slots = projectFile('packages/web-ui/src/contexts/PluginSlotProvider.tsx');
         const uiFrame = projectFile('packages/web-ui/src/plugins/sandbox/SandboxedPluginFrame.tsx');
         const explain = projectFile('packages/web-ui/src/utils/pluginExplainLoader.ts');
+        const decoration = projectFile('packages/web-ui/src/utils/pluginDecorationLoader.ts');
 
         expect(slots).toContain('SandboxedPluginFrame');
         expect(slots).not.toMatch(/new Function\s*\(/);
         expect(uiFrame).toContain('sandbox="allow-scripts"');
+        expect(uiFrame).not.toContain('allow-downloads');
         expect(explain).toMatch(/pluginFrameUrl\(pluginId, modulePath, ["']explain["']\)/);
         expect(explain).not.toMatch(/new Function\s*\(/);
         expect(explain).not.toContain('evaluateBundle');
+        expect(decoration).toMatch(/pluginFrameUrl\(pluginId, modulePath, ["']decoration["']\)/);
+        expect(decoration).toContain("setAttribute('sandbox', 'allow-scripts')");
+        expect(decoration).not.toMatch(/new Function\s*\(/);
     });
 
     it('documents UI and EXPLAIN plugin migration', () => {
@@ -191,8 +197,8 @@ describe('plugin isolation acceptance contract', () => {
         expect(explainDesign).toContain('migration');
         expect(guide).toContain('UI_SANDBOX_DESIGN.md');
         expect(apiReadme).toContain('has no direct Tauri `invoke` access');
-        expect(apiVersion).toMatch(/API_VERSION = ["']0\.4\.1["']/);
-        expect(apiVersion).toMatch(/MIN_HOST_VERSION = ["']0\.4\.1["']/);
+        expect(apiVersion).toMatch(/API_VERSION = ["']0\.4\.3["']/);
+        expect(apiVersion).toMatch(/MIN_HOST_VERSION = ["']0\.4\.3["']/);
         expect(uiDesign).toContain('database-enforced read-only context');
         expect(uiDesign).toContain('Related connection-export hardening');
         expect(uiDesign).toContain('exchangeGoogleOAuthToken');

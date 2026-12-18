@@ -7,6 +7,44 @@ use axum::http::HeaderValue;
 use uuid::Uuid;
 
 #[test]
+fn connection_rpc_preserves_missing_null_and_explicit_mcp_approval() {
+    use crate::models::McpApprovalMode::WritesOnly;
+
+    let mut payload = serde_json::json!({
+        "id": "saved-db",
+        "name": "Database",
+        "params": {"driver": "sqlite", "database": "scratch.db"}
+    });
+    let decode = |command, payload: &Value| {
+        decode_connection_command(
+            command,
+            None,
+            AuthorizationLevel::LocalAdmin,
+            &serde_json::to_vec(payload).unwrap(),
+        )
+    };
+    assert!(matches!(
+        decode(ConnectionRpcCommand::UpdateConnection, &payload).unwrap(),
+        ConnectionCommand::UpdateConnection { params, .. } if params.mcp_approval_mode.is_none()
+    ));
+    payload["params"]["mcp_approval_mode"] = Value::Null;
+    assert!(matches!(
+        decode(ConnectionRpcCommand::UpdateConnection, &payload).unwrap(),
+        ConnectionCommand::UpdateConnection { params, .. } if params.mcp_approval_mode == Some(None)
+    ));
+
+    payload.as_object_mut().unwrap().remove("id");
+    payload["params"]["mcp_approval_mode"] = serde_json::json!("writes_only");
+    assert!(matches!(
+        decode(ConnectionRpcCommand::SaveConnection, &payload).unwrap(),
+        ConnectionCommand::SaveConnection { params, .. }
+            if params.mcp_approval_mode == Some(Some(WritesOnly))
+    ));
+    payload["params"]["mcp_approval_mode"] = serde_json::json!("invalid");
+    assert!(decode(ConnectionRpcCommand::SaveConnection, &payload).is_err());
+}
+
+#[test]
 fn database_sql_import_preserves_creation_and_rejects_browser_server_paths() {
     let command=decode_database_transfer_command(DatabaseTransferRpcCommand::Import,br#"{"connectionId":"source","uploadToken":"upload","database":"/server/new.fdb","createDatabase":true}"#).unwrap();
     assert!(
@@ -75,6 +113,11 @@ impl FixtureApplication {
     }
 
     async fn record(&self, context: ApplicationRequestContext) {
+        // A recorded context must not keep holding the request's admission.
+        let context = ApplicationRequestContext {
+            lease: Default::default(),
+            ..context
+        };
         self.contexts
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -246,6 +289,17 @@ impl ApplicationApi for FixtureApplication {
             }
             crate::application::generic_exports::GenericExportCommand::CancelExport { .. } => {
                 Value::Null
+            }
+            crate::application::generic_exports::GenericExportCommand::ExportRowsToXlsx {
+                ..
+            } => {
+                serde_json::json!({
+                    "kind": "download",
+                    "fileName": "result.xlsx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "token": "rows-export-download-token",
+                    "size": 5120
+                })
             }
         })
     }
@@ -714,7 +768,11 @@ fn declares_authorization_for_each_registered_command() {
 
 #[test]
 fn registers_generic_export_commands_with_explicit_authorization() {
-    for name in ["export_query_to_file", "cancel_export"] {
+    for name in [
+        "export_query_to_file",
+        "cancel_export",
+        "export_rows_to_xlsx",
+    ] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(
             command.metadata().authorization,
@@ -1581,6 +1639,22 @@ async fn routes_database_object_commands_through_the_shared_application_api() {
             "apply_db_user_privileges",
             serde_json::json!({"connectionId": connection, "user": "app", "host": "%", "database": "app_db", "table": null, "privileges": ["SELECT"], "grant": true}),
         ),
+        (
+            "list_server_sessions",
+            serde_json::json!({"connectionId": connection}),
+        ),
+        (
+            "list_server_session_waits",
+            serde_json::json!({"connectionId": connection}),
+        ),
+        (
+            "cancel_server_session",
+            serde_json::json!({"connectionId": connection, "sessionId": "42"}),
+        ),
+        (
+            "terminate_server_session",
+            serde_json::json!({"connectionId": connection, "sessionId": "42"}),
+        ),
     ];
 
     for (command, payload) in commands {
@@ -1653,6 +1727,14 @@ async fn routes_query_execution_commands_through_the_shared_application_api() {
             serde_json::json!({
                 "connectionId": "connection-1",
                 "sql": "UPDATE orders SET status = 'paid' WHERE id = 1"
+            }),
+        ),
+        (
+            "preview_delete_impact",
+            serde_json::json!({
+                "connectionId": "connection-1",
+                "table": "orders",
+                "rows": [{"id": 1}]
             }),
         ),
     ];
@@ -2510,6 +2592,55 @@ async fn routes_theme_host_and_ui_state_commands_through_the_shared_application_
 }
 
 #[tokio::test]
+async fn decodes_the_optional_expectation_of_ui_state_writes() {
+    let dispatcher = RpcDispatcher::new(Arc::new(FixtureApplication::new(Duration::ZERO)));
+    let session = Some(Uuid::new_v4());
+    let routed = |payload: serde_json::Value| {
+        let dispatcher = &dispatcher;
+        async move {
+            let response = dispatch_json(
+                dispatcher,
+                "set_ui_state",
+                payload,
+                session,
+                AuthorizationLevel::Session,
+            )
+            .await;
+            (response.status(), response_json(response).await)
+        }
+    };
+
+    // Left out: an unconditional write, as before.
+    let (status, body) = routed(serde_json::json!({"key": "k", "value": 1})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"].as_str().unwrap().contains("expected: None"));
+
+    // `{"value": null}` expects no stored value, which is not the same as no expectation.
+    let (status, body) =
+        routed(serde_json::json!({"key": "k", "value": 1, "expected": {"value": null}})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"]
+        .as_str()
+        .unwrap()
+        .contains("expected: Some(UiStateExpectation { value: Null })"));
+
+    let (status, body) =
+        routed(serde_json::json!({"key": "k", "value": 1, "expected": {"value": {"a": 1}}})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"].as_str().unwrap().contains("expected: Some("));
+
+    // The expectation must be wrapped and has no other fields.
+    for expected in [
+        serde_json::json!({"a": 1}),
+        serde_json::json!({"value": 1, "extra": true}),
+    ] {
+        let (status, _) =
+            routed(serde_json::json!({"key": "k", "value": 1, "expected": expected})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{expected}");
+    }
+}
+
+#[tokio::test]
 async fn keeps_host_commands_behind_their_authorization_level() {
     let dispatcher = RpcDispatcher::new(Arc::new(FixtureApplication::new(Duration::ZERO)));
     let session = Some(Uuid::new_v4());
@@ -2652,6 +2783,31 @@ async fn rejects_server_paths_when_the_file_browser_is_disabled() {
 }
 
 #[test]
+fn decodes_the_manual_commit_flag_of_editor_runs() {
+    for (name, payload) in [
+        (
+            "execute_query",
+            serde_json::json!({"connectionId":"db", "query":"UPDATE t SET a = 1", "sessionId":"tab", "manualCommit":true}),
+        ),
+        (
+            "execute_query_batch",
+            serde_json::json!({"connectionId":"db", "queries":["UPDATE t SET a = 1"], "sessionId":"tab", "manualCommit":true}),
+        ),
+    ] {
+        let command = decode_query_command(
+            QueryRpcCommand::parse(name).unwrap(),
+            &serde_json::to_vec(&payload).unwrap(),
+        )
+        .unwrap();
+        match command {
+            QueryCommand::Execute { manual_commit, .. }
+            | QueryCommand::ExecuteBatch { manual_commit, .. } => assert!(manual_commit, "{name}"),
+            _ => panic!("unexpected query command"),
+        }
+    }
+}
+
+#[test]
 fn decodes_merged_database_commands_and_tab_sessions() {
     for (name, payload) in [
         (
@@ -2661,6 +2817,14 @@ fn decodes_merged_database_commands_and_tab_sessions() {
         (
             "execute_query_batch",
             serde_json::json!({"connectionId":"db", "queries":["BEGIN"], "sessionId":"tab"}),
+        ),
+        (
+            "execute_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queries":["INSERT INTO t VALUES (1)"], "queryRequestId":"req-1"}),
+        ),
+        (
+            "cancel_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queryRequestId":"req-1"}),
         ),
         (
             "count_query",
@@ -2689,8 +2853,43 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             QueryCommand::ReleaseSession {
                 query_session_id, ..
             } => assert_eq!(query_session_id, "tab"),
+            QueryCommand::ExecuteTransactionalBatch {
+                query_request_id, ..
+            }
+            | QueryCommand::CancelTransactionalBatch {
+                query_request_id, ..
+            } => assert_eq!(query_request_id.as_deref(), Some("req-1")),
             _ => panic!("unexpected query command"),
         }
+    }
+    let command = decode_query_command(
+        QueryRpcCommand::parse("get_open_transactions").unwrap(),
+        br#"{"connectionId":"db"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        command,
+        QueryCommand::OpenTransactions { connection_id } if connection_id == "db"
+    ));
+    for (name, expected) in [
+        ("commit_query_session", TransactionEnd::Commit),
+        ("rollback_query_session", TransactionEnd::Rollback),
+    ] {
+        let payload = serde_json::json!({"connectionId":"db", "sessionId":"tab"});
+        let command = decode_query_command(
+            QueryRpcCommand::parse(name).unwrap(),
+            &serde_json::to_vec(&payload).unwrap(),
+        )
+        .unwrap();
+        let QueryCommand::EndTransaction {
+            query_session_id,
+            end,
+            ..
+        } = command
+        else {
+            panic!("{name} must end the tab's transaction")
+        };
+        assert_eq!((query_session_id.as_str(), end), ("tab", expected));
     }
     for (name, payload) in [
         ("get_data_types", serde_json::json!({"driver":"sqlite"})),
@@ -2702,6 +2901,14 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             "execute_clipboard_import",
             serde_json::json!({"req":{"connection_id":"db", "table_name":"test", "columns":[], "rows":[], "create_table":true, "if_exists":"fail"}}),
         ),
+        (
+            "preview_xlsx_import",
+            serde_json::json!({"uploadToken":"tok-1", "sheetName":"Sheet1", "hasHeaderRow":true}),
+        ),
+        (
+            "execute_xlsx_import",
+            serde_json::json!({"uploadToken":"tok-1", "req":{"connection_id":"db", "table_name":"test", "sheet_name":"Sheet1", "has_header_row":true, "column_indices":[], "columns":[], "create_table":true, "if_exists":"fail"}}),
+        ),
     ] {
         decode_database_object_command(
             DatabaseObjectRpcCommand::parse(name).unwrap(),
@@ -2709,10 +2916,13 @@ fn decodes_merged_database_commands_and_tab_sessions() {
         )
         .unwrap();
     }
-    assert_eq!(
-        crate::transport::web::events::WebEventBus::authorization_for("session-transaction-state"),
-        Some(AuthorizationLevel::Database)
-    );
+    for event in ["session-transaction-state", "session-transaction-ended"] {
+        assert_eq!(
+            crate::transport::web::events::WebEventBus::authorization_for(event),
+            Some(AuthorizationLevel::Database),
+            "{event}"
+        );
+    }
 }
 
 fn connection_policy_payload(command: &str, params: Value) -> Value {
@@ -2928,6 +3138,14 @@ fn decodes_database_scope_and_routine_overload_for_web_commands() {
     assert!(
         matches!(command, DatabaseObjectCommand::GetRoutineParameters { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args == "integer")
     );
+
+    let body = br#"{"connectionId":"connection","database":"secondary","schema":"public","routineName":"calculate","routineType":"FUNCTION","identityArgs":"","args":[]}"#;
+    let command =
+        decode_database_object_command(DatabaseObjectRpcCommand::BuildRoutineCallSql, body)
+            .unwrap();
+    assert!(
+        matches!(command, DatabaseObjectCommand::BuildRoutineCallSql { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args.is_empty())
+    );
 }
 
 #[tokio::test]
@@ -3056,6 +3274,299 @@ async fn connection_policy_blocks_file_drivers_in_inline_and_saved_requests() {
         }
     }
     crate::drivers::registry::set_local_path_driver(plugin, false);
+}
+
+#[tokio::test]
+async fn connection_approval_authorization_on_create_and_update() {
+    use serde_json::json;
+
+    for saved in [None, Some("all")] {
+        let base = json!({"driver":"mysql","host":"trusted","database":"db"});
+        let mut stored = base.clone();
+        let saved_skip = saved.is_some();
+        if let Some(mode) = saved {
+            stored["mcp_approval_mode"] = json!(mode);
+            stored["mcp_skip_read_only_transaction"] = json!(true);
+        }
+        for managed in [false, true] {
+            let mut app = FixtureApplication::new(Duration::ZERO);
+            app.saved_params.insert(
+                "saved-db".into(),
+                serde_json::from_value(stored.clone()).unwrap(),
+            );
+            let dispatcher = RpcDispatcher::with_access_policy(
+                Arc::new(app),
+                RpcAccessPolicy {
+                    connection_policy: if managed {
+                        ManagedConnectionPolicy::managed_only()
+                    } else {
+                        ManagedConnectionPolicy::standalone()
+                    },
+                    ..RpcAccessPolicy::default()
+                },
+            );
+            for role in [AuthorizationLevel::Database, AuthorizationLevel::LocalAdmin] {
+                for command in ["save_connection", "update_connection"] {
+                    for field in [
+                        None,
+                        Some(Value::Null),
+                        Some(json!("all")),
+                        Some(json!("off")),
+                        Some(json!("writes_only")),
+                    ] {
+                        let mut params = base.clone();
+                        if let Some(value) = &field {
+                            params["mcp_approval_mode"] = value.clone();
+                        }
+                        let unchanged = match (&field, command) {
+                            (None, _) => true,
+                            (Some(value), "save_connection") => value.is_null(),
+                            (Some(value), _) => value.as_str() == saved,
+                        };
+                        let allowed =
+                            !managed && (role == AuthorizationLevel::LocalAdmin || unchanged);
+                        let response = dispatch_json(
+                            &dispatcher,
+                            command,
+                            connection_policy_payload(command, params),
+                            Some(Uuid::new_v4()),
+                            role,
+                        )
+                        .await;
+                        assert_eq!(
+                            response.status(),
+                            if allowed {
+                                StatusCode::OK
+                            } else {
+                                StatusCode::FORBIDDEN
+                            },
+                            "{role:?} {managed} {command} {saved:?} {field:?}"
+                        );
+                    }
+                    for skip in [false, true] {
+                        let mut params = base.clone();
+                        params["mcp_skip_read_only_transaction"] = json!(skip);
+                        let unchanged = if command == "save_connection" {
+                            !skip
+                        } else {
+                            skip == saved_skip
+                        };
+                        let allowed =
+                            !managed && (role == AuthorizationLevel::LocalAdmin || unchanged);
+                        let response = dispatch_json(
+                            &dispatcher,
+                            command,
+                            connection_policy_payload(command, params),
+                            Some(Uuid::new_v4()),
+                            role,
+                        )
+                        .await;
+                        assert_eq!(
+                            response.status(),
+                            if allowed {
+                                StatusCode::OK
+                            } else {
+                                StatusCode::FORBIDDEN
+                            },
+                            "{role:?} {managed} {command} {saved_skip} {skip}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn connection_approval_copy_is_authorized_against_the_persisted_source() {
+    use crate::application::RuntimeApplicationApi;
+    use crate::runtime::{
+        events::NoopRuntimeEvents, paths::FixedRuntimePaths, secrets::RuntimeSecrets,
+        RuntimeContext,
+    };
+    use serde_json::json;
+
+    struct UnusedSecrets;
+    impl RuntimeSecrets for UnusedSecrets {
+        fn get(&self, _: &str) -> Result<Option<String>, String> {
+            panic!("a connection with no stored credentials must not read secrets")
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+            panic!("a connection with no stored credentials must not write secrets")
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            panic!("the test must not delete secrets")
+        }
+    }
+
+    for mode in [None, Some("all"), Some("writes_only"), Some("off")] {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = RuntimeContext::new(
+            Arc::new(FixedRuntimePaths::new(
+                temp.path().into(),
+                temp.path().into(),
+            )),
+            Arc::new(NoopRuntimeEvents),
+            Arc::new(UnusedSecrets),
+        );
+        let path = runtime.paths.connections_file();
+        let mut row = json!({"id": "source", "name": "Source", "params": {
+            "driver": "postgres", "host": "db.example", "database": "app"
+        }});
+        if let Some(mode) = mode {
+            row["params"]["mcp_approval_mode"] = json!(mode);
+        }
+        let source = serde_json::from_value(row).unwrap();
+        crate::persistence::save_connections(&path, &[source]).unwrap();
+
+        let application = Arc::new(RuntimeApplicationApi::new(runtime, Arc::default()));
+        for managed in [false, true] {
+            let dispatcher = RpcDispatcher::with_access_policy(
+                application.clone(),
+                RpcAccessPolicy {
+                    connection_policy: if managed {
+                        ManagedConnectionPolicy::managed_only()
+                    } else {
+                        ManagedConnectionPolicy::standalone()
+                    },
+                    ..RpcAccessPolicy::default()
+                },
+            );
+            for role in [AuthorizationLevel::Database, AuthorizationLevel::LocalAdmin] {
+                let before = std::fs::read(&path).unwrap();
+                let response = dispatch_json(
+                    &dispatcher,
+                    "duplicate_connection",
+                    json!({"id": "source"}),
+                    Some(Uuid::new_v4()),
+                    role,
+                )
+                .await;
+
+                if managed || (mode.is_some() && role != AuthorizationLevel::LocalAdmin) {
+                    assert_eq!(
+                        response.status(),
+                        StatusCode::FORBIDDEN,
+                        "{mode:?} {role:?}"
+                    );
+                    assert_eq!(std::fs::read(&path).unwrap(), before);
+                    continue;
+                }
+
+                assert_eq!(response.status(), StatusCode::OK, "{mode:?} {role:?}");
+                let reply = response_json(response).await;
+                let copy_id = reply["data"]["id"].as_str().unwrap();
+                assert_ne!(copy_id, "source");
+                let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                let rows = file["connections"].as_array().unwrap();
+                let copy = rows.iter().find(|r| r["id"] == copy_id).unwrap();
+                assert_eq!(
+                    copy["params"].get("mcp_approval_mode"),
+                    mode.map(|m| json!(m)).as_ref()
+                );
+                let before: Value = serde_json::from_slice(&before).unwrap();
+                assert_eq!(
+                    rows.len(),
+                    before["connections"].as_array().unwrap().len() + 1
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_import_applies_approval_overrides_only_for_local_admin() {
+    use crate::application::connection_files::CONNECTION_IMPORT_PURPOSE;
+    use crate::application::file_transfers::FileTransferStore;
+    use serde_json::json;
+
+    for role in [
+        AuthorizationLevel::Sensitive,
+        AuthorizationLevel::LocalAdmin,
+    ] {
+        for incoming in [Some("off"), None] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = crate::paths::resolve_connections_path(temp.path());
+            let dispatcher = RpcDispatcher::new(super::super::tests::test_application(temp.path()));
+            let session = Uuid::new_v4();
+            let mut row = json!({"id": "local", "name": "Original", "params": {
+                "driver": "postgres", "host": "db.example", "database": "app", "mcp_approval_mode": "all"
+            }});
+            crate::persistence::save_connections(
+                &path,
+                &[serde_json::from_value(row.clone()).unwrap()],
+            )
+            .unwrap();
+            row["id"] = json!("backup");
+            row["name"] = json!("Imported");
+            if let Some(mode) = incoming {
+                row["params"]["mcp_approval_mode"] = json!(mode);
+            } else {
+                row["params"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("mcp_approval_mode");
+            }
+            let mut new_row = row.clone();
+            new_row["id"] = json!("second");
+            new_row["params"]["host"] = json!("new.example");
+            let backup = json!({"version": 1, "groups": [], "ssh_connections": [], "connections": [row, new_row]});
+            let upload = FileTransferStore::new(temp.path())
+                .store_upload(
+                    session,
+                    CONNECTION_IMPORT_PURPOSE,
+                    "backup.json",
+                    Some("application/json"),
+                    futures::stream::iter([Ok::<_, std::io::Error>(Bytes::from(
+                        backup.to_string(),
+                    ))]),
+                )
+                .await
+                .unwrap();
+            for (command, body) in [
+                (
+                    "preview_tabularis_import_file",
+                    json!({"file": {"kind": "upload", "token": upload.token}}),
+                ),
+                (
+                    "apply_prepared_tabularis_import",
+                    json!({"resolutions": [
+                        {"index": 1, "action": "import"},
+                        {"index": 0, "action": "replace", "replaceExistingId": "local"}
+                    ]}),
+                ),
+            ] {
+                let response = dispatch_json(&dispatcher, command, body, Some(session), role).await;
+                let status = response.status();
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{command}: {}",
+                    response_json(response).await
+                );
+            }
+            let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let rows = file["connections"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().any(|row| row["id"] == "local"));
+            for row in rows {
+                assert_eq!(row["name"], "Imported");
+                let expected = if role == AuthorizationLevel::LocalAdmin {
+                    incoming
+                } else if row["id"] == "local" {
+                    Some("all")
+                } else {
+                    None
+                };
+                assert_eq!(
+                    row["params"].get("mcp_approval_mode"),
+                    expected.map(|m| json!(m)).as_ref(),
+                    "{role:?} / {incoming:?} / {}",
+                    row["id"]
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test]

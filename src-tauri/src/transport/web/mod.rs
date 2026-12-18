@@ -13,9 +13,9 @@ mod events_tests;
 #[cfg(test)]
 mod login_page_tests;
 #[cfg(test)]
-mod managed_mode_tests;
-#[cfg(test)]
 mod login_target_tests;
+#[cfg(test)]
+mod managed_mode_tests;
 #[cfg(test)]
 mod tests;
 
@@ -27,3 +27,5 @@ pub mod base_path;
 
 #[cfg(test)]
 mod proxy_request_tests;
+#[cfg(test)]
+mod tenant_access_tests;

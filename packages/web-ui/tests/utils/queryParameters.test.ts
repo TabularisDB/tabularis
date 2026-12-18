@@ -1,5 +1,10 @@
 import {describe, it, expect} from 'vitest';
-import {extractQueryParams, interpolateQueryParams, toBindParamName} from '@/utils/queryParameters';
+import {
+    extractQueryParams,
+    interpolateQueryParams,
+    toBindParamName,
+    toUniqueBindParamNames,
+} from '@/utils/queryParameters';
 import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import type {DriverCapabilities} from '@/types/plugins';
 
@@ -32,6 +37,38 @@ describe('queryParameters', () => {
                 expect(param).toMatch(pattern);
                 // The generated name must round-trip through the editor's extractor.
                 expect(extractQueryParams(`SELECT * FROM t WHERE c = :${param}`)).toEqual([param]);
+            }
+        });
+    });
+
+    describe('toUniqueBindParamNames', () => {
+        it('should keep distinct names unchanged', () => {
+            expect(toUniqueBindParamNames(['id', 'user name'])).toEqual(['id', 'user_name']);
+        });
+
+        it('should suffix names that sanitize to the same value', () => {
+            expect(toUniqueBindParamNames(['ship-to', 'ship_to', 'ship to'])).toEqual([
+                'ship_to',
+                'ship_to_2',
+                'ship_to_3',
+            ]);
+        });
+
+        it('should not reuse a suffix that is already a column name', () => {
+            expect(toUniqueBindParamNames(['a', 'a_2', 'a-2', 'a'])).toEqual([
+                'a',
+                'a_2',
+                'a_2_2',
+                'a_3',
+            ]);
+        });
+
+        it('should suffix names inherited from Object.prototype', () => {
+            const params = toUniqueBindParamNames(['constructor', 'toString', '__proto__', 'id']);
+            expect(params).toEqual(['constructor_2', 'toString_2', '__proto___2', 'id']);
+            const storedParams: Record<string, string> = {};
+            for (const param of params) {
+                expect(param in storedParams).toBe(false);
             }
         });
     });

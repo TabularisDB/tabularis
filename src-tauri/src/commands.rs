@@ -16,16 +16,16 @@ async fn driver_for(
 ) -> Result<std::sync::Arc<dyn crate::drivers::driver_trait::DatabaseDriver>, String> {
     crate::drivers::registry::get_driver(id)
         .await
-        .ok_or_else(|| format!("Unsupported driver: {}", id))
+        .ok_or_else(|| crate::drivers::registry::unsupported_driver_message(id))
 }
 
 const DEFAULT_MYSQL_PORT: u16 = 3306;
-const DEFAULT_POSTGRES_PORT: u16 = 5432;
 
 /// Per-slot collection of abort handles for in-flight cancellable tasks.
 /// Used by `QueryCancellationState`, `ExportCancellationState`, and
 /// `DumpCancellationState`.
 pub(crate) type AbortHandleMap = HashMap<String, Vec<Arc<AbortHandle>>>;
+pub(crate) type ScopedSignalMap = HashMap<String, Vec<Arc<TransactionalCancelSignal>>>;
 
 /// Tracks abort handles for in-flight queries keyed by connection id. A
 /// slot can hold multiple handles when the UI fires several queries (or
@@ -33,12 +33,78 @@ pub(crate) type AbortHandleMap = HashMap<String, Vec<Arc<AbortHandle>>>;
 /// — `cancel_query` must abort all of them, not just the most recent.
 pub struct QueryCancellationState {
     pub handles: Arc<Mutex<AbortHandleMap>>,
+    pub scoped_signals: Arc<Mutex<ScopedSignalMap>>,
 }
 
 impl Default for QueryCancellationState {
     fn default() -> Self {
         Self {
             handles: Arc::new(Mutex::new(HashMap::new())),
+            scoped_signals: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+}
+
+/// Cooperative cancellation signal for transactional operations that must
+/// execute an explicit `ROLLBACK` before releasing or detaching the connection.
+#[derive(Default)]
+pub struct TransactionalCancelSignal {
+    cancelled: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl TransactionalCancelSignal {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub async fn notified(&self) {
+        loop {
+            let fut = self.notify.notified();
+            tokio::pin!(fut);
+            fut.as_mut().enable();
+            if self.is_cancelled() {
+                return;
+            }
+            fut.await;
+            if self.is_cancelled() {
+                return;
+            }
+        }
+    }
+}
+
+pub(crate) fn register_scoped_signal(
+    signals: &Mutex<ScopedSignalMap>,
+    key: String,
+    signal: Arc<TransactionalCancelSignal>,
+) {
+    let mut guard = signals.lock().unwrap_or_else(|error| error.into_inner());
+    let entry = guard.entry(key).or_default();
+    entry.retain(|s| !s.is_cancelled());
+    entry.push(signal);
+}
+
+pub(crate) fn unregister_scoped_signal(
+    signals: &Mutex<ScopedSignalMap>,
+    key: &str,
+    signal: &Arc<TransactionalCancelSignal>,
+) {
+    let mut guard = signals.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(entry) = guard.get_mut(key) {
+        entry.retain(|s| !Arc::ptr_eq(s, signal));
+        if entry.is_empty() {
+            guard.remove(key);
         }
     }
 }
@@ -439,20 +505,6 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn test_postgres_url_basic() {
-            let params = create_params(
-                "postgres",
-                "localhost",
-                Some(5432),
-                "postgres",
-                Some("secret"),
-                "testdb",
-            );
-            let url = build_connection_url(&params).await.unwrap();
-            assert_eq!(url, "postgres://postgres:secret@localhost:5432/testdb");
-        }
-
-        #[tokio::test]
         async fn test_sqlite_url() {
             let params = create_params("sqlite", "", None, "", None, "/path/to/db.sqlite");
             let url = build_connection_url(&params).await.unwrap();
@@ -477,14 +529,8 @@ mod tests {
         #[tokio::test]
         async fn test_default_ports() {
             let mysql_params = create_params("mysql", "localhost", None, "root", None, "testdb");
-            let pg_params =
-                create_params("postgres", "localhost", None, "postgres", None, "testdb");
-
             let mysql_url = build_connection_url(&mysql_params).await.unwrap();
-            let pg_url = build_connection_url(&pg_params).await.unwrap();
-
             assert!(mysql_url.contains(":3306/"));
-            assert!(pg_url.contains(":5432/"));
         }
 
         #[tokio::test]
@@ -505,9 +551,9 @@ mod tests {
         #[tokio::test]
         async fn test_remote_host() {
             let params = create_params(
-                "postgres",
+                "mysql",
                 "db.example.com",
-                Some(5432),
+                Some(3306),
                 "admin",
                 Some("pass"),
                 "production",
@@ -539,6 +585,7 @@ mod tests {
                 key_passphrase: None,
                 allow_passphrase_prompt: None,
                 save_in_keychain: Some(save_in_keychain),
+                jump_host_id: None,
             }
         }
 
@@ -1580,7 +1627,17 @@ pub(crate) async fn read_in_open_transaction(
         "RELEASE SAVEPOINT tabularis_read".to_string(),
     ];
     let (results, _) = drv
-        .execute_batch_in_session(params, &batch, limit, page, schema, Some(session_id), None)
+        .execute_batch_in_session(
+            params,
+            &batch,
+            limit,
+            page,
+            schema,
+            Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                session_id,
+            )),
+            None,
+        )
         .await?;
     // With no transaction open (a stale badge) only the savepoint lines fail; the read still runs.
     match results.into_iter().nth(1) {
@@ -1589,6 +1646,68 @@ pub(crate) async fn read_in_open_transaction(
             ..
         }) => Ok(result),
         Some(BatchStatementResult { error: Some(e), .. }) => Err(e),
+        _ => Err("The statement produced no result".to_string()),
+    }
+}
+
+/// Run a statement that may write on the connection pinned to `session_id`,
+/// inside its open transaction. Unlike [`read_in_open_transaction`] the
+/// savepoint is released on success, so the statement's effect stays in the
+/// user's transaction; only a failed statement is rolled back to it, which
+/// keeps the failure from aborting that transaction.
+pub(crate) async fn write_in_open_transaction(
+    drv: &dyn crate::drivers::driver_trait::DatabaseDriver,
+    params: &ConnectionParams,
+    query: &str,
+    limit: Option<u32>,
+    page: u32,
+    schema: Option<&str>,
+    session_id: &str,
+) -> Result<QueryResult, String> {
+    let batch = [
+        "SAVEPOINT tabularis_write".to_string(),
+        query.to_string(),
+        "RELEASE SAVEPOINT tabularis_write".to_string(),
+    ];
+    let (results, _) = drv
+        .execute_batch_in_session(
+            params,
+            &batch,
+            limit,
+            page,
+            schema,
+            Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                session_id,
+            )),
+            None,
+        )
+        .await?;
+    match results.into_iter().nth(1) {
+        Some(BatchStatementResult {
+            result: Some(result),
+            ..
+        }) => Ok(result),
+        Some(BatchStatementResult { error: Some(e), .. }) => {
+            // The failed statement left the transaction aborted: undo to the savepoint.
+            let undo = [
+                "ROLLBACK TO SAVEPOINT tabularis_write".to_string(),
+                "RELEASE SAVEPOINT tabularis_write".to_string(),
+            ];
+            let _ = drv
+                .execute_batch_in_session(
+                    params,
+                    &undo,
+                    None,
+                    1,
+                    schema,
+                    Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                        session_id,
+                    )),
+                    None,
+                )
+                .await;
+            Err(e)
+        }
         _ => Err("The statement produced no result".to_string()),
     }
 }
@@ -1610,13 +1729,6 @@ pub async fn build_connection_url(params: &ConnectionParams) -> Result<String, S
 
     match params.driver.as_str() {
         "sqlite" => Ok(format!("sqlite://{}", params.database)),
-        "postgres" => Ok(format!(
-            "postgres://{}@{}:{}/{}",
-            credentials,
-            host,
-            params.port.unwrap_or(DEFAULT_POSTGRES_PORT),
-            params.database
-        )),
         "mysql" => Ok(format!(
             "mysql://{}@{}:{}/{}",
             credentials,

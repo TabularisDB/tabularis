@@ -1,23 +1,42 @@
+use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
+
 use super::{
     build_paginated_query, build_paginated_query_for, calculate_query_timing,
-    calculate_query_timing_from_start, decode_blob_wire_format, encode_blob, encode_blob_full,
-    full_type_if_distinct, i64_to_json, is_explainable_query, is_explainable_query_for,
-    is_select_query, is_select_query_for, parse_unsafe_bigint_string, returns_result_set,
-    returns_result_set_for, strip_leading_sql_comments, strip_leading_sql_comments_for,
-    strip_limit_offset, transaction_effect, u64_to_json, ScanRules, TransactionEffect,
-    DEFAULT_MAX_BLOB_SIZE, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT, MAX_BLOB_PREVIEW_SIZE,
+    calculate_query_timing_from_start, check_explainable_statement,
+    check_explainable_statement_for_dialect, decode_blob_wire_format, encode_blob,
+    encode_blob_full, full_type_if_distinct, has_unread_row_limit, i64_to_json,
+    is_explainable_query, is_explainable_query_for, is_select_query, is_select_query_for,
+    parse_unsafe_bigint_string, returns_result_set, returns_result_set_for,
+    strip_leading_sql_comments, strip_leading_sql_comments_for, strip_limit_offset,
+    transaction_effect, u64_to_json, ScanRules, TransactionEffect, DEFAULT_MAX_BLOB_SIZE,
+    JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT, MAX_BLOB_PREVIEW_SIZE,
 };
 
 const MYSQL: ScanRules = ScanRules {
     hash_comments: true,
     line_comment_requires_space: true,
     backslash_escapes: true,
+    dollar_quoting: false,
+    negative_limit_unbounded: false,
 };
 
 const POSTGRES_SQLITE: ScanRules = ScanRules {
     hash_comments: false,
     line_comment_requires_space: false,
     backslash_escapes: false,
+    dollar_quoting: false,
+    negative_limit_unbounded: false,
+};
+
+const POSTGRES: ScanRules = ScanRules {
+    dollar_quoting: true,
+    ..POSTGRES_SQLITE
+};
+
+/// SQLite's rules: as [`POSTGRES_SQLITE`], and a negative LIMIT is no limit.
+const SQLITE: ScanRules = ScanRules {
+    negative_limit_unbounded: true,
+    ..POSTGRES_SQLITE
 };
 
 #[test]
@@ -162,6 +181,271 @@ fn test_returns_result_set_for_hash_comments() {
     use crate::drivers::sql_syntax::SqlSyntax;
     assert!(SqlSyntax::preset(Some(SqlDialect::Mysql)).hash_comments);
     assert!(!SqlSyntax::preset(Some(SqlDialect::Postgres)).hash_comments);
+}
+
+#[test]
+fn test_returns_result_set_for_dml_with_returning() {
+    for q in [
+        "INSERT INTO t (a) VALUES (1) RETURNING id",
+        "insert into t values (1) returning *",
+        "UPDATE t SET a = 1 WHERE id = 2 RETURNING a, id",
+        "DELETE FROM t WHERE id = 1 RETURNING *;",
+        "-- header\nDELETE FROM t RETURNING id",
+        "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE RETURNING t.id",
+        "REPLACE INTO t VALUES (1) RETURNING id",
+        "INSERT INTO t SELECT * FROM s RETURNING\n  id",
+        // The keyword may touch punctuation.
+        "DELETE FROM t RETURNING*",
+        "UPDATE t SET a = 1 RETURNING*;",
+    ] {
+        assert!(returns_result_set(q), "{q}");
+    }
+    for q in [
+        "INSERT INTO t (a) VALUES (1)",
+        "INSERT INTO t (note) VALUES ('RETURNING soon')",
+        "INSERT INTO t (\"returning\") VALUES (1)",
+        "INSERT INTO t SELECT * FROM (SELECT 1 AS returning) s",
+        "UPDATE t SET a = 1",
+        "CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql",
+        // A RETURNING in a comment is not a clause.
+        "UPDATE orders SET status = 'closed' WHERE id = 1 -- RETURNING is not needed here",
+        "UPDATE orders SET status = 'closed' --RETURNING id",
+        "DELETE FROM t /* RETURNING id */ WHERE id = 1",
+        // A longer name that starts with the keyword is not the clause.
+        "UPDATE t SET returning_count = 1",
+        "UPDATE t SET returning$flag = 1",
+        "UPDATE t SET returningé = 1",
+    ] {
+        assert!(!returns_result_set(q), "{q}");
+    }
+    // MySQL/MariaDB: `#` starts a comment, and `--` needs a space after it.
+    assert!(!returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 # RETURNING id",
+        true
+    ));
+    assert!(!returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 -- RETURNING id",
+        true
+    ));
+    assert!(returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 RETURNING id",
+        true
+    ));
+}
+
+#[test]
+fn test_mysql_dml_with_returning_identifier_does_not_fetch_rows() {
+    for query in [
+        "UPDATE metrics SET returning = 7 WHERE id = 1",
+        "UPDATE metrics SET returning=7 WHERE id = 1",
+        "UPDATE metrics SET returning /* column */ = 7 WHERE id = 1",
+        "UPDATE m2 SET x = returning + 1 WHERE id = 1",
+        "UPDATE m2 SET x = returning WHERE id = 1",
+        "UPDATE m2 SET x= /* RHS */ returning WHERE id = 1",
+        "UPDATE m2 SET x = 9 WHERE returning > 0",
+        "DELETE FROM m2 WHERE returning IS NULL",
+        "DELETE FROM m2 WHERE id = 1 AND returning",
+        "DELETE FROM m2 WHERE id+ returning > 0",
+        "DELETE FROM m2 WHERE id = returning;",
+        "DELETE FROM returning WHERE id = 1",
+        "INSERT INTO m2 VALUES (1, 0) ON DUPLICATE KEY UPDATE x = returning",
+        "INSERT INTO m2 SELECT id, returning FROM source",
+        "INSERT INTO m2 SELECT id returning FROM source",
+        "DELETE FROM m2 WHERE source.returning > 0",
+        "DELETE FROM m2 WHERE `source`.returning > 0",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_mariadb_dml_returning_still_fetches_rows() {
+    for query in [
+        "INSERT INTO t (a) VALUES (1) RETURNING id",
+        "INSERT INTO t SET a = 1 RETURNING (id + 1)",
+        "REPLACE INTO t VALUES (1) returning*",
+        "DELETE FROM t WHERE id = 1 RETURNING -id",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_sqlite_brackets_and_positional_parameters() {
+    assert!(!returns_result_set("UPDATE t SET [before RETURNING after] = 1"));
+    assert!(!returns_result_set("UPDATE t SET x = ([before ) RETURNING after])"));
+    assert!(returns_result_set("UPDATE t SET x=?RETURNING x"));
+    assert!(returns_result_set("UPDATE t SET x=?1RETURNING x"));
+}
+
+#[test]
+fn test_returns_result_set_for_parenthesized_queries() {
+    // MySQL needs the parentheses when each UNION branch has its own
+    // ORDER BY / LIMIT. Executed for a row count, these lost their rows.
+    for query in [
+        "(SELECT id FROM t ORDER BY id LIMIT 2) UNION ALL (SELECT id FROM t ORDER BY id DESC LIMIT 1)",
+        "(SELECT id FROM t WHERE id < 2) UNION (SELECT id FROM t WHERE id > 8) ORDER BY id",
+        "(SELECT 1)",
+        "(select 1);",
+        "((SELECT 1))",
+        "( SELECT 1 )",
+        "-- header\n(SELECT 1)",
+        "# header\n(SELECT 1)",
+        "/* header */ (SELECT 1)",
+        "(\n-- header\nSELECT 1)",
+        "( /* a */ ( # b\n SELECT 1))",
+        "(TABLE t) ORDER BY id LIMIT 2",
+        "(VALUES ROW(1, 'a'), ROW(2, 'b'))",
+        "(WITH x AS (SELECT id FROM t) SELECT id FROM x)",
+        "(SELECT id FROM t WHERE id = 3 FOR UPDATE)",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_parenthesized_queries_that_name_into() {
+    // `into` as a name, in a string or in a comment is not the clause.
+    for query in [
+        "(SELECT o.into FROM odd o)",
+        "(SELECT `o`.into FROM odd o)",
+        "(SELECT id FROM lab.into)",
+        "(SELECT @into)",
+        "(SELECT `into` FROM odd)",
+        "(SELECT into_count FROM odd)",
+        "(SELECT 'INTO @t' AS note)",
+        "(SELECT id FROM odd /* INTO @t */)",
+        "(SELECT id FROM odd) -- INTO @t",
+        "(SELECT id FROM odd) # INTO @t",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_parenthesized_query_with_into_keeps_its_row_count() {
+    // With INTO the rows go to variables or a file and MySQL answers with a
+    // row count, which only the execute path reports.
+    for query in [
+        "(SELECT total FROM orders WHERE id = 1) INTO @t",
+        "(SELECT total FROM orders WHERE id = 1 INTO @t)",
+        "(SELECT total INTO @t FROM orders WHERE id = 1)",
+        "(SELECT 1 AS n UNION SELECT 3 UNION SELECT 2) ORDER BY n LIMIT 1 OFFSET 1 INTO @t",
+        "(SELECT total FROM orders WHERE id = 1) UNION ALL (SELECT total FROM orders WHERE id = 9) INTO @t",
+        "(SELECT total FROM orders WHERE id = 9) UNION ALL (SELECT total INTO @t FROM orders WHERE id = 1)",
+        "((SELECT total FROM orders WHERE id = 1)) INTO @t",
+        "((SELECT total FROM orders WHERE id = 1 INTO @t))",
+        "(SELECT id, total FROM orders WHERE id = 1) INTO @a, @b",
+        "(SELECT total FROM orders WHERE id = 1)\n  into\t@t",
+        "(SELECT total FROM orders WHERE id = 1)INTO @t",
+        "(SELECT total FROM orders WHERE id = 1) INTO@t",
+        "(SELECT total FROM orders WHERE id = 1) INTO /* v */ @t",
+        "(TABLE totals) INTO @t",
+        "(VALUES ROW(4)) INTO @t",
+        "(SELECT id FROM orders) INTO OUTFILE '/tmp/orders.csv'",
+        "(SELECT id FROM orders) INTO DUMPFILE '/tmp/orders.bin'",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_parentheses_that_do_not_open_a_query() {
+    // A parenthesis later in the statement changes nothing.
+    assert!(returns_result_set_for(
+        "SELECT id FROM t UNION ALL (SELECT id FROM t ORDER BY id LIMIT 1)",
+        true
+    ));
+    for query in [
+        "INSERT INTO t (id) VALUES (1)",
+        "INSERT INTO t (SELECT id FROM s)",
+        // Not statements MySQL accepts; they keep the execute path and its error.
+        "(UPDATE t SET a = 1)",
+        "(DELETE FROM t)",
+        "(INSERT INTO t VALUES (1))",
+        "()",
+        "(",
+        "((",
+        "(-- only a comment",
+        "( /* never closed",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+    // SQLite has no parenthesized query statement, so its routing stays as it is.
+    assert!(!returns_result_set("(SELECT 1)"));
+    assert!(!returns_result_set("(VALUES (1))"));
+}
+
+#[test]
+fn test_strip_leading_parentheses_for() {
+    use super::query::strip_leading_parentheses_for;
+
+    assert_eq!(
+        strip_leading_parentheses_for("(SELECT 1)", false),
+        "SELECT 1)"
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("  ( ( SELECT 1 ) )", false),
+        "SELECT 1 ) )"
+    );
+    // Comments and parentheses in any order.
+    assert_eq!(
+        strip_leading_parentheses_for("-- a\n( /* b */ (\n-- c\nSELECT 1))", false),
+        "SELECT 1))"
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("( # note\n SELECT 1)", true),
+        "SELECT 1)"
+    );
+    // Without hash comments a `#` is code, and the peel stops at it.
+    assert_eq!(
+        strip_leading_parentheses_for("( # note\n SELECT 1)", false),
+        "# note\n SELECT 1)"
+    );
+    // Only the parentheses a statement starts with are peeled.
+    assert_eq!(
+        strip_leading_parentheses_for("SELECT (1)", false),
+        "SELECT (1)"
+    );
+    assert_eq!(strip_leading_parentheses_for("()", false), ")");
+    // Nothing but parentheses, or a comment that never ends, leaves nothing.
+    assert_eq!(strip_leading_parentheses_for("", false), "");
+    assert_eq!(strip_leading_parentheses_for("((", false), "");
+    assert_eq!(
+        strip_leading_parentheses_for("(-- only a comment", false),
+        ""
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("( /* never closed", false),
+        ""
+    );
+}
+
+#[test]
+fn test_has_into_clause() {
+    use super::query::has_into_clause;
+
+    // At any depth, and whatever the keyword touches.
+    for statement in [
+        "(SELECT 1) INTO @t",
+        "(SELECT 1 INTO @t)",
+        "((SELECT 1 INTO @t))",
+        "(SELECT 1) UNION ALL (SELECT 2 INTO @t FROM dual)",
+        "(SELECT 1)into@t",
+    ] {
+        assert!(has_into_clause(statement, MYSQL), "{statement}");
+    }
+    // A name, a string and a comment are not the clause.
+    for statement in [
+        "(SELECT 1)",
+        "(SELECT o.into, @into, `into`, into_count FROM odd o)",
+        "(SELECT 'INTO @t') -- INTO @t",
+        "(SELECT 1 /* INTO @t */)",
+        "(SELECT ') INTO @t (' FROM odd)",
+        "((SELECT 1",
+    ] {
+        assert!(!has_into_clause(statement, MYSQL), "{statement}");
+    }
 }
 
 #[test]
@@ -378,6 +662,176 @@ fn test_extract_user_limit_table_name_contains_limit_with_real_limit() {
 }
 
 #[test]
+fn test_build_paginated_query_reads_sqlite_negative_limit_as_no_limit() {
+    // SQLite has no OFFSET without LIMIT; `LIMIT -1` means no upper bound.
+    // It used to be left in place, and a second LIMIT was appended.
+    for q in [
+        "SELECT * FROM t LIMIT -1 OFFSET 5",
+        "SELECT * FROM t LIMIT 5, -1",
+        "SELECT * FROM t ORDER BY id LIMIT -1 OFFSET 5;",
+    ] {
+        let base = if q.contains("ORDER BY") {
+            "SELECT * FROM t ORDER BY id"
+        } else {
+            "SELECT * FROM t"
+        };
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            format!("{base} LIMIT 101 OFFSET 105"),
+            "{q}"
+        );
+    }
+    assert_eq!(
+        build_paginated_query_for("SELECT * FROM t LIMIT -1", 100, 1, SQLITE),
+        "SELECT * FROM t LIMIT 101 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_keeps_an_offset_above_u32_max() {
+    // The offset used to be cut to `u32` and fall back to 0, so the editor
+    // showed rows the original query skips. Both SQLite spellings.
+    for q in [
+        "SELECT id FROM (SELECT 1 AS id) t LIMIT -1 OFFSET 4294967296",
+        "SELECT id FROM (SELECT 1 AS id) t LIMIT 4294967296, -1",
+    ] {
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, SQLITE),
+            "SELECT id FROM (SELECT 1 AS id) t LIMIT 101 OFFSET 4294967296",
+            "{q}"
+        );
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            "SELECT id FROM (SELECT 1 AS id) t LIMIT 101 OFFSET 4294967396",
+            "{q}"
+        );
+    }
+    // The same for the other drivers.
+    assert_eq!(
+        build_paginated_query("SELECT * FROM t LIMIT 10 OFFSET 4294967296", 100, 1),
+        "SELECT * FROM t LIMIT 10 OFFSET 4294967296"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_returns_empty_sqlite_page_past_i64_max() {
+    for q in [
+        "SELECT id FROM t LIMIT -1 OFFSET 9223372036854775807",
+        "SELECT id FROM t LIMIT 9223372036854775807, -1",
+    ] {
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, SQLITE),
+            "SELECT id FROM t LIMIT 101 OFFSET 9223372036854775807",
+            "{q}"
+        );
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            "SELECT id FROM t LIMIT 0 OFFSET 9223372036854775807",
+            "{q}"
+        );
+    }
+}
+
+#[test]
+fn test_build_paginated_query_leaves_negative_limit_to_mysql_and_postgres() {
+    // MySQL and PostgreSQL reject a negative LIMIT; the query must still reach
+    // them with it, so the user sees that error instead of a paged result.
+    let q = "SELECT * FROM orders LIMIT -1";
+    for result in [
+        build_paginated_query(q, 100, 1),
+        build_paginated_query_for(q, 100, 1, MYSQL),
+        build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+    ] {
+        assert!(
+            result.starts_with("SELECT * FROM orders LIMIT -1 "),
+            "{result}"
+        );
+    }
+    assert_eq!(
+        super::extract_user_limit("SELECT * FROM t LIMIT -1 OFFSET 5"),
+        None
+    );
+    assert_eq!(
+        strip_limit_offset("SELECT * FROM t LIMIT 5, -1"),
+        "SELECT * FROM t LIMIT 5, -1"
+    );
+}
+
+#[test]
+fn test_has_unread_row_limit_for_an_expression_count_or_offset() {
+    // SQLite takes any scalar expression there; the scanner reads numbers.
+    for q in [
+        "SELECT * FROM t LIMIT 2+3",
+        "SELECT * FROM t LIMIT 3 OFFSET 1+1",
+        "SELECT * FROM t LIMIT 5 OFFSET (2 - 1) * 5",
+        "SELECT * FROM t LIMIT (SELECT count(*) / 4 FROM t)",
+        "SELECT * FROM t LIMIT 1+1, 2+3",
+        // The offset is read, the count before it is not.
+        "SELECT * FROM t ORDER BY id LIMIT 2*3 OFFSET 4;",
+        "SELECT * FROM t LIMIT-1 OFFSET 5",
+        "SELECT * FROM t LIMIT 2+3 -- five",
+        "select * from t limit 2+3;\n-- done",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_clause_the_scanner_reads() {
+    for q in [
+        "SELECT * FROM t",
+        "SELECT * FROM t LIMIT 5",
+        "SELECT * FROM t LIMIT 5 OFFSET 10;",
+        "SELECT * FROM t LIMIT 10, 5 -- page 3",
+        "SELECT * FROM t LIMIT -1 OFFSET 5",
+        // LIMIT in a string, a quoted name, a comment or a subquery is not
+        // the query's own clause.
+        "SELECT 'LIMIT 2+3' AS \"limit\" FROM t",
+        "SELECT * FROM t -- LIMIT 2+3\nORDER BY id",
+        "SELECT * FROM (SELECT * FROM t LIMIT 2+3) s",
+        // Names that start with the keyword.
+        "SELECT limits, limit_rows FROM t ORDER BY limit_rows",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_for_a_keyword_glued_to_a_dot_or_a_bind_parameter() {
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name, so a leading-dot number or a bind parameter can follow it with
+    // no space.
+    for q in [
+        "SELECT * FROM t LIMIT.5*2",
+        "select * from t limit.5*2",
+        "SELECT * FROM t LIMIT.5*30 OFFSET 2",
+        "SELECT * FROM t LIMIT?1",
+        "SELECT * FROM t LIMIT:n",
+        "SELECT * FROM t LIMIT@n",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_name_that_starts_with_the_keyword() {
+    // `$` and digits continue a name in SQLite, so these are not the keyword.
+    for q in [
+        "SELECT limit$n, limit15 FROM t",
+        "SELECT * FROM t ORDER BY n LIMIT$n",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_reads_the_limit_after_a_union() {
+    let union = "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1";
+    assert!(has_unread_row_limit(&format!("{union} LIMIT 3+12"), SQLITE));
+    assert!(!has_unread_row_limit(&format!("{union} LIMIT 15"), SQLITE));
+}
+
+#[test]
 fn test_build_paginated_query_no_user_limit() {
     let q = "SELECT o.id FROM orders o ORDER BY o.created_at DESC";
     let result = build_paginated_query(q, 100, 1);
@@ -488,6 +942,113 @@ fn test_build_paginated_query_honors_user_limit_after_backslash_quoted_string() 
     assert_eq!(
         result,
         r"SELECT 'it\'s LIMIT 5' AS label FROM t LIMIT 50 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_honors_user_limit_after_quoted_parenthesis_in_parens() {
+    // A parenthesis inside a double-quoted or backtick-quoted string within
+    // `(...)` used to end (or never end) the group, so the user's LIMIT was
+    // not found and a second LIMIT was appended.
+    for (q, expected) in [
+        (
+            r#"SELECT CONCAT(name, ")") FROM t LIMIT 5"#,
+            r#"SELECT CONCAT(name, ")") FROM t LIMIT 5 OFFSET 0"#,
+        ),
+        (
+            r#"SELECT * FROM t WHERE c IN ("(") LIMIT 5"#,
+            r#"SELECT * FROM t WHERE c IN ("(") LIMIT 5 OFFSET 0"#,
+        ),
+        (
+            "SELECT * FROM t WHERE c IN (`a)`) LIMIT 5",
+            "SELECT * FROM t WHERE c IN (`a)`) LIMIT 5 OFFSET 0",
+        ),
+        (
+            r#"SELECT * FROM (SELECT "a)""b" FROM t) s LIMIT 5 OFFSET 2"#,
+            r#"SELECT * FROM (SELECT "a)""b" FROM t) s LIMIT 5 OFFSET 2"#,
+        ),
+    ] {
+        assert_eq!(build_paginated_query(q, 100, 1), expected, "{q}");
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+            expected,
+            "{q}"
+        );
+    }
+}
+
+#[test]
+fn test_build_paginated_query_reads_backslash_escapes_in_parens_by_dialect() {
+    // MySQL: `\"` and `\'` escape the quote, so the string goes on to the real
+    // closing quote and the group ends at the real `)`.
+    for q in [
+        r#"SELECT CONCAT("a\"b", name) FROM t LIMIT 5"#,
+        r"SELECT CONCAT('it\'s', name) FROM t LIMIT 5",
+        r#"SELECT CONCAT("a)\"b", name) FROM t LIMIT 5"#,
+    ] {
+        let expected = q.replace("LIMIT 5", "LIMIT 5 OFFSET 0");
+        assert_eq!(build_paginated_query_for(q, 100, 1, MYSQL), expected, "{q}");
+    }
+    // PostgreSQL and SQLite: a backslash is an ordinary character, so `'a\'`
+    // is a whole string and the `)` after it closes the group.
+    let q = r"SELECT * FROM t WHERE c IN ('a\') LIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+        r"SELECT * FROM t WHERE c IN ('a\') LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_honors_mysql_limit_without_backslash_escapes() {
+    let rules = ScanRules {
+        backslash_escapes: false,
+        ..MYSQL
+    };
+    assert_eq!(
+        build_paginated_query_for(r"SELECT LENGTH('a\') LIMIT 5", 100, 1, rules),
+        r"SELECT LENGTH('a\') LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_skips_postgres_dollar_quotes() {
+    // A quote, parenthesis or LIMIT inside a dollar-quoted string is data, so
+    // the user's own LIMIT is still found and no second LIMIT is appended.
+    for q in [
+        r#"SELECT length($$a"b$$) LIMIT 5"#,
+        "SELECT length($$a)b$$) LIMIT 5",
+        r#"SELECT length($fn$a"b$fn$) LIMIT 5"#,
+        "SELECT $$ LIMIT 1 $$ AS s LIMIT 5",
+        "SELECT ($tag$ $$ ) $tag$) LIMIT 5",
+    ] {
+        let expected = q.replace(" LIMIT 5", " LIMIT 5 OFFSET 0");
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, POSTGRES),
+            expected,
+            "{q}"
+        );
+    }
+    // `$1` is a parameter and `a$b` an identifier, not dollar quotes.
+    assert_eq!(
+        build_paginated_query_for("SELECT * FROM t WHERE id = $1 LIMIT 5", 100, 1, POSTGRES),
+        "SELECT * FROM t WHERE id = $1 LIMIT 5 OFFSET 0"
+    );
+    assert_eq!(
+        build_paginated_query_for("SELECT a$b$ FROM t LIMIT 5", 100, 1, POSTGRES),
+        "SELECT a$b$ FROM t LIMIT 5 OFFSET 0"
+    );
+    // In MySQL `$` belongs to identifiers: `$$` is no quote there.
+    assert_eq!(
+        build_paginated_query_for("SELECT a$$b FROM t LIMIT 5", 100, 1, MYSQL),
+        "SELECT a$$b FROM t LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_keeps_sqlite_dollar_parameter() {
+    assert_eq!(
+        build_paginated_query_for("SELECT $tag$ LIMIT 5", 100, 1, SQLITE),
+        "SELECT $tag$ LIMIT 5 OFFSET 0"
     );
 }
 
@@ -1407,6 +1968,141 @@ fn transaction_effect_does_not_match_plpgsql_block_bodies() {
     );
 }
 
+/// The marker that says the reference system of a spatial column could not
+/// be read.
+mod unknown_srid_marker_tests {
+    use crate::drivers::common::{
+        contains_unknown_srid, full_type_has_unknown_srid, full_type_without_unknown_srid,
+        unknown_srid_error, SRID_UNKNOWN_MARKER, UNKNOWN_SRID_ERROR_CODE,
+    };
+
+    #[test]
+    fn the_marker_is_recognized() {
+        assert!(full_type_has_unknown_srid("point SRID unknown"));
+        assert!(full_type_has_unknown_srid("point srid unknown"));
+        assert!(!full_type_has_unknown_srid("point SRID 4326"));
+        assert!(!full_type_has_unknown_srid("point"));
+        // A member that says it is not the marker's own type.
+        assert!(!full_type_has_unknown_srid("enum('SRID unknown','none')"));
+    }
+
+    #[test]
+    fn the_marker_is_read_with_trailing_whitespace() {
+        // The frontend reads the marker the same way, so both sides agree on
+        // what carries it.
+        assert!(full_type_has_unknown_srid("point SRID unknown "));
+        assert!(full_type_has_unknown_srid("point SRID unknown\t"));
+        assert_eq!(full_type_without_unknown_srid("point SRID unknown "), "point");
+    }
+
+    #[test]
+    fn the_marker_is_stripped_before_a_statement() {
+        assert_eq!(full_type_without_unknown_srid("point SRID unknown"), "point");
+        assert_eq!(
+            full_type_without_unknown_srid("point SRID unknown"),
+            "point".to_string()
+        );
+        // A type that does not carry the marker is left alone.
+        assert_eq!(
+            full_type_without_unknown_srid("point SRID 4326"),
+            "point SRID 4326"
+        );
+        assert_eq!(full_type_without_unknown_srid("varchar(255)"), "varchar(255)");
+    }
+
+    #[test]
+    fn the_marker_is_not_a_declaration() {
+        // The marker must never be written back as a type.
+        assert!(!SRID_UNKNOWN_MARKER.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn the_marker_is_found_anywhere_in_a_statement() {
+        // A statement that carries the marker would write it to the database,
+        // so the marker is looked for in the whole statement, not only at the
+        // end of the type.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point SRID unknown NOT NULL"
+        ));
+        assert!(contains_unknown_srid("point SRID unknown"));
+        assert!(contains_unknown_srid("POINT SRID UNKNOWN"));
+        // A statement without the marker is left alone.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point SRID 4326 NOT NULL"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point NOT NULL"
+        ));
+    }
+
+    #[test]
+    fn a_member_that_says_the_marker_is_not_the_marker() {
+        // An ENUM or a SET may hold the words in a member: the marker belongs
+        // to the type in front of it, so such a type is not marked.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `e` enum('SRID unknown','none') NOT NULL"
+        ));
+        assert!(!contains_unknown_srid("set('SRID unknown','none')"));
+        // The words alone are not a marker either.
+        assert!(!contains_unknown_srid("SRID unknown"));
+        assert!(!contains_unknown_srid("a SRID unknowns"));
+    }
+
+    #[test]
+    fn the_words_in_a_quoted_literal_are_not_the_marker() {
+        // A comment may say the words without naming a reference system, so
+        // the statement is not refused for it.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` ADD COLUMN `c` VARCHAR(20) COMMENT 'the SRID unknown marker'"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` VARCHAR(20) COMMENT \"the SRID unknown marker\""
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'the SRID unknown marker'"
+        ));
+    }
+
+    #[test]
+    fn the_words_in_a_quoted_identifier_are_not_the_marker() {
+        // A table or column may be named after the words.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t SRID unknown` ADD COLUMN `c` INT"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c SRID unknown` INT"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown"
+        ));
+    }
+
+    #[test]
+    fn a_backslash_escapes_the_quote_of_a_literal() {
+        // A backslash escapes the character after it inside a literal, so the
+        // literal does not end at the escaped quote: the words after it are
+        // still inside the literal.
+        assert!(!contains_unknown_srid(
+            "CREATE TABLE `t` (`c` VARCHAR(20) COMMENT 'C:\\', `d` point SRID unknown)"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'C:\\path'"
+        ));
+    }
+
+    #[test]
+    fn the_error_carries_the_code_the_frontend_translates() {
+        let error = unknown_srid_error();
+        assert!(error.starts_with(UNKNOWN_SRID_ERROR_CODE));
+        // The code is what the frontend looks for, so it must not appear
+        // anywhere else in the message.
+        assert_eq!(error.matches(UNKNOWN_SRID_ERROR_CODE).count(), 1);
+    }
+}
+
 #[test]
 fn full_type_if_distinct_keeps_types_with_modifiers() {
     assert_eq!(
@@ -1446,4 +2142,75 @@ fn full_type_if_distinct_trims_the_kept_value() {
         full_type_if_distinct("char", Some(" char(10) ".into())),
         Some("char(10)".into())
     );
+}
+
+#[test]
+fn check_explainable_statement_accepts_one_explainable_statement() {
+    for dialect in [SqlDialect::Sqlite, SqlDialect::Mysql, SqlDialect::Postgres] {
+        for query in [
+            "SELECT * FROM users",
+            "SELECT 1;",
+            "DELETE FROM users WHERE id = 1;  ",
+            "-- note\nUPDATE users SET name = 'a;b'",
+            "SELECT ';' AS semi",
+        ] {
+            assert!(
+                check_explainable_statement_for_dialect(query, dialect, false).is_ok(),
+                "{dialect:?} {query:?}"
+            );
+        }
+    }
+    assert!(
+        check_explainable_statement_for_dialect("# note\nSELECT 1", SqlDialect::Mysql, true)
+            .is_ok()
+    );
+}
+
+#[test]
+fn check_explainable_statement_refuses_a_second_statement() {
+    for (dialect, query) in [
+        (SqlDialect::Sqlite, "SELECT 1; DELETE FROM users"),
+        (SqlDialect::Sqlite, "SELECT 1;DELETE FROM users;"),
+        (SqlDialect::Mysql, "SELECT 1 # '\n; DROP TABLE users"),
+        (SqlDialect::Mysql, "SELECT 'a\\'; DROP TABLE users; -- '"),
+        (
+            SqlDialect::Postgres,
+            "SELECT 1; SELECT pg_terminate_backend(1)",
+        ),
+    ] {
+        let error = check_explainable_statement_for_dialect(query, dialect, true).unwrap_err();
+        assert!(
+            error.contains("single statement"),
+            "{dialect:?} {query:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn check_explainable_statement_refuses_executing_prefixes() {
+    for query in [
+        "ANALYZE DELETE FROM users",
+        "ANALYZE SELECT 1",
+        "EXPLAIN ANALYZE DELETE FROM users",
+        "CREATE TABLE t (id INT)",
+        "",
+    ] {
+        assert!(
+            check_explainable_statement_for_dialect(query, SqlDialect::Mysql, true).is_err(),
+            "{query:?}"
+        );
+    }
+}
+
+#[test]
+fn check_explainable_statement_uses_the_driver_capabilities() {
+    let mysql = DriverCapabilities {
+        sql_dialect: Some(SqlDialect::Mysql),
+        ..Default::default()
+    };
+    assert!(check_explainable_statement("SELECT 1", &mysql).is_ok());
+    assert!(check_explainable_statement("SELECT 1 # '\n; DELETE FROM t", &mysql).is_err());
+    // No dialect: every lexer profile, so the strictest reading wins.
+    let unknown = DriverCapabilities::default();
+    assert!(check_explainable_statement("SELECT 1; DELETE FROM t", &unknown).is_err());
 }

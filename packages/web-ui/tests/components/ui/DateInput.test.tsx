@@ -45,9 +45,29 @@ describe('DateInput', () => {
             />,
         );
 
-        fireEvent.keyDown(screen.getAllByRole('combobox')[0], {key: 'Enter'});
+        fireEvent.keyDown(screen.getAllByRole('button', {expanded: false})[0], {key: 'Enter'});
         expect(onCommitValue).toHaveBeenCalledWith('2026-09-27');
         expect(onKeyDown).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores the wheel on a spinner in a disabled fieldset', () => {
+        const onChange = vi.fn();
+        const {rerender} = render(
+            <fieldset disabled>
+                <DateInput value="2000-01-01" mode="date" onChange={onChange} />
+            </fieldset>,
+        );
+        const spinner = screen.getByRole('spinbutton');
+        fireEvent.wheel(spinner, {deltaY: -1});
+        expect(onChange).not.toHaveBeenCalled();
+
+        rerender(
+            <fieldset>
+                <DateInput value="2000-01-01" mode="date" onChange={onChange} />
+            </fieldset>,
+        );
+        fireEvent.wheel(spinner, {deltaY: -1});
+        expect(onChange).toHaveBeenCalledExactlyOnceWith('2001-01-01');
     });
 
     it('does not offer or auto-commit the shown value once a value is set', () => {
@@ -64,7 +84,7 @@ describe('DateInput', () => {
         );
 
         expect(screen.queryByText('dateInput.useShownValue')).toBeNull();
-        fireEvent.keyDown(screen.getAllByRole('combobox')[0], {key: 'Enter'});
+        fireEvent.keyDown(screen.getAllByRole('button', {expanded: false})[0], {key: 'Enter'});
         expect(onCommitValue).not.toHaveBeenCalled();
         expect(onKeyDown).toHaveBeenCalledTimes(1);
     });

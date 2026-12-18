@@ -3,9 +3,14 @@ import {renderHook, waitFor, act} from '@testing-library/react';
 import {EditorProvider} from '@/contexts/EditorProvider';
 import {useEditor} from '@/hooks/useEditor';
 import {useResultChartState} from '@/hooks/useResultChartState';
+import {useColumnOrder} from '@/hooks/useColumnOrder';
+import {pinResult, resetPinnedResults, usePinnedResult} from '@/hooks/usePinnedResult';
 import {buildDuplicatedTab} from '@/utils/editor';
 import {getAdjacentTabGap} from '@/utils/tabDnd';
+import {createNotebook, flushAllPendingSaves, setNotebookState} from '@/utils/notebookStore';
+import {registerPendingEditorFlush} from '@/utils/pendingEditorChanges';
 import {DatabaseContext} from '@/contexts/DatabaseContext';
+import {TransactionGuardContext} from '@/contexts/TransactionGuardContext';
 import {invoke} from '@tauri-apps/api/core';
 import React from 'react';
 import type {TableSchema} from '@/types/editor';
@@ -55,8 +60,12 @@ describe('EditorProvider', () => {
         });
     });
 
-    const createWrapper = (activeConnectionId: string | null = 'conn-1') => {
-        const client = new TabularisClient(new TauriTransport());
+    // A function gives the connection at each render, so a test can disconnect.
+    const createWrapper = (
+        connection: string | null | (() => string | null) = 'conn-1',
+        client = new TabularisClient(new TauriTransport()),
+        openConnectionIds?: () => string[],
+    ) => {
         return ({children}: {children: React.ReactNode}) =>
             React.createElement(
                 TabularisClientProvider,
@@ -65,7 +74,9 @@ describe('EditorProvider', () => {
                     DatabaseContext.Provider,
                     {
                         value: {
-                            activeConnectionId,
+                            activeConnectionId:
+                                typeof connection === 'function' ? connection() : connection,
+                            openConnectionIds: openConnectionIds?.() ?? [],
                             activeDriver: 'mysql',
                             activeTable: null,
                             activeConnectionName: 'Test Connection',
@@ -413,6 +424,146 @@ describe('EditorProvider', () => {
         expect(chart.result.current.kept.view).toBe('chart');
     });
 
+    it("forgets a closed tab's column order", async () => {
+        const wrapper = createWrapper('conn-1');
+        const {result} = renderHook(() => useEditor(), {wrapper});
+        await waitFor(() => expect(result.current.tabs).toHaveLength(1));
+
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [closed, kept] = result.current.tabs.slice(-2).map((tab) => tab.id);
+        const columns = ['a', 'b'];
+        const orders = renderHook(() => ({
+            closed: useColumnOrder(closed, columns),
+            closedEntry: useColumnOrder(`${closed}-result-0`, columns),
+            kept: useColumnOrder(kept, columns),
+        }));
+        act(() => {
+            orders.result.current.closed.setOrder([1, 0]);
+            orders.result.current.closedEntry.setOrder([1, 0]);
+            orders.result.current.kept.setOrder([1, 0]);
+        });
+
+        act(() => {
+            result.current.closeTab(closed);
+        });
+
+        await waitFor(() => expect(orders.result.current.closed.order).toEqual([0, 1]));
+        expect(orders.result.current.closedEntry.order).toEqual([0, 1]);
+        expect(orders.result.current.kept.order).toEqual([1, 0]);
+    });
+
+    describe('pinned results', () => {
+        const pinned = (connectionId: string) => ({
+            columns: ['id'],
+            rows: [[1]],
+            capturedAt: 0,
+            page: null,
+            truncated: false,
+            maskedColumns: [],
+            connectionId,
+            tableName: null,
+        });
+        beforeEach(() => {
+            resetPinnedResults();
+        });
+
+        it("forgets a closed tab's pin and keeps the others", async () => {
+            const wrapper = createWrapper('conn-1', undefined, () => ['conn-1']);
+            const {result} = renderHook(() => useEditor(), {wrapper});
+            await waitFor(() => expect(result.current.tabs).toHaveLength(1));
+            act(() => {
+                result.current.addTab({type: 'console'});
+            });
+            const [kept, closed] = result.current.tabs.map((tab) => tab.id);
+            const pins = renderHook(() => ({
+                kept: usePinnedResult(kept),
+                closed: usePinnedResult(closed),
+            }));
+            act(() => {
+                pinResult(kept, pinned('conn-1'));
+                pinResult(closed, pinned('conn-1'));
+            });
+
+            act(() => {
+                result.current.closeTab(closed);
+            });
+
+            await waitFor(() => expect(pins.result.current.closed).toBeNull());
+            expect(pins.result.current.kept).not.toBeNull();
+        });
+
+        it('forgets the pins of a connection once it is closed, even while another stays active', async () => {
+            let open = ['conn-1', 'conn-2'];
+            const wrapper = createWrapper('conn-1', undefined, () => open);
+            const {result, rerender} = renderHook(() => useEditor(), {wrapper});
+            await waitFor(() => expect(result.current.tabs).toHaveLength(1));
+            const tabId = result.current.tabs[0].id;
+            const pins = renderHook(() => ({
+                active: usePinnedResult(tabId),
+                other: usePinnedResult('conn-2-tab'),
+            }));
+            act(() => {
+                pinResult(tabId, pinned('conn-1'));
+                pinResult('conn-2-tab', pinned('conn-2'));
+            });
+
+            open = ['conn-1'];
+            rerender();
+
+            await waitFor(() => expect(pins.result.current.other).toBeNull());
+            expect(pins.result.current.active).not.toBeNull();
+        });
+
+        it('forgets the pins when a disconnect clears the tabs', async () => {
+            let connectionId: string | null = 'conn-1';
+            // The open list is left unchanged, so only the cleared tabs can drop the pin.
+            const wrapper = createWrapper(
+                () => connectionId,
+                undefined,
+                () => ['conn-1'],
+            );
+            const {result, rerender} = renderHook(() => useEditor(), {wrapper});
+            await waitFor(() => expect(result.current.tabs).toHaveLength(1));
+            const tabId = result.current.tabs[0].id;
+            const pin = renderHook(() => usePinnedResult(tabId));
+            act(() => pinResult(tabId, pinned('conn-1')));
+
+            connectionId = null;
+            rerender();
+
+            await waitFor(() => expect(result.current.tabs).toHaveLength(0));
+            await waitFor(() => expect(pin.result.current).toBeNull());
+        });
+    });
+
+    it('forgets column orders when a disconnect clears the tabs, and releases no session', async () => {
+        let connectionId: string | null = 'conn-1';
+        const wrapper = createWrapper(() => connectionId);
+        const {result, rerender} = renderHook(() => useEditor(), {wrapper});
+        await waitFor(() => expect(result.current.tabs).toHaveLength(1));
+        const tabId = result.current.tabs[0].id;
+        const order = renderHook(() => useColumnOrder(tabId, ['a', 'b']));
+        act(() => {
+            order.result.current.setOrder([1, 0]);
+        });
+        expect(order.result.current.order).toEqual([1, 0]);
+
+        // The saved tabs return on reconnecting, without their results.
+        connectionId = null;
+        rerender();
+
+        await waitFor(() => expect(result.current.tabs).toHaveLength(0));
+        await waitFor(() => expect(order.result.current.order).toEqual([0, 1]));
+        // The backend releases a disconnected connection's sessions itself, and a
+        // detached window continues them.
+        expect(invoke).not.toHaveBeenCalledWith('release_query_session', expect.anything());
+    });
+
     it('should return empty tabs when closing last tab', () => {
         const wrapper = createWrapper('conn-1');
         const {result} = renderHook(() => useEditor(), {wrapper});
@@ -429,6 +580,44 @@ describe('EditorProvider', () => {
 
         expect(result.current.tabs).toHaveLength(0);
     });
+
+    it.each(['single', 'all'])(
+        'persists the last buffered notebook edit on %s tab close',
+        async (mode) => {
+            vi.mocked(invoke).mockResolvedValue(null);
+            const {result} = renderHook(() => useEditor(), {wrapper: createWrapper()});
+            const {notebookId} = await createNotebook(
+                'Saved',
+                'conn-1',
+                new TabularisClient(new TauriTransport()),
+            );
+            act(() => {
+                result.current.openNotebook('conn-1', notebookId, 'Saved');
+            });
+            await waitFor(() =>
+                expect(result.current.tabs.some((tab) => tab.notebookId === notebookId)).toBe(true),
+            );
+            const id = result.current.tabs.find((tab) => tab.notebookId === notebookId)!.id;
+            const unregister = registerPendingEditorFlush(() =>
+                setNotebookState(notebookId, {
+                    cells: [{id: 'edited', type: 'sql', content: 'SELECT 99'}],
+                }),
+            );
+            try {
+                act(() =>
+                    mode === 'single' ? result.current.closeTab(id) : result.current.closeAllTabs(),
+                );
+            } finally {
+                unregister();
+            }
+            await flushAllPendingSaves();
+            expect(invoke).toHaveBeenCalledWith('save_notebook', {
+                connectionId: 'conn-1',
+                notebookId,
+                content: expect.stringContaining('SELECT 99'),
+            });
+        },
+    );
 
     it('should close all tabs for connection', () => {
         const wrapper = createWrapper('conn-1');
@@ -604,6 +793,132 @@ describe('EditorProvider', () => {
         expect(result.current.tabs[0].query).toBe('SELECT * FROM users');
     });
 
+    it('keeps the tab the user selected while a guarded close waited', () => {
+        let proceed = () => {};
+        const guard = {
+            guardTabs: (_tabs: unknown, next: () => void) => {
+                proceed = next;
+            },
+            guardConnection: (_connectionId: string, next: () => void) => next(),
+        };
+        const editor = createWrapper('conn-1');
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(
+                TransactionGuardContext.Provider,
+                {value: guard},
+                React.createElement(editor, null, children),
+            );
+        const {result} = renderHook(() => useEditor(), {wrapper});
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [first, closed, selected] = result.current.tabs.map((tab) => tab.id);
+        act(() => {
+            result.current.setActiveTabId(closed);
+        });
+
+        act(() => {
+            result.current.closeTab(closed);
+        });
+        act(() => {
+            result.current.setActiveTabId(selected);
+        });
+        act(() => proceed());
+
+        expect(result.current.tabs.map((tab) => tab.id)).toEqual([first, selected]);
+        expect(result.current.activeTabId).toBe(selected);
+    });
+
+    it('keeps a pinned tab the user selected while Close Others waited', () => {
+        let proceed = () => {};
+        const guard = {
+            guardTabs: (_tabs: unknown, next: () => void) => {
+                proceed = next;
+            },
+            guardConnection: (_connectionId: string, next: () => void) => next(),
+        };
+        const editor = createWrapper('conn-1');
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(
+                TransactionGuardContext.Provider,
+                {value: guard},
+                React.createElement(editor, null, children),
+            );
+        const {result} = renderHook(() => useEditor(), {wrapper});
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [pinned, kept, closed] = result.current.tabs.map((tab) => tab.id);
+        act(() => {
+            result.current.setTabPinned(pinned, true);
+        });
+
+        act(() => {
+            result.current.closeOtherTabs(kept);
+        });
+        act(() => {
+            result.current.setActiveTabId(pinned);
+        });
+        act(() => proceed());
+
+        expect(result.current.tabs.map((tab) => tab.id)).not.toContain(closed);
+        expect(result.current.activeTabId).toBe(pinned);
+    });
+
+    it('applies a guarded bulk close to the connection it started on', async () => {
+        let proceed = () => {};
+        const guard = {
+            guardTabs: (_tabs: unknown, next: () => void) => {
+                proceed = next;
+            },
+            guardConnection: (_connectionId: string, next: () => void) => next(),
+        };
+        const conn = {current: 'conn-1'};
+        const editor = createWrapper(() => conn.current);
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(
+                TransactionGuardContext.Provider,
+                {value: guard},
+                React.createElement(editor, null, children),
+            );
+        const {result, rerender} = renderHook(() => useEditor(), {wrapper});
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [kept, closed] = result.current.tabs.map((tab) => tab.id);
+
+        act(() => {
+            result.current.closeOtherTabs(kept);
+        });
+        conn.current = 'conn-2';
+        rerender();
+        await waitFor(() => expect(result.current.activeTabId).not.toBeNull());
+        const otherTab = result.current.activeTabId;
+        act(() => proceed());
+
+        expect(result.current.activeTabId).toBe(otherTab);
+        conn.current = 'conn-1';
+        rerender();
+        expect(result.current.tabs.map((tab) => tab.id)).toEqual([kept]);
+        expect(result.current.tabs.map((tab) => tab.id)).not.toContain(closed);
+        expect(result.current.activeTabId).toBe(kept);
+    });
+
     it('should set active tab', () => {
         const wrapper = createWrapper('conn-1');
         const {result} = renderHook(() => useEditor(), {wrapper});
@@ -721,6 +1036,85 @@ describe('EditorProvider', () => {
         expect(schemaCallsAfterSecond).toBe(2);
 
         vi.useRealTimers();
+    });
+
+    it('drops the cached schema of a connection whose schema changed (#1787)', async () => {
+        const client = new TabularisClient(new TauriTransport());
+        const handlers: Array<(payload: {connectionId: string}) => void> = [];
+        vi.spyOn(client, 'subscribe').mockImplementation(((
+            event: string,
+            handler: (payload: {connectionId: string}) => void,
+        ) => {
+            if (event === 'schema-changed') handlers.push(handler);
+            return Promise.resolve(() => undefined);
+        }) as unknown as typeof client.subscribe);
+        const {result} = renderHook(() => useEditor(), {
+            wrapper: createWrapper('conn-1', client),
+        });
+        const snapshotCalls = () =>
+            vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'get_schema_snapshot').length;
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+            await result.current.getSchema('conn-2');
+        });
+        expect(snapshotCalls()).toBe(2);
+
+        act(() => handlers.forEach((handler) => handler({connectionId: 'conn-1'})));
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+            await result.current.getSchema('conn-2');
+        });
+        expect(snapshotCalls()).toBe(3);
+    });
+
+    it('does not cache a snapshot that began before a schema change (#1787)', async () => {
+        const client = new TabularisClient(new TauriTransport());
+        const handlers: Array<(payload: {connectionId: string}) => void> = [];
+        vi.spyOn(client, 'subscribe').mockImplementation(((
+            event: string,
+            handler: (payload: {connectionId: string}) => void,
+        ) => {
+            if (event === 'schema-changed') handlers.push(handler);
+            return Promise.resolve(() => undefined);
+        }) as unknown as typeof client.subscribe);
+        const {result} = renderHook(() => useEditor(), {
+            wrapper: createWrapper('conn-1', client),
+        });
+        const snapshotCalls = () =>
+            vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'get_schema_snapshot').length;
+
+        const base = vi.mocked(invoke).getMockImplementation();
+        let release!: (tables: unknown[]) => void;
+        let held = false;
+        vi.mocked(invoke).mockImplementation(((command: string, args?: unknown) => {
+            if (command === 'get_schema_snapshot' && !held) {
+                held = true;
+                return new Promise((resolve) => {
+                    release = resolve;
+                });
+            }
+            return base ? base(command, args as never) : Promise.resolve(undefined);
+        }) as never);
+
+        let pending!: Promise<unknown>;
+        act(() => {
+            pending = result.current.getSchema('conn-1');
+        });
+        await waitFor(() => expect(snapshotCalls()).toBe(1));
+
+        // The change lands while the first read is still on its way.
+        act(() => handlers.forEach((handler) => handler({connectionId: 'conn-1'})));
+        await act(async () => {
+            release([]);
+            await pending;
+        });
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+        });
+        expect(snapshotCalls(), 'the stale read was not kept').toBe(2);
     });
 
     it('should not add tabs when not connected', () => {

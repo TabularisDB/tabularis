@@ -12,8 +12,15 @@ use std::time::{Duration, Instant};
 
 // Constants for timeouts and configuration
 const K8S_TUNNEL_TIMEOUT_SECS: u64 = 15;
+/// How long kubectl waits for a running pod of the resource. It is shorter than
+/// the tunnel timeout, so kubectl exits with its own error (for example a
+/// workload without pods) before the tunnel gives up with a generic one.
+const K8S_POD_RUNNING_TIMEOUT_SECS: u64 = 10;
+const _: () = assert!(K8S_POD_RUNNING_TIMEOUT_SECS < K8S_TUNNEL_TIMEOUT_SECS);
 const K8S_CONNECT_RETRY_MS: u64 = 200;
 const LOG_BUFFER_INITIAL_CAPACITY: usize = 64;
+const PORT_REUSE_GRACE: Duration = Duration::from_secs(1);
+const PORT_REUSE_POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone)]
 pub struct K8sTunnel {
@@ -63,7 +70,7 @@ pub fn stop_all_tunnels() {
 /// [`insert_tunnel`] succeeds (see [`reuse_or_discard_dead`]).
 pub(crate) fn allocate_local_port(preferred: Option<u16>) -> Result<u16, String> {
     if let Some(port) = preferred {
-        let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+        let listener = bind_preferred_port(port, PORT_REUSE_GRACE).map_err(|e| {
             format!(
                 "Failed to reuse local port {} for Kubernetes tunnel: {}",
                 port, e
@@ -78,6 +85,26 @@ pub(crate) fn allocate_local_port(preferred: Option<u16>) -> Result<u16, String>
         err
     })?;
     Ok(listener.local_addr().unwrap().port())
+}
+
+/// Bind `port` on loopback, retrying while it is in use until `grace` ends.
+///
+/// A child process started by another thread can hold a just-closed socket for
+/// a moment: it owns copies of the parent's descriptors until it execs, and on
+/// macOS close-on-exec is set only after the socket is created, so a child
+/// spawned in between keeps it until it exits.
+fn bind_preferred_port(port: u16, grace: Duration) -> std::io::Result<TcpListener> {
+    let deadline = Instant::now() + grace;
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline =>
+            {
+                thread::sleep(PORT_REUSE_POLL)
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Look up a cached tunnel for `key`.
@@ -157,8 +184,10 @@ impl K8sTunnel {
         // Build the kubectl port-forward command
         let port_forward_spec = format!("{}:{}", local_port, remote_port);
         let resource = format!("{}/{}", resource_type, resource_name);
+        let pod_running_timeout = format!("--pod-running-timeout={K8S_POD_RUNNING_TIMEOUT_SECS}s");
         let args = [
             "port-forward",
+            &pod_running_timeout,
             "--context",
             context,
             "--namespace",
@@ -173,22 +202,30 @@ impl K8sTunnel {
             args
         );
 
-        let mut child = command::kubectl_command(options)
+        let mut kubectl = command::kubectl_command(options);
+        kubectl
             .args(args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                let err = command::kubectl_spawn_error(options, &error);
-                eprintln!("[K8s Tunnel Error] {}", err);
-                err
-            })?;
+            .stderr(Stdio::piped());
+        // Tracked from spawn: the tunnel is only cached once it is ready.
+        let spawned =
+            crate::tunnel_processes::Starting::spawn(&mut kubectl, crate::tunnel_processes::kill);
+        let (starting, child_arc) = spawned.map_err(|error| {
+            let err = command::kubectl_spawn_error(options, &error);
+            eprintln!("[K8s Tunnel Error] {}", err);
+            err
+        })?;
+
+        let (stdout, stderr) = {
+            let mut child = child_arc.lock().unwrap();
+            (child.stdout.take(), child.stderr.take())
+        };
 
         // Capture stdout/stderr in background threads
         let stdout_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
 
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             let log = stdout_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stdout);
@@ -204,7 +241,7 @@ impl K8sTunnel {
             });
         }
 
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             let log = stderr_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stderr);
@@ -219,8 +256,6 @@ impl K8sTunnel {
                 }
             });
         }
-
-        let child_arc = Arc::new(Mutex::new(child));
 
         // Wait for the tunnel to become ready
         let start = Instant::now();
@@ -271,6 +306,7 @@ impl K8sTunnel {
             return Err(err);
         }
 
+        starting.started();
         Ok(Self {
             local_port,
             child: child_arc,
@@ -283,6 +319,7 @@ impl K8sTunnel {
             let _ = c.kill();
             eprintln!("[K8s Tunnel] Stopped tunnel on port {}", self.local_port);
         }
+        crate::tunnel_processes::untrack(&self.child);
     }
 
     /// A kubectl port-forward dies when the pod restarts, the network drops, or
@@ -397,41 +434,65 @@ pub fn get_k8s_namespaces(
     Ok(namespaces)
 }
 
-/// List resources (services or pods) in a given context and namespace.
+/// Resource types that the port-forward supports; `kubectl port-forward` takes
+/// each of them as `<type>/<name>`.
+pub const RESOURCE_TYPES: [&str; 5] = ["service", "pod", "deployment", "replicaset", "statefulset"];
+
+/// List the resources of one supported type in a given context and namespace.
 pub fn get_k8s_resources(
     context: &str,
     namespace: &str,
     resource_type: &str,
     options: &K8sCommandOptions,
 ) -> Result<Vec<String>, String> {
-    // Validate resource type
-    if resource_type != "service" && resource_type != "pod" {
+    if !RESOURCE_TYPES.contains(&resource_type) {
         return Err(format!(
-            "Unsupported resource type '{}'. Only 'service' and 'pod' are supported.",
-            resource_type
+            "Unsupported resource type '{}'. Supported types: {}.",
+            resource_type,
+            RESOURCE_TYPES.join(", ")
         ));
     }
 
-    let output = command::run_kubectl(
-        &[
-            "--context",
-            context,
-            "--namespace",
-            namespace,
-            "get",
-            resource_type,
-            "-o",
-            "name",
-        ],
-        options,
-        &format!(
-            "Failed to list {} in context '{}' namespace '{}'",
-            resource_type, context, namespace
-        ),
-    )?;
-
-    let prefix = format!("{}/", resource_type);
-    let resources = parse_lines_with_prefix(&String::from_utf8_lossy(&output.stdout), &prefix);
+    let error_context = format!(
+        "Failed to list {} in context '{}' namespace '{}'",
+        resource_type, context, namespace
+    );
+    let resources = if resource_type == "replicaset" {
+        // A Deployment keeps its old ReplicaSets with 0 replicas; they have no
+        // pod to forward to, so only ReplicaSets with replicas are listed.
+        let output = command::run_kubectl(
+            &[
+                "--context",
+                context,
+                "--namespace",
+                namespace,
+                "get",
+                resource_type,
+                "--no-headers",
+                "-o",
+                "custom-columns=NAME:.metadata.name,REPLICAS:.status.replicas",
+            ],
+            options,
+            &error_context,
+        )?;
+        parse_active_replica_sets(&String::from_utf8_lossy(&output.stdout))
+    } else {
+        let output = command::run_kubectl(
+            &[
+                "--context",
+                context,
+                "--namespace",
+                namespace,
+                "get",
+                resource_type,
+                "-o",
+                "name",
+            ],
+            options,
+            &error_context,
+        )?;
+        parse_resource_names(&String::from_utf8_lossy(&output.stdout))
+    };
     eprintln!(
         "[K8s Discovery] Found {} {} in context '{}' namespace '{}'",
         resources.len(),
@@ -498,6 +559,34 @@ fn parse_lines_with_prefix(output: &str, prefix: &str) -> Vec<String> {
         .map(|l| l.trim().strip_prefix(prefix).unwrap_or(l.trim()))
         .filter(|l| !l.is_empty())
         .map(String::from)
+        .collect()
+}
+
+/// Parse `kubectl get <type> -o name` output into resource names. The kind
+/// prefix of a workload carries its API group (`deployment.apps/db`), so
+/// everything up to the first `/` is dropped.
+fn parse_resource_names(output: &str) -> Vec<String> {
+    parse_lines(output)
+        .into_iter()
+        .map(|line| match line.split_once('/') {
+            Some((_, name)) => name.to_string(),
+            None => line,
+        })
+        .collect()
+}
+
+/// Parse `NAME REPLICAS` rows of `kubectl get replicaset -o custom-columns=...`
+/// into the names of the ReplicaSets with at least one replica. kubectl prints
+/// `<none>` when `status.replicas` is not set, which happens at 0 replicas.
+fn parse_active_replica_sets(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let name = columns.next()?;
+            let replicas = columns.next()?.parse::<u32>().ok()?;
+            (replicas > 0).then(|| name.to_string())
+        })
         .collect()
 }
 

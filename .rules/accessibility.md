@@ -10,3 +10,4 @@ ESLint runs the `jsx-a11y` recommended rules on every `.tsx` file (`no-autofocus
 6. **Focus is visible.** New focusable elements use `focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus` (never `accent-primary`, see [design.md](./design.md)).
 7. **`eslint-disable` for a jsx-a11y rule needs a one-line reason** and is the last resort, not the default fix.
 8. **Color contrast** is covered by the theme contract: see "Contrast" in [DESIGN.md](../docs/DESIGN.md) and `pnpm test:contrast`.
+9. **Pick-one lists use the shared `Select`** (see [design.md](./design.md)): the trigger carries `aria-haspopup="listbox"` and `aria-expanded`, the menu is a `role="listbox"` of `role="option"` items with `aria-selected`. Arrow keys, Home/End and typeahead move, Enter picks, and Escape closes only the menu, never the surrounding modal. Do not rebuild this with buttons or a native `<select>`.

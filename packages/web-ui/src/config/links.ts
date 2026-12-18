@@ -7,8 +7,10 @@
  */
 
 export const LINKS = {
+    WEBSITE: 'https://tabularis.dev',
     DISCORD: 'https://discord.com/invite/K2hmhfHRSt',
     GITHUB: 'https://github.com/TabularisDB/tabularis',
+    GITHUB_SPONSORS: 'https://github.com/sponsors/TabularisDB',
     GITHUB_ISSUES: 'https://github.com/TabularisDB/tabularis/issues',
     X: 'https://x.com/tabularisdb',
     BLUESKY: 'https://bsky.app/profile/tabularis.bsky.social',
@@ -17,8 +19,10 @@ export const LINKS = {
 } as const;
 
 // Named exports for convenience
+export const WEBSITE_URL = LINKS.WEBSITE;
 export const DISCORD_URL = LINKS.DISCORD;
 export const GITHUB_URL = LINKS.GITHUB;
+export const GITHUB_SPONSORS_URL = LINKS.GITHUB_SPONSORS;
 export const GITHUB_ISSUES_URL = LINKS.GITHUB_ISSUES;
 export const X_URL = LINKS.X;
 export const BLUESKY_URL = LINKS.BLUESKY;

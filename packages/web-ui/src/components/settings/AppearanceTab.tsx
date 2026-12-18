@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {Monitor, Code2} from 'lucide-react';
 import clsx from 'clsx';
@@ -75,23 +76,22 @@ export function AppearanceTab() {
                             description={t('settings.interfaceScaleDesc')}
                         >
                             {platform.setInterfaceScale ? (
-                                <select
-                                    aria-label={t('settings.interfaceScale')}
-                                    className="rounded-lg border border-default bg-base px-3 py-2 text-sm text-primary focus:border-focus focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                                    value={normalizeInterfaceScale(settings.interfaceScale)}
-                                    onChange={(event) =>
-                                        void updateSetting(
-                                            'interfaceScale',
-                                            Number(event.target.value),
-                                        )
+                                <Select
+                                    ariaLabel={t('settings.interfaceScale')}
+                                    variant="form"
+                                    className="min-w-[6rem]"
+                                    value={String(normalizeInterfaceScale(settings.interfaceScale))}
+                                    options={INTERFACE_SCALE_OPTIONS.map(String)}
+                                    labels={Object.fromEntries(
+                                        INTERFACE_SCALE_OPTIONS.map((value) => [
+                                            String(value),
+                                            `${value}%`,
+                                        ]),
+                                    )}
+                                    onChange={(value) =>
+                                        void updateSetting('interfaceScale', Number(value))
                                     }
-                                >
-                                    {INTERFACE_SCALE_OPTIONS.map((value) => (
-                                        <option key={value} value={value}>
-                                            {value}%
-                                        </option>
-                                    ))}
-                                </select>
+                                />
                             ) : (
                                 <p className="text-sm text-secondary">
                                     {t('settings.interfaceScaleBrowser')}
@@ -194,6 +194,29 @@ export function AppearanceTab() {
                             />
                         </SettingRow>
                         <SettingRow
+                            label={t('settings.dataGrid.rowDensity')}
+                            description={t('settings.dataGrid.rowDensityDesc')}
+                        >
+                            <SettingButtonGroup
+                                value={
+                                    settings.resultGridDensity === 'compact'
+                                        ? 'compact'
+                                        : 'comfortable'
+                                }
+                                onChange={(v) => updateSetting('resultGridDensity', v)}
+                                options={[
+                                    {
+                                        value: 'comfortable',
+                                        label: t('settings.dataGrid.rowDensityComfortable'),
+                                    },
+                                    {
+                                        value: 'compact',
+                                        label: t('settings.dataGrid.rowDensityCompact'),
+                                    },
+                                ]}
+                            />
+                        </SettingRow>
+                        <SettingRow
                             label={t('settings.dataGrid.defaultSortDirection')}
                             description={t('settings.dataGrid.defaultSortDirectionDesc')}
                         >
@@ -210,6 +233,15 @@ export function AppearanceTab() {
                                         label: t('settings.dataGrid.sortDescending'),
                                     },
                                 ]}
+                            />
+                        </SettingRow>
+                        <SettingRow
+                            label={t('settings.dataGrid.rememberTableLayout')}
+                            description={t('settings.dataGrid.rememberTableLayoutDesc')}
+                        >
+                            <SettingToggle
+                                checked={settings.rememberTableLayout ?? true}
+                                onChange={(v) => updateSetting('rememberTableLayout', v)}
                             />
                         </SettingRow>
                         <div className="py-3">

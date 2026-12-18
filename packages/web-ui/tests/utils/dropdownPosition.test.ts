@@ -1,5 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {
+    clampMenuLeft,
     computeDropdownPosition,
     dropdownPositionStyle,
     DROPDOWN_MAX_HEIGHT,
@@ -84,5 +85,20 @@ describe('dropdownPositionStyle', () => {
         expect(style.bottom).toBe(VIEWPORT - (700 - DROPDOWN_GAP));
         expect(style.top).toBeUndefined();
         expect(style.maxHeight).toBe(pos.maxHeight);
+    });
+});
+
+describe('clampMenuLeft', () => {
+    it('keeps a menu that fits where it is', () => {
+        expect(clampMenuLeft(100, 200, 1000)).toBe(100);
+    });
+
+    it('moves a wide menu left so its right edge keeps the viewport margin', () => {
+        expect(clampMenuLeft(900, 320, 1000)).toBe(1000 - 320 - VIEWPORT_MARGIN);
+    });
+
+    it('never goes past the left margin, even for a menu wider than the viewport', () => {
+        expect(clampMenuLeft(-50, 200, 1000)).toBe(VIEWPORT_MARGIN);
+        expect(clampMenuLeft(300, 2000, 1000)).toBe(VIEWPORT_MARGIN);
     });
 });

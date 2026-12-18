@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis представляет собой настольную среду для работы с SQL с открытым исходным кодом, с 3 встроенными драйверами баз данных и 30 выпущенными плагинами, включая DuckDB, ClickHouse, Redis и Firestore. Встроенный MCP-сервер позволяет Claude, Cursor и Devin (ранее Windsurf) читать вашу схему и выполнять запросы прямо в том приложении, которым вы уже пользуетесь.
+Tabularis — рабочая среда SQL с открытым исходным кодом для MySQL/MariaDB, SQLite и PostgreSQL. Через плагины доступны [30+ дополнительных драйверов](https://tabularis.dev/plugins/drivers). MCP-сервер позволяет ИИ-агентам изучать схемы и выполнять запросы. По умолчанию операции записи требуют подтверждения.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Сайт</a></b> ·
@@ -48,7 +48,10 @@ Tabularis представляет собой настольную среду д
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    Интерфейс приложения также доступен на традиционном китайском, вьетнамском и индонезийском языках.
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis представляет собой настольную среду д
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, настольная среда для работы с SQL, с редактором запросов и таблицей данных" />
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-ru" title="Посмотреть обзорное видео о Tabularis">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, настольная среда для работы с SQL, с редактором запросов и таблицей данных" />
+  </a>
 </div>
 
 ## Скачать
@@ -71,11 +76,11 @@ sudo snap install tabularis       # Linux
 
 Или скачайте установщик напрямую:
 
-- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.34.0/tabularis_0.34.0_x64-setup.exe)
+- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64-setup.exe)
 
-- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.34.0/tabularis_0.34.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.34.0/tabularis_0.34.0_x64.dmg)
+- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64.dmg)
 
-- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.34.0/tabularis_0.34.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.34.0/tabularis_0.34.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.34.0/tabularis-0.34.0-1.x86_64.rpm)
+- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis-0.37.0-1.x86_64.rpm)
 
 Интерфейс приложения доступен на английском, итальянском, испанском, китайском (упрощённом), французском, немецком, японском, русском, корейском, тагальском и бразильском португальском языках.
 
@@ -92,14 +97,14 @@ sudo snap install tabularis       # Linux
 | Плагины на **любом языке** (JSON-RPC через stdio)                         |                  ✅                  |        Плагины Java/Eclipse         | Плагины JavaScript |            ❌            |
 | AI text-to-SQL с **локальными моделями** (Ollama)                         |                  ✅                  |        Облачный AI-ассистент        |         ❌         |            ❌            |
 | Visual EXPLAIN с интерактивными графами планов                            |                  ✅                  |                 ✅                  |         ❌         |            ❌            |
-| Баз данных «из коробки»                                                   | 3 встроенных + 30 плагинов-драйверов |                100+                 |        20+         |           ~10            |
+| Доступные драйверы | MySQL/MariaDB, SQLite, PostgreSQL + [30+ дополнительных драйверов](https://tabularis.dev/plugins/drivers) |                100+                 |        20+         |           ~10            |
 
 > [!NOTE]
 > Сравнение по состоянию на июнь 2026 года; возможности других инструментов с тех пор могли измениться. Если вам нужны десятки драйверов, используйте DBeaver. Tabularis сосредоточен на том, чтобы хорошо поддерживать несколько баз данных.
 
 ### Поддержка баз данных
 
-PostgreSQL, MySQL/MariaDB и SQLite встроены изначально. Встроенный драйвер PostgreSQL устарел: вместо него используется [плагин PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin), который Tabularis устанавливает автоматически. Всё остальное реализовано плагинами. Текущее состояние соответствует [покрытию драйверов и плагинов](https://tabularis.dev/plugins/drivers) на сайте:
+По умолчанию Tabularis устанавливает плагин PostgreSQL автоматически. Актуальное число доступных плагинов указано в [каталоге драйверов](https://tabularis.dev/plugins/drivers). Ниже приведены примеры.
 
 **Выпущено**
 
@@ -127,11 +132,11 @@ PostgreSQL, MySQL/MariaDB и SQLite встроены изначально. Вс�
 | ------------- | ---------------------------------------------------------------------------- |
 | В разработке   | InfluxDB                     |
 | Скоро          | Snowflake                    |
-| Запланировано  | Amazon Redshift, TiDB        |
+| Запланировано  | TiDB        |
 | Открыто        | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> Драйверы со статусом **Выпущено** можно установить из [реестра плагинов](https://tabularis.dev/plugins). Всё остальное находится на [доске задач](https://tabularis.dev/plugins/bounties): возьмите задачу, спонсируйте её или [запросите базу данных](https://github.com/TabularisDB/tabularis/discussions).
+> Драйверы со статусом **Выпущено** можно установить из [реестра плагинов](https://tabularis.dev/plugins). Запросы на новые драйверы собраны на [доске задач](https://tabularis.dev/plugins/bounties): возьмите задачу, спонсируйте её или [запросите базу данных](https://github.com/TabularisDB/tabularis/discussions).
 
 ## Установка
 
@@ -339,8 +344,13 @@ tabularis --mcp
 Поддерживаемые клиенты:
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+По умолчанию запросы на чтение выполняются без подтверждения. Запись, изменения схемы и нераспознанные команды требуют одобрения в Tabularis. Их можно заблокировать, включив режим MCP «только чтение» для всех или отдельных подключений.
 
 Доступные инструменты:
 
@@ -350,7 +360,7 @@ tabularis --mcp
 | `list_databases`   | Список всех баз данных подключения                             |
 | `list_tables`      | Список таблиц подключения (с необязательным фильтром по схеме) |
 | `describe_table`   | Полная схема: столбцы, индексы, внешние ключи                  |
-| `run_query`        | Выполнение любого SQL-запроса с возвратом результатов          |
+| `run_query`        | Выполняет SQL с учётом прав подключения и настроек MCP |
 
 ## Стек технологий
 

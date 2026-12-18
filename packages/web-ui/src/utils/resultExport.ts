@@ -1,6 +1,8 @@
 import type {QueryResult} from '@/types/editor';
 import {
     csvField,
+    jsonExportKeys,
+    rowToResultObject,
     rowsToHtmlTable,
     rowsToMarkdown,
     rowsToSqlInsert,
@@ -8,6 +10,24 @@ import {
 } from './clipboard';
 
 export type ResultExportFormat = 'csv' | 'json' | 'ndjson' | 'markdown' | 'sql-insert' | 'html';
+
+/**
+ * Every format the result export menu offers. Excel is binary, so it is not
+ * a `ResultExportFormat` serialised here: the backend writes it for both
+ * scopes (`export_query_to_file` streams the query, `export_rows_to_xlsx`
+ * takes the loaded rows) with the same cell rules.
+ */
+export type EditorExportFormat = ResultExportFormat | 'xlsx';
+
+/** File extension and save-dialog filter for an export format. */
+export function getExportFileType(format: EditorExportFormat): {
+    extension: string;
+    filterName: string;
+} {
+    if (format === 'markdown') return {extension: 'md', filterName: 'Markdown'};
+    if (format === 'xlsx') return {extension: 'xlsx', filterName: 'Excel'};
+    return {extension: format, filterName: format.toUpperCase()};
+}
 
 /**
  * Which rows an export writes: every row of the query, streamed by the
@@ -86,14 +106,6 @@ export function getLoadedRowsExportLimit(result: QueryResult): {
  */
 const NULL_CSV_VALUE = 'NULL';
 
-function rowToResultObject(columns: string[], row: unknown[]): Record<string, unknown> {
-    const obj: Record<string, unknown> = {};
-    columns.forEach((column, index) => {
-        obj[column] = row[index] ?? null;
-    });
-    return obj;
-}
-
 function csvValue(value: unknown, delimiter: string): string {
     const text =
         value === null || value === undefined
@@ -163,13 +175,16 @@ export function formatRowsForExport(
     tableName?: string | null,
     driver?: CopyDriver,
 ): string {
-    if (format === 'json') {
-        const objects = rows.map((row) => rowToResultObject(columns, row));
-        return JSON.stringify(objects, null, 2);
-    }
-
-    if (format === 'ndjson') {
-        return toLineFile(rows.map((row) => JSON.stringify(rowToResultObject(columns, row))));
+    if (format === 'json' || format === 'ndjson') {
+        const keys = jsonExportKeys(columns);
+        if (format === 'json') {
+            return JSON.stringify(
+                rows.map((row) => rowToResultObject(keys, row)),
+                null,
+                2,
+            );
+        }
+        return toLineFile(rows.map((row) => JSON.stringify(rowToResultObject(keys, row))));
     }
 
     if (format === 'markdown') {

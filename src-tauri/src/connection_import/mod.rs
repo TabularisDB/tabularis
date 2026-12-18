@@ -16,9 +16,9 @@ pub mod tabularis;
 pub mod types;
 
 mod beekeeper;
-mod datagrip;
 mod dbeaver;
 mod heidisql;
+mod jetbrains;
 mod mysql_workbench;
 mod navicat;
 pub mod project_config;
@@ -62,9 +62,11 @@ impl std::fmt::Display for ForeignImportError {
 
 impl std::error::Error for ForeignImportError {}
 
-/// One importable source app. Implementations are stateless: file locations are
-/// computed from the user's home directory each call so tests can override the
-/// home via [`home_dir`]-independent constructors where needed.
+/// One importable source app. File locations are computed from the user's home
+/// directory, so tests can override the home via [`home_dir`]-independent
+/// constructors where needed. An importer may cache its locations for its own
+/// lifetime (the JetBrains importers do), so callers build new importers for
+/// every listing and import instead of keeping them.
 ///
 /// Async because some sources (Beekeeper Studio) read an external SQLite file
 /// through `sqlx`; the file-based sources simply don't await.
@@ -88,6 +90,11 @@ pub trait ForeignAppImporter: Send + Sync {
     fn supports_manual_path(&self) -> bool {
         false
     }
+    /// Id of the group that the picker shows this source in (e.g.
+    /// "jetbrains"). `None` shows the source on its own.
+    fn group(&self) -> Option<&'static str> {
+        None
+    }
     /// True when the source app's data is present on disk.
     async fn is_available(&self) -> bool;
     /// Best-effort count of discoverable connections (0 on any error).
@@ -100,19 +107,22 @@ pub trait ForeignAppImporter: Send + Sync {
     ) -> Result<ImportEnvelope, ForeignImportError>;
 }
 
-/// All known importers, in the order shown to the user.
+/// All known importers, in registration order. The import modal sorts them by name.
 pub fn all_importers() -> Vec<Box<dyn ForeignAppImporter>> {
-    vec![
-        Box::new(dbeaver::DBeaverImporter::default()),
+    let mut importers: Vec<Box<dyn ForeignAppImporter>> = vec![
         Box::new(beekeeper::BeekeeperImporter::default()),
-        Box::new(tableplus::TablePlusImporter::default()),
-        Box::new(datagrip::DataGripImporter::default()),
-        Box::new(sequelace::SequelAceImporter::default()),
+        Box::new(dbeaver::DBeaverImporter::default()),
         Box::new(heidisql::HeidiSqlImporter::default()),
         Box::new(mysql_workbench::MySqlWorkbenchImporter::default()),
         Box::new(navicat::NavicatImporter::default()),
         Box::new(project_config::ProjectConfigImporter::default()),
-    ]
+        Box::new(sequelace::SequelAceImporter::default()),
+        Box::new(tableplus::TablePlusImporter::default()),
+    ];
+    importers.extend(jetbrains::ALL_PRODUCTS.map(|product| {
+        Box::new(jetbrains::JetBrainsImporter::new(product)) as Box<dyn ForeignAppImporter>
+    }));
+    importers
 }
 
 /// Look up a single importer by id.

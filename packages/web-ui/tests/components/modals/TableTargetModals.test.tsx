@@ -25,6 +25,7 @@ vi.mock('lucide-react', () => {
         Key: Icon,
         List: Icon,
         Loader2: Icon,
+        Plus: Icon,
         PenLine: Icon,
         Play: Icon,
         Table2: Icon,
@@ -273,6 +274,8 @@ describe('table target modals', () => {
             'generateSQL.tabSelectAll': 'SELECT *\nFROM "sales"."order-items";',
             'generateSQL.tabSelectFields':
                 'SELECT\n  "item-id"\nFROM "sales"."order-items"\nLIMIT 100;',
+            'generateSQL.tabInsert':
+                'INSERT INTO "sales"."order-items" ("item-id")\nVALUES (:item_id);',
             'generateSQL.tabUpdate':
                 'UPDATE "sales"."order-items"\nSET\n  "item-id" = :item_id\nWHERE 1 = 0;',
             'generateSQL.tabDelete': 'DELETE\nFROM "sales"."order-items"\nWHERE 1 = 0;',

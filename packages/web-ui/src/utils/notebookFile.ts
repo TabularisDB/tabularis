@@ -2,6 +2,9 @@ import type {NotebookCell, NotebookFile, NotebookParam} from '@/types/notebook';
 import {generateCellId} from './notebook';
 import {isParamType, normalizeParam, validateParamName} from './notebookParams';
 import {sanitizeKpiConfig} from './notebookKpi';
+import {sanitizeRowCountCheck} from './notebookRowCountCheck';
+import {sanitizeChartConfig} from './notebookChart';
+import {findAliasProblems} from './notebookAlias';
 
 /**
  * A well-formed param from an untrusted notebook file, or null. The name must
@@ -51,12 +54,18 @@ function sanitizeParams(raw: unknown): NotebookParam[] | undefined {
     return params.length > 0 ? params : undefined;
 }
 
+interface NotebookFileOptions {
+    /** Carry local identity across save/eviction, never across import/export. */
+    preserveCellIds?: boolean;
+}
+
 export function serializeNotebook(
     title: string,
     cells: NotebookCell[],
     params?: NotebookParam[],
     stopOnError?: boolean,
     connectionId?: string,
+    {preserveCellIds = false}: NotebookFileOptions = {},
 ): NotebookFile {
     return {
         version: 2,
@@ -64,9 +73,11 @@ export function serializeNotebook(
         createdAt: new Date().toISOString(),
         ...(connectionId ? {connectionId} : {}),
         cells: cells.map((c) => ({
+            ...(preserveCellIds ? {id: c.id} : {}),
             type: c.type,
             content: c.content,
             ...(c.name ? {name: c.name} : {}),
+            ...(c.type === 'sql' && c.alias ? {alias: c.alias} : {}),
             ...(c.schema ? {schema: c.schema} : {}),
             ...(c.chartConfig ? {chartConfig: c.chartConfig} : {}),
             ...(c.isParallel ? {isParallel: c.isParallel} : {}),
@@ -79,6 +90,7 @@ export function serializeNotebook(
             ...(c.isKpiVisible != null ? {isKpiVisible: c.isKpiVisible} : {}),
             ...(c.isQueryPlanVisible != null ? {isQueryPlanVisible: c.isQueryPlanVisible} : {}),
             ...(c.includeInReport === false ? {includeInReport: false} : {}),
+            ...(c.type === 'sql' && c.rowCountCheck ? {rowCountCheck: c.rowCountCheck} : {}),
         })),
         ...(params && params.length > 0 ? {params} : {}),
         ...(stopOnError ? {stopOnError} : {}),
@@ -102,7 +114,10 @@ export function validateNotebookFile(data: unknown): data is NotebookFile {
     );
 }
 
-export function deserializeNotebook(json: string): {
+export function deserializeNotebook(
+    json: string,
+    {preserveCellIds = false}: NotebookFileOptions = {},
+): {
     title: string;
     cells: NotebookCell[];
     params?: NotebookParam[];
@@ -119,25 +134,58 @@ export function deserializeNotebook(json: string): {
         throw new Error('Invalid notebook file format');
     }
 
+    // An alias other cells may reference must name exactly one SQL cell: a file
+    // with a clash is refused rather than bound to whichever cell comes first.
+    const aliasProblems = findAliasProblems(data.cells);
+    if (aliasProblems.length > 0) {
+        throw new Error(`Invalid cell aliases: ${aliasProblems.join('; ')}`);
+    }
+
     const raw = data as unknown as Record<string, unknown>;
+    const storedIds = new Set<string>();
+    const assignedIds = new Set<string>();
+    if (preserveCellIds) {
+        for (const {id} of data.cells) {
+            if (typeof id === 'string' && id.trim()) storedIds.add(id);
+        }
+    }
     return {
         title: data.title,
         cells: data.cells.map((c) => {
             const cellRaw = c as Record<string, unknown>;
+            const chartConfig = sanitizeChartConfig(cellRaw.chartConfig);
+            let id = c.id;
+            if (typeof id !== 'string' || !storedIds.has(id) || assignedIds.has(id)) {
+                do {
+                    id = generateCellId();
+                } while (storedIds.has(id) || assignedIds.has(id));
+            }
+            assignedIds.add(id);
+            // A `true` visibility flag without a surviving config would leave
+            // the chart section expanded with nothing in it. Without a config
+            // the chart is hidden either way, so only an explicit `false` is
+            // worth keeping.
+            const isChartVisible =
+                typeof cellRaw.isChartVisible !== 'boolean'
+                    ? undefined
+                    : chartConfig !== null || cellRaw.isChartVisible === false
+                      ? cellRaw.isChartVisible
+                      : undefined;
             return {
-                id: generateCellId(),
+                id,
                 type: c.type,
                 content: c.content,
                 name: cellRaw.name as string | undefined,
+                alias: typeof c.alias === 'string' ? c.alias : undefined,
                 schema: c.schema,
-                chartConfig: (cellRaw.chartConfig as NotebookCell['chartConfig']) ?? null,
+                chartConfig,
                 isParallel: cellRaw.isParallel as boolean | undefined,
                 // Files written before cells could be disabled have no flag: enabled.
                 isDisabled: c.type === 'sql' && cellRaw.isDisabled === true ? true : undefined,
                 isCollapsed: cellRaw.isCollapsed as boolean | undefined,
                 isQueryCollapsed: cellRaw.isQueryCollapsed as boolean | undefined,
                 isResultCollapsed: cellRaw.isResultCollapsed as boolean | undefined,
-                isChartVisible: cellRaw.isChartVisible as boolean | undefined,
+                isChartVisible,
                 kpiConfig: sanitizeKpiConfig(cellRaw.kpiConfig),
                 isKpiVisible:
                     typeof cellRaw.isKpiVisible === 'boolean' ? cellRaw.isKpiVisible : undefined,
@@ -145,6 +193,11 @@ export function deserializeNotebook(json: string): {
                 includeInReport:
                     typeof cellRaw.includeInReport === 'boolean'
                         ? cellRaw.includeInReport
+                        : undefined,
+                // Files written before row count checks have none: no check.
+                rowCountCheck:
+                    c.type === 'sql'
+                        ? (sanitizeRowCountCheck(cellRaw.rowCountCheck) ?? undefined)
                         : undefined,
                 result: null,
                 error: undefined,

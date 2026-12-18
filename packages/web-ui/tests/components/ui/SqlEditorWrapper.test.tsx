@@ -1,5 +1,5 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
-import {render, screen, fireEvent, act} from '@testing-library/react';
+import {render, screen, fireEvent, act, waitFor} from '@testing-library/react';
 import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
 import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
 import {SettingsContext, DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
@@ -15,6 +15,7 @@ interface MonacoEditorMockProps {
         minimap?: {enabled?: boolean};
         acceptSuggestionOnEnter?: string;
         folding?: boolean;
+        glyphMargin?: boolean;
         showFoldingControls?: string;
         renderControlCharacters?: boolean;
         renderWhitespace?: string;
@@ -35,11 +36,29 @@ const monacoRenderState = vi.hoisted(() => ({
 const registerSqlFoldingProviderMock = vi.hoisted(() => vi.fn());
 const setSqlFoldingDialectMock = vi.hoisted(() => vi.fn());
 const installSqlFoldPreviewMock = vi.hoisted(() => vi.fn(() => ({dispose: vi.fn()})));
+const installSqlEditorBookmarksMock = vi.hoisted(() => vi.fn(() => ({dispose: vi.fn()})));
+const statementRunButtonsDisposeMock = vi.hoisted(() => vi.fn());
+const installStatementRunButtonsMock = vi.hoisted(() =>
+    vi.fn((_editor: unknown, _monaco: unknown, _options: unknown) => ({
+        dispose: statementRunButtonsDisposeMock,
+    })),
+);
 const matchesShortcutMock = vi.hoisted(() =>
     vi.fn<(event: KeyboardEvent, id: string) => boolean>(),
 );
 const togglePaletteMock = vi.hoisted(() => vi.fn());
 const initVimModeMock = vi.hoisted(() => vi.fn(() => ({dispose: vi.fn()})));
+// jsdom has no layout, so the virtualiser would render no rows: show every one.
+vi.mock('@tanstack/react-virtual', () => ({
+    useVirtualizer: ({count}: {count: number}) => ({
+        getVirtualItems: () =>
+            Array.from({length: count}, (_, index) => ({index, start: index * 28})),
+        getTotalSize: () => count * 28,
+        measureElement: () => undefined,
+        scrollToIndex: vi.fn(),
+    }),
+}));
+
 vi.mock('monaco-vim', () => ({initVimMode: initVimModeMock}));
 const closePaletteMock = vi.hoisted(() => vi.fn());
 
@@ -68,6 +87,7 @@ vi.mock('@/components/ui/LazyMonaco', async () => {
                     data-minimap={String(options?.minimap?.enabled)}
                     data-accept-suggestion-on-enter={options?.acceptSuggestionOnEnter}
                     data-folding={String(options?.folding)}
+                    data-glyph-margin={String(options?.glyphMargin)}
                     data-folding-controls={options?.showFoldingControls}
                     data-render-control-characters={String(options?.renderControlCharacters)}
                     data-render-whitespace={options?.renderWhitespace}
@@ -111,6 +131,16 @@ vi.mock('@/utils/sqlFolding', () => ({
 
 vi.mock('@/utils/sqlFoldPreview', () => ({
     installSqlFoldPreview: installSqlFoldPreviewMock,
+}));
+
+vi.mock('@/utils/sqlEditorBookmarks', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/utils/sqlEditorBookmarks')>()),
+    installSqlEditorBookmarks: installSqlEditorBookmarksMock,
+}));
+
+vi.mock('@/utils/sqlStatementRunButtons', () => ({
+    installStatementRunButtons: installStatementRunButtonsMock,
+    STATEMENT_RUN_BUTTONS_DEBOUNCE_MS: 150,
 }));
 
 // Mock monaco KeyMod and KeyCode
@@ -772,6 +802,85 @@ describe('SqlEditorWrapper', () => {
         expect(installSqlFoldPreviewMock).toHaveBeenCalledOnce();
     });
 
+    describe('statement run buttons', () => {
+        it('installs gutter buttons that run through onRunStatement', () => {
+            const onRunStatement = vi.fn();
+            render(
+                <SqlEditorWrapper
+                    initialValue="SELECT 1;"
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="postgres"
+                    onRunStatement={onRunStatement}
+                />,
+                {wrapper},
+            );
+            expect(screen.getByTestId('monaco-editor')).toHaveAttribute(
+                'data-glyph-margin',
+                'true',
+            );
+
+            mountCapturedEditor();
+
+            expect(installStatementRunButtonsMock).toHaveBeenCalledOnce();
+            const options = installStatementRunButtonsMock.mock.calls[0][2] as {
+                onRun: (sql: string) => void;
+                getDialect: () => unknown;
+                getLabel: (line: number) => string;
+                getTooltip: () => string;
+            };
+            expect(options.getDialect()).toBe('postgres');
+            expect(options.getLabel(3)).toBe('editor.runStatementOnLine');
+            expect(options.getTooltip()).toBe('editor.runStatementGutterTooltip');
+            options.onRun('SELECT 1');
+            expect(onRunStatement).toHaveBeenCalledExactlyOnceWith('SELECT 1');
+            expect(mockOnRun).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['without onRunStatement', {dialect: 'postgres'}],
+            ['without a dialect', {onRunStatement: vi.fn()}],
+        ])('keeps the gutter empty %s', (_name, props) => {
+            render(
+                <SqlEditorWrapper
+                    initialValue="SELECT 1;"
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    {...props}
+                />,
+                {wrapper},
+            );
+            expect(screen.getByTestId('monaco-editor')).toHaveAttribute(
+                'data-glyph-margin',
+                'false',
+            );
+            mountCapturedEditor();
+            expect(installStatementRunButtonsMock).not.toHaveBeenCalled();
+        });
+
+        it('removes the buttons when the setting turns them off', () => {
+            const props = {
+                initialValue: 'SELECT 1;',
+                onChange: mockOnChange,
+                onRun: mockOnRun,
+                dialect: 'postgres',
+            };
+            const {rerender} = render(<SqlEditorWrapper {...props} onRunStatement={vi.fn()} />, {
+                wrapper,
+            });
+            mountCapturedEditor();
+            expect(installStatementRunButtonsMock).toHaveBeenCalledOnce();
+
+            rerender(<SqlEditorWrapper {...props} onRunStatement={undefined} />);
+
+            expect(statementRunButtonsDisposeMock).toHaveBeenCalledOnce();
+            expect(screen.getByTestId('monaco-editor')).toHaveAttribute(
+                'data-glyph-margin',
+                'false',
+            );
+        });
+    });
+
     it('renders editor component', async () => {
         render(
             <SqlEditorWrapper
@@ -996,6 +1105,120 @@ describe('SqlEditorWrapper', () => {
         expect(event.stopPropagation).toHaveBeenCalledOnce();
         expect(togglePaletteMock).toHaveBeenCalledWith('actions');
         expect(trigger).not.toHaveBeenCalled();
+    });
+
+    describe('Run statement and move to next shortcut', () => {
+        const pressRunAndAdvance = (onRunStatementAndAdvance?: () => void) => {
+            matchesShortcutMock.mockImplementation(
+                (_event, id) => id === 'run_statement_and_advance',
+            );
+            render(
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    onRunStatementAndAdvance={onRunStatementAndAdvance}
+                    editorKey="run-and-advance"
+                />,
+                {wrapper},
+            );
+            const {keyDownHandlers} = mountCapturedEditor();
+            const event = {
+                browserEvent: new KeyboardEvent('keydown', {
+                    key: 'Enter',
+                    shiftKey: true,
+                    altKey: true,
+                }),
+                preventDefault: vi.fn(),
+                stopPropagation: vi.fn(),
+            };
+            keyDownHandlers[0](event);
+            return event;
+        };
+
+        it('calls the handler and keeps the key from Monaco', () => {
+            const onRunStatementAndAdvance = vi.fn();
+            const event = pressRunAndAdvance(onRunStatementAndAdvance);
+
+            expect(onRunStatementAndAdvance).toHaveBeenCalledOnce();
+            expect(event.preventDefault).toHaveBeenCalledOnce();
+            expect(event.stopPropagation).toHaveBeenCalledOnce();
+            expect(mockOnRun).not.toHaveBeenCalled();
+        });
+
+        it('leaves the key to Monaco in editors without the handler', () => {
+            const event = pressRunAndAdvance();
+
+            expect(event.preventDefault).not.toHaveBeenCalled();
+            expect(event.stopPropagation).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('Bookmark shortcuts', () => {
+        const pressBookmarkKey = (shortcutId: string, bookmarks: boolean, altGraph = false) => {
+            matchesShortcutMock.mockImplementation((_event, id) => id === shortcutId);
+            render(
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    bookmarks={bookmarks}
+                    editorKey={`bookmarks-${shortcutId}`}
+                />,
+                {wrapper},
+            );
+            const {keyDownHandlers, trigger} = mountCapturedEditor();
+            const browserEvent = new KeyboardEvent('keydown', {
+                key: 'k',
+                ctrlKey: true,
+                altKey: true,
+            });
+            vi.spyOn(browserEvent, 'getModifierState').mockImplementation(
+                (key) => altGraph && key === 'AltGraph',
+            );
+            const event = {
+                browserEvent,
+                preventDefault: vi.fn(),
+                stopPropagation: vi.fn(),
+            };
+            keyDownHandlers[0](event);
+            return {event, trigger};
+        };
+
+        it.each([
+            ['toggle_bookmark', 'tabularis.toggleBookmark'],
+            ['next_bookmark', 'tabularis.nextBookmark'],
+            ['previous_bookmark', 'tabularis.previousBookmark'],
+            ['clear_bookmarks', 'tabularis.clearBookmarks'],
+        ])('runs the editor action for %s', (shortcutId, actionId) => {
+            const {event, trigger} = pressBookmarkKey(shortcutId, true);
+
+            expect(installSqlEditorBookmarksMock).toHaveBeenCalledOnce();
+            expect(trigger).toHaveBeenCalledWith('keyboard', actionId, null);
+            expect(event.preventDefault).toHaveBeenCalledOnce();
+            expect(event.stopPropagation).toHaveBeenCalledOnce();
+        });
+
+        it('passes the shortcut tab id along and leaves AltGr characters alone', () => {
+            const {event, trigger} = pressBookmarkKey('toggle_bookmark', true, true);
+
+            expect(installSqlEditorBookmarksMock).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.anything(),
+                expect.objectContaining({toggle: expect.any(String)}),
+                'bookmarks-toggle_bookmark',
+            );
+            expect(trigger).not.toHaveBeenCalled();
+            expect(event.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it('leaves the keys to Monaco in editors without bookmarks', () => {
+            const {event, trigger} = pressBookmarkKey('toggle_bookmark', false);
+
+            expect(installSqlEditorBookmarksMock).not.toHaveBeenCalled();
+            expect(trigger).not.toHaveBeenCalled();
+            expect(event.preventDefault).not.toHaveBeenCalled();
+        });
     });
 
     it('leaves the unified palette shortcut available to Monaco chords', () => {
@@ -1743,5 +1966,297 @@ describe('SqlEditorWrapper cursor status (#1396)', () => {
 
         expect(disposed.sort()).toEqual(['content', 'model', 'selection']);
         expect(editor.dispose).toHaveBeenCalledOnce();
+    });
+});
+
+describe('SqlEditorWrapper statement outline (#1867)', () => {
+    const SCRIPT = 'SELECT 1;\n\nALTER TABLE invoices ADD paid_at int;\nSELECT 1;';
+    const lineStarts = (text: string) => {
+        const starts = [0];
+        for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1);
+        return starts;
+    };
+
+    const mountOutlineEditor = (text: string) => {
+        let value = text;
+        let version = 1;
+        let caret = {lineNumber: 1, column: 1};
+        const listeners = {content: [] as Array<() => void>};
+        const keyDownHandlers: Array<(event: unknown) => void> = [];
+        const model = {
+            getValue: () => value,
+            getVersionId: () => version,
+            getOffsetAt: ({lineNumber, column}: {lineNumber: number; column: number}) =>
+                lineStarts(value)[lineNumber - 1] + column - 1,
+            getPositionAt: (offset: number) => {
+                const starts = lineStarts(value);
+                const index = starts.filter((start) => start <= offset).length - 1;
+                return {lineNumber: index + 1, column: offset - starts[index] + 1};
+            },
+        };
+        const editor = {
+            addAction: vi.fn(),
+            addCommand: vi.fn(),
+            dispose: vi.fn(),
+            focus: vi.fn(),
+            getContribution: vi.fn(() => null),
+            getModel: () => model,
+            getPosition: () => caret,
+            getSelection: () => null,
+            getSelections: () => [],
+            createDecorationsCollection: vi.fn(() => ({clear: vi.fn(), set: vi.fn()})),
+            onDidChangeCursorSelection: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModelContent: vi.fn((listener: () => void) => {
+                listeners.content.push(listener);
+                return {dispose: vi.fn()};
+            }),
+            onDidChangeModel: vi.fn(() => ({dispose: vi.fn()})),
+            onKeyDown: vi.fn((handler: (event: unknown) => void) => {
+                keyDownHandlers.push(handler);
+                return {dispose: vi.fn()};
+            }),
+            setPosition: vi.fn(),
+            revealPositionInCenterIfOutsideViewport: vi.fn(),
+            trigger: vi.fn(),
+        };
+        const monaco = {
+            KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
+            // Used by the current-statement highlight once a dialect is set.
+            Range: vi.fn(),
+        };
+        act(() => {
+            monacoRenderState.onMount?.(editor, monaco);
+        });
+        const pressShortcut = () => {
+            matchesShortcutMock.mockImplementation(
+                (_event: unknown, id: string) => id === 'toggle_statement_outline',
+            );
+            act(() => {
+                keyDownHandlers.forEach((handler) =>
+                    handler({
+                        browserEvent: {},
+                        preventDefault: vi.fn(),
+                        stopPropagation: vi.fn(),
+                    }),
+                );
+            });
+        };
+        return {
+            editor,
+            pressShortcut,
+            edit: (next: string) => {
+                value = next;
+                version += 1;
+                act(() => listeners.content.forEach((listener) => listener()));
+            },
+            moveCaret: (lineNumber: number, column: number) => {
+                caret = {lineNumber, column};
+            },
+        };
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useRealTimers();
+        monacoRenderState.onMount = undefined;
+        matchesShortcutMock.mockReturnValue(false);
+        settingsValue.settings = DEFAULT_SETTINGS;
+    });
+
+    it('is left out unless the editor opts in', () => {
+        render(<SqlEditorWrapper initialValue={SCRIPT} onChange={vi.fn()} onRun={vi.fn()} />, {
+            wrapper,
+        });
+        const {editor, pressShortcut} = mountOutlineEditor(SCRIPT);
+        pressShortcut();
+
+        expect(screen.queryByRole('region', {name: 'editor.statementOutline.title'})).toBeNull();
+        expect(editor.addAction).not.toHaveBeenCalledWith(
+            expect.objectContaining({id: 'tabularis.toggleStatementOutline'}),
+        );
+    });
+
+    it('opens on the shortcut, jumps to a statement without running it, and closes', () => {
+        const onRun = vi.fn();
+        const onRunStatement = vi.fn();
+        render(
+            <SqlEditorWrapper
+                initialValue={SCRIPT}
+                onChange={vi.fn()}
+                onRun={onRun}
+                onRunStatement={onRunStatement}
+                statementOutline
+            />,
+            {wrapper},
+        );
+        const {editor, pressShortcut} = mountOutlineEditor(SCRIPT);
+        expect(editor.addAction).toHaveBeenCalledWith(
+            expect.objectContaining({id: 'tabularis.toggleStatementOutline'}),
+        );
+
+        pressShortcut();
+        const options = screen.getAllByRole('option');
+        expect(options).toHaveLength(3);
+
+        fireEvent.click(options[1]);
+        // "ALTER" starts line 3, column 1.
+        expect(editor.setPosition).toHaveBeenCalledWith({lineNumber: 3, column: 1});
+        expect(editor.revealPositionInCenterIfOutsideViewport).toHaveBeenCalled();
+        expect(editor.focus).toHaveBeenCalled();
+        expect(onRun).not.toHaveBeenCalled();
+        expect(onRunStatement).not.toHaveBeenCalled();
+
+        pressShortcut();
+        expect(screen.queryByRole('option')).toBeNull();
+    });
+
+    it('rebuilds after an edit and never applies an offset from before it', async () => {
+        render(
+            <SqlEditorWrapper
+                initialValue={SCRIPT}
+                onChange={vi.fn()}
+                onRun={vi.fn()}
+                statementOutline
+            />,
+            {wrapper},
+        );
+        const {editor, pressShortcut, edit} = mountOutlineEditor(SCRIPT);
+        pressShortcut();
+        const stale = screen.getAllByRole('option')[1];
+
+        // A line is added above, before the list has been rebuilt.
+        edit(`SELECT 0;\n${SCRIPT}`);
+        fireEvent.click(stale);
+        // The ALTER statement now starts on line 4, not line 3.
+        expect(editor.setPosition).toHaveBeenCalledWith({lineNumber: 4, column: 1});
+
+        // And the debounced rebuild lists the new statement too.
+        await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4));
+    });
+
+    it('rebuilds the open list when the dialect changes without an edit', async () => {
+        const script = 'SELECT 1; SELECT 2;';
+        const props = {
+            initialValue: script,
+            onChange: vi.fn(),
+            onRun: vi.fn(),
+            statementOutline: true,
+        };
+        const {rerender} = render(<SqlEditorWrapper {...props} dialect="postgres" />, {wrapper});
+        const {editor, pressShortcut} = mountOutlineEditor(script);
+        pressShortcut();
+        const stale = screen.getAllByRole('option')[1];
+        expect(screen.getAllByRole('option')).toHaveLength(2);
+
+        // MSSQL does not split on the semicolon, so the same text is one statement.
+        rerender(<SqlEditorWrapper {...props} dialect="mssql" />);
+        // A pick from the old list, before the rebuild, never jumps to an old boundary.
+        fireEvent.click(stale);
+        expect(editor.setPosition).not.toHaveBeenCalled();
+        await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
+    });
+
+    it('does not guess between repeated statements after an edit: it refreshes the list instead', () => {
+        const script = 'SELECT 1;\nSELECT 2;\nSELECT 1;';
+        render(
+            <SqlEditorWrapper
+                initialValue={script}
+                onChange={vi.fn()}
+                onRun={vi.fn()}
+                statementOutline
+            />,
+            {wrapper},
+        );
+        const {editor, pressShortcut, edit} = mountOutlineEditor(script);
+        pressShortcut();
+        // The second SELECT 1, on line 3.
+        const stale = screen.getAllByRole('option')[2];
+
+        // Two statements are added above, before the list has been rebuilt.
+        edit(`SELECT 3;\nSELECT 4;\n${script}`);
+        fireEvent.click(stale);
+
+        // The pick is ambiguous now: the caret stays, and the fresh list is shown.
+        expect(editor.setPosition).not.toHaveBeenCalled();
+        expect(screen.getAllByRole('option')).toHaveLength(5);
+    });
+
+    it('matches a stale pick by its full text, not by its one-line preview', () => {
+        const script = "SELECT 'a b';\nSELECT 2;";
+        render(
+            <SqlEditorWrapper
+                initialValue={script}
+                onChange={vi.fn()}
+                onRun={vi.fn()}
+                statementOutline
+            />,
+            {wrapper},
+        );
+        const {editor, pressShortcut, edit} = mountOutlineEditor(script);
+        pressShortcut();
+        const stale = screen.getAllByRole('option')[0];
+
+        // Its literal changes; the new one shows the same preview, but is another statement.
+        edit("SELECT 2;\nSELECT 'a  b';");
+        fireEvent.click(stale);
+
+        expect(editor.setPosition).not.toHaveBeenCalled();
+        expect(screen.getAllByRole('option')).toHaveLength(2);
+    });
+});
+
+describe('SqlEditorWrapper statement outline when the editor stops being active (#1867)', () => {
+    it('closes the panel when statementOutline turns off', () => {
+        matchesShortcutMock.mockReturnValue(false);
+        monacoRenderState.onMount = undefined;
+        const props = {initialValue: 'SELECT 1;', onChange: vi.fn(), onRun: vi.fn()};
+        const {rerender} = render(<SqlEditorWrapper {...props} statementOutline />, {wrapper});
+        const keyDownHandlers: Array<(event: unknown) => void> = [];
+        const model = {
+            getValue: () => 'SELECT 1;',
+            getVersionId: () => 1,
+            getOffsetAt: () => 0,
+            getPositionAt: () => ({lineNumber: 1, column: 1}),
+        };
+        const editor = {
+            addAction: vi.fn(),
+            addCommand: vi.fn(),
+            dispose: vi.fn(),
+            focus: vi.fn(),
+            getContribution: vi.fn(() => null),
+            getModel: () => model,
+            getPosition: () => ({lineNumber: 1, column: 1}),
+            getSelection: () => null,
+            getSelections: () => [],
+            createDecorationsCollection: vi.fn(() => ({clear: vi.fn(), set: vi.fn()})),
+            onDidChangeCursorSelection: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModelContent: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModel: vi.fn(() => ({dispose: vi.fn()})),
+            onKeyDown: vi.fn((handler: (event: unknown) => void) => {
+                keyDownHandlers.push(handler);
+                return {dispose: vi.fn()};
+            }),
+            trigger: vi.fn(),
+        };
+        const monaco = {
+            KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
+        };
+        act(() => {
+            monacoRenderState.onMount?.(editor, monaco);
+        });
+        matchesShortcutMock.mockImplementation(
+            (_event: unknown, id: string) => id === 'toggle_statement_outline',
+        );
+        act(() => {
+            keyDownHandlers.forEach((handler) =>
+                handler({browserEvent: {}, preventDefault: vi.fn(), stopPropagation: vi.fn()}),
+            );
+        });
+        expect(screen.getAllByRole('option')).toHaveLength(1);
+
+        rerender(<SqlEditorWrapper {...props} statementOutline={false} />);
+        expect(screen.queryByRole('option')).toBeNull();
     });
 });

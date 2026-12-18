@@ -10,21 +10,33 @@ interface CreateActiveEditorCommandsOptions {
     canSaveSqlFile: boolean;
     statementCount: number;
     aiEnabled: boolean;
+    /** The tab's editor has line bookmarks (#1868); they work in read-only tabs too. */
+    hasBookmarks?: boolean;
     labels: {
         run: string;
+        runStatementAndAdvance: string;
         runAll: string;
         saveSqlFile: string;
         closeTab: string;
         aiGenerate: string;
         aiExplain: string;
+        toggleBookmark?: string;
+        nextBookmark?: string;
+        previousBookmark?: string;
+        clearBookmarks?: string;
     };
     actions: {
         run: () => void | Promise<void>;
+        runStatementAndAdvance: () => void | Promise<void>;
         runAll: () => void | Promise<void>;
         saveSqlFile: () => void | Promise<void>;
         closeTab: () => void | Promise<void>;
         aiGenerate: () => void;
         aiExplain: () => void;
+        toggleBookmark?: () => void;
+        nextBookmark?: () => void;
+        previousBookmark?: () => void;
+        clearBookmarks?: () => void;
     };
 }
 
@@ -37,6 +49,7 @@ export function createActiveEditorCommands({
     canSaveSqlFile,
     statementCount,
     aiEnabled,
+    hasBookmarks = false,
     labels,
     actions,
 }: CreateActiveEditorCommandsOptions): EditorCommands {
@@ -61,6 +74,19 @@ export function createActiveEditorCommands({
                       : {}),
               }
             : {};
+    const bookmarkCommands: EditorCommands = {};
+    if (hasBookmarks && tabType === 'console') {
+        for (const key of [
+            'toggleBookmark',
+            'nextBookmark',
+            'previousBookmark',
+            'clearBookmarks',
+        ] as const) {
+            const label = labels[key];
+            const execute = actions[key];
+            if (label && execute) bookmarkCommands[key] = {label, execute};
+        }
+    }
 
     const canRun =
         hasConnection &&
@@ -69,15 +95,29 @@ export function createActiveEditorCommands({
         !isLoading &&
         tabType !== 'notebook' &&
         tabType !== 'users' &&
+        tabType !== 'sessions' &&
         tabType !== 'plugin-workspace';
 
-    if (!canRun) return {...closeTabCommand, ...saveSqlFileCommand, ...aiCommands};
+    if (!canRun) {
+        return {...closeTabCommand, ...saveSqlFileCommand, ...aiCommands, ...bookmarkCommands};
+    }
 
     return {
         ...closeTabCommand,
         ...saveSqlFileCommand,
         ...aiCommands,
+        ...bookmarkCommands,
         run: {label: labels.run, execute: actions.run},
+        // Statement-based, so only SQL consoles; offered for any statement count
+        // to keep its shortcut discoverable (on one statement it just runs it).
+        ...(tabType === 'console'
+            ? {
+                  runStatementAndAdvance: {
+                      label: labels.runStatementAndAdvance,
+                      execute: actions.runStatementAndAdvance,
+                  },
+              }
+            : {}),
         ...(tabType === 'console' && statementCount > 1
             ? {runAll: {label: labels.runAll, execute: actions.runAll}}
             : {}),

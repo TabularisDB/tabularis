@@ -15,9 +15,9 @@ function leaves(value: Record<string, unknown>, prefix = ''): Record<string, str
 }
 
 describe('theme package translations', () => {
-    it('provides every label, conversion diagnostic and interpolation in all 13 locales', () => {
+    it('provides every label, conversion diagnostic and interpolation in all 15 locales', () => {
         const english = leaves(locales['../../src/i18n/locales/en.json'].themePackages);
-        expect(Object.keys(locales)).toHaveLength(13);
+        expect(Object.keys(locales)).toHaveLength(15);
         for (const [locale, value] of Object.entries(locales)) {
             const translated = leaves(value.themePackages);
             expect(Object.keys(translated).sort(), locale).toEqual(Object.keys(english).sort());

@@ -1,4 +1,5 @@
 import type {ComponentType} from 'react';
+import type {DecorationSlotName} from './decorations';
 
 /**
  * State of one plugin-owned secret in the connection modal
@@ -13,6 +14,17 @@ export interface PluginSecretFieldState {
     dirty: boolean;
 }
 
+type ExplorerMenuContext<T extends 'view' | 'table'> = {
+    connectionId: string;
+    driver: string;
+    schema: string | null;
+    database: string | null;
+    objectName: string;
+    objectType: T;
+    /** Dismiss the menu when the action is complete. */
+    onClose: () => void;
+};
+
 /**
  * Typed context shape per slot.
  *
@@ -25,6 +37,11 @@ export interface PluginSecretFieldState {
  * `packages/web-ui/src/contexts/PluginSlotProvider.tsx` and related renderers.
  */
 export type SlotContextMap = {
+    'connection-modal.actions': {
+        driver: string;
+        connectionName: string;
+        onConnectionCreated: () => void | Promise<void>;
+    };
     'connection-modal.setup': {
         driver: string;
         connectionId: string | null;
@@ -47,7 +64,8 @@ export type SlotContextMap = {
         driver: string;
         schema: string | null;
     };
-
+    'explorer.view.context-menu.items': ExplorerMenuContext<'view'>;
+    'explorer.table.context-menu.items': ExplorerMenuContext<'table'>;
     'explorer.services': {
         connectionId: string;
         connectionName: string | null;
@@ -192,7 +210,7 @@ export interface SlotComponentProps {
  * Manifest-level UI extension declaration (what authors put in the `.tabularium` manifest).
  */
 export interface UIExtensionDeclaration {
-    slot: SlotName;
+    slot: SlotName | DecorationSlotName;
     module: string;
     order?: number;
     driver?: string;

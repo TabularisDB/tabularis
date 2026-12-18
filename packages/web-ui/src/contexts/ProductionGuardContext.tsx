@@ -19,6 +19,7 @@ interface PendingPrompt {
     connectionName: string;
     sql?: string;
     connectionId: string;
+    allowSnooze: boolean;
     resolve: (ok: boolean) => void;
 }
 
@@ -42,9 +43,27 @@ export function ProductionGuardProvider({children}: {children: ReactNode}) {
     // One dialog. A second write asked for while it is open waits, instead of
     // replacing the first resolver and leaving that caller pending forever.
     const request = useCallback<GuardRequest>(
-        (connectionId, connectionName, sql) => {
+        (connectionId, connectionName, sql, signal, options) => {
+            if (signal?.aborted) return Promise.resolve(false);
             return new Promise<boolean>((resolve) => {
-                const prompt = {connectionId, connectionName, sql, resolve};
+                const abort = () => {
+                    const index = queueRef.current.indexOf(prompt);
+                    if (index < 0) return;
+                    queueRef.current.splice(index, 1);
+                    prompt.resolve(false);
+                    if (index === 0) show(queueRef.current[0] ?? null);
+                };
+                const prompt: PendingPrompt = {
+                    connectionId,
+                    connectionName,
+                    sql,
+                    allowSnooze: options?.allowSnooze !== false,
+                    resolve: (ok) => {
+                        signal?.removeEventListener('abort', abort);
+                        resolve(ok);
+                    },
+                };
+                signal?.addEventListener('abort', abort, {once: true});
                 queueRef.current.push(prompt);
                 if (queueRef.current.length === 1) show(prompt);
             });
@@ -61,16 +80,19 @@ export function ProductionGuardProvider({children}: {children: ReactNode}) {
     }, [pending, remaining]);
 
     const finish = (ok: boolean) => {
-        const current = queueRef.current.shift();
-        if (!current) return;
-        if (ok && snooze && current.connectionId) {
+        // A click/close from a prior render must not resolve the next owner
+        // if the displayed prompt was just aborted.
+        if (!pending || queueRef.current[0] !== pending) return;
+        const current = queueRef.current.shift()!;
+        if (ok && snooze && current.allowSnooze && current.connectionId) {
             snoozedConnectionIds.add(current.connectionId);
         }
         current.resolve(ok);
         // "Don't ask again" covers prompts for this connection that are already waiting,
-        // including one queued behind a different connection.
+        // including one queued behind a different connection. A temporary grant on a
+        // read-only connection never joins that snooze.
         const waiting = queueRef.current.filter((prompt) => {
-            if (!snoozedConnectionIds.has(prompt.connectionId)) return true;
+            if (!prompt.allowSnooze || !snoozedConnectionIds.has(prompt.connectionId)) return true;
             prompt.resolve(true);
             return false;
         });
@@ -111,14 +133,16 @@ export function ProductionGuardProvider({children}: {children: ReactNode}) {
                             })}
                         </p>
                         {pending?.sql && <SqlPreview sql={pending.sql} height="120px" />}
-                        <label className="flex items-center gap-2 text-xs text-muted cursor-pointer select-none w-fit">
-                            <input
-                                type="checkbox"
-                                checked={snooze}
-                                onChange={(e) => setSnooze(e.target.checked)}
-                            />
-                            {t('environment.warnSnooze')}
-                        </label>
+                        {pending?.allowSnooze !== false && (
+                            <label className="flex items-center gap-2 text-xs text-muted cursor-pointer select-none w-fit">
+                                <input
+                                    type="checkbox"
+                                    checked={snooze}
+                                    onChange={(e) => setSnooze(e.target.checked)}
+                                />
+                                {t('environment.warnSnooze')}
+                            </label>
+                        )}
                     </div>
 
                     <div className="p-4 border-t border-default bg-base/50 flex justify-end gap-3">

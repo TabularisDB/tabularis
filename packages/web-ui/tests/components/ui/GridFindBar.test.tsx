@@ -36,14 +36,16 @@ function renderBar(overrides: Partial<BarProps> = {}) {
     const props: BarProps = {
         inputRef: createRef<HTMLInputElement>(),
         query: 'refund',
-        caseSensitive: false,
+        mode: {caseSensitive: false, wholeCell: false, regex: false, selectedColumnsOnly: false},
+        invalidPattern: false,
         matchCount: 17,
         currentIndex: 2,
         hasUnloadedRows: false,
         loadedRowCount: 500,
         totalRowCount: null,
         onQueryChange: vi.fn(),
-        onToggleCaseSensitive: vi.fn(),
+        onModeOptionChange: vi.fn(),
+        onReplace: vi.fn(() => ({replaced: 1, skipped: 0})),
         onNext: vi.fn(),
         onPrevious: vi.fn(),
         onClose: vi.fn(),
@@ -164,9 +166,9 @@ describe('GridFindBar', () => {
         const toggle = screen.getByRole('button', {name: 'Match case'});
         expect(toggle).toHaveAttribute('aria-pressed', 'false');
         fireEvent.click(toggle);
-        expect(props.onToggleCaseSensitive).toHaveBeenCalledTimes(1);
+        expect(props.onModeOptionChange).toHaveBeenCalledWith('caseSensitive', true);
 
-        rerender(<GridFindBar {...props} caseSensitive />);
+        rerender(<GridFindBar {...props} mode={{...props.mode, caseSensitive: true}} />);
         expect(screen.getByRole('button', {name: 'Match case'})).toHaveAttribute(
             'aria-pressed',
             'true',

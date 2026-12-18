@@ -1,4 +1,4 @@
-import {useId, useState} from 'react';
+import {useId, useState, useSyncExternalStore} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Plus, X, Variable} from 'lucide-react';
 import {BooleanInput} from '@/components/ui/BooleanInput';
@@ -8,6 +8,7 @@ import {
     PARAM_TYPES,
     validateParamName,
     createParam,
+    createNewParamDraft,
     addParam,
     updateParam,
     removeParam,
@@ -22,6 +23,7 @@ import {
     validateParam,
     withParamDraft,
     withoutParamDraft,
+    type NewParamStore,
     type ParamDrafts,
 } from '@/utils/notebookParams';
 import {CompactSelect} from './CompactSelect';
@@ -29,6 +31,9 @@ import {CompactSelect} from './CompactSelect';
 interface ParamsPanelProps {
     params: NotebookParam[];
     onParamsChange: (params: NotebookParam[]) => void;
+    onClose?: () => void;
+    closeRef?: React.Ref<HTMLButtonElement>;
+    newParam?: NewParamStore;
     /**
      * Unapplied rows. The notebook owns them so they survive a switch between
      * Edit and Report view; without the pair the panel keeps its own.
@@ -122,20 +127,16 @@ function ParamValueControl({
         const options = normalizeParamOptions(row.options ?? []);
         return (
             <CompactSelect
-                aria-label={label}
-                aria-invalid={invalid || undefined}
-                aria-describedby={describedBy}
+                ariaLabel={label}
+                invalid={invalid}
+                ariaDescribedBy={describedBy}
                 value={row.value}
-                onChange={(e) => onValueChange(e.target.value)}
-                className="font-mono"
-            >
-                {!options.includes(row.value) && <option value={row.value}>{row.value}</option>}
-                {options.map((option) => (
-                    <option key={option} value={option}>
-                        {option}
-                    </option>
-                ))}
-            </CompactSelect>
+                options={[...(options.includes(row.value) ? [] : [row.value]), ...options].map(
+                    (option) => ({value: option, label: option}),
+                )}
+                onChange={onValueChange}
+                mono
+            />
         );
     }
     return (
@@ -201,34 +202,35 @@ function ParamRow({
             aria-label={`@${param.name}`}
             // The row names its message, so it is read whichever control takes focus.
             aria-describedby={message ? messageId : undefined}
-            className="space-y-1"
+            className="notebook-param space-y-1"
         >
             <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[11px] text-accent-success font-mono shrink-0">
+                <span className="text-[11px] text-accent-success font-mono max-w-full wrap-anywhere">
                     @{param.name}
                 </span>
                 <CompactSelect
-                    aria-label={t('editor.notebook.params.type')}
+                    ariaLabel={t('editor.notebook.params.type')}
                     value={!row.type ? 'raw' : hasKnownType ? row.type : UNKNOWN_TYPE_OPTION}
-                    onChange={(e) => changeType(e.target.value)}
+                    options={[
+                        {value: 'raw', label: t('editor.notebook.params.types.raw')},
+                        ...PARAM_TYPES.map((type) => ({
+                            value: type,
+                            label: t(`editor.notebook.params.types.${type}`),
+                            disabled: !typedSupported && type !== row.type,
+                        })),
+                        ...(row.type && !hasKnownType
+                            ? [
+                                  {
+                                      value: UNKNOWN_TYPE_OPTION,
+                                      label: `${t('editor.notebook.params.types.unknown')} (${row.type})`,
+                                      disabled: true,
+                                  },
+                              ]
+                            : []),
+                    ]}
+                    onChange={changeType}
                     disabled={!typedSupported && !row.type}
-                >
-                    <option value="raw">{t('editor.notebook.params.types.raw')}</option>
-                    {PARAM_TYPES.map((type) => (
-                        <option
-                            key={type}
-                            value={type}
-                            disabled={!typedSupported && type !== row.type}
-                        >
-                            {t(`editor.notebook.params.types.${type}`)}
-                        </option>
-                    ))}
-                    {row.type && !hasKnownType && (
-                        <option value={UNKNOWN_TYPE_OPTION} disabled>
-                            {`${t('editor.notebook.params.types.unknown')} (${row.type})`}
-                        </option>
-                    )}
-                </CompactSelect>
+                />
                 <span className="text-[10px] text-muted">=</span>
                 <ParamValueControl
                     row={row}
@@ -300,27 +302,33 @@ function ParamRow({
     );
 }
 
-function AddParamForm({onAdd}: {onAdd: (name: string, value: string) => void}) {
+function AddParamForm({
+    store,
+    onAdd,
+}: {
+    store: NewParamStore;
+    onAdd: (name: string, value: string) => void;
+}) {
     const {t} = useTranslation();
-    const [name, setName] = useState('');
-    const [value, setValue] = useState('');
-    const [error, setError] = useState('');
+    const draft = useSyncExternalStore(store.subscribe, store.getSnapshot);
+    const {name, value, invalidName} = draft;
+    const onChange = store.set;
 
     const handleSubmit = () => {
         const trimmedName = name.trim();
         if (!trimmedName) return;
         if (!validateParamName(trimmedName)) {
-            setError(t('editor.notebook.invalidParamName'));
+            onChange({...draft, invalidName: true});
             return;
         }
         onAdd(trimmedName, value);
-        setName('');
-        setValue('');
-        setError('');
+        onChange({name: '', value: ''});
     };
 
     return (
-        <div className="flex items-center gap-1.5">
+        <div
+            className={`relative flex items-center flex-wrap gap-1.5 ${invalidName ? 'mb-4' : ''}`}
+        >
             <span className="text-[10px] text-muted shrink-0">@</span>
             <input
                 autoCorrect="off"
@@ -329,10 +337,9 @@ function AddParamForm({onAdd}: {onAdd: (name: string, value: string) => void}) {
                 spellCheck={false}
                 type="text"
                 value={name}
-                onChange={(e) => {
-                    setName(e.target.value);
-                    setError('');
-                }}
+                aria-invalid={invalidName}
+                onChange={(e) => onChange({name: e.target.value, value})}
+                aria-label={t('editor.notebook.paramName')}
                 placeholder={t('editor.notebook.paramName')}
                 className="w-24 text-[11px] bg-surface-secondary border border-strong rounded px-1.5 py-0.5 text-primary font-mono outline-none focus:border-focus"
                 onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
@@ -345,7 +352,8 @@ function AddParamForm({onAdd}: {onAdd: (name: string, value: string) => void}) {
                 spellCheck={false}
                 type="text"
                 value={value}
-                onChange={(e) => setValue(e.target.value)}
+                onChange={(e) => onChange({...draft, value: e.target.value})}
+                aria-label={t('editor.notebook.paramValue')}
                 placeholder={t('editor.notebook.paramValue')}
                 className="flex-1 text-[11px] bg-surface-secondary border border-strong rounded px-1.5 py-0.5 text-primary font-mono outline-none focus:border-focus min-w-0"
                 onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
@@ -353,13 +361,17 @@ function AddParamForm({onAdd}: {onAdd: (name: string, value: string) => void}) {
             <button
                 type="button"
                 onClick={handleSubmit}
-                className="p-0.5 text-muted hover:text-accent-success rounded transition-colors shrink-0"
+                aria-label={t('editor.notebook.addParameter')}
+                className="p-0.5 text-muted hover:text-accent-success rounded transition-colors shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
                 <Plus size={12} />
             </button>
-            {error && (
-                <span className="text-[9px] text-accent-error absolute -bottom-3 left-0">
-                    {error}
+            {invalidName && (
+                <span
+                    role="alert"
+                    className="text-[9px] text-accent-error absolute -bottom-3 left-0"
+                >
+                    {t('editor.notebook.invalidParamName')}
                 </span>
             )}
         </div>
@@ -371,23 +383,33 @@ export function ParamsPanel({
     onParamsChange,
     drafts: notebookDrafts,
     onDraftsChange,
+    newParam,
     typedSupported = false,
+    onClose,
+    closeRef,
 }: ParamsPanelProps) {
     const {t} = useTranslation();
-    const [isExpanded, setIsExpanded] = useState(params.length > 0);
+    const [ownAddition] = useState(createNewParamDraft);
+    const addition = newParam ?? ownAddition;
+    const [isExpanded, setIsExpanded] = useState(() => {
+        const {name, value} = addition.getSnapshot();
+        return params.length > 0 || !!name || !!value;
+    });
     const [ownDrafts, setOwnDrafts] = useState<ParamDrafts>({});
     const drafts = notebookDrafts ?? ownDrafts;
     const setDrafts = onDraftsChange ?? setOwnDrafts;
     const hasPending = hasPendingParamDrafts(params, drafts);
 
     return (
-        <div className="mx-4 mb-3">
+        <div className="notebook-params mx-4 mb-3">
             <div className="flex items-center gap-2 flex-wrap mb-1">
                 <button
                     type="button"
-                    onClick={() => setIsExpanded((v) => !v)}
-                    aria-expanded={isExpanded}
-                    className="flex items-center gap-1.5 text-[11px] text-muted hover:text-secondary transition-colors"
+                    onClick={onClose ?? (() => setIsExpanded((v) => !v))}
+                    aria-label={onClose ? t('common.close') : undefined}
+                    aria-expanded={onClose ? undefined : isExpanded}
+                    ref={closeRef}
+                    className="flex items-center gap-1.5 text-[11px] text-muted hover:text-secondary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 >
                     <Variable size={12} />
                     <span className="font-semibold uppercase">
@@ -398,6 +420,7 @@ export function ParamsPanel({
                             {params.length}
                         </span>
                     )}
+                    {onClose && <X size={14} />}
                 </button>
                 {hasPending && (
                     <>
@@ -418,7 +441,10 @@ export function ParamsPanel({
                         </button>
                         <button
                             type="button"
-                            onClick={() => setDrafts({})}
+                            onClick={() => {
+                                setDrafts({});
+                                addition.set({name: '', value: ''});
+                            }}
                             className={`${ACTION_CLASS} text-muted hover:text-secondary border border-strong`}
                         >
                             {t('editor.notebook.params.discard')}
@@ -427,7 +453,7 @@ export function ParamsPanel({
                 )}
             </div>
 
-            {isExpanded && (
+            {(onClose || isExpanded) && (
                 <div className="bg-elevated border border-default rounded-lg p-2 space-y-1.5">
                     {params.map((param) => (
                         <ParamRow
@@ -447,6 +473,7 @@ export function ParamsPanel({
                         />
                     ))}
                     <AddParamForm
+                        store={addition}
                         onAdd={(name, value) => {
                             onParamsChange(addParam(params, createParam(name, value)));
                             setDrafts(withoutParamDraft(drafts, name));

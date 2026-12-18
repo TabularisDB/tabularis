@@ -5,12 +5,19 @@ import {
     getBarCategoryGap,
     MAX_CHART_POINTS,
     MAX_CHART_SERIES,
+    MAX_PIE_SLICES,
+    RESULT_CHART_TYPES,
     buildTemporalFormatters,
     formatChartCount,
+    formatChartShare,
     formatChartTick,
     formatChartValue,
+    getChartTypeUnavailableReason,
     getSeriesDash,
+    getSeriesShape,
     getSeriesSlots,
+    shapePieSlices,
+    toScatterPoints,
     truncateChartLabel,
     ROW_NUMBER,
     buildDefaultResultChartConfig,
@@ -26,9 +33,20 @@ import {
     isNumericValue,
     isTemporalValue,
     reconcileResultChartConfig,
+    barValueLabelsFit,
+    getBarValueLabelColor,
+    getBarValueLabelGap,
+    getBarValueLabelWidth,
     setChartLabelColumn,
     shapeResultChartData,
     toggleChartValueColumn,
+    DEFAULT_HISTOGRAM_BINS,
+    MAX_HISTOGRAM_BINS,
+    MIN_HISTOGRAM_BINS,
+    buildResultHistogram,
+    clampHistogramBins,
+    formatHistogramBin,
+    formatHistogramTicks,
     type ResultChartConfig,
 } from '@/utils/resultChart';
 import type {QueryResult} from '@/types/editor';
@@ -60,6 +78,19 @@ const monthly = makeResult(
 );
 
 describe('resultChart', () => {
+    describe('RESULT_CHART_TYPES', () => {
+        it('offers bar, line, area, scatter and pie charts', () => {
+            expect(RESULT_CHART_TYPES).toEqual([
+                'bar',
+                'line',
+                'area',
+                'scatter',
+                'pie',
+                'histogram',
+            ]);
+        });
+    });
+
     describe('isNumericValue', () => {
         it('accepts finite numbers, bigints and numeric strings', () => {
             expect(isNumericValue(42)).toBe(true);
@@ -223,6 +254,198 @@ describe('resultChart', () => {
         });
     });
 
+    describe('getChartTypeUnavailableReason', () => {
+        // sales: id 0, region 1, revenue 2, cost 3
+        const byRegion: ResultChartConfig = {
+            type: 'bar',
+            labelIndex: 1,
+            valueIndices: [2, 3],
+            columns: sales.columns,
+        };
+
+        it('draws any config as bars, lines or areas', () => {
+            for (const type of ['bar', 'line', 'area'] as const) {
+                expect(getChartTypeUnavailableReason(type, byRegion, sales)).toBeNull();
+                expect(
+                    getChartTypeUnavailableReason(
+                        type,
+                        {...byRegion, labelIndex: ROW_NUMBER},
+                        sales,
+                    ),
+                ).toBeNull();
+            }
+        });
+
+        describe('scatter', () => {
+            it('plots a numeric X column against the Y columns', () => {
+                const byCost = {...byRegion, labelIndex: 3, valueIndices: [2, 0]};
+                expect(getChartTypeUnavailableReason('scatter', byCost, sales)).toBeNull();
+                // monthly: orders (with a NULL) on X, revenue as DECIMAL strings on Y.
+                const byOrders = {
+                    ...byRegion,
+                    labelIndex: 1,
+                    valueIndices: [2],
+                    columns: monthly.columns,
+                };
+                expect(getChartTypeUnavailableReason('scatter', byOrders, monthly)).toBeNull();
+            });
+
+            it('needs a numeric X column', () => {
+                expect(getChartTypeUnavailableReason('scatter', byRegion, sales)).toBe(
+                    'scatterNoNumericX',
+                );
+                const byMonth = {...byRegion, labelIndex: 0, valueIndices: [1]};
+                expect(getChartTypeUnavailableReason('scatter', byMonth, monthly)).toBe(
+                    'scatterNoNumericX',
+                );
+            });
+
+            it('does not treat the row number or an all-NULL column as a numeric X', () => {
+                expect(
+                    getChartTypeUnavailableReason(
+                        'scatter',
+                        {...byRegion, labelIndex: ROW_NUMBER},
+                        sales,
+                    ),
+                ).toBe('scatterNoNumericX');
+                const result = makeResult(
+                    ['note', 'a'],
+                    [
+                        [null, 1],
+                        [null, 2],
+                    ],
+                );
+                expect(
+                    getChartTypeUnavailableReason(
+                        'scatter',
+                        {...byRegion, labelIndex: 0, valueIndices: [1]},
+                        result,
+                    ),
+                ).toBe('scatterNoNumericX');
+            });
+
+            it('needs a row with a value on X and on a Y column', () => {
+                const config: ResultChartConfig = {
+                    type: 'scatter',
+                    labelIndex: 0,
+                    valueIndices: [1],
+                    columns: ['x', 'y'],
+                };
+                const unpaired = makeResult(
+                    ['x', 'y'],
+                    [
+                        [1, null],
+                        [null, 2],
+                    ],
+                );
+                expect(getChartTypeUnavailableReason('scatter', config, unpaired)).toBe(
+                    'scatterNoPairs',
+                );
+                const onePair = makeResult(
+                    ['x', 'y'],
+                    [
+                        [1, null],
+                        [null, 2],
+                        [3, 4],
+                    ],
+                );
+                expect(getChartTypeUnavailableReason('scatter', config, onePair)).toBeNull();
+            });
+
+            it('draws when any one Y column has a pair', () => {
+                const result = makeResult(
+                    ['x', 'a', 'b'],
+                    [
+                        [1, null, 5],
+                        [null, 2, null],
+                    ],
+                );
+                const config: ResultChartConfig = {
+                    type: 'scatter',
+                    labelIndex: 0,
+                    valueIndices: [1, 2],
+                    columns: result.columns,
+                };
+                expect(getChartTypeUnavailableReason('scatter', config, result)).toBeNull();
+                expect(
+                    getChartTypeUnavailableReason(
+                        'scatter',
+                        {...config, valueIndices: [1]},
+                        result,
+                    ),
+                ).toBe('scatterNoPairs');
+            });
+        });
+
+        describe('pie', () => {
+            const regions = (values: unknown[]) =>
+                makeResult(
+                    ['region', 'revenue'],
+                    values.map((v, i) => [`r${i}`, v]),
+                );
+            const pie = (result: QueryResult, maxSlices?: number) =>
+                getChartTypeUnavailableReason(
+                    'pie',
+                    {type: 'pie', labelIndex: 0, valueIndices: [1], columns: result.columns},
+                    result,
+                    maxSlices,
+                );
+
+            it('shows one label column and one value column', () => {
+                expect(
+                    getChartTypeUnavailableReason('pie', {...byRegion, valueIndices: [2]}, sales),
+                ).toBeNull();
+                expect(pie(regions([10, 20, 30]))).toBeNull();
+            });
+
+            it('shows a single value column', () => {
+                expect(getChartTypeUnavailableReason('pie', byRegion, sales)).toBe(
+                    'pieSeveralValues',
+                );
+                // Checked first: a negative value in another column is not the problem to fix.
+                const mixed = makeResult(['region', 'a', 'b'], [['North', -1, 2]]);
+                expect(
+                    getChartTypeUnavailableReason(
+                        'pie',
+                        {type: 'pie', labelIndex: 0, valueIndices: [1, 2], columns: mixed.columns},
+                        mixed,
+                    ),
+                ).toBe('pieSeveralValues');
+            });
+
+            it('refuses negative values', () => {
+                expect(pie(regions([10, -5, 30]))).toBe('pieNotPositive');
+                expect(pie(regions(['10.5', '-0.25']))).toBe('pieNotPositive');
+            });
+
+            it('needs at least one value above zero', () => {
+                expect(pie(regions([0, 0, null]))).toBe('pieNotPositive');
+            });
+
+            it('gives NULLs and zeros no slice', () => {
+                const values = [1, null, 0, 2, 3, 4, 5, 6, 7, 8];
+                expect(values.filter((v) => typeof v === 'number' && v > 0)).toHaveLength(
+                    MAX_PIE_SLICES,
+                );
+                expect(pie(regions(values))).toBeNull();
+            });
+
+            it('refuses more slices than it can colour apart', () => {
+                const values = Array.from({length: MAX_PIE_SLICES + 1}, (_, i) => i + 1);
+                expect(pie(regions(values))).toBe('pieTooManySlices');
+                expect(pie(regions([1, 2, 3]), 2)).toBe('pieTooManySlices');
+                expect(pie(regions([1, 2]), 2)).toBeNull();
+            });
+
+            it('looks only at the rows a chart can plot', () => {
+                const values: unknown[] = Array.from({length: MAX_CHART_POINTS}, () => 0);
+                values[0] = 1;
+                values.push(-1);
+                expect(pie(regions(values))).toBeNull();
+            });
+        });
+    });
+
     describe('getSoleValueColumn', () => {
         it('returns the only numeric column, or null when there are several', () => {
             expect(getSoleValueColumn(makeResult(['region', 'n'], [['North', 4]]))).toBe(1);
@@ -333,6 +556,13 @@ describe('resultChart', () => {
                 valueIndices: [2, 0],
                 columns: changed.columns,
             });
+        });
+
+        it('keeps the bar value labels setting when columns move', () => {
+            const changed = makeResult(['cost', 'region', 'revenue'], [[1, 'North', 2]]);
+            expect(
+                reconcileResultChartConfig({...stored, showValues: true}, changed)?.showValues,
+            ).toBe(true);
         });
 
         it('drops value columns that disappeared', () => {
@@ -446,6 +676,16 @@ describe('resultChart', () => {
 
         it('never removes the last column', () => {
             expect(toggleChartValueColumn(config, 2)).toBe(config);
+        });
+
+        it('swaps the only column of a pie instead of adding one', () => {
+            const pie: ResultChartConfig = {...config, type: 'pie'};
+            expect(toggleChartValueColumn(pie, 3)).toEqual({...pie, valueIndices: [3]});
+            expect(toggleChartValueColumn(pie, 2)).toBe(pie);
+            // A pie switched from a chart with several columns keeps the one picked.
+            const several: ResultChartConfig = {...pie, valueIndices: [2, 3]};
+            expect(toggleChartValueColumn(several, 2).valueIndices).toEqual([2]);
+            expect(toggleChartValueColumn(several, 0, 1).valueIndices).toEqual([0]);
         });
 
         it('never goes past the series limit', () => {
@@ -700,6 +940,78 @@ describe('resultChart', () => {
         });
     });
 
+    describe('toScatterPoints', () => {
+        const key = chartSeriesKey(1);
+
+        it('gives every point its X as a number', () => {
+            const data = [
+                {label: '1.5', [key]: 10},
+                {label: '-2', [key]: 0},
+                {label: '1200.50', [key]: 7},
+            ];
+            expect(toScatterPoints(data, key)).toEqual([
+                {label: '1.5', [key]: 10, xValue: 1.5},
+                {label: '-2', [key]: 0, xValue: -2},
+                {label: '1200.50', [key]: 7, xValue: 1200.5},
+            ]);
+        });
+
+        it('leaves out points with a NULL on either axis instead of placing them at 0', () => {
+            const data = [
+                {label: '', [key]: 4},
+                {label: '3', [key]: null},
+                {label: '5', [key]: 6},
+            ];
+            expect(toScatterPoints(data, key)).toEqual([{label: '5', [key]: 6, xValue: 5}]);
+        });
+
+        it('builds its points from the shaped result rows', () => {
+            const config: ResultChartConfig = {
+                type: 'scatter',
+                labelIndex: 3,
+                valueIndices: [2],
+                columns: sales.columns,
+            };
+            const revenue = chartSeriesKey(2);
+            const points = toScatterPoints(shapeResultChartData(sales, config), revenue);
+            expect(points.map((p) => [p.xValue, p[revenue]])).toEqual([
+                [40, 100],
+                [80, 200],
+                [60, 150],
+            ]);
+        });
+    });
+
+    describe('shapePieSlices', () => {
+        it('gives each positive value a slice with its share, in row order', () => {
+            const data = [
+                {label: 'North', v: 30},
+                {label: 'South', v: 10},
+                {label: 'East', v: 60},
+            ];
+            expect(shapePieSlices(data, 'v')).toEqual([
+                {label: 'North', value: 30, share: 0.3},
+                {label: 'South', value: 10, share: 0.1},
+                {label: 'East', value: 60, share: 0.6},
+            ]);
+        });
+
+        it('gives NULLs, zeros and negative values no slice', () => {
+            const data = [
+                {label: 'a', v: null},
+                {label: 'b', v: 0},
+                {label: 'c', v: -4},
+                {label: 'd', v: 2},
+                {label: 'e', v: 6},
+            ];
+            expect(shapePieSlices(data, 'v')).toEqual([
+                {label: 'd', value: 2, share: 0.25},
+                {label: 'e', value: 6, share: 0.75},
+            ]);
+            expect(shapePieSlices([{label: 'a', v: 0}], 'v')).toEqual([]);
+        });
+    });
+
     describe('getSeriesSlots', () => {
         it('assigns slots by column, id-like columns last, skipping X', () => {
             // sales: id 0, region 1, revenue 2, cost 3
@@ -720,6 +1032,23 @@ describe('resultChart', () => {
             expect(getSeriesDash(0)).toBeUndefined();
             expect(getSeriesDash(1)).toMatch(/\d/);
             expect(getSeriesDash(1)).not.toBe(getSeriesDash(2));
+        });
+    });
+
+    describe('getSeriesShape', () => {
+        it('starts with a circle and gives every series up to the limit its own shape', () => {
+            expect(getSeriesShape(0)).toBe('circle');
+            const shapes = Array.from({length: MAX_CHART_SERIES}, (_, i) => getSeriesShape(i));
+            expect(new Set(shapes).size).toBe(MAX_CHART_SERIES);
+        });
+    });
+
+    describe('formatChartShare', () => {
+        it('formats a share as a percentage for the locale', () => {
+            expect(formatChartShare(0.425, 'en')).toBe('42.5%');
+            expect(formatChartShare(1 / 3, 'en')).toBe('33.3%');
+            expect(formatChartShare(0.425, 'de')).toMatch(/^42,5\s%$/);
+            expect(formatChartShare(0.5, 'not a locale!')).toBe('50%');
         });
     });
 
@@ -846,8 +1175,346 @@ describe('resultChart', () => {
             expect(barWidth).toBeCloseTo(MAX_BAR_SIZE);
         });
 
+        it('makes room for a wider gap between the bars of one category', () => {
+            // Value labels spread the bars 10px apart: 24 + 10 + 24 = 58px of a 100px band.
+            const gap = getBarCategoryGap(600, 6, 2, 10) as number;
+            expect((100 - 2 * gap - 10) / 2).toBeCloseTo(MAX_BAR_SIZE);
+        });
+
         it('keeps some air when bars would be narrower than the cap', () => {
             expect(getBarCategoryGap(600, 60, 3)).toBeCloseTo(1);
+        });
+    });
+
+    describe('histogram (#1862)', () => {
+        const column = (values: unknown[]): QueryResult => ({
+            columns: ['v'],
+            rows: values.map((v) => [v]),
+            affected_rows: 0,
+        });
+        const counts = (values: unknown[], bins: number) =>
+            buildResultHistogram(column(values), 0, bins).bins.map((b) => b.count);
+
+        describe('values exactly on a boundary', () => {
+            it('counts an inner boundary in the interval that starts there', () => {
+                // 0..100 in 10 intervals: every multiple of 10 is a boundary.
+                const h = buildResultHistogram(column([0, 10, 20, 50, 90, 100]), 0, 10);
+                expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1, 0, 0, 1, 0, 0, 0, 2]);
+            });
+
+            it('counts the maximum in the last interval, which is closed', () => {
+                const h = buildResultHistogram(column([0, 5, 10]), 0, 2);
+                expect(h.bins).toMatchObject([
+                    {start: 0, end: 5, count: 1, last: false},
+                    {start: 5, end: 10, count: 2, last: true},
+                ]);
+            });
+
+            it('places decimal boundaries where the labels say, despite float error', () => {
+                // (0.3 - 0) / 0.1 is 2.9999999999999996, so floor() alone would put 0.3 in [0.2, 0.3).
+                const values = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+                const h = buildResultHistogram(column(values), 0, 10);
+                expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
+                for (const v of values) {
+                    const bin = h.bins.find(
+                        (b) => v >= b.start && (b.last ? v <= b.end : v < b.end),
+                    );
+                    expect(bin).toBeDefined();
+                }
+            });
+
+            it('handles boundaries on both sides of zero', () => {
+                // -10..10 in 4 intervals of 5: -5, 0 and 5 start an interval.
+                expect(counts([-10, -5, 0, 5, 10], 4)).toEqual([1, 1, 1, 2]);
+                expect(counts([-10, -5.0001, -5, -0.0001, 0], 2)).toEqual([2, 3]);
+            });
+
+            it('labels which ends an interval holds', () => {
+                const [first, last] = buildResultHistogram(column([0, 5, 10]), 0, 2).bins;
+                expect(formatHistogramBin(first, 'en')).toBe('[0, 5)');
+                expect(formatHistogramBin(last, 'en')).toBe('[5, 10]');
+                // A decimal comma would blur the ends.
+                expect(formatHistogramBin({...first, end: 0.5}, 'de')).toBe('[0; 0,5)');
+            });
+        });
+
+        it('keeps every interval label and tick distinct, however narrow', () => {
+            const tenths = (lo: number, hi: number) =>
+                buildResultHistogram(
+                    column(Array.from({length: 11}, (_, i) => lo + ((hi - lo) * i) / 10)),
+                    0,
+                    10,
+                ).bins;
+            for (const bins of [tenths(0, 0.001), tenths(1_000_000, 1_000_010), tenths(0, 1e-9)]) {
+                const labels = bins.map((b) => formatHistogramBin(b, 'en'));
+                expect(new Set(labels).size).toBe(10);
+                expect(new Set(formatHistogramTicks(bins, 'en')).size).toBe(10);
+            }
+            expect(formatHistogramBin(tenths(0, 0.001)[1], 'en')).toBe('[0.0001, 0.0002)');
+            expect(formatHistogramTicks(tenths(1_000_000, 1_000_010), 'en')[1]).toBe('1000001');
+            // Grouping commas would read as the separator.
+            expect(formatHistogramBin(tenths(1000, 5000)[0], 'en')).toBe('[1000, 1400)');
+            // Compact ticks when they stay distinct.
+            expect(formatHistogramTicks(tenths(1000, 5000), 'en')[1]).toBe('1.4K');
+        });
+
+        it('splits ranges wider than the largest double', () => {
+            for (const values of [
+                [-1e308, 1e308],
+                [0, 1e308],
+                [-1.7e308, 0, 1.7e308],
+            ]) {
+                const h = buildResultHistogram(column(values), 0, 10);
+                const edges = [h.bins[0].start, ...h.bins.map((b) => b.end)];
+                for (const edge of edges) expect(Number.isFinite(edge)).toBe(true);
+                for (let i = 1; i < edges.length; i++)
+                    expect(edges[i]).toBeGreaterThan(edges[i - 1]);
+                expect(h.bins[0].count).toBe(1);
+                expect(h.bins[9].count).toBe(1);
+                expect(h.bins.reduce((sum, b) => sum + b.count, 0)).toBe(values.length);
+            }
+        });
+
+        it('keeps the edges of a range only a few doubles wide, with no empty-width intervals', () => {
+            for (const values of [
+                [0.123456789, 0.12345678900000001],
+                [0, 5e-324],
+                [1, 1 + 1e-15],
+            ]) {
+                const h = buildResultHistogram(column(values), 0, 10);
+                const last = h.bins[h.bins.length - 1];
+                expect(h.bins[0].start).toBe(values[0]);
+                expect(last.end).toBe(values[1]);
+                for (const bin of h.bins) expect(bin.end).toBeGreaterThan(bin.start);
+                // Two neighbouring doubles leave one interval, holding both.
+                expect(h.bins.map((b) => b.count)).toEqual(
+                    h.bins.length === 1 ? [2] : [1, ...Array(h.bins.length - 2).fill(0), 1],
+                );
+                expect(last.last).toBe(true);
+            }
+        });
+
+        it('labels the exact boundary the counting used', () => {
+            // 1/3 is printed as 0.3333, so the boundary is 0.3333 itself and 0.3333 starts the second interval.
+            const h = buildResultHistogram(column([0, 0.3333, 1]), 0, 3);
+            expect(h.bins.map((b) => formatHistogramBin(b, 'en'))).toEqual([
+                '[0, 0.3333)',
+                '[0.3333, 0.6667)',
+                '[0.6667, 1]',
+            ]);
+            expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1]);
+            // The ends round outwards, so the minimum and maximum stay inside the labels.
+            const ends = buildResultHistogram(column([0.123456, 0.987654]), 0, 2).bins;
+            expect(ends.map((b) => formatHistogramBin(b, 'en'))).toEqual([
+                '[0.1234, 0.5556)',
+                '[0.5556, 0.9877]',
+            ]);
+        });
+
+        it('prints every edge in full when a rounded interval is a little narrower', () => {
+            // 0..0.09995 in 10 intervals rounds to edges like 0.01999 and 0.02999,
+            // one 0.01 wide: its width alone would print them as 0.02 and 0.03.
+            const h = buildResultHistogram(column([0, 0.09995]), 0, 10);
+            for (const bin of h.bins) {
+                const [start, end] = formatHistogramBin(bin, 'en').slice(1, -1).split(', ');
+                expect([Number(start), Number(end)]).toEqual([bin.start, bin.end]);
+            }
+            expect(formatHistogramBin(h.bins[2], 'en')).toBe('[0.01999, 0.02999)');
+        });
+
+        it('prints tiny edges in full in scientific notation too', () => {
+            const h = buildResultHistogram(column([0, 9.995e-23]), 0, 10);
+            expect(formatHistogramBin(h.bins[2], 'en')).toBe('[1.999E-23, 2.999E-23)');
+        });
+
+        it('labels very small ranges in scientific notation', () => {
+            const h = buildResultHistogram(column([0, 5e-23, 1e-22]), 0, 3);
+            const labels = h.bins.map((b) => formatHistogramBin(b, 'en'));
+            expect(labels).toEqual(['[0, 3.33E-23)', '[3.33E-23, 6.67E-23)', '[6.67E-23, 1E-22]']);
+            expect(new Set(formatHistogramTicks(h.bins, 'en')).size).toBe(3);
+            expect(h.bins.map((b) => b.count)).toEqual([1, 1, 1]);
+        });
+
+        it('counts every included value exactly once', () => {
+            const values = Array.from({length: 997}, (_, i) => ((i * 7919) % 1000) / 7 - 50);
+            const h = buildResultHistogram(column(values), 0, 13);
+            expect(h.included).toBe(997);
+            expect(h.bins.reduce((sum, b) => sum + b.count, 0)).toBe(997);
+            expect(h.bins).toHaveLength(13);
+        });
+
+        it('skips NULLs and values that are not finite numbers', () => {
+            const h = buildResultHistogram(column([1, null, undefined, '1e999', 'abc', 2]), 0, 2);
+            expect(h.included).toBe(2);
+            expect(h.skipped).toBe(4);
+            expect(h.bins.map((b) => b.count)).toEqual([1, 1]);
+        });
+
+        it('reads exact numerics sent as strings and bigints', () => {
+            expect(counts(['1', '2.0', BigInt(3)], 3)).toEqual([1, 1, 1]);
+        });
+
+        it('gives a constant column a single interval', () => {
+            const h = buildResultHistogram(column([7, 7, null, 7]), 0, 10);
+            expect(h.bins).toMatchObject([{start: 7, end: 7, count: 3, last: true}]);
+            expect(formatHistogramBin(h.bins[0], 'en')).toBe('[7, 7]');
+        });
+
+        it('has no intervals when nothing can be counted', () => {
+            const h = buildResultHistogram(column([null, '1e999']), 0, 10);
+            expect(h).toEqual({bins: [], included: 0, skipped: 2});
+        });
+
+        it('only reads the rows a chart plots', () => {
+            const values = [...Array.from({length: MAX_CHART_POINTS}, () => 1), 1_000_000];
+            const h = buildResultHistogram(column(values), 0, 10);
+            expect(h.included).toBe(MAX_CHART_POINTS);
+            expect(h.bins).toHaveLength(1);
+        });
+
+        it('keeps the bin count whole and in range', () => {
+            expect(clampHistogramBins(undefined)).toBe(DEFAULT_HISTOGRAM_BINS);
+            expect(clampHistogramBins(Number.NaN)).toBe(DEFAULT_HISTOGRAM_BINS);
+            expect(clampHistogramBins(0)).toBe(MIN_HISTOGRAM_BINS);
+            expect(clampHistogramBins(-4)).toBe(MIN_HISTOGRAM_BINS);
+            expect(clampHistogramBins(7.6)).toBe(8);
+            expect(clampHistogramBins(10_000)).toBe(MAX_HISTOGRAM_BINS);
+            // A stored config out of range is drawn with a safe count.
+            expect(buildResultHistogram(column([0, 1]), 0, 1e6).bins).toHaveLength(
+                MAX_HISTOGRAM_BINS,
+            );
+        });
+
+        describe('config', () => {
+            const result: QueryResult = {
+                columns: ['region', 'latency', 'size', 'email'],
+                rows: [
+                    ['a', 1, 10, 5],
+                    ['b', 2, null, 6],
+                ],
+                affected_rows: 0,
+            };
+            const config: ResultChartConfig = {
+                type: 'histogram',
+                labelIndex: 0,
+                valueIndices: [1],
+                columns: result.columns,
+                bins: 12,
+            };
+
+            it('keeps the bin count when columns move', () => {
+                const moved = {
+                    ...result,
+                    columns: ['latency', 'region', 'size', 'email'],
+                    rows: result.rows.map(([region, latency, ...rest]) => [
+                        latency,
+                        region,
+                        ...rest,
+                    ]),
+                };
+                expect(reconcileResultChartConfig(config, moved)).toEqual({
+                    ...config,
+                    labelIndex: 1,
+                    valueIndices: [0],
+                    columns: moved.columns,
+                });
+            });
+
+            it('swaps the counted column instead of adding one', () => {
+                expect(toggleChartValueColumn(config, 2).valueIndices).toEqual([2]);
+                expect(toggleChartValueColumn(config, 1)).toBe(config);
+            });
+
+            it('can count the column that was on the X axis', () => {
+                const onX = {...config, labelIndex: 2};
+                expect(toggleChartValueColumn(onX, 2)).toEqual({
+                    ...onX,
+                    labelIndex: ROW_NUMBER,
+                    valueIndices: [2],
+                });
+            });
+
+            it('says why a histogram cannot be drawn', () => {
+                expect(getChartTypeUnavailableReason('histogram', config, result)).toBeNull();
+                expect(
+                    getChartTypeUnavailableReason(
+                        'histogram',
+                        {...config, valueIndices: [1, 2]},
+                        result,
+                    ),
+                ).toBe('histogramSeveralValues');
+                expect(
+                    getChartTypeUnavailableReason(
+                        'histogram',
+                        {...config, valueIndices: [3]},
+                        result,
+                        MAX_PIE_SLICES,
+                        new Set([3]),
+                    ),
+                ).toBe('histogramMasked');
+                const infinite = {...result, rows: [['a', '1e999', 1, 1]]};
+                expect(getChartTypeUnavailableReason('histogram', config, infinite)).toBe(
+                    'histogramNoValues',
+                );
+                // Masking only limits the histogram: a bar chart is unchanged here.
+                expect(
+                    getChartTypeUnavailableReason(
+                        'bar',
+                        config,
+                        result,
+                        MAX_PIE_SLICES,
+                        new Set([1]),
+                    ),
+                ).toBeNull();
+            });
+        });
+    });
+
+    describe('bar value labels', () => {
+        const points = [
+            {label: 'a', v: 1200, w: -5},
+            {label: 'b', v: null, w: 0},
+        ];
+
+        it('measures the widest locale-formatted value, skipping NULLs', () => {
+            // "1,200" is 5 characters: 5 * 6 + 4.
+            expect(getBarValueLabelWidth(points, ['v', 'w'], 'en')).toBe(34);
+            expect(getBarValueLabelWidth([{label: 'a', v: 1234567.5}], ['v'], 'en')).toBe(70);
+            expect(getBarValueLabelWidth([{label: 'a', v: null}], ['v'], 'en')).toBe(4);
+        });
+
+        it('spreads grouped bars to a label width between centres', () => {
+            expect(getBarValueLabelGap(34)).toBe(10);
+            expect(getBarValueLabelGap(16)).toBe(BAR_GAP);
+        });
+
+        it('fits one label per series in each category band', () => {
+            // 2 categories of 200px: two 34px labels, bars 24 + 10 + 24 = 58px.
+            expect(barValueLabelsFit(400, 2, 2, 34)).toBe(true);
+            // 2 categories of 60px: two labels need 68px.
+            expect(barValueLabelsFit(120, 2, 2, 34)).toBe(false);
+            // One series: the label only has to fit its band.
+            expect(barValueLabelsFit(68, 2, 1, 34)).toBe(true);
+            expect(barValueLabelsFit(66, 2, 1, 34)).toBe(false);
+            // A single bar narrower than MAX_BAR_SIZE still takes a short label.
+            expect(barValueLabelsFit(536, 20, 1, 16)).toBe(true);
+        });
+
+        it('keeps the spread group inside the band margins', () => {
+            // Band 100px: labels 3 * 30 = 90 fit, but bars 3 * 24 + 2 * 6 = 84 > 80.
+            expect(barValueLabelsFit(100, 1, 3, 30)).toBe(false);
+        });
+
+        it('uses the series colour only when it passes AA on the surface', () => {
+            expect(getBarValueLabelColor('#ffcc00', '#000000', '#eeeeee')).toBe('#ffcc00');
+            expect(getBarValueLabelColor('#222222', '#000000', '#eeeeee')).toBe('#eeeeee');
+            // Not a hex colour: contrast unknown, so the text colour.
+            expect(getBarValueLabelColor('var(--x)', '#000000', '#eeeeee')).toBe('#eeeeee');
+        });
+
+        it('does not fit before the plot is measured', () => {
+            expect(barValueLabelsFit(0, 2, 1, 34)).toBe(false);
+            expect(barValueLabelsFit(400, 0, 1, 34)).toBe(false);
         });
     });
 });

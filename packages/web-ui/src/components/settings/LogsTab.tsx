@@ -1,4 +1,5 @@
 import {useState, useEffect, useCallback} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {Trash2, FileDown, RotateCcw, ChevronDown, ChevronRight} from 'lucide-react';
 import clsx from 'clsx';
@@ -220,17 +221,20 @@ export function LogsTab() {
             <SettingSection title={t('settings.logs')}>
                 <div className="flex items-center justify-end gap-2 py-2">
                     <span className="text-sm text-secondary">{t('settings.filterByLevel')}:</span>
-                    <select
+                    <Select
+                        ariaLabel={t('settings.filterByLevel')}
                         value={levelFilter}
-                        onChange={(e) => setLevelFilter(e.target.value)}
-                        className="bg-base border border-strong rounded px-3 py-1.5 text-sm text-primary focus:outline-none focus:border-focus"
-                    >
-                        <option value="">{t('settings.allLevels')}</option>
-                        <option value="DEBUG">{t('settings.debug')}</option>
-                        <option value="INFO">{t('settings.info')}</option>
-                        <option value="WARN">{t('settings.warn')}</option>
-                        <option value="ERROR">{t('settings.error')}</option>
-                    </select>
+                        onChange={setLevelFilter}
+                        options={['', 'DEBUG', 'INFO', 'WARN', 'ERROR']}
+                        labels={{
+                            '': t('settings.allLevels'),
+                            DEBUG: t('settings.debug'),
+                            INFO: t('settings.info'),
+                            WARN: t('settings.warn'),
+                            ERROR: t('settings.error'),
+                        }}
+                        className="min-w-[8rem]"
+                    />
                 </div>
 
                 <div className="bg-base border border-default rounded-lg overflow-hidden">

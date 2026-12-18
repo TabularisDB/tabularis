@@ -1,5 +1,6 @@
 import {SlotAnchor} from '@/components/ui/SlotAnchor';
 import {useState, useEffect, useRef, useCallback, useMemo} from 'react';
+import {clearAutocompleteCache} from '@/utils/autocomplete';
 import {copyTextToClipboard} from '@/utils/clipboard';
 import {useNavigate} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
@@ -44,6 +45,7 @@ import {
     BookOpen,
     FolderTree,
     UsersRound,
+    Activity,
     Folder,
     FolderOpen,
     FolderPlus,
@@ -54,6 +56,8 @@ import {
     History,
     FileDown,
     FileUp,
+    Sparkles,
+    Type,
 } from 'lucide-react';
 import {bindPlatformConfirm} from '@/platform/dialogs';
 import {saveSqlFile} from '@/utils/sqlFileTransfer';
@@ -92,6 +96,7 @@ import type {SchemaObjectDetails} from '@/types/schemaObjectDetails';
 import {CreateIndexModal} from '@/components/modals/CreateIndexModal';
 import {CreateForeignKeyModal} from '@/components/modals/CreateForeignKeyModal';
 import {GenerateSQLModal} from '@/components/modals/GenerateSQLModal';
+import {GenerateTestRowsModal} from '@/components/modals/GenerateTestRowsModal';
 import {DumpDatabaseModal} from '@/components/modals/DumpDatabaseModal';
 import {ImportDatabaseModal} from '@/components/modals/ImportDatabaseModal';
 import {TableTransferModal} from '@/components/modals/TableTransferModal';
@@ -124,6 +129,7 @@ import {SidebarTriggerItem} from './sidebar/SidebarTriggerItem';
 import {QueryHistorySection} from './sidebar/QueryHistorySection';
 import {SidebarPinnedGroup} from './sidebar/SidebarPinnedGroup';
 import {useExplorerPins} from '@/hooks/useExplorerPins';
+import {useTableDecorations} from '@/hooks/useTableDecorations';
 import {resolvePins, type PinnedObject} from '@/utils/explorerPins';
 import {NotebooksSection} from './sidebar/NotebooksSection';
 import {LinkedFoldersSection} from './sidebar/LinkedFoldersSection';
@@ -136,6 +142,7 @@ import {
 } from '@/utils/linkedFolders';
 import {
     renameNotebook,
+    isNotebookDeleting,
     deleteNotebook,
     listNotebooks,
     NOTEBOOKS_CHANGED_EVENT,
@@ -165,6 +172,7 @@ import {
     supportsManageTables,
     supportsTableExport,
     supportsTableImport,
+    supportsTransactionalBatch,
 } from '@/utils/driverCapabilities';
 import {
     appendCreatedName,
@@ -274,6 +282,22 @@ export const ExplorerSidebar = ({
         }
     };
 
+    const openServerSessions = () => {
+        if (!activeConnectionId) return;
+        const existing = tabs.find(
+            (tab) => tab.type === 'sessions' && tab.connectionId === activeConnectionId,
+        );
+        if (existing) {
+            setActiveTabId(existing.id);
+        } else {
+            addTab({
+                type: 'sessions',
+                title: t('serverSessions.tabTitle'),
+                connectionId: activeConnectionId!,
+            });
+        }
+    };
+
     // Accent color for a connection, matching the tinted editor tab bar / split
     // panel headers. Falls back to the driver manifest color.
     const accentForConnection = (connId: string) => {
@@ -321,6 +345,17 @@ export const ExplorerSidebar = ({
         activeCapabilities ?? activeDriver,
     );
     const [schemaVersion, setSchemaVersion] = useState(0);
+    // A bump says the schema changed: a key, an index or a column created or
+    // dropped here, or DDL run from a SQL console (`schema-changed`, below).
+    // Completion must not go on serving the columns and foreign keys it cached
+    // before. Only a new version clears, not mounting and not the explorer
+    // moving to another connection.
+    const clearedSchemaVersion = useRef(schemaVersion);
+    useEffect(() => {
+        if (clearedSchemaVersion.current === schemaVersion) return;
+        clearedSchemaVersion.current = schemaVersion;
+        if (activeConnectionId) clearAutocompleteCache(activeConnectionId);
+    }, [schemaVersion, activeConnectionId]);
     const sidebarBodyRef = useRef<HTMLDivElement>(null);
     const [schemaErrorExpanded, setSchemaErrorExpanded] = useState(false);
     const {copied: schemaErrorCopied, copy: copySchemaError} = useCopyFeedback(1500);
@@ -329,6 +364,7 @@ export const ExplorerSidebar = ({
         useConnectionLayoutContext();
 
     const [contextMenu, setContextMenu] = useState<{
+        connectionId: string | null;
         x: number;
         y: number;
         type: string;
@@ -415,6 +451,7 @@ export const ExplorerSidebar = ({
     };
     const [tableFilter, setTableFilter] = useState('');
     const [favoritesFilter, setFavoritesFilter] = useState('');
+    const [favoritesNamesOnly, setFavoritesNamesOnly] = useState(false);
     const [refreshingMatView, setRefreshingMatView] = useState<string | null>(null);
     const [selectedFavoriteId, setSelectedFavoriteId] = useState<string | null>(null);
     const [tablesOpen, setTablesOpen] = useState(true);
@@ -446,6 +483,17 @@ export const ExplorerSidebar = ({
         schema?: string;
         database?: string;
     } | null>(null);
+    const [generateTestRowsModal, setGenerateTestRowsModal] = useState<{
+        connectionId: string;
+        table: string;
+        schema?: string;
+        database?: string;
+    } | null>(null);
+    useEffect(() => {
+        setGenerateTestRowsModal((prev) =>
+            prev && prev.connectionId !== activeConnectionId ? null : prev,
+        );
+    }, [activeConnectionId]);
     const [importTableModal, setImportTableModal] = useState<{
         inputFile: ChosenInputFile;
         database?: string;
@@ -639,17 +687,35 @@ export const ExplorerSidebar = ({
         };
     }, [activeConnectionId, client]);
 
+    // DDL run from a SQL console can add a column or index to a table that is
+    // already expanded. The provider reloads the object lists on `schema-changed`;
+    // bumping the version makes expanded tables re-read their columns, keys and
+    // indexes as well (#1787). The sidebar can show several connections, so any
+    // connection's change bumps it: the cost is one metadata re-read per DDL.
+    useEffect(() => {
+        const unlisten = client.subscribe('schema-changed', () => {
+            setSchemaVersion((v) => v + 1);
+        });
+        return () => {
+            unlisten.then((fn) => fn());
+        };
+    }, [client]);
+
     // The Notebooks section only lists the active connection's notebooks, so all
     // actions stay within activeConnectionId.
     const handleOpenNotebook = (nb: NotebookMetadata) => {
-        if (!activeConnectionId) return;
+        if (!activeConnectionId || isNotebookDeleting(nb.id)) return;
         openNotebook(activeConnectionId, nb.id, nb.title);
         navigate('/editor');
     };
 
     // A linked file already open (same canonical path) is focused, never re-read
     // over its tab, so unsaved edits survive a second click.
-    const handleOpenLinkedFile = async (folderId: string, relativePath: string) => {
+    const handleOpenLinkedFile = async (
+        folderId: string,
+        relativePath: string,
+        location?: {lineNumber: number; columnNumber: number},
+    ) => {
         if (!activeConnectionId) {
             showAlert(t('linkedFolders.needsConnection'), {kind: 'info'});
             return;
@@ -659,8 +725,14 @@ export const ExplorerSidebar = ({
             const existing = findOpenLinkedFileTab(tabs, file.path);
             if (existing) {
                 setActiveTabId(existing.id);
+                if (location) {
+                    updateTab(existing.id, {pendingLocation: location});
+                }
             } else {
-                addTab(createLinkedFileTab(folderId, relativePath, file));
+                addTab({
+                    ...createLinkedFileTab(folderId, relativePath, file),
+                    ...(location ? {pendingLocation: location} : {}),
+                });
             }
             navigate('/editor');
         } catch (error) {
@@ -673,7 +745,7 @@ export const ExplorerSidebar = ({
     };
 
     const handleRenameNotebook = async (notebookId: string, title: string) => {
-        if (!activeConnectionId) return;
+        if (!activeConnectionId || isNotebookDeleting(notebookId)) return;
         await renameNotebook(notebookId, activeConnectionId, title, client);
         const open = tabs.find((tb) => tb.notebookId === notebookId);
         if (open) updateTab(open.id, {title});
@@ -681,7 +753,6 @@ export const ExplorerSidebar = ({
 
     const handleDeleteNotebook = async (notebookId: string) => {
         if (!activeConnectionId) return;
-        // Clears cache + timers first, so closing the tab below won't re-save it.
         await deleteNotebook(notebookId, activeConnectionId, client);
         const open = tabs.find((tb) => tb.notebookId === notebookId);
         if (open) closeTab(open.id);
@@ -990,7 +1061,15 @@ export const ExplorerSidebar = ({
         data?: ContextMenuData,
     ) => {
         e.preventDefault();
-        setContextMenu({x: e.clientX, y: e.clientY, type, id, label, data});
+        setContextMenu({
+            connectionId: activeConnectionId,
+            x: e.clientX,
+            y: e.clientY,
+            type,
+            id,
+            label,
+            data,
+        });
     };
 
     // "+" on a schema's or database's Routines header; that schema becomes the routine's target.
@@ -1135,6 +1214,14 @@ export const ExplorerSidebar = ({
         return () => cancelAnimationFrame(rafId);
     }, [activeTable, activeSchema]);
 
+    const flatTableDecorations = useTableDecorations({
+        connectionId: activeConnectionId,
+        driver: activeDriver,
+        database: activeDatabaseName,
+        schema: activeSchema,
+        tables,
+    });
+
     const renderFlatTable = (table: (typeof tables)[number]) => (
         <SidebarTableItem
             key={table.name}
@@ -1147,6 +1234,7 @@ export const ExplorerSidebar = ({
             driver={activeDriver!}
             capabilities={activeCapabilities}
             canManage={supportsManageTables(activeCapabilities)}
+            decoration={flatTableDecorations.get(table.name) ?? null}
             onAddColumn={(t_name) =>
                 setModifyColumnModal({
                     isOpen: true,
@@ -1258,6 +1346,48 @@ export const ExplorerSidebar = ({
                 {pinnedTables.map((table) => renderFlatTable(table))}
                 {pinnedViews.map((view) => renderFlatView(view))}
             </SidebarPinnedGroup>
+        );
+    };
+
+    const renderObjectMenuPlugins = () => {
+        if (
+            !activeConnectionId ||
+            !activeDriver ||
+            contextMenu?.connectionId !== activeConnectionId ||
+            (contextMenu.type !== 'view' && contextMenu.type !== 'table')
+        )
+            return null;
+
+        const target =
+            contextMenu.data && 'tableName' in contextMenu.data ? contextMenu.data : null;
+        // Flat multi-database trees pass the clicked database as the schema.
+        // Nested trees supply both qualifiers. Never forward a local file path.
+        const schema = target?.schema ?? activeSchema ?? null;
+        const database =
+            !activeCapabilities || activeCapabilities.file_based || activeCapabilities.folder_based
+                ? null
+                : (target?.database ?? (isMultiDb ? schema : activeDatabaseName)) || null;
+        const context = {
+            connectionId: activeConnectionId,
+            driver: activeDriver,
+            schema,
+            database,
+            objectName: contextMenu.id,
+            onClose: () => setContextMenu(null),
+        };
+        const className = 'border-t border-default mt-1 pt-1';
+        return contextMenu.type === 'view' ? (
+            <SlotAnchor
+                name="explorer.view.context-menu.items"
+                context={{...context, objectType: 'view'}}
+                className={className}
+            />
+        ) : (
+            <SlotAnchor
+                name="explorer.table.context-menu.items"
+                context={{...context, objectType: 'table'}}
+                className={className}
+            />
         );
     };
 
@@ -1451,6 +1581,22 @@ export const ExplorerSidebar = ({
                                                         <span>{t('userManagement.tabTitle')}</span>
                                                     </button>
                                                 )}
+                                                {activeCapabilities?.server_sessions === true && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            openServerSessions();
+                                                            setIsActionsDropdownOpen(false);
+                                                        }}
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                    >
+                                                        <Activity
+                                                            size={16}
+                                                            className="text-accent shrink-0"
+                                                        />
+                                                        <span>{t('serverSessions.tabTitle')}</span>
+                                                    </button>
+                                                )}
                                             </div>
                                         </>
                                     )}
@@ -1519,6 +1665,17 @@ export const ExplorerSidebar = ({
                                             <UsersRound size={16} />
                                         </button>
                                     )}
+                                    {activeCapabilities?.server_sessions === true && (
+                                        <button
+                                            type="button"
+                                            onClick={openServerSessions}
+                                            className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                            title={t('serverSessions.tabTitle')}
+                                            aria-label={t('serverSessions.tabTitle')}
+                                        >
+                                            <Activity size={16} />
+                                        </button>
+                                    )}
                                 </>
                             ))}
                         {/* User management is server-level, so unlike the per-database
@@ -1532,6 +1689,18 @@ export const ExplorerSidebar = ({
                                 <UsersRound size={16} />
                             </button>
                         )}
+                        {(isMultiDb || isNestedMultiDb) &&
+                            activeCapabilities?.server_sessions === true && (
+                                <button
+                                    type="button"
+                                    onClick={openServerSessions}
+                                    className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                    title={t('serverSessions.tabTitle')}
+                                    aria-label={t('serverSessions.tabTitle')}
+                                >
+                                    <Activity size={16} />
+                                </button>
+                            )}
                         <button
                             onClick={onCollapse}
                             className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded"
@@ -1621,7 +1790,9 @@ export const ExplorerSidebar = ({
                                     return b.updated_at.localeCompare(a.updated_at);
                                 });
                                 const filteredQueries = favoritesFilter.trim()
-                                    ? sorted.filter((q) => matchesSavedQuery(q, favoritesFilter))
+                                    ? sorted.filter((q) =>
+                                          matchesSavedQuery(q, favoritesFilter, favoritesNamesOnly),
+                                      )
                                     : sorted;
                                 const isSearching = favoritesFilter.trim() !== '';
                                 const folderGroups = groupQueriesByFolder(filteredQueries, folders);
@@ -1637,7 +1808,9 @@ export const ExplorerSidebar = ({
                                     showLocation: boolean,
                                     indented = false,
                                 ) => {
-                                    const excerpt = getSavedQueryExcerpt(q.sql, favoritesFilter);
+                                    const excerpt = favoritesNamesOnly
+                                        ? null
+                                        : getSavedQueryExcerpt(q.sql, favoritesFilter);
                                     return (
                                         <button
                                             type="button"
@@ -1855,6 +2028,22 @@ export const ExplorerSidebar = ({
                                                     className="w-full pl-6 pr-2 py-1 text-xs bg-surface-secondary border border-default rounded text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
                                                 />
                                             </div>
+                                            <button
+                                                type="button"
+                                                title={t('sidebar.favoritesNamesOnly')}
+                                                aria-label={t('sidebar.favoritesNamesOnly')}
+                                                aria-pressed={favoritesNamesOnly}
+                                                onClick={() =>
+                                                    setFavoritesNamesOnly((prev) => !prev)
+                                                }
+                                                className={`p-1.5 rounded hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${
+                                                    favoritesNamesOnly
+                                                        ? 'text-primary bg-surface-secondary'
+                                                        : 'text-muted'
+                                                }`}
+                                            >
+                                                <Type size={14} />
+                                            </button>
                                             <button
                                                 type="button"
                                                 title={t('sidebar.newFolder')}
@@ -3881,6 +4070,24 @@ export const ExplorerSidebar = ({
                                                 },
                                             }
                                           : null,
+                                      supportsManageTables(activeCapabilities) &&
+                                      supportsTransactionalBatch(activeCapabilities)
+                                          ? {
+                                                label: t('testRows.contextMenuLabel'),
+                                                icon: Sparkles,
+                                                disabled: !activeConnectionId,
+                                                action: () => {
+                                                    if (!activeConnectionId) return;
+                                                    setGenerateTestRowsModal({
+                                                        connectionId: activeConnectionId,
+                                                        table: contextMenu.id,
+                                                        schema:
+                                                            ctxSchema ?? activeSchema ?? undefined,
+                                                        database: ctxDatabase,
+                                                    });
+                                                },
+                                            }
+                                          : null,
                                       tableTransferCapabilities &&
                                       canTransferFrom(
                                           tableTransferCapabilities.pairs,
@@ -5211,7 +5418,9 @@ export const ExplorerSidebar = ({
                                                         },
                                                     ]
                     }
-                />
+                >
+                    {renderObjectMenuPlugins()}
+                </ContextMenu>
             )}
 
             {schemaModal && (
@@ -5421,6 +5630,17 @@ export const ExplorerSidebar = ({
                     table={exportTableModal.table}
                     schema={exportTableModal.schema}
                     database={exportTableModal.database}
+                />
+            )}
+
+            {generateTestRowsModal && generateTestRowsModal.connectionId === activeConnectionId && (
+                <GenerateTestRowsModal
+                    isOpen={true}
+                    onClose={() => setGenerateTestRowsModal(null)}
+                    connectionId={generateTestRowsModal.connectionId}
+                    tableName={generateTestRowsModal.table}
+                    schema={generateTestRowsModal.schema}
+                    database={generateTestRowsModal.database}
                 />
             )}
 

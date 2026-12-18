@@ -4,6 +4,7 @@ import {
     X,
     Check,
     AlertCircle,
+    CircleHelp,
     ArrowLeft,
     Loader2,
     Database,
@@ -33,8 +34,12 @@ import {
 } from '@/types/proxy';
 import {TagSelector} from './NewConnectionModal/TagSelector';
 import {EnvironmentSelect} from './NewConnectionModal/EnvironmentSelect';
+import {McpApprovalSelect} from './NewConnectionModal/McpApprovalSelect';
+import {TransactionModeSelect} from './NewConnectionModal/TransactionModeSelect';
+import {UpdateTooltip} from '@/components/ui/UpdateTooltip';
+import type {McpApprovalMode} from '@/types/ai';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
-import {useCanManageCredentialProfiles} from '@/hooks/useCanManageCredentialProfiles';
+import {useLocalAdminAccess} from '@/hooks/useLocalAdminAccess';
 import {choosePlatformSavePath, choosePlatformServerPath} from '@/platform/dialogs';
 import clsx from 'clsx';
 import {SshConnectionsModal} from './SshConnectionsModal';
@@ -50,7 +55,12 @@ import {useSettings} from '@/hooks/useSettings';
 import {usePluginSlotRegistry} from '@/hooks/usePluginSlotRegistry';
 import {Modal} from '@/components/ui/Modal';
 import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
-import {loadSshConnections, testSshConnection, type SshConnection} from '@/utils/ssh';
+import {
+    loadSshConnections,
+    testSshConnection,
+    formatJumpChainLabel,
+    type SshConnection,
+} from '@/utils/ssh';
 import {
     loadK8sConnections,
     getK8sContexts,
@@ -60,6 +70,7 @@ import {
     type K8sCommandOptions,
     type K8sConnection,
 } from '@/utils/k8s';
+import {isK8sResourceType, K8S_RESOURCE_TYPES} from '@/utils/k8sResourceTypes';
 import {resolveSsmDocument, testSsmConnection} from '@/utils/ssm';
 import {useK8sPathOverrides} from '@/hooks/useK8sPathOverrides';
 import {useLatestAsync} from '@/hooks/useLatestAsync';
@@ -88,7 +99,8 @@ import {
     supportsQueryTimeout,
 } from '@/utils/driverCapabilities';
 import {toErrorMessage} from '@/utils/errors';
-import {supportsReadOnlyQueries} from '@/utils/connectionPolicy';
+import {effectiveConnectionCapabilities, supportsReadOnlyQueries} from '@/utils/connectionPolicy';
+import {manualCommitSupport, type TransactionMode} from '@/utils/transactionMode';
 import {classifyConnectionError, type ClassifiedConnectionError} from '@/utils/connectionErrors';
 import {ConnectionDiagnosticsModal} from './connection/ConnectionDiagnosticsModal';
 import {testStepLabelKey, type ConnectionTestLogEntry} from '@/utils/connectionTest';
@@ -151,6 +163,9 @@ const paradigmAccent = (p: string): string => PARADIGM_ACCENT[p] ?? '#64748b';
 interface ConnectionParams {
     driver: string;
     read_only?: boolean;
+    transaction_mode?: TransactionMode;
+    mcp_approval_mode?: McpApprovalMode | null;
+    mcp_skip_read_only_transaction?: boolean;
     host?: string;
     port?: number;
     username?: string;
@@ -333,13 +348,14 @@ export const NewConnectionModal = ({
 }: NewConnectionModalProps) => {
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
-    const canManageCredentialProfiles = useCanManageCredentialProfiles();
+    const localAdmin = useLocalAdminAccess();
     const open = (options: Parameters<typeof choosePlatformServerPath>[1]) =>
         choosePlatformServerPath(platform, options);
     const save = (options: Parameters<typeof choosePlatformSavePath>[1]) =>
         choosePlatformSavePath(platform, options);
     const {t} = useTranslation();
     const {showAlert} = useAlert();
+    const mcpReadOnlyTransactionWarningId = useId();
     const sslModeSelectId = useId();
     const sslModeHintId = useId();
     const defaultDatabaseInputId = useId();
@@ -1178,9 +1194,20 @@ export const NewConnectionModal = ({
     }, [cancelInlineK8sWork, onClose, resetK8sPathOverrides]);
 
     const onPluginConnectionCreated = useCallback(async () => {
-        wasSavedRef.current = true;
+        // Plugin imports do not persist the host form’s appearance. Closing discards its draft icons.
         await onSave?.();
     }, [onSave]);
+    const creationActionContext = useMemo(
+        () => ({
+            driver,
+            connectionName: name,
+            onConnectionCreated: async () => {
+                await onPluginConnectionCreated();
+                handleClose();
+            },
+        }),
+        [driver, name, onPluginConnectionCreated, handleClose],
+    );
     const setupSlotContext = useMemo(
         () => ({
             driver,
@@ -1276,10 +1303,7 @@ export const NewConnectionModal = ({
             errorKey = 'k8sConnections.errors.contextRequired';
         } else if (!formData.k8s_namespace) {
             errorKey = 'k8sConnections.errors.namespaceRequired';
-        } else if (
-            formData.k8s_resource_type !== 'service' &&
-            formData.k8s_resource_type !== 'pod'
-        ) {
+        } else if (!isK8sResourceType(formData.k8s_resource_type)) {
             errorKey = 'k8sConnections.errors.resourceTypeInvalid';
         } else if (!formData.k8s_resource_name) {
             errorKey = 'k8sConnections.errors.resourceNameRequired';
@@ -2161,7 +2185,7 @@ export const NewConnectionModal = ({
             if (!isCurrentInit()) return;
             setSshConnections(nextSshConnections);
 
-            if (canManageCredentialProfiles) {
+            if (localAdmin) {
                 const nextCredentialProfiles = await loadCredentialProfiles(client);
                 if (!isCurrentInit()) return;
                 setCredentialProfiles(nextCredentialProfiles);
@@ -2175,7 +2199,7 @@ export const NewConnectionModal = ({
         };
         void init();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, initialConnection, canManageCredentialProfiles, client]);
+    }, [isOpen, initialConnection, localAdmin, client]);
 
     const handleDriverChange = (newDriver: string) => {
         const newDriverManifest = drivers.find((d) => d.id === newDriver);
@@ -2346,6 +2370,7 @@ export const NewConnectionModal = ({
                 if (!socketMode) {
                     delete testParamsBase.unix_socket_path;
                 }
+                delete testParamsBase.mcp_skip_read_only_transaction;
                 const testParams = stripInlineSecretsForCredentialProfile(
                     withoutBlankSslMode(
                         withInlineK8sPaths(testParamsBase, inlinePaths.options),
@@ -2557,6 +2582,8 @@ export const NewConnectionModal = ({
                       // credentials from the hidden standard connection form.
                       ...initialConnection?.params,
                       driver,
+                      mcp_approval_mode: formData.mcp_approval_mode,
+                      transaction_mode: formData.transaction_mode,
                       // Initialization projects multi-database selections into UI state;
                       // provider metadata edits must keep the original binding intact.
                       database: initialConnection?.params.database ?? formData.database,
@@ -2606,6 +2633,11 @@ export const NewConnectionModal = ({
                     ? paramsBase
                     : withoutBlankSslMode(withInlineK8sPaths(paramsBase, inlinePaths.options))
             ) as ConnectionParams;
+
+            if (!localAdmin) {
+                delete params.mcp_approval_mode;
+                delete params.mcp_skip_read_only_transaction;
+            }
 
             const saveAsRollbackState: SaveAsCredentialProfileRollbackState = {
                 createdProfileId: undefined,
@@ -3316,7 +3348,7 @@ export const NewConnectionModal = ({
                                 });
                             }}
                             onManageProfiles={() => setIsCredentialProfilesModalOpen(true)}
-                            canManageProfiles={canManageCredentialProfiles}
+                            canManageProfiles={localAdmin}
                             pendingSaveAsProfileName={pendingSaveAsProfileName}
                             onPendingSaveAsProfileNameChange={setPendingSaveAsProfileName}
                         />
@@ -3529,6 +3561,14 @@ export const NewConnectionModal = ({
                 </>
             )}
 
+            {!isEditing && (
+                <SlotAnchor
+                    name="connection-modal.actions"
+                    context={creationActionContext}
+                    pluginId={driver}
+                />
+            )}
+
             {/* Detect JSON in text columns (per-connection opt-in) */}
             <label className="grid grid-cols-[auto_1fr] items-start gap-x-2 cursor-pointer select-none w-fit">
                 <input
@@ -3580,6 +3620,30 @@ export const NewConnectionModal = ({
         </div>
     ) : null;
 
+    const isReadOnlyConnection =
+        formData.read_only === true || activeDriver?.capabilities.readonly === true;
+    const mcpApprovalField = localAdmin && (
+        <McpApprovalSelect
+            value={formData.mcp_approval_mode}
+            globalMode={settings.mcpApprovalMode}
+            readOnly={isReadOnlyConnection}
+            onChange={(mode) => updateField('mcp_approval_mode', mode)}
+        />
+    );
+
+    const transactionModeField = (
+        <TransactionModeSelect
+            value={formData.transaction_mode}
+            support={manualCommitSupport(
+                effectiveConnectionCapabilities(
+                    activeDriver?.capabilities ?? null,
+                    formData.read_only,
+                ),
+            )}
+            onChange={(mode) => updateField('transaction_mode', mode)}
+        />
+    );
+
     // ── rendered Advanced tab content (driver-specific options + startup SQL) ──
     const advancedTabContent = (
         <div className="space-y-4">
@@ -3609,6 +3673,41 @@ export const NewConnectionModal = ({
                     )}
                 </p>
             </div>
+            {transactionModeField}
+            {mcpApprovalField}
+            {localAdmin && driver === 'mysql' && (
+                <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-2.5 text-sm text-secondary">
+                            <input
+                                type="checkbox"
+                                checked={formData.mcp_skip_read_only_transaction === true}
+                                onChange={(event) =>
+                                    updateField(
+                                        'mcp_skip_read_only_transaction',
+                                        event.target.checked,
+                                    )
+                                }
+                                aria-describedby={mcpReadOnlyTransactionWarningId}
+                                className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            />
+                            {t('newConnection.mcpSkipReadOnlyTransaction')}
+                        </label>
+                        <UpdateTooltip label={t('newConnection.mcpSkipReadOnlyTransactionHelp')}>
+                            <button
+                                type="button"
+                                aria-label={t('newConnection.mcpSkipReadOnlyTransactionHelpLabel')}
+                                className="inline-flex rounded text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            >
+                                <CircleHelp size={14} aria-hidden="true" />
+                            </button>
+                        </UpdateTooltip>
+                    </div>
+                    <p id={mcpReadOnlyTransactionWarningId} className="text-xs text-accent-warning">
+                        {t('newConnection.mcpSkipReadOnlyTransactionWarning')}
+                    </p>
+                </div>
+            )}
             {/* MySQL: PIPES_AS_CONCAT compatibility (Vitess/PlanetScale) */}
             {driver === 'mysql' && (
                 <div className="flex flex-col gap-1">
@@ -4445,23 +4544,37 @@ export const NewConnectionModal = ({
                                     searchable={false}
                                 />
                             </div>
-                            {formData.ssh_connection_id && (
-                                <div className="space-y-1">
-                                    <FieldInput
-                                        label={t('newConnection.sshUserOverride')}
-                                        value={formData.ssh_user}
-                                        onChange={(v) => updateSshField('ssh_user', v || undefined)}
-                                        placeholder={
-                                            sshConnections.find(
-                                                (conn) => conn.id === formData.ssh_connection_id,
-                                            )?.user || 'user'
-                                        }
-                                    />
-                                    <p className="text-[11px] text-muted">
-                                        {t('newConnection.sshUserOverrideHint')}
-                                    </p>
-                                </div>
-                            )}
+                            {formData.ssh_connection_id &&
+                                (() => {
+                                    const selectedSsh = sshConnections.find(
+                                        (conn) => conn.id === formData.ssh_connection_id,
+                                    );
+                                    const jumpChain = selectedSsh
+                                        ? formatJumpChainLabel(selectedSsh, sshConnections)
+                                        : null;
+                                    return (
+                                        <div className="space-y-1">
+                                            {jumpChain && (
+                                                <p className="text-[11px] text-accent">
+                                                    {t('sshConnections.viaJumpHost', {
+                                                        chain: jumpChain,
+                                                    })}
+                                                </p>
+                                            )}
+                                            <FieldInput
+                                                label={t('newConnection.sshUserOverride')}
+                                                value={formData.ssh_user}
+                                                onChange={(v) =>
+                                                    updateSshField('ssh_user', v || undefined)
+                                                }
+                                                placeholder={selectedSsh?.user || 'user'}
+                                            />
+                                            <p className="text-[11px] text-muted">
+                                                {t('newConnection.sshUserOverrideHint')}
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
                             <button
                                 type="button"
                                 onClick={() => setIsSshModalOpen(true)}
@@ -4929,14 +5042,15 @@ export const NewConnectionModal = ({
                                     </label>
                                     <Select
                                         value={formData.k8s_resource_type || null}
-                                        options={['service', 'pod']}
+                                        options={[...K8S_RESOURCE_TYPES]}
                                         labels={{
-                                            service: t('newConnection.k8sResourceTypeService', {
-                                                defaultValue: 'Service',
-                                            }),
-                                            pod: t('newConnection.k8sResourceTypePod', {
-                                                defaultValue: 'Pod',
-                                            }),
+                                            service: t('k8sConnections.resourceTypeService'),
+                                            pod: t('k8sConnections.resourceTypePod'),
+                                            deployment: t('k8sConnections.resourceTypeDeployment'),
+                                            replicaset: t('k8sConnections.resourceTypeReplicaSet'),
+                                            statefulset: t(
+                                                'k8sConnections.resourceTypeStatefulSet',
+                                            ),
                                         }}
                                         onChange={handleInlineResourceTypeChange}
                                         placeholder={t('newConnection.k8sSelectType', {
@@ -5295,7 +5409,8 @@ export const NewConnectionModal = ({
                                                 !hasPluginSetup ||
                                                 ['general', 'appearance', 'privacy'].includes(
                                                     tab.id,
-                                                ),
+                                                ) ||
+                                                (tab.id === 'advanced' && localAdmin),
                                         )
                                         .map((tab) => (
                                             <button
@@ -5381,7 +5496,14 @@ export const NewConnectionModal = ({
                             ) : activeTab === 'ssh' ? (
                                 sshTabContent
                             ) : activeTab === 'advanced' ? (
-                                advancedTabContent
+                                hasPluginSetup ? (
+                                    <div className="space-y-4">
+                                        {transactionModeField}
+                                        {mcpApprovalField}
+                                    </div>
+                                ) : (
+                                    advancedTabContent
+                                )
                             ) : activeTab === 'privacy' ? (
                                 privacyTabContent
                             ) : (
@@ -5518,7 +5640,7 @@ export const NewConnectionModal = ({
                     await loadSshConnectionsList();
                 }}
             />
-            {canManageCredentialProfiles && (
+            {localAdmin && (
                 <CredentialProfilesModal
                     isOpen={isCredentialProfilesModalOpen}
                     onClose={async () => {

@@ -1,8 +1,9 @@
-import {useEffect, useId, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useId, useRef, useState, type ReactNode} from 'react';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, Loader2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
 import {SqlPreview} from '@/components/ui/SqlPreview';
+import {useDialogFocus} from '@/hooks/useDialogFocus';
 
 interface ConfirmModalProps {
     isOpen: boolean;
@@ -27,6 +28,12 @@ interface ConfirmModalProps {
     confirmDelaySeconds?: number;
     /** Forwarded to the underlying Modal, e.g. to raise z-index above another modal. */
     overlayClassName?: string;
+    /**
+     * Moves focus to this button when the modal opens, keeps Tab inside the
+     * dialog while it is open, and returns focus to the previous element when it
+     * closes. Without it, focus stays where it was.
+     */
+    initialFocus?: 'cancel' | 'confirm';
 }
 
 export const ConfirmModal = ({
@@ -45,6 +52,7 @@ export const ConfirmModal = ({
     variant = 'danger',
     confirmDelaySeconds,
     overlayClassName,
+    initialFocus,
 }: ConfirmModalProps) => {
     const {t} = useTranslation();
     const titleId = useId();
@@ -66,6 +74,17 @@ export const ConfirmModal = ({
         }, 1000);
         return () => clearInterval(interval);
     }, [isOpen, confirmDelaySeconds]);
+
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const cancelRef = useRef<HTMLButtonElement>(null);
+    const confirmRef = useRef<HTMLButtonElement>(null);
+
+    const pickInitialFocus = useCallback(() => {
+        const target = initialFocus === 'confirm' ? confirmRef.current : cancelRef.current;
+        // A disabled confirm button (countdown, busy) can't take focus.
+        return target && !target.disabled ? target : cancelRef.current;
+    }, [initialFocus]);
+    useDialogFocus(isOpen && !!initialFocus, dialogRef, pickInitialFocus);
 
     const isCountingDown = remaining > 0;
 
@@ -98,6 +117,7 @@ export const ConfirmModal = ({
             overlayClassName={overlayClassName}
         >
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
@@ -137,6 +157,7 @@ export const ConfirmModal = ({
                 {/* Footer */}
                 <div className="p-4 border-t border-default bg-base/50 flex justify-end gap-3">
                     <button
+                        ref={cancelRef}
                         onClick={onClose}
                         disabled={busy}
                         className="px-4 py-2 text-secondary hover:text-primary transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
@@ -144,6 +165,7 @@ export const ConfirmModal = ({
                         {cancelLabel ?? t('common.cancel')}
                     </button>
                     <button
+                        ref={confirmRef}
                         onClick={onConfirm}
                         disabled={isCountingDown || busy || confirmDisabled}
                         aria-busy={busy || undefined}

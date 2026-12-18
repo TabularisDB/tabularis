@@ -1,3 +1,7 @@
+use crate::ai_activity::{has_multiple_statements, has_multiple_statements_for_capabilities};
+use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
+use crate::drivers::sql_syntax::SqlSyntax;
+
 /// Check if a query is a SELECT statement.
 ///
 /// Leading SQL comments are stripped before checking, matching
@@ -52,7 +56,7 @@ pub fn strip_leading_sql_comments_for(query: &str, hash_comments: bool) -> &str 
     s
 }
 
-/// Returns true if a statement's leading keyword produces a row stream.
+/// Returns true if a SQLite statement produces a row stream.
 /// Used by drivers to pick between the fetch-rows path and the
 /// execute-and-collect-affected-rows path so INSERT/UPDATE/DELETE no
 /// longer hardcode `affected_rows: 0`.
@@ -71,36 +75,173 @@ pub fn strip_leading_sql_comments_for(query: &str, hash_comments: bool) -> &str 
 /// path: the fetch path stops reading at the editor's row limit, after the
 /// cursor has already moved past every fetched row.
 pub fn returns_result_set(query: &str) -> bool {
-    returns_result_set_for(query, false)
+    classify_result_set(query, false, true)
 }
 
 /// [`returns_result_set`] for a driver whose resolved syntax has `#` line
 /// comments (`hash_comments`), so `# note\nSELECT 1` still fetches rows.
+///
+/// A query in parentheses returns rows too: `(SELECT …) UNION ALL (SELECT …)`
+/// is the form MySQL needs when each branch has its own `ORDER BY` / `LIMIT`.
+/// With an `INTO` clause its rows go to variables or a file and the server
+/// answers with a row count, so that statement stays on the execute path.
+/// SQLite has no statement that starts with a parenthesis, so
+/// [`returns_result_set`] does not look through one.
 pub fn returns_result_set_for(query: &str, hash_comments: bool) -> bool {
-    let head = strip_leading_sql_comments_for(query, hash_comments)
+    classify_result_set(query, hash_comments, false)
+}
+
+fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) -> bool {
+    let body = strip_leading_sql_comments_for(query, hash_comments);
+    // `hash_comments` is set for MySQL/MariaDB only, which is also the
+    // one dialect whose `--` comments need a space after them and
+    // whose strings read a backslash as an escape.
+    let rules = ScanRules {
+        hash_comments,
+        line_comment_requires_space: hash_comments,
+        backslash_escapes: hash_comments,
+        dollar_quoting: false,
+        negative_limit_unbounded: false,
+    };
+    if !sqlite_syntax && body.starts_with('(') {
+        return parenthesized_query_returns_rows(body, rules);
+    }
+    match leading_keyword(body).as_str() {
+        "SELECT" | "WITH" | "SHOW" | "EXPLAIN" | "DESCRIBE" | "DESC" | "VALUES" | "TABLE"
+        | "PRAGMA" | "CALL" | "ANALYZE" | "CHECK" | "CHECKSUM" | "OPTIMIZE" | "REPAIR" | "HELP" => {
+            true
+        }
+        // `INSERT … RETURNING id` (PostgreSQL, SQLite, MariaDB) sends rows back
+        // like a SELECT; executing it for a row count would drop them.
+        "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE" => {
+            has_returning_clause(body, rules, sqlite_syntax)
+        }
+        _ => false,
+    }
+}
+
+/// The first word of a statement, uppercased; empty when the statement starts
+/// with anything else.
+fn leading_keyword(statement: &str) -> String {
+    statement
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .next()
         .unwrap_or("")
-        .to_uppercase();
+        .to_uppercase()
+}
+
+/// Whether a statement that starts with `(` is a query in parentheses that
+/// sends its rows back. Executed for a row count, it would lose them.
+fn parenthesized_query_returns_rows(statement: &str, rules: ScanRules) -> bool {
+    let query = strip_leading_parentheses_for(statement, rules.hash_comments);
     matches!(
-        head.as_str(),
-        "SELECT"
-            | "WITH"
-            | "SHOW"
-            | "EXPLAIN"
-            | "DESCRIBE"
-            | "DESC"
-            | "VALUES"
-            | "TABLE"
-            | "PRAGMA"
-            | "CALL"
-            | "ANALYZE"
-            | "CHECK"
-            | "CHECKSUM"
-            | "OPTIMIZE"
-            | "REPAIR"
-            | "HELP"
-    )
+        leading_keyword(query).as_str(),
+        "SELECT" | "WITH" | "VALUES" | "TABLE"
+    ) && !has_into_clause(statement, rules)
+}
+
+/// Strip the parentheses, whitespace and comments a statement starts with, in
+/// whatever order they come, so the keyword of the query inside is at
+/// position 0: `-- note\n( /* x */ (SELECT 1))` gives `SELECT 1))`.
+///
+/// `leadingKeyword` in `packages/web-ui/src/utils/sqlSplitter/classify.ts`
+/// peels a statement the same way.
+pub(super) fn strip_leading_parentheses_for(query: &str, hash_comments: bool) -> &str {
+    let mut s = strip_leading_sql_comments_for(query, hash_comments);
+    while let Some(rest) = s.strip_prefix('(') {
+        s = strip_leading_sql_comments_for(rest, hash_comments);
+    }
+    s
+}
+
+/// Whether the statement has an `INTO` at any parenthesis depth, outside
+/// comments, strings and quoted names: `(SELECT … INTO @t)` as much as
+/// `(SELECT …) INTO @t`. Only the leading word of a token is compared, so
+/// `INTO@t` is the clause while `o.into`, `@into` and `into_count` are names.
+pub(super) fn has_into_clause(statement: &str, rules: ScanRules) -> bool {
+    // The tokenizer keeps a parenthesized group as one token, so the inside
+    // of each group is scanned in turn.
+    let mut pending = vec![statement.to_string()];
+    while let Some(text) = pending.pop() {
+        for (token, _) in tokenize_sql_with_pos(&text, rules) {
+            if let Some(group) = token.strip_prefix('(') {
+                pending.push(group.strip_suffix(')').unwrap_or(group).to_string());
+            } else if token[..leading_word_end(&token)].eq_ignore_ascii_case("INTO") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Where the leading word of a token ends: at its first ASCII character that
+/// cannot be part of a name.
+fn leading_word_end(token: &str) -> usize {
+    token
+        .find(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '_' | '$'))
+        .unwrap_or(token.len())
+}
+
+/// Whether the statement has a `RETURNING` clause of its own: a top-level
+/// token, not one inside a comment, a string, a quoted name or a
+/// parenthesized subquery. The keyword may touch punctuation
+/// (`RETURNING*`), so only the leading word of a token is compared.
+fn has_returning_clause(statement: &str, rules: ScanRules, sqlite_syntax: bool) -> bool {
+    let tokens = tokenize_sql_with_syntax(statement, rules, sqlite_syntax);
+    tokens.iter().enumerate().any(|(index, (token, _))| {
+        let word_end = leading_word_end(token);
+        if !token[..word_end].eq_ignore_ascii_case("RETURNING") {
+            return false;
+        }
+
+        if !rules.hash_comments {
+            return true;
+        }
+
+        // MySQL accepts RETURNING as an unquoted identifier. Look at the
+        // neighbouring tokens, accounting for punctuation glued to a word.
+        let previous = index.checked_sub(1).map_or("", |i| tokens[i].0.as_str());
+        let next = if word_end < token.len() {
+            &token[word_end..]
+        } else {
+            tokens.get(index + 1).map_or("", |(next, _)| next.as_str())
+        };
+        mysql_returning_clause_context(previous, next)
+    })
+}
+
+fn mysql_returning_clause_context(previous: &str, next: &str) -> bool {
+    // The keyword comes after a complete DML clause. These tokens still
+    // expect an identifier or expression, so RETURNING may be part of it.
+    const EXPECTS_OPERAND: &[&str] = &[
+        "AND", "AS", "BETWEEN", "BY", "CASE", "DELETE", "DIV", "ELSE", "FROM", "HAVING", "IN",
+        "INSERT", "INTO", "IS", "JOIN", "LIKE", "MOD", "NOT", "ON", "OR", "REGEXP", "REPLACE",
+        "RLIKE", "SELECT", "SET", "THEN", "UPDATE", "USING", "WHEN", "WHERE", "XOR",
+    ];
+    if previous.ends_with(|ch| ",.=<>+-*/%|&^!~".contains(ch))
+        || EXPECTS_OPERAND
+            .iter()
+            .any(|keyword| previous.eq_ignore_ascii_case(keyword))
+    {
+        return false;
+    }
+
+    // A clause needs a projection. Allow a wildcard and unary operators
+    // (e.g. RETURNING -id) but reject punctuation that continues a name
+    // or a binary comparison, as well as the next statement clause.
+    const CONTINUES_STATEMENT: &[&str] = &[
+        "AND", "ASC", "BETWEEN", "DESC", "FROM", "GROUP", "HAVING", "IN", "IS", "LIKE", "LIMIT",
+        "ON", "OR", "ORDER", "REGEXP", "RLIKE", "SET", "USING", "VALUES", "WHERE", "XOR",
+    ];
+    let qualified_name = next
+        .strip_prefix('.')
+        .is_some_and(|suffix| !suffix.starts_with(|ch: char| ch.is_ascii_digit()));
+    !next.is_empty()
+        && !qualified_name
+        && !next.starts_with(|ch| ",;=<>/%|&^".contains(ch))
+        && !CONTINUES_STATEMENT
+            .iter()
+            .any(|keyword| next.eq_ignore_ascii_case(keyword))
 }
 
 /// Check if a query type supports EXPLAIN.
@@ -130,6 +271,53 @@ pub fn is_explainable_query_for(query: &str, hash_comments: bool) -> bool {
         || upper.starts_with("WITH")
         || upper.starts_with("TABLE")
         || upper.starts_with("MERGE")
+}
+
+/// Error returned when an EXPLAIN target holds more than one statement.
+pub const EXPLAIN_MULTIPLE_STATEMENTS: &str =
+    "EXPLAIN runs on a single statement. Remove the other statements and try again.";
+
+/// Error returned when an EXPLAIN target is not a statement EXPLAIN accepts.
+pub const EXPLAIN_NOT_EXPLAINABLE: &str = "EXPLAIN is only supported for DML statements (SELECT, INSERT, UPDATE, DELETE, REPLACE). DDL statements like CREATE, DROP, or ALTER cannot be explained.";
+
+/// Check that `query` is exactly one statement that EXPLAIN accepts, as a
+/// driver declaring `capabilities` would read it.
+///
+/// Drivers build their EXPLAIN by prefixing the query (`EXPLAIN … {query}`).
+/// A second statement after a `;` would then run as itself on drivers that
+/// execute every statement of a string (SQLite, MySQL over the text
+/// protocol), and a target that starts with `ANALYZE` or `EXPLAIN` would turn
+/// the prefix into `EXPLAIN ANALYZE`, which executes. Both are refused here,
+/// before any driver sees the query. The statement count fails closed: a `;`
+/// that any of the driver's lexer profiles sees as a separator counts.
+pub fn check_explainable_statement(
+    query: &str,
+    capabilities: &DriverCapabilities,
+) -> Result<(), String> {
+    let hash_comments = SqlSyntax::resolve(capabilities).hash_comments;
+    if has_multiple_statements_for_capabilities(query, Some(capabilities)) {
+        return Err(EXPLAIN_MULTIPLE_STATEMENTS.to_string());
+    }
+    if !is_explainable_query_for(query, hash_comments) {
+        return Err(EXPLAIN_NOT_EXPLAINABLE.to_string());
+    }
+    Ok(())
+}
+
+/// [`check_explainable_statement`] for a built-in driver that knows its own
+/// `dialect` and comment rules but has no capabilities at hand.
+pub fn check_explainable_statement_for_dialect(
+    query: &str,
+    dialect: SqlDialect,
+    hash_comments: bool,
+) -> Result<(), String> {
+    if has_multiple_statements(query, Some(dialect)) {
+        return Err(EXPLAIN_MULTIPLE_STATEMENTS.to_string());
+    }
+    if !is_explainable_query_for(query, hash_comments) {
+        return Err(EXPLAIN_NOT_EXPLAINABLE.to_string());
+    }
+    Ok(())
 }
 
 /// Calculate offset for pagination
@@ -233,6 +421,11 @@ pub struct ScanRules {
     /// off`). In SQLite and PostgreSQL standard strings it is an ordinary
     /// character; PostgreSQL `E'...'` strings still escape.
     pub backslash_escapes: bool,
+    /// `$tag$...$tag$` and `$$...$$` are PostgreSQL string delimiters.
+    pub dollar_quoting: bool,
+    /// A negative `LIMIT` count means no limit (SQLite only; MySQL and
+    /// PostgreSQL reject it, and that error must reach the user).
+    pub negative_limit_unbounded: bool,
 }
 
 /// The rules [`build_paginated_query`] and the public helpers use when no
@@ -241,6 +434,8 @@ const DEFAULT_SCAN_RULES: ScanRules = ScanRules {
     hash_comments: true,
     line_comment_requires_space: true,
     backslash_escapes: true,
+    dollar_quoting: false,
+    negative_limit_unbounded: false,
 };
 
 /// If a comment starts at `chars[i]`, returns the index just past it: past
@@ -275,10 +470,51 @@ fn comment_end(chars: &[(usize, char)], i: usize, rules: ScanRules) -> Option<us
     }
 }
 
+/// If a PostgreSQL dollar-quoted string (`$$...$$`, `$tag$...$tag$`) starts
+/// at `chars[i]`, the index just past its closing delimiter (or the end of the
+/// input when it is not closed). A `$` right after an identifier character is
+/// part of that identifier, and `$1` is a parameter, so neither opens one.
+fn dollar_quote_end(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    if chars.get(i).map(|&(_, ch)| ch) != Some('$') {
+        return None;
+    }
+    if i > 0 {
+        let prev = chars[i - 1].1;
+        if prev.is_alphanumeric() || prev == '_' || prev == '$' {
+            return None;
+        }
+    }
+    let mut j = i + 1;
+    while j < chars.len() && (chars[j].1.is_alphanumeric() || chars[j].1 == '_') {
+        if j == i + 1 && chars[j].1.is_ascii_digit() {
+            return None;
+        }
+        j += 1;
+    }
+    if j >= chars.len() || chars[j].1 != '$' {
+        return None;
+    }
+    let delimiter: Vec<char> = chars[i..=j].iter().map(|&(_, ch)| ch).collect();
+    let mut k = j + 1;
+    while k + delimiter.len() <= chars.len() {
+        if chars[k..k + delimiter.len()]
+            .iter()
+            .map(|&(_, ch)| ch)
+            .eq(delimiter.iter().copied())
+        {
+            return Some(k + delimiter.len());
+        }
+        k += 1;
+    }
+    Some(chars.len())
+}
+
 /// Simple SQL tokenizer that respects:
 /// - Single-quoted strings ('...')
 /// - Double-quoted identifiers ("...")
 /// - Backtick-quoted identifiers (`...`)
+/// - PostgreSQL dollar-quoted strings (`$$...$$`) for drivers without `#`
+///   comments
 /// - Parenthesized groups (treated as single tokens)
 /// - Whitespace as delimiter
 ///
@@ -288,6 +524,21 @@ fn comment_end(chars: &[(usize, char)], i: usize, rules: ScanRules) -> Option<us
 /// its starting byte offset so callers can slice the original input
 /// instead of rebuilding it from tokens.
 fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
+    tokenize_sql_with_syntax(sql, rules, false)
+}
+
+fn sqlite_bracket_end(chars: &[(usize, char)], start: usize) -> usize {
+    chars[start + 1..]
+        .iter()
+        .position(|&(_, ch)| ch == ']')
+        .map_or(chars.len(), |offset| start + offset + 2)
+}
+
+fn tokenize_sql_with_syntax(
+    sql: &str,
+    rules: ScanRules,
+    sqlite_syntax: bool,
+) -> Vec<(String, usize)> {
     let mut tokens: Vec<(String, usize)> = Vec::new();
     let chars: Vec<(usize, char)> = sql.char_indices().collect();
     let len = chars.len();
@@ -308,12 +559,44 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
             continue;
         }
 
+        if sqlite_syntax && matches!(c, '[' | '?') {
+            let end = if c == '[' {
+                sqlite_bracket_end(&chars, i)
+            } else {
+                // SQLite's positional parameters are `?` and `?NNN`.
+                i + 1
+                    + chars[i + 1..]
+                        .iter()
+                        .take_while(|(_, ch)| ch.is_ascii_digit())
+                        .count()
+            };
+            tokens.push((
+                chars[i..end].iter().map(|&(_, ch)| ch).collect(),
+                start_byte,
+            ));
+            i = end;
+            continue;
+        }
+
         if c == '\'' || c == '"' || c == '`' {
             let escapes = string_escapes(&chars, i, rules, escape_string_end);
             let token = read_quoted(&chars, &mut i, c, escapes);
             escape_string_end = (c == '\'' && escapes).then_some(i);
             tokens.push((token, start_byte));
             continue;
+        }
+
+        // In MySQL `$` is an identifier character, so only the other drivers
+        // read dollar quotes.
+        if rules.dollar_quoting {
+            if let Some(end) = dollar_quote_end(&chars, i) {
+                tokens.push((
+                    chars[i..end].iter().map(|&(_, ch)| ch).collect(),
+                    start_byte,
+                ));
+                i = end;
+                continue;
+            }
         }
 
         if c == '(' {
@@ -325,7 +608,22 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                     i = end;
                     continue;
                 }
+                // A quote or parenthesis inside a dollar-quoted string
+                // (`length($$a"b$$)`) is data.
+                if rules.dollar_quoting {
+                    if let Some(end) = dollar_quote_end(&chars, i) {
+                        token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
+                        i = end;
+                        continue;
+                    }
+                }
                 let ch = chars[i].1;
+                if sqlite_syntax && ch == '[' {
+                    let end = sqlite_bracket_end(&chars, i);
+                    token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
+                    i = end;
+                    continue;
+                }
                 token.push(ch);
                 if ch == '(' {
                     depth += 1;
@@ -335,13 +633,23 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                         i += 1;
                         break;
                     }
-                } else if ch == '\'' {
+                } else if ch == '\'' || ch == '"' || ch == '`' {
+                    // A parenthesis inside a string or quoted identifier
+                    // (`CONCAT(name, ")")`) must not change the depth.
+                    let quote = ch;
+                    // A backslash escapes the quote in the dialects that read
+                    // it as an escape (`"a\"b"` in MySQL); a backtick
+                    // identifier has no escapes.
+                    let backslash_escapes = rules.backslash_escapes && quote != '`';
                     i += 1;
                     while i < len {
                         let inner = chars[i].1;
                         token.push(inner);
-                        if inner == '\'' {
-                            if i + 1 < len && chars[i + 1].1 == '\'' {
+                        if backslash_escapes && inner == '\\' && i + 1 < len {
+                            i += 1;
+                            token.push(chars[i].1);
+                        } else if inner == quote {
+                            if i + 1 < len && chars[i + 1].1 == quote {
                                 i += 1;
                                 token.push(chars[i].1);
                             } else {
@@ -365,6 +673,7 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                 || ch == '\''
                 || ch == '"'
                 || ch == '`'
+                || (sqlite_syntax && matches!(ch, '[' | '?'))
                 || comment_end(&chars, i, rules).is_some()
             {
                 break;
@@ -383,7 +692,24 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
 /// A trailing `LIMIT <offset>, <count>`, the form MySQL and SQLite also accept,
 /// with any spacing around the comma. Returns the index of the `LIMIT` token,
 /// the offset and the row count.
-fn trailing_comma_limit(tokens: &[(String, usize)]) -> Option<(usize, u64, u64)> {
+/// The row count written after `LIMIT`: `Some(None)` for no limit, `None`
+/// when `word` is not a count. With `negative_limit_unbounded` (SQLite) a
+/// negative count is no limit: `LIMIT -1 OFFSET <n>` is how SQLite skips
+/// rows without capping them.
+fn limit_count(word: &str, negative_limit_unbounded: bool) -> Option<Option<u64>> {
+    if let Ok(count) = word.parse::<u64>() {
+        return Some(Some(count));
+    }
+    match word.parse::<i64>() {
+        Ok(count) if count < 0 && negative_limit_unbounded => Some(None),
+        _ => None,
+    }
+}
+
+fn trailing_comma_limit(
+    tokens: &[(String, usize)],
+    negative_limit_unbounded: bool,
+) -> Option<(usize, u64, Option<u64>)> {
     let limit_index = tokens
         .iter()
         .rposition(|(token, _)| token.eq_ignore_ascii_case("LIMIT"))?;
@@ -393,7 +719,11 @@ fn trailing_comma_limit(tokens: &[(String, usize)]) -> Option<(usize, u64, u64)>
     }
     let joined: String = tail.iter().map(|(token, _)| token.as_str()).collect();
     let (offset, count) = joined.split_once(',')?;
-    Some((limit_index, offset.parse().ok()?, count.parse().ok()?))
+    Some((
+        limit_index,
+        offset.parse().ok()?,
+        limit_count(count, negative_limit_unbounded)?,
+    ))
 }
 
 /// The row-limiting clauses at the end of a query.
@@ -408,7 +738,8 @@ struct TrailingRowLimit {
 
 /// One row-limiting clause ending just before token `end`.
 enum RowLimitClause {
-    /// `LIMIT <n>`, `LIMIT ALL`, or `FETCH { FIRST | NEXT } [<n>] { ROW | ROWS } ONLY`.
+    /// `LIMIT <n>`, `LIMIT ALL`, SQLite's `LIMIT -1`, or
+    /// `FETCH { FIRST | NEXT } [<n>] { ROW | ROWS } ONLY`.
     Limit(Option<u64>),
     /// `OFFSET <n>` or `OFFSET <n> { ROW | ROWS }`.
     Offset(u64),
@@ -417,19 +748,20 @@ enum RowLimitClause {
 fn row_limit_clause_before(
     tokens: &[(String, usize)],
     end: usize,
+    negative_limit_unbounded: bool,
 ) -> Option<(usize, RowLimitClause)> {
     let word = |index: usize| tokens[index].0.as_str();
     let is = |index: usize, keyword: &str| word(index).eq_ignore_ascii_case(keyword);
     let is_row = |index: usize| is(index, "ROW") || is(index, "ROWS");
     let number = |index: usize| word(index).parse::<u64>().ok();
 
-    // LIMIT <n> | LIMIT ALL
+    // LIMIT <n> | LIMIT ALL | LIMIT -1
     if end >= 2 && is(end - 2, "LIMIT") {
         if is(end - 1, "ALL") {
             return Some((end - 2, RowLimitClause::Limit(None)));
         }
-        if let Some(count) = number(end - 1) {
-            return Some((end - 2, RowLimitClause::Limit(Some(count))));
+        if let Some(count) = limit_count(word(end - 1), negative_limit_unbounded) {
+            return Some((end - 2, RowLimitClause::Limit(count)));
         }
     }
     // OFFSET <n> [ROW | ROWS]
@@ -463,11 +795,12 @@ fn row_limit_clause_before(
 /// or a limit and an offset clause in either order, as PostgreSQL accepts them
 /// (`LIMIT 5 OFFSET 10`, `OFFSET 10 LIMIT 5`, `LIMIT ALL`,
 /// `OFFSET 10 ROWS FETCH FIRST 5 ROWS ONLY`).
-fn trailing_row_limit(tokens: &[(String, usize)]) -> Option<TrailingRowLimit> {
-    if let Some((start, offset, count)) = trailing_comma_limit(tokens) {
+fn trailing_row_limit(tokens: &[(String, usize)], rules: ScanRules) -> Option<TrailingRowLimit> {
+    let negative_limit_unbounded = rules.negative_limit_unbounded;
+    if let Some((start, offset, count)) = trailing_comma_limit(tokens, negative_limit_unbounded) {
         return Some(TrailingRowLimit {
             start,
-            limit: Some(count),
+            limit: count,
             offset: Some(offset),
         });
     }
@@ -475,7 +808,9 @@ fn trailing_row_limit(tokens: &[(String, usize)]) -> Option<TrailingRowLimit> {
     let mut limit = None;
     let mut offset = None;
     let mut found_limit = false;
-    while let Some((clause_start, clause)) = row_limit_clause_before(tokens, start) {
+    while let Some((clause_start, clause)) =
+        row_limit_clause_before(tokens, start, negative_limit_unbounded)
+    {
         match clause {
             RowLimitClause::Limit(count) if !found_limit => {
                 found_limit = true;
@@ -507,7 +842,7 @@ pub fn strip_limit_offset(query: &str) -> String {
 fn strip_limit_offset_with(query: &str, rules: ScanRules) -> String {
     let trimmed = query.trim_end();
     let tokens = tokenize_sql_with_pos(trimmed, rules);
-    match trailing_row_limit(&tokens) {
+    match trailing_row_limit(&tokens, rules) {
         Some(row_limit) => trimmed[..tokens[row_limit.start].1].trim_end().to_string(),
         None => trimmed.to_string(),
     }
@@ -538,7 +873,38 @@ pub fn extract_user_offset(query: &str) -> Option<u32> {
 }
 
 fn trailing_row_limit_of(query: &str, rules: ScanRules) -> Option<TrailingRowLimit> {
-    trailing_row_limit(&tokenize_sql_with_pos(query.trim(), rules))
+    trailing_row_limit(&tokenize_sql_with_pos(query.trim(), rules), rules)
+}
+
+/// Whether the query ends in a `LIMIT` the scanner cannot read: one whose
+/// count or offset is an expression (`LIMIT 2+3`, `LIMIT 5 OFFSET 1+1`), as
+/// SQLite accepts. [`build_paginated_query_for`] leaves such a clause in
+/// place and appends its own after it, and two LIMITs are a syntax error, so
+/// a driver that can take the page while reading rows runs the query as
+/// written instead.
+///
+/// The clauses are read from the end, so the test is a `LIMIT` keyword left
+/// once the readable ones are taken off: `LIMIT 2*3 OFFSET 4` loses its
+/// `OFFSET 4` and keeps the `LIMIT`.
+///
+/// Right for SQLite only. Under PostgreSQL's or MySQL's rules it also answers
+/// true for clauses [`build_paginated_query_for`] pages correctly, such as
+/// `LIMIT 5 FOR UPDATE`.
+pub fn has_unread_row_limit(query: &str, rules: ScanRules) -> bool {
+    let statement = trim_trailing_statement_terminator(query, rules);
+    let base = strip_limit_offset_with(statement, rules);
+    let tokens = tokenize_sql_with_pos(&base, rules);
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name, so a sign, a dot or a bind parameter can be written against it:
+    // `LIMIT-1`, `LIMIT.5*2`, `LIMIT?1`. `$` and digits continue a name.
+    let is_name_char =
+        |ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' || !ch.is_ascii();
+    tokens.iter().any(|(token, _)| {
+        let word_end = token
+            .find(|ch: char| !is_name_char(ch))
+            .unwrap_or(token.len());
+        token[..word_end].eq_ignore_ascii_case("LIMIT")
+    })
 }
 
 /// The byte offset where the row-locking clauses that end a query start:
@@ -645,11 +1011,9 @@ pub fn build_paginated_query_for(
         .as_ref()
         .and_then(|r| r.limit)
         .and_then(|l| l.try_into().ok());
-    let user_offset: u32 = row_limit
-        .as_ref()
-        .and_then(|r| r.offset)
-        .and_then(|o| o.try_into().ok())
-        .unwrap_or(0);
+    // Kept as `u64`: an offset above `u32::MAX` used to fall back to 0, so
+    // `LIMIT -1 OFFSET 4294967296` showed the first rows instead of none.
+    let user_offset: u64 = row_limit.as_ref().and_then(|r| r.offset).unwrap_or(0);
     // Cut at the clauses even when they set nothing (`LIMIT ALL`, `OFFSET 0`).
     let has_row_limit = row_limit.is_some();
     let base_source = if has_row_limit || locking.is_some() {
@@ -668,7 +1032,17 @@ pub fn build_paginated_query_for(
         None => page_size + 1,
     };
 
-    let offset = user_offset.saturating_add(page_offset);
+    let offset = user_offset.saturating_add(u64::from(page_offset));
+    let max_sqlite_offset = i64::MAX as u64;
+    let (fetch_count, offset) = if rules.negative_limit_unbounded
+        && user_offset <= max_sqlite_offset
+        && offset > max_sqlite_offset
+    {
+        // The next page is beyond SQLite's largest valid OFFSET.
+        (0, max_sqlite_offset)
+    } else {
+        (fetch_count, offset)
+    };
 
     let separator = if trailing_comment_start(&base, rules).is_some() {
         "\n"

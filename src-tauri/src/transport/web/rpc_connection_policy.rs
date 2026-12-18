@@ -17,6 +17,14 @@ pub(super) fn authorize(
     if granted.permits(AuthorizationLevel::LocalAdmin) {
         return Ok(());
     }
+    if let ConnectionCommand::SaveConnection { params, .. } = command {
+        if params.mcp_approval_mode.flatten().is_some() {
+            return Err(APPROVAL_REQUIRES_ADMIN);
+        }
+        if params.mcp_skip_read_only_transaction == Some(true) {
+            return Err(READ_ONLY_TRANSACTION_REQUIRES_ADMIN);
+        }
+    }
     let params = match command {
         ConnectionCommand::SaveConnection { params, .. }
         | ConnectionCommand::UpdateConnection { params, .. } => params,
@@ -119,9 +127,10 @@ pub(super) async fn authorize_saved_access(
         RpcCommand::Connection(
             ConnectionRpcCommand::TestConnection | ConnectionRpcCommand::ListDatabases,
         ) => &payload["request"]["connection_id"],
-        RpcCommand::DatabaseObject(DatabaseObjectRpcCommand::ExecuteClipboardImport) => {
-            &payload["req"]["connection_id"]
-        }
+        RpcCommand::DatabaseObject(
+            DatabaseObjectRpcCommand::ExecuteClipboardImport
+            | DatabaseObjectRpcCommand::ExecuteXlsxImport,
+        ) => &payload["req"]["connection_id"],
         _ => &payload["connectionId"],
     };
     if let Some(id) = reference.as_str() {
@@ -136,16 +145,30 @@ pub(super) async fn authorize_saved_access(
     Ok(())
 }
 
+const APPROVAL_REQUIRES_ADMIN: &str =
+    "Changing MCP query approval requires local administrator authorization";
+const READ_ONLY_TRANSACTION_REQUIRES_ADMIN: &str =
+    "Changing MCP read-only transaction compatibility requires local administrator authorization";
+
 pub(super) async fn authorize_saved_credentials(
     application: &dyn ApplicationApi,
     context: &ApplicationRequestContext,
-    command: &ConnectionCommand,
+    command: &mut ConnectionCommand,
     granted: AuthorizationLevel,
 ) -> Result<(), InvocationError> {
     if granted.permits(AuthorizationLevel::LocalAdmin) {
         return Ok(());
     }
-    let (id, params) = match command {
+    // Non-admin edits may echo the saved policy, but must never write it back:
+    // a concurrent administrator edit must survive the later locked merge.
+    let (requested_approval, requested_skip) = match command {
+        ConnectionCommand::UpdateConnection { params, .. } => (
+            params.mcp_approval_mode.take(),
+            params.mcp_skip_read_only_transaction.take(),
+        ),
+        _ => (None, None),
+    };
+    let (id, params) = match &*command {
         ConnectionCommand::TestConnection { request }
         | ConnectionCommand::ListDatabases { request } => {
             let Some(id) = request.connection_id.as_deref() else {
@@ -161,8 +184,26 @@ pub(super) async fn authorize_saved_credentials(
         .await
         .map_err(InvocationError::Application)?
     else {
-        return Ok(());
+        return if requested_approval.is_some() {
+            Err(InvocationError::Forbidden(APPROVAL_REQUIRES_ADMIN))
+        } else if requested_skip == Some(true) {
+            Err(InvocationError::Forbidden(
+                READ_ONLY_TRANSACTION_REQUIRES_ADMIN,
+            ))
+        } else {
+            Ok(())
+        };
     };
+    if requested_approval.is_some_and(|mode| mode != saved.mcp_approval_mode.flatten()) {
+        return Err(InvocationError::Forbidden(APPROVAL_REQUIRES_ADMIN));
+    }
+    if requested_skip
+        .is_some_and(|skip| skip != saved.mcp_skip_read_only_transaction.unwrap_or(false))
+    {
+        return Err(InvocationError::Forbidden(
+            READ_ONLY_TRANSACTION_REQUIRES_ADMIN,
+        ));
+    }
     // Replacing a password can leave older keychain entries behind, so bind the
     // saved identity even when this request supplies a replacement credential.
     if security_target(params) != security_target(&saved) {
@@ -200,6 +241,8 @@ fn security_target(params: &ConnectionParams) -> Value {
         "save_in_keychain",
         "connection_uri_in_keychain",
         "connection_id",
+        "mcp_approval_mode",
+        "mcp_skip_read_only_transaction",
         "startup_script",
         "pipes_as_concat",
     ] {

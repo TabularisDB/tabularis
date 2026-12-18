@@ -19,6 +19,7 @@ export {
     usePluginTheme,
     openUrl,
     copyText,
+    saveFile,
     exchangeGoogleOAuthToken,
     publishPluginEvent,
     usePluginEvent,
@@ -29,6 +30,7 @@ export {getHost, assertHostCompat} from './host';
 export {API_VERSION, MIN_HOST_VERSION} from './version';
 
 export {defineSlot} from './slots';
+export {defineDecoration} from './decorations';
 
 export type {
     SlotName,
@@ -41,12 +43,22 @@ export type {
 } from './slots';
 
 export type {
+    DecorationSlotName,
+    DecorationContextMap,
+    TableDecorationContext,
+    DecorationResult,
+    DecorationResolver,
+    DecorationDefinition,
+} from './decorations';
+
+export type {
     PluginModalOptions,
     PluginConfig,
     ThemeColors,
     PluginQueryResult,
     GoogleOAuthTokenRequest,
     GoogleOAuthTokenResponse,
+    PluginSaveFileOptions,
     PluginTranslator,
     TabularisHostApi,
     UsePluginQueryReturn,

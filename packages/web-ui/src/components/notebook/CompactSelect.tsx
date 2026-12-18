@@ -1,29 +1,68 @@
-import type {SelectHTMLAttributes} from 'react';
-import {ChevronDown} from 'lucide-react';
+import {useMemo} from 'react';
+import {Select} from '@/components/ui/Select';
+
+export interface CompactSelectOption {
+    value: string;
+    label: string;
+    disabled?: boolean;
+}
+
+interface CompactSelectProps {
+    id?: string;
+    value: string;
+    onChange: (value: string) => void;
+    options: readonly CompactSelectOption[];
+    ariaLabel?: string;
+    ariaDescribedBy?: string;
+    /** Marks the value as invalid (red border). */
+    invalid?: boolean;
+    disabled?: boolean;
+    mono?: boolean;
+    className?: string;
+}
 
 /**
- * Small native select for notebook result toolbars (chart and KPI settings).
- * `appearance-none` drops the platform widget, which WebKitGTK otherwise draws
- * with the system theme, so the select matches the neighbouring text inputs.
+ * Small select for notebook result toolbars (chart, KPI and parameter
+ * settings), on top of the themed `Select` so the menu follows the theme
+ * instead of the OS popup.
  */
 export function CompactSelect({
+    id,
+    value,
+    onChange,
+    options,
+    ariaLabel,
+    ariaDescribedBy,
+    invalid,
+    disabled,
+    mono,
     className = '',
-    children,
-    ...props
-}: SelectHTMLAttributes<HTMLSelectElement>) {
+}: CompactSelectProps) {
+    const values = useMemo(() => options.map((option) => option.value), [options]);
+    const labels = useMemo(
+        () => Object.fromEntries(options.map((option) => [option.value, option.label])),
+        [options],
+    );
+    const disabledOptions = useMemo(
+        () => options.filter((option) => option.disabled).map((option) => option.value),
+        [options],
+    );
     return (
-        <div className="relative inline-flex shrink-0">
-            <select
-                {...props}
-                className={`appearance-none text-[10px] bg-surface-secondary border border-strong rounded pl-1 pr-4 py-0.5 text-secondary cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${className}`}
-            >
-                {children}
-            </select>
-            <ChevronDown
-                size={10}
-                aria-hidden="true"
-                className="absolute right-1 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-            />
-        </div>
+        <Select
+            id={id}
+            variant="nano"
+            ariaLabel={ariaLabel}
+            ariaDescribedBy={ariaDescribedBy}
+            hasError={invalid}
+            disabled={disabled}
+            mono={mono}
+            value={value}
+            options={values}
+            labels={labels}
+            disabledOptions={disabledOptions}
+            onChange={onChange}
+            searchable={false}
+            className={`inline-flex shrink-0 ${className}`}
+        />
     );
 }

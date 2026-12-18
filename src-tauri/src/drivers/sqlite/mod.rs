@@ -284,6 +284,7 @@ pub async fn get_indexes(
         let name: String = idx_row.try_get("name").unwrap_or_default();
         let unique: i32 = idx_row.try_get("unique").unwrap_or(0);
         let origin: String = idx_row.try_get("origin").unwrap_or_default(); // pk for primary key
+        let partial: i32 = idx_row.try_get("partial").unwrap_or(0);
 
         let info_rows = sqlx::query("SELECT * FROM pragma_index_info(?1)")
             .bind(&name)
@@ -315,6 +316,8 @@ pub async fn get_indexes(
                 is_primary: origin == "pk",
                 seq_in_index: seqno,
                 is_expression,
+                is_partial: partial > 0,
+                prefix_length: None,
             });
         }
     }
@@ -686,6 +689,7 @@ async fn exec_on_sqlite_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -695,20 +699,34 @@ async fn exec_on_sqlite_conn(
     let mut pagination: Option<Pagination> = None;
     let final_query: String;
     let mut manual_limit = limit;
+    // Set when the page is taken while reading rows instead of by a page
+    // clause: rows of earlier pages to skip, and rows to keep.
+    let mut rows_to_skip = 0usize;
+    let mut rows_to_keep: Option<usize> = None;
 
     if is_select && limit.is_some() {
         let l = limit.unwrap();
+        let rules = crate::drivers::common::ScanRules {
+            hash_comments: false,
+            line_comment_requires_space: false,
+            backslash_escapes: false,
+            dollar_quoting: false,
+            // `LIMIT -1 OFFSET <n>` skips rows without a cap.
+            negative_limit_unbounded: true,
+        };
 
-        final_query = crate::drivers::common::build_paginated_query_for(
-            query,
-            l,
-            page,
-            crate::drivers::common::ScanRules {
-                hash_comments: false,
-                line_comment_requires_space: false,
-                backslash_escapes: false,
-            },
-        );
+        if crate::drivers::common::has_unread_row_limit(query, rules) {
+            // `LIMIT 2+3`, `LIMIT 5 OFFSET 1+1`: SQLite takes any scalar
+            // expression there, and a page clause after it would be a second
+            // LIMIT. The query runs as written, so its count, offset and
+            // errors stay SQLite's own.
+            final_query = query.to_string();
+            rows_to_skip = crate::drivers::common::calculate_offset(page, l) as usize;
+            // +1 for has_more detection, as in the page clause.
+            rows_to_keep = Some(l as usize + 1);
+        } else {
+            final_query = crate::drivers::common::build_paginated_query_for(query, l, page, rules);
+        }
 
         pagination = Some(Pagination {
             page,
@@ -722,42 +740,68 @@ async fn exec_on_sqlite_conn(
         final_query = query.to_string();
     }
 
-    // Streaming
+    // Streaming: `fetch_many` handles both row-returning queries and CTE writes
+    // (`WITH ... INSERT/UPDATE/DELETE`) routed here by `returns_result_set`.
+    // Only record `Either::Left` `rows_affected()` for write queries so read
+    // statements (`SELECT`, `WITH ... SELECT`) never surface stale `sqlite3_changes()`
+    // left on the connection by an earlier statement.
+    let tracks_affected_rows = crate::ai_activity::classify_query_kind_for_dialect(
+        query,
+        Some(crate::drivers::driver_trait::SqlDialect::Sqlite),
+    ) == "write";
     let start_instant = std::time::Instant::now();
     let mut server_time_ms: Option<f64> = None;
-    let mut rows_stream = sqlx::query(&final_query).fetch(&mut *conn);
-
     let mut columns: Vec<String> = Vec::new();
     let mut json_rows = Vec::new();
+    let mut affected_rows: u64 = 0;
     let mut truncated = false;
 
-    use futures::stream::StreamExt;
+    {
+        use futures::stream::StreamExt;
+        use sqlx::Executor;
 
-    while let Some(result) = rows_stream.next().await {
-        if server_time_ms.is_none() {
-            server_time_ms = Some(start_instant.elapsed().as_secs_f64() * 1000.0);
-        }
-        match result {
-            Ok(row) => {
-                if columns.is_empty() {
-                    columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+        let mut rows_stream = (&mut *conn).fetch_many(sqlx::query(&final_query));
+
+        while let Some(result) = rows_stream.next().await {
+            if server_time_ms.is_none() {
+                server_time_ms = Some(start_instant.elapsed().as_secs_f64() * 1000.0);
+            }
+            match result {
+                Ok(sqlx::Either::Left(exec_result)) => {
+                    if tracks_affected_rows {
+                        affected_rows = affected_rows.saturating_add(exec_result.rows_affected());
+                    }
                 }
+                Ok(sqlx::Either::Right(row)) => {
+                    if columns.is_empty() {
+                        columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+                    }
 
-                if let Some(l) = manual_limit {
-                    if json_rows.len() >= l as usize {
-                        truncated = true;
+                    if rows_to_skip > 0 {
+                        rows_to_skip -= 1;
+                        continue;
+                    }
+
+                    if let Some(l) = manual_limit {
+                        if json_rows.len() >= l as usize {
+                            truncated = true;
+                            break;
+                        }
+                    }
+
+                    let mut json_row = Vec::new();
+                    for (i, _) in row.columns().iter().enumerate() {
+                        let val = extract_value(&row, i, None);
+                        json_row.push(val);
+                    }
+                    json_rows.push(json_row);
+
+                    if rows_to_keep.is_some_and(|keep| json_rows.len() >= keep) {
                         break;
                     }
                 }
-
-                let mut json_row = Vec::new();
-                for (i, _) in row.columns().iter().enumerate() {
-                    let val = extract_value(&row, i, None);
-                    json_row.push(val);
-                }
-                json_rows.push(json_row);
+                Err(e) => return Err(e.to_string()),
             }
-            Err(e) => return Err(e.to_string()),
         }
     }
 
@@ -777,10 +821,11 @@ async fn exec_on_sqlite_conn(
     Ok(QueryResult {
         columns,
         rows: json_rows,
-        affected_rows: 0,
+        affected_rows,
         truncated,
         pagination,
         additional_results: None,
+        column_sources: None,
         server_time_ms: server_time,
         fetch_time_ms: fetch_time,
     })
@@ -899,6 +944,220 @@ pub async fn execute_batch(
     }
     run.release().await;
     Ok(results)
+}
+
+/// Runs `queries` in one transaction on one connection. At the first failure
+/// the transaction is rolled back and that error is returned; if the rollback
+/// fails too, the connection is closed rather than pooled.
+pub async fn execute_in_transaction(
+    params: &ConnectionParams,
+    queries: &[String],
+) -> Result<Vec<crate::models::QueryResult>, String> {
+    let mut run = acquire_sqlite_run(params).await?;
+    run.exec_within_query_timeout(params, "BEGIN", None, 1)
+        .await??;
+    let mut results = Vec::with_capacity(queries.len());
+    for query in queries {
+        match run.exec_within_query_timeout(params, query, None, 1).await {
+            Ok(Ok(result)) => results.push(result),
+            Ok(Err(error)) | Err(error) => {
+                if let Ok(Ok(_)) = run
+                    .exec_within_query_timeout(params, "ROLLBACK", None, 1)
+                    .await
+                {
+                    run.release().await;
+                }
+                return Err(error);
+            }
+        }
+    }
+    run.exec_within_query_timeout(params, "COMMIT", None, 1)
+        .await??;
+    run.release().await;
+    Ok(results)
+}
+
+/// Runs `queries` sequentially inside a single SQLite transaction on one
+/// pooled connection, with cooperative cancellation and explicit rollback error
+/// reporting (never returning a dirty connection to the pool on rollback error).
+pub async fn execute_transactional_batch(
+    params: &ConnectionParams,
+    queries: &[String],
+    cancel: &crate::commands::TransactionalCancelSignal,
+    on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+) -> Result<crate::models::TransactionalBatchResult, String> {
+    let total_batches = queries.len();
+    if total_batches == 0 {
+        return Ok(crate::models::TransactionalBatchResult {
+            completed_batches: 0,
+            total_batches: 0,
+            cancelled: false,
+            rollback_error: None,
+            affected_rows: Some(0),
+        });
+    }
+    if cancel.is_cancelled() {
+        return Ok(crate::models::TransactionalBatchResult {
+            completed_batches: 0,
+            total_batches,
+            cancelled: true,
+            rollback_error: None,
+            affected_rows: None,
+        });
+    }
+
+    let mut run = acquire_sqlite_run(params).await?;
+    if let Err(err) = exec_on_sqlite_conn(run.conn(), "BEGIN", None, 1).await {
+        run.release().await;
+        return Err(format!("Failed to start transaction: {err}"));
+    }
+
+    enum StepOutcome {
+        Ok(u64),
+        SqlErr(String),
+        Cancelled,
+        FatalDetach { cancelled: bool, err: String },
+    }
+
+    let mut completed_batches = 0usize;
+    let mut affected_rows = 0u64;
+    let mut was_cancelled = false;
+    let mut stmt_error: Option<String> = None;
+
+    for (idx, q) in queries.iter().enumerate() {
+        if cancel.is_cancelled() {
+            was_cancelled = true;
+            break;
+        }
+        let step = {
+            let stop_flag = run.stop_flag();
+            let stmt = run.exec_within_query_timeout(params, q, None, 1);
+            tokio::pin!(stmt);
+            tokio::select! {
+                res = &mut stmt => match res {
+                    Ok(Ok(qr)) => StepOutcome::Ok(qr.affected_rows),
+                    Ok(Err(err)) => StepOutcome::SqlErr(err),
+                    Err(outer_err) => StepOutcome::FatalDetach { cancelled: false, err: outer_err },
+                },
+                _ = cancel.notified() => {
+                    stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    match tokio::time::timeout(cancel::CANCEL_GRACE, &mut stmt).await {
+                        Ok(Ok(_)) => {
+                            stop_flag.store(false, std::sync::atomic::Ordering::Relaxed);
+                            StepOutcome::Cancelled
+                        }
+                        Ok(Err(outer_err)) => StepOutcome::FatalDetach { cancelled: true, err: outer_err },
+                        Err(_) => StepOutcome::FatalDetach {
+                            cancelled: true,
+                            err: "SQLite did not stop the active statement after cancel; the connection was closed and transaction state may be incomplete.".to_string(),
+                        },
+                    }
+                }
+            }
+        };
+
+        match step {
+            StepOutcome::Ok(rows) => {
+                affected_rows = affected_rows.saturating_add(rows);
+                completed_batches = idx + 1;
+                if let Some(cb) = on_progress {
+                    cb(completed_batches, total_batches);
+                }
+            }
+            StepOutcome::SqlErr(err) => {
+                stmt_error = Some(err);
+                break;
+            }
+            StepOutcome::Cancelled => {
+                was_cancelled = true;
+                break;
+            }
+            StepOutcome::FatalDetach { cancelled, err } => {
+                run.detach();
+                if cancelled {
+                    return Ok(crate::models::TransactionalBatchResult {
+                        completed_batches,
+                        total_batches,
+                        cancelled: true,
+                        rollback_error: Some(err),
+                        affected_rows: None,
+                    });
+                }
+                return Err(err);
+            }
+        }
+    }
+
+    async fn rollback_sqlite_conn(conn: &mut sqlx::SqliteConnection) -> Result<(), String> {
+        match exec_on_sqlite_conn(conn, "ROLLBACK", None, 1).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.contains("no transaction is active") => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    if was_cancelled || cancel.is_cancelled() {
+        return match rollback_sqlite_conn(run.conn()).await {
+            Ok(()) => {
+                run.release().await;
+                Ok(crate::models::TransactionalBatchResult {
+                    completed_batches,
+                    total_batches,
+                    cancelled: true,
+                    rollback_error: None,
+                    affected_rows: None,
+                })
+            }
+            Err(rb_err) => {
+                run.detach();
+                Ok(crate::models::TransactionalBatchResult {
+                    completed_batches,
+                    total_batches,
+                    cancelled: true,
+                    rollback_error: Some(rb_err),
+                    affected_rows: None,
+                })
+            }
+        };
+    }
+
+    if let Some(err) = stmt_error {
+        return match rollback_sqlite_conn(run.conn()).await {
+            Ok(()) => {
+                run.release().await;
+                Err(err)
+            }
+            Err(rb_err) => {
+                run.detach();
+                Err(format!("{err} (Rollback also failed: {rb_err})"))
+            }
+        };
+    }
+
+    match exec_on_sqlite_conn(run.conn(), "COMMIT", None, 1).await {
+        Ok(_) => {
+            run.release().await;
+            Ok(crate::models::TransactionalBatchResult {
+                completed_batches,
+                total_batches,
+                cancelled: false,
+                rollback_error: None,
+                affected_rows: Some(affected_rows),
+            })
+        }
+        Err(commit_err) => match rollback_sqlite_conn(run.conn()).await {
+            Ok(()) => {
+                run.release().await;
+                Err(format!("Failed to commit transaction: {commit_err}"))
+            }
+            Err(rb_err) => {
+                run.detach();
+                Err(format!(
+                    "Failed to commit transaction: {commit_err} (Rollback also failed: {rb_err})"
+                ))
+            }
+        },
+    }
 }
 
 pub async fn get_views(params: &ConnectionParams) -> Result<Vec<ViewInfo>, String> {
@@ -1152,11 +1411,17 @@ impl SqliteDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    // Comes with tab sessions for this driver (#1745).
+                    manual_commit: false,
+                    table_copy: false,
+                    transactional_batch: true,
                     table_export: None,
                     table_import: None,
                     triggers: true,
                     supports_ssl: false,
                     user_management: false,
+                    server_sessions: false,
+                    server_session_blocking_chains: false,
                     unix_socket: false,
                     sql_dialect: Some(SqlDialect::Sqlite),
                     sql_syntax: None,
@@ -1214,6 +1479,15 @@ impl DatabaseDriver for SqliteDriver {
         let conn_id = params.connection_id.as_deref();
         if !crate::pool_manager::has_pool(params, conn_id).await {
             return Err("No active connection pool".into());
+        }
+        // The worker answers a ping through the handle it already holds, which
+        // stays valid on Unix after the file is unlinked. Stat the same path
+        // the pool opened, including a leading `~/`.
+        if let Some(path) = crate::drivers::db_error::sqlite_ping_path(&params.database.to_string())
+        {
+            if !path.exists() {
+                return Err("unable to open database file".into());
+            }
         }
         let pool = crate::pool_manager::get_sqlite_pool_with_id(params, conn_id).await?;
         let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
@@ -1434,6 +1708,26 @@ impl DatabaseDriver for SqliteDriver {
         on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
     ) -> Result<Vec<crate::models::BatchStatementResult>, String> {
         execute_batch(params, queries, limit, page, on_progress).await
+    }
+
+    async fn execute_in_transaction(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        _schema: Option<&str>,
+    ) -> Result<Vec<crate::models::QueryResult>, String> {
+        execute_in_transaction(params, queries).await
+    }
+
+    async fn execute_transactional_batch(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        _schema: Option<&str>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+        on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+    ) -> Result<crate::models::TransactionalBatchResult, String> {
+        execute_transactional_batch(params, queries, cancel, on_progress).await
     }
 
     async fn explain_query(

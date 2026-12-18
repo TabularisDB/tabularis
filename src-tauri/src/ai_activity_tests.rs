@@ -668,6 +668,76 @@ mod tests {
         );
     }
 
+    /// PostgreSQL accepts the British spelling `ANALYSE` as the same
+    /// executing option, in both the bare and the parenthesized form.
+    #[test]
+    fn classify_explain_analyse_spelling_is_gated_like_analyze() {
+        assert_eq!(
+            classify_query_kind("EXPLAIN ANALYSE DELETE FROM t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("explain analyse delete from t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN ANALYSE VERBOSE UPDATE t SET x = 1"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN (ANALYSE) DELETE FROM t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN (ANALYSE TRUE, BUFFERS) INSERT INTO t VALUES (1)"),
+            "write"
+        );
+        assert_eq!(classify_query_kind("EXPLAIN ANALYSE DROP TABLE t"), "ddl");
+        assert_ne!(
+            classify_query_kind("EXPLAIN ANALYSE SELECT pg_terminate_backend(1)"),
+            "select"
+        );
+        assert_ne!(
+            classify_query_kind("EXPLAIN (ANALYSE) SELECT lo_export(1, '/tmp/x')"),
+            "select"
+        );
+        assert_eq!(classify_query_kind("EXPLAIN ANALYSE SELECT 1"), "select");
+    }
+
+    /// Plan-only options and values that the classifier knows stay reads.
+    #[test]
+    fn classify_explain_known_plan_only_options_stay_select() {
+        for sql in [
+            "EXPLAIN (VERBOSE, COSTS OFF, BUFFERS ON, SETTINGS, WAL FALSE) SELECT 1",
+            "EXPLAIN (FORMAT YAML, SUMMARY TRUE, TIMING 0, MEMORY, SERIALIZE TEXT) SELECT 1",
+            "EXPLAIN (GENERIC_PLAN) SELECT * FROM t WHERE id = $1",
+            "EXPLAIN FORMAT=JSON SELECT 1",
+            "EXPLAIN FORMAT = TREE SELECT 1",
+            "EXPLAIN FORMAT=TRADITIONAL DELETE FROM t",
+            "EXPLAIN EXTENDED SELECT 1",
+            "EXPLAIN PARTITIONS SELECT 1",
+            "EXPLAIN FOR CONNECTION 42",
+            "EXPLAIN QUERY PLAN SELECT 1",
+        ] {
+            assert_eq!(classify_query_kind(sql), "select", "{sql}");
+        }
+    }
+
+    /// An option the classifier does not recognise fails closed instead of
+    /// passing as a plan-only read.
+    #[test]
+    fn classify_explain_unknown_option_fails_closed() {
+        for sql in [
+            "EXPLAIN (ANALYS) DELETE FROM t",
+            "EXPLAIN (EXECUTE_IT) DELETE FROM t",
+            "EXPLAIN ANALYZ DELETE FROM t",
+            "EXPLAIN EXECUTE stmt(1)",
+            "EXPLAIN some_table",
+        ] {
+            assert_eq!(classify_query_kind(sql), "unknown", "{sql}");
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Parenthesized query expressions. A `(SELECT ...) UNION ALL (SELECT ...)`
     // starts with `(`, so the first keyword would come back empty and fall

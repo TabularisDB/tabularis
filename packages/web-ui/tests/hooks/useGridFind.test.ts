@@ -91,8 +91,8 @@ describe('useGridFind', () => {
         act(() => result.current.setQuery('Refund'));
         expect(result.current.matchCount).toBe(3);
 
-        act(() => result.current.toggleCaseSensitive());
-        expect(result.current.caseSensitive).toBe(true);
+        act(() => result.current.setModeOption('caseSensitive', true));
+        expect(result.current.mode.caseSensitive).toBe(true);
         expect(result.current.matchCount).toBe(1);
         expect(result.current.currentMatch).toEqual(at(3, 1));
     });

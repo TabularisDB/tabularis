@@ -2,12 +2,18 @@ import {describe, it, expect} from 'vitest';
 import type {Node, Edge} from '@xyflow/react';
 import {
     describeMarkdownScope,
+    escapeDotRecordLabel,
     escapeMarkdownInline,
     generateDbml,
+    generateGraphvizDot,
+    generateHtmlSchema,
     generateMarkdownSchema,
     generateMermaidErDiagram,
+    quoteDotId,
     sanitizeMermaidId,
 } from '@/utils/schemaExport';
+import type {TableColumn, TableSchema} from '@/types/editor';
+import type {SchemaNotesState} from '@/types/schemaNotes';
 
 const node = (
     id: string,
@@ -429,5 +435,462 @@ describe('generateMarkdownSchema', () => {
         expect(forward.indexOf('| a | b_id | b | id |')).toBeLessThan(
             forward.indexOf('| c | a_id | a | id |'),
         );
+    });
+});
+
+describe('quoteDotId', () => {
+    it('leaves plain DOT identifiers unquoted', () => {
+        expect(quoteDotId('users')).toBe('users');
+        expect(quoteDotId('order_items_2')).toBe('order_items_2');
+    });
+
+    it('quotes schema-qualified names, spaces, punctuation, line breaks and DOT keywords', () => {
+        expect(quoteDotId('public.users')).toBe('"public.users"');
+        expect(quoteDotId('order details')).toBe('"order details"');
+        expect(quoteDotId('node')).toBe('"node"');
+        expect(quoteDotId('Edge')).toBe('"Edge"');
+        expect(quoteDotId('a"b\\c')).toBe('"a\\"b\\\\c"');
+        expect(quoteDotId('a{b}|<c>')).toBe('"a{b}|<c>"');
+        expect(quoteDotId('a\nb')).toBe('"a\nb"');
+        expect(quoteDotId('a\nb')).not.toBe(quoteDotId('a b'));
+    });
+});
+
+describe('escapeDotRecordLabel', () => {
+    it('escapes quotes, braces, vertical bars, angle brackets and backslashes', () => {
+        expect(escapeDotRecordLabel('a"b{c}d|e<f>g\\h')).toBe('a\\"b\\{c\\}d\\|e\\<f\\>g\\\\h');
+    });
+
+    it('collapses line breaks to spaces', () => {
+        expect(escapeDotRecordLabel('line1\nline2\r\nline3')).toBe('line1 line2 line3');
+    });
+});
+
+describe('generateGraphvizDot', () => {
+    it('emits record-shaped nodes with column ports and foreign-key edges', () => {
+        const result = generateGraphvizDot(
+            [
+                node('users', [
+                    {name: 'id', type: 'int', isPk: true},
+                    {name: 'name', type: 'text'},
+                ]),
+                node('orders', [
+                    {name: 'id', type: 'int', isPk: true},
+                    {name: 'user_id', type: 'int', isFk: true},
+                ]),
+            ],
+            [edge('orders', 'users', 'user_id', 'id')],
+        );
+
+        expect(result).toBe(
+            [
+                'digraph schema {',
+                '  node [shape=record];',
+                '  orders [label="{orders|<id> id : int (PK)|<user_id> user_id : int (FK)}"];',
+                '  users [label="{users|<id> id : int (PK)|name : text}"];',
+                '  orders:user_id -> users:id;',
+                '}',
+                '',
+            ].join('\n'),
+        );
+    });
+
+    it('emits one column-to-column edge per column pair for a composite foreign key', () => {
+        const result = generateGraphvizDot(
+            [
+                node('tenants_orders', [
+                    {name: 'tenant_id', type: 'int', isPk: true},
+                    {name: 'order_id', type: 'int', isPk: true},
+                ]),
+                node('order_items', [
+                    {name: 'tenant_id', type: 'int', isPk: true, isFk: true},
+                    {name: 'order_id', type: 'int', isPk: true, isFk: true},
+                    {name: 'sku', type: 'text'},
+                ]),
+            ],
+            [
+                edge('order_items', 'tenants_orders', 'order_id', 'order_id'),
+                edge('order_items', 'tenants_orders', 'tenant_id', 'tenant_id'),
+                // Duplicate edge should be collapsed
+                edge('order_items', 'tenants_orders', 'tenant_id', 'tenant_id'),
+            ],
+        );
+
+        expect(result).toContain(
+            '  order_items [label="{order_items|<tenant_id> tenant_id : int (PK, FK)|<order_id> order_id : int (PK, FK)|sku : text}"];',
+        );
+        const edgeLines = result.split('\n').filter((line) => line.includes(' -> '));
+        expect(edgeLines).toEqual([
+            '  order_items:tenant_id -> tenants_orders:tenant_id;',
+            '  order_items:order_id -> tenants_orders:order_id;',
+        ]);
+    });
+
+    it('escapes schema, table, column and type names with special DOT characters', () => {
+        const result = generateGraphvizDot(
+            [
+                node('public.a"b{c}|<d>', [
+                    {name: 'col|1<x>', type: 'map<text, int>', isPk: true},
+                    {name: 'col-1-x-', type: 'text', isPk: true},
+                ]),
+                node('node', [
+                    {name: 'ref{1}', type: 'varchar(64)', isFk: true},
+                    {name: 'plain_note'},
+                ]),
+            ],
+            [edge('node', 'public.a"b{c}|<d>', 'ref{1}', 'col|1<x>')],
+        );
+
+        expect(result).toContain(
+            '  "node" [label="{node|<ref_1_> ref\\{1\\} : varchar(64) (FK)|plain_note}"];',
+        );
+        expect(result).toContain(
+            '  "public.a\\"b{c}|<d>" [label="{public.a\\"b\\{c\\}\\|\\<d\\>|<col_1_x_> col\\|1\\<x\\> : map\\<text, int\\> (PK)|<col_1_x__2> col-1-x- : text (PK)}"];',
+        );
+        expect(result).toContain('  "node":ref_1_ -> "public.a\\"b{c}|<d>":col_1_x_;');
+    });
+
+    it('allocates a port for a non-PK column referenced by a foreign key', () => {
+        const result = generateGraphvizDot(
+            [
+                node('users', [
+                    {name: 'id', type: 'int', isPk: true},
+                    {name: 'email', type: 'text'},
+                ]),
+                node('invites', [{name: 'user_email', type: 'text', isFk: true}]),
+            ],
+            [edge('invites', 'users', 'user_email', 'email')],
+        );
+
+        expect(result).toContain('<email> email : text');
+        expect(result).toContain('  invites:user_email -> users:email;');
+    });
+
+    it('handles empty tables, empty diagrams and deterministic ordering', () => {
+        expect(generateGraphvizDot([], [])).toBe('digraph schema {\n  node [shape=record];\n}\n');
+
+        const nodes = [node('zebra', []), node('alpha', [])];
+        const forward = generateGraphvizDot(nodes, []);
+        const reversed = generateGraphvizDot([...nodes].reverse(), []);
+        expect(forward).toBe(reversed);
+        expect(forward).toContain('  alpha [label="{alpha}"];');
+        expect(forward).toContain('  zebra [label="{zebra}"];');
+    });
+
+    it('prefixes digit-leading and DOT-keyword column ports and falls back to table endpoints without handles', () => {
+        const result = generateGraphvizDot(
+            [
+                node('tokens', [
+                    {name: '2fa_code', type: 'text', isPk: true},
+                    {name: 'node', type: 'int', isFk: true},
+                ]),
+                node('targets', [{name: 'id', type: 'int', isPk: true}]),
+            ],
+            [
+                edge('tokens', 'targets', 'node', 'id'),
+                {id: 'e-table-level', source: 'tokens', target: 'targets'} as Edge,
+                // Missing column handle falls back to the same table-level endpoint and is deduplicated
+                edge('tokens', 'targets', 'missing_col', 'missing_ref'),
+            ],
+        );
+
+        expect(result).toContain('<c_2fa_code> 2fa_code : text (PK)');
+        expect(result).toContain('<c_node> node : int (FK)');
+        expect(result).toContain('  tokens:c_node -> targets:id;');
+        const tableEdges = result.split('\n').filter((line) => line === '  tokens -> targets;');
+        expect(tableEdges).toHaveLength(1);
+    });
+
+    it('keeps distinct DOT node IDs for table names differing only by line breaks vs spaces', () => {
+        const result = generateGraphvizDot(
+            [
+                node('a\nb', [{name: 'x', type: 'int', isPk: true}]),
+                node('a b', [{name: 'y', type: 'int', isFk: true}]),
+            ],
+            [edge('a b', 'a\nb', 'y', 'x')],
+        );
+
+        expect(result).toContain('  "a\nb" [label="{a b|<x> x : int (PK)}"];');
+        expect(result).toContain('  "a b" [label="{a b|<y> y : int (FK)}"];');
+        expect(result).toContain('  "a b":y -> "a\nb":x;');
+    });
+});
+
+describe('generateHtmlSchema', () => {
+    const col = (
+        name: string,
+        data_type: string,
+        extra: Partial<TableColumn> = {},
+    ): TableColumn => ({
+        name,
+        data_type,
+        is_pk: false,
+        is_nullable: true,
+        is_auto_increment: false,
+        ...extra,
+    });
+
+    const HOSTILE = '<script>alert(1)</script>';
+    const ATTRIBUTE = '"><img src=x onerror=alert(1)>';
+
+    const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html');
+
+    const sample: TableSchema[] = [
+        {
+            name: 'users',
+            columns: [
+                col('id', 'int', {is_pk: true, is_nullable: false}),
+                col('email', 'varchar', {full_type: 'varchar(255)', comment: 'Login address'}),
+                col('status', 'varchar', {default_value: "'active'", is_nullable: false}),
+            ],
+            foreign_keys: [],
+        },
+        {
+            name: 'orders',
+            columns: [col('id', 'int', {is_pk: true, is_nullable: false}), col('user_id', 'int')],
+            foreign_keys: [
+                {
+                    name: 'fk_orders_user',
+                    column_name: 'user_id',
+                    ref_table: 'users',
+                    ref_column: 'id',
+                    on_delete: 'CASCADE',
+                },
+            ],
+        },
+    ];
+
+    it('builds a self-contained document with a table of contents in a stable order', () => {
+        const html = generateHtmlSchema(sample, {scope: 'shop.public'});
+        const doc = parse(html);
+
+        expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
+        expect(doc.title).toBe('Data dictionary: shop.public');
+        const toc = [...doc.querySelectorAll('nav.toc a')].map((a) => [
+            a.textContent,
+            a.getAttribute('href'),
+        ]);
+        expect(toc).toEqual([
+            ['orders', '#table-1'],
+            ['users', '#table-2'],
+        ]);
+        expect(doc.getElementById('table-2-title')?.textContent).toBe('users');
+        // Nothing is loaded from elsewhere and nothing can run.
+        expect(doc.querySelectorAll('script, link, img, iframe, object, embed')).toHaveLength(0);
+        expect(html).not.toMatch(/https?:\/\//);
+        expect(
+            doc
+                .querySelector('meta[http-equiv="Content-Security-Policy"]')
+                ?.getAttribute('content'),
+        ).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    });
+
+    it('lists type, nullability, default, keys and comment for every column', () => {
+        const doc = parse(generateHtmlSchema(sample));
+        const rows = [...doc.querySelectorAll('#table-2 table tbody tr')].map((row) =>
+            [...row.children].map((cell) => cell.textContent),
+        );
+        expect(rows).toEqual([
+            ['id', 'int', 'No', '', 'PK', '', ''],
+            ['email', 'varchar(255)', 'Yes', '', '', 'Login address', ''],
+            ['status', 'varchar', 'No', "'active'", '', '', ''],
+        ]);
+        const fk = [...doc.querySelectorAll('#table-1 tbody tr')].map((row) =>
+            [...row.children].map((cell) => cell.textContent),
+        );
+        expect(fk).toContainEqual(['user_id', 'int', 'Yes', '', 'FK', '', '']);
+        expect(fk).toContainEqual(['fk_orders_user', 'user_id', 'users (id)', 'CASCADE', '']);
+    });
+
+    it('groups a composite foreign key into one row in key order', () => {
+        const doc = parse(
+            generateHtmlSchema([
+                {
+                    name: 'line',
+                    columns: [col('a', 'int'), col('b', 'int')],
+                    foreign_keys: [
+                        {
+                            name: 'fk_ab',
+                            column_name: 'b',
+                            ref_table: 'head',
+                            ref_column: 'y',
+                            seq_in_fk: 2,
+                            ref_schema: 'sales',
+                        },
+                        {
+                            name: 'fk_ab',
+                            column_name: 'a',
+                            ref_table: 'head',
+                            ref_column: 'x',
+                            seq_in_fk: 1,
+                            ref_schema: 'sales',
+                        },
+                    ],
+                },
+            ]),
+        );
+        const sections = doc.querySelectorAll('#table-1 table');
+        const fkRows = sections[1].querySelectorAll('tbody tr');
+        expect(fkRows).toHaveLength(1);
+        expect([...fkRows[0].children].map((cell) => cell.textContent)).toEqual([
+            'fk_ab',
+            'a, b',
+            'sales.head (x, y)',
+            '',
+            '',
+        ]);
+    });
+
+    it('adds table comments, the project note and table and column notes', () => {
+        const notes: SchemaNotesState = {
+            projectNote: 'Shop database',
+            includeInAiContext: false,
+            notes: [
+                {
+                    schema: 'public',
+                    table: 'users',
+                    domain: 'Accounts',
+                    note: 'One row per customer.\nNever deleted.',
+                },
+                {schema: 'public', table: 'users', column: 'status', note: 'active | banned'},
+                {schema: 'other', table: 'users', note: 'Belongs to another schema'},
+            ],
+        };
+        const doc = parse(
+            generateHtmlSchema(sample, {
+                schema: 'public',
+                notes,
+                tableComments: new Map([['users', 'Registered customers']]),
+            }),
+        );
+        expect(doc.body.textContent).toContain('Shop database');
+        const users = doc.getElementById('table-2')!;
+        expect(users.textContent).toContain('Registered customers');
+        expect(users.textContent).toContain('Domain: Accounts');
+        expect(users.querySelector('.note')?.textContent).toBe(
+            'One row per customer.\nNever deleted.',
+        );
+        expect(users.textContent).not.toContain('Belongs to another schema');
+        const statusRow = [...users.querySelectorAll('tbody tr')].find(
+            (row) => row.firstElementChild?.textContent === 'status',
+        );
+        expect(statusRow?.lastElementChild?.textContent).toBe('active | banned');
+    });
+
+    it('prefers the note stored for the exported schema over an unqualified one', () => {
+        const tables: TableSchema[] = [
+            {name: 'users', columns: [col('id', 'int')], foreign_keys: []},
+        ];
+        const notes: SchemaNotesState = {
+            projectNote: '',
+            includeInAiContext: false,
+            notes: [
+                {table: 'users', note: 'Unqualified note'},
+                {table: 'users', column: 'id', note: 'Unqualified column note'},
+                {schema: 'public', table: 'users', note: 'Public note'},
+                {schema: 'public', table: 'users', column: 'id', note: 'Public column note'},
+            ],
+        };
+        const scoped = parse(generateHtmlSchema(tables, {schema: 'public', notes})).body
+            .textContent;
+        expect(scoped).toContain('Public note');
+        expect(scoped).toContain('Public column note');
+        expect(scoped).not.toContain('Unqualified');
+        // Without an exact match the unqualified note still applies.
+        const other = parse(generateHtmlSchema(tables, {schema: 'sales', notes})).body.textContent;
+        expect(other).toContain('Unqualified note');
+        expect(other).toContain('Unqualified column note');
+        expect(other).not.toContain('Public');
+    });
+
+    it('escapes hostile names, types, defaults, comments and notes', () => {
+        const hostileColumn = col(HOSTILE, ATTRIBUTE, {
+            default_value: '</code></td><script>x()</script>',
+            comment: '<img src=x onerror=alert(1)>',
+        });
+        const tables: TableSchema[] = [
+            {
+                name: HOSTILE,
+                columns: [hostileColumn],
+                foreign_keys: [
+                    {
+                        name: ATTRIBUTE,
+                        column_name: HOSTILE,
+                        ref_table: '</table><script>',
+                        ref_column: "' onmouseover='x",
+                        on_delete: '<b>CASCADE</b>',
+                    },
+                ],
+            },
+        ];
+        const notes: SchemaNotesState = {
+            projectNote: '<style>body{display:none}</style>',
+            includeInAiContext: false,
+            notes: [
+                {
+                    table: HOSTILE,
+                    domain: '<i>d</i>',
+                    note: '[x](javascript:alert(1)) <svg onload=alert(1)>',
+                },
+                {table: HOSTILE, column: HOSTILE, note: '<iframe src="https://evil.test">'},
+            ],
+        };
+        const html = generateHtmlSchema(tables, {
+            scope: '<script>scope()</script>',
+            notes,
+            tableComments: new Map([[HOSTILE, '<a href="https://evil.test">x</a>']]),
+        });
+        const doc = parse(html);
+
+        // Only the document's own elements exist: no injected tag survives.
+        expect(
+            doc.querySelectorAll('script, img, svg, iframe, a[href^="https"], i, b'),
+        ).toHaveLength(0);
+        expect(doc.querySelectorAll('style')).toHaveLength(1);
+        expect(
+            [...doc.querySelectorAll('*')].some((el) =>
+                [...el.attributes].some((attr) => attr.name.startsWith('on')),
+            ),
+        ).toBe(false);
+        // The hostile text reads back verbatim.
+        expect(doc.title).toBe('Data dictionary: <script>scope()</script>');
+        expect(doc.querySelector('nav.toc a')?.textContent).toBe(HOSTILE);
+        expect(doc.getElementById('table-1-title')?.textContent).toBe(HOSTILE);
+        const text = doc.body.textContent ?? '';
+        for (const value of [
+            ATTRIBUTE,
+            '</code></td><script>x()</script>',
+            '<img src=x onerror=alert(1)>',
+            '<style>body{display:none}</style>',
+            'Domain: <i>d</i>',
+            '[x](javascript:alert(1)) <svg onload=alert(1)>',
+            '<iframe src="https://evil.test">',
+            '<a href="https://evil.test">x</a>',
+            "</table><script> (' onmouseover='x)",
+            '<b>CASCADE</b>',
+        ]) {
+            expect(text).toContain(value);
+        }
+        expect(html).not.toContain('<script');
+    });
+
+    it('keeps only the file name of a file-based database in the title', () => {
+        const doc = parse(generateHtmlSchema([], {scope: '/home/alice/private/app.db'}));
+        expect(doc.title).toBe('Data dictionary: app.db');
+        expect(doc.body.textContent).not.toContain('alice');
+        expect(doc.body.textContent).toContain('No tables are loaded.');
+    });
+
+    it('marks a missing type as unknown and a table without columns as such', () => {
+        const doc = parse(
+            generateHtmlSchema([
+                {name: 'empty', columns: [], foreign_keys: []},
+                {name: 'odd', columns: [col('c', '')], foreign_keys: []},
+            ]),
+        );
+        expect(doc.getElementById('table-1')?.textContent).toContain(
+            'No columns are loaded for this table.',
+        );
+        expect(doc.querySelector('#table-2 tbody td')?.textContent).toBe('unknown');
     });
 });

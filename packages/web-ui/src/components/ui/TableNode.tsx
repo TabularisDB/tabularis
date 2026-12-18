@@ -1,7 +1,15 @@
-import {memo, useState} from 'react';
+import {memo, useContext, useState} from 'react';
+import {DiagramVisibilityContext} from '@/contexts/DiagramVisibilityContext';
+import {Select} from '@/components/ui/Select';
 import {Handle, Position, type Node, type NodeProps} from '@xyflow/react';
 import {X} from 'lucide-react';
 import clsx from 'clsx';
+
+const AGGREGATION_FUNCTIONS = ['', 'COUNT', 'COUNT_DISTINCT', 'SUM', 'AVG', 'MIN', 'MAX'];
+const AGGREGATION_LABELS: Record<string, string> = {
+    '': 'None',
+    COUNT_DISTINCT: 'COUNT DISTINCT',
+};
 
 export interface ColumnAggregation {
     function?: 'COUNT' | 'SUM' | 'AVG' | 'MIN' | 'MAX' | 'COUNT_DISTINCT';
@@ -30,7 +38,9 @@ export interface TableNodeData extends Record<string, unknown> {
 export type TableNode = Node<TableNodeData, 'table'>;
 
 export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
+    const visible = useContext(DiagramVisibilityContext);
     const [expandedColumn, setExpandedColumn] = useState<string | null>(null);
+    if (!visible && expandedColumn !== null) setExpandedColumn(null);
 
     return (
         <div className="bg-surface-secondary border border-strong rounded shadow-lg min-w-[200px] overflow-hidden">
@@ -59,6 +69,7 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                 <div className="flex items-center gap-2 flex-1 select-none">
                                     <input
                                         type="checkbox"
+                                        aria-label={`${data.label}.${col.name}`}
                                         className="rounded border-strong bg-surface-tertiary text-accent focus:ring-0 w-3 h-3 cursor-pointer"
                                         checked={!!data.selectedColumns[col.name]}
                                         onChange={(e) =>
@@ -121,10 +132,15 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                     <div className="text-[10px] text-secondary font-semibold mb-1">
                                         AGGREGATION
                                     </div>
-                                    <select
+                                    <Select
+                                        variant="nano"
+                                        ariaLabel="Aggregation"
+                                        className="nodrag nowheel"
                                         value={aggregation?.function || ''}
-                                        onChange={(e) => {
-                                            const value = e.target.value;
+                                        searchable={false}
+                                        options={AGGREGATION_FUNCTIONS}
+                                        labels={AGGREGATION_LABELS}
+                                        onChange={(value) => {
                                             // If "None" is selected, set function to undefined
                                             const func =
                                                 value === ''
@@ -135,16 +151,7 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                                 function: func,
                                             });
                                         }}
-                                        className="w-full bg-surface-secondary border border-strong rounded px-2 py-1 text-[10px] text-secondary"
-                                    >
-                                        <option value="">None</option>
-                                        <option value="COUNT">COUNT</option>
-                                        <option value="COUNT_DISTINCT">COUNT DISTINCT</option>
-                                        <option value="SUM">SUM</option>
-                                        <option value="AVG">AVG</option>
-                                        <option value="MIN">MIN</option>
-                                        <option value="MAX">MAX</option>
-                                    </select>
+                                    />
 
                                     {aggregation?.function && (
                                         <>

@@ -5,7 +5,11 @@ import {
     resolveQueryVariables,
     findUnresolvedDependencies,
     variableOptionsForDriver,
+    supportsNamedResultReferences,
 } from '@/utils/notebookVariables';
+import {removeCellFromCells} from '@/utils/notebook';
+import {reorderCells} from '@/utils/notebookDnd';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import type {NotebookCell} from '@/types/notebook';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {GOOGLESQL_CAPS} from '../../../../tests/fixtures/sql-syntax/googlesql';
@@ -28,7 +32,26 @@ describe('notebookVariables', () => {
         it('should extract single cell reference', () => {
             const refs = extractCellReferences('SELECT * FROM {{cell_1}}');
             expect(refs).toHaveLength(1);
-            expect(refs[0]).toEqual({match: '{{cell_1}}', cellIndex: 0});
+            expect(refs[0]).toEqual({match: '{{cell_1}}', cellIndex: 0, start: 14, end: 24});
+        });
+
+        it.each([
+            [
+                'postgres',
+                String.raw`SELECT E'a\'{{cell_8}}', '{{cell_7}}''s', "{{cell_6}}", $$ {{cell_5}} $$, $tag$
+{{cell_4}}$tag$ /* outer /* inner */ {{cell_9}} */ FROM {{cell_2}}`,
+            ],
+            ['mysql', "SELECT '\\'{{cell_8}}', `{{cell_9}}` # {{cell_6}}\n FROM {{cell_2}}"],
+            ['sqlite', 'SELECT [{{cell_8}}], `{{cell_9}}`, "{{cell_7}}" FROM {{cell_2}}'],
+        ])('extracts only executable references at exact offsets for %s', (dialect, sql) => {
+            const start = sql.indexOf('{{cell_2}}');
+            expect(extractCellReferences(sql, dialect)).toEqual([
+                {match: '{{cell_2}}', cellIndex: 1, start, end: start + 10},
+            ]);
+            const target = makeCell({result: {columns: ['id'], rows: [[42]], affected_rows: 0}});
+            expect(resolveQueryVariables(sql, [makeCell(), target], {dialect}).sql).toBe(
+                `WITH cell_2 AS (\n  SELECT 42 AS "id"\n)\n${sql.replace('{{cell_2}}', 'cell_2')}`,
+            );
         });
 
         it('should extract multiple cell references', () => {
@@ -740,5 +763,407 @@ describe('notebookVariables with disabled cells', () => {
             makeCell({id: 'b', content: 'SELECT 2'}),
         ];
         expect(findUnresolvedDependencies('SELECT {{cell_1}}, {{cell_2}}', cells)).toEqual([1]);
+    });
+});
+
+describe('notebookVariables named result aliases', () => {
+    const salesResult = {columns: ['region', 'total'], rows: [['eu', 10]], affected_rows: 0};
+    const ordersResult = {columns: ['id'], rows: [[7]], affected_rows: 0};
+    const names = (
+        sql: string,
+        cells?: NotebookCell[],
+        dialect?: Parameters<typeof extractCellReferences>[1],
+    ) =>
+        extractCellReferences(sql, dialect, cells).map(({match, cellIndex, alias}) =>
+            alias === undefined ? {match, cellIndex} : {match, cellIndex, alias},
+        );
+
+    function notebook(): NotebookCell[] {
+        return [
+            makeCell({id: 'orders', alias: 'orders', result: ordersResult}),
+            makeCell({id: 'sales', alias: 'sales', result: salesResult}),
+            makeCell({id: 'report', content: 'SELECT * FROM {{sales}}'}),
+        ];
+    }
+
+    it('extracts named references, looked up by alias', () => {
+        const cells = notebook();
+        expect(names('SELECT * FROM {{sales}} JOIN {{cell_1}}', cells)).toEqual([
+            {match: '{{sales}}', cellIndex: 1, alias: 'sales'},
+            {match: '{{cell_1}}', cellIndex: 0},
+        ]);
+        expect(extractCellReferences('SELECT * FROM {{sales}}', undefined, cells)[0]).toMatchObject(
+            {start: 14, end: 23},
+        );
+        expect(names('SELECT * FROM {{nope}}', cells)).toEqual([
+            {match: '{{nope}}', cellIndex: -1, alias: 'nope'},
+        ]);
+        // Without cells a named reference cannot be placed.
+        expect(names('{{sales}}')[0].cellIndex).toBe(-1);
+        expect(hasCellReferences('SELECT * FROM {{sales}}')).toBe(true);
+    });
+
+    it('does not treat other braces as references', () => {
+        for (const sql of ['SELECT {{}}', 'SELECT {{1x}}', 'SELECT {{ sales }}', '{sales}']) {
+            expect(hasCellReferences(sql)).toBe(false);
+        }
+    });
+
+    it('resolves a named reference to a CTE of that cell', () => {
+        const {sql, unresolvedRefs} = resolveQueryVariables('SELECT * FROM {{sales}}', notebook());
+        expect(unresolvedRefs).toEqual([]);
+        expect(sql).toBe(
+            'WITH cell_2 AS (\n  SELECT \'eu\' AS "region", 10 AS "total"\n)\nSELECT * FROM cell_2',
+        );
+    });
+
+    it('does not hide a real table that has the same name as the alias', () => {
+        const {sql} = resolveQueryVariables(
+            'SELECT * FROM sales live JOIN {{sales}} cached ON live.region = cached.region',
+            notebook(),
+            {dialect: resolveSqlSyntax({sql_dialect: 'sqlite'})},
+        );
+        expect(sql).toBe(
+            'WITH cell_2 AS (\n  SELECT \'eu\' AS "region", 10 AS "total"\n)\n' +
+                'SELECT * FROM sales live JOIN cell_2 cached ON live.region = cached.region',
+        );
+    });
+
+    it('picks a CTE name the query does not already use', () => {
+        // A real table named `cell_1` next to a reference to cell 1's result.
+        const cells = [
+            makeCell({
+                id: 'sales',
+                alias: 'sales',
+                result: {columns: ['n'], rows: [[10]], affected_rows: 0},
+            }),
+        ];
+        const sqlite = {dialect: resolveSqlSyntax({sql_dialect: 'sqlite'})};
+        expect(
+            resolveQueryVariables(
+                'SELECT live.n, cached.n FROM cell_1 live CROSS JOIN {{sales}} cached',
+                cells,
+                sqlite,
+            ).sql,
+        ).toBe(
+            'WITH cell_1_2 AS (\n  SELECT 10 AS "n"\n)\n' +
+                'SELECT live.n, cached.n FROM cell_1 live CROSS JOIN cell_1_2 cached',
+        );
+        // The same for a positional reference, any case or quoting of the name,
+        // and a name taken by the next candidate too.
+        expect(
+            resolveQueryVariables('SELECT * FROM "CELL_1", Cell_1_2, {{cell_1}}', cells, sqlite)
+                .sql,
+        ).toBe(
+            'WITH cell_1_3 AS (\n  SELECT 10 AS "n"\n)\nSELECT * FROM "CELL_1", Cell_1_2, cell_1_3',
+        );
+        // A CTE of the query itself with that name is kept apart as well.
+        expect(
+            resolveQueryVariables(
+                'WITH cell_1 AS (SELECT 42 AS n) SELECT * FROM cell_1, {{sales}} s',
+                cells,
+                sqlite,
+            ).sql,
+        ).toBe(
+            'WITH cell_1_2 AS (\n  SELECT 10 AS "n"\n),\ncell_1 AS (SELECT 42 AS n) SELECT * FROM cell_1, cell_1_2 s',
+        );
+        // A column qualifier names the generated CTE: it keeps its name.
+        expect(
+            resolveQueryVariables('SELECT cell_1.id, "cell_1"."n" FROM {{cell_1}}', cells, sqlite)
+                .sql,
+        ).toBe(
+            'WITH cell_1 AS (\n  SELECT 10 AS "n"\n)\nSELECT cell_1.id, "cell_1"."n" FROM cell_1',
+        );
+        expect(
+            resolveQueryVariables('SELECT cell_1 . n FROM {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+        // A table renamed to the name is a relation: the CTE gets another name.
+        expect(
+            resolveQueryVariables(
+                'SELECT cell_1.n FROM orders AS cell_1 CROSS JOIN {{sales}}',
+                cells,
+                sqlite,
+            ).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        expect(
+            resolveQueryVariables(
+                'SELECT cell_1.n FROM {{sales}} s JOIN orders AS "cell_1" ON 1 = 1',
+                cells,
+                sqlite,
+            ).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        // ...also when an output column carries the same name.
+        expect(
+            resolveQueryVariables('SELECT cell_1.n AS cell_1 FROM {{cell_1}}', cells, sqlite).sql,
+        ).toBe('WITH cell_1 AS (\n  SELECT 10 AS "n"\n)\nSELECT cell_1.n AS cell_1 FROM cell_1');
+        expect(
+            resolveQueryVariables('SELECT cell_1.n AS "CELL_1" FROM {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+        expect(
+            resolveQueryVariables(
+                'SELECT cell_1.n FROM {{cell_1}} JOIN (SELECT 1 AS cell_1) x ON 1 = 1',
+                cells,
+                sqlite,
+            ).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+        // A FROM inside parentheses belongs to that subquery or function call.
+        const postgres = {dialect: resolveSqlSyntax({sql_dialect: 'postgres'})};
+        for (const query of [
+            'SELECT cell_1.n, (SELECT max(x) FROM t) AS cell_1 FROM {{cell_1}}',
+            'SELECT cell_1.n, EXTRACT(year FROM now()) AS cell_1 FROM {{cell_1}}',
+            "SELECT cell_1.n, TRIM(BOTH ' ' FROM s) AS cell_1 FROM {{sales}}",
+            'SELECT cell_1.n, SUBSTRING(s FROM 1) AS "cell_1" FROM {{sales}}',
+        ]) {
+            expect(resolveQueryVariables(query, cells, postgres).sql).toMatch(/^WITH cell_1 AS/);
+        }
+        expect(
+            resolveQueryVariables(
+                'SELECT cell_1.n FROM {{sales}} s JOIN (SELECT 1 AS n FROM t) AS cell_1 ON 1 = 1',
+                cells,
+                postgres,
+            ).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        // Without a qualifier, an output column of that name still gets a fresh CTE name.
+        expect(
+            resolveQueryVariables('SELECT n AS cell_1 FROM {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        // The name in a string literal or a comment is text, not a table.
+        expect(
+            resolveQueryVariables(
+                "SELECT cell_1.n, 'cell_1' AS label FROM {{cell_1}} -- cell_1\n/* cell_1 */",
+                cells,
+                sqlite,
+            ).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+        expect(
+            resolveQueryVariables('SELECT cell_1.n FROM {{sales}} # cell_1', cells, {
+                dialect: resolveSqlSyntax({sql_dialect: 'mysql'}),
+            }).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+        // In MySQL a double quote opens a string, so "cell_1" is text there too.
+        expect(
+            resolveQueryVariables('SELECT "cell_1" AS label, cell_1.n FROM {{cell_1}}', cells, {
+                dialect: resolveSqlSyntax({sql_dialect: 'mysql'}),
+            }).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+        // A quoted identifier is a real name.
+        expect(
+            resolveQueryVariables('SELECT * FROM "cell_1", {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        for (const dialect of ['sqlite', 'postgres'] as const) {
+            expect(
+                resolveQueryVariables('SELECT "cell_1".n FROM "cell_1", {{sales}}', cells, {
+                    dialect: resolveSqlSyntax({sql_dialect: dialect}),
+                }).sql,
+            ).toMatch(/^WITH cell_1_2 AS/);
+        }
+        expect(
+            resolveQueryVariables('SELECT * FROM [cell_1], {{sales}}', cells, {
+                dialect: resolveSqlSyntax({sql_dialect: 'mssql'}),
+            }).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        expect(
+            resolveQueryVariables('SELECT * FROM `cell_1`, {{sales}}', cells, {
+                dialect: resolveSqlSyntax({sql_dialect: 'mysql'}),
+            }).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        // A schema-qualified table, or a qualifier next to a real table, is still a clash.
+        expect(
+            resolveQueryVariables('SELECT * FROM main.cell_1, {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        expect(
+            resolveQueryVariables('SELECT * FROM main."cell_1".x, {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        expect(
+            resolveQueryVariables('SELECT cell_1.n FROM cell_1, {{sales}} s', cells, sqlite).sql,
+        ).toBe(
+            'WITH cell_1_2 AS (\n  SELECT 10 AS "n"\n)\nSELECT cell_1.n FROM cell_1, cell_1_2 s',
+        );
+        // Longer names that only start with it are not a conflict.
+        expect(
+            resolveQueryVariables('SELECT * FROM cell_10, cell_1x, {{sales}}', cells, sqlite).sql,
+        ).toContain('FROM cell_10, cell_1x, cell_1');
+        expect(
+            resolveQueryVariables('SELECT * FROM cell_10, cell_1x, {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+    });
+
+    it('follows the cell when it is moved: same alias, same result', () => {
+        const cells = notebook();
+        const data = 'SELECT \'eu\' AS "region", 10 AS "total"';
+        expect(resolveQueryVariables('SELECT * FROM {{sales}}', cells).sql).toContain(data);
+        const moved = reorderCells(cells, 1, 2);
+        expect(moved[2].id).toBe('sales');
+        expect(resolveQueryVariables('SELECT * FROM {{sales}}', moved).sql).toBe(
+            `WITH cell_3 AS (\n  ${data}\n)\nSELECT * FROM cell_3`,
+        );
+        const top = reorderCells(cells, 1, 0);
+        expect(resolveQueryVariables('SELECT * FROM {{sales}}', top).sql).toBe(
+            `WITH cell_1 AS (\n  ${data}\n)\nSELECT * FROM cell_1`,
+        );
+        // A positional reference still follows the position, as before.
+        expect(resolveQueryVariables('SELECT * FROM {{cell_2}}', top).sql).toContain('7 AS "id"');
+        expect(resolveQueryVariables('SELECT * FROM {{cell_2}}', moved).unresolvedRefs).toEqual([
+            {match: '{{cell_2}}', cellIndex: 1},
+        ]);
+    });
+
+    it('leaves a deleted or shared alias unresolved instead of using another cell', () => {
+        const deleted = removeCellFromCells(notebook(), 'sales');
+        expect(resolveQueryVariables('SELECT * FROM {{sales}}', deleted)).toEqual({
+            sql: 'SELECT * FROM {{sales}}',
+            unresolvedRefs: [{match: '{{sales}}', cellIndex: -1, alias: 'sales'}],
+        });
+        const shared = [
+            ...notebook(),
+            makeCell({id: 'copy', alias: 'sales', result: ordersResult}),
+        ];
+        expect(names('SELECT * FROM {{sales}}', shared)[0].cellIndex).toBe(-1);
+        expect(findUnresolvedDependencies('SELECT * FROM {{sales}}', shared)).toEqual([]);
+    });
+
+    it('runs a named dependency that has no result yet, but never a disabled one', () => {
+        const cells = [
+            makeCell({id: 'a', alias: 'fresh', content: 'SELECT 1'}),
+            makeCell({id: 'b', alias: 'off', content: 'SELECT 2', isDisabled: true}),
+        ];
+        expect(findUnresolvedDependencies('SELECT * FROM {{fresh}} JOIN {{off}}', cells)).toEqual([
+            0,
+        ]);
+    });
+
+    it('uses a plugin capabilities object for quoting the CTE and its columns', () => {
+        const caps = {identifier_quote: '`', sql_dialect: 'mysql'} as unknown as DriverCapabilities;
+        const {sql} = resolveQueryVariables(
+            'SELECT * FROM {{sales}}',
+            notebook(),
+            variableOptionsForDriver(caps, 'my-plugin'),
+        );
+        expect(sql).toBe(
+            "WITH cell_2 AS (\n  SELECT 'eu' AS `region`, 10 AS `total`\n)\nSELECT * FROM cell_2",
+        );
+
+        const brackets = {
+            identifier_quote: '[',
+            sql_dialect: 'mssql',
+        } as unknown as DriverCapabilities;
+        const bracketSql = resolveQueryVariables(
+            'SELECT * FROM {{sales}} JOIN {{cell_1}} ON 1=1',
+            notebook(),
+            {...variableOptionsForDriver(brackets, 'mssql-plugin'), dialect: 'mssql'},
+        ).sql;
+        expect(bracketSql).toContain('cell_2 AS (');
+        expect(bracketSql).toContain('AS [region]');
+        expect(bracketSql).toContain('cell_1 AS (');
+        expect(bracketSql).toContain('FROM cell_2 JOIN cell_1 ON 1=1');
+    });
+
+    it('accepts an alias that is also a keyword', () => {
+        const cells = [makeCell({id: 'k', alias: 'select', result: ordersResult})];
+        const {sql} = resolveQueryVariables('SELECT * FROM {{select}}', cells);
+        expect(sql).toBe('WITH cell_1 AS (\n  SELECT 7 AS "id"\n)\nSELECT * FROM cell_1');
+    });
+
+    it('expands named references only for drivers that declare an SQL dialect', () => {
+        expect(
+            supportsNamedResultReferences({identifier_quote: '"'} as unknown as DriverCapabilities),
+        ).toBe(false);
+        expect(
+            supportsNamedResultReferences({
+                identifier_quote: '"',
+                sql_syntax: {extends: 'postgres'},
+            } as unknown as DriverCapabilities),
+        ).toBe(true);
+        expect(
+            supportsNamedResultReferences({
+                id: 'pg',
+                capabilities: {identifier_quote: '"', sql_dialect: 'postgres'},
+            } as unknown as PluginManifest),
+        ).toBe(true);
+        expect(
+            supportsNamedResultReferences({
+                id: 'mongo',
+                capabilities: {identifier_quote: '"'},
+            } as unknown as PluginManifest),
+        ).toBe(false);
+        expect(
+            supportsNamedResultReferences({
+                identifier_quote: '"',
+                sql_dialect: 'mongodb',
+            } as unknown as DriverCapabilities),
+        ).toBe(false);
+        expect(supportsNamedResultReferences('mysql')).toBe(true);
+        expect(supportsNamedResultReferences('sqlite')).toBe(true);
+        // A plugin whose manifest could not be read declares nothing.
+        expect(supportsNamedResultReferences('postgres')).toBe(false);
+        expect(supportsNamedResultReferences('duckdb')).toBe(false);
+        expect(supportsNamedResultReferences(null)).toBe(true);
+    });
+
+    it('adds one CTE per cell when it is referenced by alias and position', () => {
+        const {sql} = resolveQueryVariables(
+            'SELECT * FROM {{sales}} a JOIN {{sales}} b JOIN {{cell_2}} c',
+            notebook(),
+        );
+        expect(sql.match(/cell_2 AS \(/g)).toHaveLength(1);
+        expect(sql).toContain('FROM cell_2 a JOIN cell_2 b JOIN cell_2 c');
+    });
+
+    it('merges named CTEs into a query that has its own WITH clause', () => {
+        const {sql} = resolveQueryVariables(
+            'WITH x AS (SELECT 1) SELECT * FROM x, {{sales}}',
+            notebook(),
+        );
+        expect(sql.startsWith('WITH cell_2 AS (')).toBe(true);
+        expect(sql).toContain('),\nx AS (SELECT 1) SELECT * FROM x, cell_2');
+    });
+
+    describe('references inside string literals and comments', () => {
+        const postgres = resolveSqlSyntax({sql_dialect: 'postgres'});
+        const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+        const customers = [
+            makeCell({
+                id: 'customer',
+                alias: 'customer',
+                result: {columns: ['id'], rows: [[1]], affected_rows: 0},
+            }),
+        ];
+
+        it.each([
+            ["SELECT '{{customer}}'", postgres],
+            ['SELECT 1 -- {{customer}}', postgres],
+            ['SELECT 1 /* see {{customer}} */', postgres],
+            ['SELECT $$ {{customer}} $$', postgres],
+            ['SELECT "{{customer}}" FROM t', postgres],
+            ['SELECT 1 # {{customer}}', mysql],
+            [String.raw`SELECT 'it\'s {{customer}}'`, mysql],
+            ["SELECT '{{customer}}' -- {{customer}}", resolveSqlSyntax({identifier_quote: '"'})],
+        ])('leaves %s as text when no cell is named customer', (sql, dialect) => {
+            expect(extractCellReferences(sql, dialect, [])).toEqual([]);
+            expect(resolveQueryVariables(sql, [], {dialect})).toEqual({sql, unresolvedRefs: []});
+        });
+
+        it('replaces only the reference in code, next to quoted and commented ones', () => {
+            const source = "SELECT '{{customer}}' AS label, id FROM {{customer}} -- {{customer}}";
+            expect(names(source, customers, postgres)).toEqual([
+                {match: '{{customer}}', cellIndex: 0, alias: 'customer'},
+            ]);
+            const {sql, unresolvedRefs} = resolveQueryVariables(source, customers, {
+                dialect: postgres,
+            });
+            expect(unresolvedRefs).toEqual([]);
+            expect(sql).toBe(
+                'WITH cell_1 AS (\n  SELECT 1 AS "id"\n)\n' +
+                    "SELECT '{{customer}}' AS label, id FROM cell_1 -- {{customer}}",
+            );
+        });
+
+        it('still reports a real reference with no target', () => {
+            expect(
+                resolveQueryVariables("SELECT '{{customer}}' FROM {{customer}}", [], {
+                    dialect: postgres,
+                }).unresolvedRefs,
+            ).toEqual([{match: '{{customer}}', cellIndex: -1, alias: 'customer'}]);
+        });
     });
 });

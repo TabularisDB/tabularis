@@ -71,6 +71,16 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                 size: 14,
             };
         }
+        if (command === 'export_rows_to_xlsx') {
+            expect(request).toEqual({columns: ['id', 'name'], rows: [[1, 'Ada']]});
+            return {
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
+            };
+        }
         if (command === 'cancel_export') return null;
         if (command === 'export_ai_activity_json') {
             return '{"id":"activity-1"}\n';
@@ -322,6 +332,14 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
             return {tabularis_sidebar_width: 320};
         }
         if (command === 'set_ui_state') {
+            if ((request as {expected?: unknown}).expected !== undefined) {
+                expect(request).toEqual({
+                    key: 'tabularis_sidebar_width',
+                    value: 300,
+                    expected: {value: 320},
+                });
+                return {applied: false, current: 280};
+            }
             expect(request).toEqual({key: 'tabularis_sidebar_width', value: 280});
             return null;
         }
@@ -569,6 +587,35 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                         has_more: false,
                     },
                 },
+            };
+        }
+        if (command === 'preview_delete_impact') {
+            expect(request).toEqual({
+                connectionId: 'query-fixture',
+                table: 'authors',
+                rows: [{id: 1}],
+            });
+            return {
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                incomplete: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
             };
         }
         if (command === 'contract_serialization_fixture') {
