@@ -1,5 +1,5 @@
 import type {QueryResult} from '@/types/editor';
-import {isNumericValue} from '@/utils/resultChart';
+import {isNumericValue, remapColumn} from '@/utils/resultChart';
 
 /** Most loaded rows the map looks at; the map says so when it applies (#1863). */
 export const MAX_MAP_ROWS = 2000;
@@ -12,9 +12,8 @@ export const MIN_MAP_SPAN = 0.5;
 export interface MapColumns {
     lat: number;
     lon: number;
-    /** Column names at `lat` and `lon` when they were picked, to notice a rerun that moved them. */
-    latName?: string;
-    lonName?: string;
+    /** The result's columns when the pair was picked, to find it again after a rerun moved it. */
+    columns?: readonly string[];
 }
 
 const LAT_NAMES = /^(lat|latitude|latitud)$/i;
@@ -45,22 +44,24 @@ export function getCoordinateColumns(result: QueryResult, masked: ReadonlySet<nu
     return found;
 }
 
-/** Stamps the picked columns' names, so a later rerun can tell whether they moved. */
+/** Stamps the result's columns on the pair, so a later rerun can tell whether they moved. */
 export function nameMapColumns(columns: MapColumns, names: readonly string[]): MapColumns {
-    return {...columns, latName: names[columns.lat], lonName: names[columns.lon]};
+    return {...columns, columns: names};
 }
 
 /**
- * The picked columns in a rerun's result, found again by name when the rerun
- * moved them. Null when a picked column is gone; the map then guesses again.
+ * The picked columns in a rerun's result, found again by name (and by copy, when
+ * the name repeats) when the rerun moved them. Null when a picked column is gone;
+ * the map then guesses again. An unpicked side (-1) stays unpicked.
  */
 export function remapMapColumns(columns: MapColumns, names: readonly string[]): MapColumns | null {
-    const find = (index: number, name: string | undefined) =>
-        name === undefined || names[index] === name ? index : names.indexOf(name);
-    const lat = find(columns.lat, columns.latName);
-    const lon = find(columns.lon, columns.lonName);
-    if ((columns.latName !== undefined && lat < 0) || (columns.lonName !== undefined && lon < 0))
-        return null;
+    const from = columns.columns;
+    if (!from) return columns;
+    // Not left to remapColumn: an unpicked -1 only matches its ROW_NUMBER by chance.
+    const remap = (index: number) => (index < 0 ? index : remapColumn(index, from, names));
+    const lat = remap(columns.lat);
+    const lon = remap(columns.lon);
+    if (lat === null || lon === null) return null;
     return lat === columns.lat && lon === columns.lon ? columns : {...columns, lat, lon};
 }
 

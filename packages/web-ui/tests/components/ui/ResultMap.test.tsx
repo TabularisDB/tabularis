@@ -180,13 +180,12 @@ describe('ResultMap', () => {
         expect(onColumnsChange).toHaveBeenCalledWith({
             lat: 3,
             lon: 2,
-            latName: 'lng',
-            lonName: 'lat',
+            columns: ['id', 'name', 'lat', 'lng'],
         });
     });
 
     it('keeps a stored pair by name when a rerun moves its columns, and guesses when they are gone', () => {
-        const picked = {lat: 0, lon: 1, latName: 'a', lonName: 'b'};
+        const picked = {lat: 0, lon: 1, columns: ['a', 'b', 'c']};
         const rerun = (columns: string[], row: number[]) => (
             <ResultMap
                 result={result(columns, [row])}
