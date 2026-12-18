@@ -80,18 +80,33 @@ pub fn returns_result_set(query: &str) -> bool {
 
 /// [`returns_result_set`] for a driver whose resolved syntax has `#` line
 /// comments (`hash_comments`), so `# note\nSELECT 1` still fetches rows.
+///
+/// A query in parentheses returns rows too: `(SELECT …) UNION ALL (SELECT …)`
+/// is the form MySQL needs when each branch has its own `ORDER BY` / `LIMIT`.
+/// With an `INTO` clause its rows go to variables or a file and the server
+/// answers with a row count, so that statement stays on the execute path.
+/// SQLite has no statement that starts with a parenthesis, so
+/// [`returns_result_set`] does not look through one.
 pub fn returns_result_set_for(query: &str, hash_comments: bool) -> bool {
     classify_result_set(query, hash_comments, false)
 }
 
 fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) -> bool {
     let body = strip_leading_sql_comments_for(query, hash_comments);
-    let head = body
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .next()
-        .unwrap_or("")
-        .to_uppercase();
-    match head.as_str() {
+    // `hash_comments` is set for MySQL/MariaDB only, which is also the
+    // one dialect whose `--` comments need a space after them and
+    // whose strings read a backslash as an escape.
+    let rules = ScanRules {
+        hash_comments,
+        line_comment_requires_space: hash_comments,
+        backslash_escapes: hash_comments,
+        dollar_quoting: false,
+        negative_limit_unbounded: false,
+    };
+    if !sqlite_syntax && body.starts_with('(') {
+        return parenthesized_query_returns_rows(body, rules);
+    }
+    match leading_keyword(body).as_str() {
         "SELECT" | "WITH" | "SHOW" | "EXPLAIN" | "DESCRIBE" | "DESC" | "VALUES" | "TABLE"
         | "PRAGMA" | "CALL" | "ANALYZE" | "CHECK" | "CHECKSUM" | "OPTIMIZE" | "REPAIR" | "HELP" => {
             true
@@ -99,23 +114,72 @@ fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) ->
         // `INSERT … RETURNING id` (PostgreSQL, SQLite, MariaDB) sends rows back
         // like a SELECT; executing it for a row count would drop them.
         "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE" => {
-            // `hash_comments` is set for MySQL/MariaDB only, which is also the
-            // one dialect whose `--` comments need a space after them and
-            // whose strings read a backslash as an escape.
-            has_returning_clause(
-                body,
-                ScanRules {
-                    hash_comments,
-                    line_comment_requires_space: hash_comments,
-                    backslash_escapes: hash_comments,
-                    dollar_quoting: false,
-                    negative_limit_unbounded: false,
-                },
-                sqlite_syntax,
-            )
+            has_returning_clause(body, rules, sqlite_syntax)
         }
         _ => false,
     }
+}
+
+/// The first word of a statement, uppercased; empty when the statement starts
+/// with anything else.
+fn leading_keyword(statement: &str) -> String {
+    statement
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("")
+        .to_uppercase()
+}
+
+/// Whether a statement that starts with `(` is a query in parentheses that
+/// sends its rows back. Executed for a row count, it would lose them.
+fn parenthesized_query_returns_rows(statement: &str, rules: ScanRules) -> bool {
+    let query = strip_leading_parentheses_for(statement, rules.hash_comments);
+    matches!(
+        leading_keyword(query).as_str(),
+        "SELECT" | "WITH" | "VALUES" | "TABLE"
+    ) && !has_into_clause(statement, rules)
+}
+
+/// Strip the parentheses, whitespace and comments a statement starts with, in
+/// whatever order they come, so the keyword of the query inside is at
+/// position 0: `-- note\n( /* x */ (SELECT 1))` gives `SELECT 1))`.
+///
+/// `leadingKeyword` in `packages/web-ui/src/utils/sqlSplitter/classify.ts`
+/// peels a statement the same way.
+pub(super) fn strip_leading_parentheses_for(query: &str, hash_comments: bool) -> &str {
+    let mut s = strip_leading_sql_comments_for(query, hash_comments);
+    while let Some(rest) = s.strip_prefix('(') {
+        s = strip_leading_sql_comments_for(rest, hash_comments);
+    }
+    s
+}
+
+/// Whether the statement has an `INTO` at any parenthesis depth, outside
+/// comments, strings and quoted names: `(SELECT … INTO @t)` as much as
+/// `(SELECT …) INTO @t`. Only the leading word of a token is compared, so
+/// `INTO@t` is the clause while `o.into`, `@into` and `into_count` are names.
+pub(super) fn has_into_clause(statement: &str, rules: ScanRules) -> bool {
+    // The tokenizer keeps a parenthesized group as one token, so the inside
+    // of each group is scanned in turn.
+    let mut pending = vec![statement.to_string()];
+    while let Some(text) = pending.pop() {
+        for (token, _) in tokenize_sql_with_pos(&text, rules) {
+            if let Some(group) = token.strip_prefix('(') {
+                pending.push(group.strip_suffix(')').unwrap_or(group).to_string());
+            } else if token[..leading_word_end(&token)].eq_ignore_ascii_case("INTO") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Where the leading word of a token ends: at its first ASCII character that
+/// cannot be part of a name.
+fn leading_word_end(token: &str) -> usize {
+    token
+        .find(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '_' | '$'))
+        .unwrap_or(token.len())
 }
 
 /// Whether the statement has a `RETURNING` clause of its own: a top-level
@@ -125,9 +189,7 @@ fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) ->
 fn has_returning_clause(statement: &str, rules: ScanRules, sqlite_syntax: bool) -> bool {
     let tokens = tokenize_sql_with_syntax(statement, rules, sqlite_syntax);
     tokens.iter().enumerate().any(|(index, (token, _))| {
-        let word_end = token
-            .find(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '_' | '$'))
-            .unwrap_or(token.len());
+        let word_end = leading_word_end(token);
         if !token[..word_end].eq_ignore_ascii_case("RETURNING") {
             return false;
         }
