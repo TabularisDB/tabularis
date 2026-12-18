@@ -43,6 +43,7 @@ import {
 } from '@/utils/schemaExport';
 import type {TableSchema} from '@/types/editor';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {applyEdgeHighlight} from '@/utils/schemaDiagramHighlight';
 import {formatColumnType} from '@/utils/columnType';
 import {useAlert} from '@/hooks/useAlert';
 import {toErrorMessage} from '@/utils/errors';
@@ -179,6 +180,7 @@ const SchemaDiagramContent = ({
     const layoutDirection = layoutDirectionOverride ?? layoutDirectionFromSettings;
 
     const [selectedTable, setSelectedTable] = useState<string | null>(null);
+    const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
     const [nodesLocked, setNodesLocked] = useState(true);
     const [allNodes, setAllNodes] = useState<Node[]>([]);
     const [allEdges, setAllEdges] = useState<Edge[]>([]);
@@ -214,9 +216,15 @@ const SchemaDiagramContent = ({
         setSelectedTable((prev) => (prev === tableId ? null : tableId));
     }, []);
 
+    const onEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
+        setSelectedEdgeId((prev) => (prev === edge.id ? null : edge.id));
+    }, []);
+    const onPaneClick = useCallback(() => setSelectedEdgeId(null), []);
+
     // Gestione click sui nodi tramite React Flow
     const onNodeClick = useCallback(
         (_event: React.MouseEvent, node: Node) => {
+            setSelectedEdgeId(null);
             handleTableClick(node.id);
         },
         [handleTableClick],
@@ -462,6 +470,7 @@ const SchemaDiagramContent = ({
                                 animated: initialEdges.length < ANIMATION_THRESHOLD, // Conditional animation
                                 style: {stroke: 'var(--accent-primary)', strokeWidth: 1.5},
                                 type: 'smoothstep',
+                                data: {fkName: fk.name},
                             });
                         }
                     });
@@ -578,6 +587,11 @@ const SchemaDiagramContent = ({
 
         setTimeout(() => fitView({padding: 0.2}), 100);
     }, [selectedTable, allNodes, allEdges, setNodes, setEdges, fitView, layoutDirection]);
+
+    const highlighted = useMemo(
+        () => applyEdgeHighlight(nodes, edges, selectedEdgeId),
+        [nodes, edges, selectedEdgeId],
+    );
 
     // Conditionally show MiniMap only for medium-sized schemas
     const shouldShowMiniMap = useMemo(() => {
@@ -726,10 +740,12 @@ const SchemaDiagramContent = ({
                 ariaLabelConfig={ariaLabelConfig}
                 deleteKeyCode={null}
                 onKeyDown={onCanvasKeyDown}
-                nodes={nodes}
-                edges={edges}
+                nodes={highlighted.nodes}
+                edges={highlighted.edges}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
+                onEdgeClick={onEdgeClick}
+                onPaneClick={onPaneClick}
                 onNodeClick={onNodeClick}
                 onNodeContextMenu={onNodeContextMenu}
                 nodeTypes={nodeTypes}
