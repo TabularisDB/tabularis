@@ -217,17 +217,19 @@ const SchemaDiagramContent = ({
         setSelectedTable((prev) => (prev === tableId ? null : tableId));
     }, []);
 
-    const edgesRef = useRef<Edge[]>([]);
-    const toggleEdge = useCallback((edgeId: string) => {
-        setSelectedEdgeId((prev) => {
-            const all = edgesRef.current;
-            const next = all.find((e) => e.id === edgeId);
-            const cur = prev ? all.find((e) => e.id === prev) : undefined;
-            return prev === edgeId || (next && cur && isSameRelationship(next, cur))
-                ? null
-                : edgeId;
-        });
-    }, []);
+    const toggleEdge = useCallback(
+        (edgeId: string) => {
+            setSelectedEdgeId((prev) => {
+                const all = edges;
+                const next = all.find((e) => e.id === edgeId);
+                const cur = prev ? all.find((e) => e.id === prev) : undefined;
+                return prev === edgeId || (next && cur && isSameRelationship(next, cur))
+                    ? null
+                    : edgeId;
+            });
+        },
+        [edges],
+    );
     const onEdgeClick = useCallback(
         (_event: React.MouseEvent, edge: Edge) => toggleEdge(edge.id),
         [toggleEdge],
@@ -607,7 +609,6 @@ const SchemaDiagramContent = ({
         setTimeout(() => fitView({padding: 0.2}), 100);
     }, [selectedTable, allNodes, allEdges, setNodes, setEdges, fitView, layoutDirection]);
 
-    edgesRef.current = edges;
     const highlighted = useMemo(
         () => applyEdgeHighlight(nodes, edges, exportingImage ? null : selectedEdgeId, toggleEdge),
         [nodes, edges, selectedEdgeId, exportingImage, toggleEdge],
@@ -762,6 +763,13 @@ const SchemaDiagramContent = ({
                 onKeyDown={(event) => {
                     onCanvasKeyDown(event);
                     // Runs after React Flow's own edge handler (selection, Escape).
+                    if (
+                        event.key === 'Escape' &&
+                        event.target instanceof Element &&
+                        event.target.matches('.react-flow__edge')
+                    ) {
+                        setSelectedEdgeId(null);
+                    }
                     if (
                         (event.key === 'Enter' || event.key === ' ') &&
                         event.target instanceof Element &&

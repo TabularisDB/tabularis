@@ -31,9 +31,9 @@ export function applyEdgeHighlight(
     if (!selected && !onToggle) return {nodes, edges};
 
     // With onToggle every edge becomes a toggle button (aria-pressed). Enter
-    // and Space are handled by the caller (see edgeKeyToggle) so React Flow's
+    // and Space are handled by the caller (the onKeyDown on ReactFlow in SchemaDiagram) so React Flow's
     // own keyboard selection keeps running.
-    const a11y = (_e: Edge, pressed: boolean): Partial<Edge> =>
+    const a11y = (pressed: boolean): Partial<Edge> =>
         onToggle
             ? {
                   ariaRole: 'button',
@@ -44,7 +44,7 @@ export function applyEdgeHighlight(
             : {};
 
     if (!selected) {
-        return {nodes, edges: edges.map((e) => ({...e, ...a11y(e, false)}))};
+        return {nodes, edges: edges.map((e) => ({...e, ...a11y(false)}))};
     }
 
     const isSame = (e: Edge) => isSameRelationship(e, selected);
@@ -60,7 +60,7 @@ export function applyEdgeHighlight(
         if (!isSame(e)) {
             return {
                 ...e,
-                ...a11y(e, false),
+                ...a11y(false),
                 animated: false,
                 style: {...e.style, opacity: DIMMED_OPACITY},
             };
@@ -69,7 +69,7 @@ export function applyEdgeHighlight(
         add(e.target, e.targetHandle);
         return {
             ...e,
-            ...a11y(e, true),
+            ...a11y(true),
             animated: false,
             style: {...e.style, strokeWidth: 3, opacity: 1},
             zIndex: 1000,

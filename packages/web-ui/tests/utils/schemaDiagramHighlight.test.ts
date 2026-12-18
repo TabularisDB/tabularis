@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import type {Edge, Node} from '@xyflow/react';
-import {applyEdgeHighlight, isSameRelationship} from '../../src/utils/schemaDiagramHighlight';
+import {applyEdgeHighlight, isSameRelationship} from '@/utils/schemaDiagramHighlight';
 
 const node = (id: string): Node => ({id, position: {x: 0, y: 0}, data: {label: id}});
 const edge = (
