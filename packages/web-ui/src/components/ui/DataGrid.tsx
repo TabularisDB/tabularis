@@ -4381,7 +4381,9 @@ export const DataGrid = React.memo(function DataGrid({
     const revealedRowIdRef = useRef<number | undefined>(undefined);
     const revealRowCellIndex = revealRowCell?.rowIndex;
     const revealColIndex = revealRowCell?.colIndex;
-    useEffect(() => {
+    // A layout effect declared after the saved-offset restore, so it runs after it
+    // and dropping a row selection never schedules a render from a passive effect.
+    useLayoutEffect(() => {
         if (revealRowCellIndex === undefined || revealColIndex === undefined) return;
         // The initial offset is restored once rows render; revealing before it would be undone.
         if (!hasRenderedRows) return;
