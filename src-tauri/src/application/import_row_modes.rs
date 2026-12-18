@@ -11,7 +11,7 @@
 //! inserted, updated and skipped counts without relying on affected-row
 //! numbers.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
@@ -131,15 +131,56 @@ fn find_key<'a>(requested: &[String], keys: &'a [Vec<String>]) -> Option<&'a Vec
     matching.next().filter(|_| matching.next().is_none())
 }
 
+/// Whether a column of `data_type` holds integers, so that the database treats
+/// `1` and `01` as one value. Matches the type's name words, so `bigint
+/// unsigned`, `int(11)` and SQLite's `UNSIGNED BIG INT` count while
+/// `interval` or `point` do not.
+pub fn is_integer_type(data_type: &str) -> bool {
+    const INTEGER_TYPES: [&str; 15] = [
+        "int",
+        "integer",
+        "int2",
+        "int4",
+        "int8",
+        "smallint",
+        "bigint",
+        "tinyint",
+        "mediumint",
+        "serial",
+        "serial2",
+        "serial4",
+        "serial8",
+        "smallserial",
+        "bigserial",
+    ];
+    data_type
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| INTEGER_TYPES.contains(&word))
+}
+
+/// A key value as the duplicate check compares it: an integer literal of an
+/// integer column in its canonical form (`01` and `+1` become `1`), anything
+/// else unchanged, for the database to judge.
+pub fn key_value(value: &str, is_integer: bool) -> String {
+    match value.parse::<i128>() {
+        Ok(n) if is_integer => n.to_string(),
+        _ => value.to_string(),
+    }
+}
+
 /// Checks an import in `mode` against the table's unique keys and returns the
 /// positions of the key columns among `columns`. The key has to be one of
 /// `keys`, every key column has to be imported and filled in every row, no two
-/// rows may share a key, and updating needs a column besides the key.
+/// rows may share a key, and updating needs a column besides the key. Key
+/// values of integer columns in `table_columns` are compared as numbers, the
+/// way the database compares them.
 pub fn check(
     mode: RowMode,
     key_columns: &[String],
     columns: &[String],
     keys: &[Vec<String>],
+    table_columns: &[TableColumn],
     rows: &[Vec<Option<String>>],
 ) -> Result<Vec<usize>, String> {
     let Some(table_key) = find_key(key_columns, keys) else {
@@ -175,12 +216,22 @@ pub fn check(
             columns.len()
         ));
     }
-    let mut seen = HashSet::with_capacity(rows.len());
+    let integer_key: Vec<bool> = positions
+        .iter()
+        .map(|&position| {
+            table_columns
+                .iter()
+                .find(|c| c.name == columns[position])
+                .is_some_and(|c| is_integer_type(&c.data_type))
+        })
+        .collect();
+    let mut seen: HashMap<Vec<String>, usize> = HashMap::with_capacity(rows.len());
     for (n, row) in rows.iter().enumerate() {
         let mut key = Vec::with_capacity(positions.len());
-        for (&position, name) in positions.iter().zip(key_columns) {
+        for ((&position, name), &is_integer) in positions.iter().zip(key_columns).zip(&integer_key)
+        {
             match row.get(position) {
-                Some(Some(value)) if !value.is_empty() => key.push(value.as_str()),
+                Some(Some(value)) if !value.is_empty() => key.push(key_value(value, is_integer)),
                 _ => {
                     return Err(format!(
                         "Row {} has no value for the key column '{name}'",
@@ -189,8 +240,12 @@ pub fn check(
                 }
             }
         }
-        if !seen.insert(key) {
-            return Err(format!("Row {} repeats the key of an earlier row", n + 1));
+        if let Some(first) = seen.insert(key, n) {
+            return Err(format!(
+                "Row {} repeats the key of row {}",
+                n + 1,
+                first + 1
+            ));
         }
     }
     Ok(positions)
