@@ -7,6 +7,7 @@ import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {forgetResultChartStates} from '@/hooks/useResultChartState';
 import {forgetHiddenColumns} from '@/hooks/useHiddenColumns';
 import {forgetColumnOrders} from '@/hooks/useColumnOrder';
+import {forgetPinnedResults, forgetPinnedResultsOutside} from '@/hooks/usePinnedResult';
 import {forgetSqlBookmarks} from '@/utils/sqlEditorBookmarks';
 import {
     generateTabId,
@@ -43,7 +44,7 @@ import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
 
 export const EditorProvider = ({children}: {children: ReactNode}) => {
     const client = useTabularisClient();
-    const {activeConnectionId} = useDatabase();
+    const {activeConnectionId, openConnectionIds} = useDatabase();
     const [tabs, setTabs] = useState<Tab[]>([]);
     const [activeTabIds, setActiveTabIds] = useState<Record<string, string>>({});
     const [isLoading, setIsLoading] = useState(true);
@@ -161,8 +162,9 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     // chart views, hidden columns and SQL bookmarks. The list cleared with no active connection
     // is skipped: disconnect and a failed health check release in the backend,
     // and a detached window reopens the same tabs and continues them. Column
-    // orders and bookmarks go with the tabs in that case too: they belong to this
-    // window, which the saved tabs do not keep, and nothing else would drop them.
+    // orders, pinned results and bookmarks go with the tabs in that case too: they
+    // belong to this window, which the saved tabs do not keep, and nothing else
+    // would drop them.
     const releasedFromTabsRef = useRef<Tab[]>([]);
     useEffect(() => {
         const previous = releasedFromTabsRef.current;
@@ -170,6 +172,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const open = new Set(tabs.map((t) => t.id));
         const closed = previous.filter((tab) => !open.has(tab.id));
         forgetColumnOrders(closed.map((tab) => tab.id));
+        forgetPinnedResults(closed.map((tab) => tab.id));
         forgetSqlBookmarks(closed.map((tab) => tab.id));
         if (!activeConnectionId) return;
         forgetResultChartStates(closed.map((tab) => tab.id));
@@ -185,6 +188,12 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
                 });
         }
     }, [tabs, activeConnectionId, client]);
+
+    // A disconnected connection keeps its tabs while another one is active, but
+    // not the results pinned on them.
+    useEffect(() => {
+        forgetPinnedResultsOutside(openConnectionIds);
+    }, [openConnectionIds]);
 
     // Load tabs from file storage when connection changes
     useEffect(() => {

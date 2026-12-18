@@ -436,5 +436,6 @@ export function scanNonCodeSpans(sql: string, dialect?: DialectInput): NonCodeSp
 }
 
 export {isSelect, returnsResultSet, isExplainable, stripLeadingComments} from './classify';
+export {skipTrivia} from './scriptBlocks';
 
 export {findStatementAtOffset, findNextStatementStart} from './statementAt';

@@ -1275,6 +1275,7 @@
       "runAll": "运行所有语句",
       "runAllEditor": "运行所有语句（编辑器中）",
       "runStatementAndAdvance": "运行当前语句并移到下一句（编辑器中）",
+      "toggleStatementOutline": "切换语句大纲（编辑器内）",
       "toggleBookmark": "切换书签（在编辑器中）",
       "nextBookmark": "下一个书签（在编辑器中）",
       "previousBookmark": "上一个书签（在编辑器中）",
@@ -2138,6 +2139,25 @@
     "newRow": "新建行",
     "editing": "编辑中：{{table}}",
     "rowsRetrieved": "已检索 {{count}} 行",
+    "pinnedResult": {
+      "pin": "固定结果",
+      "replace": "替换固定",
+      "unpin": "取消固定",
+      "live": "当前结果",
+      "pinnedAt": "已固定 {{time}}",
+      "switchLabel": "显示的结果",
+      "title": "已固定的结果",
+      "capturedAt": "捕获于 {{time}}",
+      "rows": "已加载行数：{{count}}",
+      "page": "第 {{page}} 页",
+      "truncated": "仅固定了已加载的行",
+      "maskedNotCopied": "已遮蔽的列未被复制",
+      "unavailable": {
+        "loading": "请等待查询完成后再固定",
+        "noColumns": "只能固定包含列的结果",
+        "tooLarge": "此结果过大，无法固定（上限 {{size}} MB）"
+      }
+    },
     "columnsCount_one": "{{count}} 列",
     "columnsCount_other": "{{count}} 列",
     "timing": {
@@ -2239,6 +2259,16 @@
     "queryParameters": "查询参数",
     "formatSql": "格式化 SQL",
     "selectCurrentStatement": "选择当前语句",
+    "statementOutline": {
+      "title": "语句",
+      "toggle": "显示语句大纲",
+      "filter": "筛选语句...",
+      "clearFilter": "清除筛选",
+      "empty": "此脚本中没有语句",
+      "noMatches": "没有匹配的语句",
+      "line": "第 {{line}} 行",
+      "current": "当前语句"
+    },
     "runStatementOnLine": "运行第 {{line}} 行的语句",
     "runStatementGutterTooltip": "运行此语句",
     "convertSelectionToSqlList": "将所选内容转换为 SQL 列表",
@@ -2569,6 +2599,8 @@
       "exportSqlEmpty": "此笔记本没有可导出的 SQL。",
       "exportMarkdown": "导出 Markdown",
       "exportMarkdownEmpty": "此笔记本没有可导出的内容。",
+      "exportIpynb": "导出 Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "笔记本已导出。单元格引用和参数会保持原样，在其他环境运行 SQL 前可能需要调整。",
       "parameters": "参数",
       "paramName": "名称",
       "paramValue": "值",
@@ -3537,6 +3569,8 @@
     "rowModeSkip": "插入新行，跳过键已存在的行",
     "matchKey": "匹配行依据",
     "matchKeyOption": "键 ({{columns}})",
+    "matchKeyPlaceholder": "选择键",
+    "matchKeyGone": "所选的键已不在此表中。请选择一个键再导入。",
     "keyNotMapped": "请映射键列 {{columns}} 以匹配行",
     "successByKey": "在“{{table}}”中插入 {{inserted}} 行、更新 {{updated}} 行、跳过 {{skipped}} 行",
     "sheetLabel": "工作表"

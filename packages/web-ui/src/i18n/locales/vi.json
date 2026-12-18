@@ -1368,6 +1368,7 @@
       "runAll": "Chạy tất cả câu lệnh",
       "runAllEditor": "Chạy tất cả câu lệnh (trong trình soạn thảo)",
       "runStatementAndAdvance": "Chạy câu lệnh và chuyển đến câu tiếp theo (trong trình soạn thảo)",
+      "toggleStatementOutline": "Bật/tắt dàn ý câu lệnh (trong trình soạn thảo)",
       "toggleBookmark": "Bật/tắt dấu trang (trong trình soạn thảo)",
       "nextBookmark": "Dấu trang tiếp theo (trong trình soạn thảo)",
       "previousBookmark": "Dấu trang trước (trong trình soạn thảo)",
@@ -2186,6 +2187,25 @@
     "newRow": "Dòng mới",
     "editing": "Đang sửa: {{table}}",
     "rowsRetrieved": "Đã lấy {{count}} dòng",
+    "pinnedResult": {
+      "pin": "Ghim kết quả",
+      "replace": "Thay bản ghim",
+      "unpin": "Bỏ ghim",
+      "live": "Kết quả hiện tại",
+      "pinnedAt": "Đã ghim {{time}}",
+      "switchLabel": "Kết quả hiển thị",
+      "title": "Kết quả đã ghim",
+      "capturedAt": "Chụp lúc {{time}}",
+      "rows": "Số hàng đã tải: {{count}}",
+      "page": "trang {{page}}",
+      "truncated": "Chỉ các hàng đã tải được ghim",
+      "maskedNotCopied": "Các cột bị che không được sao chép",
+      "unavailable": {
+        "loading": "Hãy đợi truy vấn chạy xong rồi mới ghim",
+        "noColumns": "Chỉ ghim được kết quả có cột",
+        "tooLarge": "Kết quả này quá lớn để ghim (giới hạn {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} cột",
     "columnsCount_other": "{{count}} cột",
     "timing": {
@@ -2306,6 +2326,16 @@
     "queryParameters": "Tham số truy vấn",
     "formatSql": "Định dạng SQL",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
+    "statementOutline": {
+      "title": "Câu lệnh",
+      "toggle": "Hiện dàn ý câu lệnh",
+      "filter": "Lọc câu lệnh...",
+      "clearFilter": "Xóa bộ lọc",
+      "empty": "Không có câu lệnh nào trong script này",
+      "noMatches": "Không có câu lệnh phù hợp",
+      "line": "Dòng {{line}}",
+      "current": "Câu lệnh hiện tại"
+    },
     "runStatementOnLine": "Chạy câu lệnh ở dòng {{line}}",
     "runStatementGutterTooltip": "Chạy câu lệnh này",
     "convertSelectionToSqlList": "Chuyển vùng chọn thành danh sách SQL",
@@ -2638,6 +2668,8 @@
       "exportSqlEmpty": "Sổ tay này không có SQL để xuất.",
       "exportMarkdown": "Xuất Markdown",
       "exportMarkdownEmpty": "Sổ tay này không có nội dung để xuất.",
+      "exportIpynb": "Xuất Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "Đã xuất notebook. Tham chiếu ô và tham số được giữ nguyên như đã viết, nên có thể cần sửa trước khi chạy SQL ở nơi khác.",
       "parameters": "Tham số",
       "paramName": "tên",
       "paramValue": "giá trị",
@@ -3667,6 +3699,8 @@
     "rowModeSkip": "Chèn hàng mới, bỏ qua hàng có khóa đã tồn tại",
     "matchKey": "Khớp hàng theo",
     "matchKeyOption": "Khóa ({{columns}})",
+    "matchKeyPlaceholder": "Chọn khóa",
+    "matchKeyGone": "Khóa đã chọn không còn trong bảng này. Hãy chọn một khóa để nhập.",
     "keyNotMapped": "Ánh xạ cột khóa {{columns}} để khớp hàng",
     "successByKey": "Đã chèn {{inserted}}, cập nhật {{updated}}, bỏ qua {{skipped}} trong \"{{table}}\"",
     "sheetLabel": "Trang tính"

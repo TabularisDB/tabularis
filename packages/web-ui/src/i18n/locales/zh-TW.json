@@ -1374,6 +1374,7 @@
             "runAll": "執行所有語句",
             "runAllEditor": "執行所有語句（編輯器中）",
             "runStatementAndAdvance": "執行目前語句並移至下一句（編輯器中）",
+            "toggleStatementOutline": "切換語句大綱（編輯器內）",
             "toggleBookmark": "切換書籤（在編輯器中）",
             "nextBookmark": "下一個書籤（在編輯器中）",
             "previousBookmark": "上一個書籤（在編輯器中）",
@@ -2196,6 +2197,25 @@
         "newRow": "新建列",
         "editing": "編輯中：{{table}}",
         "rowsRetrieved": "已檢索 {{count}} 列",
+        "pinnedResult": {
+            "pin": "釘選結果",
+            "replace": "取代釘選",
+            "unpin": "取消釘選",
+            "live": "目前結果",
+            "pinnedAt": "已釘選 {{time}}",
+            "switchLabel": "顯示的結果",
+            "title": "已釘選的結果",
+            "capturedAt": "擷取於 {{time}}",
+            "rows": "已載入列數：{{count}}",
+            "page": "第 {{page}} 頁",
+            "truncated": "只釘選了已載入的列",
+            "maskedNotCopied": "已遮罩的欄位未被複製",
+            "unavailable": {
+                "loading": "請等查詢完成後再釘選",
+                "noColumns": "只能釘選含有欄位的結果",
+                "tooLarge": "此結果過大，無法釘選（上限 {{size}} MB）"
+            }
+        },
         "columnsCount_one": "{{count}} 欄",
         "columnsCount_other": "{{count}} 欄",
         "timing": {
@@ -2315,6 +2335,16 @@
         "queryParameters": "查詢引數",
         "formatSql": "格式化 SQL",
         "selectCurrentStatement": "選擇目前語句",
+        "statementOutline": {
+          "title": "語句",
+          "toggle": "顯示語句大綱",
+          "filter": "篩選語句...",
+          "clearFilter": "清除篩選",
+          "empty": "此指令碼中沒有語句",
+          "noMatches": "沒有相符的語句",
+          "line": "第 {{line}} 行",
+          "current": "目前的語句"
+        },
         "runStatementOnLine": "執行第 {{line}} 行的語句",
         "runStatementGutterTooltip": "執行此語句",
         "convertSelectionToSqlList": "將所選內容轉換為 SQL 清單",
@@ -2644,6 +2674,8 @@
             "exportSqlEmpty": "此筆記本沒有可匯出的 SQL。",
             "exportMarkdown": "匯出 Markdown",
             "exportMarkdownEmpty": "此筆記本沒有可匯出的內容。",
+            "exportIpynb": "匯出 Jupyter Notebook (.ipynb)",
+            "exportIpynbSuccess": "筆記本已匯出。儲存格參照與參數會保持原樣，在其他環境執行 SQL 前可能需要調整。",
             "parameters": "引數",
             "paramName": "名稱",
             "paramValue": "值",
@@ -3634,6 +3666,8 @@
         "rowModeSkip": "插入新資料列，略過鍵已存在的資料列",
         "matchKey": "比對資料列依據",
         "matchKeyOption": "鍵 ({{columns}})",
+        "matchKeyPlaceholder": "選擇鍵",
+        "matchKeyGone": "所選的鍵已不在此資料表中。請選擇一個鍵再匯入。",
         "keyNotMapped": "請對應鍵欄位 {{columns}} 以比對資料列",
         "successByKey": "在「{{table}}」中插入 {{inserted}} 列、更新 {{updated}} 列、略過 {{skipped}} 列",
         "sheetLabel": "工作表"

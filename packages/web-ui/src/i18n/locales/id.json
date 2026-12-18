@@ -1381,6 +1381,7 @@
       "runAll": "Jalankan semua pernyataan",
       "runAllEditor": "Jalankan semua pernyataan (di editor)",
       "runStatementAndAdvance": "Jalankan pernyataan lalu pindah ke berikutnya (di editor)",
+      "toggleStatementOutline": "Alihkan kerangka pernyataan (di editor)",
       "toggleBookmark": "Alihkan penanda (di editor)",
       "nextBookmark": "Penanda berikutnya (di editor)",
       "previousBookmark": "Penanda sebelumnya (di editor)",
@@ -2210,6 +2211,25 @@
     "newRow": "Baris Baru",
     "editing": "Mengedit: {{table}}",
     "rowsRetrieved": "{{count}} baris diambil",
+    "pinnedResult": {
+      "pin": "Sematkan hasil",
+      "replace": "Ganti sematan",
+      "unpin": "Lepas sematan",
+      "live": "Hasil terkini",
+      "pinnedAt": "Disematkan {{time}}",
+      "switchLabel": "Hasil yang ditampilkan",
+      "title": "Hasil tersemat",
+      "capturedAt": "Diambil {{time}}",
+      "rows": "Baris dimuat: {{count}}",
+      "page": "halaman {{page}}",
+      "truncated": "Hanya baris yang dimuat yang disematkan",
+      "maskedNotCopied": "Kolom yang disamarkan tidak disalin",
+      "unavailable": {
+        "loading": "Tunggu kueri selesai sebelum menyematkan",
+        "noColumns": "Hanya hasil yang memiliki kolom yang bisa disematkan",
+        "tooLarge": "Hasil ini terlalu besar untuk disematkan (batas {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} kolom",
     "columnsCount_other": "{{count}} kolom",
     "timing": {
@@ -2333,6 +2353,16 @@
     "queryParameters": "Parameter Kueri",
     "formatSql": "Format SQL",
     "selectCurrentStatement": "Pilih pernyataan saat ini",
+    "statementOutline": {
+      "title": "Pernyataan",
+      "toggle": "Tampilkan kerangka pernyataan",
+      "filter": "Filter pernyataan...",
+      "clearFilter": "Hapus filter",
+      "empty": "Tidak ada pernyataan dalam skrip ini",
+      "noMatches": "Tidak ada pernyataan yang cocok",
+      "line": "Baris {{line}}",
+      "current": "Pernyataan saat ini"
+    },
     "runStatementOnLine": "Jalankan pernyataan di baris {{line}}",
     "runStatementGutterTooltip": "Jalankan pernyataan ini",
     "convertSelectionToSqlList": "Ubah Pilihan menjadi Daftar SQL",
@@ -2665,6 +2695,8 @@
       "exportSqlEmpty": "Notebook ini tidak memiliki SQL untuk diekspor.",
       "exportMarkdown": "Ekspor Markdown",
       "exportMarkdownEmpty": "Notebook ini tidak memiliki konten untuk diekspor.",
+      "exportIpynb": "Ekspor Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "Notebook diekspor. Rujukan sel dan parameter disimpan apa adanya, jadi mungkin perlu diubah sebelum SQL dijalankan di tempat lain.",
       "parameters": "Parameter",
       "paramName": "nama",
       "paramValue": "nilai",
@@ -3697,6 +3729,8 @@
     "rowModeSkip": "Sisipkan baris baru, lewati baris yang kuncinya sudah ada",
     "matchKey": "Cocokkan baris berdasarkan",
     "matchKeyOption": "Kunci ({{columns}})",
+    "matchKeyPlaceholder": "Pilih kunci",
+    "matchKeyGone": "Kunci yang dipilih sudah tidak ada di tabel ini. Pilih kunci untuk mengimpor.",
     "keyNotMapped": "Petakan kolom kunci {{columns}} untuk mencocokkan baris",
     "successByKey": "{{inserted}} disisipkan, {{updated}} diperbarui, {{skipped}} dilewati di \"{{table}}\""
   },

@@ -1267,6 +1267,7 @@
       "runAll": "모든 문 실행",
       "runAllEditor": "모든 문 실행 (에디터에서)",
       "runStatementAndAdvance": "문 실행 후 다음 문으로 이동 (에디터에서)",
+      "toggleStatementOutline": "문 개요 전환 (편집기 내)",
       "toggleBookmark": "북마크 전환 (편집기에서)",
       "nextBookmark": "다음 북마크 (편집기에서)",
       "previousBookmark": "이전 북마크 (편집기에서)",
@@ -2094,6 +2095,25 @@
     "newRow": "새 행",
     "editing": "편집 중: {{table}}",
     "rowsRetrieved": "{{count}}개 행 조회됨",
+    "pinnedResult": {
+      "pin": "결과 고정",
+      "replace": "고정 바꾸기",
+      "unpin": "고정 해제",
+      "live": "현재 결과",
+      "pinnedAt": "고정됨 {{time}}",
+      "switchLabel": "표시할 결과",
+      "title": "고정된 결과",
+      "capturedAt": "캡처 {{time}}",
+      "rows": "불러온 행: {{count}}",
+      "page": "{{page}} 페이지",
+      "truncated": "불러온 행만 고정했습니다",
+      "maskedNotCopied": "마스킹된 열은 복사되지 않았습니다",
+      "unavailable": {
+        "loading": "쿼리가 끝난 뒤에 고정하세요",
+        "noColumns": "열이 있는 결과만 고정할 수 있습니다",
+        "tooLarge": "이 결과는 너무 커서 고정할 수 없습니다 (한도 {{size}} MB)"
+      }
+    },
     "columnsCount_one": "열 {{count}}개",
     "columnsCount_other": "열 {{count}}개",
     "timing": {
@@ -2214,6 +2234,16 @@
     "queryParameters": "쿼리 매개변수",
     "formatSql": "SQL 포맷",
     "selectCurrentStatement": "현재 문 선택",
+    "statementOutline": {
+      "title": "SQL 문",
+      "toggle": "문 개요 표시",
+      "filter": "문 필터...",
+      "clearFilter": "필터 지우기",
+      "empty": "이 스크립트에 문이 없습니다",
+      "noMatches": "일치하는 문이 없습니다",
+      "line": "{{line}}번째 줄",
+      "current": "현재 문"
+    },
     "runStatementOnLine": "{{line}}번째 줄의 구문 실행",
     "runStatementGutterTooltip": "이 구문 실행",
     "convertSelectionToSqlList": "선택 영역을 SQL 목록으로 변환",
@@ -2545,6 +2575,8 @@
       "exportSqlEmpty": "이 노트북에는 내보낼 SQL이 없습니다.",
       "exportMarkdown": "Markdown 내보내기",
       "exportMarkdownEmpty": "이 노트북에는 내보낼 내용이 없습니다.",
+      "exportIpynb": "Jupyter 노트북 내보내기 (.ipynb)",
+      "exportIpynbSuccess": "노트북을 내보냈습니다. 셀 참조와 매개변수는 작성된 그대로 유지되므로 다른 곳에서 SQL을 실행하기 전에 수정이 필요할 수 있습니다.",
       "parameters": "매개변수",
       "paramName": "이름",
       "paramValue": "값",
@@ -3579,6 +3611,8 @@
     "rowModeSkip": "새 행은 삽입, 키가 있는 행은 건너뛰기",
     "matchKey": "행 매칭 기준",
     "matchKeyOption": "키 ({{columns}})",
+    "matchKeyPlaceholder": "키 선택",
+    "matchKeyGone": "선택한 키가 이 테이블에 더 이상 없습니다. 가져오려면 키를 선택하세요.",
     "keyNotMapped": "행을 매칭하려면 키 열 {{columns}}을(를) 매핑하세요",
     "successByKey": "\"{{table}}\"에 {{inserted}}개 삽입, {{updated}}개 업데이트, {{skipped}}개 건너뜀",
     "sheetLabel": "시트"

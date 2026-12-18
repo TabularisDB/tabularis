@@ -1348,6 +1348,7 @@
       "runAll": "Patakbuhin ang lahat ng statement",
       "runAllEditor": "Patakbuhin ang lahat ng statement (sa editor)",
       "runStatementAndAdvance": "Patakbuhin ang statement at lumipat sa susunod (sa editor)",
+      "toggleStatementOutline": "I-toggle ang outline ng mga statement (sa editor)",
       "toggleBookmark": "I-toggle ang bookmark (sa editor)",
       "nextBookmark": "Susunod na bookmark (sa editor)",
       "previousBookmark": "Nakaraang bookmark (sa editor)",
@@ -2176,6 +2177,25 @@
     "newRow": "Bagong Row",
     "editing": "Ine-edit: {{table}}",
     "rowsRetrieved": "{{count}} row ang nakuha",
+    "pinnedResult": {
+      "pin": "I-pin ang resulta",
+      "replace": "Palitan ang pin",
+      "unpin": "Alisin ang pin",
+      "live": "Kasalukuyang resulta",
+      "pinnedAt": "Naka-pin {{time}}",
+      "switchLabel": "Ipinapakitang resulta",
+      "title": "Naka-pin na resulta",
+      "capturedAt": "Kinuha {{time}}",
+      "rows": "Mga na-load na row: {{count}}",
+      "page": "pahina {{page}}",
+      "truncated": "Ang mga na-load na row lang ang na-pin",
+      "maskedNotCopied": "Hindi kinopya ang mga naka-mask na column",
+      "unavailable": {
+        "loading": "Hintaying matapos ang query bago mag-pin",
+        "noColumns": "Resultang may mga column lang ang mapi-pin",
+        "tooLarge": "Masyadong malaki ang resultang ito para i-pin (limitasyon {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} column",
     "columnsCount_other": "{{count}} column",
     "timing": {
@@ -2296,6 +2316,16 @@
     "queryParameters": "Mga Parameter ng Query",
     "formatSql": "I-format ang SQL",
     "selectCurrentStatement": "Piliin ang kasalukuyang statement",
+    "statementOutline": {
+      "title": "Mga statement",
+      "toggle": "Ipakita ang outline ng mga statement",
+      "filter": "I-filter ang mga statement...",
+      "clearFilter": "Burahin ang filter",
+      "empty": "Walang statement sa script na ito",
+      "noMatches": "Walang tumutugmang statement",
+      "line": "Linya {{line}}",
+      "current": "Kasalukuyang statement"
+    },
     "runStatementOnLine": "Patakbuhin ang statement sa linya {{line}}",
     "runStatementGutterTooltip": "Patakbuhin ang statement na ito",
     "convertSelectionToSqlList": "I-convert ang napili sa listahan ng SQL",
@@ -2627,6 +2657,8 @@
       "exportSqlEmpty": "Walang SQL na mai-export sa notebook na ito.",
       "exportMarkdown": "I-export bilang Markdown",
       "exportMarkdownEmpty": "Walang nilalamang mai-export sa notebook na ito.",
+      "exportIpynb": "I-export bilang Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "Na-export ang notebook. Nananatili ang mga reference sa cell at mga parameter gaya ng pagkakasulat, kaya maaaring kailangan itong baguhin bago patakbuhin ang SQL sa ibang lugar.",
       "parameters": "Mga Parameter",
       "paramName": "pangalan",
       "paramValue": "halaga",
@@ -3661,6 +3693,8 @@
     "rowModeSkip": "Ipasok ang mga bagong row, laktawan ang may umiiral na key",
     "matchKey": "Itugma ang mga row ayon sa",
     "matchKeyOption": "Key ({{columns}})",
+    "matchKeyPlaceholder": "Pumili ng key",
+    "matchKeyGone": "Wala na sa table na ito ang napiling key. Pumili ng key para mag-import.",
     "keyNotMapped": "I-map ang key column {{columns}} para maitugma ang mga row",
     "successByKey": "{{inserted}} naipasok, {{updated}} na-update, {{skipped}} nilaktawan sa \"{{table}}\"",
     "sheetLabel": "Sheet"

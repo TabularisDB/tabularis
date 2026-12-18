@@ -1384,6 +1384,7 @@
       "runAll": "Esegui tutte le istruzioni",
       "runAllEditor": "Esegui tutte le istruzioni (nell'editor)",
       "runStatementAndAdvance": "Esegui istruzione e passa alla successiva (nell'editor)",
+      "toggleStatementOutline": "Mostra o nascondi la struttura delle istruzioni (nell’editor)",
       "toggleBookmark": "Attiva/disattiva segnalibro (nell’editor)",
       "nextBookmark": "Segnalibro successivo (nell’editor)",
       "previousBookmark": "Segnalibro precedente (nell’editor)",
@@ -2213,6 +2214,25 @@
     "newRow": "Nuova riga",
     "editing": "Modifica: {{table}}",
     "rowsRetrieved": "{{count}} righe recuperate",
+    "pinnedResult": {
+      "pin": "Fissa risultato",
+      "replace": "Sostituisci fissato",
+      "unpin": "Rimuovi fissaggio",
+      "live": "Risultato attuale",
+      "pinnedAt": "Fissato {{time}}",
+      "switchLabel": "Risultato mostrato",
+      "title": "Risultato fissato",
+      "capturedAt": "Acquisito {{time}}",
+      "rows": "Righe caricate: {{count}}",
+      "page": "pagina {{page}}",
+      "truncated": "Sono state fissate solo le righe caricate",
+      "maskedNotCopied": "Le colonne mascherate non sono state copiate",
+      "unavailable": {
+        "loading": "Attendi la fine della query prima di fissare",
+        "noColumns": "Si può fissare solo un risultato con colonne",
+        "tooLarge": "Questo risultato è troppo grande da fissare (limite {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} colonna",
     "columnsCount_other": "{{count}} colonne",
     "timing": {
@@ -2332,6 +2352,16 @@
     "queryParameters": "Parametri Query",
     "formatSql": "Formatta SQL",
     "selectCurrentStatement": "Seleziona istruzione corrente",
+    "statementOutline": {
+      "title": "Istruzioni",
+      "toggle": "Mostra struttura delle istruzioni",
+      "filter": "Filtra istruzioni...",
+      "clearFilter": "Cancella filtro",
+      "empty": "Nessuna istruzione in questo script",
+      "noMatches": "Nessuna istruzione corrispondente",
+      "line": "Riga {{line}}",
+      "current": "Istruzione corrente"
+    },
     "runStatementOnLine": "Esegui l'istruzione alla riga {{line}}",
     "runStatementGutterTooltip": "Esegui questa istruzione",
     "convertSelectionToSqlList": "Converti selezione in lista SQL",
@@ -2663,6 +2693,8 @@
       "exportSqlEmpty": "Questo notebook non contiene SQL da esportare.",
       "exportMarkdown": "Esporta Markdown",
       "exportMarkdownEmpty": "Questo notebook non contiene nulla da esportare.",
+      "exportIpynb": "Esporta notebook Jupyter (.ipynb)",
+      "exportIpynbSuccess": "Notebook esportato. I riferimenti alle celle e i parametri restano come scritti, quindi potrebbero richiedere modifiche prima di eseguire l'SQL altrove.",
       "parameters": "Parametri",
       "paramName": "nome",
       "paramValue": "valore",
@@ -3629,6 +3661,8 @@
     "rowModeSkip": "Inserisci le righe nuove, salta quelle la cui chiave esiste",
     "matchKey": "Abbina le righe per",
     "matchKeyOption": "Chiave ({{columns}})",
+    "matchKeyPlaceholder": "Scegli una chiave",
+    "matchKeyGone": "La chiave scelta non esiste più in questa tabella. Scegli una chiave per importare.",
     "keyNotMapped": "Mappa la/e colonna/e chiave {{columns}} per abbinare le righe",
     "successByKey": "{{inserted}} inserite, {{updated}} aggiornate, {{skipped}} saltate in \"{{table}}\"",
     "sheetLabel": "Foglio"

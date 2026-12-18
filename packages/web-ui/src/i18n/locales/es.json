@@ -1348,6 +1348,7 @@
       "runAll": "Ejecutar todas las sentencias",
       "runAllEditor": "Ejecutar todas las sentencias (en el editor)",
       "runStatementAndAdvance": "Ejecutar sentencia y pasar a la siguiente (en el editor)",
+      "toggleStatementOutline": "Alternar esquema de instrucciones (en el editor)",
       "toggleBookmark": "Alternar marcador (en el editor)",
       "nextBookmark": "Marcador siguiente (en el editor)",
       "previousBookmark": "Marcador anterior (en el editor)",
@@ -2199,6 +2200,25 @@
     "newRow": "Nueva Fila",
     "editing": "Editando: {{table}}",
     "rowsRetrieved": "{{count}} filas obtenidas",
+    "pinnedResult": {
+      "pin": "Fijar resultado",
+      "replace": "Reemplazar fijado",
+      "unpin": "Desfijar",
+      "live": "Resultado actual",
+      "pinnedAt": "Fijado {{time}}",
+      "switchLabel": "Resultado mostrado",
+      "title": "Resultado fijado",
+      "capturedAt": "Capturado {{time}}",
+      "rows": "Filas cargadas: {{count}}",
+      "page": "página {{page}}",
+      "truncated": "Solo se fijaron las filas cargadas",
+      "maskedNotCopied": "Las columnas enmascaradas no se copiaron",
+      "unavailable": {
+        "loading": "Espera a que termine la consulta antes de fijar",
+        "noColumns": "Solo se puede fijar un resultado con columnas",
+        "tooLarge": "Este resultado es demasiado grande para fijarlo (límite {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} columna",
     "columnsCount_other": "{{count}} columnas",
     "timing": {
@@ -2300,6 +2320,16 @@
     "queryParameters": "Parámetros de Consulta",
     "formatSql": "Formatear SQL",
     "selectCurrentStatement": "Seleccionar la instrucción actual",
+    "statementOutline": {
+      "title": "Instrucciones",
+      "toggle": "Mostrar esquema de instrucciones",
+      "filter": "Filtrar instrucciones...",
+      "clearFilter": "Borrar filtro",
+      "empty": "No hay instrucciones en este script",
+      "noMatches": "No hay instrucciones coincidentes",
+      "line": "Línea {{line}}",
+      "current": "Instrucción actual"
+    },
     "runStatementOnLine": "Ejecutar la instrucción de la línea {{line}}",
     "runStatementGutterTooltip": "Ejecutar esta instrucción",
     "convertSelectionToSqlList": "Convertir selección en lista SQL",
@@ -2576,6 +2606,8 @@
       "exportSqlEmpty": "Este notebook no tiene SQL para exportar.",
       "exportMarkdown": "Exportar Markdown",
       "exportMarkdownEmpty": "Este notebook no tiene contenido para exportar.",
+      "exportIpynb": "Exportar notebook de Jupyter (.ipynb)",
+      "exportIpynbSuccess": "Notebook exportado. Las referencias a celdas y los parámetros se mantienen tal como están escritos, por lo que pueden necesitar cambios antes de ejecutar el SQL en otro lugar.",
       "parameters": "Parámetros",
       "paramName": "nombre",
       "paramValue": "valor",
@@ -3530,6 +3562,8 @@
     "rowModeSkip": "Insertar filas nuevas, omitir filas cuya clave existe",
     "matchKey": "Emparejar filas por",
     "matchKeyOption": "Clave ({{columns}})",
+    "matchKeyPlaceholder": "Elige una clave",
+    "matchKeyGone": "La clave elegida ya no existe en esta tabla. Elige una clave para importar.",
     "keyNotMapped": "Asigna la(s) columna(s) clave {{columns}} para emparejar filas",
     "successByKey": "{{inserted}} insertadas, {{updated}} actualizadas, {{skipped}} omitidas en \"{{table}}\"",
     "sheetLabel": "Hoja"

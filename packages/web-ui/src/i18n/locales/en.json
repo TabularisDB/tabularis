@@ -1382,6 +1382,7 @@
       "runAll": "Run all statements",
       "runAllEditor": "Run all statements (in editor)",
       "runStatementAndAdvance": "Run statement and move to next (in editor)",
+      "toggleStatementOutline": "Toggle statement outline (in editor)",
       "toggleBookmark": "Toggle bookmark (in editor)",
       "nextBookmark": "Next bookmark (in editor)",
       "previousBookmark": "Previous bookmark (in editor)",
@@ -2218,6 +2219,25 @@
     "newRow": "New Row",
     "editing": "Editing: {{table}}",
     "rowsRetrieved": "{{count}} rows retrieved",
+    "pinnedResult": {
+      "pin": "Pin result",
+      "replace": "Replace pin",
+      "unpin": "Unpin",
+      "live": "Live result",
+      "pinnedAt": "Pinned {{time}}",
+      "switchLabel": "Result shown",
+      "title": "Pinned result",
+      "capturedAt": "Captured {{time}}",
+      "rows": "Loaded rows: {{count}}",
+      "page": "page {{page}}",
+      "truncated": "Only the loaded rows were pinned",
+      "maskedNotCopied": "Masked columns were not copied",
+      "unavailable": {
+        "loading": "Wait for the query to finish before pinning",
+        "noColumns": "Only a result with columns can be pinned",
+        "tooLarge": "This result is too large to pin (limit {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} column",
     "columnsCount_other": "{{count}} columns",
     "timing": {
@@ -2341,6 +2361,16 @@
     "queryParameters": "Query Parameters",
     "formatSql": "Format SQL",
     "selectCurrentStatement": "Select current statement",
+    "statementOutline": {
+      "title": "Statements",
+      "toggle": "Show statement outline",
+      "filter": "Filter statements...",
+      "clearFilter": "Clear filter",
+      "empty": "No statements in this script",
+      "noMatches": "No matching statements",
+      "line": "Line {{line}}",
+      "current": "Current statement"
+    },
     "runStatementOnLine": "Run statement on line {{line}}",
     "runStatementGutterTooltip": "Run this statement",
     "convertSelectionToSqlList": "Convert Selection to SQL List",
@@ -2673,6 +2703,8 @@
       "exportSqlEmpty": "This notebook has no SQL to export.",
       "exportMarkdown": "Export Markdown",
       "exportMarkdownEmpty": "This notebook has no content to export.",
+      "exportIpynb": "Export Jupyter Notebook (.ipynb)",
+      "exportIpynbSuccess": "Notebook exported. Cell references and parameters are kept as written, so they may need changes before the SQL runs elsewhere.",
       "parameters": "Parameters",
       "paramName": "name",
       "paramValue": "value",
@@ -3708,6 +3740,8 @@
     "rowModeSkip": "Insert new rows, skip rows whose key exists",
     "matchKey": "Match rows by",
     "matchKeyOption": "Key ({{columns}})",
+    "matchKeyPlaceholder": "Choose a key",
+    "matchKeyGone": "The chosen key is no longer on this table. Choose a key to import.",
     "keyNotMapped": "Map the key column(s) {{columns}} to match rows",
     "successByKey": "{{inserted}} inserted, {{updated}} updated, {{skipped}} skipped in \"{{table}}\"",
     "sheetLabel": "Sheet"
