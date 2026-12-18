@@ -721,6 +721,18 @@ select option:active {
     opacity: 1;
 }
 
+/* Line bookmark in the SQL editor's line-decorations lane, beside the folding controls. */
+.sql-bookmark-marker::before {
+    content: '';
+    position: absolute;
+    top: 15%;
+    bottom: 15%;
+    left: 1px;
+    width: 4px;
+    border-radius: 2px;
+    background-color: var(--accent-info);
+}
+
 /* Read-only preview shown when hovering a collapsed SQL query. */
 .sql-fold-preview {
     position: fixed;
