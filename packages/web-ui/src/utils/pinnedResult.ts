@@ -26,19 +26,17 @@ export const PINNED_RESULT_MAX_BYTES = 32 * 1024 * 1024;
 
 export type PinUnavailableReason = 'loading' | 'noColumns' | 'tooLarge';
 
-// Rough in-memory size of a cell: strings as UTF-16, other values by their
-// serialized length, scalars as one slot. Good enough to keep a copy bounded.
-function estimateValueBytes(value: unknown): number {
-    if (value === null || value === undefined) return 8;
+// Rough in-memory size of what a cell points at, beyond its own slot: strings
+// as UTF-16, other objects by their serialized length, scalars nothing extra.
+// Good enough to keep a copy bounded.
+function estimatePayloadBytes(value: unknown): number {
     if (typeof value === 'string') return value.length * 2;
-    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
-        return 8;
-    }
+    if (value === null || typeof value !== 'object') return 0;
     if (ArrayBuffer.isView(value)) return value.byteLength;
     try {
         return (JSON.stringify(value)?.length ?? 0) * 2;
     } catch {
-        return 8;
+        return 0;
     }
 }
 
@@ -52,7 +50,9 @@ export function estimateRowsBytes(
     for (const row of rows) {
         total += 16;
         for (let index = 0; index < row.length; index++) {
-            total += skipColumns.has(index) ? 8 : estimateValueBytes(row[index]);
+            // Every cell takes an array slot in the copy, an empty string included.
+            total += 8;
+            if (!skipColumns.has(index)) total += estimatePayloadBytes(row[index]);
         }
         if (total > limit) return total;
     }

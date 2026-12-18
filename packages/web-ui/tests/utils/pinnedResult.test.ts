@@ -96,6 +96,15 @@ describe('getPinUnavailableReason', () => {
         ).toBeNull();
     });
 
+    it('counts a slot for every cell, empty strings included', () => {
+        expect(estimateRowsBytes([Array(100).fill('')], new Set())).toBe(16 + 100 * 8);
+        // A wide result of empty strings is large in memory even with no text in it.
+        const row = Array(100).fill('');
+        const rows = Array<unknown[]>(50_000).fill(row);
+        const columns = row.map((_, i) => `c${i}`);
+        expect(getPinUnavailableReason(result({columns, rows}), false, new Set())).toBe('tooLarge');
+    });
+
     it('stops estimating once the limit is passed', () => {
         const big = 'x'.repeat(PINNED_RESULT_MAX_BYTES);
         const size = estimateRowsBytes([[big], [big], [big]], new Set());
