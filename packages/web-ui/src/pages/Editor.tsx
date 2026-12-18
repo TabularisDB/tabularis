@@ -7461,7 +7461,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         e.stopPropagation();
                                         handleDetachResults();
                                     }}
-                                    disabled={detachedTabIds.has(activeTab.id)}
+                                    // The detached window shows the live result, never the pin.
+                                    disabled={
+                                        detachedTabIds.has(activeTab.id) || !!pinnedResult?.showing
+                                    }
                                     className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded disabled:opacity-30 disabled:pointer-events-none"
                                     title={t('editor.results.detach')}
                                 >

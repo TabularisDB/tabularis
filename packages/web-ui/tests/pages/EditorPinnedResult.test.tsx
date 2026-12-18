@@ -357,6 +357,16 @@ describe('Editor pinned result', () => {
         ]);
     });
 
+    it('offers Detach only for the live result', () => {
+        render(<Harness initialTabs={[consoleTab()]} />);
+        expect(button('editor.results.detach')).toBeEnabled();
+        fireEvent.click(button('editor.pinnedResult.pin'));
+        expect(button('editor.results.detach')).toBeDisabled();
+
+        fireEvent.click(button('editor.pinnedResult.live'));
+        expect(button('editor.results.detach')).toBeEnabled();
+    });
+
     it('runs no refresh from the shortcut while the pin is shown', async () => {
         render(<Harness initialTabs={[{...consoleTab(), activeTable: 'sales'}]} />);
         fireEvent.click(button('editor.pinnedResult.pin'));
