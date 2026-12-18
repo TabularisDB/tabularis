@@ -357,6 +357,49 @@ describe('Editor pinned result', () => {
         ]);
     });
 
+    it('runs no refresh from the shortcut while the pin is shown', async () => {
+        render(<Harness initialTabs={[{...consoleTab(), activeTable: 'sales'}]} />);
+        fireEvent.click(button('editor.pinnedResult.pin'));
+        mocks.shortcut = 'refresh_table';
+        await act(async () => {
+            fireEvent.keyDown(window, {key: 'F5'});
+        });
+        expect(callsOf('execute_query')).toEqual([]);
+        expect(pinnedView()).toBeInTheDocument();
+
+        // The live result refreshes as before.
+        fireEvent.click(button('editor.pinnedResult.live'));
+        runs.push(secondRun);
+        await act(async () => {
+            fireEvent.keyDown(window, {key: 'F5'});
+        });
+        expect(callsOf('execute_query')).toHaveLength(1);
+    });
+
+    it('saves no hidden live-grid edits while the pin is shown', async () => {
+        const insertion = {tempId: 'a', data: {region: 'East', revenue: 50}, displayIndex: 2};
+        render(
+            <Harness
+                initialTabs={[
+                    {...consoleTab(), activeTable: 'sales', pendingInsertions: {a: insertion}},
+                ]}
+            />,
+        );
+        fireEvent.click(button('editor.pinnedResult.pin'));
+        mocks.shortcut = 'save_grid_changes';
+        await act(async () => {
+            fireEvent.keyDown(window, {key: 's', ctrlKey: true});
+        });
+        expect(callsOf('get_columns')).toEqual([]);
+
+        // On the live result the same shortcut submits the edits.
+        fireEvent.click(button('editor.pinnedResult.live'));
+        await act(async () => {
+            fireEvent.keyDown(window, {key: 's', ctrlKey: true});
+        });
+        expect(callsOf('get_columns')).toHaveLength(1);
+    });
+
     it('exports the pinned rows while the pin is shown, without running its query', async () => {
         render(<Harness initialTabs={[consoleTab()]} />);
         fireEvent.click(button('editor.pinnedResult.pin'));

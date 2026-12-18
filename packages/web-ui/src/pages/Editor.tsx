@@ -3831,7 +3831,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (matchesShortcut(e, 'refresh_table')) {
                 e.preventDefault();
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
-                if (tab?.activeTable) {
+                if (tab?.activeTable && !isPinnedResultShown(tab.id)) {
                     runQuery(tab.query, tab.page);
                 }
                 return;
@@ -5442,6 +5442,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     handleSaveSqlFile(tab);
                     return;
                 }
+                // The pin hides the live grid, so its edits would be written unseen.
+                if (tab && isPinnedResultShown(tab.id)) return;
                 if (hasPendingChanges) handleSubmitChanges();
             }
         };
