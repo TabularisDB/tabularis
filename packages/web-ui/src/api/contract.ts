@@ -408,10 +408,22 @@ export interface DmlPreview {
     assignedColumns: string[];
     hasFilter: boolean;
     limit: number;
+    /** Exact number of rows the statement targets, from the same snapshot as `result`. */
+    matchedRows: number;
     truncated: boolean;
+    /** When the count and the rows were read, in UTC. */
+    computedAt: string;
     triggers: number;
     rules: number;
+    /** Row-level security applies, so the statement can affect a different number of rows. */
+    rowSecurity: boolean;
     result: QueryResult;
+}
+
+export interface PreviewPendingApprovalRequest {
+    approvalId: string;
+    /** The reviewer's text, when it differs from the requested one. */
+    editedQuery?: string;
 }
 
 export interface PreviewDeleteImpactRequest extends MetadataRequest {
@@ -1658,6 +1670,11 @@ export interface CommandMap {
     clear_ai_activity: CommandDefinition<undefined, void, 'sensitive'>;
     list_pending_approvals: CommandDefinition<undefined, PendingApproval[], 'sensitive'>;
     decide_pending_approval: CommandDefinition<ApprovalDecisionPayload, void, 'sensitive'>;
+    preview_pending_approval: CommandDefinition<
+        PreviewPendingApprovalRequest,
+        DmlPreview,
+        'sensitive'
+    >;
 
     get_config: CommandDefinition<undefined, PersistedConfig, 'local-admin'>;
     save_config: CommandDefinition<{config: PersistedConfig}, void, 'local-admin'>;

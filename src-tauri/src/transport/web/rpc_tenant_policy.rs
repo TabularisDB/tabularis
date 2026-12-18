@@ -294,7 +294,8 @@ fn ai_access(cmd: AiRpcCommand) -> TenantAccess {
         | AiRpcCommand::GetSessionEvents
         | AiRpcCommand::ClearActivity
         | AiRpcCommand::ListPendingApprovals
-        | AiRpcCommand::DecidePendingApproval => TenantAccess::DenyFailClosed,
+        | AiRpcCommand::DecidePendingApproval
+        | AiRpcCommand::PreviewPendingApproval => TenantAccess::DenyFailClosed,
     }
 }
 
