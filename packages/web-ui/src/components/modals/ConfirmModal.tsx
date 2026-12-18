@@ -1,8 +1,9 @@
-import {useEffect, useId, useRef, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useId, useRef, useState, type ReactNode} from 'react';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, Loader2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
 import {SqlPreview} from '@/components/ui/SqlPreview';
+import {useDialogFocus} from '@/hooks/useDialogFocus';
 
 interface ConfirmModalProps {
     isOpen: boolean;
@@ -78,43 +79,12 @@ export const ConfirmModal = ({
     const cancelRef = useRef<HTMLButtonElement>(null);
     const confirmRef = useRef<HTMLButtonElement>(null);
 
-    useEffect(() => {
-        if (!isOpen || !initialFocus) return;
-        const previous = document.activeElement;
+    const pickInitialFocus = useCallback(() => {
         const target = initialFocus === 'confirm' ? confirmRef.current : cancelRef.current;
         // A disabled confirm button (countdown, busy) can't take focus.
-        (target && !target.disabled ? target : cancelRef.current)?.focus();
-
-        const trapTab = (event: KeyboardEvent) => {
-            const dialog = dialogRef.current;
-            if (event.key !== 'Tab' || !dialog) return;
-            const focusable = Array.from(
-                dialog.querySelectorAll<HTMLElement>(
-                    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-                ),
-            );
-            const first = focusable[0];
-            const last = focusable.at(-1);
-            if (!first || !last) return;
-            const active = document.activeElement;
-            if (!dialog.contains(active)) {
-                event.preventDefault();
-                first.focus();
-            } else if (event.shiftKey && active === first) {
-                event.preventDefault();
-                last.focus();
-            } else if (!event.shiftKey && active === last) {
-                event.preventDefault();
-                first.focus();
-            }
-        };
-        document.addEventListener('keydown', trapTab, true);
-
-        return () => {
-            document.removeEventListener('keydown', trapTab, true);
-            if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-        };
-    }, [isOpen, initialFocus]);
+        return target && !target.disabled ? target : cancelRef.current;
+    }, [initialFocus]);
+    useDialogFocus(isOpen && !!initialFocus, dialogRef, pickInitialFocus);
 
     const isCountingDown = remaining > 0;
 

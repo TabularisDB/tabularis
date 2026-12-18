@@ -233,7 +233,7 @@ fn update_config(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
-    let mut config = load_config_path(&path);
+    let mut config = load_trusted_config_path(&path)?;
     update(&mut config);
     write_config(&path, &config)?;
     Ok(config)
@@ -284,12 +284,50 @@ fn load_config_path(path: &Path) -> AppConfig {
     config
 }
 
+fn load_trusted_config_path(path: &Path) -> Result<AppConfig, String> {
+    let mut config = crate::config::parse_trusted_config_file(fs::read_to_string(path))?;
+    crate::plugins::compat::migrate_legacy_config(&mut config);
+    Ok(config)
+}
+
 fn write_config(path: &Path, config: &AppConfig) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Invalid config path".to_string())?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let content = serde_json::to_string_pretty(config).map_err(|error| error.to_string())?;
-    fs::write(path, content).map_err(|error| error.to_string())?;
+    // Write to a sibling temporary file with restrictive creation permissions and
+    // atomically replace `config.json` so concurrent standalone MCP reads never
+    // observe truncated/partial JSON or widened temporary permissions.
+    let tmp_path = parent.join(format!("config.{}.tmp", Uuid::new_v4()));
+    let write_result = (|| -> Result<(), std::io::Error> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp_path)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error.to_string());
+    }
+    if let Ok(metadata) = fs::metadata(path) {
+        if let Err(error) = fs::set_permissions(&tmp_path, metadata.permissions()) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error.to_string());
+        }
+    }
+    if let Err(error) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error.to_string());
+    }
     crate::config::cache_config(config);
     Ok(())
 }
@@ -373,6 +411,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         safety_confirmation_delay_enabled,
         notify_long_queries,
         notify_long_queries_threshold_sec,
+        manual_commit_close_action,
         formatter_keyword_case,
         formatter_indent_style,
         formatter_tab_width,
@@ -393,6 +432,9 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         mcp_output_format,
         mcp_readonly_default,
         mcp_readonly_connections,
+        mcp_disabled_default,
+        mcp_disabled_connections,
+        mcp_allowed_connections,
         mcp_approval_mode,
         mcp_approval_timeout_seconds,
         mcp_preflight_explain,
@@ -696,7 +738,7 @@ pub fn set_last_active_connection_for_desktop(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = runtime.paths.config_dir().join(CONFIG_FILE);
-    let mut config = load_config_path(&path);
+    let mut config = load_trusted_config_path(&path)?;
     config.last_active_connection_id = connection_id;
     write_config(&path, &config)
 }

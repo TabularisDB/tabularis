@@ -145,6 +145,14 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
     //                    border.focus on bg.elevated            (covered above)
     //   accent bar and check mark, drawn over the hovered/active row:
     ...pairs(['text.accent'], ['surface.tertiary'], UI_CONTRAST),
+    // Pinned result bar (PinnedResultView): `bg-accent-info/10` over the results panel's
+    // `bg-elevated`, its text covered above; the partial-result badge paints
+    // `text-primary` on `bg-accent-warning/15` laid over that bar.
+    ...pairs(
+        ['text.primary'],
+        ['tint:accent.warning/15@tint:accent.info/10@bg.elevated'],
+        TEXT_CONTRAST,
+    ),
 ];
 
 function channel(value: number): number {

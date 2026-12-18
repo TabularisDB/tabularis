@@ -40,6 +40,7 @@ import {resolveCreateTableSchema} from '@/utils/createTable';
 import {TABLE_TRANSFER_DEADLINE_MS} from '@/utils/tableTransfer';
 import {
     IMPORT_ROW_MODES,
+    autoMapColumns,
     importKeys,
     sameKeyColumns,
     unmappedKeyColumns,
@@ -153,6 +154,7 @@ export function ClipboardImportModal({
         async (inferred: InferredColumn[]): Promise<SchemaColumn[]> => {
             const base = inferred.map((c, i) => ({
                 name: c.name,
+                sourceName: c.sourceName,
                 sqlType: c.sqlType,
                 nullable: c.nullable,
                 confidence: c.confidence,
@@ -337,12 +339,17 @@ export function ClipboardImportModal({
     // reloaded without it): the user picks again before importing.
     const keyIndex =
         chosenKey === null ? 0 : tableKeys.findIndex((k) => sameKeyColumns(k, chosenKey));
+    // A keyed mode keeps the key it starts with (the first one when none was
+    // picked), so a reload that puts another key first doesn't switch it.
     const setRowMode = (mode: ImportRowMode) =>
-        setRowChoice((c) => ({
-            destination,
-            mode,
-            key: c.destination === destination ? c.key : null,
-        }));
+        setRowChoice((c) => {
+            const key = c.destination === destination ? c.key : null;
+            return {
+                destination,
+                mode,
+                key: key ?? (mode === 'insert' ? null : (tableKeys[0] ?? null)),
+            };
+        });
     const setKeyIndex = (index: number) =>
         setRowChoice((c) => ({
             destination,
@@ -377,20 +384,28 @@ export function ClipboardImportModal({
         };
     }, [client, destination, tableName, activeConnectionId, targetSchema]);
 
-    // Auto-map parsed columns to target columns by name (case-insensitive) when
-    // entering append mode, when the target column list changes, or when parsed
-    // columns are rebuilt (sheet switch, header toggle, or new source).
+    // Auto-map parsed columns to target columns by name (the source header
+    // first, then the sanitized name; exact before case-insensitive) when
+    // entering append mode, when the target column list changes, or when
+    // parsed columns are rebuilt (sheet switch, header toggle, or new source).
     useEffect(() => {
         if (importMode !== 'append' || targetColumns.length === 0 || !parsed) return;
-        const lookup = new Map(targetColumns.map((c) => [c.name.toLowerCase(), c.name]));
-        setColumns((prev) =>
-            prev.map((c) => ({
+        const targetNames = targetColumns.map((c) => c.name);
+        setColumns((prev) => {
+            // Only columns still to be mapped get a guess; the targets the
+            // others already use stay theirs.
+            const guesses = autoMapColumns(
+                prev.map((c) =>
+                    c.isNewColumn || c.targetColumn ? [] : [c.sourceName ?? c.name, c.name],
+                ),
+                targetNames,
+                prev.flatMap((c) => (c.isNewColumn || !c.targetColumn ? [] : [c.targetColumn])),
+            );
+            return prev.map((c, i) => ({
                 ...c,
-                targetColumn: c.isNewColumn
-                    ? null
-                    : (c.targetColumn ?? lookup.get(c.name.toLowerCase()) ?? null),
-            })),
-        );
+                targetColumn: c.isNewColumn ? null : (c.targetColumn ?? guesses[i]),
+            }));
+        });
     }, [importMode, targetColumns, parsed]);
 
     // Auto-switch mode when table already exists
@@ -919,6 +934,9 @@ export function ClipboardImportModal({
                                                                 String(i),
                                                             )}
                                                             onChange={(v) => setKeyIndex(Number(v))}
+                                                            placeholder={t(
+                                                                'clipboardImport.matchKeyPlaceholder',
+                                                            )}
                                                             searchable={false}
                                                             ariaLabel={t(
                                                                 'clipboardImport.matchKey',
@@ -942,6 +960,17 @@ export function ClipboardImportModal({
                                                             })}
                                                         </span>
                                                     ))}
+                                                {chosenKeyGone && (
+                                                    <div className="flex items-center gap-2 text-xs text-accent-warning">
+                                                        <AlertTriangle
+                                                            size={12}
+                                                            className="shrink-0"
+                                                        />
+                                                        <span>
+                                                            {t('clipboardImport.matchKeyGone')}
+                                                        </span>
+                                                    </div>
+                                                )}
                                                 {missingKeyColumns.length > 0 && (
                                                     <div className="flex items-center gap-2 text-xs text-accent-warning">
                                                         <AlertTriangle

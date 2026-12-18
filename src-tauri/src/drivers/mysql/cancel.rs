@@ -92,28 +92,43 @@ impl InFlight {
     ) -> Result<Result<QueryResult, String>, String> {
         let killer = self.killer.clone();
         let run = exec_on_mysql_conn(self.conn(), query, limit, page, text);
-        let Some(timeout) = crate::pool_manager::query_timeout(params) else {
-            return Ok(run.await);
-        };
-        tokio::pin!(run);
-        if let Ok(outcome) = tokio::time::timeout(timeout, &mut run).await {
-            return Ok(outcome);
-        }
-        killer.kill_query().await;
-        let stopped = format!(
-            "Query stopped after {} s by the connection's query timeout",
-            timeout.as_secs()
-        );
-        match tokio::time::timeout(CANCEL_GRACE, run).await {
-            // Finished between the timeout and the kill.
-            Ok(Ok(result)) => Ok(Ok(result)),
-            Ok(Err(e)) if is_query_interrupted(&e) => Ok(Err(stopped)),
-            // Failed for its own reason before the kill landed.
-            Ok(Err(e)) => Ok(Err(e)),
-            Err(_) => Err(format!(
-                "{stopped}. The server did not confirm the stop, so the connection was closed."
-            )),
-        }
+        within_query_timeout(params, killer, run).await
+    }
+}
+
+/// Runs `run`, a statement on the connection `killer` stops, under the
+/// connection's query timeout. When it runs over, the server is asked to stop
+/// it and it fails with a "stopped after N s" error.
+///
+/// The outer `Err` means the statement was still running after
+/// [`CANCEL_GRACE`]: drop the run's [`InFlight`] without releasing it, so the
+/// connection is closed.
+pub(super) async fn within_query_timeout<T>(
+    params: &ConnectionParams,
+    killer: Killer,
+    run: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<Result<T, String>, String> {
+    let Some(timeout) = crate::pool_manager::query_timeout(params) else {
+        return Ok(run.await);
+    };
+    tokio::pin!(run);
+    if let Ok(outcome) = tokio::time::timeout(timeout, &mut run).await {
+        return Ok(outcome);
+    }
+    killer.kill_query().await;
+    let stopped = format!(
+        "Query stopped after {} s by the connection's query timeout",
+        timeout.as_secs()
+    );
+    match tokio::time::timeout(CANCEL_GRACE, run).await {
+        // Finished between the timeout and the kill.
+        Ok(Ok(result)) => Ok(Ok(result)),
+        Ok(Err(e)) if is_query_interrupted(&e) => Ok(Err(stopped)),
+        // Failed for its own reason before the kill landed.
+        Ok(Err(e)) => Ok(Err(e)),
+        Err(_) => Err(format!(
+            "{stopped}. The server did not confirm the stop, so the connection was closed."
+        )),
     }
 }
 

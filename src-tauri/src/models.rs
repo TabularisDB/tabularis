@@ -234,6 +234,12 @@ pub struct ConnectionParams {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub read_only: bool,
+    /// How the editor's tabs on this connection commit by default. `None`
+    /// reads as auto-commit. Manual commit needs a driver that declares
+    /// `capabilities.manual_commit`, and each tab can switch. Editor policy
+    /// only: it is never sent to plugin drivers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction_mode: Option<TransactionMode>,
     /// Omit to preserve the current override on update; send null to inherit.
     /// Persisted connections omit the field when they inherit.
     #[serde(
@@ -424,6 +430,7 @@ pub struct ConnectionParams {
 impl ConnectionParams {
     pub(crate) fn strip_host_policy_for_plugin(&mut self) {
         self.mcp_approval_mode = None;
+        self.transaction_mode = None;
         self.mcp_skip_read_only_transaction = None;
     }
 
@@ -455,6 +462,16 @@ impl ConnectionParams {
         }
         self.unix_socket_path()
     }
+}
+
+/// How an editor tab commits its statements.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TransactionMode {
+    /// Every statement commits as it runs, unless it opens a transaction.
+    Auto,
+    /// Statements accumulate in one transaction until Commit or Rollback.
+    Manual,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

@@ -23,6 +23,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 
 pub(crate) mod approval;
+mod connection_access;
 mod cooldown;
 mod database_scope;
 pub mod install;
@@ -38,6 +39,8 @@ use keychain::{read_stored_secret, StoredSecret};
 use output::{OutputFormatError, ToolOutputFormat};
 use protocol::*;
 
+#[cfg(test)]
+mod connection_access_tests;
 #[cfg(test)]
 mod keychain_tests;
 #[cfg(test)]
@@ -298,6 +301,14 @@ async fn expand_k8s_params_for_mcp(
     Ok(expanded)
 }
 
+pub(super) fn connection_not_found_error(conn_id: &str) -> JsonRpcError {
+    JsonRpcError {
+        code: -32000,
+        message: format!("Connection not found: {}", conn_id),
+        data: None,
+    }
+}
+
 fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, JsonRpcError> {
     let config_path = paths::resolve_connections_path(&paths::get_app_config_dir());
     let connections = persistence::load_connections(&config_path).map_err(|e| JsonRpcError {
@@ -309,18 +320,16 @@ fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, Json
     connections
         .into_iter()
         .find(|c| c.id == conn_id || c.name.eq_ignore_ascii_case(conn_id))
-        .ok_or_else(|| JsonRpcError {
-            code: -32000,
-            message: format!("Connection not found: {}", conn_id),
-            data: None,
-        })
+        .ok_or_else(|| connection_not_found_error(conn_id))
 }
 
 /// Full connection resolution for MCP: DB password + SSH expansion + tunnel setup.
 async fn resolve_db_params(
     conn_id: &str,
+    config: &AppConfig,
 ) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
     let mut conn = find_connection(conn_id)?;
+    connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
     crate::application::read_only::prepare_params(&mut conn.params);
 
     // A shared credential profile owns the login. Resolve it before the
@@ -450,7 +459,7 @@ async fn register_drivers_for_mcp() {
 async fn resolve_db_driver(
     conn_id: &str,
     database: Option<&str>,
-    active_ids: Option<&[String]>,
+    config: &AppConfig,
 ) -> Result<
     (
         crate::models::SavedConnection,
@@ -459,8 +468,13 @@ async fn resolve_db_driver(
     ),
     JsonRpcError,
 > {
-    let (conn, mut db_params) = resolve_db_params(conn_id).await?;
-    let driver = resolve_driver_for_params(&mut db_params, database, active_ids).await?;
+    let (conn, mut db_params) = resolve_db_params(conn_id, config).await?;
+    let driver = resolve_driver_for_params(
+        &mut db_params,
+        database,
+        config.active_external_drivers.as_deref(),
+    )
+    .await?;
     Ok((conn, db_params, driver))
 }
 
@@ -592,8 +606,22 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
     let id = req.id.clone();
     let result = match req.method.as_str() {
         "initialize" => handle_initialize(req.params),
-        "resources/list" => handle_list_resources().await,
-        "resources/read" => handle_read_resource(req.params).await,
+        "resources/list" => match config::load_trusted_config_from_disk() {
+            Ok(cfg) => handle_list_resources(&cfg).await,
+            Err(message) => Err(JsonRpcError {
+                code: -32000,
+                message,
+                data: None,
+            }),
+        },
+        "resources/read" => match config::load_trusted_config_from_disk() {
+            Ok(cfg) => handle_read_resource(req.params, &cfg).await,
+            Err(message) => Err(JsonRpcError {
+                code: -32000,
+                message,
+                data: None,
+            }),
+        },
         "tools/list" => handle_list_tools(&config::load_config_from_disk()),
         "tools/call" => handle_call_tool(req.params).await,
         _ => Err(JsonRpcError {
@@ -644,7 +672,7 @@ fn handle_initialize(params: Option<Value>) -> Result<Value, JsonRpcError> {
     Ok(serde_json::to_value(result).unwrap())
 }
 
-async fn handle_list_resources() -> Result<Value, JsonRpcError> {
+async fn handle_list_resources(config: &AppConfig) -> Result<Value, JsonRpcError> {
     let config_path = paths::resolve_connections_path(&paths::get_app_config_dir());
     let connections = persistence::load_connections(&config_path).map_err(|e| JsonRpcError {
         code: -32000,
@@ -652,32 +680,17 @@ async fn handle_list_resources() -> Result<Value, JsonRpcError> {
         data: None,
     })?;
 
-    let mut resources = Vec::new();
-
-    // Add connection list resource
-    resources.push(Resource {
-        uri: "tabularis://connections".to_string(),
-        name: "Connections List".to_string(),
-        description: Some("List of all configured database connections".to_string()),
-        mime_type: Some("application/json".to_string()),
-    });
-
-    // Add schema resources for each connection
-    for conn in connections {
-        resources.push(Resource {
-            uri: format!("tabularis://{}/schema", conn.id),
-            name: format!("Schema: {}", conn.name),
-            description: Some(format!("Database schema for {}", conn.name)),
-            mime_type: Some("application/json".to_string()),
-        });
-    }
+    let resources = connection_access::build_resources(&connections, config);
 
     Ok(json!({
         "resources": resources
     }))
 }
 
-async fn handle_read_resource(params: Option<Value>) -> Result<Value, JsonRpcError> {
+async fn handle_read_resource(
+    params: Option<Value>,
+    config: &AppConfig,
+) -> Result<Value, JsonRpcError> {
     let params = params.ok_or(JsonRpcError {
         code: -32602,
         message: "Missing params".to_string(),
@@ -699,24 +712,11 @@ async fn handle_read_resource(params: Option<Value>) -> Result<Value, JsonRpcErr
                 data: None,
             })?;
 
-        let safe_list: Vec<_> = connections
-            .iter()
-            .map(|c| {
-                json!({
-                    "id": c.id,
-                    "name": c.name,
-                    "driver": c.params.driver,
-                    "host": c.params.host,
-                    "database": c.params.database
-                })
-            })
-            .collect();
-
         return Ok(json!({
             "contents": [{
                 "uri": uri,
                 "mime_type": "application/json",
-                "text": serde_json::to_string_pretty(&safe_list).unwrap()
+                "text": connection_access::connections_resource_json(&connections, config)
             }]
         }));
     }
@@ -735,9 +735,7 @@ async fn handle_read_resource(params: Option<Value>) -> Result<Value, JsonRpcErr
 
         // Resolve through the same path as the tools so keychain passwords and
         // SSH tunnels are applied — not just the raw saved params.
-        let active_ids = config::load_config_from_disk().active_external_drivers;
-        let (_conn, params, driver) =
-            resolve_db_driver(conn_id, None, active_ids.as_deref()).await?;
+        let (_conn, params, driver) = resolve_db_driver(conn_id, None, config).await?;
         let schema = resolve_default_schema(&driver, None);
         let tables = driver
             .get_tables(&params, schema)
@@ -847,7 +845,8 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
 
 async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> {
     let start = std::time::Instant::now();
-    let app_config = config::load_config_from_disk();
+    let trusted_config = config::load_trusted_config_from_disk();
+    let app_config = trusted_config.as_ref().cloned().unwrap_or_default();
     let audit_enabled = app_config
         .ai_audit_enabled
         .unwrap_or(DEFAULT_AI_AUDIT_ENABLED);
@@ -885,7 +884,14 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
         .cloned();
 
     let mut audit = CallAudit::for_tool(&name);
-    let result = dispatch_tool(&name, args.as_ref(), &app_config, &session_id, &mut audit).await;
+    let result = match trusted_config {
+        Ok(ref cfg) => dispatch_tool(&name, args.as_ref(), cfg, &session_id, &mut audit).await,
+        Err(message) => Err(JsonRpcError {
+            code: -32000,
+            message,
+            data: None,
+        }),
+    };
 
     match &result {
         Ok(_) => {
@@ -954,7 +960,7 @@ async fn dispatch_tool(
     match name {
         "list_connections" => {
             let format = requested_output_format(args, config)?;
-            tool_list_connections(audit, format).await
+            tool_list_connections(config, audit, format).await
         }
         "list_databases" => {
             let args = require_args(args)?;
@@ -1037,6 +1043,7 @@ fn tool_result<T: Serialize>(value: &T, format: ToolOutputFormat) -> Result<Valu
 }
 
 async fn tool_list_connections(
+    config: &AppConfig,
     _audit: &mut CallAudit,
     format: ToolOutputFormat,
 ) -> Result<Value, JsonRpcError> {
@@ -1047,20 +1054,7 @@ async fn tool_list_connections(
         data: None,
     })?;
 
-    let list: Vec<_> = connections
-        .iter()
-        .map(|c| {
-            json!({
-                "id": c.id,
-                "name": c.name,
-                "driver": c.params.driver,
-                "host": c.params.host,
-                "database": c.params.database.as_vec()
-            })
-        })
-        .collect();
-
-    tool_result(&json!(list), format)
+    connection_access::connections_tool_result(&connections, config, format)
 }
 
 /// The `database` argument of a tool call, if the caller named one.
@@ -1090,8 +1084,7 @@ async fn tool_list_tables(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    let (conn, db_params, driver) =
-        resolve_db_driver(conn_id, database, config.active_external_drivers.as_deref()).await?;
+    let (conn, db_params, driver) = resolve_db_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let effective_schema = resolve_default_schema(&driver, schema);
@@ -1126,8 +1119,7 @@ async fn tool_list_databases(
 
     audit.connection_id = Some(conn_id.to_string());
 
-    let (conn, db_params, driver) =
-        resolve_db_driver(conn_id, None, config.active_external_drivers.as_deref()).await?;
+    let (conn, db_params, driver) = resolve_db_driver(conn_id, None, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let databases = driver
@@ -1171,8 +1163,7 @@ async fn tool_describe_table(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    let (conn, db_params, driver) =
-        resolve_db_driver(conn_id, database, config.active_external_drivers.as_deref()).await?;
+    let (conn, db_params, driver) = resolve_db_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let effective_schema = resolve_default_schema(&driver, schema);
@@ -1229,8 +1220,7 @@ async fn tool_run_query(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    let (conn, db_params, driver) =
-        resolve_db_driver(conn_id, database, config.active_external_drivers.as_deref()).await?;
+    let (conn, db_params, driver) = resolve_db_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
     let capabilities = driver.manifest().capabilities.clone();
 
@@ -1278,6 +1268,10 @@ async fn tool_run_query(
     // approval replaces both, so the two never describe different texts.
     let mut effective_query: String = query.to_string();
     let mut effective_kind = kind;
+
+    // Tracks whether a freshly loaded on-disk config adds read-only restrictions
+    // after a blocking approval wait. Never weakens the starting `config`.
+    let mut reloaded_readonly = false;
 
     if approval == QueryApproval::Required {
         // Fail fast if the GUI is not running — otherwise we'd queue a
@@ -1358,6 +1352,30 @@ async fn tool_run_query(
                 audit.preview_sql = decision.preview_sql;
                 audit.preview_stale = decision.preview_stale;
                 if decision.decision == "approve" {
+                    // Re-verify policy from disk in case the connection was disabled
+                    // or flipped read-only while the approval prompt was waiting.
+                    // Keep the original `config` as well so re-checking can only
+                    // add restrictions and cannot drop in-memory settings.
+                    let reloaded_config =
+                        config::load_trusted_config_from_disk().map_err(|message| {
+                            audit.status = "error".to_string();
+                            audit.error = Some(message.clone());
+                            JsonRpcError {
+                                code: -32000,
+                                message,
+                                data: None,
+                            }
+                        })?;
+                    connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)
+                        .map_err(|err| {
+                            audit.status = "error".to_string();
+                            audit.error = Some(err.message.clone());
+                            err
+                        })?;
+                    reloaded_readonly = config::is_connection_readonly(&reloaded_config, &conn.id);
+                    let is_readonly_after_approval =
+                        config::is_connection_readonly(config, &conn.id) || reloaded_readonly;
+
                     if let Some(edited) = decision
                         .edited_query
                         .as_deref()
@@ -1380,8 +1398,7 @@ async fn tool_run_query(
                         audit.query = Some(effective_query.clone());
                         audit.query_kind = Some(new_kind.to_string());
 
-                        if config::is_connection_readonly(config, &conn.id) && new_kind != "select"
-                        {
+                        if is_readonly_after_approval && new_kind != "select" {
                             audit.status = "blocked_readonly".to_string();
                             let msg = "Edited query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
                             audit.error = Some(msg.clone());
@@ -1391,6 +1408,15 @@ async fn tool_run_query(
                                 data: None,
                             });
                         }
+                    } else if is_readonly_after_approval && effective_kind != "select" {
+                        audit.status = "blocked_readonly".to_string();
+                        let msg = "Query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
+                        audit.error = Some(msg.clone());
+                        return Err(JsonRpcError {
+                            code: -32000,
+                            message: msg,
+                            data: None,
+                        });
                     }
                 } else {
                     let reason = decision
@@ -1462,6 +1488,7 @@ async fn tool_run_query(
     let run_read_only =
         crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
             || config::is_connection_readonly(config, &conn.id)
+            || reloaded_readonly
             || (approval == QueryApproval::ProtectedRead && !skip_read_only_transaction);
     let result = if run_read_only {
         driver

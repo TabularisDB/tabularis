@@ -39,6 +39,7 @@ jobs:
           # One port for TCP and for the socket file name (.s.PGSQL.54320).
           PGPORT: "54320"
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --volume /tmp/tabularis-pg-socket:/var/run/postgresql
           --health-cmd "pg_isready -U postgres -d testdb"
           --health-interval 5s

@@ -240,6 +240,7 @@ impl WebEventBus {
             | "batch-statement-complete"
             | "transactional-batch-progress"
             | "session-transaction-state"
+            | "session-transaction-ended"
             | "query-status"
             | "query-cancelled"
             | "dump_progress"
