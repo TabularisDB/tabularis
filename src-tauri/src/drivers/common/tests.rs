@@ -279,6 +279,176 @@ fn test_returns_result_set_for_sqlite_brackets_and_positional_parameters() {
 }
 
 #[test]
+fn test_returns_result_set_for_parenthesized_queries() {
+    // MySQL needs the parentheses when each UNION branch has its own
+    // ORDER BY / LIMIT. Executed for a row count, these lost their rows.
+    for query in [
+        "(SELECT id FROM t ORDER BY id LIMIT 2) UNION ALL (SELECT id FROM t ORDER BY id DESC LIMIT 1)",
+        "(SELECT id FROM t WHERE id < 2) UNION (SELECT id FROM t WHERE id > 8) ORDER BY id",
+        "(SELECT 1)",
+        "(select 1);",
+        "((SELECT 1))",
+        "( SELECT 1 )",
+        "-- header\n(SELECT 1)",
+        "# header\n(SELECT 1)",
+        "/* header */ (SELECT 1)",
+        "(\n-- header\nSELECT 1)",
+        "( /* a */ ( # b\n SELECT 1))",
+        "(TABLE t) ORDER BY id LIMIT 2",
+        "(VALUES ROW(1, 'a'), ROW(2, 'b'))",
+        "(WITH x AS (SELECT id FROM t) SELECT id FROM x)",
+        "(SELECT id FROM t WHERE id = 3 FOR UPDATE)",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_parenthesized_queries_that_name_into() {
+    // `into` as a name, in a string or in a comment is not the clause.
+    for query in [
+        "(SELECT o.into FROM odd o)",
+        "(SELECT `o`.into FROM odd o)",
+        "(SELECT id FROM lab.into)",
+        "(SELECT @into)",
+        "(SELECT `into` FROM odd)",
+        "(SELECT into_count FROM odd)",
+        "(SELECT 'INTO @t' AS note)",
+        "(SELECT id FROM odd /* INTO @t */)",
+        "(SELECT id FROM odd) -- INTO @t",
+        "(SELECT id FROM odd) # INTO @t",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_parenthesized_query_with_into_keeps_its_row_count() {
+    // With INTO the rows go to variables or a file and MySQL answers with a
+    // row count, which only the execute path reports.
+    for query in [
+        "(SELECT total FROM orders WHERE id = 1) INTO @t",
+        "(SELECT total FROM orders WHERE id = 1 INTO @t)",
+        "(SELECT total INTO @t FROM orders WHERE id = 1)",
+        "(SELECT 1 AS n UNION SELECT 3 UNION SELECT 2) ORDER BY n LIMIT 1 OFFSET 1 INTO @t",
+        "(SELECT total FROM orders WHERE id = 1) UNION ALL (SELECT total FROM orders WHERE id = 9) INTO @t",
+        "(SELECT total FROM orders WHERE id = 9) UNION ALL (SELECT total INTO @t FROM orders WHERE id = 1)",
+        "((SELECT total FROM orders WHERE id = 1)) INTO @t",
+        "((SELECT total FROM orders WHERE id = 1 INTO @t))",
+        "(SELECT id, total FROM orders WHERE id = 1) INTO @a, @b",
+        "(SELECT total FROM orders WHERE id = 1)\n  into\t@t",
+        "(SELECT total FROM orders WHERE id = 1)INTO @t",
+        "(SELECT total FROM orders WHERE id = 1) INTO@t",
+        "(SELECT total FROM orders WHERE id = 1) INTO /* v */ @t",
+        "(TABLE totals) INTO @t",
+        "(VALUES ROW(4)) INTO @t",
+        "(SELECT id FROM orders) INTO OUTFILE '/tmp/orders.csv'",
+        "(SELECT id FROM orders) INTO DUMPFILE '/tmp/orders.bin'",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_parentheses_that_do_not_open_a_query() {
+    // A parenthesis later in the statement changes nothing.
+    assert!(returns_result_set_for(
+        "SELECT id FROM t UNION ALL (SELECT id FROM t ORDER BY id LIMIT 1)",
+        true
+    ));
+    for query in [
+        "INSERT INTO t (id) VALUES (1)",
+        "INSERT INTO t (SELECT id FROM s)",
+        // Not statements MySQL accepts; they keep the execute path and its error.
+        "(UPDATE t SET a = 1)",
+        "(DELETE FROM t)",
+        "(INSERT INTO t VALUES (1))",
+        "()",
+        "(",
+        "((",
+        "(-- only a comment",
+        "( /* never closed",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+    // SQLite has no parenthesized query statement, so its routing stays as it is.
+    assert!(!returns_result_set("(SELECT 1)"));
+    assert!(!returns_result_set("(VALUES (1))"));
+}
+
+#[test]
+fn test_strip_leading_parentheses_for() {
+    use super::query::strip_leading_parentheses_for;
+
+    assert_eq!(
+        strip_leading_parentheses_for("(SELECT 1)", false),
+        "SELECT 1)"
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("  ( ( SELECT 1 ) )", false),
+        "SELECT 1 ) )"
+    );
+    // Comments and parentheses in any order.
+    assert_eq!(
+        strip_leading_parentheses_for("-- a\n( /* b */ (\n-- c\nSELECT 1))", false),
+        "SELECT 1))"
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("( # note\n SELECT 1)", true),
+        "SELECT 1)"
+    );
+    // Without hash comments a `#` is code, and the peel stops at it.
+    assert_eq!(
+        strip_leading_parentheses_for("( # note\n SELECT 1)", false),
+        "# note\n SELECT 1)"
+    );
+    // Only the parentheses a statement starts with are peeled.
+    assert_eq!(
+        strip_leading_parentheses_for("SELECT (1)", false),
+        "SELECT (1)"
+    );
+    assert_eq!(strip_leading_parentheses_for("()", false), ")");
+    // Nothing but parentheses, or a comment that never ends, leaves nothing.
+    assert_eq!(strip_leading_parentheses_for("", false), "");
+    assert_eq!(strip_leading_parentheses_for("((", false), "");
+    assert_eq!(
+        strip_leading_parentheses_for("(-- only a comment", false),
+        ""
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("( /* never closed", false),
+        ""
+    );
+}
+
+#[test]
+fn test_has_into_clause() {
+    use super::query::has_into_clause;
+
+    // At any depth, and whatever the keyword touches.
+    for statement in [
+        "(SELECT 1) INTO @t",
+        "(SELECT 1 INTO @t)",
+        "((SELECT 1 INTO @t))",
+        "(SELECT 1) UNION ALL (SELECT 2 INTO @t FROM dual)",
+        "(SELECT 1)into@t",
+    ] {
+        assert!(has_into_clause(statement, MYSQL), "{statement}");
+    }
+    // A name, a string and a comment are not the clause.
+    for statement in [
+        "(SELECT 1)",
+        "(SELECT o.into, @into, `into`, into_count FROM odd o)",
+        "(SELECT 'INTO @t') -- INTO @t",
+        "(SELECT 1 /* INTO @t */)",
+        "(SELECT ') INTO @t (' FROM odd)",
+        "((SELECT 1",
+    ] {
+        assert!(!has_into_clause(statement, MYSQL), "{statement}");
+    }
+}
+
+#[test]
 fn test_strip_leading_sql_comments_unterminated() {
     assert_eq!(strip_leading_sql_comments("-- only comment"), "");
     assert_eq!(strip_leading_sql_comments("/* never closed"), "");
