@@ -679,38 +679,43 @@ pub async fn refresh_held_transactions(
     owner: Option<Uuid>,
     connection_id: &str,
 ) {
-    for (probe, driver) in probe_held(owner, connection_id) {
-        if driver.session_in_transaction(probe.key()).await != Some(false) {
-            continue;
+    let held = |session: &Session| {
+        session.owner == owner
+            && session.connection_id == connection_id
+            && session.active_runs == 0
+            && session.in_transaction
+    };
+    let keys: Vec<_> = sessions()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .filter(|(_, session)| held(session))
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in keys {
+        // Started only when sent, so a slow probe leaves the next tab alone.
+        if let Some((probe, driver)) = start_probe(&key, held) {
+            if driver.session_in_transaction(probe.key()).await == Some(false) {
+                let outcome = Outcome {
+                    in_transaction: Some(false),
+                    change: PendingChange::default(),
+                    activity: false,
+                    schema: Default::default(),
+                };
+                finish_and_publish(runtime, probe, outcome, |_| {});
+            }
         }
-        let outcome = Outcome {
-            in_transaction: Some(false),
-            change: PendingChange::default(),
-            activity: false,
-            schema: Default::default(),
-        };
-        finish_and_publish(runtime, probe, outcome, |_| {});
     }
 }
 
-fn probe_held(
-    owner: Option<Uuid>,
-    connection_id: &str,
-) -> Vec<(SessionOperation, Arc<dyn DatabaseDriver>)> {
+fn start_probe(
+    key: &str,
+    held: impl Fn(&Session) -> bool,
+) -> Option<(SessionOperation, Arc<dyn DatabaseDriver>)> {
     let mut sessions = sessions().lock().unwrap_or_else(|error| error.into_inner());
-    sessions
-        .iter_mut()
-        .filter(|(_, session)| {
-            session.owner == owner
-                && session.connection_id == connection_id
-                && session.active_runs == 0
-                && session.in_transaction
-        })
-        .filter_map(|(key, session)| {
-            let probe = operation::start(key, session, OperationKind::Probe).ok()?;
-            Some((probe, session.driver.clone()))
-        })
-        .collect()
+    let session = sessions.get_mut(key).filter(|session| held(session))?;
+    let probe = operation::start(key, session, OperationKind::Probe).ok()?;
+    Some((probe, session.driver.clone()))
 }
 
 /// Tab sessions taken from one window's tabs on a connection, to roll back.
@@ -718,12 +723,18 @@ pub struct DetachedSessions(Vec<Detached>);
 
 impl DetachedSessions {
     /// Release each session, which rolls its transaction back, and wait for
-    /// the releases that can run now.
+    /// the releases that can run now. All of them start before the first
+    /// wait, in their own tasks: a caller that stops waiting leaves none
+    /// reserved for good.
     pub async fn rollback(self) {
-        for mut detached in self.0 {
-            if let Some(release) = detached.release.take() {
-                let _ = release.start().await;
-            }
+        let started: Vec<_> = self
+            .0
+            .into_iter()
+            .filter_map(|mut detached| detached.release.take())
+            .map(Release::start)
+            .collect();
+        for release in started {
+            let _ = release.await;
         }
     }
 }

@@ -45,8 +45,9 @@ pub(super) enum OperationKind {
     End,
     /// An idle rollback, which holds the session until it ends.
     IdleRollback,
-    /// A check of the transaction state for a write grant: it neither holds
-    /// the session nor counts as activity.
+    /// A check of the transaction state for a write grant. It is not active
+    /// work: it neither holds the session, delays its release, nor counts as
+    /// activity, so Commit and Lock do not wait for it.
     Probe,
 }
 
@@ -163,7 +164,9 @@ pub(super) fn start_idle_rollback(key: &str, session: &mut Session) -> SessionOp
 }
 
 fn begin(key: &str, session: &mut Session, kind: OperationKind) -> SessionOperation {
-    session.active_runs += 1;
+    if kind != OperationKind::Probe {
+        session.active_runs += 1;
+    }
     session.issued += 1;
     match kind {
         OperationKind::Run { manual_commit } => {
@@ -218,7 +221,10 @@ pub(super) fn finish(
     let announce = settle_schema(session, &operation, &outcome);
     if session.release_when_idle {
         // The tab is gone and was told so: the session only waits to go.
-        release_if_idle(&mut sessions, &operation.key);
+        // A probe never held it back, so its release has started already.
+        if operation.kind != OperationKind::Probe {
+            release_if_idle(&mut sessions, &operation.key);
+        }
         return announce;
     }
     if operation.ticket > session.applied {
@@ -238,16 +244,16 @@ pub(super) fn finish(
 /// Fold the operation's schema change into what the session holds back,
 /// reading an unknown transaction state as [`record_latest`] does.
 ///
-/// A late report settles against the state recorded since: when the
-/// transaction it ran in has ended, or it ran outside one, its change is
-/// visible and goes out at once. A boundary it crossed also releases what was
+/// A late report settles against the state recorded since. When it ran
+/// outside a transaction, or no transaction is open any more, its change is
+/// visible and goes out at once; a boundary it crossed also releases what was
 /// held, but the flag stays set: a newer transaction may hold a change of its
 /// own, and announcing once more is harmless where missing one is not.
+/// Otherwise its change may sit in the open transaction, even one that began
+/// after it registered, so it is held until that transaction ends.
 fn settle_schema(session: &mut Session, operation: &SessionOperation, outcome: &Outcome) -> bool {
     let late = operation.ticket <= session.applied;
-    let committed =
-        operation.generation != session.generation || outcome.in_transaction == Some(false);
-    if late && committed {
+    if late && (outcome.in_transaction == Some(false) || !session.in_transaction) {
         let released = outcome.schema.crossed_boundary && session.pending_schema_change;
         return released || outcome.schema.changed || outcome.schema.changed_before_boundary;
     }
@@ -285,7 +291,9 @@ fn record_latest(session: &mut Session, operation: &SessionOperation, outcome: O
 }
 
 fn end(session: &mut Session, operation: &SessionOperation) {
-    session.active_runs = session.active_runs.saturating_sub(1);
+    if operation.kind != OperationKind::Probe {
+        session.active_runs = session.active_runs.saturating_sub(1);
+    }
     // A long run or read is activity until it ends, not only when it
     // starts, even when it ends without a report.
     let now = std::time::Instant::now();
@@ -347,7 +355,9 @@ impl Drop for SessionOperation {
         }
         end(session, self);
         if session.release_when_idle {
-            release_if_idle(&mut sessions, &self.key);
+            if self.kind != OperationKind::Probe {
+                release_if_idle(&mut sessions, &self.key);
+            }
             return;
         }
         let manual_run = self.kind

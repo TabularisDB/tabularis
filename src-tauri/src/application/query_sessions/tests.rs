@@ -1455,7 +1455,13 @@ async fn provisioning_waits_for_a_release_a_closed_tab_started() {
     let (runtime, events) = recording_runtime(&root);
     let owner = Some(Uuid::new_v4());
     let mut held = held_release_driver();
-    let update = run(owner, "closing-db", "tab", held.driver.clone(), true);
+    let update = run(
+        owner,
+        "provisioning-closing-db",
+        "tab",
+        held.driver.clone(),
+        true,
+    );
     let key = update.key().to_string();
     report(
         &runtime,
@@ -1466,7 +1472,7 @@ async fn provisioning_waits_for_a_release_a_closed_tab_started() {
     );
     // Another tab of the connection shows when provisioning reached its
     // wait: it is detached just before, and its release returns at once.
-    let other = run(owner, "closing-db", "other", sqlite(), true);
+    let other = run(owner, "provisioning-closing-db", "other", sqlite(), true);
     let other_key = other.key().to_string();
     report(
         &runtime,
@@ -1477,13 +1483,13 @@ async fn provisioning_waits_for_a_release_a_closed_tab_started() {
     );
     let closing = tokio::spawn({
         let runtime = runtime.clone();
-        async move { release(&runtime, owner, "closing-db", "tab").await }
+        async move { release(&runtime, owner, "provisioning-closing-db", "tab").await }
     });
     held.started().await;
 
     let mut releasing = tokio::spawn({
         let runtime = runtime.clone();
-        async move { release_provisioned_connection(&runtime, "closing-db").await }
+        async move { release_provisioned_connection(&runtime, "provisioning-closing-db").await }
     });
     released(&other_key).await;
     let other_closed = state_events(&events)
@@ -2084,7 +2090,8 @@ fn a_probe_does_not_end_a_newer_transaction() {
         run(owner, "probe-race-db", "tab", sqlite(), true),
         true,
     );
-    let (probe, _) = probe_held(owner, "probe-race-db").pop().unwrap();
+    let key = key(owner, "probe-race-db", "tab");
+    let (probe, _) = start_probe(&key, |_| true).unwrap();
     // A run reports a transaction while the driver answers the probe.
     report_state(
         &runtime,
@@ -2099,5 +2106,60 @@ fn a_probe_does_not_end_a_newer_transaction() {
     };
     finish_and_publish(&runtime, probe, ended, |_| {});
     assert!(connection_busy(owner, "probe-race-db"));
+    forget(owner);
+}
+
+#[test]
+fn a_probe_in_flight_does_not_block_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    report_state(
+        &runtime,
+        run(owner, "probe-commit-db", "tab", sqlite(), true),
+        true,
+    );
+    let key = key(owner, "probe-commit-db", "tab");
+    let (probe, _) = start_probe(&key, |_| true).unwrap();
+    assert!(!connection_has_active_run(owner, "probe-commit-db"));
+    let commit = end_operation(owner, "probe-commit-db");
+    drop(commit);
+    drop(probe);
+    forget(owner);
+}
+
+#[test]
+fn a_late_ddl_report_in_a_newer_transaction_stays_held() {
+    let owner = Some(Uuid::new_v4());
+    // Auto mode: a COMMIT and a `BEGIN; CREATE TABLE` batch overlap, the
+    // COMMIT ends the transaction first and a SELECT then reports the new one.
+    let begin = run(owner, "newer-db", "tab", sqlite(), false);
+    assert!(!operation::finish(
+        begin,
+        finished(Some(true), false),
+        |_| {}
+    ));
+    let commit = run(owner, "newer-db", "tab", sqlite(), false);
+    let batch = overlapping(&commit, false);
+    let select = overlapping(&commit, false);
+    assert!(!operation::finish(
+        commit,
+        finished(Some(false), false),
+        |_| {}
+    ));
+    assert!(!operation::finish(
+        select,
+        finished(Some(true), false),
+        |_| {}
+    ));
+    assert!(
+        !operation::finish(batch, finished(Some(true), true), |_| {}),
+        "the table may not be visible yet"
+    );
+    let end = end_operation(owner, "newer-db");
+    assert!(
+        operation::finish(end, finished(Some(false), false), |_| {}),
+        "ending the transaction announces it"
+    );
     forget(owner);
 }
