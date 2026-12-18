@@ -154,7 +154,10 @@ export function computeExplainMetrics(plan: ExplainPlan): ExplainMetrics {
         metrics.totalRows = node.actual_rows != null ? node.actual_rows * loops : null;
 
         return {
-            timeMs: metrics.inclusiveTimeMs ?? 0,
+            // A node without timings of its own (MySQL's `Select #N (subquery …)`
+            // wrapper) passes its children's time through, so the operator that
+            // ran the subquery does not keep that time as its own.
+            timeMs: metrics.inclusiveTimeMs ?? childTimeMs,
             cost: metrics.totalCost ?? 0,
             buffers: metrics.inclusiveBuffers ?? 0,
         };

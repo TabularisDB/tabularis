@@ -276,6 +276,7 @@ describe('notebook utils', () => {
                 isResultCollapsed: true,
                 isChartVisible: true,
                 isQueryPlanVisible: true,
+                rowCountCheck: {kind: 'exactly', count: 2},
                 ...overrides,
             });
         }

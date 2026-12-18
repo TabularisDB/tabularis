@@ -78,7 +78,7 @@ describe('k8s', () => {
             it('should fail when resource_type is invalid', () => {
                 const result = validateK8sConnection({
                     ...validInput,
-                    resource_type: 'deployment',
+                    resource_type: 'job',
                 });
                 expect(result.isValid).toBe(false);
                 expect(result.errorKey).toBe('k8sConnections.errors.resourceTypeInvalid');
@@ -99,6 +99,17 @@ describe('k8s', () => {
                 });
                 expect(result.isValid).toBe(true);
             });
+
+            it.each(['deployment', 'replicaset', 'statefulset'])(
+                "should succeed with resource_type '%s'",
+                (resourceType) => {
+                    const result = validateK8sConnection({
+                        ...validInput,
+                        resource_type: resourceType,
+                    });
+                    expect(result.isValid).toBe(true);
+                },
+            );
         });
 
         describe('port validation', () => {

@@ -133,9 +133,53 @@ vi.mock('@/hooks/useChartPalette', () => ({
     }),
     chartTooltipStyle: () => ({}),
 }));
+// JSDOM has no layout: render every row, so the grid's focused cell can be found.
+vi.mock('@tanstack/react-virtual', () => ({
+    useVirtualizer: ({count}: {count: number}) => {
+        const items = Array.from({length: count}, (_, index) => ({
+            index,
+            key: index,
+            start: index * 35,
+            end: (index + 1) * 35,
+            size: 35,
+        }));
+        return {
+            getVirtualItems: () => items,
+            getTotalSize: () => count * 35,
+            scrollToIndex: vi.fn(),
+            scrollToOffset: vi.fn(),
+            measureElement: vi.fn(),
+            measure: vi.fn(),
+        };
+    },
+}));
+vi.mock('@/hooks/useTheme', () => ({
+    useTheme: () => ({
+        currentTheme: {
+            colors: {
+                bg: {base: '#000', elevated: '#111'},
+                surface: {tertiary: '#222'},
+                border: {default: '#333'},
+                text: {primary: '#fff'},
+                accent: {primary: '#08f'},
+            },
+        },
+    }),
+}));
 vi.mock('@/components/ui/ResultChartPlot', () => ({
     ResultChartPlot: ({type}: {type: string}) => <div data-testid={`${type}-chart`} />,
 }));
+
+const placesResult: QueryResult = {
+    columns: ['city', 'lat', 'lng'],
+    rows: [
+        ['Oslo', 59.9, 10.7],
+        ['Lima', -12.0, -77.0],
+        ['Tokyo', 35.7, 139.7],
+    ],
+    affected_rows: 0,
+    pagination: {page: 1, page_size: 100, total_rows: null, has_more: false},
+};
 
 const salesResult: QueryResult = {
     columns: ['region', 'revenue'],
@@ -160,6 +204,14 @@ const consoleTab = (id = 'console-1'): Tab => ({
     pkColumns: ['region'],
     selectedRows: [1],
     pendingChanges: {'0': {pkOriginalValue: 'North', changes: {revenue: 150}}},
+});
+const placesTab = (id = 'console-1'): Tab => ({
+    ...consoleTab(id),
+    query: 'SELECT city, lat, lng FROM places',
+    result: placesResult,
+    activeTable: 'places',
+    pkColumns: ['city'],
+    pendingChanges: {'0': {pkOriginalValue: 'Oslo', changes: {city: 'Bergen'}}},
 });
 const tableTab = (id = 'table-1'): Tab => ({
     ...consoleTab(id),
@@ -350,6 +402,68 @@ describe('Editor data toolbar in chart view', () => {
         expectGridOnlyActions(false);
         expect(screen.queryByTitle('editor.submitChanges')).not.toBeInTheDocument();
         expect(screen.queryByTitle('editor.undoGridEdit')).not.toBeInTheDocument();
+    });
+});
+
+describe('Editor result map view (#1863)', () => {
+    const mapButton = () => screen.getByRole('button', {name: 'editor.resultMap.viewMap'});
+    const focusedRowIndexes = () =>
+        Array.from(document.querySelectorAll<HTMLElement>('td[data-row-index]'))
+            .filter((td) => /ring-accent-primary|outline-accent-primary/.test(td.className))
+            .map((td) => td.dataset.rowIndex);
+
+    beforeEach(() => {
+        resetResultChartStates();
+    });
+
+    it('opens the map in place of the grid and drops the grid-only actions, keeping the pending bar', async () => {
+        render(<Harness initialTabs={[placesTab()]} />);
+        fireEvent.click(mapButton());
+
+        expect(await screen.findByRole('application')).toBeInTheDocument();
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        expectGridOnlyActions(false);
+        expect(screen.queryByRole('button', {name: 'dataGrid.transpose'})).not.toBeInTheDocument();
+        expect(screen.getByTitle('editor.submitChanges')).toBeInTheDocument();
+        expect(mapButton()).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('keeps the pending edits and the selection when going back to the grid', async () => {
+        render(<Harness initialTabs={[placesTab()]} />);
+        fireEvent.click(mapButton());
+        await screen.findByRole('application');
+        fireEvent.click(gridButton());
+        expect(screen.getByRole('table')).toBeInTheDocument();
+        expect(readTab('console-1').selectedRows).toEqual([1]);
+        expect(readTab('console-1').pendingChanges?.['0'].changes.city).toBe('Bergen');
+    });
+
+    it('takes a location back to its source row in the grid', async () => {
+        render(<Harness initialTabs={[placesTab()]} />);
+        fireEvent.click(mapButton());
+        const map = await screen.findByRole('application');
+        // west to east: Lima (row 2), Oslo (row 1), Tokyo (row 3)
+        fireEvent.keyDown(map, {key: 'End'});
+        fireEvent.click(screen.getByRole('button', {name: /editor.resultMap.showRow/}));
+
+        expect(screen.getByRole('table')).toBeInTheDocument();
+        expect(gridButton()).toHaveAttribute('aria-pressed', 'true');
+        expect(focusedRowIndexes()).toEqual(['2']);
+        // the request is spent: switching away and back does not move the focus again
+        fireEvent.click(mapButton());
+        await screen.findByRole('application');
+        fireEvent.click(gridButton());
+        expect(focusedRowIndexes()).toEqual([]);
+    });
+
+    it('reaches the same row with the grid transposed', async () => {
+        render(<Harness initialTabs={[placesTab()]} />);
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.transpose'}));
+        fireEvent.click(mapButton());
+        const map = await screen.findByRole('application');
+        fireEvent.keyDown(map, {key: 'Home'});
+        fireEvent.click(screen.getByRole('button', {name: /editor.resultMap.showRow/}));
+        expect(focusedRowIndexes()).toEqual(['1']);
     });
 });
 

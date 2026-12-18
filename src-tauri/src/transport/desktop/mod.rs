@@ -641,6 +641,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::apply_db_user_privileges,
             // Server sessions
             commands::list_server_sessions,
+            commands::list_server_session_waits,
             commands::cancel_server_session,
             commands::terminate_server_session,
             // MCP

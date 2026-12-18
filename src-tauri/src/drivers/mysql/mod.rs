@@ -753,6 +753,7 @@ pub async fn get_indexes(
             COLUMN_NAME,
             NON_UNIQUE,
             CAST(SEQ_IN_INDEX AS SIGNED),
+            CAST(SUB_PART AS SIGNED),
             EXPRESSION
         FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA = ?
@@ -765,7 +766,8 @@ pub async fn get_indexes(
             INDEX_NAME,
             COLUMN_NAME,
             NON_UNIQUE,
-            CAST(SEQ_IN_INDEX AS SIGNED)
+            CAST(SEQ_IN_INDEX AS SIGNED),
+            CAST(SUB_PART AS SIGNED)
         FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA = ?
         AND TABLE_NAME = ?
@@ -781,8 +783,14 @@ pub async fn get_indexes(
             let index_name = mysql_row_str(r, 0);
             let column_name = mysql_row_str_opt(r, 1);
             let non_unique: i64 = r.try_get(2).unwrap_or(1);
+            let prefix_length = r
+                .try_get::<Option<i64>, _>(4)
+                .ok()
+                .flatten()
+                .filter(|&v| v > 0)
+                .map(|v| v as i32);
             let expression = if has_expression {
-                mysql_row_str_opt(r, 4)
+                mysql_row_str_opt(r, 5)
             } else {
                 None
             };
@@ -804,6 +812,7 @@ pub async fn get_indexes(
                 }) as i32,
                 is_expression,
                 is_partial: false,
+                prefix_length,
             }
         })
         .collect())
@@ -2663,6 +2672,7 @@ impl MysqlDriver {
                     triggers: true,
                     user_management: true,
                     server_sessions: true,
+                    server_session_blocking_chains: true,
                     supports_ssl: true,
                     unix_socket: true,
                     sql_dialect: Some(SqlDialect::Mysql),
@@ -3012,6 +3022,13 @@ impl DatabaseDriver for MysqlDriver {
         params: &crate::models::ConnectionParams,
     ) -> Result<Vec<crate::models::ServerSession>, String> {
         sessions::list_server_sessions(params).await
+    }
+
+    async fn list_server_session_waits(
+        &self,
+        params: &crate::models::ConnectionParams,
+    ) -> Result<crate::models::ServerSessionWaitsResult, String> {
+        sessions::list_server_session_waits(params).await
     }
 
     async fn cancel_server_session(

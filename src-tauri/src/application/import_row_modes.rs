@@ -11,7 +11,7 @@
 //! inserted, updated and skipped counts without relying on affected-row
 //! numbers.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
@@ -65,7 +65,10 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
         .filter(|c| c.is_pk)
         .map(|c| c.name.clone())
         .collect();
-    if !primary.is_empty() {
+    let primary_index_ineligible = indexes
+        .iter()
+        .any(|i| i.is_primary && (i.is_expression || i.is_partial || i.prefix_length.is_some()));
+    if !primary.is_empty() && !primary_index_ineligible {
         keys.push(primary);
     }
     let mut names: Vec<&str> = Vec::new();
@@ -76,12 +79,15 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
     }
     for name in names {
         let mut parts: Vec<&Index> = indexes.iter().filter(|i| i.name == name).collect();
-        if parts.iter().any(|i| i.is_expression || i.is_partial) {
+        if parts
+            .iter()
+            .any(|i| i.is_expression || i.is_partial || i.prefix_length.is_some())
+        {
             continue;
         }
         parts.sort_by_key(|i| i.seq_in_index);
         let key: Vec<String> = parts.iter().map(|i| i.column_name.clone()).collect();
-        if !keys.iter().any(|k| same_columns(k, &key)) {
+        if !keys.iter().any(|k| same_names(k, &key)) {
             keys.push(key);
         }
     }
@@ -104,34 +110,96 @@ pub fn has_one_unique_index(columns: &[TableColumn], indexes: &[Index]) -> bool 
     names.len() <= 1
 }
 
-fn same_columns(a: &[String], b: &[String]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .all(|x| b.iter().any(|y| x.eq_ignore_ascii_case(y)))
+/// Whether `a` and `b` list the same column names, in any order. Names are
+/// compared exactly: `"id"` and `"ID"` can be two columns of one table.
+fn same_names(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().all(|x| b.contains(x))
+}
+
+/// The one of `keys` that `requested` names: an exact match, or else the only
+/// key that matches when case is ignored.
+fn find_key<'a>(requested: &[String], keys: &'a [Vec<String>]) -> Option<&'a Vec<String>> {
+    if let Some(key) = keys.iter().find(|k| same_names(k, requested)) {
+        return Some(key);
+    }
+    let mut matching = keys.iter().filter(|k| {
+        k.len() == requested.len()
+            && requested
+                .iter()
+                .all(|x| k.iter().any(|y| x.eq_ignore_ascii_case(y)))
+    });
+    matching.next().filter(|_| matching.next().is_none())
+}
+
+/// Whether a column of `data_type` holds integers, so that the database treats
+/// `1` and `01` as one value. Matches the type's name words, so `bigint
+/// unsigned`, `int(11)` and SQLite's `UNSIGNED BIG INT` count while
+/// `interval` or `point` do not.
+pub fn is_integer_type(data_type: &str) -> bool {
+    const INTEGER_TYPES: [&str; 15] = [
+        "int",
+        "integer",
+        "int2",
+        "int4",
+        "int8",
+        "smallint",
+        "bigint",
+        "tinyint",
+        "mediumint",
+        "serial",
+        "serial2",
+        "serial4",
+        "serial8",
+        "smallserial",
+        "bigserial",
+    ];
+    data_type
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| INTEGER_TYPES.contains(&word))
+}
+
+/// A key value as the duplicate check compares it: an integer literal of an
+/// integer column in its canonical form (`01` and `+1` become `1`), anything
+/// else unchanged, for the database to judge.
+pub fn key_value(value: &str, is_integer: bool) -> String {
+    match value.parse::<i128>() {
+        Ok(n) if is_integer => n.to_string(),
+        _ => value.to_string(),
+    }
 }
 
 /// Checks an import in `mode` against the table's unique keys and returns the
 /// positions of the key columns among `columns`. The key has to be one of
 /// `keys`, every key column has to be imported and filled in every row, no two
-/// rows may share a key, and updating needs a column besides the key.
+/// rows may share a key, and updating needs a column besides the key. Key
+/// values of integer columns in `table_columns` are compared as numbers, the
+/// way the database compares them.
 pub fn check(
     mode: RowMode,
     key_columns: &[String],
     columns: &[String],
     keys: &[Vec<String>],
+    table_columns: &[TableColumn],
     rows: &[Vec<Option<String>>],
 ) -> Result<Vec<usize>, String> {
-    if !keys.iter().any(|k| same_columns(k, key_columns)) {
+    let Some(table_key) = find_key(key_columns, keys) else {
         return Err(format!(
             "The key ({}) is not a primary or unique key of the table",
             key_columns.join(", ")
         ));
-    }
+    };
     let mut positions = Vec::with_capacity(key_columns.len());
     for key in key_columns {
+        // Look the column up by the name the table gives it, so a column
+        // that differs from it only in case is not taken for the key.
+        let name = table_key
+            .iter()
+            .find(|c| *c == key)
+            .or_else(|| table_key.iter().find(|c| c.eq_ignore_ascii_case(key)));
         let position = columns
             .iter()
-            .position(|c| c.eq_ignore_ascii_case(key))
+            .position(|c| Some(c) == name)
             .ok_or_else(|| format!("The key column '{key}' is not mapped in the import"))?;
         positions.push(position);
     }
@@ -148,12 +216,22 @@ pub fn check(
             columns.len()
         ));
     }
-    let mut seen = HashSet::with_capacity(rows.len());
+    let integer_key: Vec<bool> = positions
+        .iter()
+        .map(|&position| {
+            table_columns
+                .iter()
+                .find(|c| c.name == columns[position])
+                .is_some_and(|c| is_integer_type(&c.data_type))
+        })
+        .collect();
+    let mut seen: HashMap<Vec<String>, usize> = HashMap::with_capacity(rows.len());
     for (n, row) in rows.iter().enumerate() {
         let mut key = Vec::with_capacity(positions.len());
-        for (&position, name) in positions.iter().zip(key_columns) {
+        for ((&position, name), &is_integer) in positions.iter().zip(key_columns).zip(&integer_key)
+        {
             match row.get(position) {
-                Some(Some(value)) if !value.is_empty() => key.push(value.as_str()),
+                Some(Some(value)) if !value.is_empty() => key.push(key_value(value, is_integer)),
                 _ => {
                     return Err(format!(
                         "Row {} has no value for the key column '{name}'",
@@ -162,8 +240,12 @@ pub fn check(
                 }
             }
         }
-        if !seen.insert(key) {
-            return Err(format!("Row {} repeats the key of an earlier row", n + 1));
+        if let Some(first) = seen.insert(key, n) {
+            return Err(format!(
+                "Row {} repeats the key of row {}",
+                n + 1,
+                first + 1
+            ));
         }
     }
     Ok(positions)

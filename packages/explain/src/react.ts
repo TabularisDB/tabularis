@@ -11,6 +11,7 @@
  */
 
 export {ExplainGraph} from './components/ExplainGraph';
+export type {ExplainEscapeLayer} from './components/ExplainGraph';
 export {ExplainTableView} from './components/ExplainTableView';
 export {ExplainDiagramView} from './components/ExplainDiagramView';
 export {ExplainStatsView} from './components/ExplainStatsView';

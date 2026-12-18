@@ -46,9 +46,23 @@ describe('importKeys', () => {
             index('ix_email', 'email', {is_unique: false}),
             index('uq_lower', 'lower(email)', {is_expression: true}),
             index('uq_active_email', 'email', {is_partial: true}),
+            index('uq_email_prefix', 'email', {prefix_length: 3}),
         ];
 
         expect(importKeys([column('id', true), column('email')], indexes)).toEqual([['id']]);
+    });
+
+    it('leaves out primary keys backed by a prefix index', () => {
+        const indexes = [index('PRIMARY', 'code', {is_primary: true, prefix_length: 3})];
+
+        expect(importKeys([column('code', true)], indexes)).toEqual([]);
+    });
+
+    it('keeps unique keys on columns that differ only in case', () => {
+        expect(importKeys([column('id', true), column('ID')], [index('uq_upper', 'ID')])).toEqual([
+            ['id'],
+            ['ID'],
+        ]);
     });
 
     it('is empty for a table without a primary or unique key', () => {
@@ -57,8 +71,12 @@ describe('importKeys', () => {
 });
 
 describe('unmappedKeyColumns', () => {
-    it('names the key columns no import column is mapped to, ignoring case', () => {
-        expect(unmappedKeyColumns(['Tenant', 'id'], ['tenant', 'name'])).toEqual(['id']);
-        expect(unmappedKeyColumns(['tenant', 'id'], ['ID', 'TENANT'])).toEqual([]);
+    it('names the key columns no import column is mapped to', () => {
+        expect(unmappedKeyColumns(['tenant', 'id'], ['tenant', 'name'])).toEqual(['id']);
+        expect(unmappedKeyColumns(['tenant', 'id'], ['id', 'tenant'])).toEqual([]);
+    });
+
+    it('does not take a column that differs only in case for a key column', () => {
+        expect(unmappedKeyColumns(['ID'], ['id', 'name'])).toEqual(['ID']);
     });
 });
