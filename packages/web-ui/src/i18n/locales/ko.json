@@ -4376,5 +4376,8 @@
       "insufficientPrivilegesNotice": "현재 데이터베이스 권한으로는 차단 체인 메타데이터를 조회할 수 없습니다.",
       "unavailableNotice": "이 서버에서는 현재 차단 체인 메타데이터를 사용할 수 없습니다."
     }
+  },
+  "tenant": {
+    "accessDenied": "이 연결 또는 데이터베이스에 대한 액세스가 취소되었거나 계정에 허용되지 않습니다."
   }
 }

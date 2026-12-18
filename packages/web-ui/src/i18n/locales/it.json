@@ -4461,5 +4461,8 @@
       "insufficientPrivilegesNotice": "I metadati delle catene di blocco non sono disponibili con i privilegi correnti.",
       "unavailableNotice": "I metadati delle catene di blocco non sono attualmente disponibili su questo server."
     }
+  },
+  "tenant": {
+    "accessDenied": "L'accesso a questa connessione o database è stato revocato o non è consentito per il tuo account."
   }
 }

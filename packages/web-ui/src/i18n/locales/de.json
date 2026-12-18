@@ -4433,5 +4433,8 @@
       "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
       "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
+  },
+  "tenant": {
+    "accessDenied": "Der Zugriff auf diese Verbindung oder Datenbank wurde widerrufen oder ist für Ihr Konto nicht zulässig."
   }
 }

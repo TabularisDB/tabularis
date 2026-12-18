@@ -4567,5 +4567,8 @@
       "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
       "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
     }
+  },
+  "tenant": {
+    "accessDenied": "Access to this connection or database was revoked or is not permitted for your account."
   }
 }
