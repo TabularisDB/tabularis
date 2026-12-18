@@ -52,4 +52,20 @@ describe('applyEdgeHighlight', () => {
         expect(out.nodes[1].data.highlightedColumns).toEqual(['x', 'y']);
         expect(out.edges[2].style?.opacity).toBeLessThan(1);
     });
+
+    it('exposes a pressed state and keyboard toggle on every edge', () => {
+        const calls: string[] = [];
+        const out = applyEdgeHighlight(nodes, edges, 'a', (id) => calls.push(id));
+        expect(out.edges.map((e) => e.ariaRole)).toEqual(['button', 'button']);
+        expect(out.edges[0].domAttributes?.['aria-pressed']).toBe(true);
+        expect(out.edges[1].domAttributes?.['aria-pressed']).toBe(false);
+        const key = (k: string) =>
+            ({key: k, preventDefault: () => {}}) as unknown as React.KeyboardEvent<SVGGElement>;
+        out.edges[1].domAttributes?.onKeyDown?.(key('Enter'));
+        out.edges[0].domAttributes?.onKeyDown?.(key(' '));
+        out.edges[0].domAttributes?.onKeyDown?.(key('a'));
+        expect(calls).toEqual(['b', 'a']);
+        const none = applyEdgeHighlight(nodes, edges, null, () => {});
+        expect(none.edges[0].domAttributes?.['aria-pressed']).toBe(false);
+    });
 });

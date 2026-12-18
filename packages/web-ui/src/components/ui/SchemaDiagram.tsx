@@ -181,6 +181,7 @@ const SchemaDiagramContent = ({
 
     const [selectedTable, setSelectedTable] = useState<string | null>(null);
     const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+    const [exportingImage, setExportingImage] = useState(false);
     const [nodesLocked, setNodesLocked] = useState(true);
     const [allNodes, setAllNodes] = useState<Node[]>([]);
     const [allEdges, setAllEdges] = useState<Edge[]>([]);
@@ -216,9 +217,13 @@ const SchemaDiagramContent = ({
         setSelectedTable((prev) => (prev === tableId ? null : tableId));
     }, []);
 
-    const onEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
-        setSelectedEdgeId((prev) => (prev === edge.id ? null : edge.id));
+    const toggleEdge = useCallback((edgeId: string) => {
+        setSelectedEdgeId((prev) => (prev === edgeId ? null : edgeId));
     }, []);
+    const onEdgeClick = useCallback(
+        (_event: React.MouseEvent, edge: Edge) => toggleEdge(edge.id),
+        [toggleEdge],
+    );
     const onPaneClick = useCallback(() => setSelectedEdgeId(null), []);
 
     // Gestione click sui nodi tramite React Flow
@@ -327,6 +332,8 @@ const SchemaDiagramContent = ({
             if (!flowElement) return;
 
             imageExportInFlight.current = true;
+            // The relationship highlight is transient: keep it out of the image.
+            setExportingImage(true);
             const renderedNodes = nodes;
             const renderedEdges = edges;
             try {
@@ -361,6 +368,7 @@ const SchemaDiagramContent = ({
             } finally {
                 setNodes(renderedNodes);
                 setEdges(renderedEdges);
+                setExportingImage(false);
                 imageExportInFlight.current = false;
             }
         },
@@ -486,6 +494,8 @@ const SchemaDiagramContent = ({
                 if (isMounted) {
                     // A table focused in the previous schema may not exist here.
                     setSelectedTable((prev) => (prev && tableSet.has(prev) ? prev : null));
+                    // An edge selected in the previous schema must not carry over.
+                    setSelectedEdgeId(null);
                     setAllTables(fetchedSchema);
                     setAllNodes(layoutedNodes);
                     setAllEdges(layoutedEdges);
@@ -509,6 +519,7 @@ const SchemaDiagramContent = ({
                 if (isMounted) {
                     // Drop the previously loaded schema, so the canvas and every
                     // export never show it under the newly selected scope.
+                    setSelectedEdgeId(null);
                     setAllTables([]);
                     setAllNodes([]);
                     setAllEdges([]);
@@ -589,8 +600,8 @@ const SchemaDiagramContent = ({
     }, [selectedTable, allNodes, allEdges, setNodes, setEdges, fitView, layoutDirection]);
 
     const highlighted = useMemo(
-        () => applyEdgeHighlight(nodes, edges, selectedEdgeId),
-        [nodes, edges, selectedEdgeId],
+        () => applyEdgeHighlight(nodes, edges, exportingImage ? null : selectedEdgeId, toggleEdge),
+        [nodes, edges, selectedEdgeId, exportingImage, toggleEdge],
     );
 
     // Conditionally show MiniMap only for medium-sized schemas
@@ -736,7 +747,7 @@ const SchemaDiagramContent = ({
             )}
 
             <ReactFlow
-                className="[&>.react-flow\_\_renderer]:touch-none"
+                className="[&>.react-flow\_\_renderer]:touch-none [&_.react-flow\_\_edge:focus-visible]:outline [&_.react-flow\_\_edge:focus-visible]:outline-2 [&_.react-flow\_\_edge:focus-visible]:outline-focus"
                 ariaLabelConfig={ariaLabelConfig}
                 deleteKeyCode={null}
                 onKeyDown={onCanvasKeyDown}

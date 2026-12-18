@@ -13,9 +13,32 @@ export function applyEdgeHighlight(
     nodes: Node[],
     edges: Edge[],
     selectedEdgeId: string | null,
+    onToggle?: (edgeId: string) => void,
 ): {nodes: Node[]; edges: Edge[]} {
     const selected = selectedEdgeId ? edges.find((e) => e.id === selectedEdgeId) : undefined;
-    if (!selected) return {nodes, edges};
+    if (!selected && !onToggle) return {nodes, edges};
+
+    // With onToggle every edge becomes a toggle button (aria-pressed) that
+    // Enter and Space activate, like a click does.
+    const a11y = (e: Edge, pressed: boolean): Partial<Edge> =>
+        onToggle
+            ? {
+                  ariaRole: 'button',
+                  domAttributes: {
+                      'aria-pressed': pressed,
+                      onKeyDown: (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              onToggle(e.id);
+                          }
+                      },
+                  },
+              }
+            : {};
+
+    if (!selected) {
+        return {nodes, edges: edges.map((e) => ({...e, ...a11y(e, false)}))};
+    }
 
     const fkName = selected.data?.fkName;
     const isSame = (e: Edge) =>
@@ -34,12 +57,18 @@ export function applyEdgeHighlight(
 
     const newEdges = edges.map((e) => {
         if (!isSame(e)) {
-            return {...e, animated: false, style: {...e.style, opacity: DIMMED_OPACITY}};
+            return {
+                ...e,
+                ...a11y(e, false),
+                animated: false,
+                style: {...e.style, opacity: DIMMED_OPACITY},
+            };
         }
         add(e.source, e.sourceHandle);
         add(e.target, e.targetHandle);
         return {
             ...e,
+            ...a11y(e, true),
             animated: false,
             style: {...e.style, strokeWidth: 3, opacity: 1},
             zIndex: 1000,
