@@ -411,6 +411,35 @@ describe('DataGrid revealRowRequest (#1863)', () => {
         expect(changed.mock.calls).toEqual([[{id: 3}, 'city', 'Paris']]);
     });
 
+    it('drops a row selection the grid owns itself when a row is revealed', async () => {
+        readClipboardMock.mockResolvedValue('Paris');
+        const changed = vi.fn();
+        const grid = (request?: {rowIndex: number; id: number}) => (
+            <DataGrid
+                columns={['id', 'city', 'lat', 'lng']}
+                data={PLACES}
+                tableName="places"
+                pkColumns={['id']}
+                onPendingChange={changed}
+                revealRowRequest={request}
+                hiddenColumns={new Set([0])}
+            />
+        );
+        const view = render(grid());
+        const row = (index: number) =>
+            view.container.querySelector<HTMLElement>(`tr[data-row-index="${index}"]`)!;
+        fireEvent.click(row(0).querySelector('td')!);
+        expect(row(0).className).toContain('border-accent-primary');
+
+        view.rerender(grid({rowIndex: 2, id: 1}));
+        expect(row(0).className).not.toContain('border-accent-primary');
+        changed.mockClear();
+        await act(async () => {
+            fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        });
+        expect(changed.mock.calls).toEqual([[{id: 3}, 'city', 'Paris']]);
+    });
+
     it('drops an older row selection when Find closes on a match, so Ctrl/Cmd+V pastes there', async () => {
         readClipboardMock.mockResolvedValue('Paris');
         const changed = vi.fn();

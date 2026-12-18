@@ -4375,21 +4375,24 @@ export const DataGrid = React.memo(function DataGrid({
         setFocusedRevealId(revealRowId);
         setCellRange(null);
         setFocusedCell(revealRowCell);
+        // The grid's own row selection drops here; a parent that owns it is told below.
+        if (!onSelectionChange && internalSelectedRowIndices.size > 0) {
+            setInternalSelectedRowIndices(new Set());
+        }
     }
     // Then it is scrolled to and focused once: the grid's own scrolling after
     // that, or a new layout, must not be undone.
     const revealedRowIdRef = useRef<number | undefined>(undefined);
     const revealRowCellIndex = revealRowCell?.rowIndex;
     const revealColIndex = revealRowCell?.colIndex;
-    // A layout effect declared after the saved-offset restore, so it runs after it
-    // and dropping a row selection never schedules a render from a passive effect.
+    // A layout effect declared after the saved-offset restore, so it runs after it.
     useLayoutEffect(() => {
         if (revealRowCellIndex === undefined || revealColIndex === undefined) return;
         // The initial offset is restored once rows render; revealing before it would be undone.
         if (!hasRenderedRows) return;
         if (focusedRevealId !== revealRowId || revealedRowIdRef.current === revealRowId) return;
         revealedRowIdRef.current = revealRowId;
-        dropRowSelection();
+        if (onSelectionChange && selectedRowIndices.size > 0) onSelectionChange(new Set());
         claimActiveGrid(gridActivity.current);
         parentRef.current?.focus({preventScroll: true});
         if (transposed) {
@@ -4399,15 +4402,16 @@ export const DataGrid = React.memo(function DataGrid({
         }
         onRevealRowHandled?.();
     }, [
-        dropRowSelection,
         focusedRevealId,
         hasRenderedRows,
         onRevealRowHandled,
+        onSelectionChange,
         revealColIndex,
         revealRowCellIndex,
         revealRowId,
         revealTransposedMatch,
         scrollRowToCenter,
+        selectedRowIndices,
         transposed,
     ]);
 
