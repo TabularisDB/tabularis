@@ -286,6 +286,21 @@ import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
 import {clampTabGap, getAdjacentTabGap} from '@/utils/tabDnd';
 import {getBulkClosedTabIds} from '@/utils/tabPins';
 import {
+    isPinnedResultShown,
+    pinResult,
+    showPinnedResult,
+    unpinResult,
+    usePinnedResult,
+} from '@/hooks/usePinnedResult';
+import {useMaskedColumns} from '@/hooks/useMaskedColumns';
+import {createPinnedResult, getPinUnavailableReason} from '@/utils/pinnedResult';
+import {
+    PinnedResultSwitch,
+    PinnedResultView,
+    PinResultButton,
+} from '@/components/ui/PinnedResultView';
+import {usePinUnavailableMessage} from '@/hooks/usePinUnavailableMessage';
+import {
     createSqlFileTab,
     getSqlFileName,
     hasUnsavedSqlFileTabs,
@@ -327,6 +342,7 @@ const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     html: 'text/html',
 };
 
+const NO_COLUMNS: string[] = [];
 const COPY_FORMAT_OPTIONS: CopyFormat[] = ['csv', 'json', 'sql-insert', 'sql-update', 'markdown'];
 const COPY_FORMAT_LABELS: Record<CopyFormat, string> = {
     csv: 'CSV',
@@ -793,6 +809,36 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeTab?.id ?? null,
         activeTab?.result?.columns ?? [],
     );
+    // One read-only copy of a query tab's single result (#1869).
+    const canPinResult = activeTab?.type === 'console' && !activeTab.results;
+    const pinnedResult = usePinnedResult(activeTab?.type === 'console' ? activeTab.id : null);
+    const liveMaskedColumns = useMaskedColumns(
+        activeTab?.result?.columns ?? NO_COLUMNS,
+        activeTab?.activeTable,
+        activeConnectionId,
+    );
+    const pinUnavailableReason = useMemo(
+        () =>
+            canPinResult
+                ? getPinUnavailableReason(
+                      activeTab.result,
+                      !!activeTab.isLoading,
+                      liveMaskedColumns,
+                  )
+                : 'noColumns',
+        [canPinResult, activeTab?.result, activeTab?.isLoading, liveMaskedColumns],
+    );
+    const pinUnavailableMessage = usePinUnavailableMessage()(pinUnavailableReason);
+    const handlePinResult = () => {
+        if (!activeTab?.result || !activeConnectionId || pinUnavailableReason !== null) return;
+        pinResult(
+            activeTab.id,
+            createPinnedResult(activeTab.result, liveMaskedColumns, {
+                connectionId: activeConnectionId,
+                tableName: activeTab.activeTable,
+            }),
+        );
+    };
     const isMultiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
     const tabStripId = useId();
     // Full name behind a truncated tab title (tooltip and accessible name).
@@ -967,11 +1013,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 : undefined,
         [activeTab?.activeResultId, activeTab?.results],
     );
-    const activeExportResult = activeResultEntry?.result ?? activeTab?.result;
+    // Export writes what is shown: the pinned copy's rows, never a re-run of its query.
+    const pinnedExportResult = useMemo<QueryResult | undefined>(
+        () =>
+            pinnedResult?.showing
+                ? {
+                      columns: pinnedResult.pinned.columns,
+                      rows: pinnedResult.pinned.rows,
+                      affected_rows: 0,
+                      truncated: pinnedResult.pinned.truncated,
+                  }
+                : undefined,
+        [pinnedResult],
+    );
+    const activeExportResult = pinnedExportResult ?? activeResultEntry?.result ?? activeTab?.result;
     const canExportActiveResult =
         (activeExportResult?.rows.length ?? 0) > 0 || (activeExportResult?.columns.length ?? 0) > 0;
     // A result set split from a multi-set statement cannot be re-run on its own.
-    const canStreamActiveResult = !activeResultEntry?.fromResultSets;
+    const canStreamActiveResult = !pinnedExportResult && !activeResultEntry?.fromResultSets;
     const showExportScope =
         !!activeExportResult && canStreamActiveResult && hasUnloadedRows(activeExportResult);
     // The scope choice belongs to the tab and result it was made on. Anywhere
@@ -1868,6 +1927,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const generation = (queryGenerationRef.current[targetTabId] ?? 0) + 1;
                 queryGenerationRef.current[targetTabId] = generation;
 
+                // A run the user starts shows its live result, not the pinned copy.
+                if (!backgroundRefresh) showPinnedResult(targetTabId, false);
                 updateTab(
                     targetTabId,
                     backgroundRefresh
@@ -2267,6 +2328,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const entries = createResultEntries(targetTabId, queries);
 
             setIsResultsCollapsed(false);
+            showPinnedResult(targetTabId, false);
             updateTab(targetTabId, {
                 results: entries,
                 activeResultId: entries[0].id,
@@ -3746,6 +3808,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (matchesShortcut(e, 'next_page')) {
                 if (isTyping) return;
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+                // The pinned copy has no pages to fetch; paging would replace it with the live result.
+                if (tab && isPinnedResultShown(tab.id)) return;
                 if (tab?.result?.pagination?.has_more) {
                     e.preventDefault();
                     runQuery(undefined, (tab.result.pagination.page ?? 1) + 1);
@@ -3756,6 +3820,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (matchesShortcut(e, 'prev_page')) {
                 if (isTyping) return;
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+                if (tab && isPinnedResultShown(tab.id)) return;
                 if (tab?.result?.pagination && tab.result.pagination.page > 1) {
                     e.preventDefault();
                     runQuery(undefined, tab.result.pagination.page - 1);
@@ -3766,7 +3831,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (matchesShortcut(e, 'refresh_table')) {
                 e.preventDefault();
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
-                if (tab?.activeTable) {
+                if (tab?.activeTable && !isPinnedResultShown(tab.id)) {
                     runQuery(tab.query, tab.page);
                 }
                 return;
@@ -5377,6 +5442,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     handleSaveSqlFile(tab);
                     return;
                 }
+                // The pin hides the live grid, so its edits would be written unseen.
+                if (tab && isPinnedResultShown(tab.id)) return;
                 if (hasPendingChanges) handleSubmitChanges();
             }
         };
@@ -7395,7 +7462,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         e.stopPropagation();
                                         handleDetachResults();
                                     }}
-                                    disabled={detachedTabIds.has(activeTab.id)}
+                                    // The detached window shows the live result, never the pin.
+                                    disabled={
+                                        detachedTabIds.has(activeTab.id) || !!pinnedResult?.showing
+                                    }
                                     className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded disabled:opacity-30 disabled:pointer-events-none"
                                     title={t('editor.results.detach')}
                                 >
@@ -7448,7 +7518,29 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                     {/* Results Panel */}
                     <div className="flex-1 overflow-hidden bg-elevated flex flex-col min-h-0">
-                        {detachedTabIds.has(activeTab.id) ? (
+                        {/* Above every live state, so the pin stays reachable after a
+                            failed or running query. */}
+                        {pinnedResult && (
+                            <PinnedResultSwitch
+                                showing={pinnedResult.showing}
+                                capturedAt={pinnedResult.pinned.capturedAt}
+                                onShow={(showing) => showPinnedResult(activeTab.id, showing)}
+                            />
+                        )}
+                        {pinnedResult?.showing ? (
+                            <PinnedResultView
+                                // A new grid per tab and capture, so nothing opened in one pin stays beside another.
+                                key={`${activeTab.id}:${pinnedResult.pinned.capturedAt}`}
+                                pinned={pinnedResult.pinned}
+                                replaceUnavailable={pinUnavailableMessage}
+                                commandTargetRef={dataGridCommandTargetRef}
+                                onReplace={handlePinResult}
+                                onUnpin={() => unpinResult(activeTab.id)}
+                                copyFormat={copyFormat}
+                                csvDelimiter={csvDelimiter}
+                                csvIncludeHeaders={csvIncludeHeaders}
+                            />
+                        ) : detachedTabIds.has(activeTab.id) ? (
                             <div className="flex flex-col items-center justify-center h-full text-muted gap-3">
                                 <ExternalLink size={28} className="opacity-60" />
                                 <p className="text-sm">{t('editor.results.detached')}</p>
@@ -7705,6 +7797,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 }
                                                 view={resultChart.view}
                                                 onChange={resultChart.setView}
+                                            />
+                                        )}
+                                        {canPinResult && (
+                                            <PinResultButton
+                                                replace={!!pinnedResult}
+                                                label={
+                                                    pinnedResult
+                                                        ? t('editor.pinnedResult.replace')
+                                                        : t('editor.pinnedResult.pin')
+                                                }
+                                                unavailable={pinUnavailableMessage}
+                                                onPin={handlePinResult}
                                             />
                                         )}
 

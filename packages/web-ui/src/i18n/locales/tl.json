@@ -2177,6 +2177,25 @@
     "newRow": "Bagong Row",
     "editing": "Ine-edit: {{table}}",
     "rowsRetrieved": "{{count}} row ang nakuha",
+    "pinnedResult": {
+      "pin": "I-pin ang resulta",
+      "replace": "Palitan ang pin",
+      "unpin": "Alisin ang pin",
+      "live": "Kasalukuyang resulta",
+      "pinnedAt": "Naka-pin {{time}}",
+      "switchLabel": "Ipinapakitang resulta",
+      "title": "Naka-pin na resulta",
+      "capturedAt": "Kinuha {{time}}",
+      "rows": "Mga na-load na row: {{count}}",
+      "page": "pahina {{page}}",
+      "truncated": "Ang mga na-load na row lang ang na-pin",
+      "maskedNotCopied": "Hindi kinopya ang mga naka-mask na column",
+      "unavailable": {
+        "loading": "Hintaying matapos ang query bago mag-pin",
+        "noColumns": "Resultang may mga column lang ang mapi-pin",
+        "tooLarge": "Masyadong malaki ang resultang ito para i-pin (limitasyon {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} column",
     "columnsCount_other": "{{count}} column",
     "timing": {

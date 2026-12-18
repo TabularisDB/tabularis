@@ -2211,6 +2211,25 @@
     "newRow": "Baris Baru",
     "editing": "Mengedit: {{table}}",
     "rowsRetrieved": "{{count}} baris diambil",
+    "pinnedResult": {
+      "pin": "Sematkan hasil",
+      "replace": "Ganti sematan",
+      "unpin": "Lepas sematan",
+      "live": "Hasil terkini",
+      "pinnedAt": "Disematkan {{time}}",
+      "switchLabel": "Hasil yang ditampilkan",
+      "title": "Hasil tersemat",
+      "capturedAt": "Diambil {{time}}",
+      "rows": "Baris dimuat: {{count}}",
+      "page": "halaman {{page}}",
+      "truncated": "Hanya baris yang dimuat yang disematkan",
+      "maskedNotCopied": "Kolom yang disamarkan tidak disalin",
+      "unavailable": {
+        "loading": "Tunggu kueri selesai sebelum menyematkan",
+        "noColumns": "Hanya hasil yang memiliki kolom yang bisa disematkan",
+        "tooLarge": "Hasil ini terlalu besar untuk disematkan (batas {{size}} MB)"
+      }
+    },
     "columnsCount_one": "{{count}} kolom",
     "columnsCount_other": "{{count}} kolom",
     "timing": {
