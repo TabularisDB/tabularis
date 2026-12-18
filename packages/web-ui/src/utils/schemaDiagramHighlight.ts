@@ -2,6 +2,18 @@ import type {Edge, Node} from '@xyflow/react';
 
 const DIMMED_OPACITY = 0.15;
 
+/** True when both edges are column pairs of the same foreign key. */
+export function isSameRelationship(a: Edge, b: Edge): boolean {
+    if (a.id === b.id) return true;
+    const fkName = b.data?.fkName;
+    return (
+        fkName !== undefined &&
+        a.data?.fkName === fkName &&
+        a.source === b.source &&
+        a.target === b.target
+    );
+}
+
 /**
  * Highlights the relationship of the selected edge. An edge is one column
  * pair, so every edge of the same foreign key (same data.fkName between the
@@ -18,20 +30,15 @@ export function applyEdgeHighlight(
     const selected = selectedEdgeId ? edges.find((e) => e.id === selectedEdgeId) : undefined;
     if (!selected && !onToggle) return {nodes, edges};
 
-    // With onToggle every edge becomes a toggle button (aria-pressed) that
-    // Enter and Space activate, like a click does.
-    const a11y = (e: Edge, pressed: boolean): Partial<Edge> =>
+    // With onToggle every edge becomes a toggle button (aria-pressed). Enter
+    // and Space are handled by the caller (see edgeKeyToggle) so React Flow's
+    // own keyboard selection keeps running.
+    const a11y = (_e: Edge, pressed: boolean): Partial<Edge> =>
         onToggle
             ? {
                   ariaRole: 'button',
                   domAttributes: {
                       'aria-pressed': pressed,
-                      onKeyDown: (event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              onToggle(e.id);
-                          }
-                      },
                   },
               }
             : {};
@@ -40,13 +47,7 @@ export function applyEdgeHighlight(
         return {nodes, edges: edges.map((e) => ({...e, ...a11y(e, false)}))};
     }
 
-    const fkName = selected.data?.fkName;
-    const isSame = (e: Edge) =>
-        e.id === selected.id ||
-        (fkName !== undefined &&
-            e.data?.fkName === fkName &&
-            e.source === selected.source &&
-            e.target === selected.target);
+    const isSame = (e: Edge) => isSameRelationship(e, selected);
 
     const columns = new Map<string, Set<string>>();
     const add = (table: string, column?: string | null) => {

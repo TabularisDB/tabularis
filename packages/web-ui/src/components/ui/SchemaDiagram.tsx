@@ -43,7 +43,7 @@ import {
 } from '@/utils/schemaExport';
 import type {TableSchema} from '@/types/editor';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
-import {applyEdgeHighlight} from '@/utils/schemaDiagramHighlight';
+import {applyEdgeHighlight, isSameRelationship} from '@/utils/schemaDiagramHighlight';
 import {formatColumnType} from '@/utils/columnType';
 import {useAlert} from '@/hooks/useAlert';
 import {toErrorMessage} from '@/utils/errors';
@@ -217,8 +217,16 @@ const SchemaDiagramContent = ({
         setSelectedTable((prev) => (prev === tableId ? null : tableId));
     }, []);
 
+    const edgesRef = useRef<Edge[]>([]);
     const toggleEdge = useCallback((edgeId: string) => {
-        setSelectedEdgeId((prev) => (prev === edgeId ? null : edgeId));
+        setSelectedEdgeId((prev) => {
+            const all = edgesRef.current;
+            const next = all.find((e) => e.id === edgeId);
+            const cur = prev ? all.find((e) => e.id === prev) : undefined;
+            return prev === edgeId || (next && cur && isSameRelationship(next, cur))
+                ? null
+                : edgeId;
+        });
     }, []);
     const onEdgeClick = useCallback(
         (_event: React.MouseEvent, edge: Edge) => toggleEdge(edge.id),
@@ -599,6 +607,7 @@ const SchemaDiagramContent = ({
         setTimeout(() => fitView({padding: 0.2}), 100);
     }, [selectedTable, allNodes, allEdges, setNodes, setEdges, fitView, layoutDirection]);
 
+    edgesRef.current = edges;
     const highlighted = useMemo(
         () => applyEdgeHighlight(nodes, edges, exportingImage ? null : selectedEdgeId, toggleEdge),
         [nodes, edges, selectedEdgeId, exportingImage, toggleEdge],
@@ -750,7 +759,21 @@ const SchemaDiagramContent = ({
                 className="[&>.react-flow\_\_renderer]:touch-none [&_.react-flow\_\_edge:focus-visible]:outline [&_.react-flow\_\_edge:focus-visible]:outline-2 [&_.react-flow\_\_edge:focus-visible]:outline-focus"
                 ariaLabelConfig={ariaLabelConfig}
                 deleteKeyCode={null}
-                onKeyDown={onCanvasKeyDown}
+                onKeyDown={(event) => {
+                    onCanvasKeyDown(event);
+                    // Runs after React Flow's own edge handler (selection, Escape).
+                    if (
+                        (event.key === 'Enter' || event.key === ' ') &&
+                        event.target instanceof Element &&
+                        event.target.matches('.react-flow__edge')
+                    ) {
+                        const id = event.target.getAttribute('data-id');
+                        if (id) {
+                            event.preventDefault();
+                            toggleEdge(id);
+                        }
+                    }
+                }}
                 nodes={highlighted.nodes}
                 edges={highlighted.edges}
                 onNodesChange={onNodesChange}

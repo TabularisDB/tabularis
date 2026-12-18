@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import type {Edge, Node} from '@xyflow/react';
-import {applyEdgeHighlight} from '../../src/utils/schemaDiagramHighlight';
+import {applyEdgeHighlight, isSameRelationship} from '../../src/utils/schemaDiagramHighlight';
 
 const node = (id: string): Node => ({id, position: {x: 0, y: 0}, data: {label: id}});
 const edge = (
@@ -53,19 +53,20 @@ describe('applyEdgeHighlight', () => {
         expect(out.edges[2].style?.opacity).toBeLessThan(1);
     });
 
-    it('exposes a pressed state and keyboard toggle on every edge', () => {
-        const calls: string[] = [];
-        const out = applyEdgeHighlight(nodes, edges, 'a', (id) => calls.push(id));
+    it('exposes a pressed state on every edge', () => {
+        const out = applyEdgeHighlight(nodes, edges, 'a', () => {});
         expect(out.edges.map((e) => e.ariaRole)).toEqual(['button', 'button']);
         expect(out.edges[0].domAttributes?.['aria-pressed']).toBe(true);
         expect(out.edges[1].domAttributes?.['aria-pressed']).toBe(false);
-        const key = (k: string) =>
-            ({key: k, preventDefault: () => {}}) as unknown as React.KeyboardEvent<SVGGElement>;
-        out.edges[1].domAttributes?.onKeyDown?.(key('Enter'));
-        out.edges[0].domAttributes?.onKeyDown?.(key(' '));
-        out.edges[0].domAttributes?.onKeyDown?.(key('a'));
-        expect(calls).toEqual(['b', 'a']);
+        expect(out.edges[0].domAttributes?.onKeyDown).toBeUndefined();
         const none = applyEdgeHighlight(nodes, edges, null, () => {});
         expect(none.edges[0].domAttributes?.['aria-pressed']).toBe(false);
+    });
+
+    it('treats column pairs of one foreign key as the same relationship', () => {
+        const c1 = edge('c1', 'orders', 'users', 'a', 'x', 'fk_c');
+        const c2 = edge('c2', 'orders', 'users', 'b', 'y', 'fk_c');
+        expect(isSameRelationship(c2, c1)).toBe(true);
+        expect(isSameRelationship(edges[0], c1)).toBe(false);
     });
 });
