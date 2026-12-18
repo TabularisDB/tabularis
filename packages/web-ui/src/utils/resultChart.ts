@@ -285,7 +285,11 @@ function sameColumns(a: readonly string[], b: readonly string[]): boolean {
  * Where column `index` of `from` is in `to`: the same name, and the same copy
  * of it when the name repeats. null when it is gone.
  */
-function remapColumn(index: number, from: readonly string[], to: readonly string[]): number | null {
+export function remapColumn(
+    index: number,
+    from: readonly string[],
+    to: readonly string[],
+): number | null {
     if (index === ROW_NUMBER) return ROW_NUMBER;
     const name = from[index];
     if (name === undefined) return null;

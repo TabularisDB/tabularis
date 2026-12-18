@@ -423,7 +423,14 @@ async fn write_rows_by_key(
         .map_err(|e| format!("Failed to read the keys of the table: {e}"))?;
     let keys = import_row_modes::unique_keys(&table_columns, &indexes);
     let names: Vec<String> = req.columns.iter().map(|c| c.name.clone()).collect();
-    let key = import_row_modes::check(req.row_mode, &req.key_columns, &names, &keys, &req.rows)?;
+    let key = import_row_modes::check(
+        req.row_mode,
+        &req.key_columns,
+        &names,
+        &keys,
+        &table_columns,
+        &req.rows,
+    )?;
     let dialect = drv.manifest().capabilities.sql_dialect;
     let strategy = import_row_modes::strategy(
         dialect,
