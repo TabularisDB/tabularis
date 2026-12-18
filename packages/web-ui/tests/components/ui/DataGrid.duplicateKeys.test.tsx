@@ -5,6 +5,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DataGrid} from '@/components/ui/DataGrid';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {buildPkMap, serializePkKey} from '@/utils/dataGrid';
+import {findDuplicateKeys} from '@/utils/duplicateKeys';
 import en from '@/i18n/locales/en.json';
 
 // Duplicate key check (#1864), end to end through the grid, in both layouts.
@@ -62,6 +63,11 @@ vi.mock('@/hooks/useRightSidebar', () => ({
         onChangeRef: {current: null},
     }),
 }));
+// Spied on to see when the loaded rows are checked again.
+vi.mock('@/utils/duplicateKeys', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/utils/duplicateKeys')>();
+    return {...actual, findDuplicateKeys: vi.fn(actual.findDuplicateKeys)};
+});
 vi.mock('@tauri-apps/api/event', () => ({listen: vi.fn().mockResolvedValue(vi.fn())}));
 // JSDOM has no layout: render every row, and record scrolls to a row.
 vi.mock('@tanstack/react-virtual', () => ({
@@ -265,6 +271,106 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         // (42, 7) stays on rows 0 and 3; row 6 is deleted on save.
         expect(highlight()).not.toContain('6:0:match');
         expect(highlight()).toContain('3:0:match');
+    });
+
+    // Occurrences in order: rows 0, 3, 6 (42, 7), then 5, 7 (NULL, 2).
+    const deleting = (...emails: string[]) => ({
+        pendingDeletions: Object.fromEntries(
+            emails.map((email) => [serializePkKey({email}), {email}]),
+        ),
+    });
+
+    it('does not check the loaded rows again when a pending insertion is edited', () => {
+        const inserting = (note: string) => ({
+            pendingInsertions: {
+                tmp: {
+                    tempId: 'tmp',
+                    displayIndex: LINES.length,
+                    data: {order_id: 42, line_no: 7, note},
+                },
+            },
+        });
+        const {checkKey, highlight, rerender} = renderGrid({transposed, ...inserting('new')});
+        checkKey(0, 1);
+        const before = highlight();
+        vi.mocked(findDuplicateKeys).mockClear();
+        rerender({transposed, ...inserting('newer')});
+        expect(findDuplicateKeys).not.toHaveBeenCalled();
+        expect(highlight()).toEqual(before);
+    });
+
+    it('stays on the current row when another row is staged for deletion', () => {
+        const {checkKey, highlight, rerender} = renderGrid({transposed, pkColumns: ['email']});
+        const bar = checkKey(0, 1);
+        const next = screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next});
+        for (let step = 0; step < 5; step++) fireEvent.click(next);
+        expect(bar).toHaveTextContent('5 of 5');
+
+        // Row 1 leaves the check: the last occurrence is now the fourth, still row 8.
+        rerender({transposed, pkColumns: ['email'], ...deleting('a@example.com')});
+        expect(bar).toHaveTextContent('4 of 4');
+        expect(highlight()).toContain('7:0:current');
+    });
+
+    it('does not move to another row when an earlier row is staged for deletion', () => {
+        const {checkKey, highlight, rerender} = renderGrid({transposed, pkColumns: ['email']});
+        const bar = checkKey(0, 1);
+        const next = screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next});
+        fireEvent.click(next);
+        fireEvent.click(next);
+        expect(highlight()).toContain('3:0:current');
+
+        rerender({transposed, pkColumns: ['email'], ...deleting('a@example.com')});
+        expect(bar).toHaveTextContent('1 of 4');
+        expect(highlight()).toContain('3:0:current');
+        expect(highlight()).not.toContain('6:0:current');
+    });
+
+    it('clears the current row when it is staged for deletion', () => {
+        const {checkKey, highlight, rerender} = renderGrid({transposed, pkColumns: ['email']});
+        const bar = checkKey(0, 1);
+        const next = screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next});
+        fireEvent.click(next);
+        fireEvent.click(next);
+        expect(highlight()).toContain('3:0:current');
+
+        rerender({transposed, pkColumns: ['email'], ...deleting('d@example.com')});
+        expect(bar).not.toHaveTextContent(/\d of 4/);
+        expect(highlight().filter((cell) => cell.endsWith(':current'))).toEqual([]);
+        fireEvent.click(next);
+        expect(highlight()).toContain('0:0:current');
+    });
+
+    it('keeps Escape working when deleting the last repeated key disables Next', () => {
+        const {checkKey, grid, rerender} = renderGrid({transposed, pkColumns: ['email']});
+        checkKey(0, 1);
+        const next = screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next});
+        fireEvent.click(next);
+        expect(next).toHaveFocus();
+
+        rerender({
+            transposed,
+            pkColumns: ['email'],
+            ...deleting('d@example.com', 'g@example.com', 'h@example.com'),
+        });
+        expect(next).toBeDisabled();
+        const close = screen.getByRole('button', {name: en.dataGrid.duplicateKeys.close});
+        expect(close).toHaveFocus();
+        fireEvent.keyDown(close, {key: 'Escape'});
+        expect(screen.queryByRole('search')).not.toBeInTheDocument();
+        expect(grid).toHaveFocus();
+    });
+
+    it('leaves focus where the user put it when Next is disabled', () => {
+        const {checkKey, grid, rerender} = renderGrid({transposed, pkColumns: ['email']});
+        checkKey(0, 1);
+        grid.focus();
+        rerender({
+            transposed,
+            pkColumns: ['email'],
+            ...deleting('d@example.com', 'g@example.com', 'h@example.com'),
+        });
+        expect(grid).toHaveFocus();
     });
 
     it('moves focus to Next again when the same check runs once more', () => {

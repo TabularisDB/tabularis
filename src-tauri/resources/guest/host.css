@@ -384,6 +384,9 @@
   .top-12 {
     top: calc(var(--spacing) * 12);
   }
+  .top-16 {
+    top: calc(var(--spacing) * 16);
+  }
   .top-\[var\(--row-editor-top\,0px\)\] {
     top: var(--row-editor-top,0px);
   }
@@ -468,6 +471,9 @@
   .bottom-5 {
     bottom: calc(var(--spacing) * 5);
   }
+  .bottom-8 {
+    bottom: calc(var(--spacing) * 8);
+  }
   .bottom-full {
     bottom: 100%;
   }
@@ -512,6 +518,9 @@
   }
   .left-4 {
     left: calc(var(--spacing) * 4);
+  }
+  .left-5 {
+    left: calc(var(--spacing) * 5);
   }
   .left-12 {
     left: calc(var(--spacing) * 12);
@@ -877,6 +886,10 @@
     width: calc(var(--spacing) * 4);
     height: calc(var(--spacing) * 4);
   }
+  .size-6 {
+    width: calc(var(--spacing) * 6);
+    height: calc(var(--spacing) * 6);
+  }
   .\!h-1 {
     height: calc(var(--spacing) * 1) !important;
   }
@@ -1162,6 +1175,9 @@
   .min-h-0 {
     min-height: calc(var(--spacing) * 0);
   }
+  .min-h-7 {
+    min-height: calc(var(--spacing) * 7);
+  }
   .min-h-8 {
     min-height: calc(var(--spacing) * 8);
   }
@@ -1200,6 +1216,9 @@
   }
   .min-h-\[150px\] {
     min-height: 150px;
+  }
+  .min-h-\[160px\] {
+    min-height: 160px;
   }
   .min-h-\[220px\] {
     min-height: 220px;
@@ -1587,6 +1606,9 @@
   .max-w-\[calc\(100\%-0\.5rem\)\] {
     max-width: calc(100% - 0.5rem);
   }
+  .max-w-\[calc\(100\%-1\.5rem\)\] {
+    max-width: calc(100% - 1.5rem);
+  }
   .max-w-\[calc\(100cqw-1rem\)\] {
     max-width: calc(100cqw - 1rem);
   }
@@ -1851,6 +1873,9 @@
   }
   .touch-manipulation {
     touch-action: manipulation;
+  }
+  .touch-none {
+    touch-action: none;
   }
   .resize {
     resize: both;
@@ -2402,6 +2427,12 @@
     border-color: var(--color-accent-info);
     @supports (color: color-mix(in lab, red, red)) {
       border-color: color-mix(in oklab, var(--color-accent-info) 35%, transparent);
+    }
+  }
+  .border-accent-info\/40 {
+    border-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-accent-info) 40%, transparent);
     }
   }
   .border-accent-info\/70 {
@@ -8757,6 +8788,16 @@ select option:active {
 }
 .sql-statement-run-button:hover {
   opacity: 1;
+}
+.sql-bookmark-marker::before {
+  content: '';
+  position: absolute;
+  top: 15%;
+  bottom: 15%;
+  left: 1px;
+  width: 4px;
+  border-radius: 2px;
+  background-color: var(--accent-info);
 }
 .sql-fold-preview {
   position: fixed;

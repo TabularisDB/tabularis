@@ -2,7 +2,7 @@ import type {QueryResult} from '@/types/editor';
 import {contrastRatio, TEXT_CONTRAST} from '@/utils/themeContrast';
 
 /** Which presentation a result panel shows. */
-export type ResultView = 'grid' | 'chart';
+export type ResultView = 'grid' | 'chart' | 'map';
 
 /** Chart types offered for ordinary query results. */
 export const RESULT_CHART_TYPES = ['bar', 'line', 'area', 'scatter', 'pie', 'histogram'] as const;
@@ -285,7 +285,11 @@ function sameColumns(a: readonly string[], b: readonly string[]): boolean {
  * Where column `index` of `from` is in `to`: the same name, and the same copy
  * of it when the name repeats. null when it is gone.
  */
-function remapColumn(index: number, from: readonly string[], to: readonly string[]): number | null {
+export function remapColumn(
+    index: number,
+    from: readonly string[],
+    to: readonly string[],
+): number | null {
     if (index === ROW_NUMBER) return ROW_NUMBER;
     const name = from[index];
     if (name === undefined) return null;

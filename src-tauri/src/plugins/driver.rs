@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -1638,6 +1639,41 @@ impl DatabaseDriver for RpcDriver {
             )
             .await?;
         serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    fn abandoned_transaction_cleanup(
+        &self,
+        params: &ConnectionParams,
+        schema: Option<&str>,
+        session_id: &str,
+    ) -> Option<BoxFuture<'static, ()>> {
+        let process = Arc::clone(&self.process);
+        let session_id = session_id.to_string();
+        let rollback = json!({
+            "params": self.with_primary_database(params),
+            "query": "ROLLBACK",
+            "limit": null,
+            "page": 1,
+            "schema": schema,
+            "session_id": session_id
+        });
+        Some(Box::pin(async move {
+            if let Err(e) = process.call("execute_query", rollback).await {
+                log::warn!("Plugin driver: ROLLBACK of abandoned session {session_id} failed: {e}");
+            }
+            plugin_session_states()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&session_id);
+            if let Err(e) = process
+                .call_detailed("release_session", json!({ "session_id": session_id }))
+                .await
+            {
+                if !is_method_not_found(&e) {
+                    log::warn!("Plugin driver: release_session({session_id}) failed: {e}");
+                }
+            }
+        }))
     }
 
     async fn release_session(&self, session_id: &str) {
@@ -3452,6 +3488,60 @@ mod tests {
             *calls.lock().unwrap(),
             ["BEGIN", "INSERT INTO t VALUES (1)", "ROLLBACK"]
         );
+    }
+
+    /// A cancelled import drops the future in the middle of the transaction.
+    /// The session still has to be rolled back and released.
+    #[tokio::test]
+    async fn execute_in_transaction_rolls_back_and_releases_the_session_when_dropped() {
+        let (seen_tx, mut seen_rx) = mpsc::unbounded_channel::<(String, Value)>();
+        let (tx, mut rx) = mpsc::channel::<PluginCommand>(8);
+        tokio::spawn(async move {
+            let mut unanswered = Vec::new();
+            while let Some(command) = rx.recv().await {
+                let PluginCommand::Call(request, response_tx) = command else {
+                    continue;
+                };
+                let call = match request.method.as_str() {
+                    "execute_query" => request.params["query"].as_str().unwrap().to_string(),
+                    method => method.to_string(),
+                };
+                let _ = seen_tx.send((call.clone(), request.params["session_id"].clone()));
+                if call.starts_with("INSERT") {
+                    unanswered.push(response_tx);
+                    continue;
+                }
+                let _ = response_tx.send(Ok(json!({
+                    "result": {"columns": [], "rows": [], "affected_rows": 0, "pagination": null},
+                    "in_transaction": call == "BEGIN"
+                })));
+            }
+        });
+        let mut driver = test_driver(|_| Value::Null);
+        Arc::get_mut(&mut driver.process).unwrap().sender = tx;
+        let _process = Arc::clone(&driver.process);
+
+        let import = tokio::spawn(async move {
+            let queries = vec!["INSERT INTO t VALUES (1)".to_string()];
+            driver
+                .execute_in_transaction(&test_connection_params(), &queries, None)
+                .await
+        });
+        let (begin, session) = seen_rx.recv().await.unwrap();
+        assert_eq!(begin, "BEGIN");
+        assert!(session.is_string());
+        assert_eq!(seen_rx.recv().await.unwrap().0, "INSERT INTO t VALUES (1)");
+
+        import.abort();
+        assert!(import.await.unwrap_err().is_cancelled());
+
+        for expected in ["ROLLBACK", "release_session"] {
+            let call = tokio::time::timeout(Duration::from_secs(5), seen_rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("{expected} was not sent after the cancel"))
+                .unwrap();
+            assert_eq!(call, (expected.to_string(), session.clone()));
+        }
     }
 
     #[tokio::test]
