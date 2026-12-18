@@ -377,6 +377,78 @@ fn test_returns_result_set_for_parentheses_that_do_not_open_a_query() {
 }
 
 #[test]
+fn test_strip_leading_parentheses_for() {
+    use super::query::strip_leading_parentheses_for;
+
+    assert_eq!(
+        strip_leading_parentheses_for("(SELECT 1)", false),
+        "SELECT 1)"
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("  ( ( SELECT 1 ) )", false),
+        "SELECT 1 ) )"
+    );
+    // Comments and parentheses in any order.
+    assert_eq!(
+        strip_leading_parentheses_for("-- a\n( /* b */ (\n-- c\nSELECT 1))", false),
+        "SELECT 1))"
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("( # note\n SELECT 1)", true),
+        "SELECT 1)"
+    );
+    // Without hash comments a `#` is code, and the peel stops at it.
+    assert_eq!(
+        strip_leading_parentheses_for("( # note\n SELECT 1)", false),
+        "# note\n SELECT 1)"
+    );
+    // Only the parentheses a statement starts with are peeled.
+    assert_eq!(
+        strip_leading_parentheses_for("SELECT (1)", false),
+        "SELECT (1)"
+    );
+    assert_eq!(strip_leading_parentheses_for("()", false), ")");
+    // Nothing but parentheses, or a comment that never ends, leaves nothing.
+    assert_eq!(strip_leading_parentheses_for("", false), "");
+    assert_eq!(strip_leading_parentheses_for("((", false), "");
+    assert_eq!(
+        strip_leading_parentheses_for("(-- only a comment", false),
+        ""
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("( /* never closed", false),
+        ""
+    );
+}
+
+#[test]
+fn test_has_into_clause() {
+    use super::query::has_into_clause;
+
+    // At any depth, and whatever the keyword touches.
+    for statement in [
+        "(SELECT 1) INTO @t",
+        "(SELECT 1 INTO @t)",
+        "((SELECT 1 INTO @t))",
+        "(SELECT 1) UNION ALL (SELECT 2 INTO @t FROM dual)",
+        "(SELECT 1)into@t",
+    ] {
+        assert!(has_into_clause(statement, MYSQL), "{statement}");
+    }
+    // A name, a string and a comment are not the clause.
+    for statement in [
+        "(SELECT 1)",
+        "(SELECT o.into, @into, `into`, into_count FROM odd o)",
+        "(SELECT 'INTO @t') -- INTO @t",
+        "(SELECT 1 /* INTO @t */)",
+        "(SELECT ') INTO @t (' FROM odd)",
+        "((SELECT 1",
+    ] {
+        assert!(!has_into_clause(statement, MYSQL), "{statement}");
+    }
+}
+
+#[test]
 fn test_strip_leading_sql_comments_unterminated() {
     assert_eq!(strip_leading_sql_comments("-- only comment"), "");
     assert_eq!(strip_leading_sql_comments("/* never closed"), "");
