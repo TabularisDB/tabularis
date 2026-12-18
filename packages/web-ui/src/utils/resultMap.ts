@@ -57,8 +57,10 @@ export function nameMapColumns(columns: MapColumns, names: readonly string[]): M
 export function remapMapColumns(columns: MapColumns, names: readonly string[]): MapColumns | null {
     const from = columns.columns;
     if (!from) return columns;
-    const lat = remapColumn(columns.lat, from, names);
-    const lon = remapColumn(columns.lon, from, names);
+    // Not left to remapColumn: an unpicked -1 only matches its ROW_NUMBER by chance.
+    const remap = (index: number) => (index < 0 ? index : remapColumn(index, from, names));
+    const lat = remap(columns.lat);
+    const lon = remap(columns.lon);
     if (lat === null || lon === null) return null;
     return lat === columns.lat && lon === columns.lon ? columns : {...columns, lat, lon};
 }
