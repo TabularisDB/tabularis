@@ -74,6 +74,11 @@ export interface QueryHistoryFilterOptions {
      * Empty or undefined means "no threshold"; `"0"` is a threshold of zero.
      */
     minDurationMs?: string;
+    /**
+     * Minimum recorded affected-row count, as typed in the panel. Empty or
+     * undefined means "no threshold"; `"0"` is a threshold of zero.
+     */
+    minRowsAffected?: string;
 }
 
 /** Why the minimum-duration filter cannot be applied. */
@@ -102,6 +107,38 @@ export function validateQueryHistoryMinDuration(raw?: string): QueryHistoryMinDu
 export function parseQueryHistoryMinDuration(raw?: string): number | null {
     const trimmed = raw?.trim() ?? '';
     if (!trimmed || validateQueryHistoryMinDuration(trimmed) !== null) return null;
+    return Number(trimmed);
+}
+
+/** Why the minimum affected-rows filter cannot be applied. */
+export type QueryHistoryMinRowsAffectedError = 'invalid' | 'negative';
+
+/** A plain whole number: `0`, `1000`. */
+const WHOLE_NUMBER = /^\d+$/;
+
+/**
+ * Validates the minimum affected-rows field and returns `null` when it can be
+ * applied, including when it is empty. Only nonnegative whole numbers count:
+ * decimals, exponents, separators and stray characters are rejected so a typo
+ * cannot silently widen or narrow the list. A negative number gets its own
+ * reason.
+ */
+export function validateQueryHistoryMinRowsAffected(
+    raw?: string,
+): QueryHistoryMinRowsAffectedError | null {
+    const trimmed = raw?.trim() ?? '';
+    if (!trimmed) return null;
+    if (trimmed.startsWith('-') && DECIMAL_NUMBER.test(trimmed.slice(1))) return 'negative';
+    if (!WHOLE_NUMBER.test(trimmed)) return 'invalid';
+    // Beyond 2^53 - 1 the count can no longer be compared exactly.
+    if (!Number.isSafeInteger(Number(trimmed))) return 'invalid';
+    return null;
+}
+
+/** The threshold as a row count, or `null` when the field is empty or unusable. */
+export function parseQueryHistoryMinRowsAffected(raw?: string): number | null {
+    const trimmed = raw?.trim() ?? '';
+    if (!trimmed || validateQueryHistoryMinRowsAffected(trimmed) !== null) return null;
     return Number(trimmed);
 }
 
@@ -250,6 +287,18 @@ function matchesMinDuration(entry: QueryHistoryEntry, minDurationMs: number | nu
     return recorded >= minDurationMs;
 }
 
+/**
+ * Applies the minimum affected-rows threshold. A missing count is unknown, not
+ * zero, so it never satisfies an active threshold; a recorded `0` does satisfy
+ * a threshold of zero.
+ */
+function matchesMinRowsAffected(entry: QueryHistoryEntry, minRowsAffected: number | null): boolean {
+    if (minRowsAffected === null) return true;
+    const recorded = entry.rowsAffected;
+    if (recorded === null || recorded === undefined || !Number.isFinite(recorded)) return false;
+    return recorded >= minRowsAffected;
+}
+
 function matchesSearch(entry: QueryHistoryEntry, search: string, searchErrors: boolean): boolean {
     const needle = search.trim().toLowerCase();
     if (!needle) return true;
@@ -261,13 +310,20 @@ function matchesSearch(entry: QueryHistoryEntry, search: string, searchErrors: b
 
 /**
  * True when any Query History filter (text, outcome, time range, database,
- * custom date range, or minimum duration) is active. Used to show the
+ * custom date range, minimum duration, or minimum affected rows) is active. Used to show the
  * filtered/total counter.
  */
 export function isQueryHistoryFilterActive(
     options: Pick<
         QueryHistoryFilterOptions,
-        'search' | 'outcome' | 'timeRange' | 'database' | 'from' | 'to' | 'minDurationMs'
+        | 'search'
+        | 'outcome'
+        | 'timeRange'
+        | 'database'
+        | 'from'
+        | 'to'
+        | 'minDurationMs'
+        | 'minRowsAffected'
     >,
 ): boolean {
     const searchActive = Boolean(options.search?.trim());
@@ -281,24 +337,27 @@ export function isQueryHistoryFilterActive(
     // Anything typed counts, "0" included: a threshold of zero still hides the
     // entries that have no recorded duration.
     const durationActive = Boolean(options.minDurationMs?.trim());
+    // Same as the duration: "0" still hides the entries with an unknown count.
+    const rowsActive = Boolean(options.minRowsAffected?.trim());
     return (
         searchActive ||
         outcomeActive ||
         timeActive ||
         databaseActive ||
         rangeActive ||
-        durationActive
+        durationActive ||
+        rowsActive
     );
 }
 
 /**
  * Filter query-history entries by optional text search (SQL only, or SQL or
  * recorded error with `searchErrors`), outcome, time range,
- * database, custom `from` / `to` calendar dates, and minimum recorded duration.
+ * database, custom `from` / `to` calendar dates, minimum recorded duration, and minimum affected rows.
  * Filters combine with AND. Relative ranges are rolling windows from `now`;
  * `today` and the custom range use the calendar day in `timeZone`, with both
- * boundaries inclusive. The duration threshold is inclusive too, and entries
- * without a recorded duration never match it.
+ * boundaries inclusive. The duration and affected-rows thresholds are inclusive
+ * too, and entries without a recorded value never match them.
  */
 export function filterQueryHistoryEntries(
     entries: QueryHistoryEntry[],
@@ -313,22 +372,33 @@ export function filterQueryHistoryEntries(
         from = '',
         to = '',
         minDurationMs = '',
+        minRowsAffected = '',
         now = Date.now(),
         timeZone,
     } = options;
 
     if (
-        !isQueryHistoryFilterActive({search, outcome, timeRange, database, from, to, minDurationMs})
+        !isQueryHistoryFilterActive({
+            search,
+            outcome,
+            timeRange,
+            database,
+            from,
+            to,
+            minDurationMs,
+            minRowsAffected,
+        })
     ) {
         return entries;
     }
 
     // An unusable custom range (unparseable boundary, or `from` after `to`)
-    // or an unusable duration matches nothing; the UI explains the reason
+    // an unusable duration, or an unusable row count matches nothing; the UI explains the reason
     // rather than widening it.
     if (
         validateQueryHistoryDateRange(from, to) !== null ||
-        validateQueryHistoryMinDuration(minDurationMs) !== null
+        validateQueryHistoryMinDuration(minDurationMs) !== null ||
+        validateQueryHistoryMinRowsAffected(minRowsAffected) !== null
     ) {
         return [];
     }
@@ -338,6 +408,7 @@ export function filterQueryHistoryEntries(
     const fromDay = fromRaw ? parseCalendarDay(fromRaw) : null;
     const toDay = toRaw ? parseCalendarDay(toRaw) : null;
     const minDuration = parseQueryHistoryMinDuration(minDurationMs);
+    const minRows = parseQueryHistoryMinRowsAffected(minRowsAffected);
 
     const nowMs = typeof now === 'number' ? now : now.getTime();
     const zone = resolveZone(timeZone);
@@ -349,6 +420,7 @@ export function filterQueryHistoryEntries(
             matchesDatabase(entry, database) &&
             matchesTimeRange(entry, timeRange, nowMs, zone) &&
             matchesDateRange(entry, fromDay, toDay, zone) &&
-            matchesMinDuration(entry, minDuration),
+            matchesMinDuration(entry, minDuration) &&
+            matchesMinRowsAffected(entry, minRows),
     );
 }

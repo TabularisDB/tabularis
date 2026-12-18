@@ -37,11 +37,13 @@ import {
     queryHistoryDatabaseFilterFor,
     validateQueryHistoryDateRange,
     validateQueryHistoryMinDuration,
+    validateQueryHistoryMinRowsAffected,
     QUERY_HISTORY_OUTCOME_OPTIONS,
     QUERY_HISTORY_TIME_RANGE_OPTIONS,
     type QueryHistoryDatabaseFilter,
     type QueryHistoryDateRangeError,
     type QueryHistoryMinDurationError,
+    type QueryHistoryMinRowsAffectedError,
     type QueryHistoryOutcomeFilter,
     type QueryHistoryTimeRange,
 } from '@/utils/queryHistoryFilter';
@@ -118,7 +120,7 @@ function HistoryDateField({
     );
 }
 
-// The duration field shares the date fields' box so the filter rows line up;
+// The duration and affected-rows fields share the date fields' box so the filter rows line up;
 // it is a plain text field with a numeric keyboard hint, so an unusable value
 // stays visible and can be explained instead of being dropped by the browser.
 const durationFieldClassName =
@@ -126,6 +128,11 @@ const durationFieldClassName =
 
 const durationInputClassName =
     'w-full min-w-0 appearance-none bg-transparent py-1 text-[11px] text-primary tabular-nums placeholder:text-muted focus:outline-none';
+
+const MIN_ROWS_AFFECTED_ERROR_LABEL_KEYS: Record<QueryHistoryMinRowsAffectedError, string> = {
+    invalid: 'sidebar.historyMinRowsAffectedInvalid',
+    negative: 'sidebar.historyMinRowsAffectedNegative',
+};
 
 const RANGE_ERROR_LABEL_KEYS: Record<QueryHistoryDateRangeError, string> = {
     invalidFrom: 'sidebar.historyDateRangeInvalidFrom',
@@ -198,6 +205,7 @@ export function QueryHistorySection({
     const [to, setTo] = useState('');
     const [database, setDatabase] = useState<QueryHistoryDatabaseFilter>('all');
     const [minDurationMs, setMinDurationMs] = useState('');
+    const [minRowsAffected, setMinRowsAffected] = useState('');
     const [selectedId, setSelectedId] = useState<string | null>(null);
 
     // Insights mode controls (session-only)
@@ -219,6 +227,7 @@ export function QueryHistorySection({
 
     const rangeError = validateQueryHistoryDateRange(from, to);
     const minDurationError = validateQueryHistoryMinDuration(minDurationMs);
+    const minRowsAffectedError = validateQueryHistoryMinRowsAffected(minRowsAffected);
 
     const databaseChoices = useMemo(() => getQueryHistoryDatabaseChoices(entries), [entries]);
     // A database that is no longer among the loaded entries (another connection's
@@ -250,6 +259,7 @@ export function QueryHistorySection({
         from,
         to,
         minDurationMs,
+        minRowsAffected,
     });
 
     const filteredEntries = useMemo(
@@ -263,6 +273,7 @@ export function QueryHistorySection({
                 from,
                 to,
                 minDurationMs,
+                minRowsAffected,
                 timeZone: settings.displayTimezone,
             }),
         [
@@ -275,6 +286,7 @@ export function QueryHistorySection({
             from,
             to,
             minDurationMs,
+            minRowsAffected,
             settings.displayTimezone,
         ],
     );
@@ -1044,6 +1056,36 @@ export function QueryHistorySection({
                         </div>
                     )}
 
+                    {/* Minimum recorded affected rows (session-only, same as the filters above) */}
+                    <div className="px-2 pb-1.5">
+                        <label className={durationFieldClassName}>
+                            <span className="text-[11px] text-muted shrink-0">
+                                {t('sidebar.historyMinRowsAffected')}
+                            </span>
+                            <input
+                                type="text"
+                                inputMode="numeric"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                autoComplete="off"
+                                spellCheck={false}
+                                value={minRowsAffected}
+                                onChange={(e) => setMinRowsAffected(e.target.value)}
+                                placeholder="0"
+                                aria-label={t('sidebar.historyMinRowsAffectedFilter')}
+                                aria-invalid={minRowsAffectedError !== null}
+                                className={durationInputClassName}
+                            />
+                        </label>
+                    </div>
+
+                    {/* Explain a threshold that cannot be applied instead of ignoring it */}
+                    {minRowsAffectedError && (
+                        <div role="alert" className="px-3 pb-1 text-[10px] text-accent-warning">
+                            {t(MIN_ROWS_AFFECTED_ERROR_LABEL_KEYS[minRowsAffectedError])}
+                        </div>
+                    )}
+
                     {/* Filtered / total counter whenever any filter is active */}
                     {filterActive && (
                         <div className="px-3 pb-1 flex items-center justify-between gap-2 text-[10px] text-muted">
@@ -1061,6 +1103,7 @@ export function QueryHistorySection({
                                     setFrom('');
                                     setTo('');
                                     setMinDurationMs('');
+                                    setMinRowsAffected('');
                                 }}
                                 className="shrink-0 underline hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                             >
