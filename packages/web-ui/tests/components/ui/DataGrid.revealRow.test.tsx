@@ -95,6 +95,7 @@ vi.stubGlobal(
 );
 
 afterEach(() => {
+    delete (HTMLElement.prototype as {scrollTo?: unknown}).scrollTo;
     virtualRows.rendered = true;
     clientCall.mockClear();
     readClipboardMock.mockReset();
@@ -342,29 +343,43 @@ describe('DataGrid revealRowRequest (#1863)', () => {
         expect(changedB).toHaveBeenCalled();
     });
 
-    it('waits for rows to render, so the saved scroll offset does not undo the reveal', () => {
-        virtualRows.rendered = false;
-        const onHandled = vi.fn();
-        const grid = () => (
-            <DataGrid
-                columns={['id', 'city', 'lat', 'lng']}
-                data={PLACES}
-                selectedRows={new Set()}
-                onSelectionChange={vi.fn()}
-                readonly
-                initialScrollTop={500}
-                revealRowRequest={{rowIndex: 2, id: 1}}
-                onRevealRowHandled={onHandled}
-            />
-        );
-        const {rerender} = render(grid());
-        expect(scrollToIndexMock).not.toHaveBeenCalledWith(2, {align: 'center'});
-        expect(onHandled).not.toHaveBeenCalled();
-        virtualRows.rendered = true;
-        rerender(grid());
-        expect(scrollToIndexMock).toHaveBeenCalledWith(2, {align: 'center'});
-        expect(onHandled).toHaveBeenCalledTimes(1);
-    });
+    it.each([false, true])(
+        'waits for rows to render, so the saved scroll offset does not undo the reveal (transposed=%s)',
+        (transposed) => {
+            // Transposed, the saved offset is restored on the grid node; JSDOM has no scrollTo.
+            const scrollTo = vi.fn();
+            Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+                value: scrollTo,
+                configurable: true,
+            });
+            virtualRows.rendered = false;
+            const onHandled = vi.fn();
+            const grid = () => (
+                <DataGrid
+                    columns={['id', 'city', 'lat', 'lng']}
+                    data={PLACES}
+                    selectedRows={new Set()}
+                    onSelectionChange={vi.fn()}
+                    readonly
+                    transposed={transposed}
+                    initialScrollTop={500}
+                    revealRowRequest={{rowIndex: 2, id: 1}}
+                    onRevealRowHandled={onHandled}
+                />
+            );
+            const {rerender} = render(grid());
+            expect(scrollToIndexMock).not.toHaveBeenCalledWith(2, {align: 'center'});
+            expect(onHandled).not.toHaveBeenCalled();
+            virtualRows.rendered = true;
+            rerender(grid());
+            if (transposed) {
+                expect(scrollTo).toHaveBeenCalledWith({top: 500});
+            } else {
+                expect(scrollToIndexMock).toHaveBeenCalledWith(2, {align: 'center'});
+            }
+            expect(onHandled).toHaveBeenCalledTimes(1);
+        },
+    );
 
     it('drops an older row selection, so Ctrl/Cmd+V pastes into the revealed row', async () => {
         readClipboardMock.mockResolvedValue('Paris');
