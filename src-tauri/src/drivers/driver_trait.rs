@@ -321,6 +321,14 @@ pub struct DriverCapabilities {
     pub user_management: bool,
     #[serde(default, alias = "serverSessions")]
     pub server_sessions: bool,
+    /// Supports cancelling a running query on another session without
+    /// terminating the session itself (`cancel_server_session`). Defaults to
+    /// `true` for backward compatibility when `server_sessions` is enabled;
+    /// drivers that only support full session termination (for example,
+    /// SQL Server `KILL`) can set this to `false` so the UI hides query-only
+    /// cancellation while keeping termination available.
+    #[serde(default = "default_true", alias = "serverSessionCancel")]
+    pub server_session_cancel: bool,
     /// Supports reporting lock-wait blocking relationships between server sessions.
     #[serde(default, alias = "serverSessionBlockingChains")]
     pub server_session_blocking_chains: bool,

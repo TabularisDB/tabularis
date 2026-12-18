@@ -2344,6 +2344,12 @@ impl DatabaseDriver for RpcDriver {
         params: &ConnectionParams,
         session_id: &str,
     ) -> Result<(), String> {
+        if !self.manifest.capabilities.server_session_cancel {
+            return Err(
+                "Query-only cancellation is not supported by this database driver; terminate the session instead."
+                    .to_string(),
+            );
+        }
         self.process
             .call(
                 "cancel_server_session",

@@ -66,6 +66,13 @@ export function truncateSessionQuery(
     };
 }
 
+export function supportsServerSessionCancel(
+    capabilities: Pick<DriverCapabilities, 'server_sessions' | 'server_session_cancel'> | null | undefined,
+): boolean {
+    if (!capabilities?.server_sessions) return false;
+    return capabilities.server_session_cancel !== false;
+}
+
 export function isSessionActive(session: ServerSession): boolean {
     if (session.query && session.query.trim().length > 0) return true;
     const cmd = (session.command ?? '').trim().toLowerCase();
