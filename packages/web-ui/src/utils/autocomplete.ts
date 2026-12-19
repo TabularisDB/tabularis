@@ -1120,7 +1120,11 @@ export const registerSqlAutocomplete = (
                 );
                 // A primary key is needed only by a key that names no referenced
                 // column. It comes from the column cache when the fetch above read
-                // the table, otherwise from one `get_columns` call.
+                // the table, otherwise from one `get_columns` call. Those calls
+                // sit outside `MAX_PARALLEL_FETCHES`: the column list reads the
+                // first tables of the statement and the join uses the last ones,
+                // so a strict cap would drop the condition of a `REFERENCES t` key
+                // to the table just before the joined one. At most four more.
                 const keyed = primaryKeyTargets(joined, earlier, tables);
                 const keyColumns = await Promise.all(
                     keyed.map((table) =>
