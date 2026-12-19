@@ -59,6 +59,79 @@ describe('SidebarDatabaseItem', () => {
         });
         expect(onLoadDatabase).toHaveBeenCalledWith('issue637');
     });
+
+    it('marks the default schema and toggles it from the row button', () => {
+        const onSetDefaultDatabase = vi.fn();
+        const {rerender} = render(
+            <SidebarDatabaseItem
+                databaseName="shop"
+                databaseData={undefined}
+                activeTable={null}
+                activeSchema={null}
+                connectionId="conn-1"
+                driver="mysql"
+                schemaVersion={1}
+                onLoadDatabase={vi.fn()}
+                onRefreshDatabase={vi.fn()}
+                onTableClick={vi.fn()}
+                onTableDoubleClick={vi.fn()}
+                onViewClick={vi.fn()}
+                onViewDoubleClick={vi.fn()}
+                onRoutineDoubleClick={vi.fn()}
+                onTriggerDoubleClick={vi.fn()}
+                onContextMenu={vi.fn()}
+                onAddColumn={vi.fn()}
+                onEditColumn={vi.fn()}
+                onAddIndex={vi.fn()}
+                onDropIndex={vi.fn()}
+                onAddForeignKey={vi.fn()}
+                onDropForeignKey={vi.fn()}
+                onCreateTable={vi.fn()}
+                onCreateView={vi.fn()}
+                onCreateTrigger={vi.fn()}
+                onSetDefaultDatabase={onSetDefaultDatabase}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'sidebar.setDefaultDatabase'}));
+        expect(onSetDefaultDatabase).toHaveBeenCalledWith('shop');
+
+        rerender(
+            <SidebarDatabaseItem
+                databaseName="shop"
+                databaseData={undefined}
+                activeTable={null}
+                activeSchema="shop"
+                connectionId="conn-1"
+                driver="mysql"
+                schemaVersion={1}
+                onLoadDatabase={vi.fn()}
+                onRefreshDatabase={vi.fn()}
+                onTableClick={vi.fn()}
+                onTableDoubleClick={vi.fn()}
+                onViewClick={vi.fn()}
+                onViewDoubleClick={vi.fn()}
+                onRoutineDoubleClick={vi.fn()}
+                onTriggerDoubleClick={vi.fn()}
+                onContextMenu={vi.fn()}
+                onAddColumn={vi.fn()}
+                onEditColumn={vi.fn()}
+                onAddIndex={vi.fn()}
+                onDropIndex={vi.fn()}
+                onAddForeignKey={vi.fn()}
+                onDropForeignKey={vi.fn()}
+                onCreateTable={vi.fn()}
+                onCreateView={vi.fn()}
+                onCreateTrigger={vi.fn()}
+                onSetDefaultDatabase={onSetDefaultDatabase}
+            />,
+        );
+
+        const name = screen.getByText('shop');
+        expect(name.className).toContain('font-semibold');
+        fireEvent.click(screen.getByRole('button', {name: 'sidebar.clearDefaultDatabase'}));
+        expect(onSetDefaultDatabase).toHaveBeenCalledWith(null);
+    });
 });
 
 describe('SidebarDatabaseItem — New routine button', () => {

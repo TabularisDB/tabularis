@@ -432,6 +432,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeSchema,
         activeCapabilities,
         selectedDatabases,
+        selectedSchemas,
+        needsSchemaSelection,
         activeConnectionName,
         activeDatabaseName,
         tables,
@@ -868,13 +870,46 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         );
     };
     const isMultiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
+    const flatTabDatabase = (
+        tab: {schema?: string | null; database?: string | null} | null | undefined,
+    ) =>
+        isMultiDb ? resolveFlatMultiDbTabDatabase(tab, selectedDatabases, activeSchema) : undefined;
+    const flatDefaultDatabase = flatTabDatabase(undefined);
+    // Reads the latest selection. Query callbacks close over this ref so a
+    // schema removed in Manage Databases is dropped on the next run.
+    const querySchemaRef = useRef<
+        (
+            tab: {schema?: string | null; database?: string | null} | null | undefined,
+        ) => ReturnType<typeof resolveTabQuerySchema>
+    >(() => activeSchema);
+    querySchemaRef.current = (tab) => {
+        const nested = tab?.database ? nestedDatabaseDataMap?.[tab.database] : undefined;
+        const schemaList = selectedSchemas ?? [];
+        // An empty list with no pending picker is "not loaded", not "nothing
+        // selected". Filtering then would drop every tab schema.
+        const allowed = nested
+            ? nested.needsSchemaSelection || nested.selectedSchemas.length > 0
+                ? nested.selectedSchemas
+                : undefined
+            : activeCapabilities?.schemas === true &&
+                (needsSchemaSelection === true || schemaList.length > 0)
+              ? schemaList
+              : undefined;
+        return resolveTabQuerySchema(
+            tab,
+            isMultiDb,
+            selectedDatabases,
+            nested?.activeSchema ?? activeSchema,
+            allowed,
+        );
+    };
     const tabStripId = useId();
     // Full name behind a truncated tab title (tooltip and accessible name).
     const tabFullTitle = (tab: Tab) =>
         getTabFullTitle(
             tab,
             tabs,
-            tab.type === 'console' && isMultiDb ? tab.schema || selectedDatabases[0] : undefined,
+            tab.type === 'console' && isMultiDb ? flatTabDatabase(tab) : undefined,
         );
 
     const handleOpenSqlFile = useCallback(async () => {
@@ -886,7 +921,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 },
             ]);
             if (!opened) return;
-            const schema = isMultiDb ? selectedDatabases[0] : undefined;
+            const schema = flatDefaultDatabase;
             addTab(
                 opened.kind === 'path'
                     ? createSqlFileTab(opened.path, opened.query, schema)
@@ -904,7 +939,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 kind: 'error',
             });
         }
-    }, [addTab, client, isMultiDb, platform, selectedDatabases, showAlert, t]);
+    }, [addTab, client, flatDefaultDatabase, platform, showAlert, t]);
 
     // Save is a no-op on a clean file and on an empty console (which would
     // otherwise open a Save As dialog for nothing).
@@ -1068,17 +1103,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const exportScope: ExportScope =
         exportScopeChoice?.target === exportScopeTarget ? exportScopeChoice.scope : 'all';
 
-    const activeTabFlatDatabase = isMultiDb
-        ? resolveFlatMultiDbTabDatabase(activeTab, selectedDatabases)
-        : undefined;
+    const activeTabFlatDatabase = flatTabDatabase(activeTab);
     // Where the active tab's SQL runs: the database the toolbar selector shows
     // in the flat multi-db layout (#1674).
-    const activeTabQuerySchema = resolveTabQuerySchema(
-        activeTab,
-        isMultiDb,
-        selectedDatabases,
-        activeSchema,
-    );
+    const activeTabQuerySchema = querySchemaRef.current(activeTab);
 
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
@@ -1255,6 +1283,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [activeTabType, activeTabQuery, selectableQueries]);
 
     const tabsRef = useRef<Tab[]>([]);
+    // Previous sidebar selection, so a schema is cleared only after the user
+    // removes it. A foreign-key tab can target a schema that was never selected.
+    const previousScopeSelectionRef = useRef<{
+        schemas: string[] | null;
+        nested: Record<string, string[] | null>;
+    }>({schemas: null, nested: {}});
     const activeTabIdRef = useRef<string | null>(null);
     const activeConnectionIdRef = useRef(activeConnectionId);
     const pendingTabCloseActionRef = useRef<(() => void) | null>(null);
@@ -1552,6 +1586,87 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeConnectionIdRef.current = activeConnectionId;
         detachedTabIdsRef.current = detachedTabIds;
     }, [tabs, activeTabId, activeConnectionId, detachedTabIds]);
+
+    // A database or schema the user removed from the sidebar must leave the
+    // tabs that were still pointed at it. Pending edits and the loaded rows
+    // go with it, so they cannot be submitted under the fallback scope.
+    useEffect(() => {
+        const previous = previousScopeSelectionRef.current;
+        const ownsTab = (tab: Tab) =>
+            !activeConnectionId || tab.connectionId === activeConnectionId;
+        const forgetScope = (
+            tabId: string,
+            partial: {schema?: undefined; database?: undefined},
+        ) => {
+            updateTab(tabId, {
+                ...partial,
+                pendingChanges: undefined,
+                pendingDeletions: undefined,
+                pendingInsertions: undefined,
+                result: undefined,
+            });
+        };
+
+        if (isMultiDb) {
+            const selected = new Set(selectedDatabases);
+            for (const tab of tabsRef.current) {
+                if (!ownsTab(tab)) continue;
+                const name = tab.schema || tab.database || '';
+                if (name && !selected.has(name)) {
+                    forgetScope(tab.id, {schema: undefined, database: undefined});
+                }
+            }
+            return;
+        }
+        if (activeCapabilities?.schemas !== true) return;
+
+        const schemas = selectedSchemas ?? [];
+        const selectionKnown = schemas.length > 0 || needsSchemaSelection === true;
+        if (selectionKnown) {
+            const prev = previous.schemas;
+            previous.schemas = schemas;
+            if (prev) {
+                const removed = new Set(prev.filter((name) => !schemas.includes(name)));
+                for (const tab of tabsRef.current) {
+                    if (!ownsTab(tab) || tab.database) continue;
+                    if (tab.schema && removed.has(tab.schema)) {
+                        forgetScope(tab.id, {schema: undefined});
+                    }
+                }
+            }
+        }
+
+        const seenDatabases = new Set<string>();
+        for (const tab of tabsRef.current) {
+            if (!ownsTab(tab) || !tab.database || seenDatabases.has(tab.database)) continue;
+            seenDatabases.add(tab.database);
+            const nested = nestedDatabaseDataMap?.[tab.database];
+            if (!nested) continue;
+            const allowed = nested.selectedSchemas ?? [];
+            const known = allowed.length > 0 || nested.needsSchemaSelection;
+            if (!known) continue;
+            const prev = previous.nested[tab.database];
+            previous.nested[tab.database] = allowed;
+            if (!prev) continue;
+            const removed = new Set(prev.filter((name) => !allowed.includes(name)));
+            for (const nestedTab of tabsRef.current) {
+                if (!ownsTab(nestedTab) || nestedTab.database !== tab.database) continue;
+                if (nestedTab.schema && removed.has(nestedTab.schema)) {
+                    forgetScope(nestedTab.id, {schema: undefined});
+                }
+            }
+        }
+    }, [
+        activeCapabilities?.schemas,
+        activeConnectionId,
+        isMultiDb,
+        needsSchemaSelection,
+        nestedDatabaseDataMap,
+        selectedDatabases,
+        selectedSchemas,
+        tabs,
+        updateTab,
+    ]);
 
     const requestTabClosure = useCallback((tabIds: string[], action: () => void) => {
         // EditorProvider releases a closed tab's session once it leaves the
@@ -1991,21 +2106,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const shouldRecordHistory =
                     targetTab?.type === 'console' || targetTab?.type === 'query_builder';
 
-                const schema = resolveTabQuerySchema(
-                    targetTab,
-                    isMultiDb,
-                    selectedDatabases,
-                    activeSchema,
-                );
+                const schema = querySchemaRef.current(targetTab);
                 // For history: store the tab's database (not the schema) so replay
                 // reopens the tab scoped to the right database. The schema is NOT the
                 // database — storing it as `database` made replay open the primary
                 // instead of the source database, and for a plain single-database
                 // connection it made replay try to connect to a database literally named
                 // after the schema (e.g. "public"). See resolveHistoryDatabase in
-                // utils/database.ts.
+                // utils/database.ts. In the flat multi-db layout `schema` here is that
+                // database, including after a deselected default was dropped.
                 const historyDb = resolveHistoryDatabase(
-                    {database: targetTab?.database, schema: targetTab?.schema},
+                    {database: targetTab?.database, schema: isMultiDb ? schema : targetTab?.schema},
                     isMultiDb,
                     activeDatabaseName,
                     schema,
@@ -2332,14 +2443,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
 
             const pageSize = resolveTabPageSize(targetTab.pageSize, settings.resultPageSize);
-            const schema = resolveTabQuerySchema(
-                targetTab,
-                isMultiDb,
-                selectedDatabases,
-                activeSchema,
-            );
+            const schema = querySchemaRef.current(targetTab);
             const historyDb = resolveHistoryDatabase(
-                {database: targetTab?.database, schema: targetTab?.schema},
+                {database: targetTab?.database, schema: isMultiDb ? schema : targetTab?.schema},
                 isMultiDb,
                 activeDatabaseName,
                 schema,
@@ -2783,12 +2889,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!entry) return;
 
             const pageSize = resolveTabPageSize(currentTab?.pageSize, settings.resultPageSize);
-            const schema = resolveTabQuerySchema(
-                currentTab,
-                isMultiDb,
-                selectedDatabases,
-                activeSchema,
-            );
+            const schema = querySchemaRef.current(currentTab);
 
             scrollTopByEntryKeyRef.current.delete(`${targetTabId}:${entryId}`);
 
@@ -2947,13 +3048,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     const total = await client.call('count_query', {
                         connectionId: tab.connectionId,
                         query: countTarget,
-                        schema:
-                            resolveTabQuerySchema(
-                                tab,
-                                isMultiDb,
-                                selectedDatabases,
-                                activeSchema,
-                            ) ?? undefined,
+                        schema: querySchemaRef.current(tab) ?? undefined,
                         database: tab.database,
                         // Inside a transaction, count what the tab sees, uncommitted rows included.
                         sessionId: tabTransactionsRef.current.has(tab.id) ? tab.id : undefined,
@@ -3173,7 +3268,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fetchAllRows(
                     query,
                     tab.result,
-                    resolveTabQuerySchema(tab, isMultiDb, selectedDatabases, activeSchema),
+                    querySchemaRef.current(tab),
                     tab.activeTable,
                     tab.id,
                     tab.database,
@@ -3216,7 +3311,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             return fetchAllRows(
                 entry.query,
                 entry.result,
-                resolveTabQuerySchema(tab, isMultiDb, selectedDatabases, activeSchema),
+                querySchemaRef.current(tab),
                 entry.activeTable,
                 tab.id,
                 tab.database,
@@ -4123,12 +4218,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 throw new Error('No active connection');
             }
             const connectionId = currentTab.connectionId;
-            const schema = resolveTabQuerySchema(
-                currentTab,
-                isMultiDb,
-                selectedDatabases,
-                activeSchema,
-            );
+            const schema = querySchemaRef.current(currentTab);
             const table = currentTab.activeTable;
             return getAutoRefreshSchedule(currentTab.id).run(async () => {
                 const targetTab = tabsRef.current.find((tab) => tab.id === currentTab.id);
@@ -4138,8 +4228,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     activeConnectionIdRef.current !== connectionId ||
                     targetTab.connectionId !== connectionId ||
                     targetTab.activeTable !== table ||
-                    resolveTabQuerySchema(targetTab, isMultiDb, selectedDatabases, activeSchema) !==
-                        schema
+                    querySchemaRef.current(targetTab) !== schema
                 ) {
                     throw new Error('The table changed before the values query could run');
                 }
@@ -4222,9 +4311,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // In the flat multi-database layout (MySQL) the source tab's
             // database is its schema: keep it, or the new tab would fall back
             // to the first selected database (#1674).
-            const sourceSchema = isMultiDb
-                ? resolveTabQuerySchema(currentTab, isMultiDb, selectedDatabases, activeSchema)
-                : currentTab.schema;
+            const sourceSchema = querySchemaRef.current(currentTab);
             const targetSchema =
                 activeCapabilities?.schemas || isMultiDb
                     ? getReferencedSchema(fk, sourceSchema)
@@ -5519,9 +5606,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const targetTab = tabsRef.current.find((tab) => tab.id === targetTabId);
             const connectionId = targetTab?.connectionId ?? activeConnectionId;
             if (!connectionId || !sql.trim()) return;
-            const schema =
-                resolveTabQuerySchema(targetTab, isMultiDb, selectedDatabases, activeSchema) ??
-                undefined;
+            const schema = querySchemaRef.current(targetTab) ?? undefined;
             const database = targetTab?.database;
             const generation = ++dmlPreviewGenerationRef.current;
             setDmlPreview(null);
@@ -6347,9 +6432,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // schema-based multi-db tab (Postgres) carries its own `database`
             // field instead, since `schema` there is a real Postgres schema, not
             // the database name.
-            const targetDatabase =
-                resolveTabQuerySchema(activeTab, isMultiDb, selectedDatabases, activeSchema) ??
-                undefined;
+            const targetDatabase = querySchemaRef.current(activeTab) ?? undefined;
             const databaseParam = activeTab?.database
                 ? {database: activeTab.database}
                 : isMultiDatabaseCapable(activeCapabilities) && targetDatabase
@@ -6698,8 +6781,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     </span>
                                     {tab.type === 'console' && isMultiDb && (
                                         <span className="text-muted shrink-0">
-                                            ({resolveFlatMultiDbTabDatabase(tab, selectedDatabases)}
-                                            )
+                                            ({flatTabDatabase(tab)})
                                         </span>
                                     )}
                                     {tabTransactions.has(tab.id) && (
@@ -6779,7 +6861,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         onClick={() =>
                             addTab({
                                 type: 'console',
-                                ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
+                                ...(flatDefaultDatabase ? {schema: flatDefaultDatabase} : {}),
                             })
                         }
                         data-new-console
@@ -6814,7 +6896,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             addTab({
                                 type: 'notebook',
                                 notebookId,
-                                ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
+                                ...(flatDefaultDatabase ? {schema: flatDefaultDatabase} : {}),
                             });
                         }}
                         className="flex items-center justify-center w-9 h-full text-accent-warning hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
@@ -7248,7 +7330,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             >
                                 <Database size={12} className="text-muted shrink-0" />
                                 <span className="max-w-[72px] @[640px]:max-w-[120px] truncate">
-                                    {resolveFlatMultiDbTabDatabase(activeTab, selectedDatabases)}
+                                    {flatTabDatabase(activeTab)}
                                 </span>
                                 <ChevronDown size={12} className="text-muted shrink-0" />
                             </button>
@@ -7263,10 +7345,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             }}
                                             className={clsx(
                                                 'text-left px-3 py-1.5 text-xs hover:bg-surface transition-colors flex items-center gap-2',
-                                                resolveFlatMultiDbTabDatabase(
-                                                    activeTab,
-                                                    selectedDatabases,
-                                                ) === db
+                                                flatTabDatabase(activeTab) === db
                                                     ? 'text-primary font-medium'
                                                     : 'text-secondary',
                                             )}
