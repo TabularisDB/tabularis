@@ -26,6 +26,7 @@ import {
 import {onActivationKey, isTypingTarget} from '@/utils/keyboardEvents';
 import {
     formatResultForExport,
+    defaultExportScope,
     hasUnloadedRows,
     resolveExportScope,
     type ExportScope,
@@ -1063,11 +1064,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const showExportScope =
         !!activeExportResult && canStreamActiveResult && hasUnloadedRows(activeExportResult);
     // The scope choice belongs to the tab and result it was made on. Anywhere
-    // else the export falls back to "All rows", so a "Current results" pick
-    // never silently truncates another result's export.
+    // else the export starts on the result's own default, so a "Current
+    // results" pick never silently truncates another result's export.
     const exportScopeTarget = `${activeTab?.id ?? ''}:${activeResultEntry?.id ?? ''}`;
     const exportScope: ExportScope =
-        exportScopeChoice?.target === exportScopeTarget ? exportScopeChoice.scope : 'all';
+        exportScopeChoice?.target === exportScopeTarget
+            ? exportScopeChoice.scope
+            : activeExportResult
+              ? defaultExportScope(activeExportResult)
+              : 'all';
 
     const activeTabFlatDatabase = isMultiDb
         ? resolveFlatMultiDbTabDatabase(activeTab, selectedDatabases)
