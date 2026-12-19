@@ -582,6 +582,7 @@ export const DataGrid = React.memo(function DataGrid({
     // Whether the column types come from a PostgreSQL dialect, where `point`
     // and `polygon` are native types and not geometries.
     const postgresDialect = isPostgresDialect(copyDriver);
+    const fkDriverId = connectionData?.driver ?? activeDriver;
     const activeSchema = schemaProp ?? globalActiveSchema;
     const guardProductionWrite = useProductionGuard();
     const {showAlert} = useAlert();
@@ -2477,7 +2478,7 @@ export const DataGrid = React.memo(function DataGrid({
                                         )}
                                         {colFk && (
                                             <span className="block whitespace-nowrap">
-                                                → {formatForeignKeyReference(colFk)}
+                                                → {formatForeignKeyReference(colFk, fkDriverId)}
                                             </span>
                                         )}
                                         {colComment && (
@@ -2502,6 +2503,7 @@ export const DataGrid = React.memo(function DataGrid({
             columnTypeMap,
             columnCommentMap,
             fksByColumn,
+            fkDriverId,
             visibleColIndices,
         ],
     );

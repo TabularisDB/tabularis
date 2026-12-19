@@ -72,11 +72,17 @@ export function getReferencedSchema(
  * Text for the column header tooltip: `schema.table.column`, with the schema
  * only when the driver reports one, followed by the constraint name.
  */
-export function formatForeignKeyReference(fk: ForeignKey): string {
+export function formatForeignKeyReference(
+    fk: ForeignKey,
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): string {
     const target = [fk.ref_schema, fk.ref_table, fk.ref_column].filter(Boolean).join('.');
     // SQLite has no constraint names; the driver synthesizes `fk_<id>_<table>`.
+    // Only hidden for SQLite so a real constraint with that shape elsewhere stays.
     const generated =
-        /^fk_\d+_/.test(fk.name ?? '') && fk.name === `fk_${fk.name.split('_')[1]}_${fk.ref_table}`;
+        driver === 'sqlite' &&
+        /^fk_\d+_/.test(fk.name ?? '') &&
+        fk.name === `fk_${fk.name.split('_')[1]}_${fk.ref_table}`;
     return fk.name && !generated ? `${target} (${fk.name})` : target;
 }
 

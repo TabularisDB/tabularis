@@ -2154,6 +2154,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                       executionTime: end - start,
                                       isLoading: false,
                                       activeTable: tableName || null,
+                                      // FKs belong to the previous table until its metadata loads.
+                                      ...(tab.activeTable !== (tableName || null)
+                                          ? {foreignKeys: []}
+                                          : {}),
                                       // A manual Refresh keeps the grid in place, but the indexes
                                       // may now point at different records, so drop the selection.
                                       ...(backgroundRefresh && tab.selectedRows?.length

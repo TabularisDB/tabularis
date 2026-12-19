@@ -367,8 +367,17 @@ describe('formatForeignKeyReference', () => {
     });
 
     it('omits generated SQLite constraint names', () => {
+        expect(
+            formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'), 'sqlite'),
+        ).toBe('users.id');
+    });
+
+    it('keeps names of the same shape on other drivers', () => {
+        expect(
+            formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'), 'postgres'),
+        ).toBe('users.id (fk_0_users)');
         expect(formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'))).toBe(
-            'users.id',
+            'users.id (fk_0_users)',
         );
     });
 
