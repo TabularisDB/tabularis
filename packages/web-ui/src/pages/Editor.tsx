@@ -222,6 +222,7 @@ import {NotebookView} from '@/components/notebook/NotebookView';
 import {UserManagementView} from '@/components/users/UserManagementView';
 import {ServerSessionsView} from '@/components/sessions/ServerSessionsView';
 import {supportsServerSessionBlockingChains} from '@/utils/blockingChains';
+import {supportsServerSessionCancel} from '@/utils/serverSessions';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
@@ -7336,6 +7337,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 connectionId={tab.connectionId}
                                 isActive={isActive}
                                 readOnly={driverReadonly || tabConnectionReadOnly}
+                                supportsCancel={supportsServerSessionCancel(activeCapabilities)}
                                 supportsBlockingChains={supportsServerSessionBlockingChains(
                                     activeCapabilities,
                                 )}
