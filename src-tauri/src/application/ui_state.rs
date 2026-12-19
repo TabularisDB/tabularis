@@ -1,11 +1,11 @@
 //! Shared UI state commands (see [`crate::ui_state`]).
 
+use crate::application::access_control::AuthenticatedPrincipal;
 use crate::runtime::RuntimeContext;
 use crate::ui_state::CompareAndSetOutcome;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
-use uuid::Uuid;
 
 /// Event emitted after a key changes so other windows and browser sessions
 /// can apply the new value without reloading.
@@ -45,7 +45,7 @@ pub async fn execute(runtime: &RuntimeContext, command: UiStateCommand) -> Resul
 pub async fn execute_in(
     runtime: &RuntimeContext,
     config_dir: &Path,
-    target_session: Option<Uuid>,
+    target_principal: Option<AuthenticatedPrincipal>,
     command: UiStateCommand,
 ) -> Result<Value, String> {
     std::fs::create_dir_all(config_dir)
@@ -61,7 +61,7 @@ pub async fn execute_in(
             expected: None,
         } => {
             crate::ui_state::set_entry(&database, &key, &value).await?;
-            notify(runtime, target_session, &key, value);
+            notify(runtime, target_principal.as_ref(), &key, value);
             Ok(Value::Null)
         }
         UiStateCommand::Set {
@@ -85,7 +85,7 @@ pub async fn execute_in(
                 .await?
                 {
                     CompareAndSetOutcome::Applied => {
-                        notify(&runtime, target_session, &key, value);
+                        notify(&runtime, target_principal.as_ref(), &key, value);
                         Ok(json!({ "applied": true }))
                     }
                     CompareAndSetOutcome::Conflict { current } => {
@@ -98,19 +98,26 @@ pub async fn execute_in(
         }
         UiStateCommand::Delete { key } => {
             if crate::ui_state::delete_entry(&database, &key).await? {
-                notify(runtime, target_session, &key, Value::Null);
+                notify(runtime, target_principal.as_ref(), &key, Value::Null);
             }
             Ok(Value::Null)
         }
     }
 }
 
-fn notify(runtime: &RuntimeContext, target_session: Option<Uuid>, key: &str, value: Value) {
+fn notify(
+    runtime: &RuntimeContext,
+    target_principal: Option<&AuthenticatedPrincipal>,
+    key: &str,
+    value: Value,
+) {
     let payload = json!({ "key": key, "value": value });
-    let outcome = match target_session {
-        Some(session_id) => runtime
-            .events
-            .emit_to(session_id, UI_STATE_CHANGED_EVENT, payload),
+    let outcome = match target_principal {
+        Some(principal) => {
+            runtime
+                .events
+                .emit_to_principal(principal, UI_STATE_CHANGED_EVENT, payload)
+        }
         None => runtime.events.emit(UI_STATE_CHANGED_EVENT, payload),
     };
     if let Err(error) = outcome {

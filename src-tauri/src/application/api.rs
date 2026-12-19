@@ -728,7 +728,7 @@ impl ApplicationApi for RuntimeApplicationApi {
         command: productivity::ProductivityCommand,
     ) -> Result<Value, ApplicationError> {
         let dir = self.workspace_dir(&context);
-        productivity::execute(&dir, command)
+        productivity::execute_with_settings_dir(&dir, self.runtime.paths.config_dir(), command)
             .await
             .map_err(ApplicationError::new)
     }
@@ -819,14 +819,10 @@ impl ApplicationApi for RuntimeApplicationApi {
         command: ui_state::UiStateCommand,
     ) -> Result<Value, ApplicationError> {
         let dir = self.workspace_dir(&context);
-        // In tenant mode, scope ui-state://changed notifications strictly to the
-        // caller's session so UI state updates never broadcast across tenants.
-        let target_session = if context.principal.is_some() {
-            context.session_id
-        } else {
-            None
-        };
-        ui_state::execute_in(&self.runtime, &dir, target_session, command)
+        // In tenant mode, deliver ui-state://changed only to sessions bound to
+        // the same authenticated principal so multi-browser live sync keeps
+        // working without leaking across tenants or users.
+        ui_state::execute_in(&self.runtime, &dir, context.principal, command)
             .await
             .map_err(ApplicationError::new)
     }
