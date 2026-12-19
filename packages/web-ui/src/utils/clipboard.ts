@@ -106,7 +106,9 @@ export function columnNamesAsJson(columns: string[]): string {
 }
 
 function markdownCell(cell: unknown, nullLabel: string = 'null'): string {
-    return formatCellValue(cell, nullLabel).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
+    return formatCellValue(cell, nullLabel)
+        .replace(/\|/g, '\\|')
+        .replace(/\r\n|[\r\n]/g, '<br>');
 }
 
 export function rowsToMarkdown(

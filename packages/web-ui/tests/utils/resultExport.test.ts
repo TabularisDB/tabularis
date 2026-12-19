@@ -193,6 +193,12 @@ describe('resultExport', () => {
         expect(formatResultForExport(emptyResult, 'ndjson')).toBe('');
     });
 
+    it.each(['\r', '\n', '\r\n'])('keeps %j inside a single Markdown row', (ending) => {
+        expect(formatRowsForExport([[`a${ending}b`, 42]], ['v', 'n'], 'markdown')).toBe(
+            '| v | n |\n| --- | --- |\n| a<br>b | 42 |',
+        );
+    });
+
     it('formats loaded result rows as Markdown', () => {
         expect(formatResultForExport(result, 'markdown')).toBe(
             '| id | name |\n| --- | --- |\n| 1 | John |\n| 2 | null |',

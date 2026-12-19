@@ -476,6 +476,7 @@ fn saves_all_grid_preferences_and_preserves_them_on_partial_updates() {
         "resultZebraStripes": false,
         "resultGridDensity": "compact",
         "rowEditorFollowSelection": false,
+        "scrollToClickedCell": false,
         "stickyColumnHeaders": false
     });
     save_config(

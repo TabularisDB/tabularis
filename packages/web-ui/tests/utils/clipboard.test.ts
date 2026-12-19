@@ -734,6 +734,12 @@ describe('rowsToMarkdown', () => {
         expect(result).toBe('| a | b |\n| --- | --- |\n| null | null |');
     });
 
+    it('keeps mixed line endings inside Markdown headers and cells', () => {
+        expect(rowsToMarkdown([['a\rb\r\nc\nd', 42]], ['v\rname', 'n'])).toBe(
+            '| v<br>name | n |\n| --- | --- |\n| a<br>b<br>c<br>d | 42 |',
+        );
+    });
+
     it('escapes pipes and converts newlines to <br>', () => {
         const result = rowsToMarkdown([['a|b', 'line1\nline2']], ['col1', 'col2']);
         expect(result).toBe('| col1 | col2 |\n| --- | --- |\n| a\\|b | line1<br>line2 |');

@@ -120,6 +120,7 @@ fn mcp_approval_overrides_survive_reload_and_can_be_cleared_independently() {
             &restarted,
             &restarted_state,
             selected.id.clone(),
+            None,
             "Renamed".into(),
             serde_json::from_value(params).unwrap(),
             Default::default(),
@@ -721,6 +722,71 @@ fn duplicate_clears_a_missing_uri_marker() {
 }
 
 #[test]
+fn password_recovery_rejects_a_stale_snapshot_before_writing_secrets() {
+    let (_temp, runtime, state) = fixture();
+    let mut original = connection_params("");
+    original.password = None;
+    original.save_in_keychain = Some(false);
+    let saved = save_connection(
+        &runtime,
+        &state,
+        "Orders".into(),
+        original.clone(),
+        Default::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let expected = json(&saved).unwrap();
+    let mut edited = original;
+    edited.host = Some("new.example".into());
+    let current = update_connection(
+        &runtime,
+        &state,
+        saved.id.clone(),
+        None,
+        "Orders".into(),
+        edited.clone(),
+        Default::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    let recover = |snapshot: &Value, mut params: ConnectionParams| {
+        params.password = Some("new-secret".into());
+        params.save_in_keychain = Some(true);
+        update_connection(
+            &runtime,
+            &state,
+            saved.id.clone(),
+            Some(snapshot),
+            "Orders".into(),
+            params,
+            Default::default(),
+            None,
+            None,
+        )
+    };
+    assert!(recover(&expected, saved.params)
+        .unwrap_err()
+        .contains("connection changed"));
+    let account = secret_account(&saved.id, DB_SECRET_SUFFIX);
+    assert!(runtime.secrets.get(&account).unwrap().is_none());
+    assert_eq!(
+        find_connection(&load_file(&runtime).unwrap(), &saved.id)
+            .unwrap()
+            .params
+            .host,
+        edited.host
+    );
+    recover(&json(current).unwrap(), edited).unwrap();
+    assert_eq!(
+        runtime.secrets.get(&account).unwrap().as_deref(),
+        Some("new-secret")
+    );
+}
+
+#[test]
 fn update_omitted_password_retains_the_secret_when_disabling_keychain() {
     let (_temp, runtime, state) = fixture();
     let saved = save_connection(
@@ -739,6 +805,7 @@ fn update_omitted_password_retains_the_secret_when_disabling_keychain() {
         &runtime,
         &state,
         saved.id.clone(),
+        None,
         "Edited".into(),
         params,
         Default::default(),
@@ -804,6 +871,7 @@ async fn switching_to_multiple_databases_backfills_saved_queries_and_history() {
         &runtime,
         &state,
         saved.id.clone(),
+        None,
         "Edited".into(),
         params,
         Default::default(),
@@ -852,6 +920,7 @@ fn switching_driver_does_not_keep_the_previous_drivers_uri() {
         &runtime,
         &state,
         saved.id.clone(),
+        None,
         "Edited".into(),
         params,
         Default::default(),
@@ -954,6 +1023,7 @@ fn plugin_secrets_live_in_the_keychain_for_the_whole_connection_lifecycle() {
         &runtime,
         &state,
         saved.id.clone(),
+        None,
         "Plugin".into(),
         persisted.params,
         cleared,
@@ -1315,6 +1385,7 @@ fn ssh_secrets_follow_the_tunnel_toggle() {
         &runtime,
         &state,
         with_ssh.id.clone(),
+        None,
         "Tunnel".into(),
         edit.clone(),
         Default::default(),
@@ -1330,6 +1401,7 @@ fn ssh_secrets_follow_the_tunnel_toggle() {
         &runtime,
         &state,
         with_ssh.id.clone(),
+        None,
         "Tunnel".into(),
         edit,
         Default::default(),
@@ -2055,6 +2127,7 @@ async fn linking_profile_abc_to_connection_abc_profile_is_rejected() {
         &runtime,
         &state,
         ConnectionCommand::UpdateConnection {
+            expected_connection: None,
             id: "abc:profile".to_string(),
             name: existing.name,
             params,
@@ -2237,6 +2310,7 @@ async fn update_connection_unlinks_credential_profile_and_persists_inline_passwo
         &runtime,
         &state,
         ConnectionCommand::UpdateConnection {
+            expected_connection: None,
             id: connection_id.clone(),
             name: "Linked".to_string(),
             params: unlinked,
@@ -2571,6 +2645,7 @@ fn plugin_service_bundles_are_removed_on_delete_or_connection_retargeting() {
                 &runtime,
                 &state,
                 saved.id.clone(),
+                None,
                 "Changed".into(),
                 params,
                 Default::default(),
@@ -3425,7 +3500,12 @@ fn redacted_connections_drop_every_credential_field() {
         managed: true,
     };
 
-    let json = serde_json::to_string(&redact_connection(connection)).unwrap();
+    let redacted = redact_connection(connection);
+    assert!(redacted.params.has_inline_password);
+    let json = serde_json::to_string(&redacted).unwrap();
+    let round_trip: SavedConnection = serde_json::from_str(&json).unwrap();
+    assert!(!round_trip.params.has_inline_password);
+    assert!(!redact_connection(round_trip).params.has_inline_password);
     for secret in [
         "db-secret",
         "uri-secret",
@@ -3462,6 +3542,7 @@ fn updating_and_duplicating_never_clear_or_copy_the_managed_marker() {
         &runtime,
         &state,
         saved.id.clone(),
+        None,
         "Renamed".into(),
         connection_params("db-secret"),
         HashMap::new(),
@@ -3590,6 +3671,7 @@ fn retargeting_a_profile_linked_connection_drops_service_secrets_and_keeps_the_p
         &runtime,
         &state,
         saved.id.clone(),
+        None,
         "Changed".into(),
         params,
         Default::default(),
