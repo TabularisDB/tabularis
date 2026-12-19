@@ -10,8 +10,9 @@ export interface ParsedTableRef {
     /**
      * How the query refers to the table in a column reference: its alias, or
      * the table name when it has none, exactly as written. `name` and the map
-     * key are normalized (unquoted, lowercased when unquoted); this keeps the
-     * case and the quotes, which is what a generated `qualifier.column` needs.
+     * key are normalized (unquoted, lowercased when unquoted, see
+     * `keepUnquotedCase` for `name`); this keeps the case and the quotes, which
+     * is what a generated `qualifier.column` needs.
      */
     qualifier?: string;
 }
@@ -22,6 +23,13 @@ function stripIdentifierQuotes(token: string): string {
     const q = token[0];
     if (q === '"' || q === '`') return token.slice(1, -1).replaceAll(q + q, q);
     return token.toLowerCase();
+}
+
+// A table or schema name: without its quotes, and lowercased when it has none
+// unless the caller reads unquoted names as written.
+function readName(token: string, keepUnquotedCase: boolean): string {
+    const quoted = token[0] === '"' || token[0] === '`';
+    return keepUnquotedCase && !quoted ? token : stripIdentifierQuotes(token);
 }
 
 // Isolate the FROM/JOIN section of a SQL statement so clause keywords
@@ -53,7 +61,11 @@ const extractFromSection = (sql: string): string => {
 const targetTablePattern =
     /(?<!\b(?:for|key)\s+)\b(?:insert(?:\s+ignore)?(?:\s+into)?|replace(?:\s+into)?|update)\s+("(?:[^"]|"")*"|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_]*)(?:\.("(?:[^"]|"")*"|`[^`]+`|[a-zA-Z_][a-zA-Z0-9_]*))?(?:\s+(?:as\s+)?("(?:[^"]|"")*"|`[^`]+`|(?!(?:set|where|values?|select|partition|left|right|inner|outer|cross|natural|full|join|using|order|group|limit|returning)\b)[a-zA-Z_][a-zA-Z0-9_]*))?/gi;
 
-const collectTargetTables = (sql: string, tableMap: Map<string, ParsedTableRef>): void => {
+const collectTargetTables = (
+    sql: string,
+    tableMap: Map<string, ParsedTableRef>,
+    keepUnquotedCase: boolean,
+): void => {
     let match;
     let matchCount = 0;
     const MAX_MATCHES = 5;
@@ -64,9 +76,9 @@ const collectTargetTables = (sql: string, tableMap: Map<string, ParsedTableRef>)
         const tableToken = match[2] ?? match[1];
         if (!tableToken) continue;
 
-        const tableName = stripIdentifierQuotes(tableToken);
-        const schema = schemaToken ? stripIdentifierQuotes(schemaToken) : undefined;
-        const alias = match[3] ? stripIdentifierQuotes(match[3]) : tableName;
+        const tableName = readName(tableToken, keepUnquotedCase);
+        const schema = schemaToken ? readName(schemaToken, keepUnquotedCase) : undefined;
+        const alias = stripIdentifierQuotes(match[3] ?? tableToken);
         tableMap.set(alias, {name: tableName, schema, qualifier: match[3] ?? tableToken});
     }
 };
@@ -75,14 +87,20 @@ const collectTargetTables = (sql: string, tableMap: Map<string, ParsedTableRef>)
 // comma-separated FROM, and the target tables of INSERT/REPLACE/UPDATE.
 // `fromListOnly` leaves the targets out: a target is a table of the statement,
 // but not one a join in its FROM list can reference.
+// `keepUnquotedCase` gives an unquoted table or schema name as written, for a
+// dialect that does not fold it (MySQL); by default it is lowercased, as
+// PostgreSQL reads it. The map is keyed in lower case either way.
 export const parseTablesFromQuery = (
     sql: string,
-    {fromListOnly = false}: {fromListOnly?: boolean} = {},
+    {
+        fromListOnly = false,
+        keepUnquotedCase = false,
+    }: {fromListOnly?: boolean; keepUnquotedCase?: boolean} = {},
 ): Map<string, ParsedTableRef> | null => {
     if (!sql || sql.length === 0) return null;
 
     const tableMap = new Map<string, ParsedTableRef>();
-    if (!fromListOnly) collectTargetTables(sql, tableMap);
+    if (!fromListOnly) collectTargetTables(sql, tableMap, keepUnquotedCase);
 
     const fromSection = extractFromSection(sql);
     if (!fromSection) return tableMap.size > 0 ? tableMap : null;
@@ -98,10 +116,10 @@ export const parseTablesFromQuery = (
         const tableToken = match[2] ?? match[1];
         if (!tableToken) continue;
 
-        const tableName = stripIdentifierQuotes(tableToken);
-        const schema = schemaToken ? stripIdentifierQuotes(schemaToken) : undefined;
+        const tableName = readName(tableToken, keepUnquotedCase);
+        const schema = schemaToken ? readName(schemaToken, keepUnquotedCase) : undefined;
         const aliasToken = match[3];
-        const alias = aliasToken ? stripIdentifierQuotes(aliasToken) : tableName;
+        const alias = stripIdentifierQuotes(aliasToken ?? tableToken);
         tableMap.set(alias, {name: tableName, schema, qualifier: aliasToken ?? tableToken});
     }
 
