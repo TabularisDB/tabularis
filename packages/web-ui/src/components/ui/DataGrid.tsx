@@ -807,6 +807,7 @@ export const DataGrid = React.memo(function DataGrid({
     );
     // Where a pointer last moved the focus to, consumed by the reveal effect so a
     // click can be told apart from keyboard navigation.
+    const [pointerClick, setPointerClick] = useState(0);
     const pointerRevealRef = useRef<{rowIndex: number; colIndex: number} | null>(null);
     const [jumpToColumnOpen, setJumpToColumnOpen] = useState(false);
     // The selection "Edit selection → Set to value…" is asking a value for.
@@ -1234,6 +1235,8 @@ export const DataGrid = React.memo(function DataGrid({
                 setFocusedCell({rowIndex, colIndex});
                 setCellRange(null);
             }
+            // The same cell can be clipped again after scrolling away.
+            setPointerClick((previous) => previous + 1);
             updateSelection(new Set());
             setSelectedColIndices(new Set());
         },
@@ -5080,10 +5083,13 @@ export const DataGrid = React.memo(function DataGrid({
     // row (both layouts), the row-number gutter and frozen columns (normal), or
     // the field labels and frozen fields (transposed).
     const getRevealBounds = useCallback(
-        (parent: HTMLElement) => {
+        (parent: HTMLElement, colIndex: number) => {
             const view = parent.getBoundingClientRect();
-            const right = view.left + parent.clientWidth;
-            const bottom = view.top + parent.clientHeight;
+            const left = view.left + parent.clientLeft;
+            const top = view.top + parent.clientTop;
+            const pinned = frozenOffsets.has(colIndex);
+            const right = left + parent.clientWidth;
+            const bottom = top + parent.clientHeight;
             const header = parent.querySelector('thead');
             const headerHeight =
                 header && getComputedStyle(header).position === 'sticky'
@@ -5091,26 +5097,30 @@ export const DataGrid = React.memo(function DataGrid({
                     : 0;
             if (transposed) {
                 return {
-                    left: view.left + TRANSPOSED_FIELD_LABEL_WIDTH,
+                    pinnedX: false,
+                    pinnedY: pinned,
+                    left: left + transposedFieldLabelWidth,
                     right,
-                    top: view.top + frozenLayout.scrollPadding,
+                    top: top + frozenLayout.scrollPadding,
                     bottom,
                 };
             }
             const gutter = parent.querySelector('thead th:first-child');
             return {
+                pinnedX: pinned,
+                pinnedY: false,
                 left:
                     frozenOffsets.size > 0
-                        ? view.left + frozenLayout.scrollPadding
+                        ? left + frozenLayout.scrollPadding
                         : gutter && getComputedStyle(gutter).position === 'sticky'
                           ? gutter.getBoundingClientRect().right
-                          : view.left,
+                          : left,
                 right,
-                top: view.top + headerHeight,
+                top: top + headerHeight,
                 bottom,
             };
         },
-        [transposed, frozenLayout.scrollPadding, frozenOffsets],
+        [transposed, transposedFieldLabelWidth, frozenLayout.scrollPadding, frozenOffsets],
     );
     // The virtualizer covers the record axis (horizontal in transpose); the
     // cell covers the other. Read the current geometry without reacting to it.
@@ -5146,7 +5156,6 @@ export const DataGrid = React.memo(function DataGrid({
             let frame = 0;
             let mountFrames = 0;
             let corrections = 0;
-            let revealed = false;
             // The virtualizer only owns rows outside its rendered window. Asking
             // it to scroll to a row that is already mounted is a no-op for the
             // grid but not for TanStack Virtual: `scrollToIndex` starts a
@@ -5175,32 +5184,25 @@ export const DataGrid = React.memo(function DataGrid({
                     if (mountFrames++ < 2) frame = requestAnimationFrame(settle);
                     return;
                 }
-                if (!revealed) {
-                    revealed = true;
+                // Fall back to the native reveal when layout is unavailable.
+                if (!parent.clientWidth || !parent.clientHeight) {
                     selectionRevealRef.current.scrollCellIntoView(cell);
+                    return;
                 }
-                // No trustworthy geometry to correct against: a hidden tab, a
-                // test environment without layout, or no relative scrolling.
-                if (!parent.clientWidth || !parent.clientHeight) return;
-                if (typeof parent.scrollBy !== 'function') return;
-                // Engines that snap scroll offsets to device pixels (WebKitGTK
-                // below a 1.0 device scale) land a pixel or two short of the
-                // requested position. Measure where the cell actually ended up
-                // and close the gap; a few passes settle one device pixel.
-                const bounds = selectionRevealRef.current.getRevealBounds(parent);
+                const bounds = selectionRevealRef.current.getRevealBounds(parent, colIndex);
                 const rect = cell.getBoundingClientRect();
-                const dx = getNearestRevealDelta(rect.left, rect.right, bounds.left, bounds.right);
-                const dy = getNearestRevealDelta(rect.top, rect.bottom, bounds.top, bounds.bottom);
+                const dx = bounds.pinnedX
+                    ? 0
+                    : getNearestRevealDelta(rect.left, rect.right, bounds.left, bounds.right);
+                const dy = bounds.pinnedY
+                    ? 0
+                    : getNearestRevealDelta(rect.top, rect.bottom, bounds.top, bounds.bottom);
                 if (dx === 0 && dy === 0) return;
-                // `scrollBy` rather than assigning `scrollLeft`/`scrollTop`: the
-                // absolute offset can map backwards at a fractional scale, while
-                // a relative scroll always moves toward the request. The extra
-                // pixel covers an engine that ignores a sub-pixel request; the
-                // next pass then sees the cell inside and stops.
-                parent.scrollBy({
-                    left: dx === 0 ? 0 : dx + Math.sign(dx),
-                    top: dy === 0 ? 0 : dy + Math.sign(dy),
-                });
+                // WebKitGTK snaps both axes even for scrollBy({left: 0}).
+                // Write only the clipped axis, then remeasure. The extra pixel
+                // covers fractional offsets rounded down by the engine.
+                if (dx !== 0) parent.scrollLeft += Math.sign(dx) * (Math.ceil(Math.abs(dx)) + 1);
+                if (dy !== 0) parent.scrollTop += Math.sign(dy) * (Math.ceil(Math.abs(dy)) + 1);
                 if (corrections++ < 3) frame = requestAnimationFrame(settle);
             };
             frame = requestAnimationFrame(settle);
@@ -5237,6 +5239,7 @@ export const DataGrid = React.memo(function DataGrid({
         revealRow,
         revealCol,
         duplicateKeyMove,
+        pointerClick,
         transposed,
         isFindBarFocused,
         runSelectionReveal,

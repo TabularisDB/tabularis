@@ -161,8 +161,9 @@ function installScrollPosition(grid: HTMLElement) {
     Object.defineProperty(grid, 'scrollBy', {
         configurable: true,
         value: (options: ScrollToOptions) => {
-            if (options.left) scrollLeft = snap(scrollLeft + options.left);
-            if (options.top) scrollTop = snap(scrollTop + options.top);
+            // WebKitGTK can round even the untouched axis down.
+            scrollLeft = snap(scrollLeft + (options.left ?? 0) - 0.1);
+            scrollTop = snap(scrollTop + (options.top ?? 0) - 0.1);
         },
     });
 }
@@ -253,6 +254,56 @@ describe('DataGrid focused-cell reveal on click', () => {
         expect(scrollToIndexMock).not.toHaveBeenCalled();
     });
 
+    it('reveals the focused cell again after scrolling it partly out of view', async () => {
+        scrollTop = 140;
+        mockLayout(false);
+        const {cell} = renderGrid();
+        fireEvent.click(cell(13, 0));
+        await settle();
+        scrollTop = 100;
+        fireEvent.click(cell(13, 0));
+        await settle();
+        expect(cellRect(cell(13, 0)).bottom).toBeLessThanOrEqual(VIEW.height);
+    });
+
+    it('counts the scrollport border when a row ends exactly at the client edge', async () => {
+        mockLayout(false);
+        const {grid, cell} = renderGrid();
+        Object.defineProperty(grid, 'clientTop', {value: 1});
+        scrollTop = HEADER + 14 * ROW - VIEW.height - 1;
+        const initial = scrollTop;
+        fireEvent.click(cell(13, 0));
+        await settle();
+        expect(scrollTop).toBe(initial);
+    });
+
+    it.each([false, true])(
+        'preserves the frozen axis while correcting clipping (transposed: %s)',
+        async (transposed) => {
+            mockLayout(transposed);
+            const {container, cell, getByText} = renderGrid({transposed});
+            fireEvent.contextMenu(container.querySelector('th[data-col-index="0"]')!);
+            fireEvent.click(
+                getByText(
+                    transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                ),
+            );
+            scrollTop = 100;
+            scrollLeft = 100;
+            const target = cell(transposed ? 4 : 13, 0);
+            expect(target).toHaveClass('sticky');
+            fireEvent.click(target);
+            await settle();
+            if (transposed) {
+                expect(scrollTop).toBe(100);
+                expect(cellRect(target).right).toBeLessThanOrEqual(VIEW.width);
+            } else {
+                expect(scrollLeft).toBe(100);
+                expect(cellRect(target).bottom).toBeLessThanOrEqual(VIEW.height);
+            }
+        },
+    );
+
     it('reveals a row hidden behind the sticky header', async () => {
         scrollTop = 80;
         mockLayout(false);
@@ -276,8 +327,7 @@ describe('DataGrid focused-cell reveal on click', () => {
 
         expect(scrollTop).toBe(100);
         expect(scrollToIndexMock).not.toHaveBeenCalled();
-        // The cell itself is still revealed (the cross axis stays cheap).
-        expect(scrollIntoView.mock.contexts).toContain(cell(5, 1));
+        expect(scrollIntoView).not.toHaveBeenCalled();
     });
 
     it('leaves the grid alone on click when the setting is off', async () => {
