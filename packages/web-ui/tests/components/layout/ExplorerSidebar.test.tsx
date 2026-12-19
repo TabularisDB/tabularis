@@ -46,8 +46,9 @@ vi.mock('@/hooks/useDatabaseObjectNavigation', () => ({
 vi.mock('@/hooks/useSecondaryWindows', () => ({
     useSecondaryWindows: () => ({openSchemaDiagram: vi.fn()}),
 }));
+const platformConfirm = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
-    usePlatformCapabilities: () => ({chooseInputFile: vi.fn()}),
+    usePlatformCapabilities: () => ({chooseInputFile: vi.fn(), confirm: platformConfirm}),
 }));
 const sidebarEvents = vi.hoisted(() => ({
     schemaChanged: new Set<(payload: {connectionId: string}) => void>(),
@@ -109,6 +110,23 @@ vi.mock('@/components/modals/CreateForeignKeyModal', () => ({
     ),
 }));
 
+// Stand-ins for the other dialogs that change a schema: one button reports success.
+vi.mock('@/components/modals/ModifyColumnModal', () => ({
+    ModifyColumnModal: ({onSuccess}: {onSuccess: () => void}) => (
+        <button onClick={onSuccess}>modify-column-success</button>
+    ),
+}));
+vi.mock('@/components/modals/CreateIndexModal', () => ({
+    CreateIndexModal: ({onSuccess}: {onSuccess: () => void}) => (
+        <button onClick={onSuccess}>create-index-success</button>
+    ),
+}));
+vi.mock('@/components/modals/CreateTableModal', () => ({
+    CreateTableModal: ({onSuccess}: {onSuccess: () => void}) => (
+        <button onClick={onSuccess}>create-table-success</button>
+    ),
+}));
+
 vi.mock('@/utils/autocomplete', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/utils/autocomplete')>();
     return {...actual, clearAutocompleteCache: vi.fn()};
@@ -139,6 +157,9 @@ vi.mock('@/plugins/sandbox/SandboxedPluginFrame', () => ({
 const sidebarItemMocks = vi.hoisted(() => ({
     sidebarTableItemProps: [] as Array<Record<string, unknown>>,
     sidebarViewItemProps: [] as Array<Record<string, unknown>>,
+    sidebarSchemaItemProps: [] as Array<Record<string, unknown>>,
+    sidebarDatabaseItemProps: [] as Array<Record<string, unknown>>,
+    sidebarNestedDatabaseItemProps: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock('@/components/layout/sidebar/SidebarTableItem', async (importOriginal) => {
@@ -167,6 +188,56 @@ vi.mock('@/components/layout/sidebar/SidebarViewItem', async (importOriginal) =>
             return (
                 <actual.SidebarViewItem
                     {...(props as Parameters<typeof actual.SidebarViewItem>[0])}
+                />
+            );
+        },
+    };
+});
+
+// The grouped layouts hand their drop handlers to these items: record the props,
+// as for the table and view items above, so a test can call a handler directly.
+vi.mock('@/components/layout/sidebar/SidebarSchemaItem', async (importOriginal) => {
+    const actual =
+        await importOriginal<typeof import('@/components/layout/sidebar/SidebarSchemaItem')>();
+    return {
+        ...actual,
+        SidebarSchemaItem: (props: Record<string, unknown>) => {
+            sidebarItemMocks.sidebarSchemaItemProps.push(props);
+            return (
+                <actual.SidebarSchemaItem
+                    {...(props as Parameters<typeof actual.SidebarSchemaItem>[0])}
+                />
+            );
+        },
+    };
+});
+vi.mock('@/components/layout/sidebar/SidebarDatabaseItem', async (importOriginal) => {
+    const actual =
+        await importOriginal<typeof import('@/components/layout/sidebar/SidebarDatabaseItem')>();
+    return {
+        ...actual,
+        SidebarDatabaseItem: (props: Record<string, unknown>) => {
+            sidebarItemMocks.sidebarDatabaseItemProps.push(props);
+            return (
+                <actual.SidebarDatabaseItem
+                    {...(props as Parameters<typeof actual.SidebarDatabaseItem>[0])}
+                />
+            );
+        },
+    };
+});
+vi.mock('@/components/layout/sidebar/SidebarNestedDatabaseItem', async (importOriginal) => {
+    const actual =
+        await importOriginal<
+            typeof import('@/components/layout/sidebar/SidebarNestedDatabaseItem')
+        >();
+    return {
+        ...actual,
+        SidebarNestedDatabaseItem: (props: Record<string, unknown>) => {
+            sidebarItemMocks.sidebarNestedDatabaseItemProps.push(props);
+            return (
+                <actual.SidebarNestedDatabaseItem
+                    {...(props as Parameters<typeof actual.SidebarNestedDatabaseItem>[0])}
                 />
             );
         },
@@ -811,6 +882,225 @@ describe('ExplorerSidebar — database object navigation', () => {
 
         expect(clearAutocompleteCache).toHaveBeenCalledTimes(1);
         expect(clearAutocompleteCache).not.toHaveBeenCalledWith('c2');
+    });
+
+    // Item 1 of the review of #1906. A change made from the explorer empties the
+    // completion caches of the connection it ran on, which is not always the one
+    // the explorer shows when the driver answers.
+    describe('completion caches after a change made in the explorer', () => {
+        const objects = {
+            tables: [{name: 'orders'}],
+            views: [],
+            routines: [],
+            triggers: [],
+            isLoaded: true,
+            isLoading: false,
+        };
+        type Kind = 'index' | 'foreign_key';
+        type Handlers = Record<string, (...args: unknown[]) => unknown>;
+        const drop = (handlers: Handlers | undefined, kind: Kind, ...scope: string[]) =>
+            kind === 'index'
+                ? handlers?.onDropIndex('orders', 'idx_orders', ...scope)
+                : handlers?.onDropForeignKey('orders', 'fk_orders_customer', ...scope);
+        /** Starts a drop whose handler then waits for the driver. */
+        const start = (handlers: Handlers | undefined, kind: Kind, ...scope: string[]) =>
+            act(() => {
+                void drop(handlers, kind, ...scope);
+            });
+
+        // One row per copy of the drop handlers: the state that renders the
+        // layout, and how the drop of an index or a foreign key is started in it.
+        const layouts: Array<[string, Record<string, unknown>, (kind: Kind) => unknown]> = [
+            [
+                'flat list',
+                {},
+                (kind) => start(sidebarItemMocks.sidebarTableItemProps.at(-1) as Handlers, kind),
+            ],
+            [
+                'schemas',
+                {
+                    activeCapabilities: {schemas: true},
+                    schemas: ['public'],
+                    selectedSchemas: ['public'],
+                    schemaDataMap: {public: objects},
+                },
+                (kind) => start(sidebarItemMocks.sidebarSchemaItemProps.at(-1) as Handlers, kind),
+            ],
+            [
+                'databases',
+                {
+                    activeCapabilities: {file_based: false, schemas: false},
+                    selectedDatabases: ['shop'],
+                    databaseDataMap: {shop: objects},
+                },
+                (kind) => start(sidebarItemMocks.sidebarDatabaseItemProps.at(-1) as Handlers, kind),
+            ],
+            [
+                'databases with schemas',
+                {
+                    activeCapabilities: {file_based: false, schemas: true},
+                    selectedDatabases: ['shop'],
+                    nestedDatabaseDataMap: {},
+                },
+                (kind) =>
+                    start(
+                        sidebarItemMocks.sidebarNestedDatabaseItemProps.at(-1) as Handlers,
+                        kind,
+                        'public',
+                        'shop',
+                    ),
+            ],
+            [
+                'context menu',
+                {},
+                (kind) => {
+                    const item = sidebarItemMocks.sidebarTableItemProps.at(-1) as Handlers;
+                    const name = kind === 'index' ? 'idx_orders' : 'fk_orders_customer';
+                    act(() => {
+                        item.onContextMenu(
+                            {preventDefault: () => undefined, clientX: 1, clientY: 1},
+                            kind,
+                            name,
+                            name,
+                            {tableName: 'orders'},
+                        );
+                    });
+                    fireEvent.click(
+                        screen.getByText(
+                            kind === 'index' ? 'sidebar.deleteIndex' : 'sidebar.deleteFk',
+                        ),
+                    );
+                },
+            ],
+        ];
+        const drops = layouts.flatMap(([layout, state, startDrop]) =>
+            (['index', 'foreign_key'] as const).map(
+                (kind) => [layout, kind, state, startDrop] as const,
+            ),
+        );
+
+        beforeEach(() => {
+            for (const props of Object.values(sidebarItemMocks)) props.length = 0;
+        });
+
+        it.each(drops)(
+            '%s, a dropped %s: empties them for its connection when the explorer has moved on',
+            async (_layout, kind, state, startDrop) => {
+                const command = kind === 'index' ? 'drop_index_action' : 'drop_foreign_key_action';
+                let finishDrop: () => void = () => undefined;
+                platformConfirm.mockResolvedValue(true);
+                vi.mocked(invoke).mockImplementation((called) =>
+                    called === command
+                        ? new Promise<void>((resolve) => {
+                              finishDrop = resolve;
+                          })
+                        : Promise.resolve(undefined),
+                );
+                vi.mocked(useDatabase).mockReturnValue({
+                    ...databaseState,
+                    ...state,
+                } as unknown as ReturnType<typeof useDatabase>);
+                const {rerender} = renderSidebar();
+
+                startDrop(kind);
+                await waitFor(() =>
+                    expect(
+                        vi.mocked(invoke).mock.calls.find(([called]) => called === command)?.[1],
+                    ).toMatchObject({connectionId: 'c1', table: 'orders'}),
+                );
+                expect(clearAutocompleteCache).not.toHaveBeenCalled();
+
+                // The explorer moves to `c2` before the driver answers for `c1`.
+                vi.mocked(useDatabase).mockReturnValue({
+                    ...databaseState,
+                    ...state,
+                    activeConnectionId: 'c2',
+                    connectionDataMap: {c2: {}},
+                } as unknown as ReturnType<typeof useDatabase>);
+                rerender(sidebar());
+                expect(clearAutocompleteCache).not.toHaveBeenCalled();
+
+                await act(async () => {
+                    finishDrop();
+                });
+                await waitFor(() => expect(clearAutocompleteCache).toHaveBeenCalled());
+                expect(clearAutocompleteCache).toHaveBeenCalledWith('c1');
+                expect(clearAutocompleteCache).not.toHaveBeenCalledWith('c2');
+            },
+        );
+
+        it('empties them once for a drop that finds the explorer where it was', async () => {
+            platformConfirm.mockResolvedValue(true);
+            vi.mocked(invoke).mockResolvedValue(undefined);
+            renderSidebar();
+
+            await act(async () => {
+                await drop(
+                    sidebarItemMocks.sidebarTableItemProps.at(-1) as Handlers,
+                    'foreign_key',
+                );
+            });
+
+            await waitFor(() => expect(clearAutocompleteCache).toHaveBeenCalledTimes(1));
+            expect(clearAutocompleteCache).toHaveBeenCalledWith('c1');
+        });
+
+        // The dialogs and the refresh after a new table have no red state on
+        // `main`: they pin that each of these still empties the caches.
+        it.each([
+            [
+                'a column added',
+                () =>
+                    (sidebarItemMocks.sidebarTableItemProps.at(-1) as Handlers).onAddColumn(
+                        'orders',
+                    ),
+                'modify-column-success',
+            ],
+            [
+                'an index created',
+                () =>
+                    (sidebarItemMocks.sidebarTableItemProps.at(-1) as Handlers).onAddIndex(
+                        'orders',
+                    ),
+                'create-index-success',
+            ],
+            [
+                'a table created',
+                () => fireEvent.click(screen.getByTitle('Create New Table')),
+                'create-table-success',
+            ],
+        ])('empties them after %s', async (_change, open, success) => {
+            renderSidebar();
+            act(() => {
+                open();
+            });
+            fireEvent.click(await screen.findByText(success));
+
+            await waitFor(() => expect(clearAutocompleteCache).toHaveBeenCalledTimes(1));
+            expect(clearAutocompleteCache).toHaveBeenCalledWith('c1');
+        });
+
+        it("leaves another connection's `schema-changed` to the provider", async () => {
+            sidebarEvents.schemaChanged.clear();
+            vi.mocked(useDatabase).mockReturnValue({
+                ...databaseState,
+                activeConnectionId: 'c2',
+                connectionDataMap: {c2: {}},
+            } as unknown as ReturnType<typeof useDatabase>);
+            renderSidebar();
+            const version = () =>
+                sidebarItemMocks.sidebarTableItemProps.at(-1)?.schemaVersion as number;
+            const before = version();
+
+            await act(async () => {
+                sidebarEvents.schemaChanged.forEach((handler) => handler({connectionId: 'c1'}));
+            });
+
+            // Expanded tables still read again; the caches of `c1` are the
+            // provider's to empty, and those of `c2` did not change.
+            expect(version()).toBe(before + 1);
+            expect(clearAutocompleteCache).not.toHaveBeenCalled();
+        });
     });
 
     describe('Import from Clipboard', () => {

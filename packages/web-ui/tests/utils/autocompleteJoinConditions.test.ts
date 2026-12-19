@@ -2,6 +2,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {
     clearAutocompleteCache,
     FOREIGN_KEY_WAIT_MS,
+    getTableColumns,
     registerSqlAutocomplete,
 } from '@/utils/autocomplete';
 import {analyzeSqlContext} from '@/utils/sqlContext';
@@ -252,6 +253,11 @@ interface HarnessOptions {
     /** Answer `get_columns` for these tables only after this many milliseconds. */
     columnDelayMs?: Record<string, number>;
     /**
+     * What `get_columns` does for these tables, call by call, instead of answering
+     * with their columns: `'fail'` rejects, `'malformed'` answers with no list.
+     */
+    columnFaults?: Record<string, Array<'fail' | 'malformed'>>;
+    /**
      * With the default `match` the provider flags every list opened at an empty
      * word as incomplete; `upper` leaves the flag to the rules under test.
      */
@@ -265,6 +271,9 @@ type CompletionResult = {suggestions: Suggestion[]; incomplete?: boolean};
 const createHarness = (options: HarnessOptions = {}) => {
     const foreignKeys = options.foreignKeys ?? FOREIGN_KEYS;
     const calls: Call[] = [];
+    const columnFaults = Object.fromEntries(
+        Object.entries(options.columnFaults ?? {}).map(([table, faults]) => [table, [...faults]]),
+    );
     const client = {
         call: async (command: string, request: {tableName?: string; schema?: string}) => {
             const tableName = request?.tableName ?? '';
@@ -272,6 +281,9 @@ const createHarness = (options: HarnessOptions = {}) => {
             if (command === 'get_columns') {
                 const delay = options.columnDelayMs?.[tableName];
                 if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+                const fault = columnFaults[tableName]?.shift();
+                if (fault === 'fail') throw new Error('Method not found: get_columns');
+                if (fault === 'malformed') return null;
                 return COLUMNS[tableName] ?? [];
             }
             if (command === 'get_foreign_keys') {
@@ -279,13 +291,15 @@ const createHarness = (options: HarnessOptions = {}) => {
                     typeof options.foreignKeyDelayMs === 'object'
                         ? options.foreignKeyDelayMs[tableName]
                         : options.foreignKeyDelayMs;
-                if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-                if (options.failForeignKeys) throw new Error('Method not found: get_foreign_keys');
-                return (
+                // Read when the call is made, as a driver reads the catalog: a
+                // slow answer describes the schema as it was when it was asked.
+                const rows =
                     foreignKeys[`${request?.schema ?? ''}.${tableName}`] ??
                     foreignKeys[tableName] ??
-                    []
-                );
+                    [];
+                if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+                if (options.failForeignKeys) throw new Error('Method not found: get_foreign_keys');
+                return rows;
             }
             return [];
         },
@@ -317,6 +331,7 @@ const createHarness = (options: HarnessOptions = {}) => {
 
     return {
         calls,
+        client,
         foreignKeyCalls: () =>
             calls.filter((c) => c.command === 'get_foreign_keys').map((c) => c.tableName),
         columnCalls: () => calls.filter((c) => c.command === 'get_columns').map((c) => c.tableName),
@@ -936,6 +951,48 @@ describe('join conditions from foreign keys', () => {
                 expect(harness.foreignKeyCalls()).toHaveLength(4);
             });
 
+            // Item 2 of the review of #1906: the test above has no second request
+            // before the old answer lands, so it passes with the identity check
+            // weakened to `foreignKeyLookups.has(cacheKey)`. This one does not.
+            it('does not let an overtaken lookup answer for the one started after the clear', async () => {
+                const foreignKeys = {...FOREIGN_KEYS};
+                const harness = createHarness({
+                    foreignKeys,
+                    foreignKeyDelayMs: 10_000,
+                    keywordCase: 'upper',
+                });
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(first.result).toBeDefined();
+
+                // The key is dropped and the caches are cleared while the driver
+                // is still answering with the key.
+                foreignKeys.orders = [];
+                clearAutocompleteCache('conn1');
+
+                // A second request starts new lookups, a second after the clear.
+                await vi.advanceTimersByTimeAsync(1_000);
+                const second = start(harness);
+                await vi.advanceTimersByTimeAsync(FOREIGN_KEY_WAIT_MS);
+                expect(second.result).toBeDefined();
+                expect(harness.foreignKeyCalls()).toHaveLength(4);
+
+                // The first lookups answer with the dropped key; the new ones are
+                // still running, and theirs is the answer to wait for.
+                await vi.advanceTimersByTimeAsync(8_500);
+                const third = await harness.request(sql);
+                expect(conditions(third.suggestions)).toEqual([]);
+                expect(third.incomplete).toBe(true);
+                expect(harness.foreignKeyCalls()).toHaveLength(4);
+
+                // The new lookups answer: no key, and nothing is read again.
+                await vi.advanceTimersByTimeAsync(2_000);
+                const fourth = await harness.request(sql);
+                expect(conditions(fourth.suggestions)).toEqual([]);
+                expect(fourth.incomplete).toBeUndefined();
+                expect(harness.foreignKeyCalls()).toHaveLength(4);
+            });
+
             it("keeps the answer when another connection's cache is cleared", async () => {
                 const harness = createHarness({foreignKeyDelayMs: 10_000});
                 start(harness);
@@ -1054,6 +1111,158 @@ describe('join conditions from foreign keys', () => {
                 expect(state.result).toBeDefined();
                 expect(conditions(state.result!.suggestions)).toEqual([]);
                 expect(state.result!.incomplete).toBe(true);
+            });
+
+            // Item 3 of the review of #1906: the primary-key read is not shared
+            // between requests, so each keystroke while it runs sends another.
+            it('reads a primary key once while requests keep coming', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({
+                    columnDelayMs: {customers: 10_000},
+                    keywordCase: 'upper',
+                });
+                for (let keystroke = 0; keystroke < 3; keystroke++) {
+                    void harness.request(longJoin);
+                    await vi.advanceTimersByTimeAsync(1_000);
+                }
+                expect(harness.columnCalls().filter((t) => t === 'customers')).toEqual([
+                    'customers',
+                ]);
+            });
+
+            // The same read behind the column list, which is older than #1767
+            // ("Same as the column list on main").
+            it('reads a table of the column list once while requests keep coming', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({columnDelayMs: {orders: 10_000}});
+                for (let keystroke = 0; keystroke < 3; keystroke++) {
+                    void harness.request('SELECT * FROM orders o WHERE ');
+                    await vi.advanceTimersByTimeAsync(1_000);
+                }
+                expect(harness.columnCalls()).toEqual(['orders']);
+            });
+
+            // Not in the review: #1906 lists it under "Not included". A column
+            // read that a cache clear overtook is cached when it answers.
+            it('does not keep the columns of a read that a cache clear overtook', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({
+                    columnDelayMs: {customers: 10_000},
+                    keywordCase: 'upper',
+                });
+                void harness.request(longJoin);
+                await vi.advanceTimersByTimeAsync(1_000);
+
+                // The schema changes while the driver is still answering.
+                clearAutocompleteCache('conn1');
+                await vi.advanceTimersByTimeAsync(10_000);
+
+                // What came back describes the table before the clear: read again.
+                const state: {result?: CompletionResult} = {};
+                void harness.request(longJoin).then((result) => {
+                    state.result = result;
+                });
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(state.result).toBeDefined();
+                expect(harness.columnCalls().filter((t) => t === 'customers')).toHaveLength(2);
+                expect(conditions(state.result!.suggestions)).toEqual([]);
+                expect(state.result!.incomplete).toBe(true);
+            });
+
+            // The gap of item 2 again, for the column reads: the test above has no
+            // request between the clear and the late answer, so it passes with
+            // the check weakened to "a read of this table is running".
+            it('does not let an overtaken column read answer for the one started after the clear', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({
+                    columnDelayMs: {customers: 10_000},
+                    keywordCase: 'upper',
+                });
+                const customerReads = () =>
+                    harness.columnCalls().filter((t) => t === 'customers').length;
+                void harness.request(longJoin);
+                await vi.advanceTimersByTimeAsync(1_000);
+
+                // The schema changes, and a second request reads `customers` again.
+                clearAutocompleteCache('conn1');
+                await vi.advanceTimersByTimeAsync(1_000);
+                void harness.request(longJoin);
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(customerReads()).toBe(2);
+
+                // The first read answers; the second is still running, and its
+                // answer is the one to wait for.
+                await vi.advanceTimersByTimeAsync(7_500);
+                const state: {result?: CompletionResult} = {};
+                void harness.request(longJoin).then((result) => {
+                    state.result = result;
+                });
+                await vi.advanceTimersByTimeAsync(500);
+                expect(state.result).toBeDefined();
+                expect(conditions(state.result!.suggestions)).toEqual([]);
+                expect(state.result!.incomplete).toBe(true);
+                expect(customerReads()).toBe(2);
+
+                // The second read answers: the key is known and nothing is read again.
+                await vi.advanceTimersByTimeAsync(2_000);
+                const last = await harness.request(longJoin);
+                expect(conditions(last.suggestions)).toEqual(['r.customer_id = c.id']);
+                expect(customerReads()).toBe(2);
+            });
+
+            // A read that gave no columns is not kept, running or cached.
+            it.each(['fail', 'malformed'] as const)(
+                'reads again after a read that ended in "%s"',
+                async (fault) => {
+                    const harness = createHarness({
+                        columnFaults: {customers: [fault]},
+                        keywordCase: 'upper',
+                    });
+                    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+                    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+                    const first = await harness.request(longJoin);
+                    expect(conditions(first.suggestions)).toEqual([]);
+
+                    const second = await harness.request(longJoin);
+                    expect(conditions(second.suggestions)).toEqual(['r.customer_id = c.id']);
+                    expect(harness.columnCalls().filter((t) => t === 'customers')).toHaveLength(2);
+                },
+            );
+
+            // SQL diagnostics read columns with a maximum age, so that an error
+            // never rests on columns from before a DDL statement.
+            it('shares a running read only with a caller it is recent enough for', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({columnDelayMs: {customers: 10_000}});
+                const read = (maxAgeMs?: number) =>
+                    getTableColumns(
+                        harness.client,
+                        'conn1',
+                        'customers',
+                        undefined,
+                        undefined,
+                        maxAgeMs,
+                    );
+
+                const first = read();
+                await vi.advanceTimersByTimeAsync(6_000);
+                // That read began 6 s ago: too old for a caller that accepts 5 s.
+                const second = read(5_000);
+                expect(harness.columnCalls()).toHaveLength(2);
+
+                // The newer read is shared, with and without a maximum age.
+                await vi.advanceTimersByTimeAsync(1_000);
+                const third = read(5_000);
+                const fourth = read();
+                expect(harness.columnCalls()).toHaveLength(2);
+
+                await vi.advanceTimersByTimeAsync(20_000);
+                const answers = await Promise.all([first, second, third, fourth]);
+                expect(answers.map((columns) => columns.length)).toEqual([2, 2, 2, 2]);
+                // An answer was kept: a later caller reads nothing.
+                await read();
+                expect(harness.columnCalls()).toHaveLength(2);
             });
         });
 
