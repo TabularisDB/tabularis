@@ -2676,6 +2676,7 @@ impl MysqlDriver {
                     triggers: true,
                     user_management: true,
                     server_sessions: true,
+                    server_session_cancel: true,
                     server_session_blocking_chains: true,
                     supports_ssl: true,
                     unix_socket: true,
