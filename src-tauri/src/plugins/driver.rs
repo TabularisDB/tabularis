@@ -4869,6 +4869,25 @@ mod tests {
             .await
             .expect("get_tables must fall back to the postgres maintenance db");
     }
+
+    #[tokio::test]
+    async fn cancel_server_session_refuses_when_capability_is_false() {
+        let mut driver = test_driver(|request| {
+            panic!("unexpected RPC call when server_session_cancel is false: {request:?}");
+        });
+        driver.manifest.capabilities.server_sessions = true;
+        driver.manifest.capabilities.server_session_cancel = false;
+
+        let params = test_connection_params();
+        let err = driver
+            .cancel_server_session(&params, "55")
+            .await
+            .expect_err("cancel_server_session must fail when server_session_cancel is false");
+        assert!(
+            err.contains("Query-only cancellation is not supported"),
+            "unexpected error: {err}"
+        );
+    }
 }
 
 #[cfg(test)]

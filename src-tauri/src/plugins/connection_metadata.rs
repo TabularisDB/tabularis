@@ -69,7 +69,6 @@ impl ConnectionCapabilityOverrides {
             triggers,
             user_management,
             server_sessions,
-            server_session_cancel,
             server_session_blocking_chains,
             routine_management,
             identifier_quote,
@@ -85,8 +84,10 @@ impl ConnectionCapabilityOverrides {
         if let Some(dialect) = self.sql_dialect {
             result.sql_dialect = Some(dialect);
         }
-        // Discovery cannot lift a manifest-level read-only restriction.
+        // Discovery cannot lift a manifest-level read-only or cancel restriction.
         result.readonly = base.readonly || self.readonly.unwrap_or(false);
+        result.server_session_cancel =
+            base.server_session_cancel && self.server_session_cancel.unwrap_or(true);
         if let Some(quote) = &self.identifier_quote {
             if !matches!(quote.as_str(), "\"" | "`") {
                 return Err(

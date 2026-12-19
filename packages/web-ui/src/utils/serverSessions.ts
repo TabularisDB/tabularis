@@ -67,7 +67,8 @@ export function truncateSessionQuery(
 }
 
 export function supportsServerSessionCancel(
-    capabilities: Pick<DriverCapabilities, 'server_sessions' | 'server_session_cancel'> | null | undefined,
+    capabilities:
+        Pick<DriverCapabilities, 'server_sessions' | 'server_session_cancel'> | null | undefined,
 ): boolean {
     if (!capabilities?.server_sessions) return false;
     return capabilities.server_session_cancel !== false;

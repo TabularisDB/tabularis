@@ -270,11 +270,7 @@ describe('ServerSessionsView blocking chains', () => {
         );
 
         await screen.findByText('SELECT * FROM dbo.orders');
-        expect(
-            screen.queryByRole('button', {name: 'serverSessions.cancelQuery'}),
-        ).toBeNull();
-        expect(
-            screen.getByRole('button', {name: 'serverSessions.terminateSession'}),
-        ).toBeTruthy();
+        expect(screen.queryByRole('button', {name: 'serverSessions.cancelQuery'})).toBeNull();
+        expect(screen.getByRole('button', {name: 'serverSessions.terminateSession'})).toBeTruthy();
     });
 });

@@ -117,7 +117,8 @@ An abbreviated response:
 retain their manifest values. An explicit `false` replaces `true`, and an empty
 type list or mapping replaces the static collection. Type mappings use uppercase
 keys, just like the manifest. `readonly: false` cannot lift a manifest-level
-read-only restriction.
+read-only restriction, and `server_session_cancel: true` cannot lift a
+manifest-level `server_session_cancel: false`.
 
 The allowed capability overrides are:
 

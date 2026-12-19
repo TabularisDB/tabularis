@@ -666,13 +666,17 @@ export function ServerSessionsView({
                                                         }
                                                         title={
                                                             readOnly
-                                                                ? t('serverSessions.readOnlyBlocked')
+                                                                ? t(
+                                                                      'serverSessions.readOnlyBlocked',
+                                                                  )
                                                                 : t('serverSessions.cancelQuery')
                                                         }
                                                         className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-warning/30 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 disabled:pointer-events-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                                     >
                                                         <Square size={11} />
-                                                        <span>{t('serverSessions.cancelQuery')}</span>
+                                                        <span>
+                                                            {t('serverSessions.cancelQuery')}
+                                                        </span>
                                                     </button>
                                                 )}
                                                 <button
