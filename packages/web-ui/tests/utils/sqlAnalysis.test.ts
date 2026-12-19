@@ -178,6 +178,29 @@ describe('sqlAnalysis utils', () => {
             );
         });
 
+        // MySQL keeps the case of an unquoted name, and holds `Clients` and
+        // `clients` as two tables where its file system tells them apart.
+        it('keeps an unquoted name as written when asked to', () => {
+            const r = parseTablesFromQuery('SELECT * FROM Shop.Clients C JOIN Deals ON 1 = 1', {
+                keepUnquotedCase: true,
+            });
+            // The map is still keyed by the alias, or the table name, in lower case.
+            expect(r?.get('c')).toEqual({name: 'Clients', schema: 'Shop', qualifier: 'C'});
+            expect(r?.get('deals')).toEqual({name: 'Deals', qualifier: 'Deals'});
+            expect(
+                parseTablesFromQuery('UPDATE Clients SET ', {keepUnquotedCase: true})?.get(
+                    'clients',
+                ),
+            ).toEqual({name: 'Clients', qualifier: 'Clients'});
+
+            // Without the option it is lowercased, as PostgreSQL reads it.
+            expect(parseTablesFromQuery('SELECT * FROM Shop.Clients C')?.get('c')).toEqual({
+                name: 'clients',
+                schema: 'shop',
+                qualifier: 'C',
+            });
+        });
+
         it('should extract PostgreSQL double-quoted table with alias', () => {
             const result = parseTablesFromQuery('SELECT ael. FROM "AccountEventLog" ael');
             expect(result?.get('ael')?.name).toBe('AccountEventLog');
