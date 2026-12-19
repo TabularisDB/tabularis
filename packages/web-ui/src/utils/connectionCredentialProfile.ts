@@ -85,6 +85,12 @@ export function isProvablyPrePersistenceConnectionSaveError(error: unknown): boo
     if (/^Invalid environment:/i.test(message)) {
         return true;
     }
+    if (
+        message ===
+        'The connection changed. Close the editor and reload the connection before saving.'
+    ) {
+        return true;
+    }
     return false;
 }
 

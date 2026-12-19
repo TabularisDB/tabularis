@@ -317,6 +317,8 @@ export interface SaveConnectionRequest {
 
 export interface UpdateConnectionRequest extends SaveConnectionRequest {
     id: string;
+    /** Redacted snapshot from the list when recovering a missing password. */
+    expectedConnection?: SavedConnection;
 }
 
 interface ConnectionIdRequest {
