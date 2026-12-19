@@ -1749,5 +1749,82 @@ describe('join conditions from foreign keys', () => {
             await harness.complete('SELECT * FROM Clients c WHERE ');
             expect(harness.columnCalls().sort()).toEqual(['Clients', 'clients']);
         });
+
+        // Not from the review of #1906. In `FROM invoices i, orders o JOIN
+        // customers c ON` PostgreSQL and MySQL join `o` to `c` first: a comma
+        // binds looser than JOIN there, and the ON cannot name `i`. Both reject
+        // `c.id = i.customer_id`. SQLite and GoogleSQL read the list left to
+        // right and run it.
+        describe('a table that a comma separates from the join', () => {
+            const sql = 'SELECT * FROM invoices i, orders o JOIN customers c ON ';
+            const postgres = pluginCapabilities({sql_dialect: 'postgres'});
+
+            it.each([
+                ['PostgreSQL', postgres],
+                ['the `postgres` driver id', 'postgres' as Driver],
+                ['MySQL', pluginCapabilities({sql_dialect: 'mysql', identifier_quote: '`'})],
+                ['the `mysql` driver id', 'mysql' as Driver],
+            ])('is not offered a condition on %s', async (_dialect, driver) => {
+                expect(conditions(await complete(sql, {driver}))).toEqual(['c.id = o.customer_id']);
+            });
+
+            // Engines that were not run keep what they have, and so does a
+            // connection whose dialect cannot be told.
+            it.each([
+                ['SQLite', 'sqlite' as Driver],
+                ['SQL Server', pluginCapabilities({sql_dialect: 'mssql'})],
+                ['Oracle', pluginCapabilities({sql_dialect: 'oracle'})],
+                ['a generic dialect', pluginCapabilities({sql_dialect: 'generic'})],
+                [
+                    'a dialect that only falls back to MySQL',
+                    pluginCapabilities({sql_dialect: 'mysql', sql_syntax: {extends: 'generic'}}),
+                ],
+                ['capabilities with no dialect', pluginCapabilities({})],
+                ['the bare `postgresql` plugin id', 'postgresql' as Driver],
+                ['no driver', null],
+            ])('still is on %s', async (_dialect, driver) => {
+                // Two conditions, each quoted as the dialect needs.
+                const offered = conditions(await complete(sql, {driver}));
+                expect(offered).toHaveLength(2);
+                expect(offered[0]).toMatch(/\bi\b/);
+                expect(offered[1]).toMatch(/\bo\b/);
+            });
+
+            it('keeps every table joined after the comma', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM invoices i, orders o ' +
+                        'JOIN order_items x ON x.order_id = o.id JOIN customers c ON ',
+                    {driver: postgres},
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+            });
+
+            it('reads a comma that follows a condition', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM orders o JOIN order_items x ON x.order_id = o.id, ' +
+                        'invoices i JOIN customers c ON ',
+                    {driver: postgres},
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = i.customer_id']);
+            });
+
+            it('reads a comma with no space after it', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM invoices i,orders o JOIN customers c ON ',
+                    {driver: postgres},
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+            });
+
+            it('leaves the commas of a select list and of parentheses alone', async () => {
+                const withCommas =
+                    'SELECT o.id, c.name FROM invoices i ' +
+                    'JOIN orders o ON o.id IN (1, 2) JOIN customers c ON ';
+                expect(conditions(await complete(withCommas, {driver: postgres}))).toEqual([
+                    'c.id = i.customer_id',
+                    'c.id = o.customer_id',
+                ]);
+            });
+        });
     });
 });
