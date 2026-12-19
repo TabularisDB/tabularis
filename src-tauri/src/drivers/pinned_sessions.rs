@@ -44,11 +44,19 @@ struct Pinned<C> {
 }
 
 /// A session's pinned connection, if any. Holding the guard serializes runs.
-pub struct Slot<C>(Option<Pinned<C>>);
+pub struct Slot<C> {
+    pinned: Option<Pinned<C>>,
+    /// The idle sweep rolled the session's transaction back, and the tab has
+    /// not been told: a Commit must fail rather than report success.
+    expired: bool,
+}
 
 impl<C> Default for Slot<C> {
     fn default() -> Self {
-        Self(None)
+        Self {
+            pinned: None,
+            expired: false,
+        }
     }
 }
 
@@ -56,37 +64,44 @@ impl<C> Slot<C> {
     /// Take the pinned connection; the caller must [`Slot::pin`] it again or
     /// end its transaction.
     pub fn take(&mut self) -> Option<C> {
-        self.0.take().map(|pinned| pinned.conn)
+        self.pinned.take().map(|pinned| pinned.conn)
     }
 
     /// The database the pinned connection is on, if one is pinned.
     pub fn database(&self) -> Option<&str> {
-        self.0.as_ref().map(|pinned| pinned.database.as_str())
+        self.pinned.as_ref().map(|pinned| pinned.database.as_str())
     }
 
     /// Borrow the pinned connection without unpinning it.
     pub fn conn_mut(&mut self) -> Option<&mut C> {
-        self.0.as_mut().map(|pinned| &mut pinned.conn)
+        self.pinned.as_mut().map(|pinned| &mut pinned.conn)
     }
 
     /// Mark the session as just used, so the idle sweep counts from now.
     pub fn touch(&mut self) {
-        if let Some(pinned) = self.0.as_mut() {
+        if let Some(pinned) = self.pinned.as_mut() {
             pinned.last_used = Instant::now();
         }
     }
 
     /// Pin `conn` on `database` until the tab ends its transaction.
     pub fn pin(&mut self, conn: C, database: String) {
-        self.0 = Some(Pinned {
+        self.expired = false;
+        self.pinned = Some(Pinned {
             conn,
             database,
             last_used: Instant::now(),
         });
     }
 
+    /// Whether the idle sweep rolled the transaction back since the tab last
+    /// asked. Asking clears it.
+    pub fn take_expired(&mut self) -> bool {
+        std::mem::take(&mut self.expired)
+    }
+
     fn idle_since(&self, now: Instant) -> Option<Duration> {
-        self.0
+        self.pinned
             .as_ref()
             .map(|pinned| now.duration_since(pinned.last_used))
     }
@@ -112,7 +127,7 @@ pub fn check_pinned_database(
 /// A pinned connection holds its transaction's locks until the tab ends it.
 /// A tab abandoned mid-transaction would hold them indefinitely, so a
 /// session untouched for this long is rolled back and released.
-const MAX_IDLE: Duration = Duration::from_secs(30 * 60);
+pub(crate) const MAX_IDLE: Duration = Duration::from_secs(30 * 60);
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -173,9 +188,11 @@ impl<C: PinnedConnection> PinnedSessions<C> {
                 };
                 if guard.idle_since(now).is_some_and(|idle| idle > max_idle) {
                     expired.extend(guard.take());
+                    guard.expired = true;
                 }
-                // Only the map holds it and nothing is pinned, so nobody waits on it.
-                guard.0.is_some() || Arc::strong_count(slot) > 1
+                // Kept while it holds something the tab still has to learn,
+                // or while a run waits on it.
+                guard.pinned.is_some() || guard.expired || Arc::strong_count(slot) > 1
             });
         }
         if expired.is_empty() {
@@ -195,7 +212,9 @@ impl<C: PinnedConnection> PinnedSessions<C> {
     /// Roll back and release the connection pinned to `session_id`, if any,
     /// after any run still in flight for it finishes.
     pub async fn release(&'static self, session_id: &str) {
-        if let Some(conn) = self.lock(session_id).await.take() {
+        let mut slot = self.lock(session_id).await;
+        slot.expired = false;
+        if let Some(conn) = slot.take() {
             log::info!("{}: releasing pinned session {session_id}", self.label);
             conn.discard().await;
         }
@@ -245,7 +264,7 @@ impl<C: PinnedConnection> PinnedSessions<C> {
                 conn.discard().await;
             }
         }
-        slot.0.is_some()
+        slot.pinned.is_some()
     }
 }
 

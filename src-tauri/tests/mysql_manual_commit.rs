@@ -135,23 +135,30 @@ where
     let schema = format!("tabularis_manual_{}", uuid::Uuid::new_v4().simple());
     params.database = DatabaseSelection::Single(schema.clone());
     // No IF NOT EXISTS: an unexpected collision must never grant ownership of another database.
-    for sql in [
-        format!("CREATE DATABASE {}", quoted(&schema)),
-        format!(
-            "CREATE TABLE {}.items (id INT PRIMARY KEY)",
+    admin
+        .execute(sqlx::raw_sql(&format!(
+            "CREATE DATABASE {}",
             quoted(&schema)
-        ),
-    ] {
+        )))
+        .await
+        .expect("create the fixture database");
+    // From here the database is ours, so a failed setup drops it too.
+    let outcome = AssertUnwindSafe(async {
         admin
-            .execute(sqlx::raw_sql(&sql))
+            .execute(sqlx::raw_sql(&format!(
+                "CREATE TABLE {}.items (id INT PRIMARY KEY)",
+                quoted(&schema)
+            )))
             .await
-            .expect("create the fixture database");
-    }
-    let fixture = Fixture {
-        params: params.clone(),
-        observer: connect(&options).await,
-    };
-    let outcome = AssertUnwindSafe(test(fixture)).catch_unwind().await;
+            .expect("create the fixture table");
+        let fixture = Fixture {
+            params: params.clone(),
+            observer: connect(&options).await,
+        };
+        test(fixture).await
+    })
+    .catch_unwind()
+    .await;
 
     // A failed test may leave a tab pinned: the pool would wait for its
     // connection, and the DROP for its transaction's locks.
@@ -526,6 +533,30 @@ async fn a_typed_autocommit_setting_does_not_outlast_its_statement() {
         assert!(open, "the next statement runs in Manual commit again");
         assert_eq!(fixture.committed_rows().await, 5);
         tab_session::rollback(tab).await.unwrap();
+        fixture
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn commit_ends_the_transaction_whatever_the_completion_type() {
+    with_fixture(|mut fixture| async move {
+        let tab = "manual-chain";
+        run(&fixture, "SET SESSION completion_type = CHAIN", manual(tab))
+            .await
+            .unwrap();
+        run(&fixture, "INSERT INTO items VALUES (1)", manual(tab))
+            .await
+            .unwrap();
+
+        tab_session::commit(tab).await.unwrap();
+
+        assert!(
+            !tab_session::in_transaction(tab).await,
+            "Commit does not chain a new transaction"
+        );
+        assert_eq!(fixture.committed_rows().await, 1);
         fixture
     })
     .await;

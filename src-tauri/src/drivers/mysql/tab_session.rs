@@ -131,6 +131,9 @@ impl SessionConn {
             .exec_within_query_timeout(params, query, limit, page, text);
         tokio::pin!(run);
         tokio::select! {
+            // The statement first, so a Stop never finds it unsent and then
+            // lets the wait below run it.
+            biased;
             outcome = &mut run => return outcome,
             () = stop.wait() => {}
         }
@@ -194,7 +197,7 @@ impl PinnedConnection for SessionConn {
             self.run.detach();
             return;
         }
-        let sql = "ROLLBACK";
+        let sql = ROLLBACK;
         match self.execute(sql).await {
             Ok(()) => self.return_to_pool().await,
             Err(failure) => {
@@ -268,9 +271,11 @@ impl Batch {
         };
         let schema = self.schema.as_deref();
         let database = run_database(&self.params, schema).to_string();
-        if let Some(slot) = slot.as_ref() {
+        if let Some(slot) = slot.as_mut() {
             // Before taking the connection, so its transaction stays intact.
             check_pinned_database(slot.database(), &database, "run")?;
+            // The run reports the tab's state afresh.
+            slot.take_expired();
         }
         let mut conn = match slot.as_mut().and_then(|slot| slot.take()) {
             Some(conn) => conn,
@@ -299,17 +304,22 @@ impl Batch {
         };
         let mut in_transaction = Some(conn.run.conn().in_transaction());
         for query in &self.queries {
-            if stop.requested() {
-                break;
-            }
             if self.manual_commit {
                 conn.start_manual_commit().await?;
+            }
+            // After the setup, which a Stop may have arrived during.
+            if stop.requested() {
+                break;
             }
             let start = Instant::now();
             let outcome = conn.run_statement(&statement, query, stop).await?;
             in_transaction = conn.in_transaction_after(outcome.is_ok()).await;
             // After a Stop nobody is left to read it.
             let _ = results.send(BatchStatementResult::from_outcome(start, outcome));
+            // The connection no longer answers: the rest cannot run on it.
+            if in_transaction.is_none() {
+                break;
+            }
         }
         Ok(in_transaction)
     }
@@ -379,14 +389,25 @@ pub async fn execute_query_in_session(
     }
 }
 
+/// Explicit about chaining, so a server's `completion_type` can neither open
+/// a new transaction nor close the connection.
+const ROLLBACK: &str = "ROLLBACK AND NO CHAIN NO RELEASE";
+
 /// Commit or roll back the transaction `session_id` holds, and give its
 /// connection back to the pool. A tab with no transaction has nothing to
-/// end. After a failure the connection stays pinned if the server still
-/// reports the transaction open.
-async fn end_transaction(session_id: &str, statement: &str) -> Result<(), String> {
+/// end, but a Commit fails when the idle sweep rolled the transaction back.
+/// After a failure the connection stays pinned if the server still reports
+/// the transaction open.
+async fn end_transaction(session_id: &str, statement: &str, commit: bool) -> Result<(), String> {
     let mut slot = SESSIONS.lock(session_id).await;
     let database = slot.database().unwrap_or_default().to_string();
     let Some(mut conn) = slot.take() else {
+        if slot.take_expired() && commit {
+            return Err(format!(
+                "The transaction was rolled back after {} minutes without activity.",
+                crate::drivers::pinned_sessions::MAX_IDLE.as_secs() / 60
+            ));
+        }
         return Ok(());
     };
     let ended = conn.execute(statement).await;
@@ -400,11 +421,11 @@ async fn end_transaction(session_id: &str, statement: &str) -> Result<(), String
 }
 
 pub async fn commit(session_id: &str) -> Result<(), String> {
-    end_transaction(session_id, "COMMIT").await
+    end_transaction(session_id, "COMMIT AND NO CHAIN NO RELEASE", true).await
 }
 
 pub async fn rollback(session_id: &str) -> Result<(), String> {
-    end_transaction(session_id, "ROLLBACK").await
+    end_transaction(session_id, ROLLBACK, false).await
 }
 
 /// Roll back and release the connection pinned to `session_id`, when its
@@ -447,10 +468,14 @@ impl PinnedRead {
         Some(conn.run.conn())
     }
 
-    /// End the read. `completed` is whether every row was read.
+    /// End the read. `completed` is whether every row was read. The
+    /// settling runs in a task of its own, so cancelling the export while it
+    /// waits cannot drop the connection and its transaction.
     pub(super) async fn finish(mut self, completed: bool) {
         if let Some(slot) = self.0.take() {
-            settle_read(slot, completed).await;
+            if let Err(error) = tokio::spawn(settle_read(slot, completed)).await {
+                log::warn!("MySQL: settling the tab after an export failed: {error}");
+            }
         }
     }
 }
@@ -473,21 +498,20 @@ impl Drop for PinnedRead {
     }
 }
 
-/// Leave the tab's connection as a read left it. A read that stopped early
-/// (an error, a full disk, a cancelled export) may still have rows on the
-/// way: the statement is stopped and the rest read off, then the connection
-/// stays pinned while its transaction is open.
+/// Leave the tab's connection as a read left it, pinned while its
+/// transaction is open. The exported SQL may have ended the transaction
+/// itself (a procedure that commits). A read that stopped early (an error,
+/// a full disk, a cancelled export) may still have rows on the way: the
+/// statement is stopped and the rest read off first.
 async fn settle_read(mut slot: OwnedMutexGuard<Slot>, completed: bool) {
-    if completed {
-        slot.touch();
-        return;
-    }
     let database = slot.database().unwrap_or_default().to_string();
     let Some(mut conn) = slot.take() else {
         return;
     };
-    conn.run.killer().kill_query().await;
-    let in_transaction = conn.in_transaction_after(false).await;
+    if !completed {
+        conn.run.killer().kill_query().await;
+    }
+    let in_transaction = conn.in_transaction_after(completed).await;
     conn.settle(Some(&mut *slot), in_transaction, database)
         .await;
 }

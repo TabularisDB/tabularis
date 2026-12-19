@@ -10,6 +10,15 @@ impl PinnedConnection for Fake {
     }
 }
 
+/// Make the pinned session look idle for a while, so a zero idle limit
+/// expires it whatever the clock's resolution.
+fn backdate<C>(slot: &mut Slot<C>) {
+    let pinned = slot.pinned.as_mut().expect("a pinned session");
+    pinned.last_used = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .expect("a clock past its first second");
+}
+
 #[tokio::test]
 async fn a_second_run_for_the_same_session_waits_for_the_first() {
     static SESSIONS: PinnedSessions<Fake> = PinnedSessions::new("test");
@@ -63,9 +72,14 @@ async fn the_sweep_discards_only_sessions_idle_too_long() {
     SESSIONS.sweep_idle(Duration::from_secs(60)).await;
     assert!(SESSIONS.is_pinned("idle").await, "not idle long enough yet");
 
+    backdate(&mut *SESSIONS.lock("idle").await);
     SESSIONS.sweep_idle(Duration::ZERO).await;
     assert_eq!(DISCARDED.load(Ordering::SeqCst), 1);
     assert!(!SESSIONS.is_pinned("idle").await);
+    assert!(
+        SESSIONS.lock("idle").await.take_expired(),
+        "the tab learns its transaction is gone"
+    );
 }
 
 #[tokio::test]
@@ -74,6 +88,7 @@ async fn the_sweep_keeps_a_session_a_run_holds() {
     static DISCARDED: AtomicUsize = AtomicUsize::new(0);
     let mut held = SESSIONS.lock("held").await;
     held.pin(Fake(&DISCARDED), "db".to_string());
+    backdate(&mut held);
 
     SESSIONS.sweep_idle(Duration::ZERO).await;
 
