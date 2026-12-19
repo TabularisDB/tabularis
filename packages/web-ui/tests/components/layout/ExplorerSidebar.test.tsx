@@ -1,6 +1,8 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {render, screen, fireEvent, waitFor, act, within} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
+import {PluginSlotProvider} from '@/contexts/PluginSlotProvider';
+import type {SlotContext} from '@/types/pluginSlots';
 import {ExplorerSidebar} from '@/components/layout/ExplorerSidebar';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useSavedQueries} from '@/hooks/useSavedQueries';
@@ -11,6 +13,7 @@ import {useDrivers} from '@/hooks/useDrivers';
 import {useEditor} from '@/hooks/useEditor';
 import {useSettings} from '@/hooks/useSettings';
 import {useDatabaseObjectNavigation} from '@/hooks/useDatabaseObjectNavigation';
+import {clearAutocompleteCache} from '@/utils/autocomplete';
 import {openEditor} from '@/utils/editorNavigation';
 import {FOLDERS_FILE_UNREADABLE} from '@/utils/savedQueryFolders';
 import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
@@ -19,6 +22,7 @@ import {tableTransferCommandStore} from '@/utils/tableTransferCommands';
 const translateMock = vi.hoisted(() => (key: string) => key);
 const toastSpy = vi.hoisted(() => vi.fn());
 
+vi.mock('i18next', () => ({default: {language: 'en', hasResourceBundle: () => true}}));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({t: translateMock}),
 }));
@@ -45,7 +49,18 @@ vi.mock('@/hooks/useSecondaryWindows', () => ({
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
     usePlatformCapabilities: () => ({chooseInputFile: vi.fn()}),
 }));
-const sidebarClient = {call: (command: string, request: unknown) => invoke(command, request)};
+const sidebarEvents = vi.hoisted(() => ({
+    schemaChanged: new Set<(payload: {connectionId: string}) => void>(),
+}));
+const sidebarClient = {
+    call: (command: string, request: unknown) => invoke(command, request),
+    subscribe: (event: string, handler: (payload: {connectionId: string}) => void) => {
+        if (event === 'schema-changed') sidebarEvents.schemaChanged.add(handler);
+        return Promise.resolve(() => {
+            sidebarEvents.schemaChanged.delete(handler);
+        });
+    },
+};
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => sidebarClient}));
 vi.mock('react-router-dom', () => ({useNavigate: () => vi.fn()}));
 vi.mock('@/utils/notebookStore', async (importOriginal) => {
@@ -87,9 +102,39 @@ vi.mock('@/components/modals/ClipboardImportModal', () => ({
     ),
 }));
 
+// Stand-in for the foreign-key dialog: one button reports a created key.
+vi.mock('@/components/modals/CreateForeignKeyModal', () => ({
+    CreateForeignKeyModal: ({onSuccess}: {onSuccess: () => void}) => (
+        <button onClick={onSuccess}>create-foreign-key-success</button>
+    ),
+}));
+
+vi.mock('@/utils/autocomplete', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/utils/autocomplete')>();
+    return {...actual, clearAutocompleteCache: vi.fn()};
+});
+
 // ExplorerSidebar pulls in many lucide icons; use the real module so every icon resolves
 // (the global setup mock only stubs a fixed subset).
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
+
+const pluginContext = vi.hoisted(() => vi.fn<(context: SlotContext) => void>());
+vi.mock('@/plugins/sandbox/SandboxedPluginFrame', () => ({
+    SandboxedPluginFrame: ({module, context}: {module: string; context: SlotContext}) => {
+        pluginContext(context);
+        const onClose = context.onClose;
+        return (
+            <button
+                type="button"
+                onClick={() => {
+                    if (typeof onClose === 'function') onClose();
+                }}
+            >
+                {module}
+            </button>
+        );
+    },
+}));
 
 const sidebarItemMocks = vi.hoisted(() => ({
     sidebarTableItemProps: [] as Array<Record<string, unknown>>,
@@ -132,16 +177,17 @@ const DISPLAY = 'could not connect: TLS handshake failed';
 const DEBUG = 'InvalidCertificate(UnknownIssuer)\n  caused by: certificate verify failed';
 const RAW_ERROR = `${DISPLAY}\n\n${DEBUG}`;
 
-const renderSidebar = () =>
-    render(
-        <ExplorerSidebar
-            sidebarWidth={280}
-            startResize={vi.fn()}
-            onCollapse={vi.fn()}
-            sidebarTab="structure"
-            onSidebarTabChange={vi.fn()}
-        />,
-    );
+const sidebar = () => (
+    <ExplorerSidebar
+        sidebarWidth={280}
+        startResize={vi.fn()}
+        onCollapse={vi.fn()}
+        sidebarTab="structure"
+        onSidebarTabChange={vi.fn()}
+    />
+);
+
+const renderSidebar = (wrapper?: typeof PluginSlotProvider) => render(sidebar(), {wrapper});
 
 describe('ExplorerSidebar — schema load error block', () => {
     const connect = vi.fn();
@@ -350,6 +396,146 @@ describe('ExplorerSidebar — database object navigation', () => {
         renderSidebar();
         fireEvent.contextMenu(screen.getByText(name));
     };
+
+    describe('Explorer plugin menus', () => {
+        const renderPlugins = (overrides: Record<string, unknown>) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                ...databaseState,
+                activeDriver: 'custom-driver',
+                activeDatabaseName: 'primary',
+                ...overrides,
+            } as unknown as ReturnType<typeof useDatabase>);
+            vi.mocked(useDrivers).mockReturnValue({
+                allDrivers: [],
+                installedPlugins: [{id: 'tools'}],
+            } as unknown as ReturnType<typeof useDrivers>);
+            vi.mocked(invoke).mockImplementation(async (command) =>
+                command === 'get_plugin_manifest'
+                    ? {
+                          id: 'tools',
+                          ui_extensions: [
+                              {
+                                  slot: 'explorer.view.context-menu.items',
+                                  module: 'diagram.js',
+                                  driver: 'custom-driver',
+                              },
+                              {
+                                  slot: 'explorer.view.context-menu.items',
+                                  module: 'other.js',
+                                  driver: 'other',
+                              },
+                              {slot: 'explorer.table.context-menu.items', module: 'table.js'},
+                          ],
+                      }
+                    : undefined,
+            );
+            return renderSidebar(PluginSlotProvider);
+        };
+
+        it('adds only matching actions below built-ins and closes without opening the object', async () => {
+            renderPlugins({});
+            fireEvent.contextMenu(screen.getByText('active_orders'));
+            const action = await screen.findByText('diagram.js');
+            expect(screen.queryByText('other.js')).toBeNull();
+            expect(screen.queryByText('table.js')).toBeNull();
+            expect(
+                screen.getByText('sidebar.showData').closest('button')?.parentElement
+                    ?.lastElementChild,
+            ).toContainElement(action);
+            expect(pluginContext.mock.lastCall?.[0]).toMatchObject({
+                connectionId: 'c1',
+                driver: 'custom-driver',
+                schema: null,
+                database: 'primary',
+                objectName: 'active_orders',
+                objectType: 'view',
+            });
+            fireEvent.click(action);
+            expect(screen.queryByText('sidebar.showData')).toBeNull();
+            expect(objectNavigation.open).not.toHaveBeenCalled();
+        });
+
+        it('uses the clicked database for a table in a flat multi-database tree', async () => {
+            renderPlugins({
+                activeCapabilities: {schemas: false, file_based: false},
+                selectedDatabases: ['archive'],
+                activeSchema: 'primary',
+                databaseDataMap: {archive: {tables: [{name: 'archived_orders'}], isLoaded: true}},
+            });
+            fireEvent.click(screen.getByText('archive'));
+            fireEvent.contextMenu(screen.getByText('archived_orders'));
+            await screen.findByText('table.js');
+            expect(screen.queryByText('diagram.js')).toBeNull();
+            expect(pluginContext.mock.lastCall?.[0]).toMatchObject({
+                objectType: 'table',
+                objectName: 'archived_orders',
+                schema: 'archive',
+                database: 'archive',
+            });
+        });
+
+        it('keeps the clicked schema and database distinct in a nested tree', async () => {
+            renderPlugins({
+                activeCapabilities: {schemas: true, file_based: false, views: true},
+                selectedDatabases: ['warehouse'],
+                activeSchema: 'public',
+                nestedDatabaseDataMap: {
+                    warehouse: {
+                        schemasLoaded: true,
+                        schemas: ['sales'],
+                        selectedSchemas: ['sales'],
+                        schemaDataMap: {sales: {views: [{name: 'recent_orders'}], isLoaded: true}},
+                    },
+                },
+            });
+            fireEvent.click(screen.getByText('warehouse'));
+            fireEvent.click(screen.getByText('sales'));
+            fireEvent.contextMenu(screen.getByText('recent_orders'));
+            await screen.findByText('diagram.js');
+            expect(pluginContext.mock.lastCall?.[0]).toMatchObject({
+                objectName: 'recent_orders',
+                schema: 'sales',
+                database: 'warehouse',
+            });
+        });
+
+        it.each([
+            ['file', {file_based: true}],
+            ['folder', {folder_based: true}],
+            ['unknown', null],
+        ])('keeps local paths private with %s driver capabilities', async (_, capabilities) => {
+            renderPlugins({
+                activeCapabilities: capabilities,
+                activeDatabaseName: '/private/orders.db',
+            });
+            fireEvent.contextMenu(screen.getByText('orders'));
+            await screen.findByText('table.js');
+            expect(pluginContext.mock.lastCall?.[0].database).toBeNull();
+        });
+
+        it('does not send an open menu target to a different connection', async () => {
+            const {rerender} = renderPlugins({});
+            fireEvent.contextMenu(screen.getByText('active_orders'));
+            await screen.findByText('diagram.js');
+            vi.mocked(useDatabase).mockReturnValue({
+                ...databaseState,
+                activeConnectionId: 'c2',
+                activeDriver: 'custom-driver',
+            } as unknown as ReturnType<typeof useDatabase>);
+            rerender(sidebar());
+            expect(screen.queryByText('diagram.js')).toBeNull();
+        });
+
+        it('adds no wrapper when no plugin is installed', () => {
+            openContextMenuOn('active_orders');
+            expect(
+                screen
+                    .getByText('sidebar.showData')
+                    .closest('button')
+                    ?.parentElement?.querySelector('[data-slot]'),
+            ).toBeNull();
+        });
+    });
 
     it('double-clicking a table opens it', () => {
         renderSidebar();
@@ -581,6 +767,50 @@ describe('ExplorerSidebar — database object navigation', () => {
             routineType: 'PROCEDURE',
             schema: 'sales',
         });
+    });
+
+    it('empties the completion caches when a foreign key is created, not when it mounts', async () => {
+        renderSidebar();
+        expect(clearAutocompleteCache).not.toHaveBeenCalled();
+
+        const {onAddForeignKey} = sidebarItemMocks.sidebarTableItemProps.at(-1) as {
+            onAddForeignKey: (tableName: string) => void;
+        };
+        act(() => onAddForeignKey('orders'));
+        fireEvent.click(await screen.findByText('create-foreign-key-success'));
+
+        // Completion cached the table's keys before this one existed.
+        await waitFor(() => expect(clearAutocompleteCache).toHaveBeenCalledTimes(1));
+        expect(clearAutocompleteCache).toHaveBeenCalledWith('c1');
+    });
+
+    it('does not empty them again when the explorer moves to another connection', async () => {
+        const {rerender} = renderSidebar();
+        const {onAddForeignKey} = sidebarItemMocks.sidebarTableItemProps.at(-1) as {
+            onAddForeignKey: (tableName: string) => void;
+        };
+        act(() => onAddForeignKey('orders'));
+        fireEvent.click(await screen.findByText('create-foreign-key-success'));
+        await waitFor(() => expect(clearAutocompleteCache).toHaveBeenCalledTimes(1));
+
+        // One explorer serves every connection: switching is not a schema change.
+        vi.mocked(useDatabase).mockReturnValue({
+            ...databaseState,
+            activeConnectionId: 'c2',
+            connectionDataMap: {c2: {}},
+        } as unknown as ReturnType<typeof useDatabase>);
+        rerender(
+            <ExplorerSidebar
+                sidebarWidth={280}
+                startResize={vi.fn()}
+                onCollapse={vi.fn()}
+                sidebarTab="structure"
+                onSidebarTabChange={vi.fn()}
+            />,
+        );
+
+        expect(clearAutocompleteCache).toHaveBeenCalledTimes(1);
+        expect(clearAutocompleteCache).not.toHaveBeenCalledWith('c2');
     });
 
     describe('Import from Clipboard', () => {
@@ -912,6 +1142,29 @@ describe('ExplorerSidebar — capabilities threading (issue #614)', () => {
         expect(sidebarItemMocks.sidebarViewItemProps[0].capabilities).toBe(
             databaseState.activeCapabilities,
         );
+    });
+
+    it('re-reads expanded tables when DDL from a console changes the schema (#1787)', async () => {
+        sidebarEvents.schemaChanged.clear();
+        renderSidebar();
+        const latestVersion = () =>
+            sidebarItemMocks.sidebarTableItemProps.at(-1)?.schemaVersion as number;
+        const before = latestVersion();
+        expect(sidebarEvents.schemaChanged.size).toBe(1);
+
+        await act(async () => {
+            sidebarEvents.schemaChanged.forEach((handler) => handler({connectionId: 'c1'}));
+        });
+
+        expect(latestVersion()).toBe(before + 1);
+    });
+
+    it('stops listening for schema changes when it unmounts', () => {
+        sidebarEvents.schemaChanged.clear();
+        const {unmount} = renderSidebar();
+        expect(sidebarEvents.schemaChanged.size).toBe(1);
+        unmount();
+        return waitFor(() => expect(sidebarEvents.schemaChanged.size).toBe(0));
     });
     it.each([true, false])('reports index name copy success: %s', async (succeeds) => {
         const showAlert = vi.fn();

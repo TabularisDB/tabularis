@@ -3,10 +3,10 @@ import {
     FROZEN_FIELD_BOUNDARY_CLASS,
     TRANSPOSED_FIELD_LABEL_CLASS,
     TRANSPOSED_FROZEN_FIELD_LABEL_CLASS,
-    TRANSPOSED_FIELD_LABEL_WIDTH,
     TRANSPOSED_RECORD_WIDTH,
 } from '@/utils/dataGrid';
 import {getFindMatchState} from '@/utils/gridFind';
+import type {EditSelection} from '@/utils/bulkCellEdit';
 import {DataGridCell} from './DataGridCell';
 import type {RowCtx} from './DataGridRow';
 import {getFormatRowClass, getFormatTextClass, type RowFormat} from '@/utils/conditionalFormatting';
@@ -41,6 +41,7 @@ export interface MemoTransposedRowProps {
     /** Header content for the field label (name, sort state, type tooltip). */
     label: React.ReactNode;
     isFieldSelected: boolean;
+    fieldLabelWidth: number;
     onLabelContextMenu: (e: React.MouseEvent, colIndex: number) => void;
     /** Drag and drop of the field label to reorder fields (#1709); stable. */
     labelDrag?: TransposedLabelDrag;
@@ -52,6 +53,8 @@ export interface MemoTransposedRowProps {
     /** Row index of the editing/focused/expanded cell when it is in this field. */
     editingRowIndex: number | null;
     editingValue: unknown;
+    /** The cells the editor applies its value to, when it edits a selection (#1692). */
+    bulkSelection?: EditSelection;
     focusedRowIndex: number | null;
     expandedRowIndex: number | null;
     expandedKind: 'json' | 'text' | null;
@@ -83,6 +86,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
     colIndex,
     label,
     isFieldSelected,
+    fieldLabelWidth,
     onLabelContextMenu,
     labelDrag,
     labelDragClass,
@@ -91,6 +95,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
     paddingRight,
     editingRowIndex,
     editingValue,
+    bulkSelection,
     focusedRowIndex,
     expandedRowIndex,
     expandedKind,
@@ -121,7 +126,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                 onDrop={labelDrag && ((e) => labelDrag.onDrop(e, colIndex))}
                 onDragEnd={labelDrag?.onDragEnd}
                 style={{
-                    width: TRANSPOSED_FIELD_LABEL_WIDTH,
+                    width: fieldLabelWidth,
                     top: frozenTop ?? undefined,
                 }}
                 className={`${
@@ -161,6 +166,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     pkVal={record.pkVal}
                     isEditing={editingRowIndex === record.rowIndex}
                     editingValue={editingValue}
+                    bulkSelection={bulkSelection}
                     isFocused={focusedRowIndex === record.rowIndex}
                     expandedKind={expandedRowIndex === record.rowIndex ? expandedKind : null}
                     frozenLeft={null}

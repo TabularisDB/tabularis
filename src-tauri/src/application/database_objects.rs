@@ -1,7 +1,7 @@
 use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
 use crate::models::{
     ColumnDefinition, ConnectionParams, DbPrivilegeCatalog, DbUserGrantSet, DbUserInfo,
-    RoutineCallArg, RoutineParameter, ServerSession,
+    RoutineCallArg, RoutineParameter, ServerSession, ServerSessionWaitsResult,
 };
 use crate::runtime::RuntimeContext;
 use serde::Serialize;
@@ -46,6 +46,15 @@ pub enum DatabaseObjectCommand {
     },
     ExecuteClipboardImport {
         req: crate::clipboard_import::ClipboardImportRequest,
+    },
+    PreviewXlsxImport {
+        upload_token: String,
+        sheet_name: Option<String>,
+        has_header_row: Option<bool>,
+    },
+    ExecuteXlsxImport {
+        upload_token: String,
+        req: crate::application::xlsx_import::ExecuteXlsxImportRequest,
     },
     GetViewDefinition {
         connection_id: String,
@@ -100,6 +109,8 @@ pub enum DatabaseObjectCommand {
         routine_type: String,
         args: Vec<RoutineCallArg>,
         schema: Option<String>,
+        database: Option<String>,
+        identity_args: Option<String>,
     },
     GetRoutineCreateTemplate {
         connection_id: String,
@@ -221,6 +232,7 @@ pub enum DatabaseObjectCommand {
         user: String,
         host: String,
         password: String,
+        login: Option<bool>,
     },
     DropDbUser {
         connection_id: String,
@@ -238,11 +250,15 @@ pub enum DatabaseObjectCommand {
         user: String,
         host: String,
         database: Option<String>,
+        schema: Option<String>,
         table: Option<String>,
         privileges: Vec<String>,
         grant: bool,
     },
     ListServerSessions {
+        connection_id: String,
+    },
+    ListServerSessionWaits {
         connection_id: String,
     },
     CancelServerSession {
@@ -300,6 +316,40 @@ pub async fn execute(
         ),
         DatabaseObjectCommand::ExecuteClipboardImport { req } => {
             json(crate::clipboard_import::import_with_runtime(runtime, session_id, req).await?)
+        }
+        DatabaseObjectCommand::PreviewXlsxImport {
+            upload_token,
+            sheet_name,
+            has_header_row,
+        } => {
+            let owner = session_id.ok_or_else(|| "A browser session is required".to_string())?;
+            json(
+                crate::application::xlsx_import::preview_xlsx_import(
+                    runtime,
+                    crate::application::xlsx_import::XlsxImportSource::SessionUpload {
+                        owner,
+                        token: upload_token,
+                    },
+                    sheet_name,
+                    has_header_row,
+                )
+                .await?,
+            )
+        }
+        DatabaseObjectCommand::ExecuteXlsxImport { upload_token, req } => {
+            let owner = session_id.ok_or_else(|| "A browser session is required".to_string())?;
+            json(
+                crate::application::xlsx_import::execute_xlsx_import(
+                    runtime,
+                    session_id,
+                    crate::application::xlsx_import::XlsxImportSource::SessionUpload {
+                        owner,
+                        token: upload_token,
+                    },
+                    req,
+                )
+                .await?,
+            )
         }
         DatabaseObjectCommand::GetViewDefinition {
             connection_id,
@@ -433,6 +483,8 @@ pub async fn execute(
             routine_type,
             args,
             schema,
+            database,
+            identity_args,
         } => json(
             build_routine_call_sql(
                 runtime,
@@ -442,6 +494,8 @@ pub async fn execute(
                 routine_type,
                 args,
                 schema,
+                database,
+                identity_args,
             )
             .await?,
         ),
@@ -689,6 +743,9 @@ pub async fn execute(
         DatabaseObjectCommand::ListServerSessions { connection_id } => {
             json(list_server_sessions(runtime, session_id, &connection_id).await?)
         }
+        DatabaseObjectCommand::ListServerSessionWaits { connection_id } => {
+            json(list_server_session_waits(runtime, session_id, &connection_id).await?)
+        }
         DatabaseObjectCommand::CancelServerSession {
             connection_id,
             session_id: target_session_id,
@@ -719,8 +776,18 @@ pub async fn execute(
             user,
             host,
             password,
+            login,
         } => {
-            create_db_user(runtime, session_id, &connection_id, user, host, password).await?;
+            create_db_user(
+                runtime,
+                session_id,
+                &connection_id,
+                user,
+                host,
+                password,
+                login,
+            )
+            .await?;
             Ok(Value::Null)
         }
         DatabaseObjectCommand::DropDbUser {
@@ -745,6 +812,7 @@ pub async fn execute(
             user,
             host,
             database,
+            schema,
             table,
             privileges,
             grant,
@@ -756,6 +824,7 @@ pub async fn execute(
                 user,
                 host,
                 database,
+                schema,
                 table,
                 privileges,
                 grant,
@@ -980,6 +1049,7 @@ pub async fn get_routine_definition(
         .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn build_routine_call_sql(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
@@ -988,9 +1058,11 @@ pub async fn build_routine_call_sql(
     routine_type: String,
     args: Vec<RoutineCallArg>,
     schema: Option<String>,
+    database: Option<String>,
+    identity_args: Option<String>,
 ) -> Result<String, String> {
     let (driver, params) =
-        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+        connected_driver_and_params(runtime, session_id, connection_id, database).await?;
     driver
         .build_routine_call_sql(
             &params,
@@ -998,6 +1070,7 @@ pub async fn build_routine_call_sql(
             &routine_type,
             &args,
             schema.as_deref(),
+            identity_args.as_deref(),
         )
         .await
 }
@@ -1164,9 +1237,19 @@ pub async fn get_add_column_sql(
         column.comment.as_deref(),
     )
     .await?;
-    driver
+    let statements = driver
         .get_add_column_sql_for_connection(&params, &table, column, schema.as_deref())
-        .await
+        .await?;
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a declaration, so it must never reach a statement: no
+    // driver may write it to the database.
+    if statements
+        .iter()
+        .any(|statement| crate::drivers::common::contains_unknown_srid(statement))
+    {
+        return Err(crate::drivers::common::unknown_srid_error());
+    }
+    Ok(statements)
 }
 
 pub async fn get_alter_column_sql(
@@ -1185,7 +1268,7 @@ pub async fn get_alter_column_sql(
         new_column.comment.as_deref(),
     )
     .await?;
-    driver
+    let statements = driver
         .get_alter_column_sql_for_connection(
             &params,
             &table,
@@ -1193,7 +1276,17 @@ pub async fn get_alter_column_sql(
             new_column,
             schema.as_deref(),
         )
-        .await
+        .await?;
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a declaration, so it must never reach a statement: no
+    // driver may write it to the database.
+    if statements
+        .iter()
+        .any(|statement| crate::drivers::common::contains_unknown_srid(statement))
+    {
+        return Err(crate::drivers::common::unknown_srid_error());
+    }
+    Ok(statements)
 }
 
 pub async fn get_create_index_sql(
@@ -1306,6 +1399,16 @@ pub async fn list_server_sessions(
     driver.list_server_sessions(&params).await
 }
 
+pub async fn list_server_session_waits(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<ServerSessionWaitsResult, String> {
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver.list_server_session_waits(&params).await
+}
+
 pub async fn cancel_server_session(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
@@ -1365,12 +1468,13 @@ pub async fn create_db_user(
     user: String,
     host: String,
     password: String,
+    login: Option<bool>,
 ) -> Result<(), String> {
     crate::application::read_only::ensure_writable(runtime, connection_id)?;
     let (driver, params) =
         connected_driver_and_params(runtime, session_id, connection_id, None).await?;
     driver
-        .create_db_user(&params, &user, &host, &password)
+        .create_db_user(&params, &user, &host, &password, login)
         .await
 }
 
@@ -1411,6 +1515,7 @@ pub async fn apply_db_user_privileges(
     user: String,
     host: String,
     database: Option<String>,
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -1424,6 +1529,7 @@ pub async fn apply_db_user_privileges(
             &user,
             &host,
             database.as_deref(),
+            schema.as_deref(),
             table.as_deref(),
             &privileges,
             grant,

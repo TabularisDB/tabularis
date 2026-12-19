@@ -213,6 +213,10 @@ pub struct AppConfig {
     pub notify_long_queries: Option<bool>,
     /// Minimum execution time in seconds before a finished query triggers a notification. Default: 20.
     pub notify_long_queries_threshold_sec: Option<u32>,
+    /// What closing a tab or disconnecting does with a Manual commit
+    /// transaction that holds changes: `"ask"`, `"commit"` or `"rollback"`.
+    /// Default: ask.
+    pub manual_commit_close_action: Option<String>,
     // ----- SQL Formatter -----
     pub formatter_keyword_case: Option<String>,
     pub formatter_indent_style: Option<String>,
@@ -266,6 +270,17 @@ pub struct AppConfig {
     /// connections; when default is `true` this is the *exclusion* list of
     /// connections that are allowed to write.
     pub mcp_readonly_connections: Option<Vec<String>>,
+
+    // ----- MCP Connection Access -----
+    /// Default behaviour for MCP connection visibility: when true, every
+    /// connection is excluded from MCP unless explicitly opted in. Default: false.
+    pub mcp_disabled_default: Option<bool>,
+    /// Opt-out list used when `mcp_disabled_default` is `false`: listed
+    /// connections are hidden and blocked from MCP.
+    pub mcp_disabled_connections: Option<Vec<String>>,
+    /// Opt-in list used when `mcp_disabled_default` is `true`: only listed
+    /// connections are exposed and allowed in MCP.
+    pub mcp_allowed_connections: Option<Vec<String>>,
 
     // ----- MCP Approval Gate -----
     /// `"off"` | `"writes_only"` | `"all"`. Default: `"writes_only"`.
@@ -404,6 +419,7 @@ pub const DEFAULT_AI_AUDIT_MAX_ENTRIES: u32 = 5000;
 pub const DEFAULT_AI_SESSION_GAP_MINUTES: u32 = 10;
 pub const DEFAULT_MCP_OUTPUT_FORMAT: &str = "json";
 pub const DEFAULT_MCP_READONLY_DEFAULT: bool = false;
+pub const DEFAULT_MCP_DISABLED_DEFAULT: bool = false;
 pub const DEFAULT_MCP_APPROVAL_MODE: &str = "writes_only";
 pub const DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS: u32 = 120;
 pub const DEFAULT_MCP_PREFLIGHT_EXPLAIN: bool = true;
@@ -427,6 +443,31 @@ pub fn load_config_from_disk() -> AppConfig {
         crate::plugins::shutdown_grace::apply_config(&config);
     }
     config
+}
+
+/// Load `config.json` fail-closed for MCP security/access enforcement.
+///
+/// Missing `config.json` yields `Ok(AppConfig::default())` (for fresh or
+/// legacy setups), while any read error or malformed JSON returns `Err(...)`
+/// instead of falling back to permissive defaults.
+pub fn load_trusted_config_from_disk() -> Result<AppConfig, String> {
+    let path = crate::paths::get_app_config_dir().join("config.json");
+    let config = parse_trusted_config_file(fs::read_to_string(&path))?;
+    crate::plugins::call_timeout::apply_config(&config);
+    crate::plugins::shutdown_grace::apply_config(&config);
+    Ok(config)
+}
+
+/// Parses `config.json` strictly so unreadable or invalid files are rejected.
+pub(crate) fn parse_trusted_config_file(
+    read: std::io::Result<String>,
+) -> Result<AppConfig, String> {
+    match read {
+        Ok(content) => serde_json::from_str::<AppConfig>(&content)
+            .map_err(|e| format!("Failed to parse config.json: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AppConfig::default()),
+        Err(e) => Err(format!("Failed to read config.json: {e}")),
+    }
 }
 
 /// Turns the result of reading `config.json` into a config plus whether it
@@ -460,6 +501,28 @@ pub fn is_connection_readonly(config: &AppConfig, connection_id: &str) -> bool {
         !listed
     } else {
         listed
+    }
+}
+
+/// True when `connection_id` is exposed to MCP tools and resources, taking
+/// `mcp_disabled_default`, `mcp_disabled_connections`, and `mcp_allowed_connections`
+/// into account.
+pub fn is_connection_mcp_enabled(config: &AppConfig, connection_id: &str) -> bool {
+    let default_disabled = config
+        .mcp_disabled_default
+        .unwrap_or(DEFAULT_MCP_DISABLED_DEFAULT);
+    if default_disabled {
+        config
+            .mcp_allowed_connections
+            .as_ref()
+            .map(|v| v.iter().any(|s| s == connection_id))
+            .unwrap_or(false)
+    } else {
+        !config
+            .mcp_disabled_connections
+            .as_ref()
+            .map(|v| v.iter().any(|s| s == connection_id))
+            .unwrap_or(false)
     }
 }
 
@@ -793,6 +856,9 @@ mod tests {
         assert!(config.mcp_output_format.is_none());
         assert!(config.mcp_readonly_default.is_none());
         assert!(config.mcp_readonly_connections.is_none());
+        assert!(config.mcp_disabled_default.is_none());
+        assert!(config.mcp_disabled_connections.is_none());
+        assert!(config.mcp_allowed_connections.is_none());
         assert!(config.mcp_approval_mode.is_none());
         assert!(config.mcp_approval_timeout_seconds.is_none());
         assert!(config.mcp_preflight_explain.is_none());
@@ -809,6 +875,9 @@ mod tests {
         config.mcp_output_format = Some("toon".into());
         config.mcp_readonly_default = Some(true);
         config.mcp_readonly_connections = Some(vec!["c1".into()]);
+        config.mcp_disabled_default = Some(true);
+        config.mcp_disabled_connections = Some(vec!["c2".into()]);
+        config.mcp_allowed_connections = Some(vec!["c3".into()]);
         config.mcp_approval_mode = Some("all".into());
         config.mcp_approval_timeout_seconds = Some(60);
         config.mcp_preflight_explain = Some(false);
@@ -822,6 +891,9 @@ mod tests {
         assert!(json.contains("mcpOutputFormat"));
         assert!(json.contains("mcpReadonlyDefault"));
         assert!(json.contains("mcpReadonlyConnections"));
+        assert!(json.contains("mcpDisabledDefault"));
+        assert!(json.contains("mcpDisabledConnections"));
+        assert!(json.contains("mcpAllowedConnections"));
         assert!(json.contains("mcpApprovalMode"));
         assert!(json.contains("mcpApprovalTimeoutSeconds"));
         assert!(json.contains("mcpPreflightExplain"));
@@ -838,6 +910,9 @@ mod tests {
             "mcpOutputFormat": "toon",
             "mcpReadonlyDefault": true,
             "mcpReadonlyConnections": ["a", "b"],
+            "mcpDisabledDefault": true,
+            "mcpDisabledConnections": ["c"],
+            "mcpAllowedConnections": ["d"],
             "mcpApprovalMode": "writes_only",
             "mcpApprovalTimeoutSeconds": 90,
             "mcpPreflightExplain": true,
@@ -853,6 +928,15 @@ mod tests {
         assert_eq!(
             config.mcp_readonly_connections.as_deref(),
             Some(&["a".to_string(), "b".to_string()][..])
+        );
+        assert_eq!(config.mcp_disabled_default, Some(true));
+        assert_eq!(
+            config.mcp_disabled_connections.as_deref(),
+            Some(&["c".to_string()][..])
+        );
+        assert_eq!(
+            config.mcp_allowed_connections.as_deref(),
+            Some(&["d".to_string()][..])
         );
         assert_eq!(config.mcp_approval_mode.as_deref(), Some("writes_only"));
         assert_eq!(config.mcp_approval_timeout_seconds, Some(90));
@@ -938,6 +1022,50 @@ mod tests {
         config.mcp_readonly_connections = Some(vec!["c1".into()]);
         assert!(!is_connection_readonly(&config, "c1"));
         assert!(is_connection_readonly(&config, "c2"));
+    }
+
+    #[test]
+    fn is_connection_mcp_enabled_default_false_no_override_returns_true() {
+        let config = AppConfig::default();
+        assert!(is_connection_mcp_enabled(&config, "c1"));
+    }
+
+    #[test]
+    fn is_connection_mcp_enabled_default_false_with_opt_out_list() {
+        let mut config = AppConfig::default();
+        config.mcp_disabled_default = Some(false);
+        config.mcp_disabled_connections = Some(vec!["prod".into()]);
+        assert!(!is_connection_mcp_enabled(&config, "prod"));
+        assert!(is_connection_mcp_enabled(&config, "staging"));
+    }
+
+    #[test]
+    fn is_connection_mcp_enabled_default_true_with_opt_in_list() {
+        let mut config = AppConfig::default();
+        config.mcp_disabled_default = Some(true);
+        // Previously blocked opt-out IDs must NOT automatically become allowed in opt-in mode.
+        config.mcp_disabled_connections = Some(vec!["prod".into()]);
+        config.mcp_allowed_connections = Some(vec!["staging".into()]);
+        assert!(is_connection_mcp_enabled(&config, "staging"));
+        assert!(!is_connection_mcp_enabled(&config, "prod"));
+        assert!(!is_connection_mcp_enabled(&config, "other"));
+    }
+
+    #[test]
+    fn parse_trusted_config_file_fails_closed_on_malformed_or_io_error() {
+        assert!(parse_trusted_config_file(Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "missing",
+        )))
+        .is_ok());
+
+        assert!(parse_trusted_config_file(Ok("{".to_string())).is_err());
+
+        assert!(parse_trusted_config_file(Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied",
+        )))
+        .is_err());
     }
 
     #[test]

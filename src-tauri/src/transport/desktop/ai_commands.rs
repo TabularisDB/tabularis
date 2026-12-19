@@ -61,6 +61,22 @@ pub async fn decide_pending_approval(
 }
 
 #[tauri::command]
+pub async fn preview_pending_approval(
+    app: AppHandle,
+    approval_id: String,
+    edited_query: Option<String>,
+) -> Result<Value, String> {
+    execute(
+        &app,
+        AiCommand::PreviewPendingApproval {
+            approval_id,
+            edited_query,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_ai_schema_context(
     app: AppHandle,
     connection_id: String,

@@ -8,7 +8,7 @@
 use super::{decode_empty_payload, decode_payload};
 use crate::application::host_settings::HostSettingsCommand;
 use crate::application::themes::{LocalThemeArchive, ThemeCommand};
-use crate::application::ui_state::UiStateCommand;
+use crate::application::ui_state::{UiStateCommand, UiStateExpectation};
 use crate::application::AuthorizationLevel;
 use crate::transport::web::server_files;
 use serde::Deserialize;
@@ -279,6 +279,8 @@ struct GetUiStateRequest {
 struct SetUiStateRequest {
     key: String,
     value: Value,
+    #[serde(default)]
+    expected: Option<UiStateExpectation>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -532,6 +534,7 @@ pub(super) fn decode_ui_state_command(
             UiStateCommand::Set {
                 key: request.key,
                 value: request.value,
+                expected: request.expected,
             }
         }
         UiStateRpcCommand::Delete => {

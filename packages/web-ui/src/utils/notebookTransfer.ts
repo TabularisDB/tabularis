@@ -2,6 +2,7 @@ import type {PlatformCapabilities} from '@/platform/capabilities';
 import type {NotebookState} from '@/types/notebook';
 import {deserializeNotebook, serializeNotebook} from './notebookFile';
 import {exportNotebookToHtml} from './notebookHtmlExport';
+import {exportNotebookToIpynb} from './notebookIpynbExport';
 import {exportNotebookToMarkdown} from './notebookMarkdownExport';
 import {exportNotebookToSql} from './notebookSqlExport';
 
@@ -9,6 +10,7 @@ const NOTEBOOK_FILTER = [{name: 'Tabularis Notebook', extensions: ['tabularis-no
 const HTML_FILTER = [{name: 'HTML', extensions: ['html']}] as const;
 const SQL_FILTER = [{name: 'SQL', extensions: ['sql']}] as const;
 const MARKDOWN_FILTER = [{name: 'Markdown', extensions: ['md']}] as const;
+const IPYNB_FILTER = [{name: 'Jupyter Notebook', extensions: ['ipynb']}] as const;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal: true});
 
@@ -93,6 +95,22 @@ export async function downloadNotebookMarkdown(
         filters: MARKDOWN_FILTER,
     });
     return downloaded ? 'downloaded' : 'cancelled';
+}
+
+/** Saves a source-only Jupyter notebook. False when the save dialog was cancelled. */
+export function downloadNotebookIpynb(
+    platform: PlatformCapabilities,
+    title: string,
+    state: NotebookState,
+): Promise<boolean> {
+    const notebook = exportNotebookToIpynb(title, state.cells);
+    return platform.downloadFile({
+        fileName: `${safeFileName(title)}.ipynb`,
+        // Jupyter writes one space of indentation and a final line break.
+        contents: encoder.encode(`${JSON.stringify(notebook, null, 1)}\n`),
+        mimeType: 'application/x-ipynb+json',
+        filters: IPYNB_FILTER,
+    });
 }
 
 function safeFileName(title: string): string {

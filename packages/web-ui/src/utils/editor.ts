@@ -1,7 +1,8 @@
 import type {Tab, SchemaCache, TableSchema} from '@/types/editor';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {quoteTableRef} from './identifiers';
-import {scanNonCodeSpans, type DialectInput} from './sqlSplitter';
+import {optionsFor, scanNonCodeSpans, type DialectInput} from './sqlSplitter';
+import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
 import {resolveSqlSyntax} from './sqlSyntax';
 import type {TypedCommandCaller} from '@/api/contract';
 import {cleanTabForStorage, restoreTabFromStorage} from './tabCleaner';
@@ -286,16 +287,17 @@ export function closeTabWithState(
 /**
  * Closes every unpinned tab of a connection. Pinned tabs stay open: the active tab
  * stays active when it is one of them, otherwise the last pinned tab becomes active.
+ * `closedIds`, when given, are the tabs to close, as checked before closing them.
  */
 export function closeAllTabsForConnection(
     tabs: Tab[],
     connectionId: string,
     activeTabId: string | null = null,
-): {newTabs: Tab[]; newActiveTabId: string | null} {
-    const closedIds = getBulkClosedTabIds(
+    closedIds: readonly string[] = getBulkClosedTabIds(
         tabs.filter((t) => t.connectionId === connectionId),
         'all',
-    );
+    ),
+): {newTabs: Tab[]; newActiveTabId: string | null} {
     const newTabs = tabs.filter(
         (t) => t.connectionId !== connectionId || !closedIds.includes(t.id),
     );
@@ -308,17 +310,20 @@ export function closeAllTabsForConnection(
     };
 }
 
-/** Closes every other unpinned tab of a connection, keeping `keepTabId` and pinned tabs. */
+/**
+ * Closes every other unpinned tab of a connection, keeping `keepTabId` and pinned tabs.
+ * `closedIds`, when given, are the tabs to close, as checked before closing them.
+ */
 export function closeOtherTabsForConnection(
     tabs: Tab[],
     connectionId: string,
     keepTabId: string,
-): Tab[] {
-    const closedIds = getBulkClosedTabIds(
+    closedIds: readonly string[] = getBulkClosedTabIds(
         tabs.filter((t) => t.connectionId === connectionId),
         'others',
         keepTabId,
-    );
+    ),
+): Tab[] {
     return tabs.filter((t) => t.connectionId !== connectionId || !closedIds.includes(t.id));
 }
 
@@ -327,6 +332,7 @@ export function closeTabsToLeft(
     connectionId: string,
     targetTabId: string,
     activeTabId: string | null,
+    closedIds?: readonly string[],
 ): {newTabs: Tab[]; newActiveTabId: string | null} {
     const connTabs = tabs.filter((t) => t.connectionId === connectionId);
     const targetIndex = connTabs.findIndex((t) => t.id === targetTabId);
@@ -336,7 +342,7 @@ export function closeTabsToLeft(
     }
 
     // Pinned tabs to the left stay open.
-    const tabsToClose = getBulkClosedTabIds(connTabs, 'left', targetTabId);
+    const tabsToClose = closedIds ?? getBulkClosedTabIds(connTabs, 'left', targetTabId);
     const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
     const remainingConnTabs = connTabs.filter((t) => !tabsToClose.includes(t.id));
 
@@ -354,6 +360,7 @@ export function closeTabsToRight(
     connectionId: string,
     targetTabId: string,
     activeTabId: string | null,
+    closedIds?: readonly string[],
 ): {newTabs: Tab[]; newActiveTabId: string | null} {
     const connTabs = tabs.filter((t) => t.connectionId === connectionId);
     const targetIndex = connTabs.findIndex((t) => t.id === targetTabId);
@@ -363,7 +370,7 @@ export function closeTabsToRight(
     }
 
     // Pinned tabs to the right stay open.
-    const tabsToClose = getBulkClosedTabIds(connTabs, 'right', targetTabId);
+    const tabsToClose = closedIds ?? getBulkClosedTabIds(connTabs, 'right', targetTabId);
     const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
     const remainingConnTabs = connTabs.filter((t) => !tabsToClose.includes(t.id));
 
@@ -401,6 +408,21 @@ export function shouldUseCachedSchema(
     // Check if cache is less than 5 minutes old (300000 ms)
     const isFresh = Date.now() - cached.timestamp < 300000;
     return isFresh;
+}
+
+/**
+ * Drops every cached snapshot of one connection. Keys are the connection id,
+ * then the database and schema when there are any, joined with `:`.
+ */
+export function dropSchemaCacheForConnection(
+    cache: Record<string, SchemaCache>,
+    connectionId: string,
+): Record<string, SchemaCache> {
+    return Object.fromEntries(
+        Object.entries(cache).filter(
+            ([key]) => key !== connectionId && !key.startsWith(`${connectionId}:`),
+        ),
+    );
 }
 
 export function createSchemaCacheEntry(data: TableSchema[], version: number): SchemaCache {
@@ -452,8 +474,13 @@ export function reconstructTableQuery(
     const filter = filterClause ? `WHERE ${normalizeSmartQuotes(filterClause)}` : '';
     const sort = sortClause ? `ORDER BY ${normalizeSmartQuotes(sortClause)}` : '';
     const quotedTable = quoteTableRef(tab.activeTable, driver, tab.schema);
+    const dialect = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);
+    const dialectOptions = optionsFor(dialect);
 
-    let baseQuery = `SELECT * FROM ${quotedTable} ${filter} ${sort}`.trim();
+    let baseQuery = trimSqlPreservingTrailingLineComment(
+        `SELECT * FROM ${quotedTable} ${filter} ${sort}`,
+        dialectOptions,
+    );
 
     if (limitClause && limitClause > 0) {
         if (options?.wrapLimitSubquery) {
@@ -463,7 +490,6 @@ export function reconstructTableQuery(
         }
     }
 
-    const dialect = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);
     return collapseWhitespaceOutsideLiterals(baseQuery, dialect);
 }
 
@@ -474,13 +500,40 @@ export function reconstructTableQuery(
  * every run is collapsed.
  */
 function collapseWhitespaceOutsideLiterals(sql: string, dialect: DialectInput): string {
+    const commentMask = maskSqlComments(sql, optionsFor(dialect));
+    const lineCommentStarts = new Set(commentMask.lineCommentSpans.map(({start}) => start));
+    const spansByStart = new Map<number, {start: number; end: number}>();
+    for (const span of scanNonCodeSpans(sql, dialect)) {
+        const startsLineComment = sql.startsWith('--', span.start) || sql[span.start] === '#';
+        if (!startsLineComment || lineCommentStarts.has(span.start)) {
+            spansByStart.set(span.start, span);
+        }
+    }
+    for (const span of commentMask.lineCommentSpans) {
+        spansByStart.set(span.start, span);
+    }
     let out = '';
     let cursor = 0;
-    for (const {start, end} of scanNonCodeSpans(sql, dialect)) {
+    const spans = [...spansByStart.values()].sort((left, right) => left.start - right.start);
+    for (const {start, end} of spans) {
         out += sql.slice(cursor, start).replace(/\s+/g, ' ') + sql.slice(start, end);
         cursor = end;
+        if (lineCommentStarts.has(start)) {
+            const lineEnding = sql.startsWith('\r\n', cursor)
+                ? '\r\n'
+                : sql[cursor] === '\n' || sql[cursor] === '\r'
+                  ? sql[cursor]
+                  : null;
+            if (lineEnding) {
+                out += lineEnding;
+                cursor += lineEnding.length;
+            }
+        }
     }
-    return (out + sql.slice(cursor).replace(/\s+/g, ' ')).trim();
+    return trimSqlPreservingTrailingLineComment(
+        out + sql.slice(cursor).replace(/\s+/g, ' '),
+        optionsFor(dialect),
+    );
 }
 
 /**

@@ -9,26 +9,34 @@
 
 use super::statement::{BinaryOp, Expr, Rejection, Statement, Target};
 
+/// The column that carries the count on every row of the preview result.
+const COUNT_COLUMN: &str = "matching_rows";
+
 /// Labels added to each assigned column in an `UPDATE` preview.
 pub const CURRENT_SUFFIX: &str = " (current)";
 pub const PROPOSED_SUFFIX: &str = " (proposed)";
 
-/// The `SELECT` that shows the rows a statement targets, plus how its
-/// leading columns pair up for an `UPDATE`.
+/// The `SELECT` that counts the rows a statement targets and shows a sample of
+/// them, plus how the sample's leading columns pair up for an `UPDATE`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewQuery {
     pub sql: String,
-    /// Assigned column names, in `SET` order. Result columns `2i` and
+    /// Assigned column names, in `SET` order. Sample columns `2i` and
     /// `2i + 1` hold the current and proposed value of column `i`.
     pub assigned_columns: Vec<String>,
     /// False when the statement has no `WHERE` and targets every row.
     pub has_filter: bool,
 }
 
-/// `limit` rows are shown; one more is fetched to detect truncation.
+/// One statement returns the exact count and at most `limit` rows, so both
+/// come from the same snapshot: every `execute_read_only_query` call is its
+/// own transaction, and a second one could already see other rows.
+///
+/// The count is the first column of every row. With no matching row the
+/// `LEFT JOIN` still returns one, with the count `0` and an empty sample.
 pub fn build(statement: &Statement, limit: u32) -> Result<PreviewQuery, Rejection> {
     let target = statement.target();
-    let mut sql = String::from("SELECT ");
+    let mut sample = String::from("SELECT ");
     let mut assigned_columns = Vec::new();
     let filter = match statement {
         Statement::Update {
@@ -38,14 +46,14 @@ pub fn build(statement: &Statement, limit: u32) -> Result<PreviewQuery, Rejectio
         } => {
             for assignment in assignments {
                 let name = &assignment.column.0;
-                sql.push_str(&quote(name));
-                sql.push_str(" AS ");
-                sql.push_str(&quote(&format!("{name}{CURRENT_SUFFIX}")));
-                sql.push_str(", ");
-                sql.push_str(&expr(&assignment.value, target)?);
-                sql.push_str(" AS ");
-                sql.push_str(&quote(&format!("{name}{PROPOSED_SUFFIX}")));
-                sql.push_str(", ");
+                sample.push_str(&quote(name));
+                sample.push_str(" AS ");
+                sample.push_str(&quote(&format!("{name}{CURRENT_SUFFIX}")));
+                sample.push_str(", ");
+                sample.push_str(&expr(&assignment.value, target)?);
+                sample.push_str(" AS ");
+                sample.push_str(&quote(&format!("{name}{PROPOSED_SUFFIX}")));
+                sample.push_str(", ");
                 assigned_columns.push(name.clone());
             }
             filter
@@ -53,24 +61,24 @@ pub fn build(statement: &Statement, limit: u32) -> Result<PreviewQuery, Rejectio
         Statement::Delete { filter, .. } => filter,
     };
     let range = target.alias.as_ref().unwrap_or(&target.table);
-    sql.push_str(&quote(&range.0));
-    sql.push_str(".* FROM ");
-    if let Some(schema) = &target.schema {
-        sql.push_str(&quote(&schema.0));
-        sql.push('.');
-    }
-    sql.push_str(&quote(&target.table.0));
+    sample.push_str(&quote(&range.0));
+
+    let mut source = target_name(target);
     if let Some(alias) = &target.alias {
-        sql.push_str(" AS ");
-        sql.push_str(&quote(&alias.0));
+        source.push_str(" AS ");
+        source.push_str(&quote(&alias.0));
     }
     if let Some(filter) = filter {
-        sql.push_str(" WHERE ");
-        sql.push_str(&expr(filter, target)?);
+        source.push_str(" WHERE ");
+        source.push_str(&expr(filter, target)?);
     }
-    sql.push_str(&format!(" LIMIT {}", u64::from(limit) + 1));
+    let count = quote(COUNT_COLUMN);
     Ok(PreviewQuery {
-        sql,
+        sql: format!(
+            "SELECT \"counted\".{count}, \"sample\".* \
+             FROM (SELECT pg_catalog.count(*) AS {count} FROM {source}) AS \"counted\" \
+             LEFT JOIN ({sample}.* FROM {source} LIMIT {limit}) AS \"sample\" ON TRUE"
+        ),
         assigned_columns,
         has_filter: filter.is_some(),
     })
@@ -238,16 +246,29 @@ pub fn target_name(target: &Target) -> String {
     }
 }
 
-/// Relation kind, user trigger and rule counts, and the referenced columns
-/// whose type (through domains and arrays) is neither a `pg_catalog` type
-/// outside an extension nor an enum, for `target`, resolved with the
-/// session's search path like the statement itself.
+/// Relation kind, user trigger and rule counts, the referenced columns whose
+/// type (through domains and arrays) is neither a `pg_catalog` type outside an
+/// extension nor an enum, and whether row-level security applies to this
+/// session, for `target`, resolved with the session's search path like the
+/// statement itself.
+///
+/// A statement on a parent table also fires the row triggers of its children
+/// and partitions, so those count too. PostgreSQL copies a partitioned table's
+/// triggers to each partition under the same name and function: a copy is not
+/// another trigger. Rules of a child do not apply to a statement on its parent.
 pub fn target_facts_query(target: &str, columns: &[String]) -> String {
     let names: Vec<String> = columns.iter().map(|c| literal(c)).collect();
     format!(
         "SELECT c.relkind::text, \
-         (SELECT pg_catalog.count(*) FROM pg_catalog.pg_trigger t \
-          WHERE t.tgrelid OPERATOR(pg_catalog.=) c.oid AND NOT t.tgisinternal)::int8, \
+         (WITH RECURSIVE tree(oid) AS ( \
+            SELECT c.oid \
+            UNION \
+            SELECT i.inhrelid FROM pg_catalog.pg_inherits i \
+            JOIN tree ON i.inhparent OPERATOR(pg_catalog.=) tree.oid) \
+          SELECT pg_catalog.count(DISTINCT (t.tgname, t.tgfoid)) FROM pg_catalog.pg_trigger t \
+          JOIN tree ON t.tgrelid OPERATOR(pg_catalog.=) tree.oid \
+          WHERE NOT t.tgisinternal AND (t.tgrelid OPERATOR(pg_catalog.=) c.oid \
+            OR (t.tgtype OPERATOR(pg_catalog.&) 1) OPERATOR(pg_catalog.=) 1))::int8, \
          (SELECT pg_catalog.count(*) FROM pg_catalog.pg_rewrite r \
           WHERE r.ev_class OPERATOR(pg_catalog.=) c.oid)::int8, \
          (SELECT pg_catalog.string_agg(pg_catalog.quote_ident(a.attname::text) \
@@ -271,7 +292,8 @@ pub fn target_facts_query(target: &str, columns: &[String]) -> String {
             AND (t.typnamespace OPERATOR(pg_catalog.<>) 'pg_catalog'::pg_catalog.regnamespace \
               OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend d \
                 WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_type'::pg_catalog.regclass \
-                AND d.objid OPERATOR(pg_catalog.=) t.oid AND d.deptype OPERATOR(pg_catalog.=) 'e')))) \
+                AND d.objid OPERATOR(pg_catalog.=) t.oid AND d.deptype OPERATOR(pg_catalog.=) 'e')))), \
+         pg_catalog.row_security_active(c.oid)::int4 \
          FROM pg_catalog.pg_class c \
          WHERE c.oid OPERATOR(pg_catalog.=) pg_catalog.to_regclass({})",
         names.join(", "),

@@ -2,7 +2,15 @@ import type {Monaco} from '@monaco-editor/react';
 import type {TableInfo} from '@/contexts/DatabaseContext';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {TypedCommandCaller} from '@/api/contract';
+import type {ForeignKey} from '@/types/schema';
 import {getQuoteChar, quoteIdentifier, quoteIdentifierIfNeeded} from './identifiers';
+import {
+    buildJoinConditions,
+    joinedQualifierAtEmptyOn,
+    primaryKeyTargets,
+    type JoinCondition,
+    type JoinTable,
+} from './joinConditions';
 import {getCurrentStatement, parseTablesFromQuery, type ParsedTableRef} from './sqlAnalysis';
 import {
     analyzeSqlContext,
@@ -10,7 +18,7 @@ import {
     getKeywordRelevance,
     getSuggestionKinds,
 } from './sqlContext';
-import {maskNestedSqlBodies, parseDerivedTables} from './derivedTables';
+import {maskNestedSqlBodies, maskOutsideLastQueryBlock, parseDerivedTables} from './derivedTables';
 import {dialectOptions, type QuoteRule} from './sqlSplitter';
 import {resolveSqlSyntax, syntaxKeywords} from './sqlSyntax';
 import {
@@ -63,7 +71,13 @@ export function needsKeywordCaseRetrigger(
 
 // Lightweight column cache with TTL and size limits
 interface CachedColumns {
-    data: Array<{label: string; detail: string}>;
+    data: Array<{label: string; detail: string; isPk?: boolean}>;
+    timestamp: number;
+    ttl: number;
+}
+
+interface CachedForeignKeys {
+    data: ForeignKey[];
     timestamp: number;
     ttl: number;
 }
@@ -71,7 +85,27 @@ interface CachedColumns {
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 const NEGATIVE_CACHE_TTL = 30 * 1000; // 30 s for empty results (structurally empty table/view)
 const MAX_CACHE_ENTRIES = 50; // Limit total cached tables
+// Limit parallel metadata fetches per completion to prevent memory spikes
+const MAX_PARALLEL_FETCHES = 5;
+/**
+ * How long the completion list waits for what a join condition is built from:
+ * a foreign-key lookup, counted from its start, and a primary key, counted
+ * from the start of its request. Past that the list is returned without the
+ * condition and the lookup is left to finish for the next request.
+ */
+export const FOREIGN_KEY_WAIT_MS = 150;
 const columnsCache = new Map<string, CachedColumns>();
+const foreignKeysCache = new Map<string, CachedForeignKeys>();
+
+/** A table's foreign keys, cached or still being read, and when the read began. */
+interface ForeignKeyLookup {
+    rows: Promise<ForeignKey[]>;
+    startedAt: number;
+}
+
+// The lookups still running, keyed like the cache, so that a table is read
+// once at a time however many requests ask for it.
+const foreignKeyLookups = new Map<string, ForeignKeyLookup>();
 
 // Pre-built keyword suggestions (reused, not recreated each time)
 const SQL_KEYWORDS = [
@@ -126,25 +160,35 @@ const SQL_KEYWORDS = [
 ] as const;
 
 // Cache cleanup to prevent unbounded growth
-const cleanupCache = () => {
-    if (columnsCache.size <= MAX_CACHE_ENTRIES) return;
+const cleanupCache = <T extends {timestamp: number}>(cache: Map<string, T>) => {
+    if (cache.size <= MAX_CACHE_ENTRIES) return;
 
     const now = Date.now();
-    const entries = Array.from(columnsCache.entries());
+    const entries = Array.from(cache.entries());
 
     // Remove expired entries first
     for (const [key, value] of entries) {
         if (now - value.timestamp > CACHE_TTL) {
-            columnsCache.delete(key);
+            cache.delete(key);
         }
     }
 
     // If still over limit, remove oldest entries
-    if (columnsCache.size > MAX_CACHE_ENTRIES) {
+    if (cache.size > MAX_CACHE_ENTRIES) {
         const sorted = entries.sort((a, b) => a[1].timestamp - b[1].timestamp);
-        const toRemove = sorted.slice(0, columnsCache.size - MAX_CACHE_ENTRIES);
-        toRemove.forEach(([key]) => columnsCache.delete(key));
+        const toRemove = sorted.slice(0, cache.size - MAX_CACHE_ENTRIES);
+        toRemove.forEach(([key]) => cache.delete(key));
     }
+};
+
+const tableCacheKey = (
+    connectionId: string,
+    tableName: string,
+    schema?: string | null,
+    database?: string | null,
+): string => {
+    const scope = database ? `${connectionId}:${database}` : connectionId;
+    return schema ? `${scope}:${schema}:${tableName}` : `${scope}:${tableName}`;
 };
 
 export const getTableColumns = async (
@@ -158,8 +202,7 @@ export const getTableColumns = async (
 ) => {
     if (!connectionId || !tableName) return [];
 
-    const scope = database ? `${connectionId}:${database}` : connectionId;
-    const cacheKey = schema ? `${scope}:${schema}:${tableName}` : `${scope}:${tableName}`;
+    const cacheKey = tableCacheKey(connectionId, tableName, schema, database);
     const cached = columnsCache.get(cacheKey);
 
     // Return cached data if valid
@@ -184,6 +227,7 @@ export const getTableColumns = async (
         const simpleCols = cols.map((c) => ({
             label: c.name,
             detail: c.data_type,
+            ...(c.is_pk ? {isPk: true} : {}),
         }));
 
         // Cache with a short TTL for empty results (structurally empty table/view) so we
@@ -194,7 +238,7 @@ export const getTableColumns = async (
             timestamp: Date.now(),
             ttl: simpleCols.length > 0 ? CACHE_TTL : NEGATIVE_CACHE_TTL,
         });
-        cleanupCache();
+        cleanupCache(columnsCache);
         return simpleCols;
     } catch (e) {
         console.error(`Failed to fetch columns for autocomplete: ${tableName}`, e);
@@ -202,15 +246,96 @@ export const getTableColumns = async (
     }
 };
 
-// Clear cache for a specific connection (call on disconnect)
+/**
+ * One `get_foreign_keys` call: the rows, to keep for the full TTL ("no foreign
+ * keys" is the usual answer), or none with the short TTL when the call failed.
+ * A plugin may answer the method with an error: it is asked again, but not on
+ * every keystroke.
+ */
+const fetchForeignKeys = async (
+    client: TypedCommandCaller,
+    connectionId: string,
+    tableName: string,
+    schema?: string | null,
+): Promise<{data: ForeignKey[]; ttl: number}> => {
+    try {
+        const rows = await client.call('get_foreign_keys', {
+            connectionId,
+            tableName,
+            ...(schema ? {schema} : {}),
+        });
+        return {data: Array.isArray(rows) ? rows : [], ttl: CACHE_TTL};
+    } catch (e) {
+        console.warn(`Failed to fetch foreign keys for autocomplete: ${tableName}`, e);
+        return {data: [], ttl: NEGATIVE_CACHE_TTL};
+    }
+};
+
+/**
+ * The foreign keys a table declares, for join-condition suggestions: from the
+ * cache, from the lookup already running for the table, or from a new one.
+ */
+const lookUpForeignKeys = (
+    client: TypedCommandCaller,
+    connectionId: string,
+    tableName: string,
+    schema?: string | null,
+): ForeignKeyLookup => {
+    const cacheKey = tableCacheKey(connectionId, tableName, schema);
+    const cached = foreignKeysCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < cached.ttl) {
+        return {rows: Promise.resolve(cached.data), startedAt: cached.timestamp};
+    }
+    const running = foreignKeyLookups.get(cacheKey);
+    if (running) return running;
+
+    const lookup: ForeignKeyLookup = {
+        startedAt: Date.now(),
+        rows: fetchForeignKeys(client, connectionId, tableName, schema).then(({data, ttl}) => {
+            // A cache clear while the driver was answering has forgotten this
+            // lookup: what came back may describe the schema before the clear.
+            if (foreignKeyLookups.get(cacheKey) === lookup) {
+                foreignKeyLookups.delete(cacheKey);
+                foreignKeysCache.set(cacheKey, {data, timestamp: Date.now(), ttl});
+                cleanupCache(foreignKeysCache);
+            }
+            return data;
+        }),
+    };
+    foreignKeyLookups.set(cacheKey, lookup);
+    return lookup;
+};
+
+/**
+ * What `pending` resolves to when it does so within `FOREIGN_KEY_WAIT_MS` of
+ * `startedAt`, otherwise `null`. Nothing is cancelled: the caller only stops
+ * waiting.
+ */
+const withinWait = <T>(pending: Promise<T>, startedAt: number): Promise<T | null> => {
+    const left = startedAt + FOREIGN_KEY_WAIT_MS - Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<null>((resolve) => {
+        if (left <= 0) resolve(null);
+        else timer = setTimeout(() => resolve(null), left);
+    });
+    // `pending` comes first: a value that is already there wins over a limit
+    // that has already passed.
+    return Promise.race([pending, limit]).finally(() => clearTimeout(timer));
+};
+
+// Clear cache for a specific connection (call on disconnect, and when its
+// schema changed). Lookups still running are forgotten with it, so that their
+// answer is not cached afterwards.
 export const clearAutocompleteCache = (connectionId?: string) => {
-    if (connectionId) {
-        const keysToDelete = Array.from(columnsCache.keys()).filter((key) =>
-            key.startsWith(`${connectionId}:`),
-        );
-        keysToDelete.forEach((key) => columnsCache.delete(key));
-    } else {
-        columnsCache.clear();
+    for (const cache of [columnsCache, foreignKeysCache, foreignKeyLookups]) {
+        if (connectionId) {
+            const keysToDelete = Array.from(cache.keys()).filter((key) =>
+                key.startsWith(`${connectionId}:`),
+            );
+            keysToDelete.forEach((key) => cache.delete(key));
+        } else {
+            cache.clear();
+        }
     }
 };
 
@@ -281,6 +406,68 @@ export function findOpenIdentifierQuote(
     }
     return open;
 }
+
+interface JoinOperand {
+    table: TableInfo;
+    /** How the query refers to the table: its alias or its name, as written. */
+    qualifier: string;
+}
+
+/**
+ * The tables of the join whose still-empty `ON` ends `textBeforeWord`: the
+ * joined table first, then the physical tables that precede it in the FROM
+ * list of the same query block. `null` when the text does not end there, or
+ * when nothing precedes the joined table that could share a foreign key with
+ * it.
+ */
+const findJoinOperands = (
+    textBeforeWord: string,
+    statementStart: number,
+    isVirtualTable: (name: string) => boolean,
+    tables: TableInfo[],
+    defaultSchema?: string | null,
+): JoinOperand[] | null => {
+    // A condition can only name tables of the FROM list this join belongs to.
+    // A comment, a string literal, an earlier UNION branch and the target of
+    // an INSERT or UPDATE hold none of them. Only what is written before the
+    // cursor counts: a table joined further down is not in scope either.
+    const block = maskOutsideLastQueryBlock(textBeforeWord.slice(statementStart));
+    const joinedQualifier = joinedQualifierAtEmptyOn(block);
+    if (!joinedQualifier) return null;
+
+    const refs = parseTablesFromQuery(maskNestedSqlBodies(block), {fromListOnly: true});
+    const physical = Array.from(refs?.entries() ?? []).filter(
+        ([, ref]) => !isVirtualTable(ref.name),
+    );
+    const joined = physical.find(([, ref]) => ref.qualifier === joinedQualifier);
+    const earlier = physical.filter((entry) => entry !== joined);
+    if (!joined || earlier.length === 0) return null;
+
+    const resolveTable = (ref: ParsedTableRef): TableInfo => {
+        const named = tables.filter(
+            (t) =>
+                t.name.toLowerCase() === ref.name.toLowerCase() &&
+                (!ref.schema || t.schema?.toLowerCase() === ref.schema.toLowerCase()),
+        );
+        // Names that differ only by case can be two tables (PostgreSQL's
+        // `orders` and `"Orders"`). The parsed name is lowercased unless it was
+        // quoted, so a table with exactly that name is the one the query means.
+        const exact = named.filter((t) => t.name === ref.name);
+        const candidates = exact.length > 0 ? exact : named;
+        // An unqualified name can be loaded from several schemas or databases;
+        // the query itself resolves it in the default one.
+        return (
+            candidates.find((t) => !t.schema || t.schema === defaultSchema) ??
+            candidates[0] ?? {name: ref.name, schema: ref.schema}
+        );
+    };
+
+    // When the fetch cap cuts the list, the tables nearest the join stay.
+    return [joined, ...earlier.slice(1 - MAX_PARALLEL_FETCHES)].map(([alias, ref]) => ({
+        table: resolveTable(ref),
+        qualifier: ref.qualifier ?? alias,
+    }));
+};
 
 let sqlCompletionProvider: {dispose: () => void} | null = null;
 
@@ -623,6 +810,30 @@ export const registerSqlAutocomplete = (
                 return {suggestions: []};
             }
 
+            // Right after `JOIN <table> [alias] ON`, before anything of the condition
+            // is written, the foreign keys between the joined table and the tables
+            // before it become ready conditions (section 6). Their lookups start
+            // here so they run alongside the column fetch below; foreign keys are
+            // read at no other cursor position. A table under two aliases, and a
+            // table another request is already reading, share one lookup.
+            const joinOperands =
+                sqlContext.clause === 'on' && openQuoteColumn === null
+                    ? findJoinOperands(
+                          fullTextUntilPosition.slice(
+                              0,
+                              fullTextUntilPosition.length - typedPrefix.length,
+                          ),
+                          sqlContext.statementStart,
+                          (name) => derivedByName.has(name.toLowerCase()),
+                          tables,
+                          schema,
+                      )
+                    : null;
+            const joinRequestedAt = Date.now();
+            const joinLookups = (joinOperands ?? []).map(({table}) =>
+                lookUpForeignKeys(client, connectionId, table.name, table.schema ?? schema),
+            );
+
             // ============================================
             // 2. CONTEXT-AWARE COLUMN SUGGESTIONS
             // ============================================
@@ -716,7 +927,6 @@ export const registerSqlAutocomplete = (
                 );
 
                 // Limit parallel fetches to prevent memory spikes
-                const MAX_PARALLEL_FETCHES = 5;
                 if (matchingTables.length > MAX_PARALLEL_FETCHES) {
                     matchingTables.splice(MAX_PARALLEL_FETCHES);
                 }
@@ -838,16 +1048,76 @@ export const registerSqlAutocomplete = (
                     sortText: `0_0_${s.prefix}`,
                 }));
 
+            // ============================================
+            // 6. JOIN CONDITION SUGGESTIONS
+            // ============================================
+            // One item per foreign key, e.g. `c.id = o.customer_id`. The key behind
+            // an item goes in its documentation, not its detail: a detail is drawn
+            // beside the focused row and would cut the condition.
+            //
+            // The list does not wait for a slow driver. A lookup that has not
+            // answered within `FOREIGN_KEY_WAIT_MS` gives no keys this time and
+            // keeps running; the result is then marked incomplete, so Monaco asks
+            // again on the next keystroke and finds what has arrived since.
+            let joinConditions: JoinCondition[] = [];
+            let joinMetadataIsLate = false;
+            if (joinOperands) {
+                const foreignKeys = await Promise.all(
+                    joinLookups.map((lookup) => withinWait(lookup.rows, lookup.startedAt)),
+                );
+                const [joined, ...earlier] = joinOperands.map(
+                    ({table, qualifier}, index): JoinTable => ({
+                        name: table.name,
+                        schema: table.schema ?? schema,
+                        qualifier,
+                        foreignKeys: foreignKeys[index] ?? [],
+                        primaryKey: [],
+                    }),
+                );
+                // A primary key is needed only by a key that names no referenced
+                // column. It comes from the column cache when the fetch above read
+                // the table, otherwise from one `get_columns` call.
+                const keyed = primaryKeyTargets(joined, earlier, tables);
+                const keyColumns = await Promise.all(
+                    keyed.map((table) =>
+                        withinWait(
+                            getTableColumns(client, connectionId, table.name, table.schema),
+                            joinRequestedAt,
+                        ),
+                    ),
+                );
+                keyed.forEach((table, index) => {
+                    table.primaryKey = (keyColumns[index] ?? [])
+                        .filter((c) => c.isPk)
+                        .map((c) => c.label);
+                });
+                joinMetadataIsLate = foreignKeys.includes(null) || keyColumns.includes(null);
+                joinConditions = buildJoinConditions(joined, earlier, driver, tables);
+            }
+            const joinConditionSuggestions = joinConditions.map(({condition, detail}, index) => ({
+                label: condition,
+                kind: monaco.languages.CompletionItemKind?.Reference ?? 21,
+                documentation: detail,
+                insertText: condition,
+                range,
+                // `00_` sorts ahead of every other item (`0_` columns, `1_` tables,
+                // `2_` keywords); the index keeps the conditions in the order built.
+                sortText: `00_${String(index).padStart(2, '0')}`,
+            }));
+
             return {
                 suggestions: [
+                    ...joinConditionSuggestions,
                     ...snippetSuggestions,
                     ...contextColumnSuggestions,
                     ...tableSuggestions,
                     ...keywordSuggestions,
                 ],
                 // See needsKeywordCaseRetrigger: re-query on the first typed letter.
-                ...(keywordSuggestions.length > 0 &&
-                needsKeywordCaseRetrigger(keywordCase, typedPrefix)
+                // A join condition still being looked up is asked for again too.
+                ...(joinMetadataIsLate ||
+                (keywordSuggestions.length > 0 &&
+                    needsKeywordCaseRetrigger(keywordCase, typedPrefix))
                     ? {incomplete: true}
                     : {}),
             };

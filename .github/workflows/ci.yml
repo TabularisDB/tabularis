@@ -51,6 +51,12 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         name: Install pnpm
 
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
       - name: Install Rust/Tauri dependencies
         run: |
           sudo apt-get update
@@ -120,6 +126,7 @@ jobs:
         ports:
           - 45432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --health-cmd "pg_isready -U postgres -d tabularis_e2e"
           --health-interval 2s
           --health-timeout 3s
@@ -143,6 +150,12 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         name: Install pnpm
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
 
       - name: Install Rust/Tauri dependencies
         run: |
@@ -178,5 +191,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: web-e2e-artifacts
-          path: e2e/web/.runtime
+          path: |
+            e2e/web/.runtime/test-results
+            e2e/web/.runtime/report
           if-no-files-found: ignore
+          include-hidden-files: true

@@ -176,4 +176,7 @@ describe('useTabSwitcher with EditorProvider', () => {
 
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => client}));
 import {invoke} from '@tauri-apps/api/core';
-const client = {call: (command: string, args: Record<string, unknown>) => invoke(command, args)};
+const client = {
+    call: (command: string, args: Record<string, unknown>) => invoke(command, args),
+    subscribe: () => Promise.resolve(() => undefined),
+};

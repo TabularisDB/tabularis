@@ -1,6 +1,8 @@
 import {useTranslation} from 'react-i18next';
 import {X, AlertTriangle, CheckCircle2} from 'lucide-react';
 import type {NotebookCellLocation, RunAllResult} from '@/types/notebook';
+import {describeRowCountCheck, rowCountCheckTone} from '@/utils/notebookRowCountCheck';
+import {TONE_TEXT_CLASS} from '@/utils/tones';
 
 interface RunAllSummaryProps {
     result: RunAllResult;
@@ -12,8 +14,13 @@ interface RunAllSummaryProps {
 export function RunAllSummary({result, cells, onDismiss, onScrollToCell}: RunAllSummaryProps) {
     const {t} = useTranslation();
     const preflightFailed = result.preflightErrors.length > 0;
-    const hasErrors = preflightFailed || result.failed > 0;
-    const hasWarnings = result.blocked > 0 || result.skipped > 0;
+    const checkCount = (status: string) =>
+        result.checks.filter(({verdict}) => verdict.status === status).length;
+    const checksFailed = checkCount('failed');
+    const checksInconclusive = checkCount('inconclusive');
+    // A failed check is reported apart from SQL errors, but is just as visible.
+    const hasErrors = preflightFailed || result.failed > 0 || checksFailed > 0;
+    const hasWarnings = result.blocked > 0 || result.skipped > 0 || checksInconclusive > 0;
     const style = hasErrors
         ? 'border-accent-error/30 bg-accent-error/5 text-accent-error'
         : hasWarnings
@@ -26,6 +33,12 @@ export function RunAllSummary({result, cells, onDismiss, onScrollToCell}: RunAll
         [result.skipped, t('editor.notebook.skipped')],
         [result.blocked, t('editor.notebook.blocked')],
     ].filter(([count]) => count !== 0);
+    const checkCounts = [
+        [checkCount('passed'), t('editor.notebook.rowCountCheck.summaryPassed')],
+        [checksFailed, t('editor.notebook.rowCountCheck.summaryFailed')],
+        [checksInconclusive, t('editor.notebook.rowCountCheck.summaryInconclusive')],
+    ].filter(([count]) => count !== 0);
+    const notPassedChecks = result.checks.filter(({verdict}) => verdict.status !== 'passed');
 
     const indicesById = new Map(cells.map(({id}, index) => [id, index]));
     const cellLink = ({cellId, cellIndex}: NotebookCellLocation) => {
@@ -47,9 +60,9 @@ export function RunAllSummary({result, cells, onDismiss, onScrollToCell}: RunAll
     };
 
     return (
-        <div className={`mx-4 mb-3 rounded-lg border ${style}`}>
+        <div className={`mx-4 mb-3 rounded-lg border wrap-anywhere ${style}`}>
             <div className="flex items-center justify-between px-3 py-2">
-                <div role="status" className="flex items-center gap-2 text-xs">
+                <div role="status" className="flex flex-wrap min-w-0 items-center gap-2 text-xs">
                     <Icon size={14} aria-hidden="true" />
                     <span>
                         {t(
@@ -63,6 +76,15 @@ export function RunAllSummary({result, cells, onDismiss, onScrollToCell}: RunAll
                     <span className="text-muted">
                         {counts.map(([count, label]) => `${count} ${label}`).join(', ')}
                     </span>
+                    {checkCounts.length > 0 && (
+                        <span className="text-muted">
+                            {t('editor.notebook.rowCountCheck.summary', {
+                                counts: checkCounts
+                                    .map(([count, label]) => `${count} ${label}`)
+                                    .join(', '),
+                            })}
+                        </span>
+                    )}
                 </div>
                 <button
                     type="button"
@@ -89,6 +111,22 @@ export function RunAllSummary({result, cells, onDismiss, onScrollToCell}: RunAll
                             {cellLink(err)}
                             <span className="text-muted whitespace-pre-wrap wrap-anywhere">
                                 {err.error}
+                            </span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+
+            {notPassedChecks.length > 0 && (
+                <ul className="px-3 pb-2 space-y-1 text-xs">
+                    {notPassedChecks.map((item) => (
+                        <li
+                            key={item.cellId}
+                            className={`flex items-start gap-2 ${TONE_TEXT_CLASS[rowCountCheckTone(item.verdict)]}`}
+                        >
+                            {cellLink(item)}
+                            <span className="text-muted">
+                                {describeRowCountCheck(t, item.check, item.verdict)}
                             </span>
                         </li>
                     ))}

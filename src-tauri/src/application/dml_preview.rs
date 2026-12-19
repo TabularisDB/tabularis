@@ -7,14 +7,19 @@
 //! the server, inside the driver's read-only transaction, which is rolled
 //! back. The read-only transaction is a second guard: anything the grammar
 //! does not model is rejected before any SQL is sent.
+//!
+//! The approval dialog for AI agents (issue #1844) shows the same preview
+//! before a write is approved, see `ai/approval_preview.rs`.
 
 mod render;
 mod statement;
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
+use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities, SqlDialect};
 use crate::models::{ConnectionParams, QueryResult};
 use crate::runtime::RuntimeContext;
 
@@ -22,6 +27,10 @@ pub use statement::Rejection;
 
 pub const DEFAULT_LIMIT: u32 = 100;
 pub const MAX_LIMIT: u32 = 1_000;
+/// The whole preview gives up after this long: an exact count reads every
+/// matching row. Giving up cancels the call, and a driver that supports
+/// cancellation stops the statement on the server.
+pub const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,12 +74,22 @@ pub struct DmlPreview {
     /// False when the statement has no `WHERE` clause.
     pub has_filter: bool,
     pub limit: u32,
-    /// More than `limit` rows matched; only the first `limit` are returned.
+    /// Exact number of rows the statement targets, from the same snapshot as
+    /// `result`.
+    pub matched_rows: u64,
+    /// More than `limit` rows matched; only `limit` of them are returned.
     pub truncated: bool,
-    /// User triggers and rules on the target. They run on execution, not in
-    /// the preview, so the final effect can differ.
+    /// When the count and the rows were read, in UTC.
+    pub computed_at: String,
+    /// User triggers on the target, its children and partitions, and rules on
+    /// the target. They run on execution, not in the preview, so the final
+    /// effect can differ.
     pub triggers: u64,
     pub rules: u64,
+    /// Row-level security applies to this session. Its policies can differ
+    /// between reading and writing, so the statement can affect more or fewer
+    /// rows than `matched_rows`.
+    pub row_security: bool,
     pub result: QueryResult,
 }
 
@@ -79,7 +98,7 @@ pub async fn preview(
     session_id: Option<Uuid>,
     request: DmlPreviewRequest,
 ) -> Result<DmlPreview, String> {
-    let (driver, params) = super::queries::driver_and_params(
+    let (driver, params, _admitted) = super::queries::driver_and_params(
         runtime,
         session_id,
         &request.connection_id,
@@ -89,30 +108,84 @@ pub async fn preview(
     preview_with_driver(driver.as_ref(), &params, request).await
 }
 
+/// Previews the statement as the editor would run it, which replaces
+/// typographic quotes and drops trailing semicolons.
 pub async fn preview_with_driver(
     driver: &dyn DatabaseDriver,
     params: &ConnectionParams,
     request: DmlPreviewRequest,
 ) -> Result<DmlPreview, String> {
+    let sql = super::queries::sanitize_user_query(&request.sql);
+    preview_within(driver, params, &sql, request, TIMEOUT).await
+}
+
+/// Previews a write nobody has approved yet, exactly as written: an approved
+/// statement is not cleaned up like the editor's, so a typographic quote
+/// inside a literal has to match the same rows here.
+pub async fn preview_before_approval(
+    driver: &dyn DatabaseDriver,
+    params: &ConnectionParams,
+    request: DmlPreviewRequest,
+) -> Result<DmlPreview, String> {
     let capabilities = &driver.manifest().capabilities;
+    check_dialect(capabilities)?;
+    // Without this, a plugin's read-only call falls back to its ordinary one.
+    if !capabilities.readonly && !capabilities.read_only_queries {
+        return Err("This driver does not support protected read-only queries, which a preview needs before a write is approved.".into());
+    }
+    let sql = request.sql.trim().to_string();
+    preview_within(driver, params, &sql, request, TIMEOUT).await
+}
+
+fn check_dialect(capabilities: &DriverCapabilities) -> Result<(), String> {
     if capabilities.sql_dialect != Some(SqlDialect::Postgres) {
         return Err("Preview changes is available for PostgreSQL connections only.".into());
     }
+    Ok(())
+}
+
+async fn preview_within(
+    driver: &dyn DatabaseDriver,
+    params: &ConnectionParams,
+    sql: &str,
+    request: DmlPreviewRequest,
+    timeout: Duration,
+) -> Result<DmlPreview, String> {
+    tokio::time::timeout(timeout, run(driver, params, sql, request))
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "The preview timed out after {} seconds.",
+                timeout.as_secs()
+            ))
+        })
+}
+
+/// `sql` is the text to preview; `request.sql` is what the caller sent and
+/// gets echoed back.
+async fn run(
+    driver: &dyn DatabaseDriver,
+    params: &ConnectionParams,
+    sql: &str,
+    request: DmlPreviewRequest,
+) -> Result<DmlPreview, String> {
+    let capabilities = &driver.manifest().capabilities;
+    check_dialect(capabilities)?;
     super::read_only::validate_support(params, capabilities)?;
 
-    let sql = super::queries::sanitize_user_query(&request.sql);
-    let parsed = statement::parse(&sql).map_err(|e| e.to_string())?;
+    let parsed = statement::parse(sql).map_err(|e| e.to_string())?;
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let query = render::build(&parsed, limit).map_err(|e| e.to_string())?;
     let target = render::target_name(parsed.target());
     let schema = request.schema.as_deref();
 
     let facts = target_facts(driver, params, &target, &parsed.columns(), schema).await?;
+    let computed_at = crate::ai_activity::now_iso8601();
     let mut result = driver
         .execute_read_only_query(params, &query.sql, None, 1, schema)
         .await?;
-    let truncated = result.rows.len() > limit as usize;
-    result.rows.truncate(limit as usize);
+    let matched_rows = take_count(&mut result)?;
+    let truncated = matched_rows > u64::from(limit);
     result.truncated = truncated;
 
     Ok(DmlPreview {
@@ -129,16 +202,47 @@ pub async fn preview_with_driver(
         assigned_columns: query.assigned_columns,
         has_filter: query.has_filter,
         limit,
+        matched_rows,
         truncated,
+        computed_at,
         triggers: facts.triggers,
         rules: facts.rules,
+        row_security: facts.row_security,
         result,
     })
+}
+
+/// Takes the count column off the result, leaving the sample. An answer
+/// without a readable count is an error, never "0 rows".
+fn take_count(result: &mut QueryResult) -> Result<u64, String> {
+    let matched_rows = result
+        .rows
+        .first()
+        .and_then(|row| row.first())
+        .and_then(number)
+        .ok_or("The preview did not return a row count.")?;
+    if matched_rows == 0 {
+        // The one row is the `LEFT JOIN` filling in for an empty sample.
+        result.rows.clear();
+    }
+    if !result.columns.is_empty() {
+        result.columns.remove(0);
+    }
+    if let Some(sources) = result.column_sources.as_mut().filter(|s| !s.is_empty()) {
+        sources.remove(0);
+    }
+    for row in &mut result.rows {
+        if !row.is_empty() {
+            row.remove(0);
+        }
+    }
+    Ok(matched_rows)
 }
 
 struct TargetFacts {
     triggers: u64,
     rules: u64,
+    row_security: bool,
 }
 
 /// Resolves the target the way the statement would and refuses anything but
@@ -175,18 +279,22 @@ async fn target_facts(
         ));
     }
     Ok(TargetFacts {
-        triggers: count(row.get(1)),
-        rules: count(row.get(2)),
+        triggers: row.get(1).and_then(number).unwrap_or(0),
+        rules: row.get(2).and_then(number).unwrap_or(0),
+        row_security: row.get(4).and_then(number).unwrap_or(0) > 0,
     })
 }
 
-fn count(value: Option<&serde_json::Value>) -> u64 {
+/// An `int8` as drivers send it: a JSON number, or a string.
+fn number(value: &serde_json::Value) -> Option<u64> {
     match value {
-        Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0),
-        Some(serde_json::Value::String(s)) => s.parse().unwrap_or(0),
-        _ => 0,
+        serde_json::Value::Number(n) => n.as_u64(),
+        serde_json::Value::String(s) => s.parse().ok(),
+        _ => None,
     }
 }
 
+#[cfg(test)]
+mod driver_tests;
 #[cfg(test)]
 mod tests;

@@ -1,8 +1,9 @@
 import {toErrorMessage} from '@/utils/errors';
+import {tabIsRunning} from '@/utils/transactionMode';
 import {Select} from '@/components/ui/Select';
 import {useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId} from 'react';
 import {useAutoRefresh} from '@/hooks/useAutoRefresh';
-import {hasPendingTableEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
+import {hasPendingTableEdits, reloadDiscardsEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
 import {useLocation, useNavigate} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import {
@@ -33,7 +34,7 @@ import {
     type EditorExportFormat,
     type ResultExportFormat,
 } from '@/utils/resultExport';
-import {serializePkKey, buildPkMap} from '@/utils/dataGrid';
+import {serializePkKey, buildPkMap, updateSortClause} from '@/utils/dataGrid';
 import {
     createGridHistory,
     recordGridEdit,
@@ -131,7 +132,8 @@ import {
     Eye,
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
-import {TableToolbar} from '@/components/ui/TableToolbar';
+import {TableToolbar, type ToolbarStructuredFilters} from '@/components/ui/TableToolbar';
+import {TransactionControls} from '@/components/ui/TransactionControls';
 import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
@@ -143,6 +145,8 @@ import {LazyResultChart} from '@/components/ui/LazyResultChart';
 import {totalPageCount} from '@/utils/pagination';
 import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchSnapshot';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
+import {LazyResultMap} from '@/components/ui/LazyResultMap';
+import {useRevealRow} from '@/hooks/useRevealRow';
 import {TransposeIcon} from '@/components/icons/TransposeIcon';
 import {HiddenColumnsIndicator} from '@/components/ui/HiddenColumnsIndicator';
 import {NewRowModal} from '@/components/modals/NewRowModal';
@@ -150,6 +154,9 @@ import {QuerySelectionModal} from '@/components/modals/QuerySelectionModal';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExplainSelectionModal} from '@/components/modals/ExplainSelectionModal';
 import {DmlPreviewModal} from '@/components/modals/DmlPreviewModal';
+import {DeleteImpactModal} from '@/components/modals/DeleteImpactModal';
+import {useDeleteImpactConfirmation} from '@/hooks/useDeleteImpactConfirmation';
+import {pendingEditsUnchanged} from '@/utils/deleteImpact';
 import {useTabSwitcher} from '@/hooks/useTabSwitcher';
 import {TabSwitcherModal} from '@/components/modals/TabSwitcherModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -214,6 +221,7 @@ import {inlineSchema, inlineTables} from '@/utils/aiInlineCompletion';
 import {NotebookView} from '@/components/notebook/NotebookView';
 import {UserManagementView} from '@/components/users/UserManagementView';
 import {ServerSessionsView} from '@/components/sessions/ServerSessionsView';
+import {supportsServerSessionBlockingChains} from '@/utils/blockingChains';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
@@ -227,6 +235,8 @@ import {resolveTabLayout} from '@/utils/tabLayout';
 import {useSavedQueries} from '@/hooks/useSavedQueries';
 import {useQueryHistory} from '@/hooks/useQueryHistory';
 import {useSettings} from '@/hooks/useSettings';
+import {refreshConnectionTransactions, useTabTransactions} from '@/hooks/useTabTransactions';
+import {useTabTransactionMode} from '@/hooks/useTabTransactionMode';
 import {useEditor} from '@/hooks/useEditor';
 import {useConnectionLayoutContext} from '@/hooks/useConnectionLayoutContext';
 import {useKeybindings} from '@/hooks/useKeybindings';
@@ -257,6 +267,11 @@ import {CommandPaletteScopeBridge} from '@/components/layout/CommandPaletteScope
 import type {CommandScope} from '@/types/commands';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {createActiveEditorCommands} from '@/utils/editorCommands';
+import {
+    SQL_BOOKMARK_ACTIONS,
+    runSqlBookmarkCommand,
+    type SqlBookmarkCommand,
+} from '@/utils/sqlEditorBookmarks';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
 import {
     buildCellValueFilterClause,
@@ -271,9 +286,24 @@ import {
     type ColumnStatsSupport,
     type PluginColumnStatsFetcher,
 } from '@/utils/columnStats';
-import {getNextSortClause} from '@/utils/tableToolbar';
+import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
 import {clampTabGap, getAdjacentTabGap} from '@/utils/tabDnd';
 import {getBulkClosedTabIds} from '@/utils/tabPins';
+import {
+    isPinnedResultShown,
+    pinResult,
+    showPinnedResult,
+    unpinResult,
+    usePinnedResult,
+} from '@/hooks/usePinnedResult';
+import {useMaskedColumns} from '@/hooks/useMaskedColumns';
+import {createPinnedResult, getPinUnavailableReason} from '@/utils/pinnedResult';
+import {
+    PinnedResultSwitch,
+    PinnedResultView,
+    PinResultButton,
+} from '@/components/ui/PinnedResultView';
+import {usePinUnavailableMessage} from '@/hooks/usePinUnavailableMessage';
 import {
     createSqlFileTab,
     getSqlFileName,
@@ -303,12 +333,9 @@ import {
     tableLayoutScope,
     updateTableLayout,
 } from '@/utils/tableLayout';
+import {filterPresetsLocation} from '@/utils/filterPresets';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
-import {
-    buildStructuredFilterClause,
-    type FilterCombinator,
-    type StructuredFilter,
-} from '@/utils/filterBar';
+import {buildStructuredFilterClause, type FilterCombinator} from '@/utils/filterBar';
 
 const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     csv: 'text/csv',
@@ -319,6 +346,7 @@ const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     html: 'text/html',
 };
 
+const NO_COLUMNS: string[] = [];
 const COPY_FORMAT_OPTIONS: CopyFormat[] = ['csv', 'json', 'sql-insert', 'sql-update', 'markdown'];
 const COPY_FORMAT_LABELS: Record<CopyFormat, string> = {
     csv: 'CSV',
@@ -371,10 +399,18 @@ interface RunQueryOptions {
     /** Called once the run is certain: guards confirmed and parameters filled in. */
     onAccepted?: () => void;
     /**
+     * Called if the run is dropped without running: the user declined to discard
+     * unsaved edits or closed the parameters dialog, or another prompt was already
+     * waiting for an answer.
+     */
+    onDeclined?: () => void;
+    /**
      * Started from the main window's editor (Run, a gutter button), so it may ask
      * for parameters there even while the tab's results are shown in a detached window.
      */
     fromEditor?: boolean;
+    /** The user already agreed to drop the tab's unsaved grid edits, so this run does not ask again. */
+    discardConfirmed?: boolean;
 }
 
 interface EditorProps {
@@ -437,6 +473,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const timingLabels = useTimingLabels();
     const {showAlert} = useAlert();
     const {showToast} = useToast();
+
+    // The toolbar's Commit and Rollback. A failure leaves the state the
+    // backend reports, so the buttons stay right.
+    const endTabTransaction = useCallback(
+        async (tab: Tab, end: 'commit_query_session' | 'rollback_query_session') => {
+            try {
+                await client.call(end, {connectionId: tab.connectionId, sessionId: tab.id});
+            } catch (error) {
+                showAlert(t('editor.transaction.endFailed', {error: toErrorMessage(error)}), {
+                    kind: 'error',
+                });
+            }
+        },
+        [client, showAlert, t],
+    );
     const navigate = useNavigate();
 
     const driverReadonly = isReadonly(activeCapabilities);
@@ -492,30 +543,31 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         setActiveFkQuery(null);
     }, [activeTabId]);
 
-    // Tabs that left an explicit transaction open. Such a tab holds a pooled
-    // connection until it commits, rolls back or closes, so the state is shown
-    // on the tab and the connection is released when it goes away.
-    const [transactionTabIds, setTransactionTabIds] = useState<ReadonlySet<string>>(
-        () => new Set(),
+    // Tabs that left a transaction open. Such a tab holds a pooled connection
+    // until it commits, rolls back or closes, so the state is shown on the tab
+    // and the connection is released when it goes away.
+    const tabTransactions = useTabTransactions();
+    const tabTransactionsRef = useRef(tabTransactions);
+    tabTransactionsRef.current = tabTransactions;
+    const {support: manualCommitSupport, modeOf, isManualCommit} = useTabTransactionMode();
+    // A failed Manual commit request, one past its deadline included, gets no
+    // state event for a run that may have opened the transaction: ask the
+    // backend, so Commit and Rollback show what it holds.
+    const refreshAfterFailedRun = useCallback(
+        (connectionId: string, tab: Tab | undefined) => {
+            if (!tab || !isManualCommit(tab)) return;
+            refreshConnectionTransactions(client, connectionId).catch((error: unknown) =>
+                console.warn('Could not refresh the open transactions:', error),
+            );
+        },
+        [client, isManualCommit],
     );
-    const transactionTabIdsRef = useRef<ReadonlySet<string>>(transactionTabIds);
-    transactionTabIdsRef.current = transactionTabIds;
-
-    useEffect(() => {
-        const unlisten = client.subscribe('session-transaction-state', (event) => {
-            const {session_id: sessionId, in_transaction: inTransaction} = event;
-            setTransactionTabIds((prev) => {
-                if (prev.has(sessionId) === inTransaction) return prev;
-                const next = new Set(prev);
-                if (inTransaction) next.add(sessionId);
-                else next.delete(sessionId);
-                return next;
-            });
-        });
-        return () => {
-            unlisten.then((f) => f());
-        };
-    }, [client]);
+    const transactionHint = (tabId: string) => {
+        const pending = tabTransactions.get(tabId)?.pendingStatements ?? 0;
+        return pending > 0
+            ? t('editor.transaction.pendingHint', {count: pending})
+            : t('editor.transactionOpenHint');
+    };
 
     useEffect(() => {
         let disposed = false;
@@ -602,7 +654,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         pendingTabId?: string;
         mode: 'run' | 'save' | 'explain' | 'preview';
         pendingMultiQueries?: string[];
-        pendingOnAccepted?: () => void;
+        /** The options of the run waiting for these values. */
+        pendingRun?: Pick<
+            RunQueryOptions,
+            | 'filterOverride'
+            | 'sortOverride'
+            | 'limitOverride'
+            | 'pageSizeOverride'
+            | 'discardConfirmed'
+            | 'onAccepted'
+            | 'onDeclined'
+            | 'fromEditor'
+        >;
     }>({
         isOpen: false,
         sql: '',
@@ -647,10 +710,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const scrollTopByTabIdRef = useRef<Map<string, number>>(new Map());
     // Same, for each MultiResultPanel grid, keyed `${tabId}:${entryId}`.
     const scrollTopByEntryKeyRef = useRef<Map<string, number>>(new Map());
-    // Insertion count last seen per tab's DataGrid mount (#823 follow-up).
-    // DataGrid remounts on every pendingInsertions size change, so it can't
-    // detect the transition itself; tracked here so a real new insertion
-    // still auto-scrolls without firing just from switching tabs.
+    // Track insertion counts across tab switches so the grid only scrolls to
+    // an insertion when the count on that tab actually grows (#823 follow-up).
     const prevInsertionCountByTabIdRef = useRef<Map<string, number>>(new Map());
     const [monacoInstance, setMonacoInstance] = useState<Monaco | null>(null);
 
@@ -679,6 +740,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         resolve: resolveDangerousQuery,
     } = useQueryGuards(activeConnectionId);
     const guardProductionWrite = useProductionGuard();
+    const {confirmDeleteImpact, modalProps: deleteImpactModalProps} = useDeleteImpactConfirmation(
+        client,
+        activeConnectionId,
+        activeCapabilities,
+    );
     const tabSwitcher = useTabSwitcher({
         tabs,
         activeTabId,
@@ -697,6 +763,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const exportMenuRef = useRef<HTMLDivElement>(null);
     const dbDropdownRef = useRef<HTMLDivElement>(null);
     const dataGridCommandTargetRef = useRef<DataGridCommandTarget>(null);
+    const pendingSortFocusRef = useRef<{
+        tabId: string;
+        sortClause: string;
+        columnIndex: number;
+        columnName: string;
+        staleResult: QueryResult | null | undefined;
+        sawLoading: boolean;
+    } | null>(null);
     const getResultCommands = useCallback(
         () => dataGridCommandTargetRef.current?.getResultCommands() ?? null,
         [],
@@ -732,6 +806,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const activeTabType = activeTab?.type;
     const activeTabQuery = activeTab?.query;
     const isTableTab = activeTab?.type === 'table';
+    // Grid edits commit on a pooled connection, outside the tab's transaction,
+    // and could wait on its own row locks. Until they join the transaction,
+    // a Manual commit console, or one that holds a transaction whatever its
+    // switch shows, keeps its results read-only.
+    const gridEditsOutsideTransaction =
+        !!activeTab &&
+        (isManualCommit(activeTab) ||
+            (manualCommitSupport === 'supported' && tabTransactions.has(activeTab.id)));
     const isNotebookTab = activeTab?.type === 'notebook';
     // Users tabs render full-height like notebooks: no SQL toolbar, no results panel.
     const isUsersTab = activeTab?.type === 'users';
@@ -742,6 +824,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
     const resultChart = useResultChartState(resultChartEnabled ? activeTab.id : null);
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
+    const showResultMap = resultChartEnabled && resultChart.view === 'map';
+    // Chart and Map replace the grid, so the grid's own toolbars step aside for both.
+    const showNonGridResult = showResultChart || showResultMap;
+    const {request: revealRow, reveal: revealGridRow, clear: clearRevealRow} = useRevealRow();
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
         activeTab?.id ?? null,
@@ -751,6 +837,36 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeTab?.id ?? null,
         activeTab?.result?.columns ?? [],
     );
+    // One read-only copy of a query tab's single result (#1869).
+    const canPinResult = activeTab?.type === 'console' && !activeTab.results;
+    const pinnedResult = usePinnedResult(activeTab?.type === 'console' ? activeTab.id : null);
+    const liveMaskedColumns = useMaskedColumns(
+        activeTab?.result?.columns ?? NO_COLUMNS,
+        activeTab?.activeTable,
+        activeConnectionId,
+    );
+    const pinUnavailableReason = useMemo(
+        () =>
+            canPinResult
+                ? getPinUnavailableReason(
+                      activeTab.result,
+                      !!activeTab.isLoading,
+                      liveMaskedColumns,
+                  )
+                : 'noColumns',
+        [canPinResult, activeTab?.result, activeTab?.isLoading, liveMaskedColumns],
+    );
+    const pinUnavailableMessage = usePinUnavailableMessage()(pinUnavailableReason);
+    const handlePinResult = () => {
+        if (!activeTab?.result || !activeConnectionId || pinUnavailableReason !== null) return;
+        pinResult(
+            activeTab.id,
+            createPinnedResult(activeTab.result, liveMaskedColumns, {
+                connectionId: activeConnectionId,
+                tableName: activeTab.activeTable,
+            }),
+        );
+    };
     const isMultiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
     const tabStripId = useId();
     // Full name behind a truncated tab title (tooltip and accessible name).
@@ -925,11 +1041,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 : undefined,
         [activeTab?.activeResultId, activeTab?.results],
     );
-    const activeExportResult = activeResultEntry?.result ?? activeTab?.result;
+    // Export writes what is shown: the pinned copy's rows, never a re-run of its query.
+    const pinnedExportResult = useMemo<QueryResult | undefined>(
+        () =>
+            pinnedResult?.showing
+                ? {
+                      columns: pinnedResult.pinned.columns,
+                      rows: pinnedResult.pinned.rows,
+                      affected_rows: 0,
+                      truncated: pinnedResult.pinned.truncated,
+                  }
+                : undefined,
+        [pinnedResult],
+    );
+    const activeExportResult = pinnedExportResult ?? activeResultEntry?.result ?? activeTab?.result;
     const canExportActiveResult =
         (activeExportResult?.rows.length ?? 0) > 0 || (activeExportResult?.columns.length ?? 0) > 0;
     // A result set split from a multi-set statement cannot be re-run on its own.
-    const canStreamActiveResult = !activeResultEntry?.fromResultSets;
+    const canStreamActiveResult = !pinnedExportResult && !activeResultEntry?.fromResultSets;
     const showExportScope =
         !!activeExportResult && canStreamActiveResult && hasUnloadedRows(activeExportResult);
     // The scope choice belongs to the tab and result it was made on. Anywhere
@@ -953,6 +1082,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
+    const activeFilterHistoryScope =
+        isTableTab && activeTab?.connectionId && activeTab.activeTable
+            ? filterHistoryKey(
+                  activeTab.connectionId,
+                  activeTableLayoutDatabase,
+                  activeTabQuerySchema ?? null,
+                  activeTab.activeTable,
+              )
+            : undefined;
+    const activePresetsLocation = filterPresetsLocation(
+        isMultiDb,
+        activeTableLayoutDatabase,
+        activeTabQuerySchema ?? null,
+    );
     const activeTableLayout = useTableLayout(
         activeConnectionId,
         activeTableLayoutDatabase,
@@ -1125,6 +1268,23 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // its (now wrong-table) column metadata over the newer run's.
     const queryGenerationRef = useRef<Record<string, number>>({});
     const activeQueryRequestIdsRef = useRef<Set<string>>(new Set());
+    // A reload that would throw away unsaved grid edits waits here for the
+    // user's answer, and `proceed` runs it once they agree (#1793).
+    const [discardRequest, setDiscardRequest] = useState<{
+        proceed: () => void;
+        cancel?: () => void;
+    } | null>(null);
+    // Bumped when a filter, sort or limit change is declined, so the toolbar
+    // shows what is applied again instead of the text that was turned down.
+    // Per tab: a change declined for one tab must not reset the toolbar, and the drafts
+    // typed in it, of whichever tab is active by the time they answer.
+    const [toolbarResetTokens, setToolbarResetTokens] = useState<Record<string, number>>({});
+    // The same request for code that runs later than the render it came from: a
+    // reload that waited in a tab's schedule must not replace a prompt already open.
+    const discardRequestRef = useRef(discardRequest);
+    useLayoutEffect(() => {
+        discardRequestRef.current = discardRequest;
+    }, [discardRequest]);
     // The "Run statement and move to next" press still waiting on a confirmation.
     const pendingAdvanceRef = useRef<(() => void) | null>(null);
     // Stable refs for functions used inside Monaco actions (which capture closures at mount time)
@@ -1384,7 +1544,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Row and copy actions act on the grid, so Chart view leaves them out. It keeps the
     // pending-changes bar while there is something to submit or roll back.
     const showDataToolbar =
-        !!activeTab?.activeTable && !!activeTab.result && (!showResultChart || hasPendingChanges);
+        !!activeTab?.activeTable && !!activeTab.result && (!showNonGridResult || hasPendingChanges);
 
     useLayoutEffect(() => {
         tabsRef.current = tabs;
@@ -1394,14 +1554,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [tabs, activeTabId, activeConnectionId, detachedTabIds]);
 
     const requestTabClosure = useCallback((tabIds: string[], action: () => void) => {
-        // EditorProvider releases a closed tab's session once it leaves the list.
+        // EditorProvider releases a closed tab's session once it leaves the
+        // list, and the backend then reports its transaction closed.
         const close = () => {
-            setTransactionTabIds((prev) => {
-                if (!tabIds.some((id) => prev.has(id))) return prev;
-                const next = new Set(prev);
-                for (const id of tabIds) next.delete(id);
-                return next;
-            });
             setLayoutResetVersionByTab((prev) => {
                 if (!tabIds.some((id) => id in prev)) return prev;
                 const next = {...prev};
@@ -1603,7 +1758,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 background: backgroundRefresh = false,
                 automatic: automaticRefresh = false,
                 onAccepted,
+                onDeclined,
                 fromEditor = false,
+                discardConfirmed = false,
             }: RunQueryOptions = {},
         ) => {
             const targetTabId = tabId || activeTabIdRef.current;
@@ -1611,6 +1768,62 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const originalTab = tabsRef.current.find((t) => t.id === targetTabId);
             if (!originalTab || originalTab.type === 'plugin-workspace') return;
+            // A restored builder may target a database that left the selection.
+            // Its schema-qualified SQL is not safe to replay on the new default.
+            const database = originalTab.database;
+            if (originalTab.type === 'query_builder' && database && activeCapabilities?.schemas) {
+                const available = selectedDatabases.length
+                    ? selectedDatabases.includes(database)
+                    : connections.some(
+                          (conn) =>
+                              conn.id === originalTab.connectionId &&
+                              conn.params.database === database,
+                      );
+                if (!available) {
+                    showAlert(`${t('connectionErrors.db-not-found.summary')}: ${database}`, {
+                        kind: 'warning',
+                    });
+                    onDeclined?.();
+                    return false;
+                }
+            }
+            // Any other run clears the tab's pending edits below and its undo
+            // history with them. Ask first, before the schedule or the tab is touched.
+            const discardsEdits = (tab: Tab) =>
+                reloadDiscardsEdits(tab, {
+                    background: backgroundRefresh,
+                    preserving: !!preservePendingChanges,
+                    confirmed: discardConfirmed,
+                });
+            const askToDiscard = () => {
+                // One prompt at a time. This run may be asking late, after waiting in the
+                // schedule, when the user is already answering another one: leave theirs
+                // be and drop this run, which has changed nothing yet.
+                if (discardRequestRef.current) {
+                    onDeclined?.();
+                    return;
+                }
+                setDiscardRequest({
+                    proceed: () =>
+                        // The tab that asked, not whichever is active by the time they answer.
+                        runQueryRef.current(sql, pageNum, targetTabId, {
+                            paramsOverride,
+                            filterOverride,
+                            sortOverride,
+                            limitOverride,
+                            pageSizeOverride,
+                            onAccepted,
+                            onDeclined,
+                            fromEditor,
+                            discardConfirmed: true,
+                        }),
+                    cancel: onDeclined,
+                });
+            };
+            if (discardsEdits(originalTab)) {
+                askToDiscard();
+                return;
+            }
             const targetConnectionId = originalTab.connectionId;
             const schedule = getAutoRefreshSchedule(targetTabId);
             if (!automaticRefresh) schedule.invalidate();
@@ -1618,6 +1831,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const execute = async () => {
                 const targetTab = tabsRef.current.find((t) => t.id === targetTabId);
                 if (!targetTab || targetTab.connectionId !== targetConnectionId) return false;
+                // A reload queued behind a running query leaves the grid editable while it
+                // waits, so an edit committed meanwhile is checked for here, not only above.
+                if (discardsEdits(targetTab)) {
+                    askToDiscard();
+                    return false;
+                }
                 const revision = schedule.getSnapshot().revision;
                 const identity = tableRefreshIdentity(targetTab);
                 const canApplyRefresh = (tab: Tab) =>
@@ -1695,8 +1914,22 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 pendingPageNum: pageNum,
                                 pendingTabId: targetTabId,
                                 mode: 'run',
-                                pendingOnAccepted: onAccepted,
+                                // What this run was asked, so the values complete the same run:
+                                // an approval to discard edits stays given, a page size or
+                                // filter change is still saved once it is certain.
+                                pendingRun: {
+                                    filterOverride,
+                                    sortOverride,
+                                    limitOverride,
+                                    pageSizeOverride,
+                                    discardConfirmed,
+                                    onAccepted,
+                                    onDeclined,
+                                    fromEditor,
+                                },
                             });
+                        } else {
+                            onDeclined?.();
                         }
                         return true;
                     }
@@ -1717,6 +1950,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const generation = (queryGenerationRef.current[targetTabId] ?? 0) + 1;
                 queryGenerationRef.current[targetTabId] = generation;
 
+                // A run the user starts shows its live result, not the pinned copy.
+                if (!backgroundRefresh) showPinnedResult(targetTabId, false);
                 updateTab(
                     targetTabId,
                     backgroundRefresh
@@ -1799,6 +2034,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             // the changes, a verifying SELECT, COMMIT. Without the session the
                             // run would land on a different pooled connection each time.
                             sessionId: targetTabId,
+                            manualCommit: !!targetTab && isManualCommit(targetTab),
                             ...(schema ? {schema} : {}),
                             ...(targetTab?.database ? {database: targetTab.database} : {}),
                         },
@@ -1842,6 +2078,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 null,
                                 null,
                                 historyDb,
+                                targetConnectionId,
                             );
                         }
                         // Automatic ticks never notify: a background window would get one on
@@ -1964,9 +2201,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             res.pagination?.total_rows ?? null,
                             null,
                             historyDb,
+                            targetConnectionId,
                         );
                     }
                 } catch (err) {
+                    refreshAfterFailedRun(targetConnectionId, targetTab);
                     const latestTab = tabsRef.current.find((tab) => tab.id === targetTabId);
                     if (backgroundRefresh && (!latestTab || !canApplyRefresh(latestTab)))
                         return false;
@@ -2007,6 +2246,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             toErrorMessage(err),
                             historyDb,
+                            targetConnectionId,
                         );
                     }
                 } finally {
@@ -2024,6 +2264,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         },
         [
             client,
+            connections,
+            showAlert,
             clearEntryScrollTops,
             activeConnectionId,
             updateTab,
@@ -2044,6 +2286,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             guardQueryExecution,
             activeDialect,
             getAutoRefreshSchedule,
+            isManualCommit,
+            refreshAfterFailedRun,
         ],
     );
 
@@ -2111,6 +2355,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const entries = createResultEntries(targetTabId, queries);
 
             setIsResultsCollapsed(false);
+            showPinnedResult(targetTabId, false);
             updateTab(targetTabId, {
                 results: entries,
                 activeResultId: entries[0].id,
@@ -2141,6 +2386,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             item.error,
                             historyDb,
+                            activeConnectionId,
                         );
                     }
                     if (isCurrentRun()) {
@@ -2163,6 +2409,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         res?.pagination?.total_rows ?? null,
                         null,
                         historyDb,
+                        activeConnectionId,
                     );
                 }
                 if (!isCurrentRun()) return;
@@ -2208,6 +2455,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         // The tab is the session: a transaction it leaves open keeps
                         // this tab's connection so the next run continues it.
                         sessionId: targetTabId,
+                        manualCommit: !!targetTab && isManualCommit(targetTab),
                         ...(schema ? {schema} : {}),
                         ...(targetTab?.database ? {database: targetTab.database} : {}),
                     },
@@ -2215,6 +2463,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 );
             } catch (err) {
                 unlisten();
+                refreshAfterFailedRun(activeConnectionId, targetTab);
                 // Batch-level failure (e.g. connection acquisition, cancellation):
                 // mark only the entries that haven't already resolved via a live event
                 // as failed, so statements that completed first keep their results.
@@ -2242,6 +2491,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             message,
                             historyDb,
+                            activeConnectionId,
                         );
                     }
                     if (isCurrentRun()) {
@@ -2318,6 +2568,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             addHistoryEntry,
             guardQueryExecution,
             activeDialect,
+            isManualCommit,
+            refreshAfterFailedRun,
         ],
     );
 
@@ -2571,6 +2823,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         connectionId: activeConnectionId,
                         query: entry.query,
                         sessionId: targetTabId,
+                        manualCommit: !!currentTab && isManualCommit(currentTab),
                         limit: pageSize,
                         page: pageNum,
                         ...(schema ? {schema} : {}),
@@ -2606,6 +2859,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     });
                 }
             } catch (err) {
+                refreshAfterFailedRun(activeConnectionId, currentTab);
                 const latestTab = tabsRef.current.find((t) => t.id === targetTabId);
                 if (latestTab?.results) {
                     updateTab(targetTabId, {
@@ -2627,6 +2881,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeSchema,
             isMultiDb,
             selectedDatabases,
+            isManualCommit,
+            refreshAfterFailedRun,
         ],
     );
 
@@ -2635,16 +2891,29 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const targetTabId = activeTabIdRef.current;
             const tab = tabsRef.current.find((t) => t.id === targetTabId);
             if (!targetTabId || !tab) return;
-            updateTab(targetTabId, {pageSize: newSize});
-            // Keep the first visible row in view when the page size changes
-            const pagination = tab.result?.pagination;
-            const newPage =
-                newSize > 0 && pagination
-                    ? Math.floor(((pagination.page - 1) * pagination.page_size) / newSize) + 1
-                    : 1;
-            // The override carries the new size: tab state won't have re-rendered
-            // into tabsRef by the time runQuery reads it.
-            runQuery(undefined, newPage, targetTabId, {pageSizeOverride: newSize});
+            const apply = (discardConfirmed: boolean) => {
+                // Keep the first visible row in view when the page size changes
+                const pagination = tab.result?.pagination;
+                const newPage =
+                    newSize > 0 && pagination
+                        ? Math.floor(((pagination.page - 1) * pagination.page_size) / newSize) + 1
+                        : 1;
+                // The override carries the new size: tab state won't have re-rendered
+                // into tabsRef by the time runQuery reads it.
+                runQuery(undefined, newPage, targetTabId, {
+                    pageSizeOverride: newSize,
+                    discardConfirmed,
+                    // The tab takes the size only once the run is certain: a reload queued
+                    // behind another query can still be declined when it starts.
+                    onAccepted: () => updateTab(targetTabId, {pageSize: newSize}),
+                });
+            };
+            // As with a new filter, the size is only taken once the run goes ahead.
+            if (reloadDiscardsEdits(tab, {})) {
+                setDiscardRequest({proceed: () => apply(true)});
+                return;
+            }
+            apply(false);
         },
         [runQuery, updateTab],
     );
@@ -2687,7 +2956,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             ) ?? undefined,
                         database: tab.database,
                         // Inside a transaction, count what the tab sees, uncommitted rows included.
-                        sessionId: transactionTabIdsRef.current.has(tab.id) ? tab.id : undefined,
+                        sessionId: tabTransactionsRef.current.has(tab.id) ? tab.id : undefined,
                     });
                     const latest = tabsRef.current.find((t) => t.id === tab.id) ?? tab;
                     if (!latest.result?.pagination) return;
@@ -2811,8 +3080,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             schema: string | null | undefined,
             tableName: string | null,
             sessionId: string,
-            database?: string | null,
-            pkColumns?: string[] | null,
+            database: string | null | undefined,
+            pkColumns: string[] | null | undefined,
+            manualCommit: boolean,
         ): Promise<CopiedRows | null> => {
             const columns = result?.columns ?? [];
             if (!activeConnectionId || columns.length === 0 || !query.trim()) {
@@ -2823,16 +3093,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             let page = 1;
             let limit = 10_000;
             while (true) {
-                const res = await client.call('execute_query', {
-                    connectionId: activeConnectionId,
-                    query,
-                    limit,
-                    page,
-                    // Copying every row must see what the tab's own transaction sees.
-                    sessionId,
-                    ...(schema ? {schema} : {}),
-                    ...(database ? {database} : {}),
-                });
+                // A page sent after the tab closed would open a session nobody
+                // can commit or roll back.
+                const tab = tabsRef.current.find((t) => t.id === sessionId);
+                if (!tab) return null;
+                const res = await client
+                    .call('execute_query', {
+                        connectionId: activeConnectionId,
+                        query,
+                        limit,
+                        page,
+                        // Copying every row must see what the tab's own transaction sees,
+                        // and a statement it repeats stays in that transaction.
+                        sessionId,
+                        manualCommit,
+                        ...(schema ? {schema} : {}),
+                        ...(database ? {database} : {}),
+                    })
+                    .catch((error: unknown) => {
+                        refreshAfterFailedRun(activeConnectionId, tab);
+                        throw error;
+                    });
                 if (page === 1) fetchedColumns = res.columns ?? columns;
                 rows.push(...res.rows);
                 if (!res.pagination?.has_more || res.rows.length === 0) break;
@@ -2862,6 +3143,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             csvDelimiter,
             csvIncludeHeaders,
             settings.copyNullLabel,
+            refreshAfterFailedRun,
         ],
     );
 
@@ -2896,6 +3178,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     tab.id,
                     tab.database,
                     tab.pkColumns,
+                    isManualCommit(tab),
                 );
             if (tab.type !== 'table') return fetch();
 
@@ -2917,6 +3200,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeSchema,
             fetchAllRows,
             getAutoRefreshSchedule,
+            isManualCommit,
             isMultiDb,
             selectedDatabases,
         ],
@@ -2937,9 +3221,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 tab.id,
                 tab.database,
                 entry.pkColumns,
+                isManualCommit(tab),
             );
         },
-        [activeSchema, fetchAllRows, isMultiDb, selectedDatabases],
+        [activeSchema, fetchAllRows, isManualCommit, isMultiDb, selectedDatabases],
     );
 
     const copyAllRows = useCallback(
@@ -3272,12 +3557,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             tabId: string,
             params: Record<string, string> | undefined,
             onAccepted: () => void,
+            // What an earlier prompt already settled for this run, when it resumes.
+            resumed?: Pick<RunQueryOptions, 'discardConfirmed' | 'onDeclined'>,
         ) => {
             const release = () => {
                 if (pendingAdvanceRef.current === onAccepted) pendingAdvanceRef.current = null;
             };
             pendingAdvanceRef.current = onAccepted;
             runQuery(sql, pageNum, tabId, {
+                ...resumed,
                 paramsOverride: params,
                 fromEditor: true,
                 onAccepted: () => {
@@ -3304,7 +3592,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (activeTab.isLoading) return;
         // The confirmation leaves focus in the editor, and the cursor has not moved
         // yet: a second press would queue the same statement and could run it twice.
-        if (pendingAdvanceRef.current || queryParamsModal.isOpen) return;
+        if (pendingAdvanceRef.current || queryParamsModal.isOpen || discardRequest) return;
         const editor = editorsRef.current[activeTab.id];
         const model = editor?.getModel();
         const position = editor?.getPosition();
@@ -3331,12 +3619,23 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             editor.revealPositionInCenterIfOutsideViewport(nextPosition);
         };
         runReserved(statement.text, 1, activeTab.id, undefined, advance);
-    }, [activeTab, activeConnectionId, activeDialect, queryParamsModal.isOpen, runReserved]);
+    }, [
+        activeTab,
+        activeConnectionId,
+        activeDialect,
+        queryParamsModal.isOpen,
+        discardRequest,
+        runReserved,
+    ]);
 
     const getEditorCommands = useCallback<NonNullable<CommandScope['getEditorCommands']>>(() => {
         if (!activeTab) return null;
 
-        const editorText = editorsRef.current[activeTab.id]?.getValue() ?? activeTab.query ?? '';
+        const editor = editorsRef.current[activeTab.id];
+        const editorText = editor?.getValue() ?? activeTab.query ?? '';
+        // Palette commands run the editor's own bookmark actions, then hand focus back to it.
+        const runBookmarkAction = (command: SqlBookmarkCommand) => () =>
+            runSqlBookmarkCommand(editor, command);
         return createActiveEditorCommands({
             tabType: activeTab.type,
             hasConnection: !!activeConnectionId,
@@ -3346,6 +3645,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             canSaveSqlFile: canSaveSqlFile(activeTab),
             statementCount: splitBatchQueries(editorText, activeDialect).length,
             aiEnabled: settings.aiEnabled === true,
+            // Marks are only offered while they can be seen.
+            hasBookmarks: isEditorOpen && !!editor?.getAction(SQL_BOOKMARK_ACTIONS.toggle),
             labels: {
                 run: runLabel,
                 runStatementAndAdvance: t('editor.runStatementAndAdvance'),
@@ -3354,6 +3655,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 closeTab: t('editor.closeTab'),
                 aiGenerate: `${t('ai.assist')}: ${t('ai.generateSql')}`,
                 aiExplain: t('ai.explainQuery'),
+                toggleBookmark: t('editor.bookmarks.toggle'),
+                nextBookmark: t('editor.bookmarks.next'),
+                previousBookmark: t('editor.bookmarks.previous'),
+                clearBookmarks: t('editor.bookmarks.clear'),
             },
             actions: {
                 run: handleRunButton,
@@ -3366,6 +3671,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     setIsAiModalOpen(true);
                 },
                 aiExplain: () => setIsAiExplainModalOpen(true),
+                toggleBookmark: runBookmarkAction('toggle'),
+                nextBookmark: runBookmarkAction('next'),
+                previousBookmark: runBookmarkAction('previous'),
+                clearBookmarks: runBookmarkAction('clear'),
             },
         });
     }, [
@@ -3378,6 +3687,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         handleRunButton,
         handleRunStatementAndAdvance,
         handleSaveSqlFile,
+        isEditorOpen,
         runLabel,
         settings.aiEnabled,
         t,
@@ -3549,6 +3859,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (matchesShortcut(e, 'next_page')) {
                 if (isTyping) return;
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+                // The pinned copy has no pages to fetch; paging would replace it with the live result.
+                if (tab && isPinnedResultShown(tab.id)) return;
                 if (tab?.result?.pagination?.has_more) {
                     e.preventDefault();
                     runQuery(undefined, (tab.result.pagination.page ?? 1) + 1);
@@ -3559,6 +3871,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (matchesShortcut(e, 'prev_page')) {
                 if (isTyping) return;
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+                if (tab && isPinnedResultShown(tab.id)) return;
                 if (tab?.result?.pagination && tab.result.pagination.page > 1) {
                     e.preventDefault();
                     runQuery(undefined, tab.result.pagination.page - 1);
@@ -3569,7 +3882,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (matchesShortcut(e, 'refresh_table')) {
                 e.preventDefault();
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
-                if (tab?.activeTable) {
+                if (tab?.activeTable && !isPinnedResultShown(tab.id)) {
                     runQuery(tab.query, tab.page);
                 }
                 return;
@@ -3652,56 +3965,105 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [activeTab, refreshSchedule, refreshBlockedByEdits, runQuery]);
 
     const handleToolbarUpdate = useCallback(
-        (filter: string, sort: string, limit: number | undefined) => {
+        (
+            filter: string,
+            sort: string,
+            limit: number | undefined,
+            structured?: ToolbarStructuredFilters,
+            // For callers that have set something up for the change that a declined
+            // one must take down again, or that follow up once it is settled (the
+            // toolbar puts the focus back on its presets button after a preset).
+            onDeclined?: () => void,
+            onAccepted?: () => void,
+        ) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
-            layoutRestoreGenerationRef.current[tabId] =
-                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+            // A declined change turns the toolbar back to what is applied.
+            const resetToolbar = () => {
+                setToolbarResetTokens((tokens) => ({...tokens, [tabId]: (tokens[tabId] ?? 0) + 1}));
+                onDeclined?.();
+            };
+            const apply = (discardConfirmed: boolean) => {
+                layoutRestoreGenerationRef.current[tabId] =
+                    (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
 
-            const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
-            updateTab(tabId, {
-                filterClause: filter,
-                sortClause: sort,
-                limitClause: limit,
-            });
+                const takeChange = () => {
+                    const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                    if (activeFilterHistoryScope && currentTab && currentTab.id === activeTab?.id) {
+                        if (filter !== (currentTab.filterClause ?? '')) {
+                            recordFilterHistory(activeFilterHistoryScope, 'where', filter);
+                        }
+                        if (sort !== (currentTab.sortClause ?? '')) {
+                            recordFilterHistory(activeFilterHistoryScope, 'sort', sort);
+                        }
+                    }
+                    updateTab(tabId, {
+                        filterClause: filter,
+                        sortClause: sort,
+                        limitClause: limit,
+                        ...(structured && {
+                            structuredFilters: structured.filters,
+                            filterCombinator: structured.combinator,
+                        }),
+                    });
 
+                    if (
+                        currentTab?.type === 'table' &&
+                        currentTab.activeTable &&
+                        rememberTableLayout &&
+                        activeConnectionId
+                    ) {
+                        activeTableLayout.savePatch({
+                            sortClause: sort,
+                            ...(structured && {
+                                structuredFilters: structured.filters,
+                                filterCombinator: structured.combinator,
+                            }),
+                        });
+                    }
+                    onAccepted?.();
+                };
+
+                // Pass values directly to runQuery to avoid race conditions with ref updates
+                runQuery(undefined, 1, tabId, {
+                    filterOverride: filter,
+                    sortOverride: sort,
+                    // An empty box clears the cap: `undefined` would keep the tab's old
+                    // limit, which is only replaced once the change is taken.
+                    limitOverride: limit ?? 0,
+                    discardConfirmed,
+                    // The tab and the saved layout take the change only once the run is
+                    // certain: a reload queued behind another query can still be declined
+                    // when it starts, and must leave both as they were.
+                    onAccepted: takeChange,
+                    onDeclined: resetToolbar,
+                });
+            };
+            // Ask first when edits are pending: a declined change leaves the tab, its
+            // edits and the saved layout as they were.
             if (
-                currentTab?.type === 'table' &&
-                currentTab.activeTable &&
-                rememberTableLayout &&
-                activeConnectionId
+                reloadDiscardsEdits(
+                    tabsRef.current.find((t) => t.id === tabId),
+                    {},
+                )
             ) {
-                activeTableLayout.savePatch({sortClause: sort});
+                setDiscardRequest({
+                    proceed: () => apply(true),
+                    cancel: resetToolbar,
+                });
+                return;
             }
-
-            // Pass values directly to runQuery to avoid race conditions with ref updates
-            runQuery(undefined, 1, undefined, {
-                filterOverride: filter,
-                sortOverride: sort,
-                limitOverride: limit,
-            });
+            apply(false);
         },
-        [updateTab, runQuery, rememberTableLayout, activeConnectionId, activeTableLayout],
-    );
-
-    const handleStructuredFiltersPersist = useCallback(
-        (filters: StructuredFilter[], combinator: FilterCombinator) => {
-            const tabId = activeTabIdRef.current;
-            if (!tabId) return;
-            layoutRestoreGenerationRef.current[tabId] =
-                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
-            updateTab(tabId, {
-                structuredFilters: filters,
-                filterCombinator: combinator,
-            });
-            if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
-                activeTableLayout.savePatch(
-                    {structuredFilters: filters, filterCombinator: combinator},
-                    {debounceMs: 250},
-                );
-            }
-        },
-        [updateTab, isTableTab, activeTab?.activeTable, rememberTableLayout, activeTableLayout],
+        [
+            updateTab,
+            runQuery,
+            rememberTableLayout,
+            activeConnectionId,
+            activeTableLayout,
+            activeFilterHistoryScope,
+            activeTab?.id,
+        ],
     );
 
     const handleToolbarDraftEdit = useCallback(() => {
@@ -3714,25 +4076,33 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleResetTableLayout = useCallback(() => {
         const tabId = activeTabIdRef.current;
         if (!tabId) return;
-        layoutRestoreGenerationRef.current[tabId] =
-            (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
         const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
-        activeTableLayout.resetLayout();
-        resultHiddenColumns.setHidden(NO_HIDDEN_COLUMNS);
-        bumpTabLayoutVersion(tabId);
+        const reset = () => {
+            layoutRestoreGenerationRef.current[tabId] =
+                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+            activeTableLayout.resetLayout();
+            resultHiddenColumns.setHidden(NO_HIDDEN_COLUMNS);
+            bumpTabLayoutVersion(tabId);
+            updateTab(tabId, {
+                filterClause: '',
+                sortClause: '',
+                structuredFilters: [],
+                filterCombinator: 'AND',
+            });
+        };
         const hadQueryClauses = Boolean(currentTab?.filterClause || currentTab?.sortClause);
-        updateTab(tabId, {
-            filterClause: '',
-            sortClause: '',
-            structuredFilters: [],
-            filterCombinator: 'AND',
-        });
         if (hadQueryClauses || (!currentTab?.result && !currentTab?.isLoading)) {
+            // Clearing the clauses reloads the rows, which may ask about unsaved edits:
+            // the reset happens once that is settled, so a declined one changes nothing.
             void runQuery(undefined, 1, tabId, {
                 filterOverride: '',
                 sortOverride: '',
                 limitOverride: currentTab?.limitClause,
+                onAccepted: reset,
             });
+        } else {
+            // No clause to clear, so nothing is reloaded and nothing can be lost.
+            reset();
         }
     }, [activeTableLayout, bumpTabLayoutVersion, resultHiddenColumns, updateTab, runQuery]);
 
@@ -3927,11 +4297,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         ) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab) return;
-            gridFocusRequestRef.current = {
+            const request = {
                 tabId: currentTab.id,
                 staleResult: currentTab.result,
                 sawLoading: false,
             };
+            gridFocusRequestRef.current = request;
 
             const sourceType =
                 columnType || currentTab.columnMetadata?.find((c) => c.name === column)?.data_type;
@@ -3946,6 +4317,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 combineFilterClauses(currentTab.filterClause, added),
                 currentTab.sortClause || '',
                 currentTab.limitClause,
+                undefined,
+                // Declined: no filtered rows are coming, so no later result is theirs.
+                () => {
+                    if (gridFocusRequestRef.current === request) gridFocusRequestRef.current = null;
+                },
             );
         },
         [activeDriver, activeCapabilities, handleToolbarUpdate],
@@ -4045,17 +4421,38 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     );
 
     const handleSort = useCallback(
-        (colName: string) => {
+        (
+            colName: string,
+            {additive, keyboardColumnIndex}: {additive: boolean; keyboardColumnIndex?: number} = {
+                additive: false,
+            },
+        ) => {
             if (!activeTab) return;
 
             const currentSort = activeTab.sortClause || '';
             const defaultDir = settings.defaultSortDirection ?? 'asc';
-            const newSort = getNextSortClause(
+            const newSort = updateSortClause(
                 currentSort,
                 colName,
+                additive,
                 defaultDir,
                 activeCapabilities ?? activeDriver,
+                activeTab.result?.columns ?? [],
             );
+            if (newSort === currentSort) return;
+
+            if (additive && keyboardColumnIndex !== undefined) {
+                pendingSortFocusRef.current = {
+                    tabId: activeTab.id,
+                    sortClause: newSort,
+                    columnIndex: keyboardColumnIndex,
+                    columnName: colName,
+                    staleResult: activeTab.result,
+                    sawLoading: false,
+                };
+            } else {
+                pendingSortFocusRef.current = null;
+            }
 
             handleToolbarUpdate(activeTab.filterClause || '', newSort, activeTab.limitClause);
         },
@@ -4067,6 +4464,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             handleToolbarUpdate,
         ],
     );
+
+    useLayoutEffect(() => {
+        const pending = pendingSortFocusRef.current;
+        if (!pending) return;
+        if (pending.tabId !== activeTab?.id || pending.sortClause !== activeTab.sortClause) {
+            pendingSortFocusRef.current = null;
+            return;
+        }
+        if (activeTab.isLoading) {
+            pending.sawLoading = true;
+            return;
+        }
+        if (!activeTab.result || activeTab.result === pending.staleResult) {
+            if (pending.sawLoading) pendingSortFocusRef.current = null;
+            return;
+        }
+        pendingSortFocusRef.current = null;
+        if (document.activeElement === document.body) {
+            dataGridCommandTargetRef.current?.focusSortButton(
+                pending.columnIndex,
+                pending.columnName,
+            );
+        }
+    }, [activeTab?.id, activeTab?.sortClause, activeTab?.result, activeTab?.isLoading]);
 
     const isBatchingGridEditRef = useRef(false);
     const batchBeforeSnapshotRef = useRef<GridPendingSnapshot | null>(null);
@@ -4128,16 +4549,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     changes: {},
                 };
 
-                // Create new changes object
-                const newChanges = {...rowEntry.changes};
-
-                if (value === undefined) {
-                    // Remove change
-                    delete newChanges[colName];
-                } else {
-                    // Update change
-                    newChanges[colName] = value;
-                }
+                // Computed properties preserve column names such as __proto__.
+                const newChanges = {...rowEntry.changes, [colName]: value};
+                if (value === undefined) delete newChanges[colName];
 
                 const newPending = {...currentPending};
 
@@ -4333,12 +4747,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const insertion = currentPendingInsertions[tempId];
                 if (!insertion) return {};
 
-                const newData = {...insertion.data};
-                if (value === undefined) {
-                    delete newData[colName];
-                } else {
-                    newData[colName] = value;
-                }
+                const newData = {...insertion.data, [colName]: value};
+                if (value === undefined) delete newData[colName];
 
                 const nextPendingInsertions = {
                     ...currentPendingInsertions,
@@ -4720,6 +5130,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleSubmitChanges = useCallback(async () => {
         if (!activeTab || !activeTab.activeTable || !activeConnectionId) return;
+        // Grid edits would commit outside the tab's transaction: even ones
+        // restored by Undo stay staged until the tab is back in auto-commit.
+        if (gridEditsOutsideTransaction) return;
 
         const {pendingChanges, pendingDeletions, pendingInsertions, activeTable, selectedRows} =
             activeTab;
@@ -4835,6 +5248,32 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         if (updates.length === 0 && deletions.length === 0 && insertions.length === 0) return;
 
+        const dataChangeScope = getTableDataChangeScope(
+            activeCapabilities,
+            isMultiDb ? activeTabQuerySchema : activeTab?.schema,
+            activeSchema,
+            activeTab?.database,
+        );
+        if (
+            deletions.length > 0 &&
+            !(await confirmDeleteImpact(activeTable, deletions, dataChangeScope))
+        ) {
+            return;
+        }
+        // The impact dialog waits on the user, who can edit, undo or roll back
+        // the grid or switch tabs meanwhile. Submit only the edits the dialog
+        // was shown for, from the tab it was shown on.
+        if (
+            deletions.length > 0 &&
+            !pendingEditsUnchanged(
+                {pendingChanges, pendingDeletions, pendingInsertions, selectedRows},
+                tabsRef.current.find((t) => t.id === activeTab.id),
+                activeTabIdRef.current === activeTab.id,
+            )
+        ) {
+            return;
+        }
+
         // Production safety: grid edits are writes, confirm before committing.
         if (!(await guardProductionWrite(activeConnectionId))) return;
 
@@ -4842,13 +5281,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         try {
             const promises = [];
-
-            const dataChangeScope = getTableDataChangeScope(
-                activeCapabilities,
-                isMultiDb ? activeTabQuerySchema : activeTab?.schema,
-                activeSchema,
-                activeTab?.database,
-            );
 
             // Deletions
             if (deletions.length > 0) {
@@ -5014,8 +5446,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // result (tracked internally), not the raw editor buffer — activeTab.query
             // may contain other statements too (e.g. cursor-driven Run on one of
             // several statements in the same tab), which would re-send all of
-            // them together and fail as a single prepared statement.
-            runQuery(undefined, activeTab.page, undefined, {
+            // them together and fail as a single prepared statement. The tab id
+            // keeps the refresh on the tab that submitted, even if the user
+            // switched tabs while the writes ran.
+            runQuery(undefined, activeTab.page, activeTab.id, {
                 preservePendingChanges: {
                     pendingChanges: remainingChanges,
                     pendingDeletions: remainingDeletions,
@@ -5045,6 +5479,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         showAlert,
         rowIdentity,
         guardProductionWrite,
+        gridEditsOutsideTransaction,
+        confirmDeleteImpact,
     ]);
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
@@ -5061,6 +5497,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     handleSaveSqlFile(tab);
                     return;
                 }
+                // The pin hides the live grid, so its edits would be written unseen.
+                if (tab && isPinnedResultShown(tab.id)) return;
                 if (hasPendingChanges) handleSubmitChanges();
             }
         };
@@ -5170,14 +5608,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleParamsSubmit = useCallback(
         (values: Record<string, string>) => {
-            const {
-                pendingTabId,
-                mode,
-                sql,
-                pendingPageNum,
-                pendingMultiQueries,
-                pendingOnAccepted,
-            } = queryParamsModal;
+            const {pendingTabId, mode, sql, pendingPageNum, pendingMultiQueries, pendingRun} =
+                queryParamsModal;
             if (!pendingTabId) return;
 
             // Update tab with new params (merge with existing)
@@ -5193,10 +5625,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (mode === 'run') {
                 if (pendingMultiQueries) {
                     runMultipleQueries(pendingMultiQueries, newParams);
-                } else if (pendingOnAccepted) {
-                    runReserved(sql, pendingPageNum, pendingTabId, newParams, pendingOnAccepted);
+                } else if (pendingRun?.fromEditor && pendingRun.onAccepted) {
+                    // "Run statement and move to next" takes its reservation again.
+                    runReserved(
+                        sql,
+                        pendingPageNum,
+                        pendingTabId,
+                        newParams,
+                        pendingRun.onAccepted,
+                        {
+                            discardConfirmed: pendingRun.discardConfirmed,
+                            onDeclined: pendingRun.onDeclined,
+                        },
+                    );
                 } else {
-                    runQuery(sql, pendingPageNum, pendingTabId, {paramsOverride: newParams});
+                    runQuery(sql, pendingPageNum, pendingTabId, {
+                        ...pendingRun,
+                        paramsOverride: newParams,
+                    });
                 }
             } else if (mode === 'explain') {
                 setVisualExplainQuery(interpolateQueryParams(sql, newParams, activeDialect));
@@ -5860,11 +6306,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         if (!query || !query.trim()) return;
 
+        const fileName = buildExportFileName({
+            tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
+            extension,
+        });
+        let modalOpened = false;
         try {
-            const fileName = buildExportFileName({
-                tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
-                extension,
-            });
             const filter = {
                 name: filterName,
                 extensions: [extension],
@@ -5890,6 +6337,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 cancellable: true,
             });
             setExportMenuOpen(false);
+            modalOpened = true;
 
             // On multi-database connections (e.g. MySQL) scope the export to the
             // selected database so the query runs against the database the user is
@@ -5918,7 +6366,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     csvDelimiter: format === 'csv' ? csvDelimiter : undefined,
                     ...databaseParam,
                     sessionId:
-                        activeTab && transactionTabIds.has(activeTab.id) ? activeTab.id : undefined,
+                        activeTab && tabTransactions.has(activeTab.id) ? activeTab.id : undefined,
                 },
                 {deadlineMs: 6 * 60 * 60 * 1000},
             );
@@ -5930,12 +6378,26 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 status: 'completed',
             }));
         } catch (e) {
-            // Error: update modal state
-            setExportState((prev) => ({
-                ...prev,
-                status: 'error',
-                errorMessage: String(e),
-            }));
+            if (modalOpened) {
+                // Keep isOpen as is: cancelling closes the modal, then the call fails.
+                setExportState((prev) => ({
+                    ...prev,
+                    status: 'error',
+                    errorMessage: String(e),
+                }));
+            } else {
+                // The save dialog can fail before the modal opens, so set the whole state.
+                setExportMenuOpen(false);
+                setExportState({
+                    isOpen: true,
+                    status: 'error',
+                    rowsProcessed: 0,
+                    fileName,
+                    errorMessage: String(e),
+                    warningMessage: undefined,
+                    cancellable: false,
+                });
+            }
         }
     };
 
@@ -5995,6 +6457,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             <p className="mb-4">{t('editor.noTabs')}</p>
                             <button
                                 onClick={() => addTab({type: 'console'})}
+                                data-new-console
                                 className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded transition-colors"
                             >
                                 {t('editor.newConsole')}
@@ -6079,7 +6542,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 >
                     {/* Always mounted, so a screen reader announces when the active tab opens a transaction. */}
                     <span role="status" className="sr-only">
-                        {activeTabId && transactionTabIds.has(activeTabId)
+                        {activeTabId && tabTransactions.has(activeTabId)
                             ? t('editor.transactionOpenHint')
                             : ''}
                     </span>
@@ -6099,7 +6562,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 [
                                     tab.pinned ? `${tabStripId}-pinned-${tab.id}` : null,
                                     tab.sourceFileDirty ? `${tabStripId}-dirty-${tab.id}` : null,
-                                    transactionTabIds.has(tab.id)
+                                    tabTransactions.has(tab.id)
                                         ? `${tabStripId}-transaction-${tab.id}`
                                         : null,
                                 ]
@@ -6239,14 +6702,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             )
                                         </span>
                                     )}
-                                    {transactionTabIds.has(tab.id) && (
+                                    {tabTransactions.has(tab.id) && (
                                         // This tab is holding a pooled connection open, and its
                                         // uncommitted changes are invisible to every other tab.
                                         <span
                                             id={`${tabStripId}-transaction-${tab.id}`}
                                             className={`shrink-0 px-1 rounded text-[9px] font-semibold uppercase tracking-wide ${TONE_SOFT_BG_CLASS.warning} ${TONE_TEXT_CLASS.warning}`}
-                                            title={t('editor.transactionOpenHint')}
-                                            aria-label={t('editor.transactionOpenHint')}
+                                            title={transactionHint(tab.id)}
+                                            aria-label={transactionHint(tab.id)}
                                         >
                                             {t('editor.transactionOpen')}
                                         </span>
@@ -6319,6 +6782,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
                             })
                         }
+                        data-new-console
                         className="flex items-center justify-center w-9 h-full text-muted hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
                         title={t('editor.newConsole')}
                     >
@@ -6504,6 +6968,23 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 {t('editor.formatSql')}
                             </span>
                         </button>
+                    )}
+
+                    {activeTab.type === 'console' && (
+                        <TransactionControls
+                            mode={modeOf(activeTab)}
+                            support={manualCommitSupport}
+                            transaction={tabTransactions.get(activeTab.id)}
+                            busy={tabIsRunning(activeTab)}
+                            hasStagedGridEdits={!!hasPendingChanges}
+                            onModeChange={(transactionMode) =>
+                                updateTab(activeTab.id, {transactionMode})
+                            }
+                            onCommit={() => endTabTransaction(activeTab, 'commit_query_session')}
+                            onRollback={() =>
+                                endTabTransaction(activeTab, 'rollback_query_session')
+                            }
+                        />
                     )}
 
                     {!isTableTab && driverSupportsDmlPreview && (
@@ -6855,6 +7336,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 connectionId={tab.connectionId}
                                 isActive={isActive}
                                 readOnly={driverReadonly || tabConnectionReadOnly}
+                                supportsBlockingChains={supportsServerSessionBlockingChains(
+                                    activeCapabilities,
+                                )}
                             />
                         </div>
                     );
@@ -6872,6 +7356,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 tab={tab}
                                 updateTab={updateTab}
                                 connectionId={activeConnectionId || ''}
+                                isPaneFocused={
+                                    commandScopeId === undefined ||
+                                    isFocusedPane(explorerConnectionId, activeConnectionId)
+                                }
                                 isActive={isActive}
                             />
                         </div>
@@ -6894,13 +7382,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         className={clsx('relative', isResultsCollapsed && 'flex-1 min-h-0')}
                     >
                         {tab.type === 'query_builder' ? (
-                            <VisualQueryBuilder />
+                            <VisualQueryBuilder tab={tab} isVisible={isVisible} />
                         ) : (
                             <SqlEditorWrapper
                                 height="100%"
                                 initialValue={tab.query}
                                 dialect={activeDialect}
                                 foldPreview
+                                statementOutline={isActive}
+                                bookmarks={tab.type === 'console'}
                                 cursorStatus
                                 diagnostics={isActive ? sqlDiagnostics : undefined}
                                 inlineCompletion={isActive ? inlineCompletion : undefined}
@@ -6980,11 +7470,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialFilter={activeTab?.filterClause}
                             initialSort={activeTab?.sortClause}
                             initialLimit={activeTab?.limitClause}
+                            resetToken={toolbarResetTokens[activeTab?.id ?? ''] ?? 0}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}
+                            filterHistoryScope={activeFilterHistoryScope}
                             onUpdate={handleToolbarUpdate}
                             onRefresh={handleRefresh}
                             refreshDisabled={
@@ -7012,9 +7504,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             onRunQuery={runToolbarQuery}
                             initialStructuredFilters={activeTab.structuredFilters}
                             initialCombinator={activeTab.filterCombinator}
-                            onStructuredFiltersPersist={handleStructuredFiltersPersist}
                             onDraftEdit={handleToolbarDraftEdit}
                             onResetLayout={handleResetTableLayout}
+                            presetDatabase={activePresetsLocation.database}
+                            presetSchema={activePresetsLocation.schema}
                             hasCustomLayout={
                                 activeTableLayout.hasLayout ||
                                 activeHiddenColumns.size > 0 ||
@@ -7043,7 +7536,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         e.stopPropagation();
                                         handleDetachResults();
                                     }}
-                                    disabled={detachedTabIds.has(activeTab.id)}
+                                    // The detached window shows the live result, never the pin.
+                                    disabled={
+                                        detachedTabIds.has(activeTab.id) || !!pinnedResult?.showing
+                                    }
                                     className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded disabled:opacity-30 disabled:pointer-events-none"
                                     title={t('editor.results.detach')}
                                 >
@@ -7096,7 +7592,29 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                     {/* Results Panel */}
                     <div className="flex-1 overflow-hidden bg-elevated flex flex-col min-h-0">
-                        {detachedTabIds.has(activeTab.id) ? (
+                        {/* Above every live state, so the pin stays reachable after a
+                            failed or running query. */}
+                        {pinnedResult && (
+                            <PinnedResultSwitch
+                                showing={pinnedResult.showing}
+                                capturedAt={pinnedResult.pinned.capturedAt}
+                                onShow={(showing) => showPinnedResult(activeTab.id, showing)}
+                            />
+                        )}
+                        {pinnedResult?.showing ? (
+                            <PinnedResultView
+                                // A new grid per tab and capture, so nothing opened in one pin stays beside another.
+                                key={`${activeTab.id}:${pinnedResult.pinned.capturedAt}`}
+                                pinned={pinnedResult.pinned}
+                                replaceUnavailable={pinUnavailableMessage}
+                                commandTargetRef={dataGridCommandTargetRef}
+                                onReplace={handlePinResult}
+                                onUnpin={() => unpinResult(activeTab.id)}
+                                copyFormat={copyFormat}
+                                csvDelimiter={csvDelimiter}
+                                csvIncludeHeaders={csvIncludeHeaders}
+                            />
+                        ) : detachedTabIds.has(activeTab.id) ? (
                             <div className="flex flex-col items-center justify-center h-full text-muted gap-3">
                                 <ExternalLink size={28} className="opacity-60" />
                                 <p className="text-sm">{t('editor.results.detached')}</p>
@@ -7264,7 +7782,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     </div>
                                 )}
                                 {activeTab.result && (
-                                    <div className="@container p-2 bg-elevated text-xs text-secondary border-b border-default flex justify-between items-center gap-2 shrink-0">
+                                    <div className="@container min-w-0 p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
                                         <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                                             <span className="truncate whitespace-nowrap">
                                                 {t('editor.rowsRetrieved', {
@@ -7304,7 +7822,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 )}
                                             </span>
 
-                                            {!showResultChart && (
+                                            {!showNonGridResult && (
                                                 <HiddenColumnsIndicator
                                                     columns={activeTab.result.columns}
                                                     hidden={activeHiddenColumns}
@@ -7321,7 +7839,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                                         {/* Shown for every grid result, not only table results, so
                                             a transposed tab can always switch back. */}
-                                        {!showResultChart && (
+                                        {!showNonGridResult && (
                                             <button
                                                 type="button"
                                                 onClick={() =>
@@ -7336,7 +7854,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         ? t('dataGrid.untranspose')
                                                         : t('dataGrid.transpose')
                                                 }
-                                                className={`ml-auto flex items-center justify-center w-6 h-6 rounded shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                                                className={`ml-auto flex items-center justify-center w-6 h-6 @max-[480px]:size-9 pointer-coarse:size-10 rounded shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                                                     activeTab.transposed
                                                         ? 'text-accent bg-accent-primary/15'
                                                         : 'text-secondary hover:text-primary hover:bg-surface-secondary'
@@ -7348,16 +7866,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                                         {resultChartEnabled && (
                                             <ResultViewToggle
-                                                className={showResultChart ? 'ml-auto' : undefined}
+                                                className={
+                                                    showNonGridResult ? 'ml-auto' : undefined
+                                                }
                                                 view={resultChart.view}
                                                 onChange={resultChart.setView}
+                                            />
+                                        )}
+                                        {canPinResult && (
+                                            <PinResultButton
+                                                replace={!!pinnedResult}
+                                                label={
+                                                    pinnedResult
+                                                        ? t('editor.pinnedResult.replace')
+                                                        : t('editor.pinnedResult.pin')
+                                                }
+                                                unavailable={pinUnavailableMessage}
+                                                onPin={handlePinResult}
                                             />
                                         )}
 
                                         {/* Pagination Controls */}
                                         {(activeTab.result.pagination ||
                                             activeTab.pageSize === 0) && (
-                                            <div className="flex items-center gap-1 bg-surface-secondary rounded border border-strong shrink-0">
+                                            <div className="flex max-w-full flex-wrap items-center gap-1 bg-surface-secondary rounded border border-strong shrink-0 @max-[480px]:[&_button]:min-h-9 @max-[480px]:[&_button]:min-w-8 pointer-coarse:[&_button]:min-h-10 pointer-coarse:[&_button]:min-w-9">
                                                 <PageSizeSelector
                                                     value={
                                                         activeTab.result.pagination?.page_size ?? 0
@@ -7379,7 +7911,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     1 || activeTab.isLoading
                                                             }
                                                             onClick={() => runQuery(undefined, 1)}
-                                                            className="hidden @[420px]:block p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.firstPage')}
                                                             aria-label={t('pagination.firstPage')}
                                                         >
@@ -7485,7 +8017,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     ),
                                                                 )
                                                             }
-                                                            className="hidden @[420px]:block p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.lastPage')}
                                                             aria-label={t('pagination.lastPage')}
                                                         >
@@ -7501,36 +8033,43 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 {/* Data Manipulation Toolbar (Below Header) */}
                                 {showDataToolbar && (
                                     <div className="@container p-1 px-2 bg-elevated border-b border-default flex items-center gap-2 flex-wrap">
-                                        {!showResultChart && !driverReadonly && (
-                                            <div className="flex items-center gap-1">
-                                                <button
-                                                    onClick={handleNewRow}
-                                                    disabled={!!activeTab.materialized}
-                                                    className="flex items-center justify-center w-7 h-7 text-secondary hover:text-accent-success hover:bg-surface-secondary rounded transition-colors disabled:opacity-30"
-                                                    title={t('editor.newRow')}
-                                                >
-                                                    <Plus size={16} />
-                                                </button>
-                                                <button
-                                                    onClick={handleDeleteRows}
-                                                    disabled={
-                                                        !!activeTab.materialized ||
-                                                        !activeTab.selectedRows ||
-                                                        activeTab.selectedRows.length === 0
-                                                    }
-                                                    className="flex items-center justify-center w-7 h-7 text-secondary hover:text-accent-error hover:bg-surface-secondary rounded transition-colors disabled:opacity-30"
-                                                    title={t('dataGrid.deleteRow')}
-                                                >
-                                                    <Minus size={16} />
-                                                </button>
-                                            </div>
+                                        {gridEditsOutsideTransaction && (
+                                            <span className="text-xs text-muted">
+                                                {t('editor.transaction.gridReadOnly')}
+                                            </span>
                                         )}
+                                        {!showNonGridResult &&
+                                            !driverReadonly &&
+                                            !gridEditsOutsideTransaction && (
+                                                <div className="flex items-center gap-1">
+                                                    <button
+                                                        onClick={handleNewRow}
+                                                        disabled={!!activeTab.materialized}
+                                                        className="flex items-center justify-center w-7 h-7 text-secondary hover:text-accent-success hover:bg-surface-secondary rounded transition-colors disabled:opacity-30"
+                                                        title={t('editor.newRow')}
+                                                    >
+                                                        <Plus size={16} />
+                                                    </button>
+                                                    <button
+                                                        onClick={handleDeleteRows}
+                                                        disabled={
+                                                            !!activeTab.materialized ||
+                                                            !activeTab.selectedRows ||
+                                                            activeTab.selectedRows.length === 0
+                                                        }
+                                                        className="flex items-center justify-center w-7 h-7 text-secondary hover:text-accent-error hover:bg-surface-secondary rounded transition-colors disabled:opacity-30"
+                                                        title={t('dataGrid.deleteRow')}
+                                                    >
+                                                        <Minus size={16} />
+                                                    </button>
+                                                </div>
+                                            )}
 
-                                        {!showResultChart && (
+                                        {!showNonGridResult && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
-                                        {!showResultChart && (
+                                        {!showNonGridResult && (
                                             <div className="flex items-center gap-1 text-secondary">
                                                 <Copy size={13} className="shrink-0" />
                                                 <Select
@@ -7589,12 +8128,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         )}
 
                                         {/* Separator */}
-                                        {!showResultChart && showPendingChangesBar && (
+                                        {!showNonGridResult && showPendingChangesBar && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
                                         {showPendingChangesBar && (
-                                            <div className="ml-auto flex items-center my-1 bg-surface-secondary/30 border border-default rounded-xl overflow-hidden cursor-pointer">
+                                            <div className="ml-auto flex max-w-full flex-wrap items-center my-1 bg-surface-secondary/30 border border-default rounded-xl @max-[480px]:[&_button]:min-h-10 pointer-coarse:[&_button]:min-h-11">
                                                 {hasPendingChanges && (
                                                     <>
                                                         <label className="flex items-center gap-2 px-2.5 @[560px]:px-4 py-2 cursor-pointer select-none group hover:bg-surface-secondary transition-colors">
@@ -7611,26 +8150,37 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                             </span>
                                                         </label>
                                                         <div className="w-px self-stretch bg-default"></div>
-                                                        <button
-                                                            onClick={handleSubmitChanges}
-                                                            disabled={
-                                                                !applyToAll && !selectionHasPending
-                                                            }
-                                                            className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-accent-success hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
-                                                            title={t('editor.submitChanges')}
-                                                        >
-                                                            <Check size={15} />
-                                                            <span className="hidden @[480px]:inline">
-                                                                {t('editor.submit')}
-                                                            </span>
-                                                        </button>
-                                                        <div className="w-px self-stretch bg-default"></div>
+                                                        {!gridEditsOutsideTransaction && (
+                                                            <>
+                                                                <button
+                                                                    onClick={handleSubmitChanges}
+                                                                    disabled={
+                                                                        !applyToAll &&
+                                                                        !selectionHasPending
+                                                                    }
+                                                                    className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-accent-success hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                                                                    aria-label={t(
+                                                                        'editor.submitChanges',
+                                                                    )}
+                                                                    title={t(
+                                                                        'editor.submitChanges',
+                                                                    )}
+                                                                >
+                                                                    <Check size={15} />
+                                                                    <span className="hidden @[480px]:inline">
+                                                                        {t('editor.submit')}
+                                                                    </span>
+                                                                </button>
+                                                                <div className="w-px self-stretch bg-default"></div>
+                                                            </>
+                                                        )}
                                                         <button
                                                             onClick={handleRollbackChanges}
                                                             disabled={
                                                                 !applyToAll && !selectionHasPending
                                                             }
                                                             className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                                                            aria-label={t('editor.rollbackChanges')}
                                                             title={t('editor.rollbackChanges')}
                                                         >
                                                             <ArrowLeftToLine size={15} />
@@ -7692,19 +8242,37 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 )}
 
                                 <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                                    {showResultChart && activeTab.result ? (
+                                    {showResultMap && activeTab.result ? (
+                                        <LazyResultMap
+                                            result={activeTab.result}
+                                            columns={resultChart.mapColumns}
+                                            onColumnsChange={resultChart.setMapColumns}
+                                            onShowRow={(rowIndex) => {
+                                                resultChart.setView('grid');
+                                                revealGridRow(rowIndex);
+                                            }}
+                                            onShowGrid={() => resultChart.setView('grid')}
+                                            isRefreshing={!!activeTab.isLoading}
+                                            tableName={activeTab.activeTable}
+                                            connectionId={activeConnectionId}
+                                        />
+                                    ) : showResultChart && activeTab.result ? (
                                         <LazyResultChart
                                             result={activeTab.result}
                                             config={resultChart.config}
                                             onConfigChange={resultChart.setConfig}
                                             onShowGrid={() => resultChart.setView('grid')}
                                             isRefreshing={!!activeTab.isLoading}
+                                            tableName={activeTab.activeTable}
+                                            connectionId={activeConnectionId}
                                         />
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <OrderedDataGrid
                                                 ref={dataGridCommandTargetRef}
-                                                key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}-${Object.keys(activeTab.pendingInsertions || {}).length}`}
+                                                revealRowRequest={revealRow}
+                                                onRevealRowHandled={clearRevealRow}
+                                                key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}`}
                                                 columns={activeTab.result?.columns || []}
                                                 data={activeTab.result?.rows || []}
                                                 tableName={activeTab.activeTable}
@@ -7764,7 +8332,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         : undefined
                                                 }
                                                 readonly={
-                                                    driverReadonly || !!activeTab.materialized
+                                                    driverReadonly ||
+                                                    !!activeTab.materialized ||
+                                                    gridEditsOutsideTransaction
                                                 }
                                                 totalRows={activeTab.result?.pagination?.total_rows}
                                                 hasMore={activeTab.result?.pagination?.has_more}
@@ -7967,6 +8537,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }}
                 onClose={() => setIsExplainSelectionOpen(false)}
             />
+            <DeleteImpactModal {...deleteImpactModalProps} />
             <DmlPreviewModal
                 isOpen={isDmlPreviewOpen}
                 onClose={() => {
@@ -8123,6 +8694,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     );
                 })()}
             <ConfirmModal
+                isOpen={!!discardRequest}
+                onClose={() => {
+                    const request = discardRequest;
+                    setDiscardRequest(null);
+                    request?.cancel?.();
+                }}
+                title={t('editor.discardTableEditsTitle')}
+                message={t('editor.discardTableEditsMessage')}
+                confirmLabel={t('editor.discardTableEdits')}
+                onConfirm={() => {
+                    const request = discardRequest;
+                    setDiscardRequest(null);
+                    request?.proceed();
+                }}
+                variant="warning"
+                initialFocus="cancel"
+            />
+            <ConfirmModal
                 isOpen={hasPendingSqlFileClose}
                 onClose={cancelPendingTabClosure}
                 title={t('editor.unsavedSqlFileTitle')}
@@ -8162,7 +8751,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             />
             <QueryParamsModal
                 isOpen={queryParamsModal.isOpen}
-                onClose={() => setQueryParamsModal((prev) => ({...prev, isOpen: false}))}
+                onClose={() => {
+                    // Closing it drops a run that was waiting for its values.
+                    if (queryParamsModal.mode === 'run')
+                        queryParamsModal.pendingRun?.onDeclined?.();
+                    setQueryParamsModal((prev) => ({...prev, isOpen: false}));
+                }}
                 onSubmit={handleParamsSubmit}
                 parameters={queryParamsModal.parameters}
                 initialValues={

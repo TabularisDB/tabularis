@@ -133,6 +133,7 @@ pub mod team_share;
 pub mod theme_models;
 pub mod theme_packages;
 pub mod transport;
+pub mod tunnel_processes;
 pub mod ui_state;
 
 #[cfg(test)]
@@ -148,6 +149,7 @@ pub mod async_rt {
 }
 pub mod drivers {
     pub mod common;
+    pub mod db_error;
     pub mod driver_trait;
     #[cfg(test)]
     pub mod driver_trait_tests;
@@ -252,6 +254,7 @@ pub fn run() {
                     allowed_origins: web_args.allowed_origins.clone(),
                     allow_high_risk: web_args.allow_high_risk,
                     connection_policy: web_args.connection_policy(),
+                    access_scope: web_args.access_scope(),
                     server_file_browser_roots: web_args.server_file_browser_roots.clone(),
                     application: application_api,
                     events: web_events,

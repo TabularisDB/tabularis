@@ -23,6 +23,7 @@ fn ssh_profile(id: &str, host: &str, password: Option<&str>) -> SshConnection {
         key_passphrase: None,
         allow_passphrase_prompt: None,
         save_in_keychain: Some(true),
+        jump_host_id: None,
     }
 }
 

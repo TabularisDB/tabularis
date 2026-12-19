@@ -4,24 +4,15 @@
   "title": "Tabularis Plugin Manifest",
   "description": "Runtime schema for a Tabularis driver bundle (.tabularium or legacy manifest.json). For registry publication, use the registry's live merged schema.",
   "type": "object",
-  "required": [
-    "name",
-    "version",
-    "executable",
-    "capabilities",
-    "data_types"
-  ],
+  "required": ["name", "version", "executable", "capabilities", "data_types"],
   "additionalProperties": false,
   "properties": {
     "ui_extensions": {
       "type": "array",
-      "description": "Optional plugin UI contributions. Provider onboarding inside Add Connection uses connection-modal.setup (runtime API 0.2.2): declaring it replaces generic SQL fields even if the UI is unavailable; it supplies driver, connectionId, isEditing, onConnectionCreated and onClose and renders only the owning plugin. New connections have no host Save/Test actions; editing retains host name/environment and Appearance/Privacy metadata with Save. Optional actions alongside the selected driver’s standard creation fields use connection-modal.actions. Optional global actions use connections.actions; service sections belong in explorer.services; compact connection actions use explorer.connection.actions; persistent main editor workspaces use editor.workspace.content; sidebar.footer.actions is the narrow icon rail.",
+      "description": "Optional plugin UI contributions. Provider onboarding inside Add Connection uses connection-modal.setup (runtime API 0.2.2): declaring it replaces generic SQL fields even if the UI is unavailable; it supplies driver, connectionId, isEditing, onConnectionCreated and onClose and renders only the owning plugin. New connections have no host Save/Test actions; editing retains host name/environment and Appearance/Privacy metadata with Save. Optional actions alongside the selected driver’s standard creation fields use connection-modal.actions. Optional global actions use connections.actions; service sections belong in explorer.services; compact connection actions use explorer.connection.actions; persistent main editor workspaces use editor.workspace.content; sidebar.footer.actions is the narrow icon rail. Use explorer.view.context-menu.items and explorer.table.context-menu.items for actions below the built-in Explorer menu items on views and tables, respectively. Declarative table decorations use explorer.table.decoration (API 0.4.3).",
       "items": {
         "type": "object",
-        "required": [
-          "slot",
-          "module"
-        ],
+        "required": ["slot", "module"],
         "additionalProperties": false,
         "properties": {
           "slot": {
@@ -134,6 +125,11 @@
           "default": false,
           "description": "true if the driver supports listing active server sessions and cancelling or terminating them via list_server_sessions, cancel_server_session, and terminate_server_session."
         },
+        "server_session_blocking_chains": {
+          "type": "boolean",
+          "default": false,
+          "description": "true if the driver supports reporting session-to-session lock wait relationships via list_server_session_waits so the Sessions view can trace blocking chains."
+        },
         "file_based": {
           "type": "boolean",
           "description": "true for local file databases (e.g. SQLite, DuckDB). Replaces the host/port fields with a file path input."
@@ -145,7 +141,7 @@
         },
         "data_files": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {"type": "string"},
           "uniqueItems": true,
           "default": [],
           "description": "Requires file_based. Data file formats (csv, tsv, json, ndjson, parquet, xlsx) the driver exposes as a queryable relation through the optional open_data_file RPC. Tabularis uses the driver for Open data file and keeps one workspace database per driver."
@@ -167,7 +163,7 @@
         },
         "connection_uri_schemes": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {"type": "string"},
           "description": "Additional URI schemes handled by this driver, such as jdbc."
         },
         "socks5_proxy": {
@@ -202,9 +198,9 @@
             "type": "object",
             "required": ["label", "value"],
             "properties": {
-              "label": { "type": "string", "minLength": 1 },
-              "value": { "type": "string", "minLength": 1 },
-              "description": { "type": "string" }
+              "label": {"type": "string", "minLength": 1},
+              "value": {"type": "string", "minLength": 1},
+              "description": {"type": "string"}
             },
             "additionalProperties": false
           }
@@ -230,14 +226,7 @@
           "properties": {
             "extends": {
               "type": "string",
-              "enum": [
-                "postgres",
-                "mysql",
-                "mssql",
-                "sqlite",
-                "oracle",
-                "generic"
-              ],
+              "enum": ["postgres", "mysql", "mssql", "sqlite", "oracle", "generic"],
               "description": "Preset to extend. Defaults to sql_dialect."
             },
             "quotes": {
@@ -247,45 +236,24 @@
               "description": "Replaces the preset's quote rules; each open at most once.",
               "items": {
                 "type": "object",
-                "required": [
-                  "open",
-                  "kind"
-                ],
+                "required": ["open", "kind"],
                 "properties": {
                   "open": {
                     "type": "string",
-                    "enum": [
-                      "'",
-                      "\"",
-                      "`",
-                      "["
-                    ]
+                    "enum": ["'", "\"", "`", "["]
                   },
                   "close": {
                     "type": "string",
-                    "enum": [
-                      "'",
-                      "\"",
-                      "`",
-                      "]"
-                    ],
+                    "enum": ["'", "\"", "`", "]"],
                     "description": "Defaults to open (] for [); any other value is invalid."
                   },
                   "kind": {
                     "type": "string",
-                    "enum": [
-                      "string",
-                      "identifier"
-                    ]
+                    "enum": ["string", "identifier"]
                   },
                   "escape": {
                     "type": "string",
-                    "enum": [
-                      "double",
-                      "backslash",
-                      "both",
-                      "none"
-                    ],
+                    "enum": ["double", "backslash", "both", "none"],
                     "default": "double",
                     "description": "double: '' escapes a quote; backslash: \\' (no doubling); both; none."
                   }
@@ -331,10 +299,7 @@
             },
             "string_escape": {
               "type": "string",
-              "enum": [
-                "standard",
-                "backslash"
-              ],
+              "enum": ["standard", "backslash"],
               "description": "How generated string literals are escaped: standard ('') or backslash (\\'). On a mysql base, standard is ignored (backslashes stay escaped)."
             },
             "like_escape": {
@@ -476,10 +441,20 @@
           "default": false,
           "description": "Implements execute_read_only_query with database-enforced write protection. Enables optional read-only mode per connection. Errors must never fall back to ordinary execution."
         },
+        "manual_commit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Supports the editor's Manual commit mode. Requires session-aware execute_query and execute_query_batch that honour manual_commit, plus commit_session, rollback_session and get_session_state. Without it the editor stays in auto-commit and the host refuses Manual commit runs. See \"Manual Commit\" in PLUGIN_GUIDE.md."
+        },
         "table_copy": {
           "type": "boolean",
           "default": false,
           "description": "Implements the lossless read_rows, insert_records and release_session RPCs, so the host can copy a table row by row to or from this driver. Requires sql_dialect \"postgres\"; the host plans conversions with PostgreSQL type names."
+        },
+        "transactional_batch": {
+          "type": "boolean",
+          "default": false,
+          "description": "Implements execute_transactional_batch on a single physical connection with atomic COMMIT/ROLLBACK guarantees. Defaults to false."
         },
         "table_export": {
           "type": "boolean",
@@ -538,16 +513,16 @@
         "required": ["key", "label", "type"],
         "additionalProperties": false,
         "properties": {
-          "key": { "type": "string" },
-          "label": { "type": "string" },
+          "key": {"type": "string"},
+          "label": {"type": "string"},
           "type": {
             "type": "string",
             "enum": ["string", "boolean", "number", "select"]
           },
           "default": {},
-          "description": { "type": "string" },
-          "required": { "type": "boolean", "default": false },
-          "options": { "type": "array", "items": { "type": "string" } }
+          "description": {"type": "string"},
+          "required": {"type": "boolean", "default": false},
+          "options": {"type": "array", "items": {"type": "string"}}
         }
       }
     },
@@ -585,19 +560,14 @@
     "type_mappings": {
       "type": "object",
       "description": "Optional map of generic inferred type names to driver-specific types. Used by the host to resolve map_inferred_type() locally without an RPC call. Keys are uppercase generic names (e.g. DATETIME, JSON), values are the driver-native equivalents (e.g. TIMESTAMP, JSONB).",
-      "additionalProperties": { "type": "string" }
+      "additionalProperties": {"type": "string"}
     },
     "data_types": {
       "type": "array",
       "description": "List of SQL data types supported by this driver for column creation in the UI.",
       "items": {
         "type": "object",
-        "required": [
-          "name",
-          "category",
-          "requires_length",
-          "requires_precision"
-        ],
+        "required": ["name", "category", "requires_length", "requires_precision"],
         "additionalProperties": false,
         "properties": {
           "name": {
@@ -606,15 +576,7 @@
           },
           "category": {
             "type": "string",
-            "enum": [
-              "numeric",
-              "string",
-              "date",
-              "binary",
-              "json",
-              "spatial",
-              "other"
-            ],
+            "enum": ["numeric", "string", "date", "binary", "json", "spatial", "other"],
             "description": "UI grouping category for this type."
           },
           "requires_length": {
