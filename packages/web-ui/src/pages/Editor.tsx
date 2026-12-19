@@ -679,7 +679,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const [showNewRowModal, setShowNewRowModal] = useState(false);
     const [exportMenuOpen, setExportMenuOpen] = useState(false);
     const [exportScopeChoice, setExportScopeChoice] = useState<{
-        target: string;
+        result: QueryResult;
         scope: ExportScope;
     } | null>(null);
     const [isSaveMenuOpen, setIsSaveMenuOpen] = useState(false);
@@ -1063,16 +1063,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const canStreamActiveResult = !pinnedExportResult && !activeResultEntry?.fromResultSets;
     const showExportScope =
         !!activeExportResult && canStreamActiveResult && hasUnloadedRows(activeExportResult);
-    // The scope choice belongs to the tab and result it was made on. Anywhere
-    // else the export starts on the result's own default, so a "Current
-    // results" pick never silently truncates another result's export.
-    const exportScopeTarget = `${activeTab?.id ?? ''}:${activeResultEntry?.id ?? ''}`;
-    const exportScope: ExportScope =
-        exportScopeChoice?.target === exportScopeTarget
-            ? exportScopeChoice.scope
-            : activeExportResult
-              ? defaultExportScope(activeExportResult)
-              : 'all';
+    // The scope choice belongs to the result it was made on, the same object.
+    // A new run, page or refresh shows another result, which starts on its own
+    // default: a "Current results" pick never silently truncates another
+    // result's export, and an "All rows" pick never re-runs another statement.
+    const exportScope: ExportScope = !activeExportResult
+        ? 'all'
+        : exportScopeChoice !== null && exportScopeChoice.result === activeExportResult
+          ? exportScopeChoice.scope
+          : defaultExportScope(activeExportResult);
 
     const activeTabFlatDatabase = isMultiDb
         ? resolveFlatMultiDbTabDatabase(activeTab, selectedDatabases)
@@ -7164,7 +7163,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 aria-checked={exportScope === scope}
                                                 onClick={() =>
                                                     setExportScopeChoice({
-                                                        target: exportScopeTarget,
+                                                        result: activeExportResult,
                                                         scope,
                                                     })
                                                 }
