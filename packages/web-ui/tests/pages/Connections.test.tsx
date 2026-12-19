@@ -151,17 +151,27 @@ vi.mock('@/components/modals/NewConnectionModal', () => ({
     NewConnectionModal: ({
         promptForPassword,
         onSave,
+        onClose,
         initialConnection,
     }: {
         promptForPassword?: boolean;
         onSave: () => void;
+        onClose: () => void;
         initialConnection?: SavedConnection;
     }) =>
         promptForPassword ? (
-            <button data-id={initialConnection?.id} onClick={onSave}>
+            <button
+                data-id={initialConnection?.id}
+                onClick={() => {
+                    onSave();
+                    onClose();
+                }}
+            >
                 save-password
             </button>
-        ) : null,
+        ) : (
+            <button onClick={onClose}>close-editor</button>
+        ),
 }));
 
 vi.mock('@/components/modals/ConfirmModal', () => ({
@@ -267,10 +277,14 @@ describe('Connecting without a saved password', () => {
         render(<Connections />);
         fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
     }
-    it('offers credential entry and retries once by id after saving', async () => {
+    it('refreshes after credential entry and waits for an explicit connection request', async () => {
         mocks.connect.mockRejectedValueOnce(new Error(denied));
         openOrders();
         fireEvent.click(await screen.findByText('save-password'));
+        await waitFor(() => expect(mocks.loadConnections).toHaveBeenCalled());
+        expect(mocks.connect).toHaveBeenCalledTimes(1);
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
         await waitFor(() =>
             expect(mocks.navigate).toHaveBeenCalledWith('/connections/orders/editor'),
         );
@@ -298,18 +312,38 @@ describe('Connecting without a saved password', () => {
         await act(async () => fail(new Error(denied)));
         expect(screen.getByText('save-password')).toHaveAttribute('data-id', 'reports');
     });
-    it('leaves a manually opened editor in place when authentication fails late', async () => {
-        let fail!: (error: Error) => void;
+    it.each(['open', 'closed'])(
+        'ignores a late failure after a manual editor is %s',
+        async (state) => {
+            let fail!: (error: Error) => void;
+            mocks.connect.mockImplementationOnce(
+                () =>
+                    new Promise((_, reject) => {
+                        fail = reject;
+                    }),
+            );
+            openOrders();
+            fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
+            const close = await screen.findByText('close-editor');
+            if (state === 'closed') fireEvent.click(close);
+            await act(async () => fail(new Error(denied)));
+            expect(screen.queryByText('save-password')).toBeNull();
+            expect(screen.queryByText('connections.failConnect')).toBeNull();
+        },
+    );
+    it('does not navigate on late success after opening and closing an editor', async () => {
+        let finish!: () => void;
         mocks.connect.mockImplementationOnce(
             () =>
-                new Promise((_, reject) => {
-                    fail = reject;
+                new Promise<void>((resolve) => {
+                    finish = resolve;
                 }),
         );
         openOrders();
         fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
-        await act(async () => fail(new Error(denied)));
-        expect(screen.queryByText('save-password')).toBeNull();
+        fireEvent.click(await screen.findByText('close-editor'));
+        await act(async () => finish());
+        expect(mocks.navigate).not.toHaveBeenCalled();
     });
     it.each([
         ['redacted password', {has_inline_password: true}, denied],

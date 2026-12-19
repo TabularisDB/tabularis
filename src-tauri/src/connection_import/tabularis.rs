@@ -32,22 +32,26 @@ pub fn preview(
         .enumerate()
         .map(|(index, conn)| {
             let driver_installed = registered_ids.iter().any(|r| r == &conn.params.driver);
+            let warnings = if driver_installed {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "Database driver \"{}\" is not installed",
+                    conn.params.driver
+                )]
+            };
             let key = dup_key_existing(conn);
             let status =
                 if let Some((_, id, name)) = existing_keys.iter().find(|(k, _, _)| k == &key) {
                     ImportItemStatus::Duplicate {
                         existing_id: id.clone(),
                         existing_name: name.clone(),
+                        warnings,
                     }
-                } else if !driver_installed {
-                    ImportItemStatus::Warnings {
-                        warnings: vec![format!(
-                            "Database driver \"{}\" is not installed",
-                            conn.params.driver
-                        )],
-                    }
-                } else {
+                } else if warnings.is_empty() {
                     ImportItemStatus::Ready
+                } else {
+                    ImportItemStatus::Warnings { warnings }
                 };
 
             let group_name = conn
@@ -68,6 +72,7 @@ pub fn preview(
                 driver_installed,
                 host: conn.params.host.clone().unwrap_or_default(),
                 port: conn.params.port.unwrap_or(0),
+                unix_socket_path: conn.params.unix_socket_path.clone(),
                 database: conn.params.database.primary().to_string(),
                 username: conn.params.username.clone().unwrap_or_default(),
                 has_ssh,

@@ -18,7 +18,7 @@ export interface ImportSourceInfo {
 
 export type ImportItemStatus =
     | {kind: 'ready'}
-    | {kind: 'duplicate'; existingId: string; existingName: string}
+    | {kind: 'duplicate'; existingId: string; existingName: string; warnings?: string[]}
     | {kind: 'warnings'; warnings: string[]};
 
 export interface ImportItem {
@@ -28,6 +28,7 @@ export interface ImportItem {
     driverInstalled: boolean;
     host: string;
     port: number;
+    unixSocketPath?: string;
     database: string;
     username: string;
     hasSsh: boolean;

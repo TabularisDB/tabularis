@@ -26,6 +26,8 @@ pub struct ImportItem {
     pub driver_installed: bool,
     pub host: String,
     pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unix_socket_path: Option<String>,
     pub database: String,
     pub username: String,
     pub has_ssh: bool,
@@ -46,6 +48,8 @@ pub enum ImportItemStatus {
     Duplicate {
         existing_id: String,
         existing_name: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
     },
     Warnings {
         warnings: Vec<String>,
@@ -78,22 +82,26 @@ pub fn analyze(
                 .map(|c| c.password.is_some())
                 .unwrap_or(false);
 
-            let key = dup_key(&conn.host, conn.port, &conn.database, &conn.username);
-            let status = if let Some((_, id, name)) =
-                existing_keys.iter().find(|(k, _, _)| k == &key)
-            {
-                ImportItemStatus::Duplicate {
-                    existing_id: id.clone(),
-                    existing_name: name.clone(),
-                }
-            } else {
-                let warnings = collect_warnings(conn, driver_installed, &driver_id, file_exists);
-                if warnings.is_empty() {
+            let key = dup_key(
+                &conn.host,
+                conn.port,
+                &conn.database,
+                &conn.username,
+                conn.unix_socket_path.as_deref(),
+            );
+            let warnings = collect_warnings(conn, driver_installed, &driver_id, file_exists);
+            let status =
+                if let Some((_, id, name)) = existing_keys.iter().find(|(k, _, _)| k == &key) {
+                    ImportItemStatus::Duplicate {
+                        existing_id: id.clone(),
+                        existing_name: name.clone(),
+                        warnings,
+                    }
+                } else if warnings.is_empty() {
                     ImportItemStatus::Ready
                 } else {
                     ImportItemStatus::Warnings { warnings }
-                }
-            };
+                };
 
             ImportItem {
                 index,
@@ -102,6 +110,7 @@ pub fn analyze(
                 driver_installed,
                 host: conn.host.clone(),
                 port: conn.port,
+                unix_socket_path: conn.unix_socket_path.clone(),
                 database: conn.database.clone(),
                 username: conn.username.clone(),
                 has_ssh: conn.ssh.is_some(),
@@ -159,12 +168,20 @@ fn collect_warnings(
 #[derive(PartialEq, Eq)]
 pub(crate) struct DupKey(Vec<String>);
 
-fn dup_key(host: &str, port: u16, database: &str, username: &str) -> DupKey {
+fn dup_key(
+    host: &str,
+    port: u16,
+    database: &str,
+    username: &str,
+    unix_socket_path: Option<&str>,
+) -> DupKey {
     DupKey(vec![
         norm(host),
         port.to_string(),
         norm(database),
         norm(username),
+        // Unlike host names, Unix socket paths are case-sensitive.
+        unix_socket_path.unwrap_or_default().trim().to_string(),
     ])
 }
 
@@ -174,6 +191,7 @@ pub(crate) fn dup_key_existing(c: &SavedConnection) -> DupKey {
         c.params.port.unwrap_or(0),
         c.params.database.primary(),
         c.params.username.as_deref().unwrap_or(""),
+        c.params.unix_socket_path.as_deref(),
     )
 }
 
@@ -250,6 +268,59 @@ mod tests {
             preview.items[0].status,
             ImportItemStatus::Duplicate { .. }
         ));
+    }
+
+    #[test]
+    fn duplicate_detection_distinguishes_tcp_and_socket_paths() {
+        let mut incoming = conn("A", "localhost", 5432, "db", "user", "PostgreSQL");
+        let mut existing = saved("x", "Existing", "localhost", 5432, "db", "user");
+        let socket = "/tmp/DB/.s.PGSQL.5432";
+        for (incoming_path, existing_path, duplicate) in [
+            (Some(socket), None, false),
+            (None, Some(socket), false),
+            (Some(socket), Some("/tmp/db/.s.PGSQL.5432"), false),
+            (Some(socket), Some(" /tmp/DB/.s.PGSQL.5432 "), true),
+            (None, Some("  "), true),
+        ] {
+            incoming.unix_socket_path = incoming_path.map(String::from);
+            existing.params.unix_socket_path = existing_path.map(String::from);
+            let preview = analyze(
+                &envelope(vec![incoming.clone()]),
+                std::slice::from_ref(&existing),
+                &["postgresql".into()],
+                &|_| true,
+            );
+            let item = serde_json::to_value(&preview.items[0]).unwrap();
+            assert_eq!(item["unixSocketPath"].as_str(), incoming_path);
+            assert_eq!(item["status"]["kind"] == "duplicate", duplicate);
+        }
+    }
+
+    #[test]
+    fn duplicate_preview_preserves_import_and_certificate_warnings() {
+        let mut incoming = conn("A", "127.0.0.1", 5432, "db", "user", "PostgreSQL");
+        incoming.warnings.push("Check the TLS name".into());
+        incoming.ssl = Some(crate::connection_import::types::ImportedSsl {
+            mode: "verify-full".into(),
+            ca_certificate_path: Some("/missing.pem".into()),
+            client_certificate_path: None,
+            client_key_path: None,
+        });
+        let existing = saved("x", "Existing", "127.0.0.1", 5432, "db", "user");
+        let preview = analyze(
+            &envelope(vec![incoming]),
+            &[existing],
+            &["postgresql".into()],
+            &|_| false,
+        );
+        let status = serde_json::to_value(&preview.items[0].status).unwrap();
+        assert_eq!(status["kind"], "duplicate");
+        assert_eq!(status["existingId"], "x");
+        assert_eq!(status["warnings"][0], "Check the TLS name");
+        assert_eq!(
+            status["warnings"][1],
+            "CA certificate not found: /missing.pem"
+        );
     }
 
     #[test]

@@ -117,6 +117,46 @@ describe('ImportFromAppModal — Tabularis JSON import', () => {
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 
+    it('shows socket endpoints and keeps TLS warnings alongside duplicate actions', async () => {
+        const preview = {
+            ...PREVIEW,
+            items: [
+                {...PREVIEW.items[0], host: 'localhost', unixSocketPath: '/tmp/.s.PGSQL.5432'},
+                {
+                    ...PREVIEW.items[0],
+                    index: 1,
+                    name: 'Reporting',
+                    host: '192.0.2.1',
+                    status: {
+                        kind: 'duplicate',
+                        existingId: 'old',
+                        existingName: 'Existing',
+                        warnings: ['Check the TLS name'],
+                    },
+                },
+            ],
+        };
+        mocks.call.mockImplementation(async (command: string) => {
+            if (command === 'list_connection_import_sources') return [];
+            if (command === 'preview_tabularis_import_file') return {kind: 'preview', preview};
+        });
+        renderModal();
+        await clickContinue();
+        expect(await screen.findByText(/\/tmp\/\.s\.PGSQL\.5432/)).toBeInTheDocument();
+        expect(screen.queryByText(/localhost:5432/)).toBeNull();
+        expect(screen.getByText('Check the TLS name')).toBeInTheDocument();
+        expect(screen.getByText('connections.importFromApp.duplicateOf')).toBeInTheDocument();
+        fireEvent.click(screen.getByText('connections.importFromApp.importCount'));
+        await waitFor(() => {
+            expect(mocks.call).toHaveBeenCalledWith('apply_prepared_tabularis_import', {
+                resolutions: [
+                    {index: 0, action: 'import', groupId: ''},
+                    {index: 1, action: 'skip'},
+                ],
+            });
+        });
+    });
+
     it('prompts for a password before the backend decrypts and previews', async () => {
         mocks.call.mockImplementation((command: string, request?: {password?: string}) => {
             if (command === 'list_connection_import_sources') return Promise.resolve([]);

@@ -1,14 +1,5 @@
 import {restoreSession} from '@/utils/restoreSession';
-import {
-    lazy,
-    Suspense,
-    useState,
-    useEffect,
-    useLayoutEffect,
-    useMemo,
-    useRef,
-    useCallback,
-} from 'react';
+import {lazy, Suspense, useState, useEffect, useMemo, useRef, useCallback} from 'react';
 import {createPortal} from 'react-dom';
 import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
@@ -160,10 +151,14 @@ export const Connections = () => {
     });
     const [connectingId, setConnectingId] = useState<string | null>(null);
     const connectAttempt = useRef(0);
-    const editorOpen = useRef(isModalOpen);
-    useLayoutEffect(() => {
-        editorOpen.current = isModalOpen;
-    }, [isModalOpen]);
+    const openEditor = useCallback((connection: SavedConnection | null, prompt = false) => {
+        // A pending connection must stay superseded even after this editor closes.
+        connectAttempt.current++;
+        setConnectingId(null);
+        setEditingConnection(connection);
+        setPromptForPassword(prompt);
+        setIsModalOpen(true);
+    }, []);
     const [search, setSearch] = useState('');
     const [driverFilter, setDriverFilter] = useState<string>(ALL_DRIVERS_FILTER);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -569,18 +564,16 @@ export const Connections = () => {
 
     useEffect(() => {
         if ((location.state as ConnectionsRouteState | null)?.openNew) {
-            setEditingConnection(null);
-            setIsModalOpen(true);
+            openEditor(null);
         }
-    }, [location.state]);
+    }, [location.state, openEditor]);
 
     // The modal owns closing, so plugin setup can show import results and warnings first.
-    const handleSave = async () => {
-        await loadConnections();
-        if (promptForPassword && editingConnection) await handleConnect(editingConnection, false);
-    };
+    // Connecting by ID after a save could open a different revision. Let the
+    // user choose Connect from the refreshed list.
+    const handleSave = () => loadConnections();
 
-    const handleConnect = async (conn: SavedConnection, allowPrompt = true) => {
+    const handleConnect = async (conn: SavedConnection) => {
         const attempt = ++connectAttempt.current;
         setError(null);
         setConnectingId(null);
@@ -597,17 +590,16 @@ export const Connections = () => {
         setConnectingId(conn.id);
         try {
             await connect(conn.id);
-            if (attempt !== connectAttempt.current || (allowPrompt && editorOpen.current)) return;
+            if (attempt !== connectAttempt.current) return;
             navigate(buildEditorRoute(conn.id));
         } catch (e) {
             // A newer attempt or a manually opened editor owns the UI now.
-            if (attempt !== connectAttempt.current || (allowPrompt && editorOpen.current)) return;
+            if (attempt !== connectAttempt.current) return;
             // Let trust authentication succeed first. Only offer the existing
             // credential editor when the database specifically rejects a password.
             const message = toErrorMessage(e);
             const {params} = conn;
             if (
-                allowPrompt &&
                 caps.canUpdate &&
                 !conn.managed &&
                 !params.unix_socket_path &&
@@ -619,9 +611,7 @@ export const Connections = () => {
                 classifyConnectionError(message).kind === 'db-auth' &&
                 /password authentication failed|using password: NO/i.test(message)
             ) {
-                setPromptForPassword(true);
-                setEditingConnection(conn);
-                setIsModalOpen(true);
+                openEditor(conn, true);
                 return;
             }
             setError(
@@ -721,8 +711,7 @@ export const Connections = () => {
     // confirmed, not a surprise discovered after the fact.
     const openEdit = async (conn: SavedConnection) => {
         if (!(await closeBeforeChange(conn.id))) return;
-        setEditingConnection(conn);
-        setIsModalOpen(true);
+        openEditor(conn);
     };
 
     const handleDuplicate = async (id: string) => {
@@ -1222,10 +1211,7 @@ export const Connections = () => {
                         />
                         <div className="relative flex items-stretch shadow-lg shadow-accent-primary/20 rounded-xl">
                             <button
-                                onClick={() => {
-                                    setEditingConnection(null);
-                                    setIsModalOpen(true);
-                                }}
+                                onClick={() => openEditor(null)}
                                 className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse pl-4 pr-3.5 py-2.5 rounded-l-xl font-semibold text-sm transition-colors duration-150"
                             >
                                 <Plus size={15} />
@@ -1412,10 +1398,7 @@ export const Connections = () => {
                             {caps.canCreate && (
                                 <>
                                     <button
-                                        onClick={() => {
-                                            setEditingConnection(null);
-                                            setIsModalOpen(true);
-                                        }}
+                                        onClick={() => openEditor(null)}
                                         className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse px-4 py-2.5 rounded-xl font-semibold text-sm transition-all shadow-lg shadow-accent-primary/20 hover:-translate-y-px"
                                     >
                                         <Plus size={14} />
