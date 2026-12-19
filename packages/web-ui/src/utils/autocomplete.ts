@@ -19,7 +19,12 @@ import {
     getKeywordRelevance,
     getSuggestionKinds,
 } from './sqlContext';
-import {maskNestedSqlBodies, maskOutsideLastQueryBlock, parseDerivedTables} from './derivedTables';
+import {
+    maskBeforeLastFromComma,
+    maskNestedSqlBodies,
+    maskOutsideLastQueryBlock,
+    parseDerivedTables,
+} from './derivedTables';
 import {dialectOptions, type Dialect, type QuoteRule} from './sqlSplitter';
 import {resolveSqlSyntax, syntaxKeywords} from './sqlSyntax';
 import {
@@ -542,7 +547,13 @@ const findJoinOperands = (
     const joinedQualifier = joinedQualifierAtEmptyOn(block);
     if (!joinedQualifier) return null;
 
-    const refs = parseTablesFromQuery(maskNestedSqlBodies(block), {
+    // PostgreSQL and MySQL bind JOIN tighter than a comma: in
+    // `FROM a, b JOIN c ON` the condition cannot name `a`, and both reject one
+    // that does. SQLite and GoogleSQL read the list left to right and accept
+    // it, so every other dialect keeps the whole list.
+    const fromList =
+        dialect === 'postgres' || dialect === 'mysql' ? maskBeforeLastFromComma(block) : block;
+    const refs = parseTablesFromQuery(maskNestedSqlBodies(fromList), {
         fromListOnly: true,
         keepUnquotedCase: dialect === 'mysql',
     });

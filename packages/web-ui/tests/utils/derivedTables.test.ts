@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {
+    maskBeforeLastFromComma,
     maskNestedSqlBodies,
     maskOutsideLastQueryBlock,
     parseDerivedTables,
@@ -133,5 +134,42 @@ describe('derived table and CTE autocomplete scope', () => {
         const masked = maskOutsideLastQueryBlock(sql);
         expect(masked).toBe('SELECT \'      \' AS "FROM b"          \nFROM outer_t              o');
         expect(masked).toHaveLength(sql.length);
+    });
+});
+
+// In PostgreSQL and MySQL a join after a comma can only name the tables
+// that follow that comma.
+describe('the FROM list after its last comma', () => {
+    it('keeps what follows the comma, read as a FROM list of the same length', () => {
+        const sql = 'SELECT * FROM a, b JOIN c ON ';
+        const masked = maskBeforeLastFromComma(sql);
+        expect(masked).toBe('           from  b JOIN c ON ');
+        expect(masked).toHaveLength(sql.length);
+    });
+
+    it.each([
+        ['the last of several', 'SELECT * FROM a, b, c JOIN d ON ', 'from  c JOIN d ON '],
+        [
+            'one that follows a condition',
+            'SELECT * FROM a JOIN b ON b.id = a.id, c JOIN d ON ',
+            'from  c JOIN d ON ',
+        ],
+        ['one with no space after it', 'SELECT * FROM a,b JOIN c ON ', 'from b JOIN c ON '],
+    ])('cuts at %s', (_which, sql, rest) => {
+        expect(maskBeforeLastFromComma(sql).trimStart()).toBe(rest);
+    });
+
+    it.each([
+        ['no comma', 'SELECT * FROM a JOIN b ON '],
+        ['the commas of a select list', 'SELECT a.id, b.id FROM a JOIN b ON '],
+        ['a comma inside parentheses', 'SELECT * FROM a JOIN b ON b.id IN (1, 2) JOIN c ON '],
+        ['the arguments of a call', 'SELECT * FROM unnest(x, y) u JOIN b ON '],
+        [
+            'a select list after IS DISTINCT FROM',
+            'SELECT a.x IS DISTINCT FROM a.y, a.z FROM a JOIN b ON ',
+        ],
+        ['a statement with no FROM', 'SELECT 1, 2'],
+    ])('leaves %s alone', (_which, sql) => {
+        expect(maskBeforeLastFromComma(sql)).toBe(sql);
     });
 });
