@@ -2505,6 +2505,7 @@ export const DataGrid = React.memo(function DataGrid({
             columnCommentMap,
             fksByColumn,
             fkDriverId,
+            transposed,
             visibleColIndices,
         ],
     );
