@@ -283,10 +283,16 @@ const INTEGER_RE = /^-?\d+$/;
 // `007`, `01234` or `00.5`: codes (ZIP codes, phone numbers, ids) whose leading zeros
 // a numeric column would drop.
 const LEADING_ZERO_RE = /^-?0\d/;
-const REAL_RE = /^-?(?:\d*[.,]\d+|\d+(?:[.,]\d+)?[eE][+-]?\d+)$/;
+// Values are inserted as written, so only types the database reads directly are inferred;
+// decimal commas (`1,5`) and day/month dates (`31/12/2024`) stay TEXT.
+const REAL_RE = /^-?(?:\d*\.\d+|\d+(?:\.\d+)?[eE][+-]?\d+)$/;
 const BOOL_VALUES = new Set(['true', 'false', 'yes', 'no', '1', '0']);
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$|^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+// Header detection still reads those values as data: a first row of `1,5` or
+// `31/12/2024` is not a row of column names.
+const LOCALE_REAL_RE = /^-?(?:\d*,\d+|\d+(?:,\d+)?[eE][+-]?\d+)$/;
+const LOCALE_DATE_RE = /^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
 
 type RawType = InferredSqlType;
 
@@ -296,7 +302,7 @@ function classifyValue(v: string): RawType {
     if (DATE_RE.test(v)) return 'DATE';
     if (LEADING_ZERO_RE.test(v)) return 'TEXT';
     if (INTEGER_RE.test(v)) return 'INTEGER';
-    if (REAL_RE.test(v.replace(',', '.'))) return 'REAL';
+    if (REAL_RE.test(v)) return 'REAL';
     if (BOOL_VALUES.has(lv)) return 'BOOLEAN';
     if (
         (v.startsWith('{') || v.startsWith('[')) &&
@@ -313,11 +319,23 @@ function classifyValue(v: string): RawType {
     return 'TEXT';
 }
 
-function inferType(values: string[]): {type: InferredSqlType; confidence: 'high' | 'low'} {
+/** Like `classifyValue`, but also reads decimal commas and day/month dates as data. */
+function classifyValueShape(v: string): RawType {
+    const type = classifyValue(v);
+    if (type !== 'TEXT') return type;
+    if (LOCALE_DATE_RE.test(v)) return 'DATE';
+    if (LOCALE_REAL_RE.test(v) && !LEADING_ZERO_RE.test(v)) return 'REAL';
+    return type;
+}
+
+function inferType(
+    values: string[],
+    classify: (v: string) => RawType = classifyValue,
+): {type: InferredSqlType; confidence: 'high' | 'low'} {
     const nonEmpty = values.filter((v) => v !== '');
     if (nonEmpty.length === 0) return {type: 'TEXT', confidence: 'low'};
 
-    const types = nonEmpty.map(classifyValue);
+    const types = nonEmpty.map(classify);
     const unique = new Set(types);
 
     if (unique.size === 1) return {type: types[0], confidence: 'high'};
@@ -354,8 +372,8 @@ function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
     firstRow.forEach((h, i) => {
         const colValues = sample.map((r) => r[i] ?? '').filter(Boolean);
         if (colValues.length === 0) return;
-        const {type: colType} = inferType(colValues);
-        const {type: headerType} = inferType([h]);
+        const {type: colType} = inferType(colValues, classifyValueShape);
+        const {type: headerType} = inferType([h], classifyValueShape);
         if (colType !== 'TEXT' && headerType === colType) headerMatchesDataType++;
     });
     return headerMatchesDataType < firstRow.length / 2;
