@@ -386,14 +386,17 @@ export function maskOutsideLastQueryBlock(sql: string): string {
  * the rest is still read as a FROM list and offsets stay as they were. `sql`
  * is one query block (see `maskOutsideLastQueryBlock`); without such a comma
  * it is returned as it is. Commas inside parentheses belong to an `IN` list,
- * a call or a subquery, and those before `FROM` to the select list.
+ * a call or a subquery, and those before `FROM` to the select list. The `FROM`
+ * of `IS [NOT] DISTINCT FROM` is part of a comparison and starts no list.
  */
 export function maskBeforeLastFromComma(sql: string): string {
     let comma = -1;
+    let previous: Token | undefined;
     for (const token of lex(sql)) {
         if (token.depth !== 0) continue;
-        if (is(token, 'from')) comma = -1;
+        if (is(token, 'from') && !is(previous, 'distinct')) comma = -1;
         else if (token.kind === 'symbol' && token.text === ',') comma = token.start;
+        previous = token;
     }
     // A comma of the FROM list has the keyword and a table before it.
     if (comma < 4 || !/\bfrom\b/i.test(sql.slice(0, comma))) return sql;
