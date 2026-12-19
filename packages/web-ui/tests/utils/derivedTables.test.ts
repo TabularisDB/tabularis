@@ -155,6 +155,16 @@ describe('the FROM list after its last comma', () => {
             'from  c JOIN d ON ',
         ],
         ['one with no space after it', 'SELECT * FROM a,b JOIN c ON ', 'from b JOIN c ON '],
+        [
+            'one before a condition with IS DISTINCT FROM',
+            'SELECT * FROM a, b JOIN c ON c.id IS DISTINCT FROM b.id JOIN d ON ',
+            'from  b JOIN c ON c.id IS DISTINCT FROM b.id JOIN d ON ',
+        ],
+        [
+            'one before a condition with IS NOT DISTINCT FROM',
+            'SELECT * FROM a, b JOIN c ON c.id IS NOT DISTINCT FROM b.id JOIN d ON ',
+            'from  b JOIN c ON c.id IS NOT DISTINCT FROM b.id JOIN d ON ',
+        ],
     ])('cuts at %s', (_which, sql, rest) => {
         expect(maskBeforeLastFromComma(sql).trimStart()).toBe(rest);
     });

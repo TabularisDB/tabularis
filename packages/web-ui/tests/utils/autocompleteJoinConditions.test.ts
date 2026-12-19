@@ -1816,6 +1816,20 @@ describe('join conditions from foreign keys', () => {
                 expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
             });
 
+            // The FROM of `IS [NOT] DISTINCT FROM` does not start a FROM list:
+            // the comma before it still separates `i` from the join.
+            it.each(['IS DISTINCT FROM', 'IS NOT DISTINCT FROM'])(
+                'reads the comma before a condition written with %s',
+                async (operator) => {
+                    const suggestions = await complete(
+                        'SELECT * FROM invoices i, orders o ' +
+                            `JOIN order_items x ON x.order_id ${operator} o.id JOIN customers c ON `,
+                        {driver: postgres},
+                    );
+                    expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+                },
+            );
+
             it('leaves the commas of a select list and of parentheses alone', async () => {
                 const withCommas =
                     'SELECT o.id, c.name FROM invoices i ' +
