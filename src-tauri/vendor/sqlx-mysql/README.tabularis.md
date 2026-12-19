@@ -28,6 +28,8 @@ Local changes relative to the published crate:
   [Round trips](#round-trips).
 - `connection/mod.rs`: add `MySqlConnection::server_hung_up`. See
   [Round trips](#round-trips).
+- `connection/mod.rs`: make `MySqlConnection::in_transaction` public. See
+  [Transaction state](#transaction-state).
 
 ## Local socket authentication
 
@@ -86,4 +88,19 @@ Neither changes what upstream code does.
 
 Drop these when upstream exposes the connection id and a liveness check that
 costs no round trip, or keep them: they are additive.
+
+## Transaction state
+
+`in_transaction` reads `SERVER_STATUS_IN_TRANS` from the last OK or EOF packet,
+which is the server's own answer to whether the connection is inside a
+transaction. The editor's Manual commit mode needs it: a DDL statement commits
+implicitly and a deadlock rolls back, and keyword matching sees neither
+(`drivers/mysql/tab_session.rs`). Upstream keeps the method `pub(crate)`; this
+patch only changes its visibility.
+
+`autocommit` reads `SERVER_STATUS_AUTOCOMMIT` the same way, so a connection
+goes back to the pool with autocommit on even after a typed
+`SET autocommit = 0`. The connection keeps the status from the handshake
+until its first statement answers: upstream starts from empty flags, which
+would read as autocommit off.
 

@@ -10,6 +10,7 @@ mod routines;
 mod row_identity;
 mod sessions;
 mod stmt_classify;
+pub mod tab_session;
 mod users;
 
 #[cfg(test)]
@@ -2667,8 +2668,7 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
-                    // Comes with tab sessions for this driver (#1745).
-                    manual_commit: false,
+                    manual_commit: true,
                     table_copy: false,
                     transactional_batch: true,
                     table_export: None,
@@ -3257,6 +3257,56 @@ impl DatabaseDriver for MysqlDriver {
         on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
     ) -> Result<crate::models::TransactionalBatchResult, String> {
         execute_transactional_batch(params, queries, schema, cancel, on_progress).await
+    }
+
+    async fn execute_query_in_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        query: &str,
+        limit: Option<u32>,
+        page: u32,
+        schema: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
+    ) -> Result<(crate::models::QueryResult, bool), String> {
+        tab_session::execute_query_in_session(params, query, limit, page, schema, session).await
+    }
+
+    async fn execute_batch_in_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        limit: Option<u32>,
+        page: u32,
+        schema: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
+        on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
+    ) -> Result<(Vec<crate::models::BatchStatementResult>, bool), String> {
+        tab_session::execute_batch_in_session(
+            params,
+            queries,
+            limit,
+            page,
+            schema,
+            session,
+            on_progress,
+        )
+        .await
+    }
+
+    async fn release_session(&self, session_id: &str) {
+        tab_session::release(session_id).await;
+    }
+
+    async fn commit_session(&self, session_id: &str) -> Result<(), String> {
+        tab_session::commit(session_id).await
+    }
+
+    async fn rollback_session(&self, session_id: &str) -> Result<(), String> {
+        tab_session::rollback(session_id).await
+    }
+
+    async fn session_in_transaction(&self, session_id: &str) -> Option<bool> {
+        Some(tab_session::in_transaction(session_id).await)
     }
 
     async fn explain_query(
