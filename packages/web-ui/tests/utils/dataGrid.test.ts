@@ -2447,16 +2447,46 @@ describe('dataGrid utils', () => {
     });
 
     describe('getSnappedRevealDelta', () => {
-        it('keeps a nearly full cell inside the viewport at fractional scale', () => {
-            const delta = getSnappedRevealDelta(120, 270, 220, 371, 0.9);
-            const snapped = Math.floor((250 + delta) * 0.9) / 0.9;
-            expect(120 + 250 - snapped).toBeGreaterThanOrEqual(220);
-            expect(270 + 250 - snapped).toBeLessThanOrEqual(371);
-            // Measured WebKitGTK geometry with one CSS pixel of spare room.
-            expect(getSnappedRevealDelta(119.983, 269.967, 220, 371, 0.9)).toBe(-100);
-            expect(getSnappedRevealDelta(339.99, 489.98, 220, 371, 0.9)).toBe(120);
-            expect(getSnappedRevealDelta(219.75, 369.75, 220, 371, 0.9)).toBe(-0.25);
-            expect(getSnappedRevealDelta(220.5, 370.5, 220, 371, 0.9)).toBe(0);
+        it.each([
+            [120, 270, 225],
+            [342.1, 492.1, 0],
+            [219.75, 369.75, 90],
+        ])(
+            'keeps both edges visible from %s..%s at device offset %s',
+            (start, end, deviceOffset) => {
+                const ratio = 0.9;
+                const offset = Math.floor(deviceOffset / ratio);
+                const delta = getSnappedRevealDelta(start, end, 220, 371, ratio, offset);
+                const snapped = Math.floor((offset + delta) * ratio);
+                const movement = (snapped - deviceOffset) / ratio;
+                expect(start - movement).toBeGreaterThanOrEqual(220);
+                expect(end - movement).toBeLessThanOrEqual(371);
+            },
+        );
+
+        it.each([
+            [119.983, 269.967, 225],
+            [339.99, 489.98, 27],
+        ])('minimizes clipping when no physical offset fits %s..%s', (start, end, deviceOffset) => {
+            const ratio = 0.9;
+            const offset = Math.floor(deviceOffset / ratio);
+            const delta = getSnappedRevealDelta(start, end, 220, 371, ratio, offset);
+            const snapped = Math.floor((offset + delta) * ratio);
+            const overflow = (target: number) => {
+                const movement = (target - deviceOffset) / ratio;
+                return Math.max(0, 220 - (start - movement), end - movement - 371);
+            };
+            expect(overflow(snapped)).toBeLessThan(0.02);
+            expect(overflow(snapped)).toBeLessThan(overflow(snapped - 1));
+            expect(overflow(snapped)).toBeLessThan(overflow(snapped + 1));
+        });
+
+        it('preserves fractional offsets and avoids unnecessary writes', () => {
+            expect(getSnappedRevealDelta(342.1, 492.1, 220, 371, 0.9, 10 / 0.9)).toBeCloseTo(
+                109 / 0.9,
+            );
+            expect(getSnappedRevealDelta(220.5, 370.5, 220, 371, 0.9, 250)).toBe(0);
+            expect(getSnappedRevealDelta(219.9, 370.9, 220, 371, 0.9, 250)).toBe(0);
         });
 
         it('caps the rounding allowance at the free space on the opposite edge', () => {

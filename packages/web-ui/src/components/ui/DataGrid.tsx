@@ -5198,6 +5198,7 @@ export const DataGrid = React.memo(function DataGrid({
                           bounds.left,
                           bounds.right,
                           window.devicePixelRatio,
+                          parent.scrollLeft,
                       );
                 const dy = bounds.pinnedY
                     ? 0
@@ -5207,6 +5208,7 @@ export const DataGrid = React.memo(function DataGrid({
                           bounds.top,
                           bounds.bottom,
                           window.devicePixelRatio,
+                          parent.scrollTop,
                       );
                 // WebKitGTK snaps both axes even for scrollBy({left: 0}).
                 // Write only the clipped axis, once. A later correction could

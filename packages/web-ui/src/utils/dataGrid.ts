@@ -1407,17 +1407,21 @@ export function getSnappedRevealDelta(
     viewStart: number,
     viewEnd: number,
     pixelRatio = 1,
+    scrollOffset = 0,
 ): number {
     const delta = getNearestRevealDelta(start, end, viewStart, viewEnd);
     const spare = viewEnd - viewStart - (end - start);
-    if (!delta || spare <= 0) return delta;
-    // Below 100% WebKitGTK rounds both the requested offset and its
-    // device-pixel position down. For a nearly full cell, padding toward
-    // the leading edge can push the far edge outside. Aim at the leading
-    // edge in whole CSS pixels, without losing a small negative movement.
-    if (pixelRatio < 1 && spare < 2 / pixelRatio) {
-        const aligned = Math.ceil(start - viewStart);
-        return aligned || delta;
+    if (!delta || spare < 0) return delta;
+    if (pixelRatio > 0 && pixelRatio < 1 && spare * pixelRatio < 2) {
+        // Choose the device pixel nearest the middle of the valid range.
+        // If neither edge can fit exactly, this minimizes the larger overflow.
+        const shift = Math.round(((start - viewStart + end - viewEnd) / 2) * pixelRatio);
+        if (!shift) return 0;
+        if (!Number.isInteger(scrollOffset)) return shift / pixelRatio;
+        // WebKitGTK exposes a truncated CSS offset and snaps writes down.
+        // Recover the current physical pixel before rounding the absolute target.
+        const current = Math.ceil(scrollOffset * pixelRatio);
+        return Math.ceil((current + shift) / pixelRatio) - scrollOffset;
     }
     const distance = Math.abs(delta);
     return Math.sign(delta) * Math.min(Math.ceil(distance) + 1, distance + spare);
