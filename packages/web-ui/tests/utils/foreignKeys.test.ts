@@ -366,6 +366,12 @@ describe('formatForeignKeyReference', () => {
         ).toBe('auth.users.id (fk_user)');
     });
 
+    it('omits generated SQLite constraint names', () => {
+        expect(formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'))).toBe(
+            'users.id',
+        );
+    });
+
     it('omits the constraint name when it is empty', () => {
         expect(formatForeignKeyReference(fk('', 'user_id', 'users', 'id'))).toBe('users.id');
     });

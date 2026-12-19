@@ -1050,7 +1050,12 @@ export const DataGrid = React.memo(function DataGrid({
         ],
     );
 
-    const fksByColumn = useMemo(() => pickPrimaryForeignKeyByColumn(foreignKeys), [foreignKeys]);
+    // FKs belong to the source table; ignore stale ones for table-less results.
+    const fksByColumn = useMemo(
+        () => pickPrimaryForeignKeyByColumn(tableName ? foreignKeys : undefined),
+        [foreignKeys, tableName],
+    );
+    const headerTooltipIdPrefix = useId();
 
     const insertionOrder = useMemo(() => Object.keys(pendingInsertions ?? {}), [pendingInsertions]);
     const previousInsertionLayout = useRef({order: insertionOrder, storedCount: data.length});
@@ -2392,6 +2397,11 @@ export const DataGrid = React.memo(function DataGrid({
                                         handleColumnHeaderSelectRef.current(index, e),
                                 )}
                                 title={hasMetadataTooltip ? undefined : t('dataGrid.selectColumn')}
+                                aria-describedby={
+                                    hasMetadataTooltip
+                                        ? `${headerTooltipIdPrefix}-hdr-${index}`
+                                        : undefined
+                                }
                             >
                                 <span className="truncate">{colName}</span>
                                 {colFk && (
@@ -2456,6 +2466,7 @@ export const DataGrid = React.memo(function DataGrid({
                                 {hasMetadataTooltip && (
                                     <span
                                         role="tooltip"
+                                        id={`${headerTooltipIdPrefix}-hdr-${index}`}
                                         className={`pointer-events-none absolute ${tooltipAlignment} top-full z-20 mt-1 hidden max-w-sm whitespace-normal rounded-lg border border-strong bg-tooltip px-2 py-1 text-left text-xs font-normal normal-case tracking-normal text-secondary shadow-xl group-hover/header:block group-focus-within/header:block`}
                                     >
                                         {colType && (
