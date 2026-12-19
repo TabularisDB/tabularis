@@ -154,6 +154,7 @@ pub mod drivers {
     #[cfg(test)]
     pub mod driver_trait_tests;
     pub mod mysql;
+    pub mod pinned_sessions;
     pub mod registry;
     pub mod sql_dialect;
     #[cfg(test)]
