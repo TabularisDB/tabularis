@@ -1,3 +1,6 @@
+import {parseTree, type Node, type ParseError} from 'jsonc-parser';
+import {jsonNumberFitsInferredType, normalizeJsonImportNumber} from './jsonImportNumbers';
+
 export type ClipboardFormat = 'tsv' | 'csv' | 'json-array' | 'markdown-table' | 'xlsx' | 'unknown';
 
 export type InferredSqlType =
@@ -5,6 +8,13 @@ export type InferredSqlType =
 
 export interface InferredColumn {
     name: string;
+    /**
+     * The header as the source wrote it, before `name` was sanitized for a
+     * new table (lowercased, `_` for other characters). Used to map the
+     * column onto an existing table, whose columns can differ only in case.
+     * Missing when the source has no header row.
+     */
+    sourceName?: string;
     sqlType: InferredSqlType;
     nullable: boolean;
     sampleValues: string[];
@@ -155,32 +165,43 @@ function parseCsv(text: string): string[][] {
     return rows;
 }
 
+function jsonRowFields(row: Node): Record<string, Node> {
+    const children = row.children ?? [];
+    if (row.type === 'array') {
+        return Object.fromEntries(children.map((cell, index) => [String(index), cell]));
+    }
+    const entries: [string, Node][] = [];
+    for (const property of children) {
+        const [name, value] = property.children ?? [];
+        if (typeof name?.value === 'string' && value) entries.push([name.value, value]);
+    }
+    return Object.fromEntries(entries);
+}
+
 function parseJsonArray(text: string): {headers: string[]; rows: string[][]} | null {
     try {
-        const parsed = JSON.parse(text.trim());
-        const arr = Array.isArray(parsed) ? parsed : [parsed];
-        if (arr.length === 0 || typeof arr[0] !== 'object') return null;
-        // Every key of every object, in order of first appearance: exports
-        // often leave out a key whose value is null, so the first object alone
-        // can miss columns that later objects have.
-        const headers = [
-            ...new Set(
-                arr.flatMap((obj: unknown) =>
-                    obj !== null && typeof obj === 'object' ? Object.keys(obj) : [],
-                ),
-            ),
-        ];
-        const rows = arr.map((obj: Record<string, unknown> | null) =>
-            headers.map((h) => {
-                // Only the object's own keys: a missing `constructor` or
-                // `toString` must not read the inherited Object.prototype value.
-                const v =
-                    obj !== null && typeof obj === 'object' && Object.hasOwn(obj, h)
-                        ? obj[h]
-                        : undefined;
-                if (v === null || v === undefined) return '';
-                if (typeof v === 'object') return JSON.stringify(v);
-                return String(v);
+        const source = text.trim();
+        const errors: ParseError[] = [];
+        const root = parseTree(source, errors, {disallowComments: true});
+        if (!root || errors.length > 0) return null;
+
+        const nodes = root.type === 'array' ? (root.children ?? []) : [root];
+        const first = nodes[0]?.type;
+        if (first !== 'array' && first !== 'object' && first !== 'null') return null;
+
+        // Include keys from every row: some JSON exports omit null fields.
+        const fields = nodes.map(jsonRowFields);
+        const headers = [...new Set(fields.flatMap((row) => Object.keys(row)))];
+        const rows = fields.map((row) =>
+            headers.map((header) => {
+                if (!Object.hasOwn(row, header)) return '';
+                const cell = row[header];
+                if (cell.type === 'null') return '';
+                if (cell.type === 'string') return String(cell.value);
+                // Read numbers from source, not from the rounded AST value. Normalize
+                // integral top-level numbers for SQL integer input; nested JSON stays verbatim.
+                const token = source.slice(cell.offset, cell.offset + cell.length);
+                return cell.type === 'number' ? normalizeJsonImportNumber(token) : token;
             }),
         );
         return {headers, rows};
@@ -232,12 +253,29 @@ function sanitizeColumnName(name: string, index: number): string {
     return sanitized || `col_${index + 1}`;
 }
 
+function sourceNameAt(sourceNames: string[] | null, index: number): {sourceName?: string} {
+    const sourceName = sourceNames?.[index]?.trim();
+    return sourceName ? {sourceName} : {};
+}
+
 function deduplicateNames(names: string[]): string[] {
-    const seen = new Map<string, number>();
+    // Reserve every original name so a generated suffix cannot steal a later header.
+    const used = new Set(names);
+    const nextSuffix = new Map<string, number>();
     return names.map((name) => {
-        const count = seen.get(name) ?? 0;
-        seen.set(name, count + 1);
-        return count === 0 ? name : `${name}_${count}`;
+        let suffix = nextSuffix.get(name);
+        if (suffix === undefined) {
+            nextSuffix.set(name, 1);
+            return name;
+        }
+
+        let candidate: string;
+        do {
+            candidate = `${name}_${suffix++}`;
+        } while (used.has(candidate));
+        used.add(candidate);
+        nextSuffix.set(name, suffix);
+        return candidate;
     });
 }
 
@@ -245,7 +283,7 @@ const INTEGER_RE = /^-?\d+$/;
 // `007`, `01234` or `00.5`: codes (ZIP codes, phone numbers, ids) whose leading zeros
 // a numeric column would drop.
 const LEADING_ZERO_RE = /^-?0\d/;
-const REAL_RE = /^-?\d*[.,]\d+$|^-?\d+[eE][+-]?\d+$/;
+const REAL_RE = /^-?(?:\d*[.,]\d+|\d+(?:[.,]\d+)?[eE][+-]?\d+)$/;
 const BOOL_VALUES = new Set(['true', 'false', 'yes', 'no', '1', '0']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$|^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
 const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
@@ -287,6 +325,25 @@ function inferType(values: string[]): {type: InferredSqlType; confidence: 'high'
         return {type: 'REAL', confidence: 'high'};
 
     return {type: 'TEXT', confidence: 'low'};
+}
+
+function inferClipboardColumnType(
+    sample: string[],
+    format: ClipboardFormat,
+    rows: string[][],
+    column: number,
+): ReturnType<typeof inferType> {
+    const inferred = inferType(sample);
+    const type = inferred.type;
+    if (
+        format === 'json-array' &&
+        (type === 'INTEGER' || type === 'REAL') &&
+        rows.some((row) => !jsonNumberFitsInferredType(row[column] ?? '', type))
+    ) {
+        // Preserve the exact text rather than silently rounding or overflowing in SQL.
+        return {type: 'TEXT', confidence: 'high'};
+    }
+    return inferred;
 }
 
 function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
@@ -366,10 +423,12 @@ export function parseClipboardText(
     rawRows = normalizeRows(rawRows);
 
     let headers: string[];
+    let sourceNames: string[] | null = null;
     let dataRows: string[][];
 
     if (presetHeaders) {
         headers = deduplicateNames(presetHeaders.map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = presetHeaders;
         dataRows = rawRows;
         hasHeaderRow = false;
     } else {
@@ -379,6 +438,7 @@ export function parseClipboardText(
 
         if (hasHeaderRow) {
             headers = deduplicateNames(firstRow.map((h, i) => sanitizeColumnName(h, i)));
+            sourceNames = firstRow;
             dataRows = rest;
         } else {
             headers = Array.from({length: rawRows[0].length}, (_, i) => `col_${i + 1}`);
@@ -393,11 +453,18 @@ export function parseClipboardText(
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
         const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
-        const {type, confidence} = inferType(nonEmpty);
+        const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         if (confidence === 'low') {
             warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
         }
-        return {name, sqlType: type, nullable, sampleValues: nonEmpty.slice(0, 5), confidence};
+        return {
+            name,
+            ...sourceNameAt(sourceNames, i),
+            sqlType: type,
+            nullable,
+            sampleValues: nonEmpty.slice(0, 5),
+            confidence,
+        };
     });
 
     return {
@@ -441,13 +508,16 @@ export function reParseWithHeaderOption(
     rawRows = normalizeRows(rawRows);
 
     let headers: string[];
+    let sourceNames: string[] | null = null;
     let dataRows: string[][];
 
     if (presetHeaders) {
         headers = deduplicateNames(presetHeaders.map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = presetHeaders;
         dataRows = rawRows;
     } else if (hasHeaderRow) {
         headers = deduplicateNames(rawRows[0].map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = rawRows[0];
         dataRows = rawRows.slice(1);
     } else {
         headers = Array.from({length: rawRows[0].length}, (_, i) => `col_${i + 1}`);
@@ -460,8 +530,15 @@ export function reParseWithHeaderOption(
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
         const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
-        const {type, confidence} = inferType(nonEmpty);
-        return {name, sqlType: type, nullable, sampleValues: nonEmpty.slice(0, 5), confidence};
+        const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
+        return {
+            name,
+            ...sourceNameAt(sourceNames, i),
+            sqlType: type,
+            nullable,
+            sampleValues: nonEmpty.slice(0, 5),
+            confidence,
+        };
     });
 
     return {

@@ -90,6 +90,21 @@ export function EventDetailModal({event, onClose}: EventDetailModalProps) {
                             </pre>
                         </div>
                     )}
+                    {event.previewSql && (
+                        <div>
+                            <div className="text-xs text-muted uppercase font-bold mb-1">
+                                {t('editor.dmlPreview.previewSql')}
+                            </div>
+                            {event.previewStale && (
+                                <p className="text-xs text-accent-warning mb-1">
+                                    {t('aiActivity.previewStale')}
+                                </p>
+                            )}
+                            <pre className="bg-base border border-default rounded p-3 text-xs text-secondary font-mono whitespace-pre-wrap break-words max-h-64 overflow-auto">
+                                {event.previewSql}
+                            </pre>
+                        </div>
+                    )}
                 </div>
             </div>
         </div>

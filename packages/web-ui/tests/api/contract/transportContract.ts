@@ -2,6 +2,28 @@ import {createServer, type IncomingMessage, type ServerResponse} from 'node:http
 import type {AddressInfo} from 'node:net';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import type {TabularisTransport} from '@/api/client';
+import type {DmlPreview} from '@/api/contract';
+
+/** What a row preview of a pending approval answers on both transports. */
+export const APPROVAL_PREVIEW: DmlPreview = {
+    kind: 'delete',
+    target: '"orders"',
+    sourceSql: 'DELETE FROM orders WHERE id = 2',
+    connectionId: 'query-fixture',
+    schema: null,
+    database: null,
+    previewSql: 'SELECT 1',
+    assignedColumns: [],
+    hasFilter: true,
+    limit: 10,
+    matchedRows: 13,
+    truncated: true,
+    computedAt: '2026-12-17T10:00:05Z',
+    triggers: 0,
+    rules: 0,
+    rowSecurity: false,
+    result: {columns: ['id'], rows: [[2]], affected_rows: 0, truncated: true},
+};
 
 const QUERY_RESULT = {
     columns: ['value'],
@@ -263,6 +285,12 @@ export function defineTransportContractSuite(
                     reason: 'contract fixture',
                 }),
             ).resolves.toBeNull();
+            await expect(
+                harness.transport.call('preview_pending_approval', {
+                    approvalId: 'approval-contract',
+                    editedQuery: 'DELETE FROM orders WHERE id = 2',
+                }),
+            ).resolves.toEqual(APPROVAL_PREVIEW);
             await expect(
                 harness.transport.call('delete_ai_key', {provider: 'openai'}),
             ).resolves.toBeNull();
@@ -621,14 +649,45 @@ export function defineTransportContractSuite(
                 schema: null,
                 database: null,
                 previewSql:
-                    'SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 101',
+                    'SELECT "counted"."matching_rows", "sample".* FROM (SELECT pg_catalog.count(*) AS "matching_rows" FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1)) AS "counted" LEFT JOIN (SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 100) AS "sample" ON TRUE',
                 assignedColumns: ['status'],
                 hasFilter: true,
                 limit: 100,
+                matchedRows: 1,
                 truncated: false,
+                computedAt: '2026-12-17T10:00:05Z',
                 triggers: 0,
                 rules: 0,
+                rowSecurity: false,
                 result: QUERY_RESULT,
+            });
+            await expect(
+                harness.transport.call('preview_delete_impact', {
+                    connectionId: 'query-fixture',
+                    table: 'authors',
+                    rows: [{id: 1}],
+                }),
+            ).resolves.toEqual({
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                incomplete: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
             });
             await expect(
                 harness.transport.call('cancel_query', {
@@ -1192,6 +1251,13 @@ async function handleRequest(
             },
             response: null,
         },
+        preview_pending_approval: {
+            request: {
+                approvalId: 'approval-contract',
+                editedQuery: 'DELETE FROM orders WHERE id = 2',
+            },
+            response: APPROVAL_PREVIEW,
+        },
         delete_ai_key: {
             request: {provider: 'openai'},
             response: null,
@@ -1680,14 +1746,46 @@ async function handleRequest(
                 schema: null,
                 database: null,
                 previewSql:
-                    'SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 101',
+                    'SELECT "counted"."matching_rows", "sample".* FROM (SELECT pg_catalog.count(*) AS "matching_rows" FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1)) AS "counted" LEFT JOIN (SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 100) AS "sample" ON TRUE',
                 assignedColumns: ['status'],
                 hasFilter: true,
                 limit: 100,
+                matchedRows: 1,
                 truncated: false,
+                computedAt: '2026-12-17T10:00:05Z',
                 triggers: 0,
                 rules: 0,
+                rowSecurity: false,
                 result: QUERY_RESULT,
+            },
+        },
+        preview_delete_impact: {
+            request: {
+                connectionId: 'query-fixture',
+                table: 'authors',
+                rows: [{id: 1}],
+            },
+            response: {
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                incomplete: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
             },
         },
         cancel_query: {

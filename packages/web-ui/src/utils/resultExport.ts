@@ -1,6 +1,8 @@
 import type {QueryResult} from '@/types/editor';
 import {
     csvField,
+    jsonExportKeys,
+    rowToResultObject,
     rowsToHtmlTable,
     rowsToMarkdown,
     rowsToSqlInsert,
@@ -104,14 +106,6 @@ export function getLoadedRowsExportLimit(result: QueryResult): {
  */
 const NULL_CSV_VALUE = 'NULL';
 
-function rowToResultObject(columns: string[], row: unknown[]): Record<string, unknown> {
-    const obj: Record<string, unknown> = {};
-    columns.forEach((column, index) => {
-        obj[column] = row[index] ?? null;
-    });
-    return obj;
-}
-
 function csvValue(value: unknown, delimiter: string): string {
     const text =
         value === null || value === undefined
@@ -181,13 +175,16 @@ export function formatRowsForExport(
     tableName?: string | null,
     driver?: CopyDriver,
 ): string {
-    if (format === 'json') {
-        const objects = rows.map((row) => rowToResultObject(columns, row));
-        return JSON.stringify(objects, null, 2);
-    }
-
-    if (format === 'ndjson') {
-        return toLineFile(rows.map((row) => JSON.stringify(rowToResultObject(columns, row))));
+    if (format === 'json' || format === 'ndjson') {
+        const keys = jsonExportKeys(columns);
+        if (format === 'json') {
+            return JSON.stringify(
+                rows.map((row) => rowToResultObject(keys, row)),
+                null,
+                2,
+            );
+        }
+        return toLineFile(rows.map((row) => JSON.stringify(rowToResultObject(keys, row))));
     }
 
     if (format === 'markdown') {

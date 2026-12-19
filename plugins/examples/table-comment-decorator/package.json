@@ -1,0 +1,12 @@
+{
+  "name": "tabularis-table-comment-decorator-example",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --format=iife --global-name=__tabularis_decoration__ --outfile=dist/decorations.js"
+  },
+  "dependencies": {
+    "@tabularis/plugin-api": "^0.4.3"
+  }
+}

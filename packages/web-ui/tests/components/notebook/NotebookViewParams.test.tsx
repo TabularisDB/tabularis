@@ -99,8 +99,10 @@ vi.mock('@/components/notebook/NotebookCellWrapper', () => ({
         explainQuery,
         explainError,
         onRun,
+        isInputOutdated,
     }: ComponentProps<typeof NotebookCellWrapper>) => (
         <section>
+            <output data-testid={`params-outdated-${cell.id}`}>{String(isInputOutdated)}</output>
             <output data-testid={`plan-sql-${cell.id}`}>{explainQuery?.sql ?? ''}</output>
             <output data-testid={`plan-error-${cell.id}`}>{explainError ?? ''}</output>
             <button onClick={onRun}>Run {cell.id}</button>
@@ -405,6 +407,10 @@ describe('NotebookView typed parameters', () => {
         });
         fireEvent.change(valueOf('limit'), {target: {value: '50'}});
         expect(screen.getByText(`${K}.unapplied`)).toBeInTheDocument();
+        const name = () => screen.getByLabelText('editor.notebook.paramName');
+        const value = () => screen.getByLabelText('editor.notebook.paramValue');
+        fireEvent.change(name(), {target: {value: 'quantity'}});
+        fireEvent.change(value(), {target: {value: '987'}});
 
         vi.mocked(chooseNotebookImport).mockResolvedValue({
             title: 'Imported',
@@ -417,6 +423,8 @@ describe('NotebookView typed parameters', () => {
 
         await waitFor(() => expect(valueOf('limit')).toHaveValue('7'));
         expect(screen.queryByText(`${K}.unapplied`)).not.toBeInTheDocument();
+        expect(name()).toHaveValue('');
+        expect(value()).toHaveValue('');
     });
 
     it('freezes parameters for the plan and refreshes outdated input on the next run', async () => {
@@ -441,6 +449,25 @@ describe('NotebookView typed parameters', () => {
         await click('Run use');
         expect(executedQueries()[2]).toBe('SELECT 50 AS n');
         expect(executedQueries()[3]).toContain('SELECT * FROM cell_1 LIMIT 50');
+    });
+
+    it('tells each cell when Apply leaves its output outdated, until it runs again', async () => {
+        renderNotebook({
+            params: [{name: 'limit', value: '10', type: 'number'}],
+            cells: [sqlCell('q', 'SELECT id FROM t LIMIT @limit'), sqlCell('other', 'SELECT 2')],
+        });
+        const paramsOutdated = (id: string) => screen.getByTestId(`params-outdated-${id}`);
+        await click('Run q');
+        await waitFor(() => expect(executedQueries()).toHaveLength(1));
+        expect(paramsOutdated('q')).toHaveTextContent('false');
+
+        fireEvent.change(valueOf('limit'), {target: {value: '50'}});
+        await click(`${K}.apply`);
+        expect(paramsOutdated('q')).toHaveTextContent('true');
+        expect(paramsOutdated('other')).toHaveTextContent('false');
+
+        await click('Run q');
+        await waitFor(() => expect(paramsOutdated('q')).toHaveTextContent('false'));
     });
 
     it('runs with applied values until Apply, which executes nothing and marks the output outdated', async () => {

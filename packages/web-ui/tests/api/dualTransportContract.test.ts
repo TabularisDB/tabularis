@@ -4,6 +4,7 @@ import {HttpTransport} from '@/api/transports/httpTransport';
 import {TauriTransport} from '@/api/transports/tauriTransport';
 import serializationFixture from '../fixtures/transportSerialization.json';
 import {
+    APPROVAL_PREVIEW,
     createLiveWebContractServer,
     defineTransportContractSuite,
 } from './contract/transportContract';
@@ -110,6 +111,13 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
             return [];
         }
         if (command === 'decide_pending_approval') return null;
+        if (command === 'preview_pending_approval') {
+            expect(request).toEqual({
+                approvalId: 'approval-contract',
+                editedQuery: 'DELETE FROM orders WHERE id = 2',
+            });
+            return APPROVAL_PREVIEW;
+        }
         if (command === 'get_mcp_status') {
             expect(request).toBeUndefined();
             return [
@@ -568,13 +576,16 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                 schema: null,
                 database: null,
                 previewSql:
-                    'SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 101',
+                    'SELECT "counted"."matching_rows", "sample".* FROM (SELECT pg_catalog.count(*) AS "matching_rows" FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1)) AS "counted" LEFT JOIN (SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 100) AS "sample" ON TRUE',
                 assignedColumns: ['status'],
                 hasFilter: true,
                 limit: 100,
+                matchedRows: 1,
                 truncated: false,
+                computedAt: '2026-12-17T10:00:05Z',
                 triggers: 0,
                 rules: 0,
+                rowSecurity: false,
                 result: {
                     columns: ['value'],
                     rows: [[1]],
@@ -587,6 +598,35 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                         has_more: false,
                     },
                 },
+            };
+        }
+        if (command === 'preview_delete_impact') {
+            expect(request).toEqual({
+                connectionId: 'query-fixture',
+                table: 'authors',
+                rows: [{id: 1}],
+            });
+            return {
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                incomplete: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
             };
         }
         if (command === 'contract_serialization_fixture') {

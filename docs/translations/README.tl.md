@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Ang Tabularis ay isang open-source na desktop SQL workspace na may 3 built-in na database driver at 30 na inilabas na plugin, kabilang ang DuckDB, ClickHouse, Redis at Firestore. Pinapayagan ng built-in na MCP server nito ang Claude, Cursor at Devin (dating Windsurf) na basahin ang iyong schema at magpatakbo ng mga query sa parehong app na ginagamit mo na.
+Ang Tabularis ay isang open-source na SQL workspace para sa MySQL/MariaDB, SQLite at PostgreSQL. May [30+ karagdagang driver](https://tabularis.dev/plugins/drivers) na makukuha sa pamamagitan ng mga plugin. Sa MCP server nito, puwedeng suriin ng mga AI agent ang schema at magpatakbo ng mga query. Bilang default, kailangan ng pag-apruba para sa mga write operation.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -61,7 +61,7 @@ Ang Tabularis ay isang open-source na desktop SQL workspace na may 3 built-in na
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="Panoorin ang video na nagpapakilala sa Tabularis">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-tl" title="Panoorin ang video na nagpapakilala sa Tabularis">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, isang desktop SQL workspace, na may query editor at data grid" />
   </a>
 </div>
@@ -76,11 +76,11 @@ sudo snap install tabularis       # Linux
 
 O kumuha ng installer nang direkta:
 
-- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64-setup.exe)
+- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64-setup.exe)
 
-- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64.dmg)
+- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64.dmg)
 
-- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis-0.36.0-1.x86_64.rpm)
+- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis-0.37.0-1.x86_64.rpm)
 
 Sinusuportahan ng UI ng app ang Ingles, Italyano, Espanyol, Tsino (Simplified), Pranses, Aleman, Hapones, Ruso, Koreano, Tagalog, at Portuges (Brazilian).
 
@@ -97,14 +97,14 @@ Sinusuportahan ng UI ng app ang Ingles, Italyano, Espanyol, Tsino (Simplified), 
 | Mga plugin sa **anumang wika** (JSON-RPC sa stdio)                 |                ✅                 |         Java/Eclipse plugins         | JavaScript plugins |              ❌              |
 | AI text-to-SQL gamit ang **lokal na modelo** (Ollama)              |                ✅                 |          Cloud AI assistant          |         ❌         |              ❌              |
 | Visual EXPLAIN na may interactive plan graphs                      |                ✅                 |                  ✅                  |         ❌         |              ❌              |
-| Mga database out of the box                                        | 3 built-in + 30 driver plugin |                 100+                 |        20+         |             ~10              |
+| Mga available na driver | MySQL/MariaDB, SQLite, PostgreSQL + [30+ karagdagang driver](https://tabularis.dev/plugins/drivers) |                 100+                 |        20+         |             ~10              |
 
 > [!NOTE]
 > Paghahambing noong Hunyo 2026; maaaring nagbago ang mga feature ng ibang tool mula noon. Kung kailangan mo ng dose-dosenang driver, gamitin ang DBeaver. Nakatuon ang Tabularis sa maayos na pagsuporta sa ilang database.
 
 ### Suporta sa database
 
-Built-in ang PostgreSQL, MySQL/MariaDB at SQLite. Deprecated na ang built-in na PostgreSQL driver pabor sa [PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin), na awtomatikong ini-install ng Tabularis. Ang lahat ng iba ay plugin. Ang kasalukuyang estado ay tumutugma sa [driver coverage at plugins](https://tabularis.dev/plugins/drivers) sa website:
+Bilang default, awtomatikong ini-install ng Tabularis ang PostgreSQL plugin. Makikita sa [katalogo ng mga driver](https://tabularis.dev/plugins/drivers) ang kasalukuyang bilang ng mga plugin na puwedeng i-install. Narito ang ilang halimbawa.
 
 **Released**
 
@@ -132,11 +132,11 @@ Built-in ang PostgreSQL, MySQL/MariaDB at SQLite. Deprecated na ang built-in na 
 | ---------- | ---------------------------------------------------------------------------- |
 | Ginagawa       | InfluxDB                     |
 | Paparating     | Snowflake                    |
-| Scoped         | Amazon Redshift, TiDB        |
+| Scoped         | TiDB        |
 | Open           | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> Maaaring i-install ang mga driver na may status na **Released** mula sa [plugin registry](https://tabularis.dev/plugins). Ang lahat ng iba ay nasa [bounty board](https://tabularis.dev/plugins/bounties): kunin ang isa, i-sponsor, o [mag-request ng database](https://github.com/TabularisDB/tabularis/discussions).
+> Maaaring i-install ang mga driver na may status na **Released** mula sa [plugin registry](https://tabularis.dev/plugins). Ang mga kahilingan para sa mga bagong driver ay nasa [bounty board](https://tabularis.dev/plugins/bounties): kunin ang isa, i-sponsor, o [mag-request ng database](https://github.com/TabularisDB/tabularis/discussions).
 
 ## Pag-install
 
@@ -344,8 +344,13 @@ tabularis --mcp
 Mga suportadong client:
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+Bilang default, walang hinihinging kumpirmasyon para sa mga read query. Kailangan ng pag-apruba sa Tabularis para sa mga write, pagbabago sa schema at di-kilalang statement. I-enable ang MCP read-only mode para harangin ang mga ito sa lahat ng koneksyon o sa isang koneksyon lang.
 
 Mga available na tool:
 
@@ -355,7 +360,7 @@ Mga available na tool:
 | `list_databases`   | Ilista ang lahat ng database ng isang koneksyon                                  |
 | `list_tables`      | Ilista ang mga table ng isang koneksyon (opsyonal na naka-filter ayon sa schema) |
 | `describe_table`   | Kunin ang buong schema: mga column, index, foreign key                           |
-| `run_query`        | Magpatakbo ng anumang SQL query at ibalik ang mga resulta                        |
+| `run_query`        | Magpatakbo ng SQL ayon sa mga pahintulot ng koneksyon at mga setting ng MCP |
 
 ## Tech stack
 

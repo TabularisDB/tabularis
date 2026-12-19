@@ -6,6 +6,8 @@ import {OrderedDataGrid} from './OrderedDataGrid';
 import {ErrorDisplay} from './ErrorDisplay';
 import {PaginationControls} from './PaginationControls';
 import {LazyResultChart} from './LazyResultChart';
+import {LazyResultMap} from './LazyResultMap';
+import {useRevealRow} from '@/hooks/useRevealRow';
 import {ResultViewToggle} from './ResultViewToggle';
 import {HiddenColumnsIndicator} from './HiddenColumnsIndicator';
 import {useResultChartState} from '@/hooks/useResultChartState';
@@ -54,6 +56,7 @@ export function ResultEntryContent({
     const timingLabels = useTimingLabels();
     const chartEnabled = allowChart && !compact;
     const chartState = useResultChartState(chartEnabled ? entry.id : null);
+    const {request: revealRow, reveal: revealGridRow, clear: clearRevealRow} = useRevealRow();
     // Shared by id with the stacked view's header, which shows the indicator there.
     const hiddenColumns = useHiddenColumns(entry.id, entry.result?.columns ?? []);
     const columnOrder = useColumnOrder(entry.id, entry.result?.columns ?? []);
@@ -200,7 +203,7 @@ export function ResultEntryContent({
                             </span>
                         )}
                     </span>
-                    {!(chartEnabled && chartState.view === 'chart') && (
+                    {!(chartEnabled && chartState.view !== 'grid') && (
                         <HiddenColumnsIndicator
                             columns={entry.result.columns}
                             hidden={hiddenColumns.hidden}
@@ -238,17 +241,32 @@ export function ResultEntryContent({
                     />
                 )}
             </div>
-            {chartEnabled && chartState.view === 'chart' ? (
+            {chartEnabled && chartState.view === 'map' ? (
+                <LazyResultMap
+                    result={entry.result}
+                    columns={chartState.mapColumns}
+                    onColumnsChange={chartState.setMapColumns}
+                    onShowRow={(rowIndex) => {
+                        chartState.setView('grid');
+                        revealGridRow(rowIndex);
+                    }}
+                    onShowGrid={() => chartState.setView('grid')}
+                    connectionId={connectionId}
+                />
+            ) : chartEnabled && chartState.view === 'chart' ? (
                 <LazyResultChart
                     result={entry.result}
                     config={chartState.config}
                     onConfigChange={chartState.setConfig}
                     onShowGrid={() => chartState.setView('grid')}
+                    connectionId={connectionId}
                 />
             ) : (
                 <div className="flex-1 min-h-0 overflow-hidden">
                     <OrderedDataGrid
                         ref={commandTargetRef}
+                        revealRowRequest={revealRow}
+                        onRevealRowHandled={clearRevealRow}
                         key={`${entry.id}-${entry.result.rows.length}`}
                         columns={entry.result.columns}
                         data={entry.result.rows}

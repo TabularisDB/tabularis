@@ -143,6 +143,8 @@ pub struct SshConnection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_passphrase_prompt: Option<bool>,
     pub save_in_keychain: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -160,6 +162,21 @@ pub struct SshConnectionInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_passphrase_prompt: Option<bool>,
     pub save_in_keychain: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host_id: Option<String>,
+}
+
+/// Runtime-only hop in an expanded SSH jump-host chain (outermost first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshJumpHop {
+    pub id: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: Option<String>,
+    pub key_file: Option<String>,
+    pub key_passphrase: Option<String>,
+    pub allow_passphrase_prompt: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -177,6 +194,8 @@ pub struct SshTestParams {
     pub allow_passphrase_prompt: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host_id: Option<String>,
     /// Id of the saved database connection whose inline SSH secrets should be
     /// used as a fallback: they live in the keychain under the DB connection
     /// id, not in the SSH connections file.
@@ -215,6 +234,12 @@ pub struct ConnectionParams {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub read_only: bool,
+    /// How the editor's tabs on this connection commit by default. `None`
+    /// reads as auto-commit. Manual commit needs a driver that declares
+    /// `capabilities.manual_commit`, and each tab can switch. Editor policy
+    /// only: it is never sent to plugin drivers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction_mode: Option<TransactionMode>,
     /// Omit to preserve the current override on update; send null to inherit.
     /// Persisted connections omit the field when they inherit.
     #[serde(
@@ -223,6 +248,9 @@ pub struct ConnectionParams {
         skip_serializing_if = "Option::is_none"
     )]
     pub mcp_approval_mode: Option<Option<McpApprovalMode>>,
+    /// MySQL compatibility opt-in. Omit on update to preserve, or send false to clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_skip_read_only_transaction: Option<bool>,
     pub host: Option<String>,
     pub port: Option<u16>,
     /// Absolute path of the Unix socket the database listens on, at the
@@ -295,6 +323,10 @@ pub struct ConnectionParams {
     pub ssh_key_passphrase: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_allow_passphrase_prompt: Option<bool>,
+    /// Runtime-only expanded jump-host chain (outermost first), populated from
+    /// saved SSH profiles and never persisted to `connections.json`.
+    #[serde(skip)]
+    pub ssh_jump_chain: Vec<SshJumpHop>,
     pub save_in_keychain: Option<bool>,
     /// When set, `username` (and the DB password in the keychain) are taken
     /// from this shared [`CredentialProfile`] instead of the inline fields.
@@ -310,7 +342,7 @@ pub struct ConnectionParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_namespace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub k8s_resource_type: Option<String>, // "service" or "pod"
+    pub k8s_resource_type: Option<String>, // one of `k8s_tunnel::RESOURCE_TYPES`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_resource_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -398,10 +430,18 @@ pub struct ConnectionParams {
 impl ConnectionParams {
     pub(crate) fn strip_host_policy_for_plugin(&mut self) {
         self.mcp_approval_mode = None;
+        self.transaction_mode = None;
+        self.mcp_skip_read_only_transaction = None;
     }
 
     pub(crate) fn normalize_saved_approval(&mut self) {
         self.mcp_approval_mode = self.mcp_approval_mode.flatten().map(Some);
+    }
+
+    pub(crate) fn normalize_saved_mcp_read_only_transaction(&mut self) {
+        self.mcp_skip_read_only_transaction = (self.driver == "mysql"
+            && self.mcp_skip_read_only_transaction == Some(true))
+        .then_some(true);
     }
 
     /// The configured Unix socket path: trimmed and non-empty. Where it is
@@ -422,6 +462,16 @@ impl ConnectionParams {
         }
         self.unix_socket_path()
     }
+}
+
+/// How an editor tab commits its statements.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TransactionMode {
+    /// Every statement commits as it runs, unless it opens a transaction.
+    Auto,
+    /// Statements accumulate in one transaction until Commit or Rollback.
+    Manual,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -517,7 +567,7 @@ pub struct K8sConnection {
     pub name: String,
     pub context: String,
     pub namespace: String,
-    pub resource_type: String, // "service" or "pod"
+    pub resource_type: String, // one of `k8s_tunnel::RESOURCE_TYPES`
     pub resource_name: String,
     pub port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -668,6 +718,14 @@ pub struct Index {
     pub seq_in_index: i32,
     #[serde(default)]
     pub is_expression: bool,
+    /// The index covers only the rows its `WHERE` clause matches (a partial
+    /// index in PostgreSQL and SQLite).
+    #[serde(default)]
+    pub is_partial: bool,
+    /// Prefix length in characters/bytes when the index covers only a
+    /// leading prefix of the column (e.g. `UNIQUE (code(3))` in MySQL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_length: Option<i32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -756,6 +814,18 @@ impl BatchStatementResult {
             },
         }
     }
+}
+
+/// Outcome of an atomic single-connection transactional batch execution.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionalBatchResult {
+    pub completed_batches: usize,
+    pub total_batches: usize,
+    pub cancelled: bool,
+    pub rollback_error: Option<String>,
+    #[serde(default)]
+    pub affected_rows: Option<u64>,
 }
 
 /// Raw EXPLAIN output produced by a built-in driver.
@@ -892,6 +962,64 @@ pub struct ServerSession {
     pub query: Option<String>,
     #[serde(default)]
     pub is_current: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockingWaitsStatus {
+    Available,
+    Unsupported,
+    InsufficientPrivileges,
+    Unavailable,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSessionWait {
+    pub waiting_session_id: String,
+    pub blocking_session_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSessionWaitsResult {
+    pub status: BlockingWaitsStatus,
+    #[serde(default)]
+    pub waits: Vec<ServerSessionWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl ServerSessionWaitsResult {
+    pub fn available(waits: Vec<ServerSessionWait>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::Available,
+            waits,
+            message: None,
+        }
+    }
+
+    pub fn unsupported() -> Self {
+        Self {
+            status: BlockingWaitsStatus::Unsupported,
+            waits: Vec::new(),
+            message: None,
+        }
+    }
+
+    pub fn insufficient_privileges(message: Option<String>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::InsufficientPrivileges,
+            waits: Vec::new(),
+            message,
+        }
+    }
+
+    pub fn unavailable(message: Option<String>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::Unavailable,
+            waits: Vec::new(),
+            message,
+        }
+    }
 }
 
 /// The privilege keywords a driver accepts in `apply_db_user_privileges`,

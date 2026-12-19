@@ -49,6 +49,7 @@ import {
     Eye,
     EyeOff,
     Hash,
+    KeyRound,
     ListChecks,
     PencilLine,
     ArrowDownToLine,
@@ -184,7 +185,7 @@ import {isPostgresDialect, quoteIdentifier} from '@/utils/identifiers';
 import {buildExportFileName} from '@/utils/exportFileName';
 import {formatRowsForExport} from '@/utils/resultExport';
 import {downloadTextFile} from '@/utils/fileDownloads';
-import {DEFAULT_MASKING_PATTERNS, isColumnMasked} from '@/utils/columnMasking';
+import {useMaskedColumns} from '@/hooks/useMaskedColumns';
 import {
     NO_HIDDEN_COLUMNS,
     canHideColumns,
@@ -224,7 +225,9 @@ import {compileFormatRules, getRowFormats} from '@/utils/conditionalFormatting';
 import {applyLayoutColumnWidths} from '@/utils/tableLayout';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {GridFindBar} from './GridFindBar';
+import {DuplicateKeysBar} from './DuplicateKeysBar';
 import {useGridFind} from '@/hooks/useGridFind';
+import {useDuplicateKeys} from '@/hooks/useDuplicateKeys';
 import {
     getFindCellText,
     getFindRowTexts,
@@ -324,6 +327,13 @@ interface DataGridProps {
     csvIncludeHeaders?: boolean;
     sortClause?: string;
     onSort?: (colName: string, options?: {additive: boolean; keyboardColumnIndex?: number}) => void;
+    /**
+     * Scrolls to a record and focuses its first visible cell, as when Find lands on it (#1863).
+     * A new `id` asks again for the same row.
+     */
+    revealRowRequest?: {rowIndex: number; id: number} | null;
+    /** Called once the request has been carried out, so the parent can drop it. */
+    onRevealRowHandled?: () => void;
     readonly?: boolean;
     /**
      * Total rows in the full result set when known (server-side pagination).
@@ -464,6 +474,21 @@ const SQL_UPDATE_BLOCKER_REASONS: Record<SqlUpdateBlocker, string> = {
     'row-without-key-value': 'dataGrid.sqlUpdateRowWithoutKeyValue',
 };
 
+// The "last used" flags of every mounted grid. A grid that takes over without a
+// mouse click (a reveal, closing its find bar) clears the others, so a
+// document-level shortcut such as Ctrl/Cmd+A or Ctrl/Cmd+V only acts on one grid.
+interface GridActivity {
+    grid: {current: boolean};
+    paste: {current: boolean};
+}
+const mountedGrids = new Set<GridActivity>();
+function claimActiveGrid(own: GridActivity) {
+    for (const activity of mountedGrids) {
+        activity.grid.current = activity === own;
+        activity.paste.current = activity === own;
+    }
+}
+
 export const DataGrid = React.memo(function DataGrid({
     ref,
     columns,
@@ -509,6 +534,8 @@ export const DataGrid = React.memo(function DataGrid({
     csvIncludeHeaders = true,
     sortClause,
     onSort,
+    revealRowRequest,
+    onRevealRowHandled,
     readonly: readonlyProp,
     totalRows,
     hasMore,
@@ -578,25 +605,7 @@ export const DataGrid = React.memo(function DataGrid({
 
     // Sensitive-column masking (#485): display-only — copy/export keep the
     // real values; only the rendered grid masks them.
-    const maskingEnabled = settings.columnMaskingEnabled ?? true;
-    const maskingPatterns = settings.columnMaskingPatterns ?? DEFAULT_MASKING_PATTERNS;
-    const maskingOverrides = settings.columnMaskingOverrides;
-    const maskedColIndices = useMemo(() => {
-        const masked = new Set<number>();
-        if (!maskingEnabled) return masked;
-        columns.forEach((colName, index) => {
-            if (
-                isColumnMasked(colName, tableName, connectionId, {
-                    enabled: maskingEnabled,
-                    patterns: maskingPatterns,
-                    overrides: maskingOverrides,
-                })
-            ) {
-                masked.add(index);
-            }
-        });
-        return masked;
-    }, [maskingEnabled, maskingPatterns, maskingOverrides, columns, tableName, connectionId]);
+    const maskedColIndices = useMaskedColumns(columns, tableName, connectionId);
 
     // Reveal state is grid-local and resets with the result data: eye toggle
     // in the header reveals a whole column, eye on a cell reveals just it.
@@ -1457,6 +1466,7 @@ export const DataGrid = React.memo(function DataGrid({
         const values: unknown[] = [];
         const columnTypes: (string | undefined)[] = [];
         const rowPkValues: (string | null | undefined)[] = [];
+        const nullCountExclusions = new Set<number>();
         const selectedRows = Array.from(selectedRowIndices).filter(
             (rowIndex) => rowIndex >= 0 && rowIndex < mergedRows.length,
         );
@@ -1533,6 +1543,7 @@ export const DataGrid = React.memo(function DataGrid({
             if (!mergedRow || columnName === undefined) return;
 
             let value = mergedRow.rowData[colIndex];
+            let excludeFromNullCount = false;
             if (
                 mergedRow.type === 'existing' &&
                 pendingIdentityColumnNames.has(columnName) &&
@@ -1558,10 +1569,21 @@ export const DataGrid = React.memo(function DataGrid({
                         nullableColumns,
                     }).displayValue;
                 }
+            } else if (mergedRow.type === 'insertion') {
+                const resolved = resolveInsertionCellDisplay(value, {
+                    colName: columnName,
+                    autoIncrementColumns,
+                    defaultValueColumns,
+                    nullableColumns,
+                });
+                excludeFromNullCount =
+                    resolved.isAutoIncrementPlaceholder || resolved.isDefaultValuePlaceholder;
             }
 
+            const valueIndex = values.length;
             values.push(value);
             columnTypes.push(columnTypeMap?.get(columnName));
+            if (excludeFromNullCount) nullCountExclusions.add(valueIndex);
         };
 
         const hasSelectedRowInRange =
@@ -1611,7 +1633,9 @@ export const DataGrid = React.memo(function DataGrid({
         }
 
         if (identityWorkExceeded) return null;
-        return values.length >= 2 ? summarizeSelection(values, columnTypes) : null;
+        return values.length >= 2
+            ? summarizeSelection(values, columnTypes, nullCountExclusions)
+            : null;
     }, [
         cellRange,
         selectedRowIndices,
@@ -2461,6 +2485,7 @@ export const DataGrid = React.memo(function DataGrid({
     // document-level shortcuts (Cmd/Ctrl+A) only act on the active grid when
     // several grids are mounted (e.g. multi-result panels).
     const isActiveGridRef = useRef(false);
+    const gridActivity = useRef<GridActivity>({grid: isActiveGridRef, paste: isActiveGridPasteRef});
     const [parentViewport, setParentViewport] = useState({width: 0, height: 0});
     const {width: parentViewportWidth, height: parentViewportHeight} = parentViewport;
     const gridTouch = useGridTouch(parentViewportWidth);
@@ -4095,6 +4120,8 @@ export const DataGrid = React.memo(function DataGrid({
     // Track the last-interacted grid so document-level shortcuts don't fire in
     // every mounted grid at once.
     useEffect(() => {
+        const ownActivity = gridActivity.current;
+        mountedGrids.add(ownActivity);
         const handleMouseDown = (e: MouseEvent) => {
             const target = e.target as Node;
             const findBar = target instanceof Element && !!target.closest('[role="search"]');
@@ -4102,7 +4129,10 @@ export const DataGrid = React.memo(function DataGrid({
             isActiveGridPasteRef.current = !!parentRef.current?.contains(target);
         };
         document.addEventListener('mousedown', handleMouseDown);
-        return () => document.removeEventListener('mousedown', handleMouseDown);
+        return () => {
+            document.removeEventListener('mousedown', handleMouseDown);
+            mountedGrids.delete(ownActivity);
+        };
     }, []);
 
     // The value the mouse path hands to handleCellDoubleClick: pending changes
@@ -4308,6 +4338,12 @@ export const DataGrid = React.memo(function DataGrid({
         return {replaced, skipped: skipped + writes.length - replaced};
     };
 
+    // A cursor moved by Find, the map or the duplicate key check is where paste goes;
+    // an older row selection would otherwise take the paste instead.
+    const dropRowSelection = useCallback(() => {
+        if (selectedRowIndices.size > 0) updateSelection(new Set());
+    }, [selectedRowIndices, updateSelection]);
+
     // Closing from the bar leaves the grid focused on the match it was on, the
     // way a browser leaves the selection on the text it found.
     const closeFind = useCallback(() => {
@@ -4315,11 +4351,155 @@ export const DataGrid = React.memo(function DataGrid({
         if (match) {
             setCellRange(null);
             setFocusedCell(match);
+            dropRowSelection();
         }
-        isActiveGridRef.current = true;
+        claimActiveGrid(gridActivity.current);
         // The match can already be the selected cell; closing still returns focus.
         parentRef.current?.focus({preventScroll: true});
-    }, [closeFindBar]);
+    }, [closeFindBar, dropRowSelection]);
+
+    // The map view asks for a source row (#1863): scroll to the record, then
+    // focus its first visible cell. Both layouts, via the same reveal Find uses.
+    const revealRowId = revealRowRequest?.id;
+    const revealRowIndex = revealRowRequest?.rowIndex;
+    const revealRowCell =
+        revealRowId !== undefined &&
+        revealRowIndex !== undefined &&
+        revealRowIndex >= 0 &&
+        revealRowIndex < mergedRows.length
+            ? {rowIndex: revealRowIndex, colIndex: visibleColIndices[0] ?? 0}
+            : null;
+    // A new request moves the grid's cursor while rendering, from the first render on.
+    const [focusedRevealId, setFocusedRevealId] = useState<number | undefined>(undefined);
+    if (revealRowCell && revealRowId !== focusedRevealId) {
+        setFocusedRevealId(revealRowId);
+        setCellRange(null);
+        setFocusedCell(revealRowCell);
+        // The grid's own row selection drops here; a parent that owns it is told below.
+        if (!onSelectionChange && internalSelectedRowIndices.size > 0) {
+            setInternalSelectedRowIndices(new Set());
+        }
+    }
+    // Then it is scrolled to and focused once: the grid's own scrolling after
+    // that, or a new layout, must not be undone.
+    const revealedRowIdRef = useRef<number | undefined>(undefined);
+    const revealRowCellIndex = revealRowCell?.rowIndex;
+    const revealColIndex = revealRowCell?.colIndex;
+    // A layout effect declared after the saved-offset restore, so it runs after it.
+    useLayoutEffect(() => {
+        if (revealRowCellIndex === undefined || revealColIndex === undefined) return;
+        // The initial offset is restored once rows render; revealing before it would be undone.
+        if (!hasRenderedRows) return;
+        if (focusedRevealId !== revealRowId || revealedRowIdRef.current === revealRowId) return;
+        revealedRowIdRef.current = revealRowId;
+        if (onSelectionChange && selectedRowIndices.size > 0) onSelectionChange(new Set());
+        claimActiveGrid(gridActivity.current);
+        parentRef.current?.focus({preventScroll: true});
+        if (transposed) {
+            revealTransposedMatch({rowIndex: revealRowCellIndex, colIndex: revealColIndex});
+        } else {
+            scrollRowToCenter(revealRowCellIndex);
+        }
+        onRevealRowHandled?.();
+    }, [
+        focusedRevealId,
+        hasRenderedRows,
+        onRevealRowHandled,
+        onSelectionChange,
+        revealColIndex,
+        revealRowCellIndex,
+        revealRowId,
+        revealTransposedMatch,
+        scrollRowToCenter,
+        selectedRowIndices,
+        transposed,
+    ]);
+
+    // Duplicate key check (#1864): moving to a row puts the grid's cursor on
+    // it, which scrolls it into view in either layout. It never edits a row.
+    // The cursor can already be on that cell after a scroll, so each move asks for a reveal.
+    const [duplicateKeyMove, setDuplicateKeyMove] = useState(0);
+    const goToDuplicateKeyRow = useCallback(
+        (cell: {rowIndex: number; colIndex: number}) => {
+            setCellRange(null);
+            setFocusedCell(cell);
+            dropRowSelection();
+            setDuplicateKeyMove((move) => move + 1);
+        },
+        [dropRowSelection],
+    );
+    const isRowPendingDelete = useCallback(
+        (row: MergedRow) =>
+            !!pkColumns &&
+            pkIndexMaps.length > 0 &&
+            !!pendingDeletions?.[serializePkKey(buildPkMap(pkColumns, row.rowData, pkIndexMaps))],
+        [pkColumns, pkIndexMaps, pendingDeletions],
+    );
+    // The check reads loaded rows only, so they are built from `data` alone: editing a pending
+    // insertion does not re-hash them. They lead mergedRows, so row indices match.
+    const loadedRows = useMemo<MergedRow[]>(
+        () => data.map((rowData, displayIndex) => ({type: 'existing', rowData, displayIndex})),
+        [data],
+    );
+    const duplicateKeys = useDuplicateKeys({
+        rows: loadedRows,
+        isSkipped: isRowPendingDelete,
+        data,
+        visibleColIndices,
+        maskedColIndices,
+        onNavigate: goToDuplicateKeyRow,
+    });
+    const {isOpen: isDuplicateKeysOpen, close: closeDuplicateKeysCheck} = duplicateKeys;
+    // One highlight at a time: Find and the duplicate check close each other.
+    const openFindAt = useCallback(
+        (cell: Parameters<typeof openFind>[0]) => {
+            closeDuplicateKeysCheck();
+            openFind(cell);
+        },
+        [closeDuplicateKeysCheck, openFind],
+    );
+    // Each check mounts a fresh bar, so focus goes to it even when the same check runs again.
+    const [duplicateKeysRun, setDuplicateKeysRun] = useState(0);
+    const openDuplicateKeys = (colIndex: number) => {
+        // A column in a column selection checks the whole selection, in screen order.
+        const keyColumns =
+            selectedColIndices.has(colIndex) && selectedColIndices.size > 1
+                ? visibleColIndices.filter((index) => selectedColIndices.has(index))
+                : [colIndex];
+        if (isFindOpen) closeFindBar();
+        setDuplicateKeysRun((run) => run + 1);
+        duplicateKeys.open(keyColumns);
+    };
+    const closeDuplicateKeys = useCallback(() => {
+        closeDuplicateKeysCheck();
+        claimActiveGrid(gridActivity.current);
+        parentRef.current?.focus({preventScroll: true});
+    }, [closeDuplicateKeysCheck]);
+    const formatDuplicateKeyValue = (rowIndex: number, colIndex: number) =>
+        formatCellValue(
+            mergedRows[rowIndex]?.rowData[colIndex],
+            nullLabel,
+            columnTypeMap?.get(columns[colIndex]),
+            columnLengthMap?.get(columns[colIndex]),
+        );
+    const duplicateKeysItem = (colIndex: number, closeMenu: () => void): ContextMenuItem => {
+        const count =
+            selectedColIndices.has(colIndex) && selectedColIndices.size > 1
+                ? selectedColIndices.size
+                : 1;
+        return {
+            label:
+                count > 1
+                    ? t('dataGrid.duplicateKeys.menuColumns', {count})
+                    : t('dataGrid.duplicateKeys.menu'),
+            icon: KeyRound,
+            action: () => {
+                closeMenu();
+                openDuplicateKeys(colIndex);
+            },
+        };
+    };
+    const gridHighlight = isDuplicateKeysOpen ? duplicateKeys : gridFind;
 
     // The pending scroll into view, so a new scroll replaces it and an
     // unmount cancels it.
@@ -4573,13 +4753,18 @@ export const DataGrid = React.memo(function DataGrid({
                 if (keybindings?.matchesShortcut(e.nativeEvent, 'find_in_grid')) {
                     e.preventDefault();
                     e.stopPropagation();
-                    openFind(focusedCell);
+                    openFindAt(focusedCell);
                     return;
                 }
                 // Not when a menu inside the grid already took this Escape.
                 if (e.key === 'Escape' && isFindOpen && !e.defaultPrevented) {
                     e.preventDefault();
                     closeFindBar();
+                    return;
+                }
+                if (e.key === 'Escape' && isDuplicateKeysOpen && !e.defaultPrevented) {
+                    e.preventDefault();
+                    closeDuplicateKeys();
                     return;
                 }
             }
@@ -4814,9 +4999,11 @@ export const DataGrid = React.memo(function DataGrid({
             revealedCells,
             updateSelection,
             keybindings,
-            openFind,
+            openFindAt,
             isFindOpen,
             closeFindBar,
+            isDuplicateKeysOpen,
+            closeDuplicateKeys,
             transposed,
             startTypeEdit,
             closeEditor,
@@ -4946,7 +5133,7 @@ export const DataGrid = React.memo(function DataGrid({
             return;
         }
         return runSelectionReveal(revealRow, revealCol);
-    }, [revealRow, revealCol, transposed, isFindBarFocused, runSelectionReveal]);
+    }, [revealRow, revealCol, duplicateKeyMove, transposed, isFindBarFocused, runSelectionReveal]);
 
     // Ending a preview resumes a deferred selection change, not an old selection.
     useEffect(() => {
@@ -5617,6 +5804,18 @@ export const DataGrid = React.memo(function DataGrid({
                     onClose={closeFind}
                 />
             )}
+            {isDuplicateKeysOpen && (
+                <DuplicateKeysBar
+                    key={duplicateKeysRun}
+                    duplicateKeys={duplicateKeys}
+                    columns={columns}
+                    formatValue={formatDuplicateKeyValue}
+                    loadedRowCount={data.length}
+                    totalRowCount={totalRows}
+                    onClose={closeDuplicateKeys}
+                    onFind={() => openFindAt(focusedCell)}
+                />
+            )}
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- focus host for the spreadsheet keyboard model (arrows, ranges, copy); a full ARIA grid needs per-cell roles and activedescendant */}
             <div
                 ref={bindScrollport}
@@ -5770,10 +5969,10 @@ export const DataGrid = React.memo(function DataGrid({
                                             // Striped by screen position, so hidden
                                             // fields don't break the alternation.
                                             isZebra={isZebraStripedRow(position, zebraStripes)}
-                                            findMatchesByRow={gridFind.matchesByRow}
+                                            findMatchesByRow={gridHighlight.matchesByRow}
                                             currentFindRowIndex={
-                                                gridFind.currentMatch?.colIndex === colIndex
-                                                    ? gridFind.currentMatch.rowIndex
+                                                gridHighlight.currentMatch?.colIndex === colIndex
+                                                    ? gridHighlight.currentMatch.rowIndex
                                                     : null
                                             }
                                         />
@@ -5935,12 +6134,12 @@ export const DataGrid = React.memo(function DataGrid({
                                         }
                                         expandedKind={isRowExpanded ? expandedCell!.kind : null}
                                         findMatchColIndices={
-                                            gridFind.matchesByRow.get(rowIndex) ?? null
+                                            gridHighlight.matchesByRow.get(rowIndex) ?? null
                                         }
                                         format={rowFormats.get(rowIndex) ?? null}
                                         currentFindColIndex={
-                                            gridFind.currentMatch?.rowIndex === rowIndex
-                                                ? gridFind.currentMatch.colIndex
+                                            gridHighlight.currentMatch?.rowIndex === rowIndex
+                                                ? gridHighlight.currentMatch.colIndex
                                                 : null
                                         }
                                     />
@@ -6447,6 +6646,10 @@ export const DataGrid = React.memo(function DataGrid({
                             },
                         });
 
+                        menuItems.push(
+                            duplicateKeysItem(contextMenu.colIndex, () => setContextMenu(null)),
+                        );
+
                         if (!isReadonlyGrid) {
                             menuItems.push({
                                 label: t('dataGrid.pasteCells'),
@@ -6731,6 +6934,9 @@ export const DataGrid = React.memo(function DataGrid({
                                       } as ContextMenuItem,
                                   ]
                                 : []),
+                            duplicateKeysItem(headerContextMenu.colIndex, () =>
+                                setHeaderContextMenu(null),
+                            ),
                             ...columnVisibilityItems(headerContextMenu),
                             ...columnOrderItems(headerContextMenu),
                             ...(formatRules.available
@@ -6921,6 +7127,23 @@ export const DataGrid = React.memo(function DataGrid({
                     >
                         <span>{t('dataGrid.selectionCount')}</span>
                         <span className="font-mono text-primary">{selectionSummary.count}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() =>
+                            void copyToClipboard(
+                                String(selectionSummary.nullCount),
+                                t('dataGrid.copied'),
+                            )
+                        }
+                        aria-label={t('dataGrid.selectionCopy', {
+                            label: t('dataGrid.selectionNullCount'),
+                            value: String(selectionSummary.nullCount),
+                        })}
+                        className="inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <span>{t('dataGrid.selectionNullCount')}</span>
+                        <span className="font-mono text-primary">{selectionSummary.nullCount}</span>
                     </button>
                     {selectionSummary.sum !== null && (
                         <>

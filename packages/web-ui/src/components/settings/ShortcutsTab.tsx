@@ -6,7 +6,7 @@ import {useAlert} from '@/hooks/useAlert';
 import {formatShortcut, keyMatchesOverlap, matchesReservedShortcut} from '@/utils/keybindings';
 import type {KeyMatch} from '@/utils/keybindings';
 import {ShortcutsEditModal} from '@/components/modals/ShortcutsEditModal';
-import {SettingSection} from './SettingControls';
+import {SettingSection, SettingToggle} from './SettingControls';
 import {ShortcutList, ShortcutSearchField} from './ShortcutList';
 
 interface EditingShortcut {
@@ -23,6 +23,10 @@ export function ShortcutsTab() {
     const {shortcuts, saveOverride, resetOverride, overrides, isMac} = useKeybindings();
     const [editingShortcut, setEditingShortcut] = useState<EditingShortcut | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
+    const [customizedOnly, setCustomizedOnly] = useState(false);
+    const visibleShortcuts = customizedOnly
+        ? shortcuts.filter((s) => !!overrides[s.id])
+        : shortcuts;
 
     const openEdit = useCallback(
         (s: (typeof shortcuts)[number]) => {
@@ -128,9 +132,20 @@ export function ShortcutsTab() {
                 }
             >
                 <div className="space-y-4 pt-3">
-                    <ShortcutSearchField value={searchQuery} onChange={setSearchQuery} />
+                    <div className="flex flex-wrap items-center gap-3">
+                        <div className="min-w-0 flex-1 basis-56">
+                            <ShortcutSearchField value={searchQuery} onChange={setSearchQuery} />
+                        </div>
+                        <label className="flex cursor-pointer items-center gap-2 text-xs text-secondary pointer-coarse:min-h-touch">
+                            <SettingToggle checked={customizedOnly} onChange={setCustomizedOnly} />
+                            {t('settings.shortcuts.customizedOnly')}
+                        </label>
+                    </div>
                     <ShortcutList
-                        shortcuts={shortcuts}
+                        shortcuts={visibleShortcuts}
+                        emptyMessage={
+                            customizedOnly ? t('settings.shortcuts.noCustomizedMatches') : undefined
+                        }
                         overrides={overrides}
                         isMac={isMac}
                         query={searchQuery}

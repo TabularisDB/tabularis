@@ -28,6 +28,8 @@ mod tests {
             error: None,
             client_hint: Some("claude-desktop".to_string()),
             approval_id: None,
+            preview_sql: None,
+            preview_stale: None,
         }
     }
 
@@ -47,6 +49,27 @@ mod tests {
         let read = read_events_in(tmp.path(), &EventFilter::default()).unwrap();
         assert_eq!(read.len(), 1);
         assert_eq!(read[0], ev);
+    }
+
+    #[test]
+    fn the_preview_fields_are_optional_in_the_log() {
+        let without = make_event("a", "s", "run_query", "2026-04-24T10:00:00Z");
+        let line = serde_json::to_string(&without).unwrap();
+        // An entry without a preview looks like one from an older build.
+        assert!(!line.contains("preview"), "{line}");
+        assert_eq!(
+            serde_json::from_str::<AiActivityEvent>(&line).unwrap(),
+            without
+        );
+
+        let with = AiActivityEvent {
+            preview_sql: Some("SELECT 1".to_string()),
+            preview_stale: Some(true),
+            ..without
+        };
+        let line = serde_json::to_string(&with).unwrap();
+        assert!(line.contains("\"previewSql\":\"SELECT 1\""), "{line}");
+        assert!(line.contains("\"previewStale\":true"), "{line}");
     }
 
     #[test]
@@ -666,6 +689,76 @@ mod tests {
             classify_query_kind("EXPLAIN (ANALYZE DELETE FROM t"),
             "unknown"
         );
+    }
+
+    /// PostgreSQL accepts the British spelling `ANALYSE` as the same
+    /// executing option, in both the bare and the parenthesized form.
+    #[test]
+    fn classify_explain_analyse_spelling_is_gated_like_analyze() {
+        assert_eq!(
+            classify_query_kind("EXPLAIN ANALYSE DELETE FROM t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("explain analyse delete from t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN ANALYSE VERBOSE UPDATE t SET x = 1"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN (ANALYSE) DELETE FROM t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN (ANALYSE TRUE, BUFFERS) INSERT INTO t VALUES (1)"),
+            "write"
+        );
+        assert_eq!(classify_query_kind("EXPLAIN ANALYSE DROP TABLE t"), "ddl");
+        assert_ne!(
+            classify_query_kind("EXPLAIN ANALYSE SELECT pg_terminate_backend(1)"),
+            "select"
+        );
+        assert_ne!(
+            classify_query_kind("EXPLAIN (ANALYSE) SELECT lo_export(1, '/tmp/x')"),
+            "select"
+        );
+        assert_eq!(classify_query_kind("EXPLAIN ANALYSE SELECT 1"), "select");
+    }
+
+    /// Plan-only options and values that the classifier knows stay reads.
+    #[test]
+    fn classify_explain_known_plan_only_options_stay_select() {
+        for sql in [
+            "EXPLAIN (VERBOSE, COSTS OFF, BUFFERS ON, SETTINGS, WAL FALSE) SELECT 1",
+            "EXPLAIN (FORMAT YAML, SUMMARY TRUE, TIMING 0, MEMORY, SERIALIZE TEXT) SELECT 1",
+            "EXPLAIN (GENERIC_PLAN) SELECT * FROM t WHERE id = $1",
+            "EXPLAIN FORMAT=JSON SELECT 1",
+            "EXPLAIN FORMAT = TREE SELECT 1",
+            "EXPLAIN FORMAT=TRADITIONAL DELETE FROM t",
+            "EXPLAIN EXTENDED SELECT 1",
+            "EXPLAIN PARTITIONS SELECT 1",
+            "EXPLAIN FOR CONNECTION 42",
+            "EXPLAIN QUERY PLAN SELECT 1",
+        ] {
+            assert_eq!(classify_query_kind(sql), "select", "{sql}");
+        }
+    }
+
+    /// An option the classifier does not recognise fails closed instead of
+    /// passing as a plan-only read.
+    #[test]
+    fn classify_explain_unknown_option_fails_closed() {
+        for sql in [
+            "EXPLAIN (ANALYS) DELETE FROM t",
+            "EXPLAIN (EXECUTE_IT) DELETE FROM t",
+            "EXPLAIN ANALYZ DELETE FROM t",
+            "EXPLAIN EXECUTE stmt(1)",
+            "EXPLAIN some_table",
+        ] {
+            assert_eq!(classify_query_kind(sql), "unknown", "{sql}");
+        }
     }
 
     // -----------------------------------------------------------------------

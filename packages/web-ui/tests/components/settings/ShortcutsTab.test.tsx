@@ -1,4 +1,5 @@
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {ShortcutsTab} from '@/components/settings/ShortcutsTab';
@@ -468,6 +469,73 @@ describe('ShortcutsTab', () => {
                 {target: {value: query}},
             );
         }
+
+        it('combines customized only with action and key searches and keeps the query when cleared', async () => {
+            const user = userEvent.setup();
+            overridesMock = {
+                toggle_sidebar: {
+                    mac: {metaKey: true, shiftKey: true, key: 'k'},
+                    win: {ctrlKey: true, shiftKey: true, key: 'k'},
+                },
+            };
+            render(<ShortcutsTab />);
+            const toggle = screen.getByRole('checkbox', {
+                name: 'settings.shortcuts.customizedOnly',
+            });
+            expect(toggle).not.toBeChecked();
+            screen.getByRole('searchbox').focus();
+            await user.tab();
+            expect(toggle).toHaveFocus();
+            await user.keyboard('[Space]');
+
+            expect(toggle).toBeChecked();
+            expect(screen.getByText('settings.shortcuts.toggleSidebar')).toBeInTheDocument();
+            expect(screen.queryByText('settings.shortcuts.openSettings')).not.toBeInTheDocument();
+            expect(
+                screen.queryByText('settings.shortcuts.categories.editor'),
+            ).not.toBeInTheDocument();
+            search('cmd+shift+k');
+            expect(screen.getByText('settings.shortcuts.toggleSidebar')).toBeInTheDocument();
+            search('openSettings');
+            expect(screen.getByRole('status')).toHaveTextContent(
+                'settings.shortcuts.noCustomizedMatches',
+            );
+
+            await user.click(toggle);
+            expect(screen.getByRole('searchbox')).toHaveValue('openSettings');
+            expect(screen.getByText('settings.shortcuts.openSettings')).toBeInTheDocument();
+            expect(screen.queryByText('settings.shortcuts.toggleSidebar')).not.toBeInTheDocument();
+            expect(saveOverrideMock).not.toHaveBeenCalled();
+            expect(resetOverrideMock).not.toHaveBeenCalled();
+        });
+
+        it('removes a reset shortcut from customized results and restores the full list when cleared', async () => {
+            const user = userEvent.setup();
+            overridesMock = {
+                open_settings: {
+                    mac: {metaKey: true, shiftKey: true, key: 'k'},
+                    win: {ctrlKey: true, shiftKey: true, key: 'k'},
+                },
+            };
+            const {rerender} = render(<ShortcutsTab />);
+            const toggle = screen.getByRole('checkbox', {
+                name: 'settings.shortcuts.customizedOnly',
+            });
+            await user.click(toggle);
+            await user.click(screen.getByTitle('settings.shortcuts.resetToDefault'));
+            expect(resetOverrideMock).toHaveBeenCalledWith('open_settings');
+            overridesMock = {};
+            rerender(<ShortcutsTab />);
+            expect(toggle).toBeChecked();
+            expect(screen.queryByText('settings.shortcuts.openSettings')).not.toBeInTheDocument();
+            expect(screen.getByRole('status')).toHaveTextContent(
+                'settings.shortcuts.noCustomizedMatches',
+            );
+
+            await user.click(toggle);
+            expect(screen.getByText('settings.shortcuts.openSettings')).toBeInTheDocument();
+            expect(screen.getByText('settings.shortcuts.runAllEditor')).toBeInTheDocument();
+        });
 
         it('shows every shortcut for an empty or whitespace-only query', () => {
             render(<ShortcutsTab />);

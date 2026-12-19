@@ -1,4 +1,8 @@
 use super::{
+    access_control::{
+        AccessGrant, AccessGrantKey, AccessGrantStore, AuthenticatedPrincipal, GrantCommitOutcome,
+        GrantFilter,
+    },
     ai, connection_files, connections, database_objects, database_transfers, generic_exports,
     host_settings, mcp_host, metadata, notebooks, operations, persistence, plugins, productivity,
     queries, records, themes, tunnels, ui_state,
@@ -32,6 +36,8 @@ pub struct ApplicationRequestContext {
     pub authorization: AuthorizationLevel,
     pub session_id: Option<Uuid>,
     pub lease: RequestLease,
+    pub principal: Option<AuthenticatedPrincipal>,
+    pub grant_epoch: Option<u64>,
 }
 
 /// Holds what the transport admitted a request with, such as its concurrency
@@ -77,6 +83,61 @@ pub trait ApplicationApi: Send + Sync {
         _command: super::provisioning::ProvisionCommand,
     ) -> Result<Value, ApplicationError> {
         Err(ApplicationError::new("provisioning_unavailable"))
+    }
+
+    /// Provision a connection and return any principals whose grants were
+    /// cascade-deleted (non-empty only on `DELETE` when grants existed).
+    async fn provision_connection_with_affected(
+        &self,
+        command: super::provisioning::ProvisionCommand,
+    ) -> Result<(Value, Vec<AuthenticatedPrincipal>), ApplicationError> {
+        let value = self.provision_connection(command).await?;
+        Ok((value, Vec::new()))
+    }
+
+    fn access_grants(&self) -> Option<Arc<AccessGrantStore>> {
+        None
+    }
+
+    /// Acquire the instance provisioning lock so grant persistence, commit,
+    /// and session teardown execute atomically with respect to connection
+    /// provisioning and concurrent grant mutations.
+    async fn acquire_provisioning_lock(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        None
+    }
+
+    async fn load_and_prune_access_grants(&self) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+
+    async fn upsert_access_grant(
+        &self,
+        _grant: AccessGrant,
+    ) -> Result<(AccessGrant, GrantCommitOutcome), ApplicationError> {
+        Err(ApplicationError::new("provisioning_unavailable"))
+    }
+
+    async fn list_access_grants(
+        &self,
+        _filter: GrantFilter,
+    ) -> Result<Vec<AccessGrant>, ApplicationError> {
+        Err(ApplicationError::new("provisioning_unavailable"))
+    }
+
+    async fn delete_access_grant(
+        &self,
+        _key: AccessGrantKey,
+    ) -> Result<GrantCommitOutcome, ApplicationError> {
+        Err(ApplicationError::new("provisioning_unavailable"))
+    }
+
+    async fn teardown_tenant_connection(
+        &self,
+        _session_ids: &[Uuid],
+        _connection_id: &str,
+        _committed_epoch: u64,
+        _full_revoke: bool,
+    ) {
     }
 
     fn clear_session(&self, session_id: Uuid);
@@ -263,9 +324,118 @@ impl ApplicationApi for RuntimeApplicationApi {
         &self,
         command: super::provisioning::ProvisionCommand,
     ) -> Result<Value, ApplicationError> {
-        connections::provisioning::execute(&self.runtime, &self.state, command)
+        let (value, _) = self.provision_connection_with_affected(command).await?;
+        Ok(value)
+    }
+
+    async fn provision_connection_with_affected(
+        &self,
+        command: super::provisioning::ProvisionCommand,
+    ) -> Result<(Value, Vec<AuthenticatedPrincipal>), ApplicationError> {
+        connections::provisioning::execute_with_affected(&self.runtime, &self.state, command)
             .await
             .map_err(ApplicationError::new)
+    }
+
+    fn access_grants(&self) -> Option<Arc<AccessGrantStore>> {
+        Some(self.state.access_grants.clone())
+    }
+
+    async fn acquire_provisioning_lock(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        Some(self.state.provisioning_lock.clone().lock_owned().await)
+    }
+
+    async fn load_and_prune_access_grants(&self) -> Result<(), ApplicationError> {
+        let _guard = self.state.provisioning_lock.lock().await;
+        let config_dir = self.runtime.paths.config_dir().to_path_buf();
+        let loaded = AccessGrantStore::load_from_dir(&config_dir).map_err(ApplicationError::new)?;
+        let conns = connections::load_redacted_connections(&self.runtime.paths.connections_file())
+            .map_err(ApplicationError::new)?;
+        let valid_ids: std::collections::HashSet<String> =
+            conns.into_iter().map(|c| c.id).collect();
+        let _ = loaded
+            .prune_orphans(&config_dir, &valid_ids)
+            .map_err(ApplicationError::new)?;
+        self.state.access_grants.replace_from(loaded);
+        Ok(())
+    }
+
+    async fn upsert_access_grant(
+        &self,
+        grant: AccessGrant,
+    ) -> Result<(AccessGrant, GrantCommitOutcome), ApplicationError> {
+        let grant = grant
+            .validate_and_normalize()
+            .map_err(ApplicationError::new)?;
+        let conns = connections::load_redacted_connections(&self.runtime.paths.connections_file())
+            .map_err(ApplicationError::new)?;
+        if !conns.iter().any(|c| c.id == grant.connection_id) {
+            return Err(ApplicationError::new("not_found"));
+        }
+        let config_dir = self.runtime.paths.config_dir();
+        self.state
+            .access_grants
+            .commit_upsert(config_dir, grant)
+            .map_err(ApplicationError::new)
+    }
+
+    async fn list_access_grants(
+        &self,
+        filter: GrantFilter,
+    ) -> Result<Vec<AccessGrant>, ApplicationError> {
+        Ok(self.state.access_grants.list(&filter))
+    }
+
+    async fn delete_access_grant(
+        &self,
+        key: AccessGrantKey,
+    ) -> Result<GrantCommitOutcome, ApplicationError> {
+        let config_dir = self.runtime.paths.config_dir();
+        self.state
+            .access_grants
+            .commit_delete(config_dir, &key)
+            .map_err(ApplicationError::new)
+    }
+
+    async fn teardown_tenant_connection(
+        &self,
+        session_ids: &[Uuid],
+        connection_id: &str,
+        committed_epoch: u64,
+        full_revoke: bool,
+    ) {
+        for &session_id in session_ids {
+            super::routine_debug::release(Some(session_id), Some(connection_id)).await;
+        }
+        super::query_sessions::release_tenant_connection_older_than(
+            &self.runtime,
+            session_ids,
+            connection_id,
+            committed_epoch,
+        )
+        .await;
+        if full_revoke {
+            {
+                let mut active = self
+                    .state
+                    .web_active_connections
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                for session_id in session_ids {
+                    if let Some(set) = active.get_mut(session_id) {
+                        set.remove(connection_id);
+                    }
+                }
+            }
+            {
+                let mut owners = self
+                    .state
+                    .web_approval_owners
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                owners.retain(|_, owner| !session_ids.contains(owner));
+            }
+        }
     }
 
     fn clear_session(&self, session_id: Uuid) {
@@ -301,13 +471,44 @@ impl ApplicationApi for RuntimeApplicationApi {
 
     async fn get_connections(
         &self,
-        _context: ApplicationRequestContext,
+        context: ApplicationRequestContext,
     ) -> Result<Vec<crate::models::SavedConnection>, ApplicationError> {
         let path = self.runtime.paths.connections_file();
-        tokio::task::spawn_blocking(move || connections::load_redacted_connections(&path))
-            .await
-            .map_err(|error| ApplicationError::new(format!("Failed to load connections: {error}")))?
-            .map_err(ApplicationError::new)
+        let connections =
+            tokio::task::spawn_blocking(move || connections::load_redacted_connections(&path))
+                .await
+                .map_err(|error| {
+                    ApplicationError::new(format!("Failed to load connections: {error}"))
+                })?
+                .map_err(ApplicationError::new)?;
+        if let Some(principal) = context.principal.as_ref() {
+            Ok(self
+                .state
+                .access_grants
+                .filter_connections(principal, connections))
+        } else {
+            Ok(connections)
+        }
+    }
+
+    async fn connection_params_for_authorization(
+        &self,
+        _context: ApplicationRequestContext,
+        connection_id: &str,
+    ) -> Result<Option<crate::models::ConnectionParams>, ApplicationError> {
+        let path = self.runtime.paths.connections_file();
+        let target_id = connection_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            Ok::<_, String>(
+                connections::load_redacted_connections(&path)?
+                    .into_iter()
+                    .find(|connection| connection.id == target_id)
+                    .map(|connection| connection.params),
+            )
+        })
+        .await
+        .map_err(|error| ApplicationError::new(format!("Failed to load connections: {error}")))?
+        .map_err(ApplicationError::new)
     }
 
     async fn connection_secret_values(
@@ -349,6 +550,7 @@ impl ApplicationApi for RuntimeApplicationApi {
             context.session_id,
             &context.request_id,
             command,
+            context.lease,
         )
         .await
         .map_err(ApplicationError::new)
@@ -372,9 +574,15 @@ impl ApplicationApi for RuntimeApplicationApi {
         command: connections::ConnectionCommand,
     ) -> Result<Value, ApplicationError> {
         let _guard = self.state.provisioning_lock.lock().await;
-        connections::execute_for_session(&self.runtime, &self.state, context.session_id, command)
-            .await
-            .map_err(ApplicationError::new)
+        connections::execute_for_principal(
+            &self.runtime,
+            &self.state,
+            context.session_id,
+            context.principal.as_ref(),
+            command,
+        )
+        .await
+        .map_err(ApplicationError::new)
     }
 
     async fn execute_connection_files_command(
@@ -433,9 +641,30 @@ impl ApplicationApi for RuntimeApplicationApi {
         context: ApplicationRequestContext,
         command: metadata::MetadataCommand,
     ) -> Result<Value, ApplicationError> {
-        metadata::execute(&self.runtime, context.session_id, command)
+        let allowed_dbs = match (&command, context.principal.as_ref()) {
+            (metadata::MetadataCommand::GetAvailableDatabases { connection_id }, Some(p)) => self
+                .state
+                .access_grants
+                .allowed_databases(p, connection_id)
+                .flatten(),
+            _ => None,
+        };
+        let value = metadata::execute(&self.runtime, &self.state, context.session_id, command)
             .await
-            .map_err(ApplicationError::new)
+            .map_err(ApplicationError::new)?;
+        if let Some(allowed) = allowed_dbs {
+            if let Value::Array(items) = value {
+                let filtered = items
+                    .into_iter()
+                    .filter(|item| {
+                        item.as_str()
+                            .is_some_and(|name| allowed.iter().any(|db| db == name))
+                    })
+                    .collect();
+                return Ok(Value::Array(filtered));
+            }
+        }
+        Ok(value)
     }
 
     async fn execute_database_object_command(

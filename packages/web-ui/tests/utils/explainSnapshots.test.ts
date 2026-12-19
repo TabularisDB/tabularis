@@ -1,5 +1,5 @@
 import {describe, expect, it, beforeEach} from 'vitest';
-import type {ExplainPlan} from '@tabularis/explain';
+import {EXPLAIN_TIMING_VERSION, type ExplainPlan} from '@tabularis/explain';
 import {
     deleteExplainSnapshot,
     getCompatibleBaselineSnapshots,
@@ -122,5 +122,76 @@ describe('explainSnapshots store', () => {
         }).toThrow();
 
         setItemSpy.mockRestore();
+    });
+
+    describe('timing version', () => {
+        function legacyMysqlSnapshot(): Record<string, unknown> {
+            const plan = makeMockPlan('SELECT 1', 'mysql');
+            // Before version 2, MySQL nodes stored per-loop time x loops.
+            plan.root = {
+                ...plan.root,
+                actual_time_ms: 2,
+                actual_loops: 1,
+                children: [
+                    {...plan.root, id: 'n2', actual_time_ms: 178, actual_loops: 2000, children: []},
+                ],
+            };
+            return {
+                id: 'old',
+                name: 'old',
+                createdAt: new Date().toISOString(),
+                sql: 'SELECT 1',
+                context: {engine: 'mysql'},
+                hasAnalyzeData: true,
+                planningTimeMs: null,
+                executionTimeMs: 190,
+                totalCost: 100,
+                rawOutput: null,
+                plan,
+            };
+        }
+
+        it('stamps new snapshots with the current timing version', () => {
+            const snap = saveExplainSnapshot(makeMockPlan('SELECT 1', 'mysql'), 'new', {
+                engine: 'mysql',
+            });
+            expect(snap.plan.timing_version).toBe(EXPLAIN_TIMING_VERSION);
+            expect(loadExplainSnapshots()[0].plan.root.actual_time_ms).toBe(5);
+        });
+
+        it('converts legacy MySQL snapshots to per-loop times on load', () => {
+            localStorage.setItem(
+                'tabularis_explain_snapshots',
+                JSON.stringify([legacyMysqlSnapshot()]),
+            );
+            const [snap] = loadExplainSnapshots();
+            expect(snap.plan.timing_version).toBe(EXPLAIN_TIMING_VERSION);
+            expect(snap.plan.root.actual_time_ms).toBe(2);
+            expect(snap.plan.root.children[0].actual_time_ms).toBeCloseTo(0.089, 9);
+            // Converted once: a reload after persisting does not divide again.
+            togglePinExplainSnapshot('old');
+            expect(loadExplainSnapshots()[0].plan.root.children[0].actual_time_ms).toBeCloseTo(
+                0.089,
+                9,
+            );
+        });
+
+        it('converts an unstamped MySQL plan when saving it', () => {
+            // A plan handed over by a window on an older build.
+            const legacy = legacyMysqlSnapshot().plan as ExplainPlan;
+            const snap = saveExplainSnapshot(legacy, 'handoff', {engine: 'mysql'});
+            expect(snap.plan.timing_version).toBe(EXPLAIN_TIMING_VERSION);
+            expect(loadExplainSnapshots()[0].plan.root.children[0].actual_time_ms).toBeCloseTo(
+                0.089,
+                9,
+            );
+        });
+
+        it('leaves legacy snapshots of other engines unchanged', () => {
+            const legacy = legacyMysqlSnapshot();
+            (legacy.plan as {driver: string}).driver = 'postgres';
+            localStorage.setItem('tabularis_explain_snapshots', JSON.stringify([legacy]));
+            expect(loadExplainSnapshots()[0].plan.root.children[0].actual_time_ms).toBe(178);
+        });
     });
 });

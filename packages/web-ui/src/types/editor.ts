@@ -1,8 +1,10 @@
 import type {ForeignKey} from './schema';
 import type {ColumnSource} from './plugins';
+import type {OrderByClause, WhereCondition} from '@/utils/visualQuery';
 import type {GridHistory} from '@/utils/gridUndo';
 import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import type {LinkedFileRef} from './linkedFolders';
+import type {TransactionMode} from '@/utils/transactionMode';
 
 export type {ForeignKey};
 
@@ -99,6 +101,12 @@ import type {Node, Edge} from '@xyflow/react';
 export interface FlowState {
     nodes: Node[];
     edges: Edge[];
+    settings?: {
+        whereConditions: WhereCondition[];
+        orderBy: OrderByClause[];
+        groupBy: string[];
+        limit: string;
+    };
 }
 
 export interface PendingInsertion {
@@ -176,6 +184,8 @@ export interface Tab {
     sourceFileLink?: LinkedFileRef;
     /** Pinned tabs come first in the tab bar, and bulk close actions skip them. */
     pinned?: boolean;
+    /** The console's own commit mode; unset follows the connection. */
+    transactionMode?: TransactionMode;
 }
 
 export interface EditorPreferences {

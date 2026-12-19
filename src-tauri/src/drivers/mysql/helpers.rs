@@ -315,9 +315,8 @@ pub(super) fn mysql_spatial_srs_ids(
     let mut ids = std::collections::HashMap::new();
     for row in rows {
         let (column, srs_id) = row?;
-        let srs_id = srs_id.ok_or_else(|| {
-            format!("the SRS_ID of the column `{column}` could not be read")
-        })?;
+        let srs_id = srs_id
+            .ok_or_else(|| format!("the SRS_ID of the column `{column}` could not be read"))?;
         let srs_id = u32::try_from(srs_id)
             .map_err(|_| format!("the SRS_ID of the column `{column}` is out of range"))?;
         ids.insert(column, srs_id);
@@ -607,12 +606,15 @@ pub(super) fn mysql_on_update(extra: &str) -> Option<String> {
     (!expr.is_empty()).then(|| expr.to_string())
 }
 
+/// Returns `true` when a MySQL `@@sql_mode` string includes `NO_BACKSLASH_ESCAPES`.
+pub(super) fn sql_mode_has_no_backslash_escapes(mode: &str) -> bool {
+    mode.split(',')
+        .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"))
+}
+
 /// Whether `VERSION()` / `@@sql_mode`, read along with the column metadata,
 /// say the server is MariaDB / runs with `NO_BACKSLASH_ESCAPES`.
 pub(super) fn mysql_server_flags(version: &str, sql_mode: &str) -> (bool, bool) {
     let is_mariadb = version.to_ascii_lowercase().contains("mariadb");
-    let no_backslash_escapes = sql_mode
-        .split(',')
-        .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"));
-    (is_mariadb, no_backslash_escapes)
+    (is_mariadb, sql_mode_has_no_backslash_escapes(sql_mode))
 }

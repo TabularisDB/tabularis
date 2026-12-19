@@ -9,6 +9,7 @@ use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 use crate::application::file_transfers::FileTransferStore;
+use crate::application::import_row_modes::RowMode;
 use crate::clipboard_import::{ClipboardImportRequest, ClipboardImportResult, IfExistsStrategy};
 use crate::models::ColumnDefinition;
 use crate::runtime::RuntimeContext;
@@ -74,6 +75,12 @@ pub struct ExecuteXlsxImportRequest {
     pub if_exists: IfExistsStrategy,
     #[serde(default)]
     pub add_columns: Vec<ColumnDefinition>,
+    /// Passed through to [`ClipboardImportRequest::row_mode`].
+    #[serde(default)]
+    pub row_mode: RowMode,
+    /// Passed through to [`ClipboardImportRequest::key_columns`].
+    #[serde(default)]
+    pub key_columns: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -850,6 +857,8 @@ pub async fn execute_xlsx_import(
         create_table: req.create_table,
         if_exists: req.if_exists,
         add_columns: req.add_columns,
+        row_mode: req.row_mode,
+        key_columns: req.key_columns,
     };
 
     crate::clipboard_import::import_with_runtime(runtime, session_id, clipboard_req).await

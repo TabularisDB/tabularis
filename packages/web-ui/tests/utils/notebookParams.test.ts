@@ -390,6 +390,7 @@ describe('notebookParams', () => {
 
             it('accepts reference-like text as typed data', () => {
                 expect(validateParam(typed('t', 'see {{cell_1}}', 'text'))).toBeNull();
+                expect(validateParam(typed('t', 'see {{sales}}', 'text'))).toBeNull();
                 expect(
                     validateParam(
                         typed('c', '{{cell_2}}', 'select', {options: ['a', '{{cell_2}}']}),

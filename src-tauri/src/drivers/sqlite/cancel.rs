@@ -22,7 +22,7 @@ const PROGRESS_OPS: i32 = 1_000;
 /// How long a stopped statement gets to end. The handler does not run while
 /// SQLite waits on another connection's lock (the busy timeout), so a stop
 /// can land late there.
-const CANCEL_GRACE: Duration = Duration::from_secs(5);
+pub(super) const CANCEL_GRACE: Duration = Duration::from_secs(5);
 
 /// Starts the error of a statement the timeout stopped.
 const STOPPED_PREFIX: &str = "Query stopped after ";
@@ -62,6 +62,18 @@ impl InFlight {
         self.conn
             .as_mut()
             .expect("connection taken only by release or drop")
+    }
+
+    pub(super) fn stop_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop)
+    }
+
+    /// Closes this connection immediately without returning it to the pool.
+    pub(super) fn detach(mut self) {
+        if let Some(conn) = self.conn.take() {
+            self.stop.store(true, Ordering::Relaxed);
+            drop(conn.detach());
+        }
     }
 
     /// Removes the progress handler and returns the connection to the pool.

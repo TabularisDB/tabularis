@@ -54,6 +54,8 @@ export interface DriverMigrationRecord {
  * "forced" is a separate, later decision; the default everywhere is "opt-in". */
 export type MigrationMode = 'opt-in' | 'forced';
 
+export type ManualCommitCloseAction = 'ask' | 'commit' | 'rollback';
+
 export interface Settings {
     resultPageSize: number; // Changed from queryLimit to match backend config
     language: AppLanguage;
@@ -146,6 +148,9 @@ export interface Settings {
     notifyLongQueries?: boolean;
     /** Minimum execution time in seconds before a finished query triggers a notification. Default: 20. */
     notifyLongQueriesThresholdSec?: number;
+    /** What closing a tab or disconnecting does with a Manual commit
+     * transaction that holds changes. Default: "ask". */
+    manualCommitCloseAction?: ManualCommitCloseAction;
     // SQL Formatter
     formatterKeywordCase?: 'upper' | 'lower' | 'preserve';
     formatterIndentStyle?: 'standard' | 'tabularLeft' | 'tabularRight';
@@ -171,6 +176,9 @@ export interface Settings {
     mcpOutputFormat?: 'json' | 'toon';
     mcpReadonlyDefault?: boolean;
     mcpReadonlyConnections?: string[];
+    mcpDisabledDefault?: boolean;
+    mcpDisabledConnections?: string[];
+    mcpAllowedConnections?: string[];
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
@@ -294,6 +302,7 @@ export const DEFAULT_SETTINGS: Settings = {
     safetyConfirmationDelayEnabled: false,
     notifyLongQueries: true,
     notifyLongQueriesThresholdSec: 20,
+    manualCommitCloseAction: 'ask',
     formatterKeywordCase: 'upper',
     formatterIndentStyle: 'standard',
     formatterTabWidth: 2,
@@ -313,6 +322,9 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpOutputFormat: 'json',
     mcpReadonlyDefault: false,
     mcpReadonlyConnections: [],
+    mcpDisabledDefault: false,
+    mcpDisabledConnections: [],
+    mcpAllowedConnections: [],
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,

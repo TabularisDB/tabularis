@@ -817,6 +817,7 @@ fn registers_ai_commands_with_explicit_authorization() {
         "clear_ai_activity",
         "list_pending_approvals",
         "decide_pending_approval",
+        "preview_pending_approval",
     ] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(
@@ -1644,6 +1645,10 @@ async fn routes_database_object_commands_through_the_shared_application_api() {
             serde_json::json!({"connectionId": connection}),
         ),
         (
+            "list_server_session_waits",
+            serde_json::json!({"connectionId": connection}),
+        ),
+        (
             "cancel_server_session",
             serde_json::json!({"connectionId": connection, "sessionId": "42"}),
         ),
@@ -1723,6 +1728,14 @@ async fn routes_query_execution_commands_through_the_shared_application_api() {
             serde_json::json!({
                 "connectionId": "connection-1",
                 "sql": "UPDATE orders SET status = 'paid' WHERE id = 1"
+            }),
+        ),
+        (
+            "preview_delete_impact",
+            serde_json::json!({
+                "connectionId": "connection-1",
+                "table": "orders",
+                "rows": [{"id": 1}]
             }),
         ),
     ];
@@ -1818,6 +1831,10 @@ async fn routes_ai_commands_through_the_shared_application_api() {
         (
             "decide_pending_approval",
             serde_json::json!({"approvalId": "approval-1", "decision": "deny", "reason": "fixture"}),
+        ),
+        (
+            "preview_pending_approval",
+            serde_json::json!({"approvalId": "approval-1", "editedQuery": "DELETE FROM t"}),
         ),
     ];
 
@@ -2771,6 +2788,31 @@ async fn rejects_server_paths_when_the_file_browser_is_disabled() {
 }
 
 #[test]
+fn decodes_the_manual_commit_flag_of_editor_runs() {
+    for (name, payload) in [
+        (
+            "execute_query",
+            serde_json::json!({"connectionId":"db", "query":"UPDATE t SET a = 1", "sessionId":"tab", "manualCommit":true}),
+        ),
+        (
+            "execute_query_batch",
+            serde_json::json!({"connectionId":"db", "queries":["UPDATE t SET a = 1"], "sessionId":"tab", "manualCommit":true}),
+        ),
+    ] {
+        let command = decode_query_command(
+            QueryRpcCommand::parse(name).unwrap(),
+            &serde_json::to_vec(&payload).unwrap(),
+        )
+        .unwrap();
+        match command {
+            QueryCommand::Execute { manual_commit, .. }
+            | QueryCommand::ExecuteBatch { manual_commit, .. } => assert!(manual_commit, "{name}"),
+            _ => panic!("unexpected query command"),
+        }
+    }
+}
+
+#[test]
 fn decodes_merged_database_commands_and_tab_sessions() {
     for (name, payload) in [
         (
@@ -2780,6 +2822,14 @@ fn decodes_merged_database_commands_and_tab_sessions() {
         (
             "execute_query_batch",
             serde_json::json!({"connectionId":"db", "queries":["BEGIN"], "sessionId":"tab"}),
+        ),
+        (
+            "execute_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queries":["INSERT INTO t VALUES (1)"], "queryRequestId":"req-1"}),
+        ),
+        (
+            "cancel_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queryRequestId":"req-1"}),
         ),
         (
             "count_query",
@@ -2808,8 +2858,43 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             QueryCommand::ReleaseSession {
                 query_session_id, ..
             } => assert_eq!(query_session_id, "tab"),
+            QueryCommand::ExecuteTransactionalBatch {
+                query_request_id, ..
+            }
+            | QueryCommand::CancelTransactionalBatch {
+                query_request_id, ..
+            } => assert_eq!(query_request_id.as_deref(), Some("req-1")),
             _ => panic!("unexpected query command"),
         }
+    }
+    let command = decode_query_command(
+        QueryRpcCommand::parse("get_open_transactions").unwrap(),
+        br#"{"connectionId":"db"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        command,
+        QueryCommand::OpenTransactions { connection_id } if connection_id == "db"
+    ));
+    for (name, expected) in [
+        ("commit_query_session", TransactionEnd::Commit),
+        ("rollback_query_session", TransactionEnd::Rollback),
+    ] {
+        let payload = serde_json::json!({"connectionId":"db", "sessionId":"tab"});
+        let command = decode_query_command(
+            QueryRpcCommand::parse(name).unwrap(),
+            &serde_json::to_vec(&payload).unwrap(),
+        )
+        .unwrap();
+        let QueryCommand::EndTransaction {
+            query_session_id,
+            end,
+            ..
+        } = command
+        else {
+            panic!("{name} must end the tab's transaction")
+        };
+        assert_eq!((query_session_id.as_str(), end), ("tab", expected));
     }
     for (name, payload) in [
         ("get_data_types", serde_json::json!({"driver":"sqlite"})),
@@ -2836,10 +2921,13 @@ fn decodes_merged_database_commands_and_tab_sessions() {
         )
         .unwrap();
     }
-    assert_eq!(
-        crate::transport::web::events::WebEventBus::authorization_for("session-transaction-state"),
-        Some(AuthorizationLevel::Database)
-    );
+    for event in ["session-transaction-state", "session-transaction-ended"] {
+        assert_eq!(
+            crate::transport::web::events::WebEventBus::authorization_for(event),
+            Some(AuthorizationLevel::Database),
+            "{event}"
+        );
+    }
 }
 
 fn connection_policy_payload(command: &str, params: Value) -> Value {
@@ -3055,6 +3143,14 @@ fn decodes_database_scope_and_routine_overload_for_web_commands() {
     assert!(
         matches!(command, DatabaseObjectCommand::GetRoutineParameters { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args == "integer")
     );
+
+    let body = br#"{"connectionId":"connection","database":"secondary","schema":"public","routineName":"calculate","routineType":"FUNCTION","identityArgs":"","args":[]}"#;
+    let command =
+        decode_database_object_command(DatabaseObjectRpcCommand::BuildRoutineCallSql, body)
+            .unwrap();
+    assert!(
+        matches!(command, DatabaseObjectCommand::BuildRoutineCallSql { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args.is_empty())
+    );
 }
 
 #[tokio::test]
@@ -3190,10 +3286,12 @@ async fn connection_approval_authorization_on_create_and_update() {
     use serde_json::json;
 
     for saved in [None, Some("all")] {
-        let base = json!({"driver":"postgres","host":"trusted","database":"db"});
+        let base = json!({"driver":"mysql","host":"trusted","database":"db"});
         let mut stored = base.clone();
+        let saved_skip = saved.is_some();
         if let Some(mode) = saved {
             stored["mcp_approval_mode"] = json!(mode);
+            stored["mcp_skip_read_only_transaction"] = json!(true);
         }
         for managed in [false, true] {
             let mut app = FixtureApplication::new(Duration::ZERO);
@@ -3248,6 +3346,34 @@ async fn connection_approval_authorization_on_create_and_update() {
                                 StatusCode::FORBIDDEN
                             },
                             "{role:?} {managed} {command} {saved:?} {field:?}"
+                        );
+                    }
+                    for skip in [false, true] {
+                        let mut params = base.clone();
+                        params["mcp_skip_read_only_transaction"] = json!(skip);
+                        let unchanged = if command == "save_connection" {
+                            !skip
+                        } else {
+                            skip == saved_skip
+                        };
+                        let allowed =
+                            !managed && (role == AuthorizationLevel::LocalAdmin || unchanged);
+                        let response = dispatch_json(
+                            &dispatcher,
+                            command,
+                            connection_policy_payload(command, params),
+                            Some(Uuid::new_v4()),
+                            role,
+                        )
+                        .await;
+                        assert_eq!(
+                            response.status(),
+                            if allowed {
+                                StatusCode::OK
+                            } else {
+                                StatusCode::FORBIDDEN
+                            },
+                            "{role:?} {managed} {command} {saved_skip} {skip}"
                         );
                     }
                 }

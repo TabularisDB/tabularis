@@ -27,6 +27,7 @@ export const ExplainPlanNodeComponent = memo(({data}: NodeProps<ExplainPlanNodeT
         diagnostics,
         hasAnalyzeData,
         isSelected,
+        searchMatch,
     } = data;
 
     // Colour by measured self time when the plan was run with ANALYZE, and by
@@ -54,10 +55,14 @@ export const ExplainPlanNodeComponent = memo(({data}: NodeProps<ExplainPlanNodeT
     return (
         <div
             className={clsx(
-                'bg-elevated border border-strong rounded shadow-xl min-w-[260px] max-w-[300px] overflow-hidden transition-all',
+                'bg-elevated border border-y-strong border-r-strong rounded shadow-xl min-w-[260px] max-w-[300px] overflow-hidden transition-all',
                 'border-l-4',
                 costStyle.border,
-                isSelected && 'ring-2 ring-blue-400/70 border-blue-400/70',
+                isSelected && 'ring-2 ring-accent-info/70 border-accent-info/70',
+                // Dashed outline plus a text badge: a match never relies on colour alone.
+                searchMatch &&
+                    'outline outline-2 outline-dashed outline-offset-2 outline-accent-warning',
+                searchMatch === 'current' && 'outline-4',
             )}
         >
             {/* Header */}
@@ -69,9 +74,18 @@ export const ExplainPlanNodeComponent = memo(({data}: NodeProps<ExplainPlanNodeT
                         </span>
                     )}
                     <div className="text-sm font-bold text-primary">{node.node_type}</div>
+                    {searchMatch && (
+                        <span className="ml-auto shrink-0 rounded border border-dashed border-accent-warning/60 bg-accent-warning/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                            {t(
+                                searchMatch === 'current'
+                                    ? 'editor.visualExplain.search.currentBadge'
+                                    : 'editor.visualExplain.search.matchBadge',
+                            )}
+                        </span>
+                    )}
                 </div>
                 {node.relation && (
-                    <div className="text-xs text-muted mt-0.5">
+                    <div className="text-xs text-secondary mt-0.5">
                         {t('editor.visualExplain.relation')}: {node.relation}
                     </div>
                 )}
@@ -100,7 +114,7 @@ export const ExplainPlanNodeComponent = memo(({data}: NodeProps<ExplainPlanNodeT
                         <span className="text-muted">
                             {t('editor.visualExplain.largestEstimateGap')}
                         </span>
-                        <span className="text-amber-300 font-mono font-semibold">
+                        <span className="text-warning-text font-mono font-semibold">
                             {mismatch.value}
                         </span>
                     </div>
@@ -168,12 +182,12 @@ export const ExplainPlanNodeComponent = memo(({data}: NodeProps<ExplainPlanNodeT
             <Handle
                 type="target"
                 position={Position.Top}
-                className="!w-2 !h-2 !bg-indigo-500 !border-strong"
+                className="!w-2 !h-2 !bg-accent-primary !border-strong"
             />
             <Handle
                 type="source"
                 position={Position.Bottom}
-                className="!w-2 !h-2 !bg-indigo-500 !border-strong"
+                className="!w-2 !h-2 !bg-accent-primary !border-strong"
             />
         </div>
     );

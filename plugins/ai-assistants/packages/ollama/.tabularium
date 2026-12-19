@@ -25,6 +25,7 @@
               }
             ],
             "stream": false,
+            "think": "{{settings.think}}",
             "options": {
               "temperature": 0.0
             }
@@ -57,6 +58,13 @@
       "label": "Port",
       "type": "number",
       "default": 11434
+    },
+    {
+      "key": "think",
+      "label": "Thinking",
+      "description": "Let reasoning models think before answering. Slower, and on small machines it can exceed the request timeout. Turn on only for models that support thinking.",
+      "type": "boolean",
+      "default": false
     }
   ],
   "license": "Apache-2.0",
