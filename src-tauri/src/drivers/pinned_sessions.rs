@@ -26,6 +26,12 @@ pub trait PinnedConnection: Send + 'static {
     /// End the connection's transaction and give it back to the pool, or
     /// close it when that fails.
     fn discard(self) -> impl Future<Output = ()> + Send;
+
+    /// Whether the server has closed the connection (its idle timeout, or a
+    /// `KILL`), read without a round trip. Its transaction went with it.
+    fn hung_up(&mut self) -> bool {
+        false
+    }
 }
 
 struct Pinned<C> {
@@ -200,17 +206,15 @@ impl<C: PinnedConnection> PinnedSessions<C> {
     /// closes with the process.
     pub async fn release_all(&self) {
         let mut conns = Vec::new();
-        // A busy slot stays in the map, so the run holding it can still pin into a tracked slot.
-        self.slots()
-            .lock()
-            .await
-            .retain(|_, slot| match slot.try_lock() {
-                Ok(mut guard) => {
-                    conns.extend(guard.take());
-                    false
-                }
-                Err(_) => true,
-            });
+        // A busy slot stays in the map, so the run holding it pins into a tracked slot.
+        self.slots().lock().await.retain(|_, slot| {
+            let Ok(mut guard) = slot.try_lock() else {
+                return true;
+            };
+            conns.extend(guard.take());
+            // A run that has the slot but not its lock yet still pins into it.
+            Arc::strong_count(slot) > 1
+        });
         if conns.is_empty() {
             return;
         }
@@ -225,13 +229,23 @@ impl<C: PinnedConnection> PinnedSessions<C> {
     }
 
     /// Whether `session_id` holds a pinned connection, once any run in
-    /// flight for it finished.
+    /// flight for it finished. A connection the server has closed holds no
+    /// transaction any more, so it is let go.
     pub async fn is_pinned(&self, session_id: &str) -> bool {
-        let slot = self.slots().lock().await.get(session_id).cloned();
-        match slot {
-            Some(slot) => slot.lock().await.0.is_some(),
-            None => false,
+        let Some(slot) = self.slots().lock().await.get(session_id).cloned() else {
+            return false;
+        };
+        let mut slot = slot.lock().await;
+        if slot.conn_mut().is_some_and(|conn| conn.hung_up()) {
+            log::info!(
+                "{}: the server closed pinned session {session_id}",
+                self.label
+            );
+            if let Some(conn) = slot.take() {
+                conn.discard().await;
+            }
         }
+        slot.0.is_some()
     }
 }
 

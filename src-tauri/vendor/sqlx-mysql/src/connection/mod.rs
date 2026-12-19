@@ -95,6 +95,14 @@ impl MySqlConnection {
             .status_flags
             .intersects(Status::SERVER_STATUS_IN_TRANS)
     }
+
+    /// Whether autocommit was on (`SERVER_STATUS_AUTOCOMMIT`) in the last OK
+    /// or EOF packet, or in the handshake before any statement ran.
+    pub fn autocommit(&self) -> bool {
+        self.inner
+            .status_flags
+            .intersects(Status::SERVER_STATUS_AUTOCOMMIT)
+    }
 }
 
 impl Debug for MySqlConnection {

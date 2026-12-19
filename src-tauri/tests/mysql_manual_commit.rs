@@ -72,6 +72,15 @@ async fn run(
         .map(|(result, in_transaction)| (result.rows, in_transaction))
 }
 
+/// The server's id for the connection pinned to `tab`.
+async fn pinned_connection_id(fixture: &Fixture, tab: &str) -> u64 {
+    let (rows, open) = run(fixture, "SELECT CONNECTION_ID()", manual(tab))
+        .await
+        .unwrap();
+    assert!(open, "the tab holds a transaction");
+    rows[0][0].as_u64().expect("a connection id")
+}
+
 async fn local_options() -> (MySqlConnectOptions, ConnectionParams) {
     assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
     let host = required_env("_HOST");
@@ -144,6 +153,9 @@ where
     };
     let outcome = AssertUnwindSafe(test(fixture)).catch_unwind().await;
 
+    // A failed test may leave a tab pinned: the pool would wait for its
+    // connection, and the DROP for its transaction's locks.
+    tab_session::release_all().await;
     close_pool(&params).await;
     let cleanup = admin
         .execute(sqlx::raw_sql(&format!("DROP DATABASE {}", quoted(&schema))))
@@ -317,6 +329,202 @@ async fn an_export_in_the_tab_sees_its_uncommitted_rows() {
             tab_session::in_transaction(tab).await,
             "the export keeps the transaction"
         );
+        tab_session::rollback(tab).await.unwrap();
+        fixture
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn stop_keeps_the_tab_s_transaction() {
+    with_fixture(|mut fixture| async move {
+        let tab = "manual-stop";
+        run(&fixture, "INSERT INTO items VALUES (1)", manual(tab))
+            .await
+            .unwrap();
+
+        let params = fixture.params.clone();
+        let slow = tokio::spawn(async move {
+            tab_session::execute_query_in_session(
+                &params,
+                "SELECT SLEEP(30)",
+                None,
+                1,
+                None,
+                manual(tab),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        slow.abort();
+
+        let open = tokio::time::timeout(Duration::from_secs(15), tab_session::in_transaction(tab))
+            .await
+            .expect("the stopped statement ends quickly");
+        assert!(open, "Stop does not roll the transaction back");
+        let (rows, _) = run(&fixture, "SELECT COUNT(*) FROM items", manual(tab))
+            .await
+            .unwrap();
+        assert_eq!(rows[0][0], json!(1), "the earlier insert is still there");
+        assert_eq!(fixture.committed_rows().await, 0);
+        tab_session::rollback(tab).await.unwrap();
+        fixture
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn a_batch_goes_on_after_a_failed_statement() {
+    with_fixture(|mut fixture| async move {
+        let tab = "manual-batch";
+        let queries = [
+            "INSERT INTO items VALUES (1)",
+            "INSERT INTO items VALUES (1)",
+            "INSERT INTO items VALUES (2)",
+        ]
+        .map(String::from);
+        let (results, open) = tab_session::execute_batch_in_session(
+            &fixture.params,
+            &queries,
+            None,
+            1,
+            None,
+            manual(tab),
+            None,
+        )
+        .await
+        .unwrap();
+
+        let failed: Vec<bool> = results.iter().map(|r| r.error.is_some()).collect();
+        assert_eq!(failed, [false, true, false], "only the duplicate fails");
+        assert!(open, "the batch stays in the tab's transaction");
+        assert_eq!(fixture.committed_rows().await, 0);
+        tab_session::commit(tab).await.unwrap();
+        assert_eq!(fixture.committed_rows().await, 2);
+        fixture
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn a_connection_the_server_closed_ends_the_transaction() {
+    with_fixture(|mut fixture| async move {
+        for tab in ["killed-then-read", "killed-then-commit"] {
+            run(&fixture, "INSERT INTO items VALUES (1)", manual(tab))
+                .await
+                .unwrap();
+            let id = pinned_connection_id(&fixture, tab).await;
+            fixture
+                .observer
+                .execute(sqlx::raw_sql(&format!("KILL CONNECTION {id}")))
+                .await
+                .expect("kill the pinned connection");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+
+        assert!(
+            !tab_session::in_transaction("killed-then-read").await,
+            "a closed connection holds no transaction"
+        );
+        assert!(
+            tab_session::commit("killed-then-commit").await.is_err(),
+            "the commit cannot have gone through"
+        );
+        assert!(!tab_session::in_transaction("killed-then-commit").await);
+        assert_eq!(fixture.committed_rows().await, 0);
+        fixture
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn an_interrupted_export_keeps_the_tab_s_transaction() {
+    with_fixture(|mut fixture| async move {
+        let tab = "manual-export-interrupted";
+        for id in 1..=3 {
+            run(
+                &fixture,
+                &format!("INSERT INTO items VALUES ({id})"),
+                manual(tab),
+            )
+            .await
+            .unwrap();
+        }
+
+        let failed = mysql::export::stream_query(
+            &fixture.params,
+            "SELECT id FROM items",
+            Some(tab),
+            |_, _| Err("disk full".to_string()),
+        )
+        .await;
+        assert!(failed.is_err());
+        assert!(tab_session::in_transaction(tab).await, "a failed sink");
+
+        let params = fixture.params.clone();
+        let slow = tokio::spawn(async move {
+            mysql::export::stream_query(
+                &params,
+                "SELECT id, SLEEP(10) FROM items",
+                Some(tab),
+                |_, _| Ok(()),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        slow.abort();
+        let open = tokio::time::timeout(Duration::from_secs(15), tab_session::in_transaction(tab))
+            .await
+            .expect("the cancelled export stops quickly");
+        assert!(open, "a cancelled export");
+
+        // Stopped on the server: the tab's next statement does not wait for it.
+        let count = run(&fixture, "SELECT COUNT(*) FROM items", manual(tab));
+        let (rows, _) = tokio::time::timeout(Duration::from_secs(5), count)
+            .await
+            .expect("the cancelled export no longer holds the connection")
+            .unwrap();
+        assert_eq!(rows[0][0], json!(3));
+        assert_eq!(fixture.committed_rows().await, 0);
+        tab_session::rollback(tab).await.unwrap();
+        fixture
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn a_typed_autocommit_setting_does_not_outlast_its_statement() {
+    with_fixture(|mut fixture| async move {
+        let (_, open) = run(&fixture, "SET autocommit = 0", auto("auto-typed-off"))
+            .await
+            .unwrap();
+        assert!(!open, "no transaction yet, so the connection goes back");
+        for id in 10..15 {
+            let insert = format!("INSERT INTO items VALUES ({id})");
+            mysql::execute_query(&fixture.params, &insert, None, 1, None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            fixture.committed_rows().await,
+            5,
+            "the pool got it back with autocommit on"
+        );
+
+        let tab = "manual-typed-on";
+        run(&fixture, "SET autocommit = 1", manual(tab))
+            .await
+            .unwrap();
+        let (_, open) = run(&fixture, "INSERT INTO items VALUES (1)", manual(tab))
+            .await
+            .unwrap();
+        assert!(open, "the next statement runs in Manual commit again");
+        assert_eq!(fixture.committed_rows().await, 5);
         tab_session::rollback(tab).await.unwrap();
         fixture
     })

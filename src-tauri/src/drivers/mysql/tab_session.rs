@@ -12,9 +12,12 @@
 //! guess from the statement keywords. A connection goes back to the pool
 //! with no transaction and with autocommit on, or is closed.
 
-use sqlx::Executor as _;
+use std::time::{Duration, Instant};
 
-use super::cancel::InFlight;
+use sqlx::Executor as _;
+use tokio::sync::{mpsc, watch, OwnedMutexGuard};
+
+use super::cancel::{InFlight, CANCEL_GRACE};
 use super::{acquire_mysql_conn, force_text_protocol, TextProto};
 use crate::drivers::driver_trait::{BatchProgressFn, QuerySession};
 use crate::drivers::pinned_sessions::{check_pinned_database, PinnedConnection, PinnedSessions};
@@ -22,41 +25,121 @@ use crate::models::{BatchStatementResult, ConnectionParams, QueryResult};
 
 static SESSIONS: PinnedSessions<SessionConn> = PinnedSessions::new("MySQL");
 
-/// A connection a tab's run uses, and whether autocommit is off on it.
+/// How long a statement that only manages the session (`SET autocommit`,
+/// `COMMIT`, `ROLLBACK`, `DO 0`) may go unanswered before the connection is
+/// taken for lost. A dropped tunnel would otherwise hold the tab, or a
+/// Disconnect, until the system's TCP timeout.
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Why a session statement did not succeed.
+enum Failure {
+    /// The server answered with an error.
+    Rejected(String),
+    /// No answer within [`CONTROL_TIMEOUT`]. The statement may still be
+    /// running, so the connection can only be closed.
+    NoAnswer,
+}
+
+impl Failure {
+    fn describe(self, sql: &str) -> String {
+        match self {
+            Self::Rejected(error) => error,
+            Self::NoAnswer => format!(
+                "{sql} got no answer within {} s, so the connection was closed. \
+                 The server rolls back what it had not committed.",
+                CONTROL_TIMEOUT.as_secs()
+            ),
+        }
+    }
+}
+
+/// What becomes of a run's connection once its statements are done.
+#[derive(Debug, PartialEq)]
+enum Handoff {
+    /// Kept for the tab while its transaction is open.
+    Pin,
+    /// Rolled back first: no tab to keep it for, and the pool must not
+    /// inherit the transaction.
+    Discard,
+    ReturnToPool,
+    /// The connection no longer answers, which ended its transaction.
+    Close,
+}
+
+fn handoff(in_transaction: Option<bool>, has_slot: bool) -> Handoff {
+    match (in_transaction, has_slot) {
+        (Some(true), true) => Handoff::Pin,
+        (Some(true), false) => Handoff::Discard,
+        (Some(false), _) => Handoff::ReturnToPool,
+        (None, _) => Handoff::Close,
+    }
+}
+
+/// A connection a tab's run uses.
 pub(super) struct SessionConn {
     run: InFlight,
-    autocommit_off: bool,
 }
 
 impl SessionConn {
     async fn acquire(params: &ConnectionParams, schema: Option<&str>) -> Result<Self, String> {
         Ok(Self {
             run: acquire_mysql_conn(params, schema).await?,
-            autocommit_off: false,
         })
     }
 
-    /// The connection itself, for a read on a pinned session.
-    pub(super) fn connection(&mut self) -> &mut sqlx::MySqlConnection {
-        self.run.conn()
+    async fn execute(&mut self, sql: &str) -> Result<(), Failure> {
+        let run = self.run.conn().execute(sqlx::raw_sql(sql));
+        match tokio::time::timeout(CONTROL_TIMEOUT, run).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) => Err(Failure::Rejected(error.to_string())),
+            Err(_) => Err(Failure::NoAnswer),
+        }
     }
 
-    async fn execute(&mut self, sql: &str) -> Result<(), String> {
-        self.run
-            .conn()
-            .execute(sqlx::raw_sql(sql))
-            .await
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-
-    /// Turn autocommit off for a Manual commit run.
+    /// Turn autocommit off for a Manual commit statement. Read from the
+    /// server, so a typed `SET autocommit = 1` does not outlast its statement.
     async fn start_manual_commit(&mut self) -> Result<(), String> {
-        if !self.autocommit_off {
-            self.execute("SET autocommit = 0").await?;
-            self.autocommit_off = true;
+        if self.run.conn().autocommit() {
+            let sql = "SET autocommit = 0";
+            self.execute(sql)
+                .await
+                .map_err(|failure| failure.describe(sql))?;
         }
         Ok(())
+    }
+
+    /// Run one statement under the connection's query timeout. On Stop the
+    /// server is asked to stop it, and the run waits for it to end: MySQL
+    /// keeps the transaction after `KILL QUERY`, so the tab keeps its own.
+    ///
+    /// The outer `Err` means the statement did not end: drop the connection.
+    async fn run_statement(
+        &mut self,
+        statement: &Statement<'_>,
+        query: &str,
+        stop: &mut Stop,
+    ) -> Result<Result<QueryResult, String>, String> {
+        let killer = self.run.killer();
+        let Statement {
+            params,
+            limit,
+            page,
+            text,
+        } = *statement;
+        let run = self
+            .run
+            .exec_within_query_timeout(params, query, limit, page, text);
+        tokio::pin!(run);
+        tokio::select! {
+            outcome = &mut run => return outcome,
+            () = stop.wait() => {}
+        }
+        killer.kill_query().await;
+        tokio::time::timeout(CANCEL_GRACE, run)
+            .await
+            .unwrap_or_else(|_| {
+                Err("The stopped statement did not end, so its connection was closed".to_string())
+            })
     }
 
     /// Whether the connection is inside a transaction after a statement.
@@ -65,44 +148,65 @@ impl SessionConn {
     /// one, has rolled the transaction back. `None` when the connection no
     /// longer answers, which ended its transaction.
     async fn in_transaction_after(&mut self, succeeded: bool) -> Option<bool> {
-        if !succeeded && self.execute("DO 0").await.is_err() {
+        if !succeeded && !self.refresh_status().await {
             return None;
         }
         Some(self.run.conn().in_transaction())
     }
 
-    /// Give the connection back to the pool with autocommit on. Called with
-    /// no transaction open.
-    async fn release(mut self) {
-        if self.autocommit_off && self.execute("SET autocommit = 1").await.is_err() {
+    /// Read the server status again. A read stopped midway still owes the
+    /// rest of its answer, which the next statement reads first and which
+    /// ends in the stop's error: only the try after it reads the status.
+    async fn refresh_status(&mut self) -> bool {
+        match self.execute("DO 0").await {
+            Ok(()) => true,
+            Err(Failure::Rejected(_)) => self.execute("DO 0").await.is_ok(),
+            Err(Failure::NoAnswer) => false,
+        }
+    }
+
+    /// Give the connection back to the pool with autocommit on, as the server
+    /// reports it. Called with no transaction open: on MariaDB, turning
+    /// autocommit on commits an open one.
+    async fn return_to_pool(mut self) {
+        if !self.run.conn().autocommit() && self.execute("SET autocommit = 1").await.is_err() {
             self.run.detach();
             return;
         }
         self.run.release();
     }
 
-    /// Hand the connection on as the transaction state says: pinned to the
-    /// tab while a transaction is open, back to the pool otherwise.
+    /// Hand the connection on as the transaction state says.
     async fn settle(self, slot: Option<&mut Slot>, in_transaction: Option<bool>, database: String) {
-        match (in_transaction, slot) {
-            (Some(true), Some(slot)) => slot.pin(self, database),
-            // No tab to keep it for: the pool must not inherit the transaction.
-            (Some(true), None) => self.discard().await,
-            (Some(false), _) => self.release().await,
-            (None, _) => self.run.detach(),
+        match (handoff(in_transaction, slot.is_some()), slot) {
+            (Handoff::Pin, Some(slot)) => slot.pin(self, database),
+            (Handoff::Discard | Handoff::Pin, _) => self.discard().await,
+            (Handoff::ReturnToPool, _) => self.return_to_pool().await,
+            (Handoff::Close, _) => self.run.detach(),
         }
     }
 }
 
 impl PinnedConnection for SessionConn {
     async fn discard(mut self) {
-        match self.execute("ROLLBACK").await {
-            Ok(()) => self.release().await,
-            Err(e) => {
-                log::warn!("MySQL: ROLLBACK while releasing a pinned session failed: {e}");
+        // Its transaction went with it.
+        if self.hung_up() {
+            self.run.detach();
+            return;
+        }
+        let sql = "ROLLBACK";
+        match self.execute(sql).await {
+            Ok(()) => self.return_to_pool().await,
+            Err(failure) => {
+                let error = failure.describe(sql);
+                log::warn!("MySQL: ROLLBACK while releasing a pinned session failed: {error}");
                 self.run.detach();
             }
         }
+    }
+
+    fn hung_up(&mut self) -> bool {
+        self.run.conn().server_hung_up()
     }
 }
 
@@ -114,8 +218,109 @@ fn run_database<'a>(params: &'a ConnectionParams, schema: Option<&'a str>) -> &'
     schema.unwrap_or_else(|| params.database.primary())
 }
 
+/// Tells a batch task that its caller was dropped: the user pressed Stop.
+struct Stop(watch::Receiver<()>);
+
+impl Stop {
+    fn requested(&self) -> bool {
+        self.0.has_changed().is_err()
+    }
+
+    /// Resolves once Stop is requested. Nothing is ever sent: the channel
+    /// only closes.
+    async fn wait(&mut self) {
+        while self.0.changed().await.is_ok() {}
+    }
+}
+
+/// What every statement of a batch runs with.
+#[derive(Clone, Copy)]
+struct Statement<'a> {
+    params: &'a ConnectionParams,
+    limit: Option<u32>,
+    page: u32,
+    text: TextProto,
+}
+
+/// A tab's batch, owned so it can run in a task of its own.
+struct Batch {
+    params: ConnectionParams,
+    queries: Vec<String>,
+    limit: Option<u32>,
+    page: u32,
+    schema: Option<String>,
+    session_id: Option<String>,
+    manual_commit: bool,
+}
+
+impl Batch {
+    /// Run the batch, sending each statement's result as it ends. Returns
+    /// whether the tab is still inside a transaction afterwards.
+    async fn run(
+        self,
+        results: mpsc::UnboundedSender<BatchStatementResult>,
+        mut stop: Stop,
+    ) -> Result<bool, String> {
+        // Held for the whole run, so an overlapping run from the same tab waits its turn.
+        let mut slot = match self.session_id.as_deref() {
+            Some(id) => Some(SESSIONS.lock(id).await),
+            None => None,
+        };
+        let schema = self.schema.as_deref();
+        let database = run_database(&self.params, schema).to_string();
+        if let Some(slot) = slot.as_ref() {
+            // Before taking the connection, so its transaction stays intact.
+            check_pinned_database(slot.database(), &database, "run")?;
+        }
+        let mut conn = match slot.as_mut().and_then(|slot| slot.take()) {
+            Some(conn) => conn,
+            None => SessionConn::acquire(&self.params, schema).await?,
+        };
+        let in_transaction = self.run_statements(&mut conn, &results, &mut stop).await?;
+        conn.settle(slot.as_deref_mut(), in_transaction, database)
+            .await;
+        Ok(in_transaction == Some(true))
+    }
+
+    /// Run the queries in order on `conn` until Stop. A failed statement is
+    /// reported in its result and does not stop the batch. Returns the
+    /// transaction state after the last one.
+    async fn run_statements(
+        &self,
+        conn: &mut SessionConn,
+        results: &mpsc::UnboundedSender<BatchStatementResult>,
+        stop: &mut Stop,
+    ) -> Result<Option<bool>, String> {
+        let statement = Statement {
+            params: &self.params,
+            limit: self.limit,
+            page: self.page,
+            text: TextProto::protocol_only(force_text_protocol(&self.params)),
+        };
+        let mut in_transaction = Some(conn.run.conn().in_transaction());
+        for query in &self.queries {
+            if stop.requested() {
+                break;
+            }
+            if self.manual_commit {
+                conn.start_manual_commit().await?;
+            }
+            let start = Instant::now();
+            let outcome = conn.run_statement(&statement, query, stop).await?;
+            in_transaction = conn.in_transaction_after(outcome.is_ok()).await;
+            // After a Stop nobody is left to read it.
+            let _ = results.send(BatchStatementResult::from_outcome(start, outcome));
+        }
+        Ok(in_transaction)
+    }
+}
+
 /// `execute_batch` with the tab's connection carried across runs. Returns
 /// whether the tab is still inside a transaction afterwards.
+///
+/// The batch runs in a task of its own. Stop drops this future, and the task
+/// then stops the running statement and keeps the connection for the tab
+/// instead of closing it, which would roll the transaction back.
 pub async fn execute_batch_in_session(
     params: &ConnectionParams,
     queries: &[String],
@@ -125,57 +330,29 @@ pub async fn execute_batch_in_session(
     session: Option<QuerySession<'_>>,
     on_progress: Option<&BatchProgressFn>,
 ) -> Result<(Vec<BatchStatementResult>, bool), String> {
-    // Held for the whole run, so an overlapping run from the same tab waits its turn.
-    let mut slot = match session {
-        Some(session) => Some(SESSIONS.lock(session.id).await),
-        None => None,
+    let batch = Batch {
+        params: params.clone(),
+        queries: queries.to_vec(),
+        limit,
+        page,
+        schema: schema.map(str::to_owned),
+        session_id: session.map(|session| session.id.to_owned()),
+        manual_commit: session.is_some_and(|session| session.manual_commit),
     };
-    let database = run_database(params, schema).to_string();
-    if let Some(slot) = slot.as_ref() {
-        // Before taking the connection, so its transaction stays intact.
-        check_pinned_database(slot.database(), &database, "run")?;
-    }
-    let mut conn = match slot.as_mut().and_then(|slot| slot.take()) {
-        Some(conn) => conn,
-        None => SessionConn::acquire(params, schema).await?,
-    };
-    if session.is_some_and(|session| session.manual_commit) {
-        conn.start_manual_commit().await?;
-    }
-    let (results, in_transaction) =
-        run_statements(&mut conn, params, queries, limit, page, on_progress).await?;
-    conn.settle(slot.as_deref_mut(), in_transaction, database)
-        .await;
-    Ok((results, in_transaction == Some(true)))
-}
-
-/// Run `queries` in order on `conn`. A failed statement is reported in its
-/// result and does not stop the batch. Returns the transaction state after
-/// the last one.
-async fn run_statements(
-    conn: &mut SessionConn,
-    params: &ConnectionParams,
-    queries: &[String],
-    limit: Option<u32>,
-    page: u32,
-    on_progress: Option<&BatchProgressFn>,
-) -> Result<(Vec<BatchStatementResult>, Option<bool>), String> {
-    let text = TextProto::protocol_only(force_text_protocol(params));
-    let mut in_transaction = Some(conn.run.conn().in_transaction());
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    // Dropped with this future, which is how the task learns of a Stop.
+    let (_running, stop) = watch::channel(());
+    let task = tokio::spawn(batch.run(sender, Stop(stop)));
     let mut results = Vec::with_capacity(queries.len());
-    for (index, query) in queries.iter().enumerate() {
-        let start = std::time::Instant::now();
-        let outcome = conn
-            .run
-            .exec_within_query_timeout(params, query, limit, page, text)
-            .await?;
-        in_transaction = conn.in_transaction_after(outcome.is_ok()).await;
-        let result = BatchStatementResult::from_outcome(start, outcome);
+    while let Some(result) = receiver.recv().await {
         if let Some(callback) = on_progress {
-            callback(index, &result);
+            callback(results.len(), &result);
         }
         results.push(result);
     }
+    let in_transaction = task
+        .await
+        .map_err(|error| format!("The MySQL session task failed: {error}"))??;
     Ok((results, in_transaction))
 }
 
@@ -213,10 +390,13 @@ async fn end_transaction(session_id: &str, statement: &str) -> Result<(), String
         return Ok(());
     };
     let ended = conn.execute(statement).await;
-    let in_transaction = conn.in_transaction_after(ended.is_ok()).await;
+    let in_transaction = match &ended {
+        Err(Failure::NoAnswer) => None,
+        _ => conn.in_transaction_after(ended.is_ok()).await,
+    };
     conn.settle(Some(&mut *slot), in_transaction, database)
         .await;
-    ended
+    ended.map_err(|failure| failure.describe(statement))
 }
 
 pub async fn commit(session_id: &str) -> Result<(), String> {
@@ -243,10 +423,73 @@ pub async fn in_transaction(session_id: &str) -> bool {
     SESSIONS.is_pinned(session_id).await
 }
 
-/// Lock `session_id`'s slot for a read on its pinned connection (an
-/// export), so it sees the tab's uncommitted changes.
-pub(super) async fn lock(session_id: &str) -> tokio::sync::OwnedMutexGuard<Slot> {
-    SESSIONS.lock(session_id).await
+/// A read (an export) on the connection pinned to a tab, so it sees the
+/// tab's uncommitted changes. It holds the tab's lock until it ends.
+///
+/// Dropped before [`PinnedRead::finish`], when the export is cancelled, it
+/// stops the statement in the background and keeps the transaction, as Stop
+/// does for a run.
+pub(super) struct PinnedRead(Option<OwnedMutexGuard<Slot>>);
+
+/// Lock `session_id`'s slot for a read on `database`.
+pub(super) async fn read(session_id: &str, database: &str) -> Result<PinnedRead, String> {
+    let slot = SESSIONS.lock(session_id).await;
+    // Before reading, so a tab that switched databases mid-transaction does
+    // not export the old database's rows.
+    check_pinned_database(slot.database(), database, "export")?;
+    Ok(PinnedRead(Some(slot)))
+}
+
+impl PinnedRead {
+    /// The pinned connection, or `None` when the tab holds no transaction.
+    pub(super) fn connection(&mut self) -> Option<&mut sqlx::MySqlConnection> {
+        let conn = self.0.as_mut()?.conn_mut()?;
+        Some(conn.run.conn())
+    }
+
+    /// End the read. `completed` is whether every row was read.
+    pub(super) async fn finish(mut self, completed: bool) {
+        if let Some(slot) = self.0.take() {
+            settle_read(slot, completed).await;
+        }
+    }
+}
+
+impl Drop for PinnedRead {
+    fn drop(&mut self) {
+        let Some(slot) = self.0.take() else {
+            return;
+        };
+        if slot.database().is_none() {
+            return;
+        }
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(settle_read(slot, false));
+            }
+            // The next use of the connection reads the rest of the rows.
+            Err(_) => log::warn!("MySQL: no runtime to stop a cancelled export from"),
+        }
+    }
+}
+
+/// Leave the tab's connection as a read left it. A read that stopped early
+/// (an error, a full disk, a cancelled export) may still have rows on the
+/// way: the statement is stopped and the rest read off, then the connection
+/// stays pinned while its transaction is open.
+async fn settle_read(mut slot: OwnedMutexGuard<Slot>, completed: bool) {
+    if completed {
+        slot.touch();
+        return;
+    }
+    let database = slot.database().unwrap_or_default().to_string();
+    let Some(mut conn) = slot.take() else {
+        return;
+    };
+    conn.run.killer().kill_query().await;
+    let in_transaction = conn.in_transaction_after(false).await;
+    conn.settle(Some(&mut *slot), in_transaction, database)
+        .await;
 }
 
 #[cfg(test)]

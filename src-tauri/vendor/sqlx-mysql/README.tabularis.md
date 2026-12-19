@@ -95,6 +95,12 @@ costs no round trip, or keep them: they are additive.
 which is the server's own answer to whether the connection is inside a
 transaction. The editor's Manual commit mode needs it: a DDL statement commits
 implicitly and a deadlock rolls back, and keyword matching sees neither
-(`drivers/mysql/session.rs`). Upstream keeps the method `pub(crate)`; this
+(`drivers/mysql/tab_session.rs`). Upstream keeps the method `pub(crate)`; this
 patch only changes its visibility.
+
+`autocommit` reads `SERVER_STATUS_AUTOCOMMIT` the same way, so a connection
+goes back to the pool with autocommit on even after a typed
+`SET autocommit = 0`. The connection keeps the status from the handshake
+until its first statement answers: upstream starts from empty flags, which
+would read as autocommit off.
 

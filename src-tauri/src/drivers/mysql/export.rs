@@ -4,7 +4,6 @@ use serde_json::Value;
 use sqlx::mysql::MySqlRow;
 use sqlx::{Column, Row};
 
-use crate::drivers::pinned_sessions::check_pinned_database;
 use crate::models::ConnectionParams;
 use crate::pool_manager::get_mysql_pool;
 
@@ -32,20 +31,15 @@ where
     // protocol (COM_QUERY) instead — see `super::force_text_protocol`.
     let as_text = super::force_text_protocol(params);
     if let Some(id) = session_id {
-        let mut slot = super::tab_session::lock(id).await;
-        // Before reading, so a tab that switched databases mid-transaction
-        // does not export the old database's rows.
-        let requested = params.database.primary();
-        check_pinned_database(slot.database(), requested, "export")?;
-        if let Some(conn) = slot.conn_mut() {
-            let conn = conn.connection();
+        let mut read = super::tab_session::read(id, params.database.primary()).await?;
+        if let Some(conn) = read.connection() {
             let rows = if as_text {
                 sqlx::raw_sql(query).fetch(conn)
             } else {
                 sqlx::query(query).fetch(conn)
             };
             let streamed = stream_rows(rows, &mut on_row).await;
-            slot.touch();
+            read.finish(streamed.is_ok()).await;
             return streamed;
         }
     }
