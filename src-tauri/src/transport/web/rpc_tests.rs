@@ -7,6 +7,26 @@ use axum::http::HeaderValue;
 use uuid::Uuid;
 
 #[test]
+fn update_connection_preserves_the_password_recovery_precondition() {
+    let expected =
+        serde_json::json!({"id":"saved-db", "params":{"driver":"postgresql","host":"db"}});
+    let payload = serde_json::json!({
+        "id":"saved-db", "name":"DB", "params":{"driver":"postgresql","database":"orders"},
+        "expectedConnection": expected
+    });
+    let command = decode_connection_command(
+        ConnectionRpcCommand::UpdateConnection,
+        None,
+        AuthorizationLevel::LocalAdmin,
+        &serde_json::to_vec(&payload).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(command, ConnectionCommand::UpdateConnection {
+        expected_connection: Some(snapshot), ..
+    } if snapshot == expected));
+}
+
+#[test]
 fn connection_rpc_preserves_missing_null_and_explicit_mcp_approval() {
     use crate::models::McpApprovalMode::WritesOnly;
 
