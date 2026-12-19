@@ -25,6 +25,7 @@ import {
     getRangeCursor,
     buildCellRange,
     getNearestRevealDelta,
+    getSnappedRevealDelta,
     extendCellRange,
     moveCellPosition,
     type ColumnDisplayInfo,
@@ -2442,6 +2443,19 @@ describe('dataGrid utils', () => {
                 rowIndex: 3,
                 colIndex: 3,
             });
+        });
+    });
+
+    describe('getSnappedRevealDelta', () => {
+        it('caps the rounding allowance at the free space on the opposite edge', () => {
+            expect(getSnappedRevealDelta(70.5, 170, 50, 150)).toBe(20.5);
+            expect(getSnappedRevealDelta(29.5, 129, 50, 150)).toBe(-21);
+        });
+
+        it('aligns the start exactly for oversized cells and leaves visible cells alone', () => {
+            expect(getSnappedRevealDelta(70.5, 175, 50, 150)).toBe(20.5);
+            expect(getSnappedRevealDelta(50, 150, 50, 150)).toBe(0);
+            expect(getSnappedRevealDelta(60, 120, 50, 150)).toBe(0);
         });
     });
 

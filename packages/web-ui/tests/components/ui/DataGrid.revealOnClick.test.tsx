@@ -170,7 +170,7 @@ function installScrollPosition(grid: HTMLElement) {
 
 const nextFrame = () =>
     act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-/** Runs the reveal and its corrections (one frame each). */
+/** Allow for virtualized mounts and check that scrolling stays settled. */
 const settle = async () => {
     for (let frame = 0; frame < 5; frame++) await nextFrame();
 };
@@ -315,6 +315,56 @@ describe('DataGrid focused-cell reveal on click', () => {
         await settle();
 
         expect(cellRect(cell(2, 0)).top).toBeGreaterThanOrEqual(HEADER);
+    });
+
+    it.each([false, true])(
+        'aligns both edges when the cell fills the available axis (transposed: %s)',
+        async (transposed) => {
+            mockLayout(transposed);
+            const {grid, cell} = renderGrid({transposed});
+            const target = cell(transposed ? 4 : 12, 0);
+            // At 100% scale a spare pixel cannot disappear into device rounding.
+            Object.defineProperty(grid, transposed ? 'scrollLeft' : 'scrollTop', {
+                get: () => (transposed ? scrollLeft : scrollTop),
+                set: (value: number) => {
+                    if (transposed) scrollLeft = value;
+                    else scrollTop = value;
+                },
+            });
+            if (transposed) {
+                Object.defineProperty(grid, 'clientWidth', {value: LABEL + RECORD});
+                scrollLeft = 4 * RECORD - 20;
+            } else {
+                Object.defineProperty(grid, 'clientHeight', {value: HEADER + ROW});
+                scrollTop = 12 * ROW - 20;
+            }
+            fireEvent.click(target);
+            await settle();
+
+            const rect = cellRect(target);
+            if (transposed) {
+                expect(rect.left).toBeCloseTo(LABEL);
+                expect(rect.right).toBeCloseTo(grid.clientWidth);
+            } else {
+                expect(rect.top).toBeCloseTo(HEADER);
+                expect(rect.bottom).toBeCloseTo(grid.clientHeight);
+            }
+        },
+    );
+
+    it('does not undo a wheel scroll after the initial reveal', async () => {
+        mockLayout(false);
+        scrollTop = 100;
+        const {grid, cell} = renderGrid();
+        fireEvent.click(cell(13, 0));
+        await nextFrame();
+        expect(scrollTop).toBeGreaterThan(100);
+
+        fireEvent.wheel(grid, {deltaY: -30});
+        scrollTop = 90;
+        fireEvent.scroll(grid);
+        await settle();
+        expect(scrollTop).toBe(90);
     });
 
     it('leaves a fully visible cell alone', async () => {

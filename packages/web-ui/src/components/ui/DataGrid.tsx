@@ -112,7 +112,7 @@ import {
     FROZEN_COLUMN_BOUNDARY_CLASS,
     getFrozenFieldLayout,
     getRangeCursor,
-    getNearestRevealDelta,
+    getSnappedRevealDelta,
     FROZEN_HEADER_CELL_CLASS,
     focusEditorInput,
     summarizeSelection,
@@ -5155,7 +5155,6 @@ export const DataGrid = React.memo(function DataGrid({
             const cellSelector = `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`;
             let frame = 0;
             let mountFrames = 0;
-            let corrections = 0;
             // The virtualizer only owns rows outside its rendered window. Asking
             // it to scroll to a row that is already mounted is a no-op for the
             // grid but not for TanStack Virtual: `scrollToIndex` starts a
@@ -5193,17 +5192,15 @@ export const DataGrid = React.memo(function DataGrid({
                 const rect = cell.getBoundingClientRect();
                 const dx = bounds.pinnedX
                     ? 0
-                    : getNearestRevealDelta(rect.left, rect.right, bounds.left, bounds.right);
+                    : getSnappedRevealDelta(rect.left, rect.right, bounds.left, bounds.right);
                 const dy = bounds.pinnedY
                     ? 0
-                    : getNearestRevealDelta(rect.top, rect.bottom, bounds.top, bounds.bottom);
-                if (dx === 0 && dy === 0) return;
+                    : getSnappedRevealDelta(rect.top, rect.bottom, bounds.top, bounds.bottom);
                 // WebKitGTK snaps both axes even for scrollBy({left: 0}).
-                // Write only the clipped axis, then remeasure. The extra pixel
-                // covers fractional offsets rounded down by the engine.
-                if (dx !== 0) parent.scrollLeft += Math.sign(dx) * (Math.ceil(Math.abs(dx)) + 1);
-                if (dy !== 0) parent.scrollTop += Math.sign(dy) * (Math.ceil(Math.abs(dy)) + 1);
-                if (corrections++ < 3) frame = requestAnimationFrame(settle);
+                // Write only the clipped axis, once. A later correction could
+                // undo a wheel or scrollbar movement after the click.
+                if (dx !== 0) parent.scrollLeft += dx;
+                if (dy !== 0) parent.scrollTop += dy;
             };
             frame = requestAnimationFrame(settle);
             return () => {

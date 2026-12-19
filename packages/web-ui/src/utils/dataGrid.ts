@@ -1400,6 +1400,20 @@ export function getNearestRevealDelta(
     return end > viewEnd ? end - viewEnd : start - viewStart;
 }
 
+/** Allow for device-pixel snapping without clipping the opposite edge. */
+export function getSnappedRevealDelta(
+    start: number,
+    end: number,
+    viewStart: number,
+    viewEnd: number,
+): number {
+    const delta = getNearestRevealDelta(start, end, viewStart, viewEnd);
+    const spare = viewEnd - viewStart - (end - start);
+    if (!delta || spare <= 0) return delta;
+    const distance = Math.abs(delta);
+    return Math.sign(delta) * Math.min(Math.ceil(distance) + 1, distance + spare);
+}
+
 /**
  * Moves a cell position in the direction of an arrow key, clamped to the grid.
  * With `toEdge` the position jumps straight to the first/last row or column
