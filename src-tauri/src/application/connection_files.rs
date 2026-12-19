@@ -565,7 +565,13 @@ pub async fn preview_tabularis_payload(
 ) -> Result<analyzer::ImportPreview, String> {
     let existing = load_file(runtime)?.connections;
     let registered_ids = registered_driver_ids().await;
-    Ok(tabularis::preview(payload, &existing, &registered_ids))
+    let profiles = preview_ssh_profiles(runtime, &existing)?;
+    Ok(tabularis::preview_with_ssh(
+        payload,
+        &existing,
+        &profiles,
+        &registered_ids,
+    ))
 }
 
 pub async fn apply_export_payload(
@@ -823,6 +829,20 @@ async fn store_download(
     })
 }
 
+fn preview_ssh_profiles(
+    runtime: &RuntimeContext,
+    existing: &[SavedConnection],
+) -> Result<Vec<SshConnection>, String> {
+    if existing
+        .iter()
+        .any(|c| c.params.ssh_enabled == Some(true) && c.params.ssh_connection_id.is_some())
+    {
+        load_json(&ssh_path(runtime))
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 async fn analyze_import(
     runtime: &RuntimeContext,
     envelope: &ImportEnvelope,
@@ -830,9 +850,11 @@ async fn analyze_import(
     let existing = load_file(runtime)?.connections;
     let registered_ids = registered_driver_ids().await;
     let file_exists = |path: &str| PathBuf::from(expand_home(path)).exists();
-    Ok(analyzer::analyze(
+    let profiles = preview_ssh_profiles(runtime, &existing)?;
+    Ok(analyzer::analyze_with_ssh(
         envelope,
         &existing,
+        &profiles,
         &registered_ids,
         &file_exists,
     ))

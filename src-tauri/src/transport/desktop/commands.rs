@@ -123,6 +123,7 @@ pub async fn save_connection<R: Runtime>(
 pub async fn update_connection<R: Runtime>(
     app: AppHandle<R>,
     id: String,
+    expected_connection: Option<serde_json::Value>,
     name: String,
     params: ConnectionParams,
     plugin_secret_changes: Option<crate::plugin_secrets::PluginSecretChanges>,
@@ -133,6 +134,7 @@ pub async fn update_connection<R: Runtime>(
         &app,
         crate::application::connections::ConnectionCommand::UpdateConnection {
             id,
+            expected_connection,
             name,
             params,
             plugin_secret_changes,

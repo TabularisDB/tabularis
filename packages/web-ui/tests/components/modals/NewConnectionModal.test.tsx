@@ -646,6 +646,37 @@ describe('NewConnectionModal layout', () => {
         });
     });
 
+    it('binds password recovery to the redacted connection that failed', async () => {
+        const snapshot = createInitialConnection({host: 'orders.example', username: 'demo'});
+        render(
+            <NewConnectionModal
+                isOpen
+                onClose={vi.fn()}
+                initialConnection={snapshot}
+                promptForPassword
+            />,
+        );
+        expect(await screen.findByDisplayValue('orders.example')).toBeInTheDocument();
+        expect(invoke).not.toHaveBeenCalledWith('get_connection_by_id', expect.anything());
+        fireEvent.change(document.querySelector('input[type="password"]')!, {
+            target: {value: 'test-password'},
+        });
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    expectedConnection: snapshot,
+                    params: expect.objectContaining({
+                        host: 'orders.example',
+                        password: 'test-password',
+                    }),
+                }),
+            ),
+        );
+        expect(snapshot.params.password).toBeUndefined();
+    });
+
     it('saves a passthrough connection whose URI only lives in the keychain', async () => {
         // The browser receives a redacted connection: the URI stays on the server.
         driverState.uriPassthrough = true;

@@ -2036,16 +2036,18 @@ export const NewConnectionModal = ({
                 const db = initialConnection.params.database;
                 setSshMode(initialConnection.params.ssh_connection_id ? 'existing' : 'inline');
                 let params = initialConnection.params;
-                try {
-                    const fullConn = await fetchConnectionWithCredentials(
-                        client,
-                        initialConnection.id,
-                    );
-                    // A response without params would blank the form, so keep the
-                    // secret-less ones instead of overwriting them with nothing.
-                    if (fullConn?.params) params = fullConn.params;
-                } catch {
-                    // fallback: use params without secrets (backend will retrieve from keychain)
+                // Recovery displays the same destination checked by the save
+                // precondition. Never silently switch to a newer destination.
+                if (!promptForPassword) {
+                    try {
+                        const fullConn = await fetchConnectionWithCredentials(
+                            client,
+                            initialConnection.id,
+                        );
+                        if (fullConn?.params) params = fullConn.params;
+                    } catch {
+                        // Keep the redacted params. The backend retrieves stored secrets.
+                    }
                 }
                 if (!isCurrentInit()) return;
 
@@ -2735,6 +2737,7 @@ export const NewConnectionModal = ({
                         if (!params.ssh_password?.trim()) delete params.ssh_password;
                         const updated = await client.call('update_connection', {
                             id: initialConnection.id,
+                            ...(promptForPassword ? {expectedConnection: initialConnection} : {}),
                             name,
                             params,
                             pluginSecretChanges,

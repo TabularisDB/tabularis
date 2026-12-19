@@ -121,12 +121,19 @@ describe('ImportFromAppModal — Tabularis JSON import', () => {
         const preview = {
             ...PREVIEW,
             items: [
-                {...PREVIEW.items[0], host: 'localhost', unixSocketPath: '/tmp/.s.PGSQL.5432'},
+                {
+                    ...PREVIEW.items[0],
+                    host: 'localhost',
+                    unixSocketPath: ' /tmp/.s.PGSQL.5432 ',
+                    hasSsh: true,
+                    sshEndpoint: {host: 'jump.example', port: 2222, user: 'ops'},
+                },
                 {
                     ...PREVIEW.items[0],
                     index: 1,
                     name: 'Reporting',
                     host: '192.0.2.1',
+                    unixSocketPath: '  ',
                     status: {
                         kind: 'duplicate',
                         existingId: 'old',
@@ -142,7 +149,10 @@ describe('ImportFromAppModal — Tabularis JSON import', () => {
         });
         renderModal();
         await clickContinue();
-        expect(await screen.findByText(/\/tmp\/\.s\.PGSQL\.5432/)).toBeInTheDocument();
+        expect(
+            await screen.findByText(/SSH ops@jump\.example:2222 → \/tmp\/\.s\.PGSQL\.5432/),
+        ).toBeInTheDocument();
+        expect(screen.getByText(/192\.0\.2\.1:5432/)).toBeInTheDocument();
         expect(screen.queryByText(/localhost:5432/)).toBeNull();
         expect(screen.getByText('Check the TLS name')).toBeInTheDocument();
         expect(screen.getByText('connections.importFromApp.duplicateOf')).toBeInTheDocument();

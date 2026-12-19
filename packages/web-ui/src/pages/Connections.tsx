@@ -1,5 +1,14 @@
 import {restoreSession} from '@/utils/restoreSession';
-import {lazy, Suspense, useState, useEffect, useMemo, useRef, useCallback} from 'react';
+import {
+    lazy,
+    Suspense,
+    useState,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useCallback,
+} from 'react';
 import {createPortal} from 'react-dom';
 import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
@@ -120,7 +129,12 @@ export const Connections = () => {
     const {tags, refresh: refreshTags} = useConnectionTags();
     const openConnectionInNewWindow = useOpenConnectionInNewWindow();
     const {createSqliteDatabase, isCreating: isCreatingSqliteDatabase} = useCreateSqliteDatabase();
-    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editorOpen, setEditorOpen] = useState(false);
+    const [dismissedRequest, setDismissedRequest] = useState<string | null>(null);
+    const routeRequest = (location.state as ConnectionsRouteState | null)?.openNew
+        ? location.key
+        : null;
+    const isModalOpen = editorOpen || (routeRequest !== null && routeRequest !== dismissedRequest);
     const [isImportAppModalOpen, setIsImportAppModalOpen] = useState(false);
     const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
     const importMenuBtnRef = useRef<HTMLButtonElement>(null);
@@ -151,13 +165,18 @@ export const Connections = () => {
     });
     const [connectingId, setConnectingId] = useState<string | null>(null);
     const connectAttempt = useRef(0);
+    // The menu and keyboard shortcut can request a new connection while
+    // this page is already mounted. A new history entry owns the editor.
+    useLayoutEffect(() => {
+        if (routeRequest !== null) connectAttempt.current++;
+    }, [routeRequest]);
     const openEditor = useCallback((connection: SavedConnection | null, prompt = false) => {
         // A pending connection must stay superseded even after this editor closes.
         connectAttempt.current++;
         setConnectingId(null);
         setEditingConnection(connection);
         setPromptForPassword(prompt);
-        setIsModalOpen(true);
+        setEditorOpen(true);
     }, []);
     const [search, setSearch] = useState('');
     const [driverFilter, setDriverFilter] = useState<string>(ALL_DRIVERS_FILTER);
@@ -224,12 +243,15 @@ export const Connections = () => {
         if (connections.length === 0) return;
         if (settings.autoConnectLastConnection === false) return;
         autoConnectAttempted = true;
+        // Restore only owns navigation until the first explicit user action.
+        if (connectAttempt.current !== 0) return;
         void (async () => {
             try {
                 const [openIds, activeId] = await Promise.all([
                     client.call('get_last_open_connections', undefined),
                     client.call('get_last_active_connection', undefined),
                 ]);
+                if (connectAttempt.current !== 0) return;
                 const toRestore = (openIds ?? []).filter(
                     (id) => connections.some((c) => c.id === id) && !isConnectionOpen(id),
                 );
@@ -240,10 +262,12 @@ export const Connections = () => {
                     activeId,
                     connect,
                     onForegroundStart: (id) => {
+                        if (connectAttempt.current !== 0) return;
                         foregroundId = id;
                         setConnectingId(id);
                     },
                     onForegroundReady: () => {
+                        if (connectAttempt.current !== 0) return;
                         setConnectingId(null);
                         if (foregroundId) navigate(buildEditorRoute(foregroundId));
                     },
@@ -253,7 +277,7 @@ export const Connections = () => {
             } catch (e) {
                 console.error('Auto-connect to last connections failed:', e);
             } finally {
-                setConnectingId(null);
+                if (connectAttempt.current === 0) setConnectingId(null);
             }
         })();
     }, [
@@ -562,12 +586,6 @@ export const Connections = () => {
         }
     };
 
-    useEffect(() => {
-        if ((location.state as ConnectionsRouteState | null)?.openNew) {
-            openEditor(null);
-        }
-    }, [location.state, openEditor]);
-
     // The modal owns closing, so plugin setup can show import results and warnings first.
     // Connecting by ID after a save could open a different revision. Let the
     // user choose Connect from the refreshed list.
@@ -623,6 +641,8 @@ export const Connections = () => {
     };
 
     const handleCreateSqliteDatabase = async () => {
+        const attempt = ++connectAttempt.current;
+        setConnectingId(null);
         setIsImportMenuOpen(false);
         setError(null);
         try {
@@ -630,8 +650,10 @@ export const Connections = () => {
             if (!connection) return;
 
             await loadConnections();
+            if (attempt !== connectAttempt.current) return;
             await handleConnect(connection);
         } catch (e) {
+            if (attempt !== connectAttempt.current) return;
             setError(`${t('connections.newSqliteDatabase.error')}\n\nError: ${toErrorMessage(e)}`);
         }
     };
@@ -1655,7 +1677,9 @@ export const Connections = () => {
                     <NewConnectionModal
                         isOpen={isModalOpen}
                         onClose={() => {
-                            setIsModalOpen(false);
+                            setEditorOpen(false);
+                            setDismissedRequest(routeRequest);
+                            setConnectingId(null);
                             setEditingConnection(null);
                             setPromptForPassword(false);
                             // Tag renames/deletions apply immediately, even when the modal is

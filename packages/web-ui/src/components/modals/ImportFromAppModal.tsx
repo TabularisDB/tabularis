@@ -1007,7 +1007,9 @@ const PreviewRow = ({
     const {t} = useTranslation();
     const isDuplicate = item.status.kind === 'duplicate';
     const warnings = item.status.kind === 'ready' ? undefined : item.status.warnings;
-    const endpoint = item.unixSocketPath || (item.port ? `${item.host}:${item.port}` : item.host);
+    const endpoint =
+        item.unixSocketPath?.trim() || (item.port ? `${item.host}:${item.port}` : item.host);
+    const ssh = item.sshEndpoint;
     const groupTree = flattenGroupTree(groups);
 
     return (
@@ -1021,9 +1023,10 @@ const PreviewRow = ({
                             <Lock size={11} className="ml-1.5 inline text-accent-success" />
                         )}
                     </p>
-                    <p className="break-all text-xs text-muted">
+                    <p className="text-xs text-muted [overflow-wrap:anywhere]">
                         {item.driverId}
                         {' · '}
+                        {ssh && `SSH ${ssh.user ? `${ssh.user}@` : ''}${ssh.host}:${ssh.port} → `}
                         {endpoint}
                         {item.database ? ` / ${item.database}` : ''}
                         {item.groupName ? `  ·  ${item.groupName}` : ''}

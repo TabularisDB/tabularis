@@ -32,6 +32,7 @@ export interface ImportItem {
     database: string;
     username: string;
     hasSsh: boolean;
+    sshEndpoint?: {host: string; port: number; user: string};
     hasPassword: boolean;
     groupName?: string;
     status: ImportItemStatus;

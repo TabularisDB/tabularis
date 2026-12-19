@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use super::types::ImportEnvelope;
 use super::{driver_map, expand_home};
-use crate::models::SavedConnection;
+use crate::models::{SavedConnection, SshConnection};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +31,8 @@ pub struct ImportItem {
     pub database: String,
     pub username: String,
     pub has_ssh: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_endpoint: Option<SshEndpoint>,
     pub has_password: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_name: Option<String>,
@@ -64,10 +66,17 @@ pub fn analyze(
     registered_ids: &[String],
     file_exists: &dyn Fn(&str) -> bool,
 ) -> ImportPreview {
-    let existing_keys: Vec<(DupKey, String, String)> = existing
-        .iter()
-        .map(|c| (dup_key_existing(c), c.id.clone(), c.name.clone()))
-        .collect();
+    analyze_with_ssh(envelope, existing, &[], registered_ids, file_exists)
+}
+
+pub(crate) fn analyze_with_ssh(
+    envelope: &ImportEnvelope,
+    existing: &[SavedConnection],
+    profiles: &[SshConnection],
+    registered_ids: &[String],
+    file_exists: &dyn Fn(&str) -> bool,
+) -> ImportPreview {
+    let existing_keys = existing_keys(existing, profiles);
 
     let items = envelope
         .connections
@@ -82,12 +91,18 @@ pub fn analyze(
                 .map(|c| c.password.is_some())
                 .unwrap_or(false);
 
+            let ssh_endpoint = conn
+                .ssh
+                .as_ref()
+                .map(|ssh| SshEndpoint::new(&ssh.host, ssh.port.unwrap_or(22), &ssh.username));
             let key = dup_key(
+                &driver_id,
                 &conn.host,
                 conn.port,
                 &conn.database,
                 &conn.username,
                 conn.unix_socket_path.as_deref(),
+                ssh_endpoint.clone(),
             );
             let warnings = collect_warnings(conn, driver_installed, &driver_id, file_exists);
             let status =
@@ -114,6 +129,7 @@ pub fn analyze(
                 database: conn.database.clone(),
                 username: conn.username.clone(),
                 has_ssh: conn.ssh.is_some(),
+                ssh_endpoint,
                 has_password,
                 group_name: conn.group_name.clone(),
                 status,
@@ -165,34 +181,91 @@ fn collect_warnings(
     warnings
 }
 
+/// Only public routing fields belong in the preview, never SSH credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SshEndpoint {
+    host: String,
+    port: u16,
+    user: String,
+}
+
+impl SshEndpoint {
+    fn new(host: &str, port: u16, user: &str) -> Self {
+        Self {
+            host: norm(host),
+            port,
+            user: user.trim().to_owned(),
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
-pub(crate) struct DupKey(Vec<String>);
+pub(crate) struct DupKey {
+    driver: String,
+    host: String,
+    port: u16,
+    database: String,
+    username: String,
+    socket: String,
+    pub(crate) ssh: Option<SshEndpoint>,
+}
 
 fn dup_key(
+    driver: &str,
     host: &str,
     port: u16,
     database: &str,
     username: &str,
     unix_socket_path: Option<&str>,
+    ssh: Option<SshEndpoint>,
 ) -> DupKey {
-    DupKey(vec![
-        norm(host),
-        port.to_string(),
-        norm(database),
-        norm(username),
+    DupKey {
+        driver: driver_map::canonical_id(driver),
+        host: norm(host),
+        port,
+        database: norm(database),
+        username: norm(username),
         // Unlike host names, Unix socket paths are case-sensitive.
-        unix_socket_path.unwrap_or_default().trim().to_string(),
-    ])
+        socket: unix_socket_path.unwrap_or_default().trim().to_string(),
+        ssh,
+    }
 }
 
-pub(crate) fn dup_key_existing(c: &SavedConnection) -> DupKey {
-    dup_key(
+pub(crate) fn existing_keys(
+    existing: &[SavedConnection],
+    profiles: &[SshConnection],
+) -> Vec<(DupKey, String, String)> {
+    existing
+        .iter()
+        .filter_map(|c| Some((dup_key_existing(c, profiles)?, c.id.clone(), c.name.clone())))
+        .collect()
+}
+
+pub(crate) fn dup_key_existing(c: &SavedConnection, profiles: &[SshConnection]) -> Option<DupKey> {
+    // An unresolved SSH profile must never match a local connection.
+    let ssh = if c.params.ssh_enabled == Some(true) {
+        Some(if let Some(id) = &c.params.ssh_connection_id {
+            let profile = profiles.iter().find(|p| &p.id == id)?;
+            SshEndpoint::new(&profile.host, profile.port, &profile.user)
+        } else {
+            SshEndpoint::new(
+                c.params.ssh_host.as_deref()?,
+                c.params.ssh_port.unwrap_or(22),
+                c.params.ssh_user.as_deref().unwrap_or_default(),
+            )
+        })
+    } else {
+        None
+    };
+    Some(dup_key(
+        &c.params.driver,
         c.params.host.as_deref().unwrap_or(""),
         c.params.port.unwrap_or(0),
         c.params.database.primary(),
         c.params.username.as_deref().unwrap_or(""),
         c.params.unix_socket_path.as_deref(),
-    )
+        ssh,
+    ))
 }
 
 fn norm(value: &str) -> String {
@@ -268,6 +341,57 @@ mod tests {
             preview.items[0].status,
             ImportItemStatus::Duplicate { .. }
         ));
+    }
+
+    #[test]
+    fn duplicate_matching_uses_canonical_driver_and_ssh_destination() {
+        let mut incoming = conn("A", "localhost", 5432, "db", "user", "PostgreSQL");
+        incoming.unix_socket_path = Some("/tmp/.s.PGSQL.5432".into());
+        let mut existing = saved("x", "Existing", "localhost", 5432, "db", "user");
+        existing.params.unix_socket_path = incoming.unix_socket_path.clone();
+        let duplicate =
+            |c: &ImportedConnection, saved: &SavedConnection, profiles: &[SshConnection]| {
+                let result = analyze_with_ssh(
+                    &envelope(vec![c.clone()]),
+                    std::slice::from_ref(saved),
+                    profiles,
+                    &["postgresql".into()],
+                    &|_| true,
+                );
+                matches!(result.items[0].status, ImportItemStatus::Duplicate { .. })
+            };
+        existing.params.driver = "mysql".into();
+        assert!(!duplicate(&incoming, &existing, &[]));
+        existing.params.driver = "postgres".into();
+        assert!(duplicate(&incoming, &existing, &[]));
+        incoming.ssh = Some(crate::connection_import::types::ImportedSsh {
+            host: "jump.example".into(),
+            username: "ops".into(),
+            port: None,
+            auth_type: "password".into(),
+            private_key_path: None,
+        });
+        assert!(!duplicate(&incoming, &existing, &[]));
+        existing.params.ssh_enabled = Some(true);
+        existing.params.ssh_connection_id = Some("jump".into());
+        assert!(!duplicate(&incoming, &existing, &[]));
+        let mut profile: SshConnection = serde_json::from_value(serde_json::json!({
+            "id": "jump", "name": "Bastion", "host": "other.example", "user": "ops", "port": 22
+        }))
+        .unwrap();
+        assert!(!duplicate(
+            &incoming,
+            &existing,
+            std::slice::from_ref(&profile)
+        ));
+        profile.host = "JUMP.example".into();
+        assert!(duplicate(
+            &incoming,
+            &existing,
+            std::slice::from_ref(&profile)
+        ));
+        profile.port = 2222;
+        assert!(!duplicate(&incoming, &existing, &[profile]));
     }
 
     #[test]

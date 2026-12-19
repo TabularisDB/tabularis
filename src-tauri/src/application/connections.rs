@@ -47,6 +47,7 @@ pub enum ConnectionCommand {
     },
     UpdateConnection {
         id: String,
+        expected_connection: Option<Value>,
         name: String,
         params: ConnectionParams,
         plugin_secret_changes: Option<PluginSecretChanges>,
@@ -247,6 +248,7 @@ pub async fn execute_for_principal(
         )?),
         ConnectionCommand::UpdateConnection {
             id,
+            expected_connection,
             name,
             params,
             plugin_secret_changes,
@@ -258,6 +260,7 @@ pub async fn execute_for_principal(
                 runtime,
                 state,
                 id.clone(),
+                expected_connection.as_ref(),
                 name,
                 params,
                 plugin_secret_changes.unwrap_or_default(),
@@ -1544,20 +1547,30 @@ fn update_connection(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     id: String,
+    expected_connection: Option<&Value>,
     name: String,
     mut params: ConnectionParams,
     plugin_secret_changes: PluginSecretChanges,
     detect_json_in_text_columns: Option<bool>,
     environment: Option<String>,
 ) -> Result<SavedConnection, String> {
-    let (connection, previous_database) =
-        modify_connections_file(runtime, state, |file, writes| {
+    let (connection, previous_database) = modify_connections_file(
+        runtime,
+        state,
+        |file, writes| {
             let index = file
                 .connections
                 .iter()
                 .position(|connection| connection.id == id)
                 .ok_or_else(|| "Connection not found".to_string())?;
             let existing = file.connections[index].clone();
+            // Password recovery is based on a redacted list entry. Check it
+            // under the same lock as the write, before touching any secrets.
+            if let Some(expected) = expected_connection {
+                if &json(redact_connection(existing.clone()))? != expected {
+                    return Err("The connection changed. Close the editor and reload the connection before saving.".into());
+                }
+            }
             params.mcp_approval_mode = params
                 .mcp_approval_mode
                 .or(existing.params.mcp_approval_mode)
@@ -1616,7 +1629,8 @@ fn update_connection(
             let previous_database = existing.params.database;
             file.connections[index] = connection.clone();
             Ok((connection, previous_database))
-        })?;
+        },
+    )?;
     if !connection.params.save_in_keychain.unwrap_or(false) {
         for suffix in [DB_SECRET_SUFFIX, SSH_SECRET_SUFFIX, SSH_PASSPHRASE_SUFFIX] {
             if suffix == DB_SECRET_SUFFIX && skip_connection_db_keychain_delete(&connection) {
