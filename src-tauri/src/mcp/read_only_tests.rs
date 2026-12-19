@@ -218,6 +218,16 @@ fn app_config(readonly: bool, approval_mode: &str) -> AppConfig {
 /// Plays the approval UI: waits for the pending request and decides it,
 /// optionally replacing the query, the way the approval dialog lets a user.
 fn approver(edited_query: Option<&str>) -> tokio::task::JoinHandle<()> {
+    reviewer("approve", edited_query, None)
+}
+
+/// Like [`approver`], for either decision, with the preview the reviewer saw
+/// and whether it was for a different text.
+fn reviewer(
+    decision: &'static str,
+    edited_query: Option<&str>,
+    preview: Option<(&'static str, bool)>,
+) -> tokio::task::JoinHandle<()> {
     let edited_query = edited_query.map(str::to_string);
     heartbeat::write_now().unwrap();
     tokio::spawn(async move {
@@ -226,9 +236,11 @@ fn approver(edited_query: Option<&str>) -> tokio::task::JoinHandle<()> {
                 ai_approval::write_decision(&ai_approval::ApprovalDecision {
                     approval_id: pending.id,
                     decided_at: ai_activity::now_iso8601(),
-                    decision: "approve".to_string(),
+                    decision: decision.to_string(),
                     reason: None,
                     edited_query,
+                    preview_sql: preview.map(|(sql, _)| sql.to_string()),
+                    preview_stale: preview.map(|(_, stale)| stale),
                 })
                 .unwrap();
                 return;
@@ -256,9 +268,34 @@ async fn read_only_policies_hold_for_plugins_that_classify_their_own_language() 
     connection_approval_overrides(&guarded).await;
     approval_gate_without_an_approver(&guarded, &classifier_only).await;
     approval_edits(&guarded).await;
+    approval_preview_audit(&guarded).await;
     legacy_sql_plugins(&legacy).await;
     intrinsically_read_only_connections(&readonly).await;
     readonly_policy_uses_selected_database(&database_scoped_plugin().await).await;
+
+    let mysql = document_store("mysql", true).await;
+    for (mcp_read_only, connection, mode, expected) in [
+        (true, "mysql-compat", "off", "execute_read_only_query"),
+        (false, "mysql-compat-ro", "off", "execute_read_only_query"),
+        (false, "mysql-compat", "writes_only", "execute_query"),
+        (false, "mysql-compat", "off", "execute_query"),
+    ] {
+        let config = app_config(mcp_read_only, mode);
+        let read = run_query(&config, &mysql, connection, READ).await;
+        assert_eq!(
+            read.methods(),
+            ["classify_query", expected],
+            "{connection} {mode}"
+        );
+        assert!(read.result.is_ok());
+        assert!(read.audit.approval_id.is_none());
+    }
+
+    let approved = approver(None);
+    let config = app_config(false, "writes_only");
+    let write = run_query(&config, &mysql, "mysql-compat", WRITE).await;
+    approved.await.unwrap();
+    assert!(write.audit.approval_id.is_some());
 }
 
 /// The MCP read-only mode, on a connection that is itself writable.
@@ -482,6 +519,56 @@ async fn approval_edits(plugin: &Plugin) {
     assert_eq!(edited.methods(), ["classify_query", "classify_query"]);
 }
 
+/// The audit entry keeps the preview the reviewer saw, whatever they decided.
+async fn approval_preview_audit(plugin: &Plugin) {
+    const PREVIEW: &str = "SELECT the rows the reviewer saw";
+    let config = app_config(false, "writes_only");
+    for (decision, preview, status) in [
+        ("approve", Some((PREVIEW, false)), "success"),
+        ("approve", Some((PREVIEW, true)), "success"),
+        ("deny", Some((PREVIEW, true)), "denied"),
+        ("approve", None, "success"),
+    ] {
+        let reviewed = reviewer(decision, None, preview);
+        let run = run_query(&config, plugin, "doc", WRITE).await;
+        reviewed.await.unwrap();
+        assert_eq!(run.audit.status, status, "{decision}");
+
+        emit_audit(
+            "audit-test",
+            &None,
+            &run.audit,
+            std::time::Instant::now(),
+            100,
+        );
+        let event = ai_activity::read_events(&ai_activity::EventFilter::default())
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(event.approval_id, run.audit.approval_id);
+        assert!(event.approval_id.is_some());
+        assert_eq!(
+            event.preview_sql.as_deref(),
+            preview.map(|(sql, _)| sql),
+            "{decision}"
+        );
+        assert_eq!(
+            event.preview_stale,
+            preview.map(|(_, stale)| stale),
+            "{decision}"
+        );
+    }
+
+    let csv = crate::application::generic_exports::generate_ai_activity_csv()
+        .await
+        .unwrap();
+    let rows: Vec<&str> = csv.lines().collect();
+    assert!(rows[0].ends_with(",approval_id,preview_sql,preview_stale"));
+    assert!(rows[1].ends_with(&format!(",{PREVIEW},false")), "{csv}");
+    assert!(rows[3].ends_with(&format!(",{PREVIEW},true")), "{csv}");
+    assert!(rows[4].ends_with(",,"), "{csv}");
+}
+
 async fn intrinsically_read_only_connections(plugin: &Plugin) {
     heartbeat::clear().unwrap();
     let config = app_config(false, "off");
@@ -628,6 +715,8 @@ async fn run_in_isolated_storage() {
         ("doc-ro-all", GUARDED, true, Some(All)),
         ("doc-ro-writes", GUARDED, true, Some(WritesOnly)),
         ("doc-ro-off", GUARDED, true, Some(Off)),
+        ("mysql-compat", "mysql", false, None),
+        ("mysql-compat-ro", "mysql", true, None),
     ]
     .into_iter()
     .map(|(id, driver, read_only, mode)| {
@@ -648,6 +737,7 @@ async fn run_in_isolated_storage() {
                 database,
                 read_only,
                 mcp_approval_mode: mode.map(Some),
+                mcp_skip_read_only_transaction: (driver == "mysql").then_some(true),
                 ..Default::default()
             }
         })

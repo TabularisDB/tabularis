@@ -11,6 +11,8 @@ import {
     getDatabaseList,
     getEffectiveDatabase,
     reconcileDatabaseSelection,
+    decideMissingDatabase,
+    sessionDatabaseNames,
     resolveHistoryDatabase,
     resolveFlatMultiDbTabDatabase,
     resolveTabQuerySchema,
@@ -186,6 +188,38 @@ describe('getDatabaseList', () => {
 
     it('returns single-element array for single-element array input', () => {
         expect(getDatabaseList(['only'])).toEqual(['only']);
+    });
+});
+
+describe('decideMissingDatabase', () => {
+    it('prunes one database and keeps the rest of a multi-database session', () => {
+        expect(decideMissingDatabase(['app', 'analytics'], 'analytics', false)).toEqual({
+            kind: 'prune',
+            remaining: ['app'],
+            persist: true,
+        });
+    });
+
+    it('tears down a session whose only database is gone', () => {
+        expect(decideMissingDatabase(['app'], 'app', false)).toEqual({kind: 'tear-down'});
+        expect(sessionDatabaseNames([], 'app')).toEqual(['app']);
+        expect(decideMissingDatabase(sessionDatabaseNames([], 'app'), 'app', false)).toEqual({
+            kind: 'tear-down',
+        });
+    });
+
+    it('ignores a name the session did not select', () => {
+        expect(decideMissingDatabase(['app', 'analytics'], 'typo', false)).toEqual({
+            kind: 'ignore',
+        });
+    });
+
+    it('prunes all-databases mode in memory without persisting a fixed list', () => {
+        expect(decideMissingDatabase(['app', 'analytics'], 'app', true)).toEqual({
+            kind: 'prune',
+            remaining: ['analytics'],
+            persist: false,
+        });
     });
 });
 

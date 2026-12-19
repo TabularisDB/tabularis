@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -12,13 +13,15 @@ use tokio::sync::{mpsc, oneshot, OnceCell};
 
 use crate::drivers::driver_trait::{
     BatchProgressFn, DatabaseDriver, DatabaseSqlCapabilities, DatabaseSqlExportOptions,
-    DatabaseSqlExportResult, DatabaseSqlImportResult, PluginManifest,
+    DatabaseSqlExportResult, DatabaseSqlImportResult, PluginManifest, QuerySession,
+    MANUAL_COMMIT_UNSUPPORTED,
 };
+use crate::drivers::driver_trait::{CopyInsertOutcome, CopyRows};
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DatabaseSelection, DbPrivilegeCatalog, DbUserInfo, ExplainQueryOutput, ForeignKey, Index,
-    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, TableColumn, TableInfo,
-    TableSchema, TriggerInfo, ViewInfo,
+    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, ServerSession,
+    ServerSessionWaitsResult, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
 use crate::plugins::connection_metadata::{ConnectionMetadataCache, ConnectionMetadataOverrides};
 use crate::plugins::rpc::{
@@ -123,6 +126,17 @@ fn plugin_session_states() -> &'static Mutex<HashMap<String, bool>> {
     STATES.get_or_init(Default::default)
 }
 
+/// Forget a session's cached state before a call that will report a new
+/// one, so a call that gets no reply never falls back on an older state.
+fn forget_session_state(session_id: Option<&str>) {
+    if let Some(id) = session_id {
+        plugin_session_states()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+}
+
 fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
     if let Some(id) = session_id {
         let mut states = plugin_session_states()
@@ -130,6 +144,40 @@ fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
             .unwrap_or_else(|e| e.into_inner());
         states.insert(id.to_string(), in_transaction);
     }
+}
+
+/// Ask a session-aware run to keep its statements in the session's
+/// transaction. Only Manual commit runs carry the field, so an auto-commit
+/// request is byte-for-byte what plugins received before the capability.
+fn add_manual_commit(request: &mut Value, session: Option<QuerySession<'_>>) {
+    if session.is_some_and(|s| s.manual_commit) {
+        request["manual_commit"] = Value::Bool(true);
+    }
+}
+
+const MANUAL_COMMIT_NEEDS_BATCH: &str =
+    "This plugin declares manual_commit but does not implement execute_query_batch";
+
+const MANUAL_COMMIT_UNREPORTED: &str = "The plugin did not report the transaction state of a \
+     Manual commit run, so its statements may have been committed. Update the plugin.";
+
+/// A Manual commit run is only safe when the plugin reports the transaction
+/// it holds, as a boolean, in the session-aware reply: `envelope` around the
+/// result (`result`, `results`), or an `error`. Any other reply comes from a
+/// plugin that ignored `manual_commit`, so each statement may have
+/// committed: fail rather than show the tab as having no transaction.
+fn check_manual_commit_reply(
+    reply: &Value,
+    session: Option<QuerySession<'_>>,
+    envelope: &str,
+) -> Result<(), String> {
+    let manual_commit = session.is_some_and(|s| s.manual_commit);
+    let reported = reply.get("in_transaction").is_some_and(Value::is_boolean)
+        && (reply.get(envelope).is_some() || reply.get("error").is_some_and(Value::is_string));
+    if manual_commit && !reported {
+        return Err(MANUAL_COMMIT_UNREPORTED.to_string());
+    }
+    Ok(())
 }
 
 /// Read an `execute_query_batch` response in either supported shape.
@@ -735,6 +783,28 @@ impl RpcDriver {
             _ => String::new(),
         }
     }
+
+    /// Run `commit_session` or `rollback_session`. Only a driver that
+    /// declares `manual_commit` implements them, so the others fail without
+    /// a round trip. Only a reply of `{ "in_transaction": false }` means the
+    /// session has no transaction left; otherwise the caller reads the state
+    /// with `get_session_state`.
+    async fn end_session_transaction(&self, method: &str, session_id: &str) -> Result<(), String> {
+        if !self.manifest.capabilities.manual_commit {
+            return Err(MANUAL_COMMIT_UNSUPPORTED.to_string());
+        }
+        let reply = self
+            .process
+            .call(method, json!({ "session_id": session_id }))
+            .await?;
+        if reply.get("in_transaction").and_then(Value::as_bool) != Some(false) {
+            return Err(format!(
+                "The driver did not confirm that {method} ended the transaction"
+            ));
+        }
+        remember_session_state(Some(session_id), false);
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -1201,13 +1271,15 @@ impl DatabaseDriver for RpcDriver {
         routine_type: &str,
         args: &[crate::models::RoutineCallArg],
         schema: Option<&str>,
+        identity_args: Option<&str>,
     ) -> Result<String, String> {
+        let mut request = json!({ "params": self.with_primary_database(params), "routine_name": routine_name, "routine_type": routine_type, "args": args, "schema": schema });
+        if let Some(identity) = identity_args {
+            request["identity_args"] = json!(identity);
+        }
         let res = self
             .process
-            .call_detailed(
-                "build_routine_call_sql",
-                json!({ "params": self.with_primary_database(params), "routine_name": routine_name, "routine_type": routine_type, "args": args, "schema": schema }),
-            )
+            .call_detailed("build_routine_call_sql", request)
             .await;
         match res {
             Ok(v) => serde_json::from_value(v).map_err(|e| e.to_string()),
@@ -1435,22 +1507,21 @@ impl DatabaseDriver for RpcDriver {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<QuerySession<'_>>,
     ) -> Result<(QueryResult, bool), String> {
-        let res = self
-            .process
-            .call(
-                "execute_query",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "query": query,
-                    "limit": limit,
-                    "page": page,
-                    "schema": schema,
-                    "session_id": session_id
-                }),
-            )
-            .await?;
+        let session_id = session.map(|s| s.id);
+        let mut request = json!({
+            "params": self.with_primary_database(params),
+            "query": query,
+            "limit": limit,
+            "page": page,
+            "schema": schema,
+            "session_id": session_id
+        });
+        add_manual_commit(&mut request, session);
+        forget_session_state(session_id);
+        let res = self.process.call("execute_query", request).await?;
+        check_manual_commit_reply(&res, session, "result")?;
         if let Some((error, in_transaction)) = parse_session_error(&res) {
             remember_session_state(session_id, in_transaction);
             return Err(error);
@@ -1467,26 +1538,28 @@ impl DatabaseDriver for RpcDriver {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<QuerySession<'_>>,
         on_progress: Option<&BatchProgressFn>,
     ) -> Result<(Vec<BatchStatementResult>, bool), String> {
+        let session_id = session.map(|s| s.id);
+        let mut request = json!({
+            "params": self.with_primary_database(params),
+            "queries": queries,
+            "limit": limit,
+            "page": page,
+            "schema": schema,
+            "session_id": session_id
+        });
+        add_manual_commit(&mut request, session);
+        forget_session_state(session_id);
         let res = self
             .process
-            .call_detailed(
-                "execute_query_batch",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "queries": queries,
-                    "limit": limit,
-                    "page": page,
-                    "schema": schema,
-                    "session_id": session_id
-                }),
-            )
+            .call_detailed("execute_query_batch", request)
             .await;
 
         match res {
             Ok(value) => {
+                check_manual_commit_reply(&value, session, "results")?;
                 let (results, in_transaction) = parse_batch_response(value)?;
                 remember_session_state(session_id, in_transaction);
                 if let Some(cb) = on_progress {
@@ -1499,8 +1572,12 @@ impl DatabaseDriver for RpcDriver {
             // A plugin built before session pinning existed ignores
             // `session_id` and answers with a bare array, which
             // `parse_batch_response` already accepts. Only a missing
-            // `execute_query_batch` reaches the per-statement fallback.
+            // `execute_query_batch` reaches the per-statement fallback, which
+            // runs outside the session: never for Manual commit.
             Err(e) if is_method_not_found(&e) => {
+                if session.is_some_and(|s| s.manual_commit) {
+                    return Err(MANUAL_COMMIT_NEEDS_BATCH.to_string());
+                }
                 let results = self
                     .execute_batch(params, queries, limit, page, schema, on_progress)
                     .await?;
@@ -1508,6 +1585,53 @@ impl DatabaseDriver for RpcDriver {
             }
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    async fn execute_transactional_batch(
+        &self,
+        params: &ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+        on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+    ) -> Result<crate::models::TransactionalBatchResult, String> {
+        if !self.manifest.capabilities.transactional_batch {
+            return Err(format!(
+                "Driver '{}' does not guarantee single-connection transactional batch execution",
+                self.manifest.id
+            ));
+        }
+        if cancel.is_cancelled() {
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches: queries.len(),
+                cancelled: true,
+                rollback_error: None,
+                affected_rows: None,
+            });
+        }
+        let call_fut = self.process.call(
+            "execute_transactional_batch",
+            json!({
+                "params": self.with_primary_database(params),
+                "queries": queries,
+                "schema": schema,
+            }),
+        );
+        let value = tokio::select! {
+            res = call_fut => res?,
+            _ = cancel.notified() => {
+                return Err("Transactional batch execution cancelled before plugin RPC completed".to_string());
+            }
+        };
+        let parsed: crate::models::TransactionalBatchResult =
+            serde_json::from_value(value).map_err(|e| e.to_string())?;
+        if let Some(cb) = on_progress {
+            if parsed.completed_batches > 0 {
+                cb(parsed.completed_batches, parsed.total_batches);
+            }
+        }
+        Ok(parsed)
     }
 
     async fn session_in_transaction(&self, session_id: &str) -> Option<bool> {
@@ -1535,10 +1659,106 @@ impl DatabaseDriver for RpcDriver {
                 log::warn!("Plugin session state refresh timed out");
             }
         }
+        // The state the last call reported, if it got a reply: the cache is
+        // cleared before each session call.
         let states = plugin_session_states()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         states.get(session_id).copied()
+    }
+
+    async fn commit_session(&self, session_id: &str) -> Result<(), String> {
+        self.end_session_transaction("commit_session", session_id)
+            .await
+    }
+
+    async fn rollback_session(&self, session_id: &str) -> Result<(), String> {
+        self.end_session_transaction("rollback_session", session_id)
+            .await
+    }
+
+    async fn read_rows(
+        &self,
+        params: &ConnectionParams,
+        query: &str,
+        limit: u32,
+        page: u32,
+        schema: Option<&str>,
+        session_id: &str,
+    ) -> Result<CopyRows, String> {
+        if !self.manifest.capabilities.table_copy {
+            return Err("This plugin does not support table copy".to_string());
+        }
+        let res = self
+            .process
+            .call(
+                "read_rows",
+                json!({
+                    "params": self.with_primary_database(params), "query": query,
+                    "limit": limit, "page": page, "schema": schema, "session_id": session_id,
+                }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn insert_records(
+        &self,
+        params: &ConnectionParams,
+        table: &str,
+        schema: Option<&str>,
+        rows: Vec<serde_json::Map<String, Value>>,
+        skip_conflicts: bool,
+    ) -> Result<CopyInsertOutcome, String> {
+        if !self.manifest.capabilities.table_copy {
+            return Err("This plugin does not support table copy".to_string());
+        }
+        let res = self
+            .process
+            .call(
+                "insert_records",
+                json!({
+                    "params": self.with_primary_database(params), "table": table, "schema": schema,
+                    "rows": rows, "on_conflict": if skip_conflicts { "skip" } else { "fail" },
+                }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    fn abandoned_transaction_cleanup(
+        &self,
+        params: &ConnectionParams,
+        schema: Option<&str>,
+        session_id: &str,
+    ) -> Option<BoxFuture<'static, ()>> {
+        let process = Arc::clone(&self.process);
+        let session_id = session_id.to_string();
+        let rollback = json!({
+            "params": self.with_primary_database(params),
+            "query": "ROLLBACK",
+            "limit": null,
+            "page": 1,
+            "schema": schema,
+            "session_id": session_id
+        });
+        Some(Box::pin(async move {
+            if let Err(e) = process.call("execute_query", rollback).await {
+                log::warn!("Plugin driver: ROLLBACK of abandoned session {session_id} failed: {e}");
+            }
+            plugin_session_states()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&session_id);
+            if let Err(e) = process
+                .call_detailed("release_session", json!({ "session_id": session_id }))
+                .await
+            {
+                if !is_method_not_found(&e) {
+                    log::warn!("Plugin driver: release_session({session_id}) failed: {e}");
+                }
+            }
+        }))
     }
 
     async fn release_session(&self, session_id: &str) {
@@ -2088,6 +2308,71 @@ impl DatabaseDriver for RpcDriver {
         serde_json::from_value(res).map_err(|e| e.to_string())
     }
 
+    async fn list_server_sessions(
+        &self,
+        params: &ConnectionParams,
+    ) -> Result<Vec<ServerSession>, String> {
+        let res = self
+            .process
+            .call(
+                "list_server_sessions",
+                json!({ "params": self.with_primary_database(params) }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn list_server_session_waits(
+        &self,
+        params: &ConnectionParams,
+    ) -> Result<ServerSessionWaitsResult, String> {
+        if !self.manifest.capabilities.server_session_blocking_chains {
+            return Ok(ServerSessionWaitsResult::unsupported());
+        }
+        let res = self
+            .process
+            .call(
+                "list_server_session_waits",
+                json!({ "params": self.with_primary_database(params) }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn cancel_server_session(
+        &self,
+        params: &ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        self.process
+            .call(
+                "cancel_server_session",
+                json!({
+                    "params": self.with_primary_database(params),
+                    "session_id": session_id
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn terminate_server_session(
+        &self,
+        params: &ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        self.process
+            .call(
+                "terminate_server_session",
+                json!({
+                    "params": self.with_primary_database(params),
+                    "session_id": session_id
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
     async fn get_db_user_grants(
         &self,
         params: &ConnectionParams,
@@ -2110,13 +2395,18 @@ impl DatabaseDriver for RpcDriver {
         user: &str,
         host: &str,
         password: &str,
+        login: Option<bool>,
     ) -> Result<(), String> {
-        self.process
-            .call(
-                "create_db_user",
-                json!({ "params": self.with_primary_database(params), "user": user, "host": host, "password": password }),
-            )
-            .await?;
+        let mut payload = json!({
+            "params": self.with_primary_database(params),
+            "user": user,
+            "host": host,
+            "password": password,
+        });
+        if let Some(can_login) = login {
+            payload["login"] = json!(can_login);
+        }
+        self.process.call("create_db_user", payload).await?;
         Ok(())
     }
 
@@ -2173,23 +2463,25 @@ impl DatabaseDriver for RpcDriver {
         user: &str,
         host: &str,
         database: Option<&str>,
+        schema: Option<&str>,
         table: Option<&str>,
         privileges: &[String],
         grant: bool,
     ) -> Result<(), String> {
+        let mut payload = json!({
+            "params": self.with_primary_database(params),
+            "user": user,
+            "host": host,
+            "database": database,
+            "table": table,
+            "privileges": privileges,
+            "grant": grant
+        });
+        if let Some(schema_name) = schema {
+            payload["schema"] = json!(schema_name);
+        }
         self.process
-            .call(
-                "apply_db_user_privileges",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "user": user,
-                    "host": host,
-                    "database": database,
-                    "table": table,
-                    "privileges": privileges,
-                    "grant": grant
-                }),
-            )
+            .call("apply_db_user_privileges", payload)
             .await?;
         Ok(())
     }
@@ -2395,6 +2687,17 @@ where
     F: FnMut(JsonRpcRequest) -> Value + Send + 'static,
 {
     test_driver_result(move |request| Ok(handle_request(request)))
+}
+
+/// A fake driver, as [`test_driver_result`], declaring `manual_commit`.
+#[cfg(test)]
+pub(crate) fn test_manual_commit_driver<F>(handle_request: F) -> RpcDriver
+where
+    F: FnMut(JsonRpcRequest) -> Result<Value, String> + Send + 'static,
+{
+    let mut driver = test_driver_result(handle_request);
+    driver.manifest.capabilities.manual_commit = true;
+    driver
 }
 
 #[cfg(test)]
@@ -2739,7 +3042,7 @@ mod tests {
                 None,
                 1,
                 Some("3"),
-                Some("db3-session"),
+                Some(QuerySession::auto_commit("db3-session")),
             )
             .await
             .unwrap();
@@ -2751,7 +3054,7 @@ mod tests {
                 None,
                 1,
                 Some("3"),
-                Some("db3-session"),
+                Some(QuerySession::auto_commit("db3-session")),
                 None,
             )
             .await
@@ -2842,7 +3145,9 @@ mod tests {
         ConnectionParams {
             driver: "test-plugin".to_string(),
             read_only: false,
+            transaction_mode: None,
             mcp_approval_mode: None,
+            mcp_skip_read_only_transaction: None,
             host: Some("localhost".to_string()),
             port: Some(1234),
             username: Some("user".to_string()),
@@ -2866,6 +3171,7 @@ mod tests {
             ssh_key_file: None,
             ssh_key_passphrase: None,
             ssh_allow_passphrase_prompt: None,
+            ssh_jump_chain: Vec::new(),
             unix_socket_path: None,
             save_in_keychain: None,
             credential_profile_id: None,
@@ -3189,6 +3495,150 @@ mod tests {
             .get_databases(&test_connection_params())
             .await
             .expect("get databases");
+    }
+
+    /// A plugin without `execute_query_batch` keeps a transaction only on the
+    /// session that opened it. Every statement of `execute_in_transaction` has
+    /// to run there, not through the per-statement fallback without a session.
+    #[tokio::test]
+    async fn execute_in_transaction_runs_on_the_session_without_execute_query_batch() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+        let seen = Arc::clone(&calls);
+        let driver = test_driver_result(move |request| {
+            match request.method.as_str() {
+                "execute_query_batch" => return Err("Method not found (-32601)".to_string()),
+                "release_session" => return Ok(Value::Null),
+                _ => assert_eq!(request.method, "execute_query"),
+            }
+            let query = request.params["query"].as_str().unwrap().to_string();
+            let session = request.params["session_id"].clone();
+            seen.lock().unwrap().push((query.clone(), session.clone()));
+            let result = json!({"columns": [], "rows": [], "affected_rows": 1, "pagination": null});
+            if session.is_null() {
+                return Ok(result);
+            }
+            let in_transaction = query != "COMMIT" && query != "ROLLBACK";
+            Ok(json!({"result": result, "in_transaction": in_transaction}))
+        });
+
+        let queries = vec![
+            "INSERT INTO t VALUES (1)".to_string(),
+            "UPDATE t SET id = 2".to_string(),
+        ];
+        let results = driver
+            .execute_in_transaction(&test_connection_params(), &queries, None)
+            .await
+            .expect("the transaction commits");
+        assert_eq!(results.len(), 2);
+
+        let calls = calls.lock().unwrap().clone();
+        let statements: Vec<&str> = calls.iter().map(|(query, _)| query.as_str()).collect();
+        assert_eq!(
+            statements,
+            [
+                "BEGIN",
+                "INSERT INTO t VALUES (1)",
+                "UPDATE t SET id = 2",
+                "COMMIT"
+            ]
+        );
+        let session = &calls[0].1;
+        assert!(session.is_string());
+        for (query, used) in &calls {
+            assert_eq!(
+                used, session,
+                "{query} ran outside the transaction's session"
+            );
+        }
+    }
+
+    /// A statement that leaves the transaction (the plugin reports none open
+    /// any more) stops the run before the next statement and is an error.
+    #[tokio::test]
+    async fn execute_in_transaction_stops_when_the_session_leaves_the_transaction() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = Arc::clone(&calls);
+        let driver = test_driver_result(move |request| {
+            match request.method.as_str() {
+                "execute_query_batch" => return Err("Method not found (-32601)".to_string()),
+                "release_session" => return Ok(Value::Null),
+                _ => assert_eq!(request.method, "execute_query"),
+            }
+            let query = request.params["query"].as_str().unwrap().to_string();
+            seen.lock().unwrap().push(query.clone());
+            Ok(json!({
+                "result": {"columns": [], "rows": [], "affected_rows": 1, "pagination": null},
+                "in_transaction": query == "BEGIN"
+            }))
+        });
+
+        let queries = vec![
+            "INSERT INTO t VALUES (1)".to_string(),
+            "INSERT INTO t VALUES (2)".to_string(),
+        ];
+        let error = driver
+            .execute_in_transaction(&test_connection_params(), &queries, None)
+            .await
+            .expect_err("a statement outside the transaction is refused");
+        assert!(error.contains("transaction"), "{error}");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["BEGIN", "INSERT INTO t VALUES (1)", "ROLLBACK"]
+        );
+    }
+
+    /// A cancelled import drops the future in the middle of the transaction.
+    /// The session still has to be rolled back and released.
+    #[tokio::test]
+    async fn execute_in_transaction_rolls_back_and_releases_the_session_when_dropped() {
+        let (seen_tx, mut seen_rx) = mpsc::unbounded_channel::<(String, Value)>();
+        let (tx, mut rx) = mpsc::channel::<PluginCommand>(8);
+        tokio::spawn(async move {
+            let mut unanswered = Vec::new();
+            while let Some(command) = rx.recv().await {
+                let PluginCommand::Call(request, response_tx) = command else {
+                    continue;
+                };
+                let call = match request.method.as_str() {
+                    "execute_query" => request.params["query"].as_str().unwrap().to_string(),
+                    method => method.to_string(),
+                };
+                let _ = seen_tx.send((call.clone(), request.params["session_id"].clone()));
+                if call.starts_with("INSERT") {
+                    unanswered.push(response_tx);
+                    continue;
+                }
+                let _ = response_tx.send(Ok(json!({
+                    "result": {"columns": [], "rows": [], "affected_rows": 0, "pagination": null},
+                    "in_transaction": call == "BEGIN"
+                })));
+            }
+        });
+        let mut driver = test_driver(|_| Value::Null);
+        Arc::get_mut(&mut driver.process).unwrap().sender = tx;
+        let _process = Arc::clone(&driver.process);
+
+        let import = tokio::spawn(async move {
+            let queries = vec!["INSERT INTO t VALUES (1)".to_string()];
+            driver
+                .execute_in_transaction(&test_connection_params(), &queries, None)
+                .await
+        });
+        let (begin, session) = seen_rx.recv().await.unwrap();
+        assert_eq!(begin, "BEGIN");
+        assert!(session.is_string());
+        assert_eq!(seen_rx.recv().await.unwrap().0, "INSERT INTO t VALUES (1)");
+
+        import.abort();
+        assert!(import.await.unwrap_err().is_cancelled());
+
+        for expected in ["ROLLBACK", "release_session"] {
+            let call = tokio::time::timeout(Duration::from_secs(5), seen_rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("{expected} was not sent after the cancel"))
+                .unwrap();
+            assert_eq!(call, (expected.to_string(), session.clone()));
+        }
     }
 
     #[tokio::test]
@@ -4430,6 +4880,10 @@ mod query_classification_tests;
 #[cfg(test)]
 #[path = "read_only_tests.rs"]
 mod read_only_tests;
+
+#[cfg(test)]
+#[path = "manual_commit_tests.rs"]
+mod manual_commit_tests;
 
 #[cfg(test)]
 #[path = "startup_tests.rs"]

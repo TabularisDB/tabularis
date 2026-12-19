@@ -157,21 +157,6 @@ async fn list_databases_unknown_connection_errors() {
 /// driver types — not a mock — so a manifest change on any of them would
 /// actually be caught here.
 #[test]
-fn resolve_default_schema_defaults_postgres_to_public() {
-    let driver: Arc<dyn DatabaseDriver> = Arc::new(postgres::PostgresDriver::new());
-    assert_eq!(resolve_default_schema(&driver, None), Some("public"));
-}
-
-#[test]
-fn resolve_default_schema_prefers_a_caller_supplied_schema_on_postgres() {
-    let driver: Arc<dyn DatabaseDriver> = Arc::new(postgres::PostgresDriver::new());
-    assert_eq!(
-        resolve_default_schema(&driver, Some("analytics")),
-        Some("analytics"),
-    );
-}
-
-#[test]
 fn resolve_default_schema_passes_through_unchanged_on_non_postgres_drivers() {
     let mysql: Arc<dyn DatabaseDriver> = Arc::new(mysql::MysqlDriver::new());
     assert_eq!(resolve_default_schema(&mysql, None), None);
@@ -277,17 +262,17 @@ fn database_arg_ignores_a_missing_blank_or_non_string_value() {
 #[test]
 fn database_override_replaces_a_multi_database_selection() {
     let mut params = ConnectionParams {
-        driver: "postgres".to_string(),
+        driver: "postgresql".to_string(),
         database: DatabaseSelection::Multiple(vec!["main".to_string(), "analytics".to_string()]),
         ..Default::default()
     };
 
-    apply_database_override(
-        &mut params,
-        Some("analytics"),
-        &postgres::PostgresDriver::new().manifest().capabilities,
-    )
-    .unwrap();
+    let pg_caps = crate::drivers::driver_trait::DriverCapabilities {
+        sql_dialect: Some(SqlDialect::Postgres),
+        schemas: true,
+        ..Default::default()
+    };
+    apply_database_override(&mut params, Some("analytics"), &pg_caps).unwrap();
 
     assert!(matches!(params.database, DatabaseSelection::Single(ref db) if db == "analytics"));
 }
@@ -295,17 +280,17 @@ fn database_override_replaces_a_multi_database_selection() {
 #[test]
 fn database_override_keeps_the_saved_selection_without_a_database() {
     let mut params = ConnectionParams {
-        driver: "postgres".to_string(),
+        driver: "postgresql".to_string(),
         database: DatabaseSelection::Multiple(vec!["main".to_string(), "analytics".to_string()]),
         ..Default::default()
     };
 
-    apply_database_override(
-        &mut params,
-        None,
-        &postgres::PostgresDriver::new().manifest().capabilities,
-    )
-    .unwrap();
+    let pg_caps = crate::drivers::driver_trait::DriverCapabilities {
+        sql_dialect: Some(SqlDialect::Postgres),
+        schemas: true,
+        ..Default::default()
+    };
+    apply_database_override(&mut params, None, &pg_caps).unwrap();
 
     assert_eq!(params.database.as_vec(), vec!["main", "analytics"]);
 }
@@ -354,7 +339,7 @@ async fn database_scope_is_enforced_before_driver_access() {
             ),
             (
                 "saved-single",
-                "postgres",
+                "mysql",
                 DatabaseSelection::Single("sandbox".to_string()),
             ),
             (
@@ -362,7 +347,7 @@ async fn database_scope_is_enforced_before_driver_access() {
                 "mysql",
                 DatabaseSelection::Multiple(vec!["sandbox".to_string(), "analytics".to_string()]),
             ),
-            ("saved-empty", "postgres", DatabaseSelection::default()),
+            ("saved-empty", "mysql", DatabaseSelection::default()),
         ] {
             connections.push(json!({
                 "id": id,
@@ -413,7 +398,6 @@ async fn database_scope_is_enforced_before_driver_access() {
     }
 
     driver_registry::register_driver(sqlite::SqliteDriver::new()).await;
-    driver_registry::register_driver(postgres::PostgresDriver::new()).await;
     driver_registry::register_driver(mysql::MysqlDriver::new()).await;
     let private_path = paths::get_app_config_dir()
         .parent()
@@ -550,4 +534,270 @@ async fn expand_ssh_params_for_mcp_honors_ssh_user_override() {
     };
     let expanded_default = expand_ssh_params_for_mcp(&without_override).await.unwrap();
     assert_eq!(expanded_default.ssh_user.as_deref(), Some("profile-user"));
+}
+
+#[tokio::test]
+async fn expand_ssh_params_for_mcp_resolves_jump_chain() {
+    const CHILD_ENV: &str = "TABULARIS_MCP_SSH_JUMP_TEST_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let fixture = tempfile::tempdir().unwrap();
+        let config_dir = fixture.path().join("config");
+        std::fs::create_dir(&config_dir).unwrap();
+        let ssh_connections = json!([
+            {
+                "id": "outer-hop",
+                "name": "Outer Bastion",
+                "host": "outer.example.com",
+                "port": 2201,
+                "user": "outer-user",
+                "auth_type": "password",
+                "password": "outer-secret",
+                "allow_passphrase_prompt": true,
+                "save_in_keychain": false
+            },
+            {
+                "id": "inner-hop",
+                "name": "Inner Bastion",
+                "host": "inner.example.com",
+                "port": 2202,
+                "user": "inner-user",
+                "auth_type": "ssh_key",
+                "key_file": "/tmp/inner_key",
+                "jump_host_id": "outer-hop",
+                "save_in_keychain": false
+            },
+            {
+                "id": "db-gate",
+                "name": "DB Gate",
+                "host": "gate.example.com",
+                "port": 2222,
+                "user": "gate-user",
+                "auth_type": "ssh_key",
+                "key_file": "/tmp/gate_key",
+                "jump_host_id": "inner-hop",
+                "allow_passphrase_prompt": true,
+                "save_in_keychain": false
+            }
+        ]);
+        std::fs::write(
+            config_dir.join("ssh_connections.json"),
+            serde_json::to_vec(&ssh_connections).unwrap(),
+        )
+        .unwrap();
+
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "mcp::tests::expand_ssh_params_for_mcp_resolves_jump_chain",
+                    "--nocapture",
+                ])
+                .env(CHILD_ENV, "1")
+                .env(crate::storage_location::ENV_VAR, &config_dir)
+                .current_dir(&config_dir)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("isolated MCP SSH jump-chain test must finish promptly")
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated MCP SSH jump-chain failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let params = ConnectionParams {
+        driver: "postgres".to_string(),
+        ssh_enabled: Some(true),
+        ssh_connection_id: Some("db-gate".to_string()),
+        ..Default::default()
+    };
+    let expanded = expand_ssh_params_for_mcp(&params).await.unwrap();
+    assert_eq!(expanded.ssh_host.as_deref(), Some("gate.example.com"));
+    assert_eq!(expanded.ssh_allow_passphrase_prompt, Some(false));
+    assert_eq!(expanded.ssh_jump_chain.len(), 2);
+    assert_eq!(expanded.ssh_jump_chain[0].id, "outer-hop");
+    assert_eq!(expanded.ssh_jump_chain[0].host, "outer.example.com");
+    assert_eq!(expanded.ssh_jump_chain[0].port, 2201);
+    assert_eq!(
+        expanded.ssh_jump_chain[0].password.as_deref(),
+        Some("outer-secret")
+    );
+    assert_eq!(
+        expanded.ssh_jump_chain[0].allow_passphrase_prompt,
+        Some(false)
+    );
+    assert_eq!(expanded.ssh_jump_chain[1].id, "inner-hop");
+    assert_eq!(expanded.ssh_jump_chain[1].host, "inner.example.com");
+    assert_eq!(expanded.ssh_jump_chain[1].port, 2202);
+    assert_eq!(
+        expanded.ssh_jump_chain[1].key_file.as_deref(),
+        Some("/tmp/inner_key")
+    );
+    assert_eq!(
+        expanded.ssh_jump_chain[1].allow_passphrase_prompt,
+        Some(false)
+    );
+}
+
+#[tokio::test]
+async fn dispatch_tool_refuses_disabled_connection_by_id_and_by_name() {
+    const CHILD_ENV: &str = "TABULARIS_MCP_CONNECTION_ACCESS_DISPATCH_TEST_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let fixture = tempfile::tempdir().unwrap();
+        let config_dir = fixture.path().join("config");
+        std::fs::create_dir(&config_dir).unwrap();
+        let connections = json!([
+            {
+                "id": "disabled-conn",
+                "name": "Disabled Prod",
+                "params": ConnectionParams {
+                    driver: "sqlite".to_string(),
+                    database: DatabaseSelection::Single("disabled.db".into()),
+                    ..Default::default()
+                }
+            },
+            {
+                "id": "enabled-conn",
+                "name": "Enabled Dev",
+                "params": ConnectionParams {
+                    driver: "sqlite".to_string(),
+                    database: DatabaseSelection::Single("enabled.db".into()),
+                    ..Default::default()
+                }
+            }
+        ]);
+        std::fs::write(
+            config_dir.join("connections.json"),
+            serde_json::to_vec(&connections).unwrap(),
+        )
+        .unwrap();
+
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "mcp::tests::dispatch_tool_refuses_disabled_connection_by_id_and_by_name",
+                    "--nocapture",
+                ])
+                .env(CHILD_ENV, "1")
+                .env(crate::storage_location::ENV_VAR, &config_dir)
+                .current_dir(&config_dir)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("isolated MCP connection-access dispatch test must finish promptly")
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated MCP connection-access dispatch test failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "the child process must execute the dispatch test",
+        );
+        return;
+    }
+
+    let opt_out_config = AppConfig {
+        mcp_disabled_default: Some(false),
+        mcp_disabled_connections: Some(vec!["disabled-conn".to_string()]),
+        ..AppConfig::default()
+    };
+
+    for (tool, target, extra) in [
+        ("run_query", "disabled-conn", json!({ "query": "SELECT 1" })),
+        ("run_query", "Disabled Prod", json!({ "query": "SELECT 1" })),
+        ("run_query", "disabled prod", json!({ "query": "SELECT 1" })),
+        (
+            "describe_table",
+            "disabled-conn",
+            json!({ "table_name": "users" }),
+        ),
+        (
+            "describe_table",
+            "Disabled Prod",
+            json!({ "table_name": "users" }),
+        ),
+        (
+            "run_query",
+            "__nonexistent_conn__",
+            json!({ "query": "SELECT 1" }),
+        ),
+    ] {
+        let mut args = extra.as_object().unwrap().clone();
+        args.insert("connection_id".to_string(), json!(target));
+        let mut audit = CallAudit::for_tool(tool);
+        let err = dispatch_tool(
+            tool,
+            Some(&args),
+            &opt_out_config,
+            "test-session",
+            &mut audit,
+        )
+        .await
+        .expect_err("disabled or nonexistent connection must be refused");
+        assert_eq!(err.code, -32000);
+        assert_eq!(err.message, format!("Connection not found: {}", target));
+    }
+
+    let opt_in_config = AppConfig {
+        mcp_disabled_default: Some(true),
+        mcp_allowed_connections: Some(vec!["enabled-conn".to_string()]),
+        ..AppConfig::default()
+    };
+
+    let mut list_audit = CallAudit::for_tool("list_connections");
+    let listed = dispatch_tool(
+        "list_connections",
+        None,
+        &opt_in_config,
+        "test-session",
+        &mut list_audit,
+    )
+    .await
+    .expect("list_connections should succeed");
+    let listed_text = listed["content"][0]["text"].as_str().unwrap();
+    let listed_items: Vec<Value> = serde_json::from_str(listed_text).unwrap();
+    assert_eq!(listed_items.len(), 1);
+    assert_eq!(listed_items[0]["id"], "enabled-conn");
+
+    for (tool, target, extra) in [
+        ("run_query", "disabled-conn", json!({ "query": "SELECT 1" })),
+        ("run_query", "Disabled Prod", json!({ "query": "SELECT 1" })),
+        (
+            "describe_table",
+            "disabled-conn",
+            json!({ "table_name": "users" }),
+        ),
+        (
+            "describe_table",
+            "Disabled Prod",
+            json!({ "table_name": "users" }),
+        ),
+    ] {
+        let mut args = extra.as_object().unwrap().clone();
+        args.insert("connection_id".to_string(), json!(target));
+        let mut audit = CallAudit::for_tool(tool);
+        let err = dispatch_tool(
+            tool,
+            Some(&args),
+            &opt_in_config,
+            "test-session",
+            &mut audit,
+        )
+        .await
+        .expect_err("non-opted-in connection must be refused in opt-in mode");
+        assert_eq!(err.code, -32000);
+        assert_eq!(err.message, format!("Connection not found: {}", target));
+    }
 }

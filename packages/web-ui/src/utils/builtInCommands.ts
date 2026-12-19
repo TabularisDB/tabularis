@@ -297,6 +297,14 @@ export function createBuiltInCommandItems(
             'run_query_editor',
         );
     }
+    if (editorCommands?.runStatementAndAdvance) {
+        addEditorCommand(
+            'editor.run-statement-and-advance',
+            editorCommands.runStatementAndAdvance,
+            ['run', 'execute', 'statement', 'next', 'step', 'advance'],
+            'run_statement_and_advance',
+        );
+    }
     if (editorCommands?.runAll) {
         addEditorCommand(
             'editor.run-all',
@@ -331,6 +339,27 @@ export function createBuiltInCommandItems(
     }
     if (editorCommands?.aiExplain) {
         addEditorCommand('editor.ai-explain', editorCommands.aiExplain, ['ai', 'explain', 'query']);
+    }
+    const bookmarkCommands = [
+        [
+            'toggleBookmark',
+            'editor.toggle-bookmark',
+            ['toggle', 'add', 'remove'],
+            'toggle_bookmark',
+        ],
+        ['nextBookmark', 'editor.next-bookmark', ['next', 'go', 'jump'], 'next_bookmark'],
+        [
+            'previousBookmark',
+            'editor.previous-bookmark',
+            ['previous', 'go', 'jump'],
+            'previous_bookmark',
+        ],
+        ['clearBookmarks', 'editor.clear-bookmarks', ['clear', 'remove', 'all'], 'clear_bookmarks'],
+    ] as const;
+    for (const [key, id, keywords, shortcutId] of bookmarkCommands) {
+        const command = editorCommands?.[key];
+        if (command)
+            addEditorCommand(id, command, ['bookmark', 'line', 'mark', ...keywords], shortcutId);
     }
 
     const resultCommands = scope.getResultCommands?.();

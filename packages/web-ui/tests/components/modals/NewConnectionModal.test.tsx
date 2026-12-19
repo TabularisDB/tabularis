@@ -16,6 +16,8 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
             return reference ? {reference} : null;
         },
         chooseServerPath: vi.fn(),
+        chooseConnectionIcon: async () => 'connection-icons/draft.png',
+        resolveAppAsset: async () => null,
     }),
 }));
 const localAdmin = vi.hoisted(() => vi.fn(() => true));
@@ -394,10 +396,6 @@ vi.mock('@/utils/k8s', () => ({
             ? k8sMocks.getK8sResourcePorts(context, namespace, resourceType, resourceName)
             : k8sMocks.getK8sResourcePorts(context, namespace, resourceType, resourceName, options),
     validateK8sPath: (path: string, kind: string) => k8sMocks.validateK8sPath(path, kind),
-}));
-
-vi.mock('@/components/modals/NewConnectionModal/AppearanceSection', () => ({
-    AppearanceSection: () => null,
 }));
 
 vi.mock('@/components/modals/SshConnectionsModal', () => ({
@@ -890,6 +888,37 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
         k8sMocks.getK8sResources.mockResolvedValue(['mysql-svc']);
         k8sMocks.getK8sResourcePorts.mockResolvedValue([6543]);
         k8sMocks.validateK8sPath.mockResolvedValue(undefined);
+    });
+
+    it('offers every supported resource type in the inline form', async () => {
+        await openInlineK8s();
+        const typeSelect = screen.getByLabelText(
+            'newConnection.k8sSelectType',
+        ) as HTMLSelectElement;
+        expect(
+            Array.from(typeSelect.options)
+                .map((option) => option.value)
+                .filter(Boolean),
+        ).toEqual(['service', 'pod', 'deployment', 'replicaset', 'statefulset']);
+
+        fireEvent.change(screen.getByLabelText('newConnection.chooseContext'), {
+            target: {value: 'ctx'},
+        });
+        await waitFor(() => {
+            expect(screen.getByRole('option', {name: 'db'})).toBeInTheDocument();
+        });
+        fireEvent.change(screen.getByLabelText('newConnection.chooseNamespace'), {
+            target: {value: 'db'},
+        });
+        fireEvent.change(typeSelect, {target: {value: 'statefulset'}});
+
+        await waitFor(() => {
+            expect(
+                k8sMocks.getK8sResources.mock.calls.some(
+                    ([, , resourceType]) => resourceType === 'statefulset',
+                ),
+            ).toBe(true);
+        });
     });
 
     it('fetches inline contexts once instead of eagerly loading them', async () => {
@@ -3055,6 +3084,46 @@ describe('NewConnectionModal plugin-owned setup', () => {
         );
         return {onSave, onClose, contexts};
     }
+
+    it('mounts an optional driver action inside the standard creation wizard and closes after import', async () => {
+        driverState.setupDeclared = false;
+        const onSave = vi.fn();
+        const onClose = vi.fn();
+        const registry = registryWith({
+            pluginId: 'cloud-provider',
+            slot: 'connection-modal.actions',
+            component: ({context}) => (
+                <button onClick={() => void (context.onConnectionCreated as () => void)()}>
+                    Import {String(context.connectionName)}
+                </button>
+            ),
+        });
+        const {unmount} = render(
+            <PluginSlotContext.Provider value={registry}>
+                <NewConnectionModal isOpen onClose={onClose} onSave={onSave} />
+            </PluginSlotContext.Provider>,
+        );
+        expect(screen.queryByRole('button', {name: /^Import /})).not.toBeInTheDocument();
+        pickEngineFromCatalogue();
+        const input = await screen.findByPlaceholderText('newConnection.namePlaceholder');
+        fireEvent.change(input, {target: {value: 'Analytics'}});
+        expect(
+            screen.getByRole('button', {name: 'newConnection.testConnection'}),
+        ).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: /appearance/i}));
+        fireEvent.click(screen.getByRole('tab', {name: /image/i}));
+        fireEvent.click(screen.getByRole('button', {name: 'choose image'}));
+        fireEvent.click(await screen.findByRole('button', {name: 'remove image'}));
+        fireEvent.click(screen.getByRole('button', {name: 'newConnection.general'}));
+        fireEvent.click(screen.getByRole('button', {name: 'Import Analytics'}));
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        unmount();
+        expect(invoke).toHaveBeenCalledWith('delete_connection_icon', {
+            relativePath: 'connection-icons/draft.png',
+        });
+        expect(onSave).toHaveBeenCalledOnce();
+        expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'save_connection')).toBe(false);
+    });
 
     it('replaces the new connection form and actions with owner setup and refreshes before closing', async () => {
         const {onSave, onClose, contexts} = renderSetup();

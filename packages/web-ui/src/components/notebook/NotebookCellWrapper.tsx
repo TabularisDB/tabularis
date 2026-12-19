@@ -1,9 +1,9 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import type {NotebookCell} from '@/types/notebook';
-import type {CellChartConfig} from '@/types/notebook';
 import {useDatabase} from '@/hooks/useDatabase';
 import {supportsExplain} from '@/utils/driverCapabilities';
 import type {ResolvedQuery} from '@/utils/notebookVariables';
+import type {AliasChangeCheck, ReferenceSuggestion} from '@/utils/notebookAlias';
 import {restoreFromHistory, getHistorySize} from '@/utils/notebookHistory';
 import {isCellIncludedInReport} from '@/utils/notebook';
 import {NotebookCellHeader} from './NotebookCellHeader';
@@ -12,6 +12,7 @@ import {MarkdownCell} from './MarkdownCell';
 import {CellHistoryPanel} from './CellHistoryPanel';
 
 interface NotebookCellWrapperProps {
+    controlsKey?: string | null;
     cell: NotebookCell;
     cells?: NotebookCell[];
     index: number;
@@ -22,9 +23,19 @@ interface NotebookCellWrapperProps {
     onMoveDown: () => void;
     onRun: () => void;
     onRunAffected?: () => void;
+    /** Run the enabled SQL cells above or below this one. */
+    onRunAbove?: () => void;
+    canRunAbove?: boolean;
+    onRunBelow?: () => void;
+    canRunBelow?: boolean;
     isRunBusy?: boolean;
+    runDisabled?: boolean;
     onDuplicate?: () => void;
     canDuplicate?: boolean;
+    /** Whether this cell may take an alias, given the rest of the notebook. */
+    checkAlias?: (alias: string) => AliasChangeCheck;
+    /** What a `{{` typed in this cell can complete to. */
+    getReferenceSuggestions?: () => ReferenceSuggestion[];
     connectionId: string;
     explainQuery?: ResolvedQuery;
     /** Why the query plan cannot be requested, such as a parameter that cannot be sent. */
@@ -33,6 +44,13 @@ interface NotebookCellWrapperProps {
     selectedDatabases?: string[];
     onSchemaChange?: (schema: string) => void;
     isDragging?: boolean;
+    compactControls?: boolean;
+    /** The notebook parameters or a referenced cell changed since this cell last ran. */
+    isInputOutdated?: boolean;
+    /** A referenced cell loaded only part of its rows. */
+    isInputPartial?: boolean;
+    /** The cell's SQL with the notebook parameters filled in, for its row count check. */
+    checkedSql?: string;
     dragHandleProps?: {
         onDragStart: (e: React.DragEvent) => void;
         onDragEnd: (e: React.DragEvent) => void;
@@ -40,9 +58,10 @@ interface NotebookCellWrapperProps {
     };
 }
 
-export function NotebookCellWrapper({
+// Only this subtree resets when the tab loses ownership of its actions.
+function CellControls({
     cell,
-    cells,
+    toggleQueryPlan,
     index,
     totalCells,
     onUpdate,
@@ -51,29 +70,25 @@ export function NotebookCellWrapper({
     onMoveDown,
     onRun,
     onRunAffected,
+    onRunAbove,
+    canRunAbove,
+    onRunBelow,
+    canRunBelow,
     isRunBusy,
+    runDisabled,
     onDuplicate,
     canDuplicate,
+    checkAlias,
     connectionId,
-    explainQuery,
-    explainError,
     activeSchema,
     selectedDatabases,
     onSchemaChange,
-    isDragging,
+    compactControls,
     dragHandleProps,
-}: NotebookCellWrapperProps) {
+}: NotebookCellWrapperProps & {toggleQueryPlan: () => void}) {
+    const historyTrigger = useRef<HTMLButtonElement>(null);
     const [showHistory, setShowHistory] = useState(false);
     const {getConnectionData} = useDatabase();
-    const toggleQueryPlan = () => onUpdate({isQueryPlanVisible: !cell.isQueryPlanVisible});
-
-    const handleChartConfigChange = (config: CellChartConfig | null) => {
-        onUpdate({chartConfig: config});
-    };
-
-    const handleResultHeightChange = (height: number) => {
-        onUpdate({resultHeight: height});
-    };
 
     const handleRestoreHistory = (entryIndex: number) => {
         const partial = restoreFromHistory(cell, entryIndex);
@@ -84,11 +99,7 @@ export function NotebookCellWrapper({
     };
 
     return (
-        <div
-            className={`bg-base border border-default rounded-lg overflow-hidden transition-opacity ${
-                isDragging ? 'opacity-40' : ''
-            }`}
-        >
+        <>
             <NotebookCellHeader
                 cellType={cell.type}
                 index={index}
@@ -97,13 +108,21 @@ export function NotebookCellWrapper({
                 onMoveUp={onMoveUp}
                 onMoveDown={onMoveDown}
                 onDelete={onDelete}
+                compactControls={compactControls}
+                historyOpen={showHistory}
+                historyTrigger={historyTrigger}
                 onDuplicate={onDuplicate}
                 canDuplicate={canDuplicate}
                 onRun={cell.type === 'sql' ? onRun : undefined}
                 onRunAffected={
                     cell.type === 'sql' && cell.content.trim() ? onRunAffected : undefined
                 }
+                onRunAbove={onRunAbove}
+                canRunAbove={canRunAbove}
+                onRunBelow={onRunBelow}
+                canRunBelow={canRunBelow}
                 isRunBusy={isRunBusy}
+                runDisabled={runDisabled}
                 onTogglePreview={
                     cell.type === 'markdown'
                         ? () => onUpdate({isPreview: !cell.isPreview})
@@ -137,6 +156,18 @@ export function NotebookCellWrapper({
                 onToggleCollapse={() => onUpdate({isCollapsed: !cell.isCollapsed})}
                 cellName={cell.name}
                 onNameChange={(name) => onUpdate({name: name || undefined})}
+                cellAlias={cell.alias}
+                onAliasCommit={
+                    checkAlias
+                        ? (alias) => {
+                              const check = checkAlias(alias);
+                              if (check.ok && check.alias !== cell.alias) {
+                                  onUpdate({alias: check.alias});
+                              }
+                              return check;
+                          }
+                        : undefined
+                }
                 cellContent={cell.content}
                 includeInReport={isCellIncludedInReport(cell)}
                 onToggleIncludeInReport={() =>
@@ -148,17 +179,47 @@ export function NotebookCellWrapper({
                 <CellHistoryPanel
                     history={cell.history ?? []}
                     onRestore={handleRestoreHistory}
-                    onClose={() => setShowHistory(false)}
+                    onClose={(restoreFocus) => {
+                        setShowHistory(false);
+                        if (restoreFocus) historyTrigger.current?.focus({preventScroll: true});
+                    }}
                 />
             )}
+        </>
+    );
+}
 
+export function NotebookCellWrapper(props: NotebookCellWrapperProps) {
+    const {
+        cell,
+        cells,
+        onUpdate,
+        onRun,
+        connectionId,
+        explainQuery,
+        explainError,
+        activeSchema,
+        isDragging,
+        getReferenceSuggestions,
+        isInputOutdated,
+        isInputPartial,
+        checkedSql,
+    } = props;
+    const toggleQueryPlan = () => onUpdate({isQueryPlanVisible: !cell.isQueryPlanVisible});
+    return (
+        <div
+            className={`notebook-cell min-w-0 max-w-full bg-base border border-default rounded-lg overflow-hidden transition-opacity ${
+                isDragging ? 'opacity-40' : ''
+            }`}
+        >
+            <CellControls key={props.controlsKey} {...props} toggleQueryPlan={toggleQueryPlan} />
             {!cell.isCollapsed && cell.type === 'sql' ? (
                 <SqlCell
                     cell={cell}
                     onContentChange={(content) => onUpdate({content})}
                     onRun={onRun}
-                    onChartConfigChange={handleChartConfigChange}
-                    onResultHeightChange={handleResultHeightChange}
+                    onChartConfigChange={(chartConfig) => onUpdate({chartConfig})}
+                    onResultHeightChange={(resultHeight) => onUpdate({resultHeight})}
                     onToggleQueryCollapse={() =>
                         onUpdate({isQueryCollapsed: !cell.isQueryCollapsed})
                     }
@@ -169,10 +230,15 @@ export function NotebookCellWrapper({
                     onKpiConfigChange={(config) => onUpdate({kpiConfig: config})}
                     onToggleKpiVisible={(visible) => onUpdate({isKpiVisible: visible})}
                     onToggleQueryPlanVisible={toggleQueryPlan}
+                    onRowCountCheckChange={(rowCountCheck) => onUpdate({rowCountCheck})}
+                    isInputOutdated={isInputOutdated}
+                    isInputPartial={isInputPartial}
+                    checkedSql={checkedSql}
                     connectionId={connectionId}
                     explainQuery={explainQuery}
                     explainError={explainError}
                     schema={activeSchema}
+                    getReferenceSuggestions={getReferenceSuggestions}
                 />
             ) : !cell.isCollapsed ? (
                 <MarkdownCell

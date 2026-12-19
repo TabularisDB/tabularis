@@ -27,11 +27,16 @@ export interface EditorCommand extends ResultCommand {
 
 export interface EditorCommands {
     run?: EditorCommand;
+    runStatementAndAdvance?: EditorCommand;
     runAll?: EditorCommand;
     saveSqlFile?: EditorCommand;
     closeTab?: EditorCommand;
     aiGenerate?: EditorCommand;
     aiExplain?: EditorCommand;
+    toggleBookmark?: EditorCommand;
+    nextBookmark?: EditorCommand;
+    previousBookmark?: EditorCommand;
+    clearBookmarks?: EditorCommand;
 }
 
 interface CountedResultCommand extends ResultCommand {

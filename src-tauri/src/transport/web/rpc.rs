@@ -13,11 +13,13 @@ use crate::application::{
     plugins::PluginCommand,
     productivity::ProductivityCommand,
     queries::QueryCommand,
+    query_sessions::TransactionEnd,
     records::RecordCommand,
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
-    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    ManagedConnectionPolicy, PolicyDenial, RequestLease,
+    AccessScope, ApplicationApi, ApplicationError, ApplicationRequestContext,
+    AuthenticatedPrincipal, AuthorizationLevel, ManagedConnectionPolicy, PolicyDenial,
+    RequestLease, TENANT_ACCESS_DENIED,
 };
 use crate::models::{
     ColumnDefinition, ConnectionAppearance, ConnectionParams, K8sConnectionInput, RoutineCallArg,
@@ -42,6 +44,9 @@ mod connection_policy;
 #[path = "rpc_managed_policy.rs"]
 mod managed_policy;
 
+#[path = "rpc_tenant_policy.rs"]
+mod tenant_policy;
+
 #[path = "rpc_host_commands.rs"]
 mod host_commands;
 use host_commands::{
@@ -52,6 +57,7 @@ use host_commands::{
 
 pub const RPC_DEADLINE_HEADER_NAME: &str = "x-tabularis-deadline-ms";
 pub const RPC_CANCELLATION_HEADER_NAME: &str = "x-tabularis-cancellation-id";
+pub const RPC_WINDOW_HEADER_NAME: &str = "x-tabularis-window-id";
 
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
@@ -152,6 +158,7 @@ pub(crate) struct RpcAccessPolicy {
     pub mcp_host_configuration: bool,
     pub server_file_browser_roots: Arc<[PathBuf]>,
     pub connection_policy: ManagedConnectionPolicy,
+    pub access_scope: AccessScope,
     /// Scrubs credentials from error text in managed mode.
     pub secret_redactor: SecretRedactor,
 }
@@ -162,6 +169,7 @@ impl Default for RpcAccessPolicy {
             mcp_host_configuration: false,
             server_file_browser_roots: Arc::default(),
             connection_policy: ManagedConnectionPolicy::standalone(),
+            access_scope: AccessScope::Instance,
             secret_redactor: SecretRedactor::default(),
         }
     }
@@ -201,6 +209,14 @@ enum RpcCommand {
     Plugin(PluginRpcCommand),
     Operational(OperationalRpcCommand),
     McpHost(McpHostRpcCommand),
+    WriteUnlock(WriteUnlockRpcCommand),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WriteUnlockRpcCommand {
+    Grant,
+    Lock,
+    Status,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -272,6 +288,7 @@ enum AiRpcCommand {
     ClearActivity,
     ListPendingApprovals,
     DecidePendingApproval,
+    PreviewPendingApproval,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -380,13 +397,19 @@ enum PersistenceRpcCommand {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum QueryRpcCommand {
     ReleaseSession,
+    CommitSession,
+    RollbackSession,
+    OpenTransactions,
     Execute,
     PluginReadOnly,
     ExecuteBatch,
+    ExecuteTransactionalBatch,
+    CancelTransactionalBatch,
     Count,
     Explain,
     GetServerNow,
     PreviewDml,
+    DeleteImpact,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -408,6 +431,8 @@ enum DatabaseObjectRpcCommand {
     GetDataTypes,
     MapInferredColumnTypes,
     ExecuteClipboardImport,
+    PreviewXlsxImport,
+    ExecuteXlsxImport,
 
     GetViewDefinition,
     CreateView,
@@ -438,6 +463,10 @@ enum DatabaseObjectRpcCommand {
     DropDbUser,
     SetDbUserPassword,
     ApplyDbUserPrivileges,
+    ListServerSessions,
+    ListServerSessionWaits,
+    CancelServerSession,
+    TerminateServerSession,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -636,6 +665,13 @@ struct AiApprovalDecisionRequest {
     approval_id: String,
     decision: String,
     reason: Option<String>,
+    edited_query: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AiApprovalPreviewRequest {
+    approval_id: String,
     edited_query: Option<String>,
 }
 
@@ -1043,6 +1079,8 @@ struct RoutineCallRequest {
     routine_type: String,
     args: Vec<RoutineCallArg>,
     schema: Option<String>,
+    database: Option<String>,
+    identity_args: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1161,6 +1199,24 @@ struct DbUserTargetRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateDbUserRequest {
+    connection_id: String,
+    user: String,
+    host: String,
+    password: String,
+    #[serde(default)]
+    login: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ServerSessionTargetRequest {
+    connection_id: String,
+    session_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DbUserPasswordRequest {
     connection_id: String,
     user: String,
@@ -1175,6 +1231,8 @@ struct ApplyDbUserPrivilegesRequest {
     user: String,
     host: String,
     database: Option<String>,
+    #[serde(default)]
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -1212,6 +1270,8 @@ struct ExecuteQueryRequest {
     page: Option<u32>,
     schema: Option<String>,
     session_id: Option<String>,
+    #[serde(default)]
+    manual_commit: bool,
     database: Option<String>,
 }
 
@@ -1227,6 +1287,17 @@ struct PreviewDmlChangesRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewDeleteImpactRequest {
+    connection_id: String,
+    table: String,
+    schema: Option<String>,
+    database: Option<String>,
+    rows: Vec<crate::application::delete_impact::RowIdentity>,
+    force: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExecuteQueryBatchRequest {
     connection_id: String,
     queries: Vec<String>,
@@ -1235,6 +1306,19 @@ struct ExecuteQueryBatchRequest {
     schema: Option<String>,
     batch_id: Option<String>,
     session_id: Option<String>,
+    #[serde(default)]
+    manual_commit: bool,
+    database: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExecuteTransactionalBatchRequest {
+    connection_id: String,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
     database: Option<String>,
 }
 
@@ -1593,8 +1677,10 @@ struct RpcError {
     request_id: String,
 }
 
+#[derive(Debug)]
 enum InvocationError {
     Forbidden(&'static str),
+    TenantAccessDenied,
     InvalidPayload(String),
     Application(ApplicationError),
 }
@@ -1646,6 +1732,30 @@ impl RpcDispatcher {
         body: Bytes,
         session_id: Option<uuid::Uuid>,
         granted_authorization: AuthorizationLevel,
+    ) -> Response {
+        self.dispatch_with_principal(
+            command_name,
+            request_id,
+            headers,
+            body,
+            session_id,
+            granted_authorization,
+            None,
+        )
+        .await
+    }
+
+    /// Runs one RPC for a session holding `granted_authorization` and optional tenant `principal`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn dispatch_with_principal(
+        &self,
+        command_name: &str,
+        request_id: RequestId,
+        headers: &HeaderMap,
+        body: Bytes,
+        session_id: Option<uuid::Uuid>,
+        granted_authorization: AuthorizationLevel,
+        principal: Option<AuthenticatedPrincipal>,
     ) -> Response {
         let Some(command) = RpcCommand::parse(command_name) else {
             return failure(
@@ -1758,11 +1868,211 @@ impl RpcDispatcher {
             authorization: granted_authorization,
             session_id,
             lease: RequestLease::new(concurrency_permit),
+            principal: principal.clone(),
+            grant_epoch: None,
         };
         let scrub_context = context.clone();
-        let invocation = self.invoke(command, context, &body, granted_authorization);
-        match tokio::time::timeout(deadline, invocation).await {
+        let caller =
+            session_id.map(|id| crate::application::read_only::Caller::web(id, window_id(headers)));
+
+        let result = if self.access_policy.access_scope.is_tenant() {
+            let Some(principal) = principal else {
+                return tenant_denial(request_id.0);
+            };
+            let targets = match tenant_policy::resolve_targets(
+                self.application.as_ref(),
+                command,
+                &context,
+                &body,
+            )
+            .await
+            {
+                Ok(targets) => targets,
+                Err(InvocationError::TenantAccessDenied) => return tenant_denial(request_id.0),
+                Err(InvocationError::InvalidPayload(message)) => {
+                    return failure(
+                        StatusCode::BAD_REQUEST,
+                        "INVALID_REQUEST",
+                        message,
+                        None,
+                        request_id.0,
+                    );
+                }
+                Err(InvocationError::Forbidden(message)) => {
+                    return failure(
+                        StatusCode::FORBIDDEN,
+                        "FORBIDDEN",
+                        message.to_string(),
+                        None,
+                        request_id.0,
+                    );
+                }
+                Err(InvocationError::Application(error)) => {
+                    let error = self.scrub_error(scrub_context, error).await;
+                    return failure(
+                        metadata.application_error_status,
+                        metadata.application_error_code,
+                        error.message,
+                        error.details,
+                        request_id.0,
+                    );
+                }
+            };
+            match targets {
+                None => {
+                    let invocation = async {
+                        match caller {
+                            Some(caller) => {
+                                crate::application::read_only::scope(
+                                    caller,
+                                    self.invoke(command, context, &body, granted_authorization),
+                                )
+                                .await
+                            }
+                            None => {
+                                self.invoke(command, context, &body, granted_authorization)
+                                    .await
+                            }
+                        }
+                    };
+                    tokio::time::timeout(deadline, invocation).await
+                }
+                Some(targets) => {
+                    let Some(grant_store) = self.application.access_grants() else {
+                        return tenant_denial(request_id.0);
+                    };
+                    let Some(_sid) = session_id else {
+                        return tenant_denial(request_id.0);
+                    };
+                    let conn_ids: Vec<String> =
+                        targets.iter().map(|t| t.connection_id.clone()).collect();
+                    let dispatcher = self.clone();
+                    let body_owned = body.clone();
+                    #[cfg(test)]
+                    let req_id_for_hook = request_id.0.clone();
+                    let principal_for_task = principal.clone();
+                    let grant_store_for_task = grant_store.clone();
+                    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+                    let mut task_ctx = context;
+                    let join_handle = tokio::spawn(async move {
+                        let Ok(registration) = ready_rx.await else {
+                            return Err(InvocationError::TenantAccessDenied);
+                        };
+                        #[cfg(test)]
+                        grant_store_for_task
+                            .run_test_hook(
+                                &req_id_for_hook,
+                                crate::application::access_control::TenantHookPoint::BeforeAdmission,
+                            )
+                            .await;
+                        let Some(admitted_epoch) = grant_store_for_task.admit_task(
+                            &registration,
+                            &principal_for_task,
+                            &targets,
+                        ) else {
+                            return Err(InvocationError::TenantAccessDenied);
+                        };
+                        #[cfg(test)]
+                        grant_store_for_task
+                            .run_test_hook(
+                                &req_id_for_hook,
+                                crate::application::access_control::TenantHookPoint::AfterAdmission,
+                            )
+                            .await;
+                        if registration.is_cancelled() {
+                            return Err(InvocationError::TenantAccessDenied);
+                        }
+                        task_ctx.grant_epoch = Some(admitted_epoch);
+                        let run = async {
+                            match caller {
+                                Some(caller) => {
+                                    crate::application::read_only::scope(
+                                        caller,
+                                        dispatcher.invoke(
+                                            command,
+                                            task_ctx,
+                                            &body_owned,
+                                            granted_authorization,
+                                        ),
+                                    )
+                                    .await
+                                }
+                                None => {
+                                    dispatcher
+                                        .invoke(
+                                            command,
+                                            task_ctx,
+                                            &body_owned,
+                                            granted_authorization,
+                                        )
+                                        .await
+                                }
+                            }
+                        };
+                        let outcome = crate::application::query_sessions::scope_grant_epoch(
+                            Some(admitted_epoch),
+                            run,
+                        )
+                        .await;
+                        #[cfg(test)]
+                        grant_store_for_task
+                            .run_test_hook(
+                                &req_id_for_hook,
+                                crate::application::access_control::TenantHookPoint::BeforeResultCheck,
+                            )
+                            .await;
+                        if !grant_store_for_task.check_result(&principal_for_task, &targets) {
+                            return Err(InvocationError::TenantAccessDenied);
+                        }
+                        outcome
+                    });
+                    let registration =
+                        grant_store.register_task(principal, conn_ids, join_handle.abort_handle());
+                    let _ = ready_tx.send(registration);
+                    let abort_on_timeout = join_handle.abort_handle();
+                    match tokio::time::timeout(deadline, join_handle).await {
+                        Ok(Ok(res)) => Ok(res),
+                        Ok(Err(join_err)) if join_err.is_cancelled() => {
+                            Ok(Err(InvocationError::TenantAccessDenied))
+                        }
+                        Ok(Err(join_err)) => {
+                            log::error!(
+                                "Tenant-scoped RPC task panicked (request_id={}): {join_err}",
+                                request_id.0
+                            );
+                            Ok(Err(InvocationError::Application(ApplicationError::new(
+                                "Internal RPC execution error",
+                            ))))
+                        }
+                        Err(elapsed) => {
+                            abort_on_timeout.abort();
+                            Err(elapsed)
+                        }
+                    }
+                }
+            }
+        } else {
+            let invocation = async {
+                match caller {
+                    Some(caller) => {
+                        crate::application::read_only::scope(
+                            caller,
+                            self.invoke(command, context, &body, granted_authorization),
+                        )
+                        .await
+                    }
+                    None => {
+                        self.invoke(command, context, &body, granted_authorization)
+                            .await
+                    }
+                }
+            };
+            tokio::time::timeout(deadline, invocation).await
+        };
+
+        match result {
             Ok(Ok(data)) => success(data),
+            Ok(Err(InvocationError::TenantAccessDenied)) => tenant_denial(request_id.0),
             Ok(Err(InvocationError::Forbidden(message))) => failure(
                 StatusCode::FORBIDDEN,
                 "FORBIDDEN",
@@ -2086,6 +2396,14 @@ impl RpcDispatcher {
                     .await
                     .map_err(InvocationError::Application)
             }
+            RpcCommand::WriteUnlock(command) => {
+                let (connection_id, unlock) =
+                    decode_write_unlock(command, body).map_err(InvocationError::InvalidPayload)?;
+                self.application
+                    .temporary_write(context, connection_id, unlock)
+                    .await
+                    .map_err(InvocationError::Application)
+            }
             RpcCommand::McpHost(command) => {
                 let command = decode_mcp_host_command(command, body)
                     .map_err(InvocationError::InvalidPayload)?;
@@ -2216,6 +2534,7 @@ impl RpcCommand {
                 .or_else(|| PluginRpcCommand::parse(name).map(Self::Plugin))
                 .or_else(|| OperationalRpcCommand::parse(name).map(Self::Operational))
                 .or_else(|| McpHostRpcCommand::parse(name).map(Self::McpHost))
+                .or_else(|| WriteUnlockRpcCommand::parse(name).map(Self::WriteUnlock))
                 .or_else(|| ThemeRpcCommand::parse(name).map(Self::Theme))
                 .or_else(|| HostSettingsRpcCommand::parse(name).map(Self::HostSettings))
                 .or_else(|| UiStateRpcCommand::parse(name).map(Self::UiState)),
@@ -2264,6 +2583,11 @@ impl RpcCommand {
             Self::Query(_) => CommandMetadata {
                 authorization: AuthorizationLevel::Database,
                 application_error_code: "QUERY_FAILED",
+                application_error_status: StatusCode::CONFLICT,
+            },
+            Self::WriteUnlock(_) => CommandMetadata {
+                authorization: AuthorizationLevel::Database,
+                application_error_code: "WRITE_UNLOCK_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
             Self::Connection(command) => CommandMetadata {
@@ -2400,6 +2724,17 @@ impl McpHostRpcCommand {
     }
 }
 
+impl WriteUnlockRpcCommand {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "grant_temporary_writes" => Self::Grant,
+            "lock_temporary_writes" => Self::Lock,
+            "temporary_write_status" => Self::Status,
+            _ => return None,
+        })
+    }
+}
+
 impl OperationalRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
@@ -2485,6 +2820,7 @@ impl AiRpcCommand {
             "clear_ai_activity" => Self::ClearActivity,
             "list_pending_approvals" => Self::ListPendingApprovals,
             "decide_pending_approval" => Self::DecidePendingApproval,
+            "preview_pending_approval" => Self::PreviewPendingApproval,
             _ => return None,
         })
     }
@@ -2678,13 +3014,19 @@ impl QueryRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "release_query_session" => Self::ReleaseSession,
+            "commit_query_session" => Self::CommitSession,
+            "rollback_query_session" => Self::RollbackSession,
+            "get_open_transactions" => Self::OpenTransactions,
             "execute_query" => Self::Execute,
             "execute_plugin_read_only_query" => Self::PluginReadOnly,
             "execute_query_batch" => Self::ExecuteBatch,
+            "execute_transactional_batch" => Self::ExecuteTransactionalBatch,
+            "cancel_transactional_batch" => Self::CancelTransactionalBatch,
             "count_query" => Self::Count,
             "explain_query_plan" => Self::Explain,
             "get_server_now" => Self::GetServerNow,
             "preview_dml_changes" => Self::PreviewDml,
+            "preview_delete_impact" => Self::DeleteImpact,
             _ => return None,
         })
     }
@@ -2714,6 +3056,8 @@ impl DatabaseObjectRpcCommand {
             "get_data_types" => Self::GetDataTypes,
             "map_inferred_column_types" => Self::MapInferredColumnTypes,
             "execute_clipboard_import" => Self::ExecuteClipboardImport,
+            "preview_xlsx_import" => Self::PreviewXlsxImport,
+            "execute_xlsx_import" => Self::ExecuteXlsxImport,
             "get_view_definition" => Self::GetViewDefinition,
             "create_view" => Self::CreateView,
             "alter_view" => Self::AlterView,
@@ -2743,6 +3087,10 @@ impl DatabaseObjectRpcCommand {
             "drop_db_user" => Self::DropDbUser,
             "set_db_user_password" => Self::SetDbUserPassword,
             "apply_db_user_privileges" => Self::ApplyDbUserPrivileges,
+            "list_server_sessions" => Self::ListServerSessions,
+            "list_server_session_waits" => Self::ListServerSessionWaits,
+            "cancel_server_session" => Self::CancelServerSession,
+            "terminate_server_session" => Self::TerminateServerSession,
             _ => return None,
         })
     }
@@ -2758,6 +3106,8 @@ impl DatabaseObjectRpcCommand {
                 | Self::DropDbUser
                 | Self::SetDbUserPassword
                 | Self::ApplyDbUserPrivileges
+                | Self::CancelServerSession
+                | Self::TerminateServerSession
         )
     }
 }
@@ -2991,6 +3341,13 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
                 edited_query: request.edited_query,
             }
         }
+        AiRpcCommand::PreviewPendingApproval => {
+            let request: AiApprovalPreviewRequest = decode_payload(body)?;
+            AiCommand::PreviewPendingApproval {
+                approval_id: request.approval_id,
+                edited_query: request.edited_query,
+            }
+        }
     })
 }
 
@@ -3042,15 +3399,21 @@ fn decode_database_transfer_command(
         }
         DatabaseTransferRpcCommand::PlanTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::PlanTableTransfer { request: request.request }
+            DatabaseTransferCommand::PlanTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::RunTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::RunTableTransfer { request: request.request }
+            DatabaseTransferCommand::RunTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::CancelTableTransfer => {
             let request: CancelTableTransferRequest = decode_payload(body)?;
-            DatabaseTransferCommand::CancelTableTransfer { transfer_id: request.transfer_id }
+            DatabaseTransferCommand::CancelTableTransfer {
+                transfer_id: request.transfer_id,
+            }
         }
         DatabaseTransferRpcCommand::PreviewTableImport => {
             let request: ReadTableSqlHeaderRequest = decode_payload(body)?;
@@ -3709,6 +4072,18 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 query_session_id: request.session_id,
             }
         }
+        QueryRpcCommand::CommitSession | QueryRpcCommand::RollbackSession => {
+            let request: ReleaseQuerySessionRequest = decode_payload(body)?;
+            QueryCommand::EndTransaction {
+                connection_id: request.connection_id,
+                query_session_id: request.session_id,
+                end: if command == QueryRpcCommand::CommitSession {
+                    TransactionEnd::Commit
+                } else {
+                    TransactionEnd::Rollback
+                },
+            }
+        }
         QueryRpcCommand::Execute => {
             let request: ExecuteQueryRequest = decode_payload(body)?;
             QueryCommand::Execute {
@@ -3718,6 +4093,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 page: request.page,
                 schema: request.schema,
                 query_session_id: request.session_id,
+                manual_commit: request.manual_commit,
                 database: request.database,
             }
         }
@@ -3738,8 +4114,33 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 page: request.page,
                 schema: request.schema,
                 query_session_id: request.session_id,
+                manual_commit: request.manual_commit,
                 batch_id: request.batch_id,
                 database: request.database,
+            }
+        }
+        QueryRpcCommand::ExecuteTransactionalBatch => {
+            let request: ExecuteTransactionalBatchRequest = decode_payload(body)?;
+            if let Some(request_id) = request.query_request_id.as_deref() {
+                validate_query_request_id(request_id)?;
+            }
+            QueryCommand::ExecuteTransactionalBatch {
+                connection_id: request.connection_id,
+                queries: request.queries,
+                schema: request.schema,
+                batch_id: request.batch_id,
+                query_request_id: request.query_request_id,
+                database: request.database,
+            }
+        }
+        QueryRpcCommand::CancelTransactionalBatch => {
+            let request: CancelQueryRequest = decode_payload(body)?;
+            if let Some(request_id) = request.query_request_id.as_deref() {
+                validate_query_request_id(request_id)?;
+            }
+            QueryCommand::CancelTransactionalBatch {
+                connection_id: request.connection_id,
+                query_request_id: request.query_request_id,
             }
         }
         QueryRpcCommand::Count => {
@@ -3768,6 +4169,12 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 connection_id: request.connection_id,
             }
         }
+        QueryRpcCommand::OpenTransactions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            QueryCommand::OpenTransactions {
+                connection_id: request.connection_id,
+            }
+        }
         QueryRpcCommand::PreviewDml => {
             let request: PreviewDmlChangesRequest = decode_payload(body)?;
             QueryCommand::PreviewDml {
@@ -3776,6 +4183,19 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 schema: request.schema,
                 database: request.database,
                 limit: request.limit,
+            }
+        }
+        QueryRpcCommand::DeleteImpact => {
+            let request: PreviewDeleteImpactRequest = decode_payload(body)?;
+            QueryCommand::DeleteImpact {
+                request: crate::application::delete_impact::DeleteImpactRequest {
+                    connection_id: request.connection_id,
+                    table: request.table,
+                    schema: request.schema,
+                    database: request.database,
+                    rows: request.rows,
+                    force: request.force.unwrap_or(false),
+                },
             }
         }
     })
@@ -3904,6 +4324,21 @@ fn decode_database_object_command(
             let request: ClipboardImportRpcRequest = decode_payload(body)?;
             DatabaseObjectCommand::ExecuteClipboardImport { req: request.req }
         }
+        DatabaseObjectRpcCommand::PreviewXlsxImport => {
+            let request: PreviewXlsxImportRpcRequest = decode_payload(body)?;
+            DatabaseObjectCommand::PreviewXlsxImport {
+                upload_token: request.upload_token,
+                sheet_name: request.sheet_name,
+                has_header_row: request.has_header_row,
+            }
+        }
+        DatabaseObjectRpcCommand::ExecuteXlsxImport => {
+            let request: ExecuteXlsxImportRpcRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ExecuteXlsxImport {
+                upload_token: request.upload_token,
+                req: request.req,
+            }
+        }
         DatabaseObjectRpcCommand::GetViewDefinition
         | DatabaseObjectRpcCommand::DropView
         | DatabaseObjectRpcCommand::RefreshMaterializedView => {
@@ -4008,6 +4443,8 @@ fn decode_database_object_command(
                 routine_type: request.routine_type,
                 args: request.args,
                 schema: request.schema,
+                database: request.database,
+                identity_args: request.identity_args,
             }
         }
         DatabaseObjectRpcCommand::GetRoutineCreateTemplate => {
@@ -4138,6 +4575,37 @@ fn decode_database_object_command(
                 connection_id: request.connection_id,
             }
         }
+        DatabaseObjectRpcCommand::ListServerSessions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ListServerSessions {
+                connection_id: request.connection_id,
+            }
+        }
+        DatabaseObjectRpcCommand::ListServerSessionWaits => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ListServerSessionWaits {
+                connection_id: request.connection_id,
+            }
+        }
+        DatabaseObjectRpcCommand::CancelServerSession
+        | DatabaseObjectRpcCommand::TerminateServerSession => {
+            let request: ServerSessionTargetRequest = decode_payload(body)?;
+            match command {
+                DatabaseObjectRpcCommand::CancelServerSession => {
+                    DatabaseObjectCommand::CancelServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                DatabaseObjectRpcCommand::TerminateServerSession => {
+                    DatabaseObjectCommand::TerminateServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
         DatabaseObjectRpcCommand::GetDbUserGrants
         | DatabaseObjectRpcCommand::GetDbUserPrivileges
         | DatabaseObjectRpcCommand::DropDbUser => {
@@ -4165,22 +4633,23 @@ fn decode_database_object_command(
                 _ => unreachable!(),
             }
         }
-        DatabaseObjectRpcCommand::CreateDbUser | DatabaseObjectRpcCommand::SetDbUserPassword => {
+        DatabaseObjectRpcCommand::CreateDbUser => {
+            let request: CreateDbUserRequest = decode_payload(body)?;
+            DatabaseObjectCommand::CreateDbUser {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
+                login: request.login,
+            }
+        }
+        DatabaseObjectRpcCommand::SetDbUserPassword => {
             let request: DbUserPasswordRequest = decode_payload(body)?;
-            if command == DatabaseObjectRpcCommand::CreateDbUser {
-                DatabaseObjectCommand::CreateDbUser {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
-            } else {
-                DatabaseObjectCommand::SetDbUserPassword {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
+            DatabaseObjectCommand::SetDbUserPassword {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
             }
         }
         DatabaseObjectRpcCommand::ApplyDbUserPrivileges => {
@@ -4190,6 +4659,7 @@ fn decode_database_object_command(
                 user: request.user,
                 host: request.host,
                 database: request.database,
+                schema: request.schema,
                 table: request.table,
                 privileges: request.privileges,
                 grant: request.grant,
@@ -4783,6 +5253,71 @@ fn request_deadline(headers: &HeaderMap) -> Result<Duration, String> {
     Ok(deadline)
 }
 
+fn window_id(headers: &HeaderMap) -> String {
+    let Some(value) = headers.get(RPC_WINDOW_HEADER_NAME) else {
+        return "session".to_string();
+    };
+    let Ok(value) = value.to_str() else {
+        return "session".to_string();
+    };
+    if value.is_empty()
+        || value.len() > 80
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return "session".to_string();
+    }
+    value.to_string()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WriteUnlockGrantRequest {
+    connection_id: String,
+    minutes: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WriteUnlockLockRequest {
+    connection_id: String,
+    rollback: bool,
+}
+
+fn decode_write_unlock(
+    command: WriteUnlockRpcCommand,
+    body: &[u8],
+) -> Result<(String, crate::application::read_only::WriteUnlockCommand), String> {
+    match command {
+        WriteUnlockRpcCommand::Grant => {
+            let request: WriteUnlockGrantRequest = decode_payload(body)?;
+            Ok((
+                request.connection_id,
+                crate::application::read_only::WriteUnlockCommand::Grant {
+                    minutes: request.minutes,
+                },
+            ))
+        }
+        WriteUnlockRpcCommand::Lock => {
+            let request: WriteUnlockLockRequest = decode_payload(body)?;
+            Ok((
+                request.connection_id,
+                crate::application::read_only::WriteUnlockCommand::Lock {
+                    rollback: request.rollback,
+                },
+            ))
+        }
+        WriteUnlockRpcCommand::Status => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            Ok((
+                request.connection_id,
+                crate::application::read_only::WriteUnlockCommand::Status,
+            ))
+        }
+    }
+}
+
 fn cancellation_id(headers: &HeaderMap) -> Result<Option<String>, String> {
     let Some(value) = headers.get(RPC_CANCELLATION_HEADER_NAME) else {
         return Ok(None);
@@ -4841,6 +5376,16 @@ pub(crate) fn managed_denial(denial: PolicyDenial, request_id: String) -> Respon
         denial.code(),
         "This connection is managed by an administrator and cannot be changed here".to_string(),
         Some(serde_json::json!({ "action": denial.action.as_str() })),
+        request_id,
+    )
+}
+
+pub(crate) fn tenant_denial(request_id: String) -> Response {
+    failure(
+        StatusCode::FORBIDDEN,
+        TENANT_ACCESS_DENIED,
+        "Access to this resource is not granted for the current user and tenant".to_string(),
+        None,
         request_id,
     )
 }
@@ -4950,6 +5495,21 @@ struct MapInferredTypesRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ClipboardImportRpcRequest {
     req: crate::clipboard_import::ClipboardImportRequest,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewXlsxImportRpcRequest {
+    upload_token: String,
+    sheet_name: Option<String>,
+    has_header_row: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExecuteXlsxImportRpcRequest {
+    upload_token: String,
+    req: crate::application::xlsx_import::ExecuteXlsxImportRequest,
 }
 
 #[derive(Debug, Deserialize)]

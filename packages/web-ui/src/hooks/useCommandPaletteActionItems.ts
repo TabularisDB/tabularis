@@ -37,7 +37,12 @@ export function useCommandPaletteActionItems(
 
         const shortcutAvailable: Record<string, boolean> = {
             run_query_editor: !!focusContext?.inMonaco,
+            run_statement_and_advance: !!focusContext?.inMonaco,
             run_all_editor: !!focusContext?.inMonaco,
+            toggle_bookmark: !!focusContext?.inMonaco,
+            next_bookmark: !!focusContext?.inMonaco,
+            previous_bookmark: !!focusContext?.inMonaco,
+            clear_bookmarks: !!focusContext?.inMonaco,
             copy_selection: !focusContext?.inEditable,
             // `?` types a character in a text field instead of opening the overlay.
             show_shortcuts: !focusContext?.inEditable,

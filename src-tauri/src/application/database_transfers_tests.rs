@@ -170,7 +170,7 @@ async fn native_backup_negotiates_support_and_transfers_binary_without_sql_fallb
         &runtime,
         None,
         &path,
-        false,
+        "opaque-file.tmp",
         "native",
         &params,
         &params.driver,
@@ -272,7 +272,7 @@ async fn database_sql_plugin_transfers_whole_files_without_metadata_or_sql_split
         &runtime,
         None,
         &path,
-        false,
+        "database.sql",
         "test",
         &params,
         &params.driver,
@@ -331,7 +331,7 @@ async fn database_creation_never_falls_through_to_the_generic_importer() {
         &runtime,
         None,
         &path,
-        false,
+        "ordinary.sql",
         "test",
         &params,
         &params.driver,
@@ -504,6 +504,52 @@ fn streams_sql_statements_and_ignores_line_comments() {
 }
 
 #[test]
+fn bounds_each_statement_and_line_but_not_the_whole_script() {
+    // Each statement is 10 bytes plus a newline; the script is far over the limit.
+    let script = "SELECT 01;\n".repeat(50);
+    let mut stream = SqlStatementStream::with_limit(
+        BufReader::new(gzip_reader(Cursor::new(gzip(script.as_bytes())))),
+        11,
+    );
+    let mut statements = 0;
+    while let Some(statement) = stream.next_statement().unwrap() {
+        assert_eq!(statement, "SELECT 01;");
+        statements += 1;
+    }
+    assert_eq!(statements, 50);
+
+    let too_long: [(&str, &[u8]); 4] = [
+        ("comment without a newline", b"-- xxxxxxxxxxxxxxxxxxxx"),
+        ("comment line", b"-- xxxxxxxxxxxxxxxxxxxx\nSELECT 1;\n"),
+        ("one long line", b"SELECT 'xxxxxxxxxxxxxxxx';\n"),
+        ("statement over several lines", b"SELECT\n1,\n2,\n3,\n4;\n"),
+    ];
+    for (label, input) in too_long {
+        let mut stream = SqlStatementStream::with_limit(
+            BufReader::new(gzip_reader(Cursor::new(gzip(input)))),
+            11,
+        );
+        let error = loop {
+            match stream.next_statement() {
+                Ok(Some(_)) => continue,
+                Ok(None) => panic!("{label}: no error"),
+                Err(error) => break error,
+            }
+        };
+        assert!(
+            error.contains("exceeds the 11 byte import limit"),
+            "{label}: {error}"
+        );
+    }
+
+    let mut stream = SqlStatementStream::with_limit(Cursor::new(vec![b'S', 0xff, b';']), 11);
+    assert_eq!(
+        stream.next_statement().unwrap_err(),
+        "stream did not contain valid UTF-8"
+    );
+}
+
+#[test]
 fn reads_the_first_sql_file_from_a_zip_upload() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("database.zip");
@@ -516,12 +562,414 @@ fn reads_the_first_sql_file_from_a_zip_upload() {
     zip.write_all(b"SELECT 1;").unwrap();
     zip.finish().unwrap();
 
-    let (mut reader, extracted) =
-        create_sql_reader(File::open(path).unwrap(), true, directory.path()).unwrap();
+    let (mut reader, extracted) = create_sql_reader(
+        File::open(path).unwrap(),
+        ImportArchive::Zip,
+        false,
+        directory.path(),
+    )
+    .unwrap();
     assert!(extracted.is_some());
     let mut sql = String::new();
     reader.read_to_string(&mut sql).unwrap();
     assert_eq!(sql, "SELECT 1;");
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn test_runtime(directory: &Path) -> RuntimeContext {
+    RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            directory.into(),
+            directory.into(),
+        )),
+        Arc::new(RecordingEvents::default()),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    )
+}
+
+fn sqlite_params(directory: &Path) -> ConnectionParams {
+    File::create(directory.join("target.db")).unwrap();
+    ConnectionParams {
+        driver: "sqlite".into(),
+        database: crate::models::DatabaseSelection::Single(
+            directory.join("target.db").to_string_lossy().into_owned(),
+        ),
+        ..Default::default()
+    }
+}
+
+async fn sqlite_tables(params: &ConnectionParams) -> Vec<String> {
+    let pool = get_sqlite_pool(params).await.unwrap();
+    sqlx::query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>(0))
+        .collect()
+}
+
+fn leftover_import_files(directory: &Path) -> usize {
+    fs::read_dir(directory.join("database-import-jobs"))
+        .map(|entries| entries.count())
+        .unwrap_or(0)
+}
+
+const GZIP_SCRIPT: &[u8] = b"-- dump\nCREATE TABLE users (id INTEGER, name TEXT);\n\
+INSERT INTO users VALUES (1, 'Ann');\nINSERT INTO users VALUES (2, 'Bo');\n";
+
+#[tokio::test]
+async fn imports_a_gzip_compressed_script_while_decompressing_it() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(directory.path());
+    let params = sqlite_params(directory.path());
+    let path = directory.path().join("dump.SQL.GZ");
+    fs::write(&path, gzip(GZIP_SCRIPT)).unwrap();
+
+    execute_import(
+        &runtime,
+        None,
+        &path,
+        "dump.SQL.GZ",
+        "test",
+        &params,
+        "sqlite",
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+
+    let pool = get_sqlite_pool(&params).await.unwrap();
+    let names: Vec<String> = sqlx::query("SELECT name FROM users ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>(0))
+        .collect();
+    assert_eq!(names, ["Ann", "Bo"]);
+    assert_eq!(leftover_import_files(directory.path()), 0);
+}
+
+#[test]
+fn detects_gzip_by_extension_or_magic_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let compressed = directory.path().join("upload-token");
+    fs::write(&compressed, gzip(b"SELECT 1;")).unwrap();
+    let plain = directory.path().join("plain");
+    fs::write(&plain, b"SELECT 1;").unwrap();
+    let empty = directory.path().join("empty");
+    fs::write(&empty, b"").unwrap();
+    let one_byte = directory.path().join("one-byte");
+    fs::write(&one_byte, [0x1f]).unwrap();
+
+    assert_eq!(
+        detect_import_archive(&compressed, "dump.sql").unwrap(),
+        ImportArchive::Gzip
+    );
+    assert_eq!(
+        detect_import_archive(&plain, "dump.sql").unwrap(),
+        ImportArchive::None
+    );
+    assert_eq!(
+        detect_import_archive(&plain, "dump.sql.gz").unwrap(),
+        ImportArchive::Gzip
+    );
+    assert_eq!(
+        detect_import_archive(&plain, "Dump.ZIP").unwrap(),
+        ImportArchive::Zip
+    );
+    assert_eq!(
+        detect_import_archive(&empty, "empty.sql").unwrap(),
+        ImportArchive::None
+    );
+    assert_eq!(
+        detect_import_archive(&one_byte, "one.sql").unwrap(),
+        ImportArchive::None
+    );
+}
+
+#[test]
+fn reads_concatenated_gzip_members_as_one_script() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("dump.sql.gz");
+    let mut bytes = gzip(b"SELECT 1;\n");
+    bytes.extend(gzip("SELECT 'é';\n".as_bytes()));
+    fs::write(&path, bytes).unwrap();
+    let (mut reader, extracted) = create_sql_reader(
+        File::open(&path).unwrap(),
+        ImportArchive::Gzip,
+        false,
+        directory.path(),
+    )
+    .unwrap();
+    assert!(extracted.is_none());
+    let mut sql = String::new();
+    reader.read_to_string(&mut sql).unwrap();
+    assert_eq!(sql, "SELECT 1;\nSELECT 'é';\n");
+}
+
+#[tokio::test]
+async fn corrupt_or_truncated_gzip_fails_clearly_and_imports_nothing() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(directory.path());
+    let params = sqlite_params(directory.path());
+    let full = gzip(GZIP_SCRIPT);
+    let mut bad_checksum = full.clone();
+    let crc = bad_checksum.len() - 8;
+    bad_checksum[crc] ^= 0xff;
+    let cases: [(&str, Vec<u8>); 4] = [
+        (
+            "not gzip at all",
+            b"CREATE TABLE users (id INTEGER);".to_vec(),
+        ),
+        ("truncated", full[..full.len() - 12].to_vec()),
+        ("header only", full[..10].to_vec()),
+        ("bad checksum", bad_checksum),
+    ];
+    for (label, bytes) in cases {
+        let path = directory.path().join("dump.sql.gz");
+        fs::write(&path, bytes).unwrap();
+        let error = execute_import(
+            &runtime,
+            None,
+            &path,
+            "dump.sql.gz",
+            "test",
+            &params,
+            "sqlite",
+            None,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.contains("gzip archive is corrupt or truncated"),
+            "{label}: {error}"
+        );
+        assert!(sqlite_tables(&params).await.is_empty(), "{label}");
+        assert_eq!(leftover_import_files(directory.path()), 0, "{label}");
+    }
+}
+
+#[tokio::test]
+async fn plugin_whole_file_import_gets_the_decompressed_script_and_it_is_removed() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    use crate::drivers::sqlite::SqliteDriver;
+    let directory = tempfile::tempdir().unwrap();
+    let seen = Arc::new(StdMutex::new(Vec::<(String, String)>::new()));
+    let recorded = seen.clone();
+    let mut manifest = SqliteDriver::new().manifest().clone();
+    manifest.id = format!("gzip-plugin-{}", Uuid::new_v4());
+    manifest.is_builtin = false;
+    let params = ConnectionParams {
+        driver: manifest.id.clone(),
+        ..Default::default()
+    };
+    let drv = crate::plugins::driver::test_driver_with_manifest(manifest, move |request| {
+        match request.method.as_str() {
+            "get_database_sql_capabilities" => Ok(json!({
+                "format": "sql",
+                "native_backup": {"format": "packed", "extension": "pgz", "label": "Packed"},
+                "create_database": true,
+                "requires_empty_target": false,
+                "target_label": "Path"
+            })),
+            "import_database_sql" => {
+                let path = request.params["file_path"].as_str().unwrap().to_string();
+                let contents = fs::read(&path).unwrap();
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push((path, String::from_utf8_lossy(&contents).into_owned()));
+                Ok(json!({"statements": 3}))
+            }
+            method => panic!("unexpected {method}"),
+        }
+    });
+    crate::drivers::registry::register_driver(drv).await;
+    let runtime = test_runtime(directory.path());
+
+    let path = directory.path().join("dump.sql.gz");
+    fs::write(&path, gzip(GZIP_SCRIPT)).unwrap();
+    execute_import(
+        &runtime,
+        None,
+        &path,
+        "dump.sql.gz",
+        "test",
+        &params,
+        &params.driver,
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    // A native backup whose own format is gzip-based reaches the plugin untouched.
+    let native = directory.path().join("backup.pgz");
+    let native_bytes = gzip(b"opaque");
+    fs::write(&native, &native_bytes).unwrap();
+    execute_import(
+        &runtime,
+        None,
+        &native,
+        "backup.pgz",
+        "test",
+        &params,
+        &params.driver,
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    // A browser upload with a long name keeps its native extension, so the
+    // backup still reaches the plugin as the original compressed file.
+    let owner = Uuid::new_v4();
+    let long_name = format!("{}.pgz", "b".repeat(128));
+    let uploaded = super::super::file_transfers::FileTransferStore::new(directory.path())
+        .store_upload(
+            owner,
+            DATABASE_IMPORT_PURPOSE,
+            &long_name,
+            None,
+            futures::stream::iter([Ok::<_, std::io::Error>(bytes::Bytes::from(
+                native_bytes.clone(),
+            ))]),
+        )
+        .await
+        .unwrap();
+    assert!(
+        uploaded.file_name.ends_with(".pgz"),
+        "{}",
+        uploaded.file_name
+    );
+    let (upload_path, upload_name, claimed) = resolve_import_source(
+        &runtime,
+        ImportSource::SessionUpload {
+            owner,
+            token: uploaded.token,
+        },
+    )
+    .unwrap();
+    execute_import(
+        &runtime,
+        None,
+        &upload_path,
+        &upload_name,
+        "test",
+        &params,
+        &params.driver,
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    drop(claimed);
+    // A truncated archive fails before the plugin is called and leaves nothing behind.
+    let full = gzip(GZIP_SCRIPT);
+    fs::write(&path, &full[..full.len() - 12]).unwrap();
+    let error = execute_import(
+        &runtime,
+        None,
+        &path,
+        "dump.sql.gz",
+        "test",
+        &params,
+        &params.driver,
+        None,
+        true,
+    )
+    .await
+    .unwrap_err();
+    crate::drivers::registry::unregister_driver(&params.driver).await;
+
+    assert!(
+        error.contains("gzip archive is corrupt or truncated"),
+        "{error}"
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(seen[0].0.ends_with(".sql"), "{}", seen[0].0);
+    assert_eq!(seen[0].1, String::from_utf8_lossy(GZIP_SCRIPT));
+    assert!(!Path::new(&seen[0].0).exists());
+    assert_eq!(seen[1].0, native.to_string_lossy());
+    assert_eq!(seen[2].1, String::from_utf8_lossy(&native_bytes));
+    assert_eq!(leftover_import_files(directory.path()), 0);
+}
+
+#[tokio::test]
+async fn plugin_without_whole_file_import_streams_gzip_without_extracting_it() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    use crate::drivers::sqlite::SqliteDriver;
+    let directory = tempfile::tempdir().unwrap();
+    let jobs = directory.path().to_path_buf();
+    let executed = Arc::new(StdMutex::new(Vec::<(String, usize)>::new()));
+    let recorded = executed.clone();
+    let mut manifest = SqliteDriver::new().manifest().clone();
+    manifest.id = format!("streaming-plugin-{}", Uuid::new_v4());
+    manifest.is_builtin = false;
+    let params = ConnectionParams {
+        driver: manifest.id.clone(),
+        ..Default::default()
+    };
+    let drv = crate::plugins::driver::test_driver_with_manifest(manifest, move |request| {
+        match request.method.as_str() {
+            "get_database_sql_capabilities" => Ok(serde_json::Value::Null),
+            "execute_query" => {
+                let query = request.params["query"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push((query, leftover_import_files(&jobs)));
+                Ok(json!({"columns": [], "rows": [], "affected_rows": 1}))
+            }
+            method => panic!("a streamed gzip import must not call {method}"),
+        }
+    });
+    crate::drivers::registry::register_driver(drv).await;
+    let runtime = test_runtime(directory.path());
+    let path = directory.path().join("dump.sql.gz");
+    fs::write(&path, gzip(GZIP_SCRIPT)).unwrap();
+
+    let result = execute_import(
+        &runtime,
+        None,
+        &path,
+        "dump.sql.gz",
+        "test",
+        &params,
+        &params.driver,
+        None,
+        false,
+    )
+    .await;
+    crate::drivers::registry::unregister_driver(&params.driver).await;
+
+    result.unwrap();
+    let executed = executed.lock().unwrap();
+    assert_eq!(executed.len(), 3, "{executed:?}");
+    assert!(
+        executed[0].0.starts_with("CREATE TABLE users"),
+        "{executed:?}"
+    );
+    assert!(
+        executed.iter().all(|(_, files)| *files == 0),
+        "{executed:?}"
+    );
+    assert_eq!(leftover_import_files(directory.path()), 0);
 }
 
 #[test]
@@ -603,8 +1051,11 @@ async fn session_cleanup_only_aborts_jobs_owned_by_that_session() {
 }
 
 fn postgres_dialect() -> DumpDialect {
-    let pg = crate::drivers::postgres::PostgresDriver::new();
-    DumpDialect::from_capabilities("postgres", &pg.manifest().capabilities)
+    let caps = crate::drivers::driver_trait::DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Postgres),
+        ..Default::default()
+    };
+    DumpDialect::from_capabilities("postgresql", &caps)
 }
 
 fn column(name: &str, data_type: &str) -> TableColumn {

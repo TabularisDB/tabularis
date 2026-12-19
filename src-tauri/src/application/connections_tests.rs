@@ -1952,7 +1952,9 @@ fn collect_secret_values_keeps_other_passwords_when_one_profile_read_fails() {
         }),
     );
     let values = collect_secret_values(&runtime).unwrap();
-    assert!(values.iter().any(|value| value == "readable-profile-secret"));
+    assert!(values
+        .iter()
+        .any(|value| value == "readable-profile-secret"));
     assert!(values.iter().any(|value| value == "connection-secret"));
     assert!(!values.iter().any(|value| value == "failing-profile-secret"));
 }
@@ -3925,22 +3927,13 @@ fn update_group_racing_profile_delete_does_not_resurrect_the_profile() {
         "profile-secret".to_string(),
     )
     .unwrap();
-    let group = create_group(
-        &runtime,
-        &state,
-        "Projects".to_string(),
-        None,
-    )
-    .unwrap();
+    let group = create_group(&runtime, &state, "Projects".to_string(), None).unwrap();
     let group_id = group.id.clone();
     let renamed_group_id = group_id.clone();
     let writer_runtime = runtime.clone();
     let writer_state = Arc::clone(&state);
-    let (writer_result, delete_result) = run_profile_delete_after_writer_read(
-        &runtime,
-        &state,
-        profile.id.clone(),
-        move || {
+    let (writer_result, delete_result) =
+        run_profile_delete_after_writer_read(&runtime, &state, profile.id.clone(), move || {
             update_group(
                 &writer_runtime,
                 &writer_state,
@@ -3950,8 +3943,7 @@ fn update_group_racing_profile_delete_does_not_resurrect_the_profile() {
                 None,
             )
             .map(|_| ())
-        },
-    );
+        });
     assert_writer_and_profile_delete_both_apply(
         &runtime,
         &profile.id,
@@ -3990,11 +3982,8 @@ fn update_connection_tag_racing_profile_delete_does_not_resurrect_the_profile() 
     let edited_tag_id = tag_id.clone();
     let writer_runtime = runtime.clone();
     let writer_state = Arc::clone(&state);
-    let (writer_result, delete_result) = run_profile_delete_after_writer_read(
-        &runtime,
-        &state,
-        profile.id.clone(),
-        move || {
+    let (writer_result, delete_result) =
+        run_profile_delete_after_writer_read(&runtime, &state, profile.id.clone(), move || {
             update_connection_tag(
                 &writer_runtime,
                 &writer_state,
@@ -4002,8 +3991,7 @@ fn update_connection_tag_racing_profile_delete_does_not_resurrect_the_profile() 
                 "Staging".to_string(),
                 "#00ff00".to_string(),
             )
-        },
-    );
+        });
     assert_writer_and_profile_delete_both_apply(
         &runtime,
         &profile.id,
@@ -4046,11 +4034,8 @@ fn set_selected_databases_racing_profile_delete_does_not_resurrect_the_profile()
     let selected_connection_id = connection_id.clone();
     let writer_runtime = runtime.clone();
     let writer_state = Arc::clone(&state);
-    let (writer_result, delete_result) = run_profile_delete_after_writer_read(
-        &runtime,
-        &state,
-        profile.id.clone(),
-        move || {
+    let (writer_result, delete_result) =
+        run_profile_delete_after_writer_read(&runtime, &state, profile.id.clone(), move || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -4061,8 +4046,7 @@ fn set_selected_databases_racing_profile_delete_does_not_resurrect_the_profile()
                     &connection_id,
                     vec!["analytics".to_string(), "warehouse".to_string()],
                 ))
-        },
-    );
+        });
     assert_writer_and_profile_delete_both_apply(
         &runtime,
         &profile.id,
@@ -4076,10 +4060,7 @@ fn set_selected_databases_racing_profile_delete_does_not_resurrect_the_profile()
                 .expect("database selection must persist");
             assert_eq!(
                 connection.params.database,
-                DatabaseSelection::Multiple(vec![
-                    "analytics".to_string(),
-                    "warehouse".to_string()
-                ])
+                DatabaseSelection::Multiple(vec!["analytics".to_string(), "warehouse".to_string()])
             );
         },
     );
@@ -4110,12 +4091,10 @@ fn delete_connection_racing_profile_delete_does_not_resurrect_the_profile() {
     let deleted_connection_id = connection_id.clone();
     let writer_runtime = runtime.clone();
     let writer_state = Arc::clone(&state);
-    let (writer_result, delete_result) = run_profile_delete_after_writer_read(
-        &runtime,
-        &state,
-        profile.id.clone(),
-        move || delete_connection(&writer_runtime, &writer_state, &connection_id),
-    );
+    let (writer_result, delete_result) =
+        run_profile_delete_after_writer_read(&runtime, &state, profile.id.clone(), move || {
+            delete_connection(&writer_runtime, &writer_state, &connection_id)
+        });
     assert_writer_and_profile_delete_both_apply(
         &runtime,
         &profile.id,
@@ -4232,4 +4211,128 @@ fn provider_save_racing_a_profile_delete_keeps_the_link() {
         .recv_timeout(Duration::from_secs(5))
         .expect("delete should finish once the provider save releases the connections file lock");
     assert_profile_link_survives_racing_delete(&runtime, &profile.id, save_result, delete_result);
+}
+
+#[test]
+fn filter_connections_file_for_principal_filters_groups_tags_and_credential_profiles() {
+    use crate::application::{AccessGrant, AccessGrantStore, AuthenticatedPrincipal};
+    use crate::models::{ConnectionGroup, ConnectionTag, CredentialProfile};
+
+    let temp = tempfile::tempdir().unwrap();
+    let store = AccessGrantStore::empty();
+    store
+        .commit_upsert(
+            temp.path(),
+            AccessGrant {
+                tenant_id: "tenant-a".into(),
+                user_id: "alice".into(),
+                connection_id: "conn-a".into(),
+                allowed_databases: Some(vec!["app_prod".into()]),
+            },
+        )
+        .unwrap();
+
+    let mut params_a = connection_params("secret-a");
+    params_a.credential_profile_id = Some("prof-a".into());
+    params_a.database = DatabaseSelection::Multiple(vec!["app_prod".into(), "reporting".into()]);
+    let mut params_b = connection_params("secret-b");
+    params_b.credential_profile_id = Some("prof-b".into());
+
+    let mut file = ConnectionsFile {
+        connections: vec![
+            SavedConnection {
+                id: "conn-a".into(),
+                name: "Conn A".into(),
+                params: params_a,
+                plugin_secret_keys: Vec::new(),
+                managed: true,
+                group_id: Some("grp-child".into()),
+                sort_order: None,
+                detect_json_in_text_columns: None,
+                appearance: None,
+                tag_ids: Some(vec!["tag-a".into()]),
+                environment: None,
+            },
+            SavedConnection {
+                id: "conn-b".into(),
+                name: "Conn B".into(),
+                params: params_b,
+                plugin_secret_keys: Vec::new(),
+                managed: true,
+                group_id: Some("grp-bob".into()),
+                sort_order: None,
+                detect_json_in_text_columns: None,
+                appearance: None,
+                tag_ids: Some(vec!["tag-b".into()]),
+                environment: None,
+            },
+        ],
+        groups: vec![
+            ConnectionGroup {
+                id: "grp-root".into(),
+                name: "Root".into(),
+                parent_id: None,
+                sort_order: 0,
+                collapsed: false,
+            },
+            ConnectionGroup {
+                id: "grp-child".into(),
+                name: "Child".into(),
+                parent_id: Some("grp-root".into()),
+                sort_order: 1,
+                collapsed: false,
+            },
+            ConnectionGroup {
+                id: "grp-bob".into(),
+                name: "Bob".into(),
+                parent_id: None,
+                sort_order: 2,
+                collapsed: false,
+            },
+        ],
+        tags: vec![
+            ConnectionTag {
+                id: "tag-a".into(),
+                name: "Tag A".into(),
+                color: "#111111".into(),
+            },
+            ConnectionTag {
+                id: "tag-b".into(),
+                name: "Tag B".into(),
+                color: "#222222".into(),
+            },
+        ],
+        credential_profiles: vec![
+            CredentialProfile {
+                id: "prof-a".into(),
+                name: "Alice Profile".into(),
+                username: "alice_db".into(),
+            },
+            CredentialProfile {
+                id: "prof-b".into(),
+                name: "Bob Profile".into(),
+                username: "bob_db".into(),
+            },
+        ],
+    };
+
+    let alice = AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+    filter_connections_file_for_principal(&store, &alice, &mut file);
+
+    assert_eq!(file.connections.len(), 1);
+    assert_eq!(file.connections[0].id, "conn-a");
+    assert_eq!(
+        file.connections[0].params.database,
+        DatabaseSelection::Single("app_prod".into())
+    );
+    let group_ids: Vec<&str> = file.groups.iter().map(|g| g.id.as_str()).collect();
+    assert_eq!(group_ids, vec!["grp-root", "grp-child"]);
+    let tag_ids: Vec<&str> = file.tags.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(tag_ids, vec!["tag-a"]);
+    let profile_ids: Vec<&str> = file
+        .credential_profiles
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(profile_ids, vec!["prof-a"]);
 }

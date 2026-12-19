@@ -6,7 +6,7 @@ pub(crate) use connection_secret_writes::SecretWrites;
 
 use crate::models::{
     ConnectionAppearance, ConnectionGroup, ConnectionParams, ConnectionsFile, CredentialProfile,
-    SavedConnection, TestConnectionRequest,
+    DatabaseSelection, SavedConnection, TestConnectionRequest,
 };
 use crate::plugin_secrets::PluginSecretChanges;
 use crate::runtime::{state::ApplicationState, RuntimeContext};
@@ -25,7 +25,7 @@ const SSH_SECRET_SUFFIX: &str = "ssh";
 const SSH_PASSPHRASE_SUFFIX: &str = "ssh_passphrase";
 const CONNECTION_URI_SUFFIX: &str = "connection_uri";
 pub(crate) const DUPLICATE_APPROVAL_REQUIRES_ADMIN: &str =
-    "Copying a connection with an MCP query approval override requires local administrator authorization";
+    "Copying a connection with an MCP query policy override requires local administrator authorization";
 
 #[derive(Debug)]
 pub enum ConnectionCommand {
@@ -183,6 +183,16 @@ pub async fn execute_for_session(
     session_id: Option<Uuid>,
     command: ConnectionCommand,
 ) -> Result<Value, String> {
+    execute_for_principal(runtime, state, session_id, None, command).await
+}
+
+pub async fn execute_for_principal(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    session_id: Option<Uuid>,
+    principal: Option<&crate::application::AuthenticatedPrincipal>,
+    command: ConnectionCommand,
+) -> Result<Value, String> {
     match command {
         ConnectionCommand::SetSelectedDatabases {
             connection_id,
@@ -192,15 +202,32 @@ pub async fn execute_for_session(
             Ok(Value::Null)
         }
         ConnectionCommand::GetConnections => {
-            json(redacted_connections(load_file(runtime)?.connections))
+            let connections = redacted_connections(load_file(runtime)?.connections);
+            let connections = match principal {
+                Some(p) => state.access_grants.filter_connections(p, connections),
+                None => connections,
+            };
+            json(connections)
         }
         ConnectionCommand::GetConnectionById { id } => {
-            let connection = find_connection(&load_file(runtime)?, &id)?;
-            json(redact_connection(connection))
+            let connection = redact_connection(find_connection(&load_file(runtime)?, &id)?);
+            let connection = match principal {
+                Some(p) => state
+                    .access_grants
+                    .filter_connections(p, vec![connection])
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| crate::application::TENANT_ACCESS_DENIED.to_string())?,
+                None => connection,
+            };
+            json(connection)
         }
         ConnectionCommand::GetConnectionsWithGroups => {
             let mut file = load_file(runtime)?;
             file.connections = redacted_connections(file.connections);
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
             json(file)
         }
         ConnectionCommand::SaveConnection {
@@ -279,7 +306,13 @@ pub async fn execute_for_session(
             delete_icon(runtime.paths.data_dir(), &relative_path)?;
             Ok(Value::Null)
         }
-        ConnectionCommand::GetConnectionGroups => json(load_file(runtime)?.groups),
+        ConnectionCommand::GetConnectionGroups => {
+            let mut file = load_file(runtime)?;
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
+            json(file.groups)
+        }
         ConnectionCommand::CreateConnectionGroup { name, parent_id } => {
             json(create_group(runtime, state, name, parent_id)?)
         }
@@ -320,7 +353,13 @@ pub async fn execute_for_session(
             reorder_connections(runtime, state, connection_orders)?;
             Ok(Value::Null)
         }
-        ConnectionCommand::ListConnectionTags => json(load_file(runtime)?.tags),
+        ConnectionCommand::ListConnectionTags => {
+            let mut file = load_file(runtime)?;
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
+            json(file.tags)
+        }
         ConnectionCommand::CreateConnectionTag { name, color } => {
             json(create_connection_tag(runtime, state, name, color)?)
         }
@@ -375,7 +414,12 @@ pub async fn execute_for_session(
             json(manifest)
         }
         ConnectionCommand::GetActiveConnections => {
-            json(active_connections(state, session_id).await)
+            let active = active_connections(state, session_id).await;
+            let active = match principal {
+                Some(p) => state.access_grants.filter_connection_ids(p, active),
+                None => active,
+            };
+            json(active)
         }
         ConnectionCommand::RegisterActiveConnection { connection_id } => {
             register_active_connection(runtime, Some(state), session_id, connection_id).await;
@@ -408,6 +452,52 @@ pub fn load_connections(path: &Path) -> Result<Vec<SavedConnection>, String> {
     crate::persistence::load_connections(path)
 }
 
+fn filter_connections_file_for_principal(
+    grants: &crate::application::AccessGrantStore,
+    principal: &crate::application::AuthenticatedPrincipal,
+    file: &mut ConnectionsFile,
+) {
+    let connections = std::mem::take(&mut file.connections);
+    file.connections = grants.filter_connections(principal, connections);
+
+    let mut allowed_group_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .filter_map(|c| c.group_id.clone())
+        .collect();
+    // Retain ancestor groups of any referenced group.
+    let parent_by_id: std::collections::HashMap<String, Option<String>> = file
+        .groups
+        .iter()
+        .map(|g| (g.id.clone(), g.parent_id.clone()))
+        .collect();
+    let mut frontier: Vec<String> = allowed_group_ids.iter().cloned().collect();
+    while let Some(gid) = frontier.pop() {
+        if let Some(Some(parent)) = parent_by_id.get(&gid) {
+            if allowed_group_ids.insert(parent.clone()) {
+                frontier.push(parent.clone());
+            }
+        }
+    }
+    file.groups.retain(|g| allowed_group_ids.contains(&g.id));
+
+    let allowed_tag_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .flat_map(|c| c.tag_ids.iter().flatten())
+        .cloned()
+        .collect();
+    file.tags.retain(|t| allowed_tag_ids.contains(&t.id));
+
+    let allowed_profile_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .filter_map(|c| c.params.credential_profile_id.clone())
+        .collect();
+    file.credential_profiles
+        .retain(|p| allowed_profile_ids.contains(&p.id));
+}
+
 pub fn load_redacted_connections(path: &Path) -> Result<Vec<SavedConnection>, String> {
     load_connections(path).map(redacted_connections)
 }
@@ -417,9 +507,15 @@ pub(crate) fn saved_connection_driver(
     runtime: &RuntimeContext,
     connection_id: &str,
 ) -> Result<String, String> {
-    Ok(find_connection(&load_file(runtime)?, connection_id)?
-        .params
-        .driver)
+    Ok(saved_connection(runtime, connection_id)?.params.driver)
+}
+
+/// The saved connection record, without resolving secrets or tunnels.
+pub(crate) fn saved_connection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+) -> Result<SavedConnection, String> {
+    find_connection(&load_file(runtime)?, connection_id)
 }
 
 pub(crate) fn resolve_saved_connection_params(
@@ -432,13 +528,17 @@ pub(crate) fn resolve_saved_connection_params(
     let driver_id = saved.params.driver.clone();
     let plugin_secrets = load_plugin_secrets(runtime, &saved);
     let mut params = saved.params;
+    super::missing_database::apply_live_selection(runtime, connection_id, &mut params.database);
     super::read_only::prepare_params(&mut params);
     restore_secrets_for_connect(runtime, connection_id, &mut params)?;
     apply_credential_profile(runtime, &file, &mut params)?;
     params.extra.extend(plugin_secrets);
     params.connection_id = Some(connection_id.to_string());
-    let params =
+    let mut params =
         crate::application::tunnels::resolve_connection_params(runtime, &params, session_id)?;
+    // A blocking thread does not see the window scope. Query execution applies
+    // the grant again after `spawn_blocking` returns.
+    super::read_only::apply_active_unlock(runtime, connection_id, &mut params);
     Ok((driver_id, params))
 }
 
@@ -558,8 +658,7 @@ pub fn resolve_icon_asset(data_dir: &Path, relative_path: &str) -> Result<PathBu
 }
 
 fn load_file(runtime: &RuntimeContext) -> Result<ConnectionsFile, String> {
-    let file =
-        crate::persistence::load_connections_file(&runtime.paths.connections_file())?;
+    let file = crate::persistence::load_connections_file(&runtime.paths.connections_file())?;
     #[cfg(test)]
     connections_file_read_hooks::fire_after_connections_read_hook();
     Ok(file)
@@ -596,6 +695,11 @@ fn modify_connections_file<T>(
                 return Err(error);
             }
         };
+        #[cfg(test)]
+        if connections_file_read_hooks::take_write_failure(&path) {
+            writes.rollback(runtime);
+            return Err("failed to persist connections file".to_string());
+        }
         if let Err(error) = crate::persistence::write_connections_file(&path, &file) {
             writes.rollback(runtime);
             return Err(error);
@@ -1283,6 +1387,7 @@ fn save_connection(
 ) -> Result<SavedConnection, String> {
     let id = Uuid::new_v4().to_string();
     params.normalize_saved_approval();
+    params.normalize_saved_mcp_read_only_transaction();
     let environment = validate_environment(environment)?;
     let connection = modify_connections_file(runtime, state, |file, writes| {
         params.connection_id = None;
@@ -1454,6 +1559,10 @@ fn update_connection(
                 .or(existing.params.mcp_approval_mode)
                 .flatten()
                 .map(Some);
+            params.mcp_skip_read_only_transaction = params
+                .mcp_skip_read_only_transaction
+                .or(existing.params.mcp_skip_read_only_transaction);
+            params.normalize_saved_mcp_read_only_transaction();
             let environment = validate_environment(environment)?;
             params.connection_id = None;
             validate_credential_profile_reference(file, &id, &params)?;
@@ -1598,7 +1707,11 @@ fn duplicate_connection(
     let new_id = Uuid::new_v4().to_string();
     modify_connections_file(runtime, state, |file, writes| {
         let mut original = find_connection(file, id)?;
-        if !allow_approval_override && original.params.mcp_approval_mode.flatten().is_some() {
+        original.params.normalize_saved_mcp_read_only_transaction();
+        if !allow_approval_override
+            && (original.params.mcp_approval_mode.flatten().is_some()
+                || original.params.mcp_skip_read_only_transaction == Some(true))
+        {
             return Err(DUPLICATE_APPROVAL_REQUIRES_ADMIN.into());
         }
         for suffix in [
@@ -2016,6 +2129,7 @@ pub async fn disconnect_connection(
     };
 
     if !still_owned {
+        super::missing_database::clear_live_selection(runtime, connection_id);
         crate::health_check::unregister_connection(connection_id).await;
         if let Ok(saved) = find_connection(&load_file(runtime)?, connection_id) {
             if let Some(driver) = crate::drivers::registry::get_driver(&saved.params.driver).await {
@@ -2414,6 +2528,7 @@ fn json(value: impl Serialize) -> Result<Value, String> {
 #[cfg(test)]
 pub(crate) mod connections_file_read_hooks {
     use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
 
     thread_local! {
         static AFTER_READ_HOOK: RefCell<Option<Box<dyn FnOnce() + Send>>> = const { RefCell::new(None) };
@@ -2431,17 +2546,152 @@ pub(crate) mod connections_file_read_hooks {
             }
         });
     }
+
+    static FAIL_WRITES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn fail_next_write(path: &Path) {
+        FAIL_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(path.to_path_buf());
+    }
+
+    pub(crate) fn take_write_failure(path: &Path) -> bool {
+        let mut pending = FAIL_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(index) = pending.iter().position(|item| item == path) {
+            pending.remove(index);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[cfg(test)]
 #[path = "connections_tests.rs"]
 mod tests;
 
+fn database_selection_from_names(
+    mut databases: Vec<String>,
+    is_schema_based: bool,
+) -> DatabaseSelection {
+    if databases.len() == 1 && !is_schema_based {
+        DatabaseSelection::Single(databases.remove(0))
+    } else {
+        DatabaseSelection::Multiple(databases)
+    }
+}
+
+async fn schema_based_driver(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+) -> Result<bool, String> {
+    let driver = find_connection(&load_connections_snapshot(runtime)?, connection_id)?
+        .params
+        .driver;
+    Ok(crate::drivers::registry::get_driver(&driver)
+        .await
+        .map(|driver| driver.manifest().capabilities.schemas)
+        .unwrap_or(false))
+}
+
+/// Result of removing one database from the selection stored in the file.
+#[derive(Debug)]
+pub(crate) enum RemovedDatabase {
+    /// The name was removed from the selection that was stored at write time.
+    Applied {
+        removed_was_primary: bool,
+        persisted: bool,
+        error: Option<String>,
+    },
+    /// The stored selection no longer contains the name.
+    AlreadyAbsent,
+    /// Removing it left nothing. The saved record was not rewritten.
+    Emptied,
+}
+
+const SELECTION_UNCHANGED: &str = "selected database was not changed";
+
+/// Remove `missing` from the selection inside the connections-file lock.
+///
+/// The name is taken off the list read under that lock, not off a list
+/// computed earlier. Two concurrent drops therefore cannot write back a
+/// snapshot that still contains the other dropped database. When a previous
+/// prune failed to persist, that list is the reduced selection kept for the
+/// live session; the file still contains the database that was already
+/// dropped, and starting from the file would put it back. The reduced
+/// selection is remembered before the write, so a failed write still leaves
+/// recovery and health checks on the databases that remain.
+pub(crate) async fn remove_selected_database(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    connection_id: &str,
+    missing: &str,
+) -> Result<RemovedDatabase, String> {
+    let missing = missing.trim().to_string();
+    if missing.is_empty() {
+        return Ok(RemovedDatabase::AlreadyAbsent);
+    }
+    let is_schema_based = schema_based_driver(runtime, connection_id).await?;
+    let mut outcome = None;
+    let write = modify_connections_file(runtime, state, |file, _writes| {
+        let connection = file
+            .connections
+            .iter_mut()
+            .find(|connection| connection.id == connection_id)
+            .ok_or_else(|| "Connection not found".to_string())?;
+        let mut current = connection.params.database.clone();
+        super::missing_database::apply_live_selection(runtime, connection_id, &mut current);
+        let selected = current.as_vec();
+        if !selected.iter().any(|name| name == &missing) {
+            outcome = Some(RemovedDatabase::AlreadyAbsent);
+            return Err(SELECTION_UNCHANGED.to_string());
+        }
+        let removed_was_primary = current.primary() == missing;
+        let remaining: Vec<String> = selected
+            .into_iter()
+            .filter(|name| name != &missing)
+            .collect();
+        if remaining.is_empty() {
+            outcome = Some(RemovedDatabase::Emptied);
+            return Err(SELECTION_UNCHANGED.to_string());
+        }
+        let selection = database_selection_from_names(remaining, is_schema_based);
+        connection.params.database = selection.clone();
+        super::missing_database::remember_live_selection(runtime, connection_id, selection);
+        outcome = Some(RemovedDatabase::Applied {
+            removed_was_primary,
+            persisted: true,
+            error: None,
+        });
+        Ok(())
+    });
+    match write {
+        Ok(()) => Ok(outcome.unwrap_or(RemovedDatabase::AlreadyAbsent)),
+        Err(error) if error == SELECTION_UNCHANGED => {
+            Ok(outcome.unwrap_or(RemovedDatabase::AlreadyAbsent))
+        }
+        Err(error) => match outcome {
+            Some(RemovedDatabase::Applied {
+                removed_was_primary,
+                ..
+            }) => Ok(RemovedDatabase::Applied {
+                removed_was_primary,
+                persisted: false,
+                error: Some(error),
+            }),
+            _ => Err(error),
+        },
+    }
+}
+
 pub async fn set_selected_databases(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     connection_id: &str,
-    mut databases: Vec<String>,
+    databases: Vec<String>,
 ) -> Result<(), String> {
     if databases.is_empty() {
         return Err("Database selection cannot be empty".to_string());
@@ -2449,23 +2699,29 @@ pub async fn set_selected_databases(
     if databases.iter().any(|db| db.trim().is_empty()) {
         return Err("Database names cannot be empty".to_string());
     }
-    let driver = find_connection(&load_connections_snapshot(runtime)?, connection_id)?.params.driver;
-    let is_schema_based = crate::drivers::registry::get_driver(&driver)
-        .await
-        .map(|driver| driver.manifest().capabilities.schemas)
-        .unwrap_or(false);
-    let selection = if databases.len() == 1 && !is_schema_based {
-        crate::models::DatabaseSelection::Single(databases.remove(0))
-    } else {
-        crate::models::DatabaseSelection::Multiple(databases)
-    };
-    modify_connections_file(runtime, state, |file, _writes| {
+    let is_schema_based = schema_based_driver(runtime, connection_id).await?;
+    let selection = database_selection_from_names(databases, is_schema_based);
+    let mut displaced = None;
+    let written = modify_connections_file(runtime, state, |file, _writes| {
         let connection = file
             .connections
             .iter_mut()
             .find(|connection| connection.id == connection_id)
             .ok_or_else(|| "Connection not found".to_string())?;
+        // A failed prune keeps a reduced selection in memory. The user's list
+        // replaces it only once this write lands.
+        displaced = super::missing_database::take_live_selection(runtime, connection_id);
         connection.params.database = selection;
         Ok(())
-    })
+    });
+    if written.is_err() {
+        if let Some(previous) = displaced {
+            super::missing_database::restore_live_selection_if_absent(
+                runtime,
+                connection_id,
+                previous,
+            );
+        }
+    }
+    written
 }

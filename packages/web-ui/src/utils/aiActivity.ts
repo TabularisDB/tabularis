@@ -308,6 +308,16 @@ export function isDestructiveApproval(p: PendingApproval): boolean {
     return p.queryKind === 'write' || p.queryKind === 'ddl' || p.queryKind === 'unknown';
 }
 
+/// The edit an approval would send, or `undefined` when the request runs as
+/// it was made. A text typed and then locked away again is not an edit.
+export function approvalEdit(
+    p: PendingApproval,
+    editing: boolean,
+    editedQuery: string,
+): string | undefined {
+    return editing && editedQuery.trim() !== p.query.trim() ? editedQuery : undefined;
+}
+
 /// Connection shown to the approver: `connection / database` when the MCP
 /// caller picked a database other than the connection's default, so a write
 /// can't land somewhere the approver didn't expect.

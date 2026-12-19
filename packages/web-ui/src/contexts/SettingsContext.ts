@@ -54,6 +54,8 @@ export interface DriverMigrationRecord {
  * "forced" is a separate, later decision; the default everywhere is "opt-in". */
 export type MigrationMode = 'opt-in' | 'forced';
 
+export type ManualCommitCloseAction = 'ask' | 'commit' | 'rollback';
+
 export interface Settings {
     resultPageSize: number; // Changed from queryLimit to match backend config
     language: AppLanguage;
@@ -79,6 +81,7 @@ export interface Settings {
     connectionColorBar?: boolean;
     /** Default sort direction on the first column header click in the data grid: "asc" (default) or "desc". */
     defaultSortDirection?: DefaultSortDirection;
+    rememberTableLayout?: boolean;
     /** Font used for query result cells. A font name from AVAILABLE_FONTS, a custom family, or RESULT_FONT_INHERIT to follow the interface font. Default: "JetBrains Mono". */
     resultFontFamily?: string;
     aiEnabled: boolean;
@@ -145,6 +148,9 @@ export interface Settings {
     notifyLongQueries?: boolean;
     /** Minimum execution time in seconds before a finished query triggers a notification. Default: 20. */
     notifyLongQueriesThresholdSec?: number;
+    /** What closing a tab or disconnecting does with a Manual commit
+     * transaction that holds changes. Default: "ask". */
+    manualCommitCloseAction?: ManualCommitCloseAction;
     // SQL Formatter
     formatterKeywordCase?: 'upper' | 'lower' | 'preserve';
     formatterIndentStyle?: 'standard' | 'tabularLeft' | 'tabularRight';
@@ -170,6 +176,9 @@ export interface Settings {
     mcpOutputFormat?: 'json' | 'toon';
     mcpReadonlyDefault?: boolean;
     mcpReadonlyConnections?: string[];
+    mcpDisabledDefault?: boolean;
+    mcpDisabledConnections?: string[];
+    mcpAllowedConnections?: string[];
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
@@ -200,18 +209,6 @@ export interface Settings {
     columnMaskingPatterns?: string[];
     /** Per-connection `table.column` include/exclude overrides, keyed by connection id. */
     columnMaskingOverrides?: Record<string, {include?: string[]; exclude?: string[]}>;
-    // Built-in driver migration
-    /** Whether the user has dismissed the PostgreSQL-plugin migration banner.
-     * Absent/undefined → banner is eligible to show. Resurfaces automatically
-     * if a builtin-postgres connection appears that wasn't in
-     * `postgresPluginMigrationBannerDismissedFor` at dismissal time — the same
-     * "did-the-condition-change" gating `WhatsNewModal` uses for its own
-     * version comparison. */
-    postgresPluginMigrationBannerDismissed?: boolean;
-    /** Connection ids that existed (on the builtin driver) at the moment the
-     * banner was dismissed. A builtin connection id not in this list means the
-     * trigger condition changed since the dismissal, so the banner shows again. */
-    postgresPluginMigrationBannerDismissedFor?: string[];
     /** Append-only record of every connection migrated between built-in and
      * plugin drivers. Kept even after an undo. */
     driverMigrationHistory?: DriverMigrationRecord[];
@@ -269,6 +266,7 @@ export const DEFAULT_SETTINGS: Settings = {
     tabLayout: 'horizontal',
     connectionColorBar: false,
     defaultSortDirection: 'asc',
+    rememberTableLayout: true,
     resultFontFamily: 'JetBrains Mono',
     aiEnabled: false,
     aiInlineCompletionEnabled: false,
@@ -304,6 +302,7 @@ export const DEFAULT_SETTINGS: Settings = {
     safetyConfirmationDelayEnabled: false,
     notifyLongQueries: true,
     notifyLongQueriesThresholdSec: 20,
+    manualCommitCloseAction: 'ask',
     formatterKeywordCase: 'upper',
     formatterIndentStyle: 'standard',
     formatterTabWidth: 2,
@@ -323,6 +322,9 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpOutputFormat: 'json',
     mcpReadonlyDefault: false,
     mcpReadonlyConnections: [],
+    mcpDisabledDefault: false,
+    mcpDisabledConnections: [],
+    mcpAllowedConnections: [],
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,

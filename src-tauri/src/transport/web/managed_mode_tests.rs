@@ -400,6 +400,8 @@ async fn collected_secrets_include_every_stored_credential_kind() {
         authorization: AuthorizationLevel::Session,
         session_id: None,
         lease: Default::default(),
+        principal: None,
+        grant_epoch: None,
     };
     let values = server
         .application
@@ -628,6 +630,7 @@ fn options(
         allowed_origins: Vec::new(),
         allow_high_risk,
         connection_policy: policy,
+        access_scope: crate::application::AccessScope::Instance,
         server_file_browser_roots: Vec::new(),
         application: Arc::new(RuntimeApplicationApi::new(
             RuntimeContext::new(
@@ -668,11 +671,18 @@ async fn managed_only_refuses_to_start_with_high_risk_capabilities() {
 #[tokio::test]
 async fn managed_browser_cannot_replace_provisioned_database_selection() {
     let server = ManagedServer::start(ManagedConnectionPolicy::managed_only()).await;
-    let (status, body) = server.rpc("set_selected_databases", json!({
-        "connectionId": "file-1", "databases": ["another_tenant"]
-    })).await;
+    let (status, body) = server
+        .rpc(
+            "set_selected_databases",
+            json!({
+                "connectionId": "file-1", "databases": ["another_tenant"]
+            }),
+        )
+        .await;
     assert_eq!(status, 403);
     assert_eq!(body["error"]["code"], DENIED);
-    let file = crate::persistence::load_connections_file(&server._temp.path().join("connections.json")).unwrap();
+    let file =
+        crate::persistence::load_connections_file(&server._temp.path().join("connections.json"))
+            .unwrap();
     assert_eq!(file.connections[0].params.database.primary(), "app");
 }

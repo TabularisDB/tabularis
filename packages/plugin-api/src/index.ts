@@ -30,6 +30,7 @@ export {getHost, assertHostCompat} from './host';
 export {API_VERSION, MIN_HOST_VERSION} from './version';
 
 export {defineSlot} from './slots';
+export {defineDecoration} from './decorations';
 
 export type {
     SlotName,
@@ -40,6 +41,15 @@ export type {
     TypedSlotProps,
     UIExtensionDeclaration,
 } from './slots';
+
+export type {
+    DecorationSlotName,
+    DecorationContextMap,
+    TableDecorationContext,
+    DecorationResult,
+    DecorationResolver,
+    DecorationDefinition,
+} from './decorations';
 
 export type {
     PluginModalOptions,

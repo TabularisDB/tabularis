@@ -1,10 +1,16 @@
 import {invoke} from '@tauri-apps/api/core';
+import {getCurrentWindow} from '@tauri-apps/api/window';
 import {describe, expect, it, vi} from 'vitest';
 import {createPlatformCapabilityNegotiation} from '@/platform/capabilities';
 import {
     TauriPlatformCapabilities,
     type TauriPlatformOperations,
 } from '@/platform/tauriCapabilities';
+
+vi.mock('@tauri-apps/api/window', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@tauri-apps/api/window')>()),
+    getCurrentWindow: vi.fn(),
+}));
 
 const createOperations = (): TauriPlatformOperations => ({
     chooseInputPath: vi.fn(),
@@ -31,6 +37,7 @@ const createOperations = (): TauriPlatformOperations => ({
     setNativeWindowTheme: vi.fn(),
     setInterfaceScale: vi.fn().mockResolvedValue(undefined),
     setAppMenu: vi.fn().mockResolvedValue(undefined),
+    focusCurrentWindow: vi.fn().mockResolvedValue(undefined),
     getSystemIsDark: vi.fn().mockResolvedValue(false),
     listenForSystemThemeChanges: vi.fn().mockResolvedValue(vi.fn()),
     currentWindowLabel: vi.fn(() => 'main'),
@@ -62,6 +69,35 @@ describe('TauriPlatformCapabilities', () => {
         const operations = createOperations();
         await new TauriPlatformCapabilities(operations).setInterfaceScale(1.25);
         expect(operations.setInterfaceScale).toHaveBeenCalledWith(1.25);
+    });
+
+    it('delegates focusing the current window', async () => {
+        const operations = createOperations();
+        await new TauriPlatformCapabilities(operations).focusCurrentWindow();
+        expect(operations.focusCurrentWindow).toHaveBeenCalledOnce();
+    });
+
+    it('shows, unminimizes and focuses the current window in order', async () => {
+        const calls: string[] = [];
+        vi.mocked(getCurrentWindow).mockReturnValue({
+            show: async () => void calls.push('show'),
+            unminimize: async () => void calls.push('unminimize'),
+            setFocus: async () => void calls.push('setFocus'),
+        } as unknown as ReturnType<typeof getCurrentWindow>);
+
+        await new TauriPlatformCapabilities().focusCurrentWindow();
+
+        expect(calls).toEqual(['show', 'unminimize', 'setFocus']);
+    });
+
+    it('rejects instead of throwing when the current window is unavailable', async () => {
+        vi.mocked(getCurrentWindow).mockImplementation(() => {
+            throw new Error('no current window');
+        });
+
+        await expect(new TauriPlatformCapabilities().focusCurrentWindow()).rejects.toThrow(
+            'no current window',
+        );
     });
 
     it('normalizes Tauri input and save dialog paths as opaque references', async () => {

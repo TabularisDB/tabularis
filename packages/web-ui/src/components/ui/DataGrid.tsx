@@ -7,6 +7,7 @@ import React, {
     useMemo,
     useImperativeHandle,
     useContext,
+    useId,
 } from 'react';
 import {useTranslation} from 'react-i18next';
 import {isBooleanColumnType} from '@/utils/boolean';
@@ -48,6 +49,7 @@ import {
     Eye,
     EyeOff,
     Hash,
+    KeyRound,
     ListChecks,
     PencilLine,
     ArrowDownToLine,
@@ -62,6 +64,8 @@ import {
     PinOff,
     RotateCcw,
     Columns3,
+    ArrowLeft,
+    ArrowRight,
     Paintbrush,
 } from 'lucide-react';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
@@ -76,10 +80,11 @@ import {
     DATA_GRID_MIN_COLUMN_WIDTH,
     DATA_GRID_MAX_COLUMN_WIDTH,
     formatCellValue,
-    getColumnSortState,
+    getColumnSortInfo,
     calculateSelectionRange,
     toggleSetValue,
     getResultValueType,
+    rowToRecord,
     buildPkMap,
     serializePkKey,
     resolveInsertionCellDisplay,
@@ -108,13 +113,14 @@ import {
     getFrozenFieldLayout,
     getRangeCursor,
     FROZEN_HEADER_CELL_CLASS,
+    focusEditorInput,
     summarizeSelection,
     countSelectionSummaryCandidateCells,
     MAX_SELECTION_SUMMARY_CELLS,
     estimateIdentityValueLength,
     MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH,
 } from '@/utils/dataGrid';
-import {isTypingTarget} from '@/utils/keyboardEvents';
+import {isTypingTarget, isTextCompositionKeyEvent, onActivationKey} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
 import {useSettings} from '@/hooks/useSettings';
 import {getNullDisplayLabel} from '@/utils/nullDisplay';
@@ -125,11 +131,16 @@ import {isBlobColumn, isBlobWireFormat} from '@/utils/blob';
 import {isJsonColumn, isJsonContent, isStructuredValue} from '@/utils/json';
 import {supportsEmptyString} from '@/utils/text';
 import {
+    canStageRows,
+    isTypedEditUnsupportedColumn,
     planBulkEdit,
+    planTypedEdit,
     resolveEditSelection,
+    resolveTypeEditTarget,
     type BulkEdit,
     type CellWrite,
     type EditSelection,
+    type TypedEditResult,
 } from '@/utils/bulkCellEdit';
 import {
     pickPrimaryForeignKeyByColumn,
@@ -151,6 +162,7 @@ import {
 import {isLinkString} from '@/utils/jsonValueDecorators';
 import {getDateInputMode, parseDateTime, formatDateTime} from '@/utils/dateInput';
 import {useRightSidebar} from '@/hooks/useRightSidebar';
+import {useGridTouch} from '@/hooks/useGridTouch';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useProductionGuard} from '@/hooks/useProductionGuard';
 import {
@@ -169,11 +181,11 @@ import {
     type SqlUpdateBlocker,
 } from '@/utils/clipboard';
 import {formatColumnNamesAsSqlList} from '@/utils/objectNameCopy';
-import {quoteIdentifier} from '@/utils/identifiers';
+import {isPostgresDialect, quoteIdentifier} from '@/utils/identifiers';
 import {buildExportFileName} from '@/utils/exportFileName';
 import {formatRowsForExport} from '@/utils/resultExport';
 import {downloadTextFile} from '@/utils/fileDownloads';
-import {DEFAULT_MASKING_PATTERNS, isColumnMasked} from '@/utils/columnMasking';
+import {useMaskedColumns} from '@/hooks/useMaskedColumns';
 import {
     NO_HIDDEN_COLUMNS,
     canHideColumns,
@@ -194,9 +206,13 @@ import {
 } from '@/utils/hiddenColumns';
 import type {PendingInsertion, TableColumn, ForeignKey} from '@/types/editor';
 import type {ResultCommands} from '@/types/commands';
-import {MemoRow, type RowCtx} from './DataGridRow';
+import {MemoRow, type EditorOpenReason, type RowCtx} from './DataGridRow';
 import {DataGridExpansionRow} from './DataGridCell';
-import {MemoTransposedRow, type TransposedRecord} from './DataGridTransposedRow';
+import {
+    MemoTransposedRow,
+    type TransposedLabelDrag,
+    type TransposedRecord,
+} from './DataGridTransposedRow';
 import {ColumnResizeHandle} from './ColumnResizeHandle';
 import {useLockedColumnResize} from '@/hooks/useLockedColumnResize';
 import {getFitColumnWidth} from '@/utils/columnResize';
@@ -206,9 +222,12 @@ import {SetCellsValueModal} from '@/components/modals/SetCellsValueModal';
 import {ConditionalFormattingModal} from '@/components/modals/ConditionalFormattingModal';
 import {useGridFormatRules} from '@/hooks/useGridFormatRules';
 import {compileFormatRules, getRowFormats} from '@/utils/conditionalFormatting';
+import {applyLayoutColumnWidths} from '@/utils/tableLayout';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {GridFindBar} from './GridFindBar';
+import {DuplicateKeysBar} from './DuplicateKeysBar';
 import {useGridFind} from '@/hooks/useGridFind';
+import {useDuplicateKeys} from '@/hooks/useDuplicateKeys';
 import {
     getFindCellText,
     getFindRowTexts,
@@ -226,11 +245,23 @@ const MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS = 250_000;
 /** Bound pending row records and changed-column entries inspected for the summary. */
 const MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS = 10_000;
 
+const COLUMN_DRAG_TYPE = 'application/x-tabularis-column';
+
+type ColumnDragHandlers = {
+    draggable?: boolean;
+    onMouseDown?: (e: React.MouseEvent) => void;
+    onDragStart?: (e: React.DragEvent) => void;
+    onDragOver?: (e: React.DragEvent) => void;
+    onDrop?: (e: React.DragEvent) => void;
+    onDragEnd?: () => void;
+};
+
 export interface DataGridCommandTarget {
     getResultCommands: () => ResultCommands;
     isEditing: () => boolean;
     /** Moves focus to the grid (its keyboard focus host). */
     focus: () => void;
+    focusSortButton: (columnIndex: number, columnName: string) => boolean;
 }
 
 interface DataGridProps {
@@ -295,7 +326,14 @@ interface DataGridProps {
     csvDelimiter?: string;
     csvIncludeHeaders?: boolean;
     sortClause?: string;
-    onSort?: (colName: string) => void;
+    onSort?: (colName: string, options?: {additive: boolean; keyboardColumnIndex?: number}) => void;
+    /**
+     * Scrolls to a record and focuses its first visible cell, as when Find lands on it (#1863).
+     * A new `id` asks again for the same row.
+     */
+    revealRowRequest?: {rowIndex: number; id: number} | null;
+    /** Called once the request has been carried out, so the parent can drop it. */
+    onRevealRowHandled?: () => void;
     readonly?: boolean;
     /**
      * Total rows in the full result set when known (server-side pagination).
@@ -314,6 +352,10 @@ interface DataGridProps {
     initialScrollTop?: number;
     /** Reports the scroll container's scrollTop on every scroll, so the caller can persist it. */
     onScrollTopChange?: (scrollTop: number) => void;
+    /** Horizontal scroll position to restore on mount, like `initialScrollTop`. */
+    initialScrollLeft?: number;
+    /** Reports the scroll container's scrollLeft on every scroll. */
+    onScrollLeftChange?: (scrollLeft: number) => void;
     /**
      * True when this mount is caused by a genuine new pending insertion, not
      * just a remount from switching tabs. The caller tracks this itself,
@@ -330,6 +372,20 @@ interface DataGridProps {
     /** Changes the hidden columns. The header menu offers hiding only with it. */
     onHiddenColumnsChange?: (hidden: ReadonlySet<number>) => void;
     /**
+     * Moves a column one place along the screen (#1709): `colIndex` is an index
+     * into `columns`, `delta` -1 for left (up when transposed) or 1 for right
+     * (down). The header menu offers moving only with it.
+     */
+    onMoveColumn?: (colIndex: number, delta: -1 | 1) => void;
+    /** Restores the result order of the columns. The header menu offers it only with it. */
+    onResetColumnOrder?: () => void;
+    /**
+     * Moves a column by dragging its header onto another (#1709): `colIndex` is
+     * an index into `columns`, `position` the place among the visible columns
+     * the column should land at. Headers are draggable only with it.
+     */
+    onMoveColumnTo?: (colIndex: number, position: number) => void;
+    /**
      * Transposed layout (#561): result columns render as rows and records as
      * columns. Display only: selection, editing and copy stay row-based.
      */
@@ -340,6 +396,11 @@ interface DataGridProps {
      * table tabs only.
      */
     conditionalFormatting?: boolean;
+    savedColumnWidths?: Readonly<Record<string, number>>;
+    onColumnWidthChange?: (columnName: string, width: number) => void;
+    onColumnWidthsReset?: () => void;
+    onResetLayout?: () => void;
+    layoutResetVersion?: number;
 }
 
 // Stable empty window for the record virtualizer while it is disabled.
@@ -413,6 +474,21 @@ const SQL_UPDATE_BLOCKER_REASONS: Record<SqlUpdateBlocker, string> = {
     'row-without-key-value': 'dataGrid.sqlUpdateRowWithoutKeyValue',
 };
 
+// The "last used" flags of every mounted grid. A grid that takes over without a
+// mouse click (a reveal, closing its find bar) clears the others, so a
+// document-level shortcut such as Ctrl/Cmd+A or Ctrl/Cmd+V only acts on one grid.
+interface GridActivity {
+    grid: {current: boolean};
+    paste: {current: boolean};
+}
+const mountedGrids = new Set<GridActivity>();
+function claimActiveGrid(own: GridActivity) {
+    for (const activity of mountedGrids) {
+        activity.grid.current = activity === own;
+        activity.paste.current = activity === own;
+    }
+}
+
 export const DataGrid = React.memo(function DataGrid({
     ref,
     columns,
@@ -458,17 +534,29 @@ export const DataGrid = React.memo(function DataGrid({
     csvIncludeHeaders = true,
     sortClause,
     onSort,
+    revealRowRequest,
+    onRevealRowHandled,
     readonly: readonlyProp,
     totalRows,
     hasMore,
     onCopyAllRows,
     initialScrollTop,
     onScrollTopChange,
+    initialScrollLeft,
+    onScrollLeftChange,
     scrollToNewInsertion,
     hiddenColumns: hiddenColumnsProp,
     onHiddenColumnsChange,
+    onMoveColumn,
+    onResetColumnOrder,
+    onMoveColumnTo,
     transposed = false,
     conditionalFormatting = false,
+    savedColumnWidths,
+    onColumnWidthChange,
+    onColumnWidthsReset,
+    onResetLayout,
+    layoutResetVersion = 0,
 }: DataGridProps) {
     const {t} = useTranslation();
     const client = useTabularisClient();
@@ -489,12 +577,16 @@ export const DataGrid = React.memo(function DataGrid({
         connectionData?.driver ??
         activeCapabilities ??
         activeDriver;
+    // Whether the column types come from a PostgreSQL dialect, where `point`
+    // and `polygon` are native types and not geometries.
+    const postgresDialect = isPostgresDialect(copyDriver);
     const activeSchema = schemaProp ?? globalActiveSchema;
     const guardProductionWrite = useProductionGuard();
     const {showAlert} = useAlert();
     const {showToast} = useToast();
     const {settings} = useSettings();
     const rightSidebar = useRightSidebar();
+    const rowEditorOwner = useId();
     const {
         count: jsonEditorCount,
         begin: beginJsonEdit,
@@ -513,25 +605,7 @@ export const DataGrid = React.memo(function DataGrid({
 
     // Sensitive-column masking (#485): display-only — copy/export keep the
     // real values; only the rendered grid masks them.
-    const maskingEnabled = settings.columnMaskingEnabled ?? true;
-    const maskingPatterns = settings.columnMaskingPatterns ?? DEFAULT_MASKING_PATTERNS;
-    const maskingOverrides = settings.columnMaskingOverrides;
-    const maskedColIndices = useMemo(() => {
-        const masked = new Set<number>();
-        if (!maskingEnabled) return masked;
-        columns.forEach((colName, index) => {
-            if (
-                isColumnMasked(colName, tableName, connectionId, {
-                    enabled: maskingEnabled,
-                    patterns: maskingPatterns,
-                    overrides: maskingOverrides,
-                })
-            ) {
-                masked.add(index);
-            }
-        });
-        return masked;
-    }, [maskingEnabled, maskingPatterns, maskingOverrides, columns, tableName, connectionId]);
+    const maskedColIndices = useMaskedColumns(columns, tableName, connectionId);
 
     // Reveal state is grid-local and resets with the result data: eye toggle
     // in the header reveals a whole column, eye on a cell reveals just it.
@@ -565,19 +639,15 @@ export const DataGrid = React.memo(function DataGrid({
         return connections.find((c) => c.id === connectionId)?.detect_json_in_text_columns === true;
     }, [connections, connectionId]);
 
-    const [contextMenu, setContextMenu] = useState<{
+    const [menuTarget, setContextMenu] = useState<{
         x: number;
         y: number;
-        row: unknown[];
         rowIndex: number;
         colIndex: number;
         colName: string;
-        mergedRow?: {
-            type: 'existing' | 'insertion';
-            rowData: unknown[];
-            displayIndex: number;
-            tempId?: string;
-        };
+        compact?: boolean;
+        trigger?: HTMLButtonElement;
+        mergedRow: MergedRow;
     } | null>(null);
     const [headerContextMenu, setHeaderContextMenu] = useState<{
         x: number;
@@ -587,6 +657,68 @@ export const DataGrid = React.memo(function DataGrid({
     } | null>(null);
     // Keep a logical endpoint: hiding a frozen field must not pin its successor.
     const [frozenThrough, setFrozenThrough] = useState<number | null>(null);
+    // The header being dragged and the one it is over (#1709).
+    const [columnDrag, setColumnDrag] = useState<{
+        colIndex: number;
+        overColIndex: number | null;
+    } | null>(null);
+    // A mouse press on the resize handle must resize, not start a drag.
+    const pressedResizeHandle = useRef(false);
+    // Dragging a header onto another moves the column there (#1709): it takes
+    // the place of the header it is dropped on, so it lands before it when
+    // moving left and after it when moving right.
+    const columnDragProps = useMemo(() => {
+        if (!onMoveColumnTo) return (): ColumnDragHandlers => ({});
+        return (colIndex: number): ColumnDragHandlers => ({
+            draggable: true,
+            onMouseDown: (e: React.MouseEvent) => {
+                pressedResizeHandle.current =
+                    e.target instanceof Element && e.target.closest('[role="separator"]') !== null;
+            },
+            onDragStart: (e: React.DragEvent) => {
+                if (pressedResizeHandle.current) {
+                    e.preventDefault();
+                    return;
+                }
+                e.dataTransfer.effectAllowed = 'move';
+                // Some browsers start no drag without data. A fixed marker under an
+                // own type: the column name stays out of reach of any drop target,
+                // and the column itself is identified by `columnDrag`, not by this.
+                e.dataTransfer.setData(COLUMN_DRAG_TYPE, 'column');
+                setColumnDrag({colIndex, overColIndex: null});
+            },
+            onDragOver: (e: React.DragEvent) => {
+                if (!columnDrag) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (columnDrag.overColIndex !== colIndex) {
+                    setColumnDrag({...columnDrag, overColIndex: colIndex});
+                }
+            },
+            onDrop: (e: React.DragEvent) => {
+                if (!columnDrag) return;
+                e.preventDefault();
+                const position = visibleColIndices.indexOf(colIndex);
+                if (colIndex !== columnDrag.colIndex && position >= 0) {
+                    onMoveColumnTo(columnDrag.colIndex, position);
+                }
+                setColumnDrag(null);
+            },
+            onDragEnd: () => setColumnDrag(null),
+        });
+    }, [onMoveColumnTo, columnDrag, visibleColIndices]);
+    // The transposed rows are memoized, so they get one object that only
+    // changes with the drag state.
+    const transposedLabelDrag = useMemo<TransposedLabelDrag>(
+        () => ({
+            onMouseDown: (e, i) => columnDragProps(i).onMouseDown?.(e),
+            onDragStart: (e, i) => columnDragProps(i).onDragStart?.(e),
+            onDragOver: (e, i) => columnDragProps(i).onDragOver?.(e),
+            onDrop: (e, i) => columnDragProps(i).onDrop?.(e),
+            onDragEnd: () => columnDragProps(0).onDragEnd?.(),
+        }),
+        [columnDragProps],
+    );
     const [columnStatsTarget, setColumnStatsTarget] = useState<{
         x: number;
         y: number;
@@ -601,6 +733,18 @@ export const DataGrid = React.memo(function DataGrid({
         colIndex: number;
         value: unknown;
         isRawSql?: boolean;
+        /**
+         * The cells a value typed into the grid applies to (#1692). When it is
+         * set the editor is a plain text input and the commit writes the whole
+         * selection instead of the single cell.
+         */
+        bulkSelection?: EditSelection;
+        /**
+         * Why the editor opened. Only a double click selects the value, so
+         * typing over it replaces it; Enter and F2 keep the caret where the
+         * browser puts it.
+         */
+        openReason?: EditorOpenReason;
     } | null>(null);
     const [expandedCellState, setExpandedCell] = useState<{
         rowIndex: number;
@@ -672,6 +816,11 @@ export const DataGrid = React.memo(function DataGrid({
     useEffect(() => {
         editingCellRef.current = editingCell;
     }, [editingCell]);
+    // `applyTypedEdit` is built next to the other bulk-edit code, further
+    // down; the ref lets the commit handler reach the current one.
+    const applyTypedEditRef = useRef<(text: string, selection: EditSelection) => TypedEditResult>(
+        () => ({ok: true, applied: 0}),
+    );
     const isGridEditing =
         !!editingCell ||
         !!expandedCell ||
@@ -709,6 +858,16 @@ export const DataGrid = React.memo(function DataGrid({
     const columnTypeMap = useMemo(() => {
         if (!columnMetadata) return null;
         return new Map(columnMetadata.map((col) => [col.name, col.data_type]));
+    }, [columnMetadata]);
+    // The full type of a column says more than its base type does
+    // (`geometry(Point,4326)`), which is what a geometry column takes.
+    const columnFullTypeMap = useMemo(() => {
+        if (!columnMetadata) return null;
+        return new Map(
+            columnMetadata.flatMap((col) =>
+                col.full_type ? ([[col.name, col.full_type]] as const) : [],
+            ),
+        );
     }, [columnMetadata]);
     const booleanTypeMap = useMemo(
         () =>
@@ -891,6 +1050,50 @@ export const DataGrid = React.memo(function DataGrid({
 
     const fksByColumn = useMemo(() => pickPrimaryForeignKeyByColumn(foreignKeys), [foreignKeys]);
 
+    const insertionOrder = useMemo(() => Object.keys(pendingInsertions ?? {}), [pendingInsertions]);
+    const previousInsertionLayout = useRef({order: insertionOrder, storedCount: data.length});
+    useLayoutEffect(() => {
+        const {order, storedCount} = previousInsertionLayout.current;
+        previousInsertionLayout.current = {order: insertionOrder, storedCount: data.length};
+        if (!order.length && !insertionOrder.length) return;
+        if (
+            storedCount === data.length &&
+            (order === insertionOrder ||
+                (order.length === insertionOrder.length &&
+                    order.every((tempId, index) => tempId === insertionOrder[index])))
+        )
+            return;
+
+        // Preserve stored row selections and resolve pending rows by tempId, not by old index.
+        const insertionIndices = new Map(insertionOrder.map((id, i) => [id, data.length + i]));
+        const remapped = new Set<number>();
+        for (const index of selectedRowIndices) {
+            if (index < storedCount) {
+                if (index < data.length) remapped.add(index);
+            } else {
+                const nextIndex = insertionIndices.get(order[index - storedCount]);
+                if (nextIndex !== undefined) remapped.add(nextIndex);
+            }
+        }
+        if (
+            remapped.size !== selectedRowIndices.size ||
+            [...remapped].some((index) => !selectedRowIndices.has(index))
+        ) {
+            updateSelection(remapped);
+        }
+
+        // Other transient UI is index-based and cannot be transferred to another row.
+        editingCellRef.current = null;
+        setEditingCell(null);
+        setExpandedCell(null);
+        setFocusedCell(null);
+        setCellRange(null);
+        setContextMenu(null);
+        setValuePromptSelection(null);
+        setLastSelectedRowIndex(null);
+        setRevealedCells(new Set());
+    }, [data.length, insertionOrder, selectedRowIndices, updateSelection]);
+
     // Merge existing rows with pending insertions
     const mergedRows = useMemo(() => {
         const rows: MergedRow[] = [];
@@ -985,7 +1188,7 @@ export const DataGrid = React.memo(function DataGrid({
     // column, Cmd/Ctrl+click toggles it, Shift+click range-selects from the
     // anchor. Sorting lives on the header's sort button.
     const handleColumnHeaderSelect = useCallback(
-        (index: number, event: React.MouseEvent) => {
+        (index: number, event: React.MouseEvent | React.KeyboardEvent) => {
             setFocusedCell(null);
             setCellRange(null);
             onForeignKeyHidePanel?.();
@@ -1002,6 +1205,10 @@ export const DataGrid = React.memo(function DataGrid({
                 setSelectedColIndices(new Set([index]));
                 setLastSelectedColIndex(index);
             }
+            // The grid takes the focus back from the header button, so the
+            // keyboard model — the arrows, and typing a value over the
+            // selected column (#1692) — carries on where the user left off.
+            parentRef.current?.focus({preventScroll: true});
         },
         [lastSelectedColIndex, updateSelection, onForeignKeyHidePanel],
     );
@@ -1067,21 +1274,139 @@ export const DataGrid = React.memo(function DataGrid({
         }
     }, [selectedRowIndices.size, mergedRows, updateSelection, onForeignKeyHidePanel]);
 
+    // Clear the ref together with the state: a commit later in the same
+    // event (e.g. the grid's Enter handler after commitEditWithValue) must
+    // see the edit as closed, not commit the value a second time.
+    const closeEditor = useCallback(() => {
+        editingCellRef.current = null;
+        setEditingCell(null);
+    }, []);
+
+    // The cell the editor last opened in. It tells a fresh editor from one the
+    // user is already typing in, so the text is selected once, not on every
+    // keystroke.
+    const openedEditorCellRef = useRef('');
+
+    // Only entering or switching the logical edit cell focuses the editor
+    // (#1734): a column resize, or any other layout change, must not re-run
+    // this, so a resize never closes the editor or takes the focus back.
+    const editingRowIndex = editingCell?.rowIndex;
+    const editingColIndex = editingCell?.colIndex;
+    const editingOpenReason = editingCell?.openReason;
+    useEffect(() => {
+        if (editingRowIndex === undefined || editingColIndex === undefined) {
+            openedEditorCellRef.current = '';
+            return;
+        }
+        const editorCell = `${editingRowIndex}:${editingColIndex}`;
+        const isFreshEditor = openedEditorCellRef.current !== editorCell;
+        openedEditorCellRef.current = editorCell;
+        // The editor may not be mounted yet: a virtualized cell is only
+        // rendered once the grid has scrolled to it. The focus follows the
+        // input, so the editor never stays open without a focused input.
+        return focusEditorInput(() => editInputRef.current, {
+            // Only a double click selects the value, so typing over it
+            // replaces it. Enter and F2 keep the caret where it was, and a
+            // typed value keeps the caret behind the text.
+            selection: isFreshEditor
+                ? editingOpenReason === 'doubleClick'
+                    ? 'all'
+                    : editingOpenReason === 'typed'
+                      ? 'end'
+                      : 'none'
+                : 'none',
+            // The focus itself never scrolls: the effect that keeps the editing
+            // cell visible does it, and it preserves the pinned axis of a
+            // frozen cell (#1152, #1734).
+            preventScroll: true,
+            // An editor whose cell is not rendered at all — a virtualized row
+            // that was scrolled away — would stay open without a focused
+            // input: close it instead. An editor that is rendered but has no
+            // text input (the Boolean checkbox) keeps its editor.
+            onGiveUp: () => {
+                const parent = parentRef.current;
+                const cell = parent?.querySelector(
+                    `td[data-row-index="${editingRowIndex}"][data-col-index="${editingColIndex}"]`,
+                );
+                if (!cell) closeEditor();
+            },
+        });
+    }, [editingRowIndex, editingColIndex, editingOpenReason, closeEditor]);
+
     const buildRowDataWithPending = useCallback(
         (rowArray: unknown[], isInsertion: boolean): Record<string, unknown> => {
-            const rowData: Record<string, unknown> = {};
-            columns.forEach((col, idx) => {
-                rowData[col] = rowArray[idx];
-            });
+            const rowData = rowToRecord(columns, rowArray);
             if (!isInsertion && pkIndexMaps.length > 0) {
                 const pkMapVal = buildPkMap(pkColumns!, rowArray, pkIndexMaps);
                 const pending = pendingChanges?.[serializePkKey(pkMapVal)]?.changes;
-                if (pending) Object.assign(rowData, pending);
+                if (pending) return {...rowData, ...pending};
             }
             return rowData;
         },
         [columns, pkIndexMaps, pkColumns, pendingChanges],
     );
+
+    const canEditRecord = useCallback(
+        (row: MergedRow) => {
+            if (readonlyProp || !tableName) return false;
+            if (row.type === 'insertion') return !!onPendingInsertionChange && !!row.tempId;
+            if (!onPendingChange || !pkColumns || pkIndexMaps.length === 0) return false;
+            const pk = buildPkMap(pkColumns, row.rowData, pkIndexMaps);
+            return !pendingDeletions?.[serializePkKey(pk)];
+        },
+        [
+            readonlyProp,
+            tableName,
+            onPendingInsertionChange,
+            onPendingChange,
+            pkColumns,
+            pkIndexMaps,
+            pendingDeletions,
+        ],
+    );
+
+    const resultColumnNames = useMemo(() => new Set(columns), [columns]);
+    const canEditRecordField = useCallback(
+        (colName: string) =>
+            resultColumnNames.has(colName) &&
+            !generatedColumns?.has(colName.toLowerCase()) &&
+            (!columnMetadata?.length || columnTypeMap?.has(colName)),
+        [resultColumnNames, generatedColumns, columnMetadata, columnTypeMap],
+    );
+    const hasRowEditorExtensionMetadata = useCallback(
+        (focusField: string | undefined) =>
+            !!columnTypeMap?.size &&
+            (focusField === undefined ||
+                (resultColumnNames.has(focusField) && !!columnTypeMap.get(focusField))),
+        [columnTypeMap, resultColumnNames],
+    );
+
+    const recordKey = useCallback(
+        (row: MergedRow) =>
+            row.type === 'insertion'
+                ? row.tempId
+                : pkColumns && pkIndexMaps.length
+                  ? serializePkKey(buildPkMap(pkColumns, row.rowData, pkIndexMaps))
+                  : undefined,
+        [pkColumns, pkIndexMaps],
+    );
+
+    const contextMenu = useMemo(() => {
+        if (!menuTarget || columns[menuTarget.colIndex] !== menuTarget.colName) return null;
+        const row = mergedRows[menuTarget.rowIndex];
+        if (!row || row.type !== menuTarget.mergedRow.type) return null;
+        // A refreshed query can return a different record with the same key.
+        const matches =
+            row.type === 'insertion'
+                ? row.tempId !== undefined && row.tempId === menuTarget.mergedRow.tempId
+                : row.rowData === menuTarget.mergedRow.rowData;
+        return matches ? {...menuTarget, row: row.rowData, mergedRow: row} : null;
+    }, [menuTarget, columns, mergedRows]);
+    const currentContextMenu = useRef(contextMenu);
+    useLayoutEffect(() => {
+        currentContextMenu.current = contextMenu;
+        if (menuTarget && !contextMenu) setContextMenu(null);
+    }, [contextMenu, menuTarget]);
 
     const pendingChangeColumnIndex = useMemo(() => {
         const columnNames = new Set<string>();
@@ -1141,6 +1466,7 @@ export const DataGrid = React.memo(function DataGrid({
         const values: unknown[] = [];
         const columnTypes: (string | undefined)[] = [];
         const rowPkValues: (string | null | undefined)[] = [];
+        const nullCountExclusions = new Set<number>();
         const selectedRows = Array.from(selectedRowIndices).filter(
             (rowIndex) => rowIndex >= 0 && rowIndex < mergedRows.length,
         );
@@ -1217,6 +1543,7 @@ export const DataGrid = React.memo(function DataGrid({
             if (!mergedRow || columnName === undefined) return;
 
             let value = mergedRow.rowData[colIndex];
+            let excludeFromNullCount = false;
             if (
                 mergedRow.type === 'existing' &&
                 pendingIdentityColumnNames.has(columnName) &&
@@ -1242,10 +1569,21 @@ export const DataGrid = React.memo(function DataGrid({
                         nullableColumns,
                     }).displayValue;
                 }
+            } else if (mergedRow.type === 'insertion') {
+                const resolved = resolveInsertionCellDisplay(value, {
+                    colName: columnName,
+                    autoIncrementColumns,
+                    defaultValueColumns,
+                    nullableColumns,
+                });
+                excludeFromNullCount =
+                    resolved.isAutoIncrementPlaceholder || resolved.isDefaultValuePlaceholder;
             }
 
+            const valueIndex = values.length;
             values.push(value);
             columnTypes.push(columnTypeMap?.get(columnName));
+            if (excludeFromNullCount) nullCountExclusions.add(valueIndex);
         };
 
         const hasSelectedRowInRange =
@@ -1295,7 +1633,9 @@ export const DataGrid = React.memo(function DataGrid({
         }
 
         if (identityWorkExceeded) return null;
-        return values.length >= 2 ? summarizeSelection(values, columnTypes) : null;
+        return values.length >= 2
+            ? summarizeSelection(values, columnTypes, nullCountExclusions)
+            : null;
     }, [
         cellRange,
         selectedRowIndices,
@@ -1315,25 +1655,89 @@ export const DataGrid = React.memo(function DataGrid({
         pendingChangeColumnIndex,
     ]);
 
-    // Keep the sidebar's onChangeRef always pointing at the latest logic.
-    // This avoids storing stale closures in context state.
-    useEffect(() => {
+    // Recheck the original record on refresh. Update permissions without replacing
+    // the opening snapshot (the compact form's draft is tied to that snapshot).
+    useLayoutEffect(() => {
         if (!rightSidebar.isOpen || rightSidebar.activePanel !== 'row-editor') return;
-        const currentRowIndex = rightSidebar.rowEditorData?.rowIndex;
-        if (currentRowIndex == null) return;
+        const editorData = rightSidebar.rowEditorData;
+        if (!editorData || editorData.owner !== rowEditorOwner) return;
+
+        const matches = (row: MergedRow) =>
+            (row.type === 'insertion') === editorData.isInsertion &&
+            recordKey(row) === editorData.recordKey;
+        // Use the original position only as a fast path: refreshes can move either kind of row.
+        const atIndex = mergedRows[editorData.rowIndex];
+        const mr =
+            editorData.recordKey === undefined
+                ? undefined
+                : atIndex && matches(atIndex)
+                  ? atIndex
+                  : mergedRows.find(matches);
+        const readOnly = !mr || !canEditRecord(mr);
+        const {focusField} = editorData;
+        // An untyped field preview must not acquire extensions mid-session, even
+        // if other fields had metadata at open time or the missing type arrives later.
+        const extensionsEnabled =
+            !readOnly &&
+            hasRowEditorExtensionMetadata(focusField) &&
+            (focusField === undefined ||
+                editorData.columns.some(({name, type}) => name === focusField && !!type));
+        // A metadata refresh can fail without invalidating an insertion's tempId.
+        // Keep known restrictions until current metadata identifies a writable field.
+        const editableFields = new Set<string>();
+        for (const {name, isGenerated} of editorData.columns) {
+            if ((columnMetadata?.length || !isGenerated) && canEditRecordField(name)) {
+                editableFields.add(name);
+            }
+        }
+        const fieldPermissionsChanged = editorData.columns.some(
+            ({name, isGenerated}) => !!isGenerated !== !editableFields.has(name),
+        );
+        if (
+            readOnly !== editorData.readOnly ||
+            extensionsEnabled !== editorData.extensionsEnabled ||
+            fieldPermissionsChanged
+        ) {
+            rightSidebar.updateRowEditorData({
+                readOnly,
+                extensionsEnabled,
+                columns: fieldPermissionsChanged
+                    ? editorData.columns.map((column) => ({
+                          ...column,
+                          isGenerated: !editableFields.has(column.name),
+                      }))
+                    : editorData.columns,
+            });
+        }
 
         rightSidebar.onChangeRef.current = (colName: string, value: unknown) => {
-            const mr = mergedRows[currentRowIndex];
-            if (!mr) return;
-            const isIns = mr.type === 'insertion';
-            if (isIns && onPendingInsertionChange && mr.tempId) {
-                onPendingInsertionChange(mr.tempId, colName, value);
-            } else if (!isIns && onPendingChange && pkColumns && pkIndexMaps.length > 0) {
-                const pkMapVal = buildPkMap(pkColumns, mr.rowData, pkIndexMaps);
-                onPendingChange(pkMapVal, colName, value);
+            if (!mr || readOnly || !editableFields.has(colName)) {
+                return false;
             }
+            if (mr.type === 'insertion' && mr.tempId && onPendingInsertionChange) {
+                onPendingInsertionChange(mr.tempId, colName, value);
+                return true;
+            }
+            if (mr.type === 'existing' && pkColumns && onPendingChange) {
+                onPendingChange(buildPkMap(pkColumns, mr.rowData, pkIndexMaps), colName, value);
+                return true;
+            }
+            return false;
         };
-    });
+    }, [
+        rightSidebar,
+        rowEditorOwner,
+        recordKey,
+        mergedRows,
+        canEditRecord,
+        canEditRecordField,
+        hasRowEditorExtensionMetadata,
+        columnMetadata,
+        onPendingInsertionChange,
+        onPendingChange,
+        pkColumns,
+        pkIndexMaps,
+    ]);
 
     // Close sidebar when this DataGrid unmounts (route change, tab switch)
     const rightSidebarRef = useRef(rightSidebar);
@@ -1342,25 +1746,23 @@ export const DataGrid = React.memo(function DataGrid({
         return () => {
             if (
                 rightSidebarRef.current.isOpen &&
-                rightSidebarRef.current.activePanel === 'row-editor'
+                rightSidebarRef.current.activePanel === 'row-editor' &&
+                rightSidebarRef.current.rowEditorData?.owner === rowEditorOwner
             ) {
                 rightSidebarRef.current.close();
             }
         };
-    }, []);
+    }, [rowEditorOwner]);
 
     // Unified handler for opening a row in the right sidebar
     const openInSidebar = useCallback(
-        (rowIndex: number, focusField?: string) => {
+        (rowIndex: number, focusField?: string, touchMode?: boolean, trigger?: HTMLElement) => {
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) return;
             const isInsertion = mergedRow.type === 'insertion';
             const rowData = buildRowDataWithPending(mergedRow.rowData, isInsertion);
             const originalRowData = !isInsertion
-                ? columns.reduce<Record<string, unknown>>((acc, col, idx) => {
-                      acc[col] = mergedRow.rowData[idx];
-                      return acc;
-                  }, {})
+                ? rowToRecord(columns, mergedRow.rowData)
                 : undefined;
 
             const colsMeta = columns.map((colName) => {
@@ -1370,16 +1772,23 @@ export const DataGrid = React.memo(function DataGrid({
                     type: meta?.data_type,
                     booleanType: meta?.full_type ?? meta?.data_type,
                     characterMaximumLength: meta?.character_maximum_length,
-                    isGenerated: meta?.is_generated,
+                    isGenerated: !canEditRecordField(colName),
                 };
             });
 
+            const readOnly = !canEditRecord(mergedRow);
             rightSidebar.openRowEditor({
+                owner: rowEditorOwner,
+                recordKey: recordKey(mergedRow),
+                returnFocusTo: () => (trigger?.isConnected ? trigger : parentRef.current),
+                touchMode,
+                readOnly,
+                extensionsEnabled: !readOnly && hasRowEditorExtensionMetadata(focusField),
                 rowData,
                 originalRowData,
                 rowIndex,
                 focusField,
-                focusTrigger: focusField ? ++focusTriggerRef.current : undefined,
+                focusTrigger: focusField === undefined ? undefined : ++focusTriggerRef.current,
                 isInsertion,
                 columns: colsMeta,
                 autoIncrementColumns,
@@ -1399,6 +1808,8 @@ export const DataGrid = React.memo(function DataGrid({
             buildRowDataWithPending,
             columns,
             columnMetadata,
+            canEditRecordField,
+            hasRowEditorExtensionMetadata,
             autoIncrementColumns,
             defaultValueColumns,
             nullableColumns,
@@ -1409,13 +1820,17 @@ export const DataGrid = React.memo(function DataGrid({
             activeSchema,
             database,
             rightSidebar.openRowEditor,
+            rowEditorOwner,
+            recordKey,
+            canEditRecord,
         ],
     );
 
     // Follow row selection: update sidebar when a single row is selected
     useEffect(() => {
         if (!rightSidebar.isOpen || rightSidebar.activePanel !== 'row-editor') return;
-        if (rightSidebar.isPinned) return;
+        if (rightSidebar.rowEditorData?.owner !== rowEditorOwner || rightSidebar.isPinned) return;
+        if (rightSidebar.rowEditorData.touchMode || rightSidebar.hasDraft) return;
         if (settings.rowEditorFollowSelection === false) return;
         if (selectedRowIndices.size !== 1) return;
 
@@ -1428,14 +1843,11 @@ export const DataGrid = React.memo(function DataGrid({
 
         const isInsertion = mergedRow.type === 'insertion';
         const rowData = buildRowDataWithPending(mergedRow.rowData, isInsertion);
-        const originalRowData = !isInsertion
-            ? columns.reduce<Record<string, unknown>>((acc, col, idx) => {
-                  acc[col] = mergedRow.rowData[idx];
-                  return acc;
-              }, {})
-            : undefined;
+        const originalRowData = !isInsertion ? rowToRecord(columns, mergedRow.rowData) : undefined;
 
         rightSidebar.updateRowEditorData({
+            recordKey: recordKey(mergedRow),
+            readOnly: !canEditRecord(mergedRow),
             rowData,
             originalRowData,
             rowIndex,
@@ -1448,7 +1860,13 @@ export const DataGrid = React.memo(function DataGrid({
         rightSidebar.isOpen,
         rightSidebar.activePanel,
         rightSidebar.isPinned,
+        rightSidebar.hasDraft,
         rightSidebar.rowEditorData?.rowIndex,
+        rightSidebar.rowEditorData?.owner,
+        rightSidebar.rowEditorData?.touchMode,
+        rowEditorOwner,
+        canEditRecord,
+        recordKey,
         rightSidebar.updateRowEditorData,
         settings.rowEditorFollowSelection,
         mergedRows,
@@ -1479,7 +1897,13 @@ export const DataGrid = React.memo(function DataGrid({
     }, [rightSidebar, selectedRowIndices, openInSidebar, readonlyProp, tableName]);
 
     const handleCellDoubleClick = useCallback(
-        (rowIndex: number, colIndex: number, value: unknown, directValue?: unknown) => {
+        (
+            rowIndex: number,
+            colIndex: number,
+            value: unknown,
+            directValue?: unknown,
+            openReason: EditorOpenReason = 'doubleClick',
+        ) => {
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) return;
 
@@ -1578,7 +2002,7 @@ export const DataGrid = React.memo(function DataGrid({
             }
 
             if (directValue !== undefined) {
-                editingCellRef.current = {rowIndex, colIndex, value: directValue};
+                editingCellRef.current = {rowIndex, colIndex, value: directValue, openReason};
                 setEditingCell(editingCellRef.current);
                 return true;
             }
@@ -1595,12 +2019,12 @@ export const DataGrid = React.memo(function DataGrid({
             if (doubleClickAction === 'sidebar') {
                 openInSidebar(rowIndex, colName);
             } else if (doubleClickAction === 'both') {
-                setEditingCell({rowIndex, colIndex, value: editValue});
+                setEditingCell({rowIndex, colIndex, value: editValue, openReason});
                 // Don't pass focusField — inline edit keeps focus, sidebar just scrolls
                 openInSidebar(rowIndex);
             } else {
                 // "inline" — default current behavior
-                setEditingCell({rowIndex, colIndex, value: editValue});
+                setEditingCell({rowIndex, colIndex, value: editValue, openReason});
             }
         },
         [
@@ -1624,19 +2048,51 @@ export const DataGrid = React.memo(function DataGrid({
 
     const isCommittingRef = useRef(false);
 
+    /**
+     * Submits the value typed into the grid to the whole selection (#1692).
+     * With `keepOpenOnError` the editor stays open and focused when the value
+     * doesn't fit the column's type, so it can be corrected.
+     *
+     * Returns whether the editor was closed.
+     */
+    const commitTypedEdit = useCallback(
+        (keepOpenOnError: boolean): boolean => {
+            const editingCell = editingCellRef.current;
+            if (!editingCell?.bulkSelection) return false;
+            const result = applyTypedEditRef.current(
+                String(editingCell.value ?? ''),
+                editingCell.bulkSelection,
+            );
+            if (!result.ok) {
+                if (!keepOpenOnError) {
+                    closeEditor();
+                    return true;
+                }
+                // The value doesn't fit: the editor stays open and focused, so
+                // the user can correct it.
+                editInputRef.current?.focus({preventScroll: true});
+                return false;
+            }
+            closeEditor();
+            return true;
+        },
+        [closeEditor],
+    );
+
     const handleEditCommit = useCallback(async () => {
-        // Clear the ref together with the state: a commit later in the same
-        // event (e.g. the grid's Enter handler after commitEditWithValue) must
-        // see the edit as closed, not commit the value a second time.
-        const closeEditor = () => {
-            editingCellRef.current = null;
-            setEditingCell(null);
-        };
         // Prevent multiple concurrent commits (e.g., from rapid blur events)
         if (isCommittingRef.current) return;
         const editingCell = editingCellRef.current;
         if (!editingCell || !tableName) {
             closeEditor();
+            return;
+        }
+
+        // A value typed into the grid applies to the whole selection (#1692).
+        // Leaving the editor submits it; a value that doesn't fit closes the
+        // editor with the error.
+        if (editingCell.bulkSelection) {
+            commitTypedEdit(false);
             return;
         }
 
@@ -1748,12 +2204,27 @@ export const DataGrid = React.memo(function DataGrid({
         t,
         guardProductionWrite,
         client,
+        closeEditor,
+        commitTypedEdit,
     ]);
 
     const handleKeyDown = useCallback(
         (e: React.KeyboardEvent) => {
             const editingCell = editingCellRef.current;
             if (e.key === 'Enter') {
+                // A value typed into the grid applies to a whole selection
+                // (#1692): Enter submits it and keeps the editor open when the
+                // value doesn't fit, so it can be corrected.
+                if (editingCell?.bulkSelection) {
+                    // An IME composition is confirmed with Enter, and the text
+                    // is not finished then: submitting it would stage the
+                    // partial text over the whole selection.
+                    if (isTextCompositionKeyEvent(e.nativeEvent)) return;
+                    if (commitTypedEdit(true)) {
+                        parentRef.current?.focus({preventScroll: true});
+                    }
+                    return;
+                }
                 handleEditCommit();
                 // The editor unmounts here, dropping focus to <body>. Hand it back to
                 // the grid so arrow-key navigation keeps working. Only for keyboard
@@ -1768,6 +2239,16 @@ export const DataGrid = React.memo(function DataGrid({
                 e.preventDefault(); // Prevent default tab behavior
 
                 if (!editingCell) return;
+
+                // A value typed into the grid applies to a whole selection
+                // (#1692): Tab submits it and stops there, instead of opening
+                // an editor on the next cell.
+                if (editingCell.bulkSelection) {
+                    if (commitTypedEdit(true)) {
+                        parentRef.current?.focus({preventScroll: true});
+                    }
+                    return;
+                }
 
                 // Commit current cell first
                 handleEditCommit();
@@ -1807,7 +2288,7 @@ export const DataGrid = React.memo(function DataGrid({
                 }
             }
         },
-        [handleEditCommit, mergedRows, visibleColIndices],
+        [handleEditCommit, commitTypedEdit, mergedRows, visibleColIndices],
     );
 
     // Commit a specific value in a single event, bypassing the editingCellRef
@@ -1844,6 +2325,11 @@ export const DataGrid = React.memo(function DataGrid({
 
     const coreRowModel = useMemo(() => getCoreRowModel(), []);
 
+    const sortClauseInfo = useMemo(
+        () => getColumnSortInfo(columns, sortClause, copyDriver),
+        [columns, sortClause, copyDriver],
+    );
+
     const tableColumns = React.useMemo(
         () =>
             columns.map((colName, index) =>
@@ -1853,7 +2339,8 @@ export const DataGrid = React.memo(function DataGrid({
                     // return columns with an empty name, which would otherwise crash the grid.
                     id: colName !== '' ? colName : `__unnamed_${index}__`,
                     header: () => {
-                        const sortState = getColumnSortState(colName, sortClause);
+                        const columnSortInfo = sortClauseInfo.byColumn.get(colName);
+                        const sortState = columnSortInfo?.direction ?? null;
                         const displaySortState: 'none' | 'asc' | 'desc' = sortState ?? 'none';
                         const sortAction = getSortButtonAction(
                             displaySortState,
@@ -1865,6 +2352,14 @@ export const DataGrid = React.memo(function DataGrid({
                                 : sortAction === 'desc'
                                   ? t('dataGrid.sortByDesc', {col: colName})
                                   : t('dataGrid.clearSort');
+                        const sortPriority = columnSortInfo?.priority ?? null;
+                        const priorityLabel =
+                            sortPriority !== null && sortClauseInfo.termCount >= 2
+                                ? t('dataGrid.sortPriority', {priority: sortPriority})
+                                : null;
+                        const accessibleSortButtonLabel = priorityLabel
+                            ? `${sortButtonLabel}, ${priorityLabel}`
+                            : sortButtonLabel;
                         // Column data type for the DataGrip-style header hover tooltip.
                         // Only populated when column metadata is present (i.e. table
                         // browse), not for arbitrary query results.
@@ -1889,32 +2384,40 @@ export const DataGrid = React.memo(function DataGrid({
                                     e.stopPropagation();
                                     handleColumnHeaderSelectRef.current(index, e);
                                 }}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        handleColumnHeaderSelectRef.current(
-                                            index,
-                                            e as unknown as React.MouseEvent,
-                                        );
-                                    }
-                                }}
+                                onKeyDown={onActivationKey(
+                                    (e: React.KeyboardEvent<HTMLDivElement>) =>
+                                        handleColumnHeaderSelectRef.current(index, e),
+                                )}
                                 title={hasMetadataTooltip ? undefined : t('dataGrid.selectColumn')}
                             >
                                 <span className="truncate">{colName}</span>
                                 {onSort && (
                                     <button
                                         type="button"
+                                        data-sort-column-index={index}
+                                        data-sort-column-name={colName}
                                         className="flex shrink-0 flex-col items-center justify-center cursor-pointer"
-                                        aria-label={sortButtonLabel}
+                                        aria-label={accessibleSortButtonLabel}
                                         title={
                                             // Suppress the native sort-hint title while the type
                                             // tooltip is shown, to avoid two overlapping tooltips.
-                                            hasMetadataTooltip ? undefined : sortButtonLabel
+                                            hasMetadataTooltip
+                                                ? undefined
+                                                : accessibleSortButtonLabel
                                         }
                                         onClick={(e) => {
                                             e.preventDefault();
                                             e.stopPropagation();
-                                            onSort(colName);
+                                            onSort(colName, {additive: e.shiftKey});
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key !== 'Enter' && e.key !== ' ') return;
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            onSort(colName, {
+                                                additive: e.shiftKey,
+                                                ...(e.shiftKey ? {keyboardColumnIndex: index} : {}),
+                                            });
                                         }}
                                     >
                                         {displaySortState === 'asc' && (
@@ -1928,6 +2431,14 @@ export const DataGrid = React.memo(function DataGrid({
                                                 size={14}
                                                 className="text-secondary/60 opacity-50 group-hover/header:opacity-100 transition-opacity"
                                             />
+                                        )}
+                                        {priorityLabel && (
+                                            <span
+                                                aria-hidden="true"
+                                                className="text-xs leading-none text-muted"
+                                            >
+                                                {sortPriority}
+                                            </span>
                                         )}
                                     </button>
                                 )}
@@ -1958,7 +2469,7 @@ export const DataGrid = React.memo(function DataGrid({
             columns,
             columnHelper,
             t,
-            sortClause,
+            sortClauseInfo,
             defaultSortDirection,
             onSort,
             columnTypeMap,
@@ -1974,8 +2485,15 @@ export const DataGrid = React.memo(function DataGrid({
     // document-level shortcuts (Cmd/Ctrl+A) only act on the active grid when
     // several grids are mounted (e.g. multi-result panels).
     const isActiveGridRef = useRef(false);
+    const gridActivity = useRef<GridActivity>({grid: isActiveGridRef, paste: isActiveGridPasteRef});
     const [parentViewport, setParentViewport] = useState({width: 0, height: 0});
     const {width: parentViewportWidth, height: parentViewportHeight} = parentViewport;
+    const gridTouch = useGridTouch(parentViewportWidth);
+    // Leave room for records even when a split pane is narrower than the default label.
+    const transposedFieldLabelWidth =
+        parentViewportWidth > 0
+            ? Math.min(TRANSPOSED_FIELD_LABEL_WIDTH, Math.floor(parentViewportWidth * 0.4))
+            : TRANSPOSED_FIELD_LABEL_WIDTH;
 
     // Results can start with no fields (and no scrollport). Observe the node
     // for as long as it is attached, not just on the DataGrid's first mount.
@@ -2003,8 +2521,9 @@ export const DataGrid = React.memo(function DataGrid({
     const handleScroll = useCallback(
         (e: React.UIEvent<HTMLDivElement>) => {
             onScrollTopChange?.(e.currentTarget.scrollTop);
+            onScrollLeftChange?.(e.currentTarget.scrollLeft);
         },
-        [onScrollTopChange],
+        [onScrollTopChange, onScrollLeftChange],
     );
 
     // Memoize table data to prevent unnecessary re-renders
@@ -2046,31 +2565,30 @@ export const DataGrid = React.memo(function DataGrid({
         enabled: transposed,
         // Records start after the sticky field-label column, and scrolling to
         // one must keep it clear of that column.
-        paddingStart: TRANSPOSED_FIELD_LABEL_WIDTH,
-        scrollPaddingStart: TRANSPOSED_FIELD_LABEL_WIDTH,
+        paddingStart: transposedFieldLabelWidth,
+        scrollPaddingStart: transposedFieldLabelWidth,
     });
     // The virtualizer that owns the records, i.e. the one to scroll to a row.
     const recordAxisVirtualizer = transposed ? recordVirtualizer : rowVirtualizer;
 
-    // Decide this grid's initial scroll position once, on mount (#823).
-    // scrollToNewInsertion wins outright when set, so a just-inserted row is
-    // always scrolled to instead of a restored offset from before. The ref
-    // guard (rather than an empty dep array) keeps this mount-only while
-    // still declaring its real dependencies. hasRenderedRows holds it off
-    // until the virtualizer has actually rendered rows: on the first commit
-    // it has none, the scroll container's height isn't measured yet, and a
-    // scroll attempted then just clamps to 0.
+    // Restore the initial offset once, after the virtualizer can scroll (#823).
+    // A new insertion takes precedence, including on an already-mounted grid.
     const hasSetInitialScrollRef = useRef(false);
+    const lastInsertionScrollCount = useRef<number | null>(null);
     const hasRenderedRows = recordAxisVirtualizer.getVirtualItems().length > 0;
     useLayoutEffect(() => {
-        if (hasSetInitialScrollRef.current || !hasRenderedRows) return;
-        hasSetInitialScrollRef.current = true;
+        if (!scrollToNewInsertion) lastInsertionScrollCount.current = null;
+        if (!hasRenderedRows) return;
         if (scrollToNewInsertion) {
-            if (tableRows.length > 0) {
+            hasSetInitialScrollRef.current = true;
+            if (lastInsertionScrollCount.current !== tableRows.length && tableRows.length > 0) {
+                lastInsertionScrollCount.current = tableRows.length;
                 recordAxisVirtualizer.scrollToIndex(tableRows.length - 1, {align: 'end'});
             }
             return;
         }
+        if (hasSetInitialScrollRef.current) return;
+        hasSetInitialScrollRef.current = true;
         if (initialScrollTop) {
             // Through the virtualizer, not the DOM node directly. Transposed,
             // the vertical axis isn't virtualized, so the node is scrolled.
@@ -2080,9 +2598,11 @@ export const DataGrid = React.memo(function DataGrid({
                 rowVirtualizer.scrollToOffset(initialScrollTop);
             }
         }
+        if (initialScrollLeft) parentRef.current?.scrollTo({left: initialScrollLeft});
     }, [
         scrollToNewInsertion,
         initialScrollTop,
+        initialScrollLeft,
         tableRows.length,
         rowVirtualizer,
         recordAxisVirtualizer,
@@ -2144,8 +2664,12 @@ export const DataGrid = React.memo(function DataGrid({
             const slot = renderedWidthIndices[index];
             if (slot === undefined) return;
             setLockedColumnWidths((prev) => (prev ? resizeLockedColumn(prev, slot, width) : prev));
+            const colName = columns[slot - 1];
+            if (colName !== undefined && onColumnWidthChange) {
+                onColumnWidthChange(colName, Math.round(width));
+            }
         },
-        [renderedWidthIndices],
+        [renderedWidthIndices, columns, onColumnWidthChange],
     );
     const {startResize, onResizeKeyDown, resizePreview, reconcileLayout} = useLockedColumnResize({
         tableRef,
@@ -2278,12 +2802,16 @@ export const DataGrid = React.memo(function DataGrid({
         );
         // A column hidden while measuring gets its width once it is shown.
         setLockedColumnWidths((prev) =>
-            mergeMeasuredColumnWidths(
-                prev,
-                columnLayoutKey,
-                tableColumns.length + 1,
-                renderedWidthIndices,
-                widths,
+            applyLayoutColumnWidths(
+                mergeMeasuredColumnWidths(
+                    prev,
+                    columnLayoutKey,
+                    tableColumns.length + 1,
+                    renderedWidthIndices,
+                    widths,
+                ),
+                columns,
+                savedColumnWidths,
             ),
         );
     }, [
@@ -2294,7 +2822,17 @@ export const DataGrid = React.memo(function DataGrid({
         hasRenderedRows,
         tableColumns.length,
         renderedWidthIndices,
+        columns,
+        savedColumnWidths,
     ]);
+
+    const prevLayoutResetVersionRef = useRef(layoutResetVersion);
+    useEffect(() => {
+        if (prevLayoutResetVersionRef.current !== layoutResetVersion) {
+            prevLayoutResetVersionRef.current = layoutResetVersion;
+            setLockedColumnWidths(null);
+        }
+    }, [layoutResetVersion]);
 
     // Double-clicking a resize handle fits that column to its header and the
     // loaded rows (#1295). Cells are measured on a canvas, so the table never
@@ -2380,12 +2918,11 @@ export const DataGrid = React.memo(function DataGrid({
             colName: string,
         ) => {
             e.preventDefault();
-            // Find the merged row corresponding to this DOM element
-            const mergedRow = mergedRows.find((mr) => mr.rowData === row);
+            const mergedRow = mergedRows[rowIndex];
+            if (!mergedRow || mergedRow.rowData !== row) return;
             setContextMenu({
                 x: e.clientX,
                 y: e.clientY,
-                row,
                 rowIndex,
                 colIndex,
                 colName,
@@ -2606,10 +3143,13 @@ export const DataGrid = React.memo(function DataGrid({
             contextMenu.rowIndex,
             isInsertion,
             contextMenu.mergedRow?.tempId,
-            readonlyProp ?? false,
+            !!readonlyProp ||
+                !canEditRecordField(contextMenu.colName) ||
+                (contextMenu.compact === true &&
+                    (!contextMenu.mergedRow || !canEditRecord(contextMenu.mergedRow))),
         );
         setContextMenu(null);
-    }, [contextMenu, openJsonViewerWindow, readonlyProp]);
+    }, [contextMenu, openJsonViewerWindow, readonlyProp, canEditRecordField, canEditRecord]);
 
     // Unified handler for setting cell values from context menu actions
     const setCellValue = useCallback(
@@ -3234,6 +3774,14 @@ export const DataGrid = React.memo(function DataGrid({
             getResultCommands,
             isEditing: () => isGridEditing || !!editingCellRef.current || isJsonEditing(),
             focus: () => parentRef.current?.focus({preventScroll: true}),
+            focusSortButton: (columnIndex, columnName) => {
+                const button = parentRef.current?.querySelector<HTMLButtonElement>(
+                    `button[data-sort-column-index="${columnIndex}"]`,
+                );
+                if (!button || button.dataset.sortColumnName !== columnName) return false;
+                button.focus({preventScroll: true});
+                return true;
+            },
         }),
         [getResultCommands, isGridEditing, isJsonEditing],
     );
@@ -3244,8 +3792,25 @@ export const DataGrid = React.memo(function DataGrid({
         setContextMenu(null);
     }, [contextMenu, copyCellValue]);
 
-    // Stages writes from paste, "Edit selection", or Find and Replace, and
-    // returns how many were staged. Existing rows require a usable identity.
+    // A result without a usable row identity can't be staged, exactly as the
+    // context menu reports it.
+    const canStageExistingRows = !!onPendingChange && !!pkColumns && pkIndexMaps.length > 0;
+
+    // What the grid can stage: an existing row needs a usable row identity, a
+    // pending insertion takes a value without one. The paste, the typed edit
+    // and the context menu share this, so they refuse the same rows.
+    const stagingCapability = useMemo(
+        () => ({
+            canStageExistingRows,
+            isInsertionRow: (rowIndex: number) => mergedRows[rowIndex]?.type === 'insertion',
+        }),
+        [canStageExistingRows, mergedRows],
+    );
+
+    // Stages writes from a paste, an "Edit selection" action, or Find and
+    // Replace, and returns how many were staged. Existing rows can only be
+    // staged when the grid can identify them: without a usable key (raw query
+    // results, keyless tables) only pending-insertion rows take a value.
     const stageCellWrites = useCallback(
         (writes: CellWrite[], source: 'paste-or-bulk' | 'replace' = 'paste-or-bulk'): number => {
             if (writes.length === 0) return 0;
@@ -3398,6 +3963,16 @@ export const DataGrid = React.memo(function DataGrid({
             }
             if (targets.length === 0) return;
 
+            // A row the grid cannot identify does not take a value: without a
+            // usable key only pending insertions do. A paste that reaches such
+            // a row is refused, like the other edit paths, instead of writing
+            // the rows it can and reporting that as the whole paste.
+            const targetRows = [...new Set(targets.map((target) => target.rowIndex))];
+            if (!canStageRows(targetRows, stagingCapability)) {
+                showToast(t('dataGrid.pasteNotEditable'), {kind: 'info'});
+                return;
+            }
+
             const applied = stageCellWrites(targets);
             if (applied > 0) {
                 showToast(t('dataGrid.pastedCells', {count: applied}), {
@@ -3420,27 +3995,34 @@ export const DataGrid = React.memo(function DataGrid({
             pkColumnSet,
             csvDelimiter,
             stageCellWrites,
+            stagingCapability,
             showToast,
             t,
         ],
     );
 
+    // Reads the values the grid shows (pending edits included) for the bulk
+    // edits, one row at a time.
+    const createBulkValueReader = useCallback(() => {
+        const rowValues = new Map<number, Record<string, unknown>>();
+        return (rowIndex: number, colIndex: number) => {
+            let row = rowValues.get(rowIndex);
+            if (!row) {
+                const mergedRow = mergedRows[rowIndex];
+                row = mergedRow
+                    ? buildRowDataWithPending(mergedRow.rowData, mergedRow.type === 'insertion')
+                    : {};
+                rowValues.set(rowIndex, row);
+            }
+            return row[columns[colIndex]];
+        };
+    }, [mergedRows, columns, buildRowDataWithPending]);
+
     // Applies an "Edit selection" action: plans the writes against the values
     // the grid shows (pending edits included) and stages them like a paste.
     const applyBulkEdit = useCallback(
         (edit: BulkEdit, selection: EditSelection) => {
-            const rowValues = new Map<number, Record<string, unknown>>();
-            const valueAt = (rowIndex: number, colIndex: number) => {
-                let row = rowValues.get(rowIndex);
-                if (!row) {
-                    const mergedRow = mergedRows[rowIndex];
-                    row = mergedRow
-                        ? buildRowDataWithPending(mergedRow.rowData, mergedRow.type === 'insertion')
-                        : {};
-                    rowValues.set(rowIndex, row);
-                }
-                return row[columns[colIndex]];
-            };
+            const valueAt = createBulkValueReader();
             const writes = planBulkEdit(edit, selection, valueAt);
             const applied = writes.length > 0 ? stageCellWrites(writes) : 0;
             if (applied > 0) {
@@ -3458,12 +4040,88 @@ export const DataGrid = React.memo(function DataGrid({
                 );
             }
         },
-        [mergedRows, columns, buildRowDataWithPending, stageCellWrites, showToast, t],
+        [createBulkValueReader, stageCellWrites, showToast, t],
     );
+
+    // Applies a value typed into the grid to every cell of the selection
+    // (#1692). The text is coerced to the type of each target column, so a
+    // value that doesn't fit is refused instead of being written. The edit is
+    // all or nothing: one column that refuses the value refuses the whole
+    // edit.
+    const applyTypedEdit = useCallback(
+        (text: string, selection: EditSelection): TypedEditResult => {
+            const valueAt = createBulkValueReader();
+            const {writes, invalidCols, unsupportedCols} = planTypedEdit(
+                text,
+                selection,
+                valueAt,
+                (colIndex) => ({
+                    colType: columnTypeMap?.get(columns[colIndex]),
+                    fullType: columnFullTypeMap?.get(columns[colIndex]),
+                    postgresDialect,
+                    isBoolean: booleanTypeMap.has(columns[colIndex]),
+                }),
+            );
+            // A column that cannot take a typed value at all — a spatial
+            // column that declares a coordinate system — is refused with its
+            // own reason: the value would reach the database without the
+            // reference system the column expects.
+            if (unsupportedCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditSridColumn', {
+                        columns: unsupportedCols.map((colIndex) => columns[colIndex]).join(', '),
+                    }),
+                    {kind: 'error'},
+                );
+                return {ok: false, reason: 'unsupported'};
+            }
+            if (invalidCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditTypeMismatch', {
+                        value: text,
+                        columns: invalidCols.map((colIndex) => columns[colIndex]).join(', '),
+                    }),
+                    {kind: 'error'},
+                );
+                return {ok: false, reason: 'type'};
+            }
+            const applied = writes.length > 0 ? stageCellWrites(writes) : 0;
+            if (applied > 0) {
+                showToast(t('dataGrid.editedCells', {count: applied}), {kind: 'success'});
+            } else {
+                showToast(
+                    t(
+                        writes.length > 0
+                            ? 'dataGrid.pasteNotEditable'
+                            : 'dataGrid.editSelectionNoChange',
+                    ),
+                    {kind: 'info'},
+                );
+            }
+            return {ok: true, applied};
+        },
+        [
+            createBulkValueReader,
+            columnTypeMap,
+            columnFullTypeMap,
+            postgresDialect,
+            booleanTypeMap,
+            columns,
+            stageCellWrites,
+            showToast,
+            t,
+        ],
+    );
+
+    useEffect(() => {
+        applyTypedEditRef.current = applyTypedEdit;
+    }, [applyTypedEdit]);
 
     // Track the last-interacted grid so document-level shortcuts don't fire in
     // every mounted grid at once.
     useEffect(() => {
+        const ownActivity = gridActivity.current;
+        mountedGrids.add(ownActivity);
         const handleMouseDown = (e: MouseEvent) => {
             const target = e.target as Node;
             const findBar = target instanceof Element && !!target.closest('[role="search"]');
@@ -3471,7 +4129,10 @@ export const DataGrid = React.memo(function DataGrid({
             isActiveGridPasteRef.current = !!parentRef.current?.contains(target);
         };
         document.addEventListener('mousedown', handleMouseDown);
-        return () => document.removeEventListener('mousedown', handleMouseDown);
+        return () => {
+            document.removeEventListener('mousedown', handleMouseDown);
+            mountedGrids.delete(ownActivity);
+        };
     }, []);
 
     // The value the mouse path hands to handleCellDoubleClick: pending changes
@@ -3569,7 +4230,7 @@ export const DataGrid = React.memo(function DataGrid({
                     getRevealScrollDelta(
                         rect.left,
                         rect.right,
-                        view.left + TRANSPOSED_FIELD_LABEL_WIDTH,
+                        view.left + transposedFieldLabelWidth,
                         view.left + scrollElement.clientWidth,
                     ) === 0;
                 if (isRecordInView) {
@@ -3592,7 +4253,13 @@ export const DataGrid = React.memo(function DataGrid({
             });
             return () => cancelAnimationFrame(frame);
         },
-        [recordVirtualizer, frozenOffsets, frozenLayout.scrollPadding, scrollCellIntoView],
+        [
+            recordVirtualizer,
+            transposedFieldLabelWidth,
+            frozenOffsets,
+            frozenLayout.scrollPadding,
+            scrollCellIntoView,
+        ],
     );
     const gridFind = useGridFind({
         rowCount: mergedRows.length,
@@ -3671,6 +4338,12 @@ export const DataGrid = React.memo(function DataGrid({
         return {replaced, skipped: skipped + writes.length - replaced};
     };
 
+    // A cursor moved by Find, the map or the duplicate key check is where paste goes;
+    // an older row selection would otherwise take the paste instead.
+    const dropRowSelection = useCallback(() => {
+        if (selectedRowIndices.size > 0) updateSelection(new Set());
+    }, [selectedRowIndices, updateSelection]);
+
     // Closing from the bar leaves the grid focused on the match it was on, the
     // way a browser leaves the selection on the text it found.
     const closeFind = useCallback(() => {
@@ -3678,18 +4351,392 @@ export const DataGrid = React.memo(function DataGrid({
         if (match) {
             setCellRange(null);
             setFocusedCell(match);
+            dropRowSelection();
         }
-        isActiveGridRef.current = true;
+        claimActiveGrid(gridActivity.current);
         // The match can already be the selected cell; closing still returns focus.
         parentRef.current?.focus({preventScroll: true});
-    }, [closeFindBar]);
+    }, [closeFindBar, dropRowSelection]);
+
+    // The map view asks for a source row (#1863): scroll to the record, then
+    // focus its first visible cell. Both layouts, via the same reveal Find uses.
+    const revealRowId = revealRowRequest?.id;
+    const revealRowIndex = revealRowRequest?.rowIndex;
+    const revealRowCell =
+        revealRowId !== undefined &&
+        revealRowIndex !== undefined &&
+        revealRowIndex >= 0 &&
+        revealRowIndex < mergedRows.length
+            ? {rowIndex: revealRowIndex, colIndex: visibleColIndices[0] ?? 0}
+            : null;
+    // A new request moves the grid's cursor while rendering, from the first render on.
+    const [focusedRevealId, setFocusedRevealId] = useState<number | undefined>(undefined);
+    if (revealRowCell && revealRowId !== focusedRevealId) {
+        setFocusedRevealId(revealRowId);
+        setCellRange(null);
+        setFocusedCell(revealRowCell);
+        // The grid's own row selection drops here; a parent that owns it is told below.
+        if (!onSelectionChange && internalSelectedRowIndices.size > 0) {
+            setInternalSelectedRowIndices(new Set());
+        }
+    }
+    // Then it is scrolled to and focused once: the grid's own scrolling after
+    // that, or a new layout, must not be undone.
+    const revealedRowIdRef = useRef<number | undefined>(undefined);
+    const revealRowCellIndex = revealRowCell?.rowIndex;
+    const revealColIndex = revealRowCell?.colIndex;
+    // A layout effect declared after the saved-offset restore, so it runs after it.
+    useLayoutEffect(() => {
+        if (revealRowCellIndex === undefined || revealColIndex === undefined) return;
+        // The initial offset is restored once rows render; revealing before it would be undone.
+        if (!hasRenderedRows) return;
+        if (focusedRevealId !== revealRowId || revealedRowIdRef.current === revealRowId) return;
+        revealedRowIdRef.current = revealRowId;
+        if (onSelectionChange && selectedRowIndices.size > 0) onSelectionChange(new Set());
+        claimActiveGrid(gridActivity.current);
+        parentRef.current?.focus({preventScroll: true});
+        if (transposed) {
+            revealTransposedMatch({rowIndex: revealRowCellIndex, colIndex: revealColIndex});
+        } else {
+            scrollRowToCenter(revealRowCellIndex);
+        }
+        onRevealRowHandled?.();
+    }, [
+        focusedRevealId,
+        hasRenderedRows,
+        onRevealRowHandled,
+        onSelectionChange,
+        revealColIndex,
+        revealRowCellIndex,
+        revealRowId,
+        revealTransposedMatch,
+        scrollRowToCenter,
+        selectedRowIndices,
+        transposed,
+    ]);
+
+    // Duplicate key check (#1864): moving to a row puts the grid's cursor on
+    // it, which scrolls it into view in either layout. It never edits a row.
+    // The cursor can already be on that cell after a scroll, so each move asks for a reveal.
+    const [duplicateKeyMove, setDuplicateKeyMove] = useState(0);
+    const goToDuplicateKeyRow = useCallback(
+        (cell: {rowIndex: number; colIndex: number}) => {
+            setCellRange(null);
+            setFocusedCell(cell);
+            dropRowSelection();
+            setDuplicateKeyMove((move) => move + 1);
+        },
+        [dropRowSelection],
+    );
+    const isRowPendingDelete = useCallback(
+        (row: MergedRow) =>
+            !!pkColumns &&
+            pkIndexMaps.length > 0 &&
+            !!pendingDeletions?.[serializePkKey(buildPkMap(pkColumns, row.rowData, pkIndexMaps))],
+        [pkColumns, pkIndexMaps, pendingDeletions],
+    );
+    // The check reads loaded rows only, so they are built from `data` alone: editing a pending
+    // insertion does not re-hash them. They lead mergedRows, so row indices match.
+    const loadedRows = useMemo<MergedRow[]>(
+        () => data.map((rowData, displayIndex) => ({type: 'existing', rowData, displayIndex})),
+        [data],
+    );
+    const duplicateKeys = useDuplicateKeys({
+        rows: loadedRows,
+        isSkipped: isRowPendingDelete,
+        data,
+        visibleColIndices,
+        maskedColIndices,
+        onNavigate: goToDuplicateKeyRow,
+    });
+    const {isOpen: isDuplicateKeysOpen, close: closeDuplicateKeysCheck} = duplicateKeys;
+    // One highlight at a time: Find and the duplicate check close each other.
+    const openFindAt = useCallback(
+        (cell: Parameters<typeof openFind>[0]) => {
+            closeDuplicateKeysCheck();
+            openFind(cell);
+        },
+        [closeDuplicateKeysCheck, openFind],
+    );
+    // Each check mounts a fresh bar, so focus goes to it even when the same check runs again.
+    const [duplicateKeysRun, setDuplicateKeysRun] = useState(0);
+    const openDuplicateKeys = (colIndex: number) => {
+        // A column in a column selection checks the whole selection, in screen order.
+        const keyColumns =
+            selectedColIndices.has(colIndex) && selectedColIndices.size > 1
+                ? visibleColIndices.filter((index) => selectedColIndices.has(index))
+                : [colIndex];
+        if (isFindOpen) closeFindBar();
+        setDuplicateKeysRun((run) => run + 1);
+        duplicateKeys.open(keyColumns);
+    };
+    const closeDuplicateKeys = useCallback(() => {
+        closeDuplicateKeysCheck();
+        claimActiveGrid(gridActivity.current);
+        parentRef.current?.focus({preventScroll: true});
+    }, [closeDuplicateKeysCheck]);
+    const formatDuplicateKeyValue = (rowIndex: number, colIndex: number) =>
+        formatCellValue(
+            mergedRows[rowIndex]?.rowData[colIndex],
+            nullLabel,
+            columnTypeMap?.get(columns[colIndex]),
+            columnLengthMap?.get(columns[colIndex]),
+        );
+    const duplicateKeysItem = (colIndex: number, closeMenu: () => void): ContextMenuItem => {
+        const count =
+            selectedColIndices.has(colIndex) && selectedColIndices.size > 1
+                ? selectedColIndices.size
+                : 1;
+        return {
+            label:
+                count > 1
+                    ? t('dataGrid.duplicateKeys.menuColumns', {count})
+                    : t('dataGrid.duplicateKeys.menu'),
+            icon: KeyRound,
+            action: () => {
+                closeMenu();
+                openDuplicateKeys(colIndex);
+            },
+        };
+    };
+    const gridHighlight = isDuplicateKeysOpen ? duplicateKeys : gridFind;
+
+    // The pending scroll into view, so a new scroll replaces it and an
+    // unmount cancels it.
+    const scrollIntoViewFrameRef = useRef<number | null>(null);
+
+    // Scrolls a cell into view when only its coordinates are known — the anchor
+    // of a typed edit, which may still be virtualized away. The record axis is
+    // virtualized, so the row is scrolled first and the cell is looked up on
+    // the next frame; the cell itself goes through `scrollCellIntoView`, so a
+    // frozen anchor keeps its pinned axis (#1734).
+    const scrollAnchorIntoView = useCallback(
+        (rowIndex: number, colIndex: number) => {
+            const parent = parentRef.current;
+            if (!parent) return;
+            recordAxisVirtualizer.scrollToIndex(rowIndex, {align: 'auto'});
+            if (scrollIntoViewFrameRef.current !== null) {
+                cancelAnimationFrame(scrollIntoViewFrameRef.current);
+            }
+            scrollIntoViewFrameRef.current = requestAnimationFrame(() => {
+                scrollIntoViewFrameRef.current = null;
+                const cell = parent.querySelector<HTMLElement>(
+                    `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
+                );
+                if (cell) scrollCellIntoView(cell);
+            });
+        },
+        [recordAxisVirtualizer, scrollCellIntoView],
+    );
+
+    useEffect(
+        () => () => {
+            // The grid is gone: the pending scroll has nothing to scroll.
+            if (scrollIntoViewFrameRef.current !== null) {
+                cancelAnimationFrame(scrollIntoViewFrameRef.current);
+                scrollIntoViewFrameRef.current = null;
+            }
+        },
+        [],
+    );
+
+    /**
+     * Why a typed value can't be written to `selection`, or null when it can.
+     * The same restrictions the double click and the context menu apply.
+     */
+    const typeEditBlocker = useCallback(
+        (selection: EditSelection): string | null => {
+            if (!tableName) return 'dataGrid.editSelectionNoTable';
+            if (readonlyProp) return 'dataGrid.editSelectionReadOnly';
+            // A selection that holds an existing row can only be written when
+            // the grid can identify that row. A selection of pending
+            // insertions alone stays editable: those rows take a value
+            // without a key. A selection that mixes both is refused, because
+            // the existing rows would be skipped silently and the edit would
+            // report success for a part of the selection only.
+            if (!canStageRows(selection.rows, stagingCapability)) {
+                return 'dataGrid.editSelectionNoKey';
+            }
+            return null;
+        },
+        [tableName, readonlyProp, stagingCapability],
+    );
+
+    // A typed value never writes a primary key: it would change the row's
+    // identity. The scope is refused as a whole instead of being applied to
+    // the other columns.
+    //
+    // The guard covers both sources of the row identity: the primary keys the
+    // metadata flags, and the `pkColumns` prop the update is built from. A
+    // driver that reports the key columns without flagging them in the
+    // metadata is protected too.
+    const typedEditKeyColumns = useMemo(() => {
+        const keyNames = new Set<string>();
+        for (const col of pkColumns ?? []) keyNames.add(col.toLowerCase());
+        for (const col of columnMetadata ?? []) {
+            if (col.is_pk) keyNames.add(col.name.toLowerCase());
+        }
+        return new Set(
+            columns.flatMap((col, idx) => (keyNames.has(col.toLowerCase()) ? [idx] : [])),
+        );
+    }, [pkColumns, columnMetadata, columns]);
+
+    /**
+     * Opens the editor for a value typed into the grid (#1692). The value is
+     * applied to the whole selection — a cell range or the selected columns —
+     * when the editor closes. A selected row is not a scope: the typed value
+     * stays on the focused cell.
+     */
+    const startTypeEdit = useCallback(
+        (firstChar: string) => {
+            if (readonlyProp || !tableName) return;
+            // The anchor is the focused cell. A column header click clears it
+            // but keeps the selection, and the selection then names the
+            // anchor: the topmost row the grid shows.
+            const topmostRow = recordAxisVirtualizer.getVirtualItems()[0]?.index ?? 0;
+            const target = resolveTypeEditTarget(
+                focusedCell,
+                {
+                    cellRange,
+                    selectedColIndices,
+                    selectedRowIndices,
+                    rowCount: mergedRows.length,
+                    columnCount: columns.length,
+                },
+                {hiddenCols: hiddenColIndices, fallbackRowIndex: topmostRow},
+            );
+            if (!target) return;
+            const blocker = typeEditBlocker(target.selection);
+            if (blocker) {
+                showToast(t('dataGrid.typedEditNotEditable', {reason: t(blocker)}), {
+                    kind: 'warning',
+                });
+                return;
+            }
+            const keyCols = target.selection.cols.filter((col) => typedEditKeyColumns.has(col));
+            if (keyCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditPrimaryKey', {
+                        columns: keyCols.map((col) => columns[col]).join(', '),
+                    }),
+                    {kind: 'warning'},
+                );
+                return;
+            }
+            // A generated or computed column takes no value: refuse the edit
+            // instead of dropping that column silently.
+            const notEditableCols = target.selection.cols.filter((colIndex) => {
+                const colName = columns[colIndex]?.toLowerCase();
+                if (!colName) return true;
+                if (generatedColumns?.has(colName)) return true;
+                return !!physicalColumnSet && !physicalColumnSet.has(colName);
+            });
+            if (notEditableCols.length > 0) {
+                showToast(
+                    t('dataGrid.columnNotEditable', {
+                        column: columns[notEditableCols[0]],
+                        table: tableName,
+                    }),
+                    {kind: 'warning'},
+                );
+                return;
+            }
+            // A masked cell keeps its value hidden: the typed value would be
+            // written over it while the user never saw what was there. The
+            // other edit paths refuse a masked cell, so the typed path
+            // refuses the whole scope instead of leaving the masked cells
+            // out of it.
+            const maskedCols = target.selection.cols.filter(
+                (colIndex) =>
+                    maskedColIndices.has(colIndex) &&
+                    target.selection.rows.some((rowIndex) => isCellMasked(rowIndex, colIndex)),
+            );
+            if (maskedCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditMaskedColumn', {
+                        columns: maskedCols.map((colIndex) => columns[colIndex]).join(', '),
+                    }),
+                    {kind: 'warning'},
+                );
+                return;
+            }
+            // A blob holds a value of its own, the wire format the sidebar
+            // editor writes: a plain text is not a value it accepts. The
+            // double click path opens its own editor for it, so the typed
+            // path refuses it. A geometry column takes a plain WKT value,
+            // which is checked when the value is submitted.
+            const unsupportedCols = target.selection.cols.filter((colIndex) => {
+                const colName = columns[colIndex];
+                return isTypedEditUnsupportedColumn(
+                    columnTypeMap?.get(colName),
+                    columnLengthMap?.get(colName),
+                );
+            });
+            if (unsupportedCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditUnsupportedColumn', {
+                        columns: unsupportedCols.map((colIndex) => columns[colIndex]).join(', '),
+                    }),
+                    {kind: 'warning'},
+                );
+                return;
+            }
+            // The anchor may still be virtualized away: scroll it into view
+            // before the editor opens, so its input is mounted and can take
+            // the focus.
+            scrollAnchorIntoView(target.anchor.rowIndex, target.anchor.colIndex);
+            setFocusedCell(target.anchor);
+            editingCellRef.current = {
+                rowIndex: target.anchor.rowIndex,
+                colIndex: target.anchor.colIndex,
+                value: firstChar,
+                bulkSelection: target.selection,
+                openReason: 'typed',
+            };
+            setEditingCell(editingCellRef.current);
+        },
+        [
+            readonlyProp,
+            tableName,
+            focusedCell,
+            cellRange,
+            selectedColIndices,
+            selectedRowIndices,
+            mergedRows.length,
+            columns,
+            hiddenColIndices,
+            recordAxisVirtualizer,
+            scrollAnchorIntoView,
+            typeEditBlocker,
+            typedEditKeyColumns,
+            generatedColumns,
+            physicalColumnSet,
+            maskedColIndices,
+            isCellMasked,
+            columnTypeMap,
+            columnLengthMap,
+            setFocusedCell,
+            showToast,
+            t,
+        ],
+    );
 
     // Arrow-key cell navigation. Bound to the grid container instead of the
     // document so that pages rendering several grids (e.g. a notebook with
     // multiple SQL cells) only move the one the user is actually inside.
     const handleGridKeyDown = useCallback(
         (e: React.KeyboardEvent<HTMLDivElement>) => {
-            if (editingCellRef.current) return;
+            if (editingCellRef.current) {
+                // An editor that never mounted — a virtualized cell that was
+                // scrolled away — would leave the grid without a focused
+                // input and swallow every key. Escape always closes it.
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeEditor();
+                    parentRef.current?.focus({preventScroll: true});
+                }
+                return;
+            }
 
             if (
                 keybindings?.matchesShortcut(e.nativeEvent, 'jump_to_column') &&
@@ -3706,13 +4753,18 @@ export const DataGrid = React.memo(function DataGrid({
                 if (keybindings?.matchesShortcut(e.nativeEvent, 'find_in_grid')) {
                     e.preventDefault();
                     e.stopPropagation();
-                    openFind(focusedCell);
+                    openFindAt(focusedCell);
                     return;
                 }
                 // Not when a menu inside the grid already took this Escape.
                 if (e.key === 'Escape' && isFindOpen && !e.defaultPrevented) {
                     e.preventDefault();
                     closeFindBar();
+                    return;
+                }
+                if (e.key === 'Escape' && isDuplicateKeysOpen && !e.defaultPrevented) {
+                    e.preventDefault();
+                    closeDuplicateKeys();
                     return;
                 }
             }
@@ -3725,6 +4777,38 @@ export const DataGrid = React.memo(function DataGrid({
                 isTypingTarget(target) ||
                 Boolean(target.closest?.("button, [role='button'], [role='separator']"))
             ) {
+                return;
+            }
+
+            if (
+                target === e.currentTarget &&
+                focusedCell &&
+                !e.defaultPrevented &&
+                !e.altKey &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))
+            ) {
+                // The scroll host owns DOM focus, not the individual cells. Open
+                // the menu for the logical cell in either layout, then suppress
+                // the browser's contextmenu for the scroll host itself.
+                const {rowIndex, colIndex} = focusedCell;
+                const mergedRow = mergedRows[rowIndex];
+                if (!mergedRow || !visibleColIndices.includes(colIndex)) return;
+                const cell = e.currentTarget.querySelector(
+                    `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
+                );
+                const {left, bottom} = (cell ?? e.currentTarget).getBoundingClientRect();
+                e.preventDefault();
+                e.stopPropagation();
+                setContextMenu({
+                    x: left,
+                    y: bottom,
+                    rowIndex,
+                    colIndex,
+                    colName: columns[colIndex],
+                    mergedRow,
+                });
                 return;
             }
 
@@ -3817,6 +4901,18 @@ export const DataGrid = React.memo(function DataGrid({
             }
 
             if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+            // Typing a character starts a value edit over the selection
+            // (#1692): the typed text is applied to every selected cell when
+            // the editor closes. Space is left to the row and column
+            // selection shortcuts, and a key that only produces text (an IME
+            // composition) is left to the input that handles it.
+            if (!isTextCompositionKeyEvent(e.nativeEvent) && e.key.length === 1 && e.key !== ' ') {
+                e.preventDefault();
+                startTypeEdit(e.key);
+                return;
+            }
+
             if (!NAVIGATION_KEYS.has(e.key)) return;
             e.preventDefault();
 
@@ -3858,7 +4954,15 @@ export const DataGrid = React.memo(function DataGrid({
                 ) {
                     return;
                 }
-                handleCellDoubleClick(rowIndex, colIndex, editableCellValue(mergedRow, colIndex));
+                // Enter and F2 open the editor like a double click, but keep
+                // the caret where it is: only a double click selects the value.
+                handleCellDoubleClick(
+                    rowIndex,
+                    colIndex,
+                    editableCellValue(mergedRow, colIndex),
+                    undefined,
+                    'keyboard',
+                );
                 return;
             }
 
@@ -3895,10 +4999,14 @@ export const DataGrid = React.memo(function DataGrid({
             revealedCells,
             updateSelection,
             keybindings,
-            openFind,
+            openFindAt,
             isFindOpen,
             closeFindBar,
+            isDuplicateKeysOpen,
+            closeDuplicateKeys,
             transposed,
+            startTypeEdit,
+            closeEditor,
             rowHeight,
         ],
     );
@@ -4025,7 +5133,7 @@ export const DataGrid = React.memo(function DataGrid({
             return;
         }
         return runSelectionReveal(revealRow, revealCol);
-    }, [revealRow, revealCol, transposed, isFindBarFocused, runSelectionReveal]);
+    }, [revealRow, revealCol, duplicateKeyMove, transposed, isFindBarFocused, runSelectionReveal]);
 
     // Ending a preview resumes a deferred selection change, not an old selection.
     useEffect(() => {
@@ -4119,6 +5227,11 @@ export const DataGrid = React.memo(function DataGrid({
                 !readonlyProp &&
                 selectedRowIndices.size > 0
             ) {
+                const ownsKeyTarget =
+                    keyTarget === document.body || keyTarget === document.documentElement
+                        ? isActiveGridRef.current
+                        : Boolean(keyTarget && gridActivityRef.current?.contains(keyTarget));
+                if (!ownsKeyTarget) return;
                 e.preventDefault();
                 deleteRowsByIndices(Array.from(selectedRowIndices));
             }
@@ -4156,6 +5269,14 @@ export const DataGrid = React.memo(function DataGrid({
         setRevealedCells((prev) => toggleSetValue(prev, `${rowIndex}:${colIndex}`));
     }, []);
 
+    // The BLOB action also opens the row editor and can expose write controls.
+    const {shouldOpenDraft} = gridTouch;
+    const openCellInSidebar = useCallback(
+        (rowIndex: number, focusField?: string) =>
+            openInSidebar(rowIndex, focusField, focusField !== undefined && shouldOpenDraft()),
+        [shouldOpenDraft, openInSidebar],
+    );
+
     // Stable per-row dependency bundle. Memoizing it lets React.memo on MemoRow
     // skip re-rendering rows that didn't change during scroll.
     const rowCtx: RowCtx = useMemo(
@@ -4192,7 +5313,7 @@ export const DataGrid = React.memo(function DataGrid({
             setFocusedCell,
             setExpandedCell,
             setEditingCell,
-            openInSidebar,
+            openInSidebar: openCellInSidebar,
             handleRowClick,
             handleCellDoubleClick,
             handleContextMenu,
@@ -4247,7 +5368,7 @@ export const DataGrid = React.memo(function DataGrid({
             setFocusedCell,
             setExpandedCell,
             setEditingCell,
-            openInSidebar,
+            openCellInSidebar,
             handleRowClick,
             handleCellDoubleClick,
             handleContextMenu,
@@ -4440,6 +5561,51 @@ export const DataGrid = React.memo(function DataGrid({
             },
         ];
     };
+    // Moving a column along the screen (#1709): left and right, or up and down
+    // for the fields of the transposed layout.
+    const columnOrderItems = (target: {colIndex: number}): ContextMenuItem[] => {
+        if (!onMoveColumn) return [];
+        const position = visibleColIndices.indexOf(target.colIndex);
+        const move = (delta: -1 | 1) => () => {
+            onMoveColumn(target.colIndex, delta);
+            setHeaderContextMenu(null);
+        };
+        return [
+            {
+                label: t(
+                    transposed ? 'dataGrid.columnOrder.moveUp' : 'dataGrid.columnOrder.moveLeft',
+                ),
+                icon: transposed ? ArrowUp : ArrowLeft,
+                disabled: position <= 0,
+                action: move(-1),
+            },
+            {
+                label: t(
+                    transposed ? 'dataGrid.columnOrder.moveDown' : 'dataGrid.columnOrder.moveRight',
+                ),
+                icon: transposed ? ArrowDown : ArrowRight,
+                disabled: position < 0 || position >= visibleColIndices.length - 1,
+                action: move(1),
+            },
+            ...(onResetColumnOrder
+                ? [
+                      {
+                          label: t('dataGrid.columnOrder.reset'),
+                          icon: RotateCcw,
+                          action: () => {
+                              onResetColumnOrder();
+                              setHeaderContextMenu(null);
+                          },
+                      },
+                  ]
+                : []),
+        ];
+    };
+    const columnDragClass = (colIndex: number) => {
+        if (!columnDrag) return '';
+        if (columnDrag.colIndex === colIndex) return 'opacity-50';
+        return columnDrag.overColIndex === colIndex ? 'bg-accent-primary/30' : '';
+    };
     // Header cells of the visible columns (#1299): the header, its index in
     // `columns` and its rendered position among the data columns.
     const shownHeaders = (headerGroup: HeaderGroup<unknown[]>) =>
@@ -4451,7 +5617,7 @@ export const DataGrid = React.memo(function DataGrid({
     // which the table already lays out as its own column.
     const transposedPaddingLeft =
         recordVirtualItems.length > 0
-            ? Math.max(0, recordVirtualItems[0].start - TRANSPOSED_FIELD_LABEL_WIDTH)
+            ? Math.max(0, recordVirtualItems[0].start - transposedFieldLabelWidth)
             : 0;
     const transposedPaddingRight =
         recordVirtualItems.length > 0
@@ -4459,8 +5625,135 @@ export const DataGrid = React.memo(function DataGrid({
               recordVirtualItems[recordVirtualItems.length - 1].end
             : 0;
 
+    const rowActionIndex =
+        focusedCell?.rowIndex ??
+        (selectedRowIndices.size === 1 ? selectedRowIndices.values().next().value : undefined);
+    const actionColIndex = focusedCell?.colIndex ?? visibleColIndices[0];
+    const actionRow = rowActionIndex === undefined ? undefined : mergedRows[rowActionIndex];
+    const cellAction =
+        rowActionIndex !== undefined && actionRow && actionColIndex !== undefined
+            ? {rowIndex: rowActionIndex, colIndex: actionColIndex, row: actionRow}
+            : null;
+    const canEditActionRow = cellAction && canEditRecord(cellAction.row);
+    const canEditActionCell =
+        canEditActionRow &&
+        focusedCell &&
+        canEditRecordField(columns[focusedCell.colIndex]) &&
+        !isCellMasked(focusedCell.rowIndex, focusedCell.colIndex);
+    const openTouchRecord = (rowIndex: number, focusField?: string, trigger?: HTMLElement) => {
+        // Submit and Rollback operate on selected records by default. Keep this
+        // record selected when returning from the form, and pause auto-refresh
+        // while its draft is open.
+        if (selectedRowIndices.size !== 1 || !selectedRowIndices.has(rowIndex)) {
+            setFocusedCell(null);
+            setCellRange(null);
+            setSelectedColIndices(new Set());
+            setLastSelectedRowIndex(rowIndex);
+            updateSelection(new Set([rowIndex]));
+        }
+        openInSidebar(rowIndex, focusField, true, trigger);
+    };
+    const actionButtonClass =
+        'min-h-10 px-2 py-1 rounded text-xs text-secondary hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+
     return (
-        <div ref={gridActivityRef} className="h-full min-h-0 flex flex-col">
+        <div
+            ref={gridActivityRef}
+            className="group/grid h-full min-h-0 min-w-0 max-w-full flex flex-col"
+            data-compact={gridTouch.compact}
+        >
+            {gridTouch.compact && (cellAction || onHiddenColumnsChange) && (
+                <div className="flex shrink-0 flex-wrap items-center gap-x-1 border-b border-default bg-elevated px-1">
+                    {onHiddenColumnsChange && (
+                        <button
+                            type="button"
+                            className={actionButtonClass}
+                            onClick={(event) => {
+                                const {left, bottom} = event.currentTarget.getBoundingClientRect();
+                                setColumnPicker({
+                                    x: left,
+                                    y: bottom,
+                                    colIndex: visibleColIndices[0],
+                                });
+                            }}
+                        >
+                            {t('dataGrid.columnVisibility.title')}
+                        </button>
+                    )}
+                    {cellAction && (
+                        <>
+                            {canEditActionCell && focusedCell && (
+                                <button
+                                    type="button"
+                                    className={actionButtonClass}
+                                    onClick={(event) =>
+                                        openTouchRecord(
+                                            focusedCell.rowIndex,
+                                            columns[focusedCell.colIndex],
+                                            event.currentTarget,
+                                        )
+                                    }
+                                >
+                                    {t('dataGrid.touch.editCell')}
+                                </button>
+                            )}
+                            {canEditActionRow && (
+                                <button
+                                    type="button"
+                                    className={actionButtonClass}
+                                    onClick={(event) =>
+                                        openTouchRecord(
+                                            cellAction.rowIndex,
+                                            undefined,
+                                            event.currentTarget,
+                                        )
+                                    }
+                                >
+                                    {t('rowEditor.title')}
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className={actionButtonClass}
+                                onClick={() =>
+                                    focusedCell
+                                        ? void copyCellValue(
+                                              focusedCell.rowIndex,
+                                              focusedCell.colIndex,
+                                          )
+                                        : void copySelectedCells()
+                                }
+                            >
+                                {t(focusedCell ? 'dataGrid.copyCell' : 'dataGrid.copyRow')}
+                            </button>
+                            <button
+                                type="button"
+                                className={actionButtonClass}
+                                aria-expanded={!!contextMenu?.compact}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) =>
+                                    setContextMenu(
+                                        contextMenu
+                                            ? null
+                                            : {
+                                                  x: 0,
+                                                  y: 0,
+                                                  compact: true,
+                                                  trigger: event.currentTarget,
+                                                  rowIndex: cellAction.rowIndex,
+                                                  colIndex: cellAction.colIndex,
+                                                  mergedRow: cellAction.row,
+                                                  colName: columns[cellAction.colIndex],
+                                              },
+                                    )
+                                }
+                            >
+                                {t('dataGrid.touch.actions')}
+                            </button>
+                        </>
+                    )}
+                </div>
+            )}
             {jumpToColumnOpen && (
                 <JumpToColumnModal
                     isOpen
@@ -4511,6 +5804,18 @@ export const DataGrid = React.memo(function DataGrid({
                     onClose={closeFind}
                 />
             )}
+            {isDuplicateKeysOpen && (
+                <DuplicateKeysBar
+                    key={duplicateKeysRun}
+                    duplicateKeys={duplicateKeys}
+                    columns={columns}
+                    formatValue={formatDuplicateKeyValue}
+                    loadedRowCount={data.length}
+                    totalRowCount={totalRows}
+                    onClose={closeDuplicateKeys}
+                    onFind={() => openFindAt(focusedCell)}
+                />
+            )}
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- focus host for the spreadsheet keyboard model (arrows, ranges, copy); a full ARIA grid needs per-cell roles and activedescendant */}
             <div
                 ref={bindScrollport}
@@ -4518,11 +5823,12 @@ export const DataGrid = React.memo(function DataGrid({
                 tabIndex={0}
                 onKeyDown={handleGridKeyDown}
                 onScroll={handleScroll}
-                className="flex-1 min-h-0 overflow-auto border border-default rounded bg-elevated relative focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                {...gridTouch.handlers}
+                className="min-w-0 min-h-0 flex-1 overflow-auto overscroll-x-contain touch-manipulation border border-default rounded bg-elevated relative focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                 style={
                     transposed
                         ? {
-                              scrollPaddingLeft: TRANSPOSED_FIELD_LABEL_WIDTH,
+                              scrollPaddingLeft: transposedFieldLabelWidth,
                               // Keeps scrollIntoView from parking a cell under the
                               // sticky record headers or the frozen field prefix.
                               scrollPaddingTop: frozenLayout.scrollPadding || undefined,
@@ -4553,7 +5859,7 @@ export const DataGrid = React.memo(function DataGrid({
                                             ? t('dataGrid.deselectAll')
                                             : t('dataGrid.selectAll')
                                     }
-                                    style={{width: TRANSPOSED_FIELD_LABEL_WIDTH}}
+                                    style={{width: transposedFieldLabelWidth}}
                                     className="px-2 py-2 text-xs font-semibold text-muted border-b border-r border-default bg-base sticky left-0 z-20 text-center select-none cursor-pointer hover:bg-elevated"
                                 >
                                     #
@@ -4628,6 +5934,11 @@ export const DataGrid = React.memo(function DataGrid({
                                             label={headerLabels[colIndex]}
                                             isFieldSelected={selectedColIndices.has(colIndex)}
                                             onLabelContextMenu={openHeaderContextMenu}
+                                            fieldLabelWidth={transposedFieldLabelWidth}
+                                            labelDrag={
+                                                onMoveColumnTo ? transposedLabelDrag : undefined
+                                            }
+                                            labelDragClass={columnDragClass(colIndex)}
                                             records={transposedRecords}
                                             paddingLeft={transposedPaddingLeft}
                                             paddingRight={transposedPaddingRight}
@@ -4636,6 +5947,11 @@ export const DataGrid = React.memo(function DataGrid({
                                             }
                                             editingValue={
                                                 isFieldEditing ? editingCell!.value : undefined
+                                            }
+                                            bulkSelection={
+                                                isFieldEditing
+                                                    ? editingCell!.bulkSelection
+                                                    : undefined
                                             }
                                             focusedRowIndex={
                                                 focusedCell?.colIndex === colIndex
@@ -4653,10 +5969,10 @@ export const DataGrid = React.memo(function DataGrid({
                                             // Striped by screen position, so hidden
                                             // fields don't break the alternation.
                                             isZebra={isZebraStripedRow(position, zebraStripes)}
-                                            findMatchesByRow={gridFind.matchesByRow}
+                                            findMatchesByRow={gridHighlight.matchesByRow}
                                             currentFindRowIndex={
-                                                gridFind.currentMatch?.colIndex === colIndex
-                                                    ? gridFind.currentMatch.rowIndex
+                                                gridHighlight.currentMatch?.colIndex === colIndex
+                                                    ? gridHighlight.currentMatch.rowIndex
                                                     : null
                                             }
                                         />
@@ -4724,10 +6040,11 @@ export const DataGrid = React.memo(function DataGrid({
                                                     selectedColIndices.has(headerColIndex)
                                                         ? 'text-primary bg-accent-primary/20'
                                                         : 'text-secondary'
-                                                }`}
+                                                } ${columnDragClass(headerColIndex)}`}
                                                 onContextMenu={(e) =>
                                                     openHeaderContextMenu(e, headerColIndex)
                                                 }
+                                                {...columnDragProps(headerColIndex)}
                                             >
                                                 {headerLabels[headerColIndex]}
                                                 {displayColumnWidths && (
@@ -4806,6 +6123,9 @@ export const DataGrid = React.memo(function DataGrid({
                                             isRowEditing ? editingCell!.colIndex : null
                                         }
                                         editingValue={isRowEditing ? editingCell!.value : undefined}
+                                        bulkSelection={
+                                            isRowEditing ? editingCell!.bulkSelection : undefined
+                                        }
                                         focusedColIndex={
                                             isRowFocused ? focusedCell!.colIndex : null
                                         }
@@ -4814,12 +6134,12 @@ export const DataGrid = React.memo(function DataGrid({
                                         }
                                         expandedKind={isRowExpanded ? expandedCell!.kind : null}
                                         findMatchColIndices={
-                                            gridFind.matchesByRow.get(rowIndex) ?? null
+                                            gridHighlight.matchesByRow.get(rowIndex) ?? null
                                         }
                                         format={rowFormats.get(rowIndex) ?? null}
                                         currentFindColIndex={
-                                            gridFind.currentMatch?.rowIndex === rowIndex
-                                                ? gridFind.currentMatch.colIndex
+                                            gridHighlight.currentMatch?.rowIndex === rowIndex
+                                                ? gridHighlight.currentMatch.colIndex
                                                 : null
                                         }
                                     />
@@ -4872,10 +6192,15 @@ export const DataGrid = React.memo(function DataGrid({
                         const contextCellValue = contextMenu.row[contextMenu.colIndex];
                         const isReadonlyGrid = Boolean(readonlyProp) || !tableName;
 
-                        // Build menu items dynamically
+                        // Match the editable cell path when exposing mutations to touch.
+                        const canMutateCell =
+                            !isReadonlyGrid &&
+                            canEditRecordField(colName) &&
+                            (!contextMenu.compact ||
+                                (contextMenu.mergedRow && canEditRecord(contextMenu.mergedRow)));
                         const menuItems: ContextMenuItem[] = [];
 
-                        if (!isReadonlyGrid) {
+                        if (canMutateCell) {
                             // Cell value manipulation options (shown first for cell context)
                             // SET GENERATED only for insertion rows, not for existing rows
                             if (isAutoIncrement && isInsertion) {
@@ -5321,6 +6646,10 @@ export const DataGrid = React.memo(function DataGrid({
                             },
                         });
 
+                        menuItems.push(
+                            duplicateKeysItem(contextMenu.colIndex, () => setContextMenu(null)),
+                        );
+
                         if (!isReadonlyGrid) {
                             menuItems.push({
                                 label: t('dataGrid.pasteCells'),
@@ -5360,16 +6689,18 @@ export const DataGrid = React.memo(function DataGrid({
                                 (col) => !hiddenColIndices.has(col),
                             ),
                         };
-                        const canStageExistingRows =
-                            !!onPendingChange && !!pkColumns && pkIndexMaps.length > 0;
                         const editSelectionBlocker = !tableName
                             ? 'dataGrid.editSelectionNoTable'
                             : readonlyProp
                               ? 'dataGrid.editSelectionReadOnly'
-                              : !canStageExistingRows &&
-                                  editSelection.rows.every(
-                                      (rowIndex) => mergedRows[rowIndex]?.type !== 'insertion',
-                                  )
+                              : // A selection that holds an existing row can only
+                                // be staged when the grid can identify that row.
+                                // A selection of pending insertions alone stays
+                                // editable; a selection that mixes both is
+                                // refused, because the existing rows would be
+                                // skipped silently and the edit would report
+                                // success for a part of the selection only.
+                                !canStageRows(editSelection.rows, stagingCapability)
                                 ? 'dataGrid.editSelectionNoKey'
                                 : null;
                         if (editSelectionBlocker) {
@@ -5484,7 +6815,14 @@ export const DataGrid = React.memo(function DataGrid({
                                 {
                                     label: t('contextMenu.openSidebar'),
                                     icon: Edit,
-                                    action: openSidebarEditor,
+                                    action: contextMenu.compact
+                                        ? () =>
+                                              openTouchRecord(
+                                                  contextMenu.rowIndex,
+                                                  undefined,
+                                                  contextMenu.trigger,
+                                              )
+                                        : openSidebarEditor,
                                 },
                                 {
                                     label: t('dataGrid.duplicateRow'),
@@ -5509,20 +6847,35 @@ export const DataGrid = React.memo(function DataGrid({
                             );
                         }
 
-                        const contextMergedRow = mergedRows[contextMenu.rowIndex];
-                        const contextMenuRowData = contextMergedRow
-                            ? buildRowDataWithPending(
-                                  contextMergedRow.rowData,
-                                  contextMergedRow.type === 'insertion',
-                              )
-                            : undefined;
+                        const contextMenuRowData = buildRowDataWithPending(
+                            contextMenu.row,
+                            contextMenu.mergedRow.type === 'insertion',
+                        );
+                        // Recheck the committed target at dispatch, including nested actions.
+                        const guardActions = (items: ContextMenuItem[]): ContextMenuItem[] =>
+                            items.map(({action, submenu, ...item}) => ({
+                                ...item,
+                                action:
+                                    action &&
+                                    (() => {
+                                        if (currentContextMenu.current === contextMenu) action();
+                                    }),
+                                submenu: submenu && guardActions(submenu),
+                            }));
 
                         return (
                             <ContextMenu
                                 x={contextMenu.x}
                                 y={contextMenu.y}
+                                compact={contextMenu.compact}
                                 onClose={() => setContextMenu(null)}
-                                items={menuItems}
+                                onEscape={() => {
+                                    const trigger = contextMenu.trigger;
+                                    (trigger?.isConnected ? trigger : parentRef.current)?.focus({
+                                        preventScroll: true,
+                                    });
+                                }}
+                                items={guardActions(menuItems)}
                             >
                                 <SlotAnchor
                                     name="data-grid.context-menu.items"
@@ -5581,7 +6934,11 @@ export const DataGrid = React.memo(function DataGrid({
                                       } as ContextMenuItem,
                                   ]
                                 : []),
+                            duplicateKeysItem(headerContextMenu.colIndex, () =>
+                                setHeaderContextMenu(null),
+                            ),
                             ...columnVisibilityItems(headerContextMenu),
+                            ...columnOrderItems(headerContextMenu),
                             ...(formatRules.available
                                 ? [
                                       {
@@ -5630,10 +6987,24 @@ export const DataGrid = React.memo(function DataGrid({
                                               // Dropping the locked widths makes the grid fall back
                                               // to the automatic layout and measure it again.
                                               setLockedColumnWidths(null);
+                                              onColumnWidthsReset?.();
                                               setHeaderContextMenu(null);
                                           },
                                       } as ContextMenuItem,
                                   ]),
+                            ...(onResetLayout
+                                ? [
+                                      {
+                                          label: t('dataGrid.resetLayout'),
+                                          icon: RotateCcw,
+                                          action: () => {
+                                              setLockedColumnWidths(null);
+                                              onResetLayout();
+                                              setHeaderContextMenu(null);
+                                          },
+                                      } as ContextMenuItem,
+                                  ]
+                                : []),
                             {separator: true} as ContextMenuItem,
                             {
                                 label: t('dataGrid.copyColumnName'),
@@ -5756,6 +7127,23 @@ export const DataGrid = React.memo(function DataGrid({
                     >
                         <span>{t('dataGrid.selectionCount')}</span>
                         <span className="font-mono text-primary">{selectionSummary.count}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() =>
+                            void copyToClipboard(
+                                String(selectionSummary.nullCount),
+                                t('dataGrid.copied'),
+                            )
+                        }
+                        aria-label={t('dataGrid.selectionCopy', {
+                            label: t('dataGrid.selectionNullCount'),
+                            value: String(selectionSummary.nullCount),
+                        })}
+                        className="inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <span>{t('dataGrid.selectionNullCount')}</span>
+                        <span className="font-mono text-primary">{selectionSummary.nullCount}</span>
                     </button>
                     {selectionSummary.sum !== null && (
                         <>

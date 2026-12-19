@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis é um workspace SQL de desktop, de código aberto, com 3 drivers de banco de dados integrados e 30 plugins disponíveis, incluindo DuckDB, ClickHouse, Redis e Firestore. Seu servidor MCP integrado permite que Claude, Cursor e Devin (antigo Windsurf) leiam seu esquema e executem consultas no mesmo aplicativo que você já usa.
+O Tabularis é um ambiente SQL de código aberto para MySQL/MariaDB, SQLite e PostgreSQL, com [30+ drivers adicionais](https://tabularis.dev/plugins/drivers) disponíveis por meio de plugins. Seu servidor MCP permite que agentes de IA explorem esquemas e executem consultas. Por padrão, as gravações exigem aprovação.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Site</a></b> ·
@@ -48,7 +48,10 @@ Tabularis é um workspace SQL de desktop, de código aberto, com 3 drivers de ba
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    O aplicativo também está disponível em chinês tradicional, vietnamita e indonésio.
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis é um workspace SQL de desktop, de código aberto, com 3 drivers de ba
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, um workspace SQL de desktop, com editor de consultas e grade de dados" />
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-pt-br" title="Assistir ao vídeo de apresentação do Tabularis">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, um workspace SQL de desktop, com editor de consultas e grade de dados" />
+  </a>
 </div>
 
 ## Download
@@ -71,11 +76,11 @@ sudo snap install tabularis       # Linux
 
 Ou baixe um instalador diretamente:
 
-- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_x64-setup.exe)
+- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64-setup.exe)
 
-- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_x64.dmg)
+- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64.dmg)
 
-- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis-0.35.0-1.x86_64.rpm)
+- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis-0.37.0-1.x86_64.rpm)
 
 A interface do aplicativo está disponível em inglês, italiano, espanhol, chinês (simplificado), francês, alemão, japonês, russo, coreano, tagalo e português (Brasil).
 
@@ -92,14 +97,14 @@ A interface do aplicativo está disponível em inglês, italiano, espanhol, chin
 | Plugins em **qualquer linguagem** (JSON-RPC via stdio)                    |                 ✅                 |       Plugins Java/Eclipse        | Plugins JavaScript |          ❌           |
 | IA text-to-SQL com **modelos locais** (Ollama)                            |                 ✅                 |     Assistente de IA na nuvem     |         ❌         |          ❌           |
 | EXPLAIN Visual com gráficos de plano interativos                          |                 ✅                 |                ✅                 |         ❌         |          ❌           |
-| Bancos de dados prontos para uso                                          | 3 integrados + 30 plugins de drivers |               100+                |        20+         |          ~10          |
+| Drivers disponíveis | MySQL/MariaDB, SQLite, PostgreSQL + [30+ drivers adicionais](https://tabularis.dev/plugins/drivers) |               100+                |        20+         |          ~10          |
 
 > [!NOTE]
 > Comparação de junho de 2026; os recursos de outras ferramentas podem ter mudado desde então. Se você precisa de dezenas de drivers, use o DBeaver. O Tabularis foca em fazer bem um número menor de bancos de dados.
 
 ### Suporte a bancos de dados
 
-PostgreSQL, MySQL/MariaDB e SQLite já vêm integrados. O driver PostgreSQL integrado está obsoleto em favor do [plugin PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin), que o Tabularis instala automaticamente. Todo o resto é um plugin. A cobertura atual espelha a [cobertura de drivers e plugins](https://tabularis.dev/plugins/drivers) no site:
+Por padrão, o Tabularis instala automaticamente o plugin do PostgreSQL. O [catálogo de drivers](https://tabularis.dev/plugins/drivers) mostra a quantidade atual de plugins disponíveis. Veja alguns exemplos abaixo.
 
 **Disponíveis**
 
@@ -127,11 +132,11 @@ PostgreSQL, MySQL/MariaDB e SQLite já vêm integrados. O driver PostgreSQL inte
 | ------------ | ---------------------------------------------------------------------------- |
 | Em andamento   | InfluxDB                     |
 | Em breve       | Snowflake                    |
-| Planejado      | Amazon Redshift, TiDB        |
+| Planejado      | TiDB        |
 | Aberto         | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> Os drivers **disponíveis** podem ser instalados a partir do [registro de plugins](https://tabularis.dev/plugins). Todo o resto está no [quadro de recompensas](https://tabularis.dev/plugins/bounties): reivindique um, patrocine um ou [solicite um banco de dados](https://github.com/TabularisDB/tabularis/discussions).
+> Os drivers **disponíveis** podem ser instalados a partir do [registro de plugins](https://tabularis.dev/plugins). Os pedidos de novos drivers estão no [quadro de recompensas](https://tabularis.dev/plugins/bounties): reivindique um, patrocine um ou [solicite um banco de dados](https://github.com/TabularisDB/tabularis/discussions).
 
 ## Instalação
 
@@ -339,8 +344,13 @@ tabularis --mcp
 Clientes suportados:
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+Por padrão, as leituras são executadas sem confirmação. Gravações, alterações de esquema e instruções não reconhecidas exigem aprovação no Tabularis. O modo somente leitura do MCP permite bloqueá-las globalmente ou por conexão.
 
 Ferramentas disponíveis:
 
@@ -350,7 +360,7 @@ Ferramentas disponíveis:
 | `list_databases`   | Lista todos os bancos de dados disponíveis para uma conexão     |
 | `list_tables`      | Lista tabelas em uma conexão (com filtro de esquema opcional)   |
 | `describe_table`   | Obtém o esquema completo: colunas, índices, chaves estrangeiras |
-| `run_query`        | Executa qualquer consulta SQL e retorna os resultados           |
+| `run_query`        | Executa SQL conforme as permissões da conexão e as configurações do MCP |
 
 ## Stack Tecnológica
 

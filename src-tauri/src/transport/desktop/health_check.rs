@@ -1,12 +1,13 @@
 use crate::application::connection_lifecycle::{
-    auto_reconnect_for_tick, tunnel_discards, ConnectionLifecycle, ConnectionLifecycleEvent,
-    HealthTracker, PingOutcome, PingVerdict, TickPing, CONNECTION_LIFECYCLE_EVENT,
-    POOL_CLOSE_TIMEOUT, RECONNECT_TIMEOUT,
+    auto_reconnect_for_tick, outcome_from_ping_error, tunnel_discards, ConnectionLifecycle,
+    ConnectionLifecycleEvent, HealthTracker, PingOutcome, PingVerdict, TickPing,
+    CONNECTION_LIFECYCLE_EVENT, POOL_CLOSE_TIMEOUT, RECONNECT_TIMEOUT,
 };
 use crate::application::tunnels::{discard_ssh_tunnel, ssh_tunnel_lease, TunnelLease};
 pub(crate) use crate::health_check::*;
 use std::time::{Duration, SystemTime};
 use tauri::Emitter;
+use tauri::Manager;
 use tokio::sync::oneshot;
 
 /// Broadcast the current active-connection set to all windows.
@@ -100,7 +101,9 @@ async fn ping_all_connections(app: &tauri::AppHandle, tracker: &mut HealthTracke
     let tick: Vec<TickPing> = results
         .into_iter()
         .map(|(connection_id, lease, outcome)| TickPing {
-            verdict: tracker.record(&connection_id, outcome == PingOutcome::Ok),
+            // A missing database answered. Only a dead link counts toward
+            // tearing the whole connection down.
+            verdict: tracker.record(&connection_id, !outcome.is_link_failure()),
             connection_id,
             lease,
             outcome,
@@ -126,6 +129,19 @@ async fn ping_all_connections(app: &tauri::AppHandle, tracker: &mut HealthTracke
 
     for ping in tick {
         let conn_id = ping.connection_id;
+        if let Some(database) = ping.outcome.missing_database().map(str::to_string) {
+            log::warn!(
+                "Health check: database {database} on {conn_id} is gone; pruning or ending the session"
+            );
+            let runtime = (*app.state::<crate::runtime::RuntimeContext>()).clone();
+            let app_state =
+                (*app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>()).clone();
+            crate::application::missing_database::note_missing_database(
+                &runtime, &app_state, None, &conn_id, &database,
+            )
+            .await;
+            continue;
+        }
         let Some(err) = ping.outcome.error() else {
             continue;
         };
@@ -195,7 +211,7 @@ async fn recover_connection(app: &tauri::AppHandle, connection_id: &str) {
 }
 
 fn is_builtin_driver(driver: &str) -> bool {
-    matches!(driver, "mysql" | "postgres" | "sqlite")
+    matches!(driver, "mysql" | "sqlite")
 }
 
 /// Open a fresh pool for a built-in driver and ping through it. Plugin drivers
@@ -206,7 +222,6 @@ async fn reconnect(
 ) -> Result<(), String> {
     let id = Some(connection_id);
     match params.driver.as_str() {
-        "postgres" => drop(crate::pool_manager::get_postgres_pool_with_id(params, id).await?),
         "mysql" => drop(crate::pool_manager::get_mysql_pool_with_id(params, id).await?),
         "sqlite" => drop(crate::pool_manager::get_sqlite_pool_with_id(params, id).await?),
         _ => {}
@@ -238,8 +253,14 @@ async fn resolve_params(
     app: &tauri::AppHandle,
     connection_id: &str,
 ) -> Result<(Option<TunnelLease>, crate::models::ConnectionParams), String> {
-    let saved_conn =
+    let mut saved_conn =
         crate::transport::desktop::commands::find_connection_by_id(app, connection_id)?;
+    let runtime = app.state::<crate::runtime::RuntimeContext>();
+    crate::application::missing_database::apply_live_selection(
+        &runtime,
+        connection_id,
+        &mut saved_conn.params.database,
+    );
 
     let expanded_params =
         crate::transport::desktop::commands::expand_ssh_connection_params(app, &saved_conn.params)
@@ -285,7 +306,7 @@ async fn ping_single_connection(
 
     let outcome = match tokio::time::timeout(PING_TIMEOUT, driver.ping(&params)).await {
         Ok(Ok(())) => PingOutcome::Ok,
-        Ok(Err(err)) => PingOutcome::Error(err),
+        Ok(Err(err)) => outcome_from_ping_error(&params.driver, params.database.primary(), &err),
         Err(_) => PingOutcome::TimedOut,
     };
     (lease, outcome)

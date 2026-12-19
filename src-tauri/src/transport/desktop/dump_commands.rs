@@ -1,12 +1,12 @@
 use crate::application::connection_files::GeneratedFile;
 use crate::application::database_transfers::{self, DumpDestination, ImportSource, JobKind};
 use crate::application::table_row_transfers::{self, TableTransferPlan, TableTransferResult};
-use crate::table_transfer::{TableTransferCapabilities, TableTransferRequest};
 use crate::application::table_transfers;
 use crate::dump_commands::*;
 use crate::runtime::RuntimeContext;
+use crate::table_transfer::{TableTransferCapabilities, TableTransferRequest};
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{Runtime, State, Window};
 
 #[tauri::command]
 pub async fn get_database_sql_capabilities(
@@ -56,7 +56,8 @@ pub async fn cancel_import(
 }
 
 #[tauri::command]
-pub async fn import_database(
+pub async fn import_database<R: Runtime>(
+    window: Window<R>,
     runtime: State<'_, RuntimeContext>,
     state: State<'_, std::sync::Arc<DumpCancellationState>>,
     connection_id: String,
@@ -65,39 +66,50 @@ pub async fn import_database(
     database: Option<String>,
     create_database: Option<bool>,
 ) -> Result<(), String> {
-    database_transfers::import_database(
-        runtime.inner(),
-        state.inner(),
-        None,
-        connection_id,
-        ImportSource::ServerPath(PathBuf::from(file_path)),
-        schema,
-        database,
-        create_database.unwrap_or(false),
-    )
+    crate::transport::desktop::commands::in_caller_window(&window, async move {
+        database_transfers::import_database(
+            runtime.inner(),
+            state.inner(),
+            None,
+            connection_id,
+            ImportSource::ServerPath(PathBuf::from(file_path)),
+            schema,
+            database,
+            create_database.unwrap_or(false),
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn get_table_transfer_capabilities() -> Result<TableTransferCapabilities, String> {
-    Ok(table_row_transfers::get_capabilities())
+    Ok(table_row_transfers::get_capabilities().await)
 }
 
 #[tauri::command]
-pub async fn plan_table_transfer(
+pub async fn plan_table_transfer<R: Runtime>(
+    window: Window<R>,
     runtime: State<'_, RuntimeContext>,
     request: TableTransferRequest,
 ) -> Result<TableTransferPlan, String> {
-    table_row_transfers::plan(runtime.inner(), None, request).await
+    crate::transport::desktop::commands::in_caller_window(&window, async move {
+        table_row_transfers::plan(runtime.inner(), None, request).await
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn run_table_transfer(
+pub async fn run_table_transfer<R: Runtime>(
+    window: Window<R>,
     runtime: State<'_, RuntimeContext>,
     state: State<'_, std::sync::Arc<DumpCancellationState>>,
     request: TableTransferRequest,
 ) -> Result<TableTransferResult, String> {
-    table_row_transfers::run(runtime.inner(), state.inner(), None, request).await
+    crate::transport::desktop::commands::in_caller_window(&window, async move {
+        table_row_transfers::run(runtime.inner(), state.inner(), None, request).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -143,21 +155,25 @@ pub async fn read_table_sql_header(
 }
 
 #[tauri::command]
-pub async fn import_table_from_sql(
+pub async fn import_table_from_sql<R: Runtime>(
+    window: Window<R>,
     runtime: State<'_, RuntimeContext>,
     state: State<'_, std::sync::Arc<DumpCancellationState>>,
     connection_id: String,
     file_path: String,
     options: table_transfers::TableImportOptions,
 ) -> Result<table_transfers::TableImportResult, String> {
-    table_transfers::import_table(
-        runtime.inner(),
-        state.inner(),
-        None,
-        connection_id,
-        table_transfers::TableImportSource::ServerPath(PathBuf::from(file_path)),
-        options,
-    )
+    crate::transport::desktop::commands::in_caller_window(&window, async move {
+        table_transfers::import_table(
+            runtime.inner(),
+            state.inner(),
+            None,
+            connection_id,
+            table_transfers::TableImportSource::ServerPath(PathBuf::from(file_path)),
+            options,
+        )
+        .await
+    })
     .await
 }
 

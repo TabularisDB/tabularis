@@ -140,6 +140,15 @@ Every built-in theme meets WCAG 2.2 AA on the token pairs the UI paints, listed 
 - 4.5:1 for accent fills used as status text (`text-accent-error`, `text-accent-success`,
   ...) and for every `semantic.*` data color on `bg.base` and `bg.elevated`.
 - 3:1 for `border.focus` on `bg.base`, `bg.elevated` and `bg.input`.
+- 4.5:1 for `text.primary` and `text.secondary` on a 10% accent tint (`bg-accent-*/10`) over
+  `bg.base` and `bg.elevated`, and 3:1 for the accent itself (icons) on that tint. Text on a
+  status tint stays neutral: color the icon or border, not the text, use `text.secondary`
+  rather than `text.muted`, and show hover with a stronger border, not a stronger tint. The
+  audit composites these as `tint:accent.<tone>/10@<surface>` tokens. Rows that carry status
+  icons hover with `surface.hover` at 40% (`hover:bg-surface-hover/40`), checked for text and
+  for those icons. Tokens nest, so a chip on such a row is checked as its own tint over the
+  row (`tint:accent.error/10@tint:surface.hover/40@bg.base`): Visual Explain's diagnostic
+  chips are audited on bare, hovered and selected (`bg-accent-info/10`) rows.
 - `text.primary` reads stronger than `text.secondary`, which reads stronger than
   `text.muted`.
 
@@ -147,6 +156,88 @@ Every built-in theme meets WCAG 2.2 AA on the token pairs the UI paints, listed 
 prints the nearest color with the same hue that passes; prefer adjusting lightness over
 changing hue so ported palettes stay recognizable. Painting a new combination (say
 `text-muted` on `bg-surface-tertiary`) means adding it to `CONTRAST_PAIRS` first.
+
+## Responsive layout
+
+One frontend serves desktop windows, tablets and phones (tracking issue #1580). These
+conventions keep every screen on the same breakpoints instead of each inventing its own.
+
+### Breakpoints
+
+| Layout       | Width                     | Tailwind                     | Typical use                                        |
+| ------------ | ------------------------- | ---------------------------- | -------------------------------------------------- |
+| Compact      | below 48rem               | `max-md:`                    | Phones, narrow windows: one work surface at a time |
+| Intermediate | 48rem to just under 64rem | `md:max-lg:`                 | Tablets, half-screen windows                       |
+| Wide         | 64rem and up              | unprefixed (today's layout)  | Desktop                                            |
+
+These match the `md` (48rem) and `lg` (64rem) values in `BREAKPOINTS`. The pixel
+equivalents (768 px, 768 to 1023 px, and 1024 px) assume a 16px browser default font.
+
+The thresholds come from the shell itself: the icon rail (64 px) and the explorer at its
+default width (256 px) take 320 px, so below 48rem the main area would be narrower than
+448 px next to them. With the row editor open (384 px by default) the main area keeps
+320 px at 64rem and gets squeezed below that.
+
+`md` and `lg` are pinned in the `@theme` block of `packages/web-ui/src/index.css`;
+`BREAKPOINTS` in `packages/web-ui/src/utils/responsive.ts` holds the same values (in
+rem, so media queries scale with the browser's default font size) for code. Change them together.
+
+Existing screens are written for wide windows with unprefixed classes. When migrating
+one, add the compact and intermediate rules with `max-md:` and `max-lg:` so the desktop
+layout stays exactly as it is.
+
+### Container queries
+
+When a component's room depends on the panel it sits in (split panes, sidebars, plugin
+hosts, dialogs) rather than on the window, mark the parent `@container` and use `@sm:`,
+`@md:` ... on the children. Unlike media queries, container query `rem` follows the root
+font size (14 px, set by the font size setting), so use an explicit size such as
+`@min-[480px]:` when an exact width matters.
+
+### Input capability
+
+Width and input are independent: a narrow desktop window gets the compact layout with a
+mouse, and a touch laptop keeps the wide layout with a finger.
+
+- Use `pointer-coarse:` / `pointer-fine:` for touch-specific sizing, never a width
+  breakpoint.
+- Primary touch controls aim for 44×44 CSS px: `pointer-coarse:min-h-touch
+  pointer-coarse:min-w-touch` (the `touch` spacing token is 44 px), or extend the hit area
+  with padding.
+- Anything reachable only on hover or through a context menu needs a visible entry point
+  on touch; long press must not be the only route.
+
+### Viewport and safe areas
+
+- The viewport meta in `packages/web-ui/index.html` sets `viewport-fit=cover` and
+  `interactive-widget=resizes-content`. Never add `maximum-scale` or `user-scalable=no`:
+  browser zoom must keep working.
+- The root shell (`MainLayout`) uses `h-dvh`, which follows mobile browser chrome as it
+  expands and collapses, and `safe-area-padding` (`env(safe-area-inset-*)`, 0 on desktop).
+  Do not use `h-screen` or `100vh` for full-height surfaces: `100vh` is the height with the
+  toolbar collapsed, so the bottom of the page is clipped while it shows. Use `h-full`
+  inside the shell and `h-dvh` for a standalone page root. Overlays cap their height with `100dvh`, as
+  `PluginModalProvider` does with `max-h-[calc(100dvh-2rem)]`.
+- The software keyboard is not handled by `dvh` alone. Chromium on Android resizes the
+  layout (thanks to `interactive-widget`), iOS Safari does not; forms must keep their
+  fields and actions inside a scroll region so a focused field can be scrolled into view,
+  and use `window.visualViewport` only where that is not enough. Check on real devices.
+
+### Scrolling ownership
+
+`html`, `body` and `#root` never scroll. Each surface owns exactly one scroll region
+(`flex-1 min-h-0 overflow-auto`, with `min-w-0` on flex children so they can shrink).
+Tables, code editors and canvases keep their own deliberate horizontal scroll; nothing
+else may widen the document, from 320 CSS px up.
+
+### Behavior
+
+Presentation belongs in CSS. Use `useViewportLayout()` or `useMediaQuery()` from
+`packages/web-ui/src/hooks/useMediaQuery.ts` (with `MEDIA_QUERIES`) only when behavior
+changes, for example rendering a drawer instead of a resizable panel. Responsive changes
+must never write preferences: do not save panel widths or collapsed state in reaction to
+a resize; derive the rendered value instead, so returning to a wide window restores the
+saved desktop layout.
 
 ## Checking your work
 
