@@ -4506,5 +4506,8 @@
       "insufficientPrivilegesNotice": "Les métadonnées de chaîne de blocage sont indisponibles avec les privilèges actuels.",
       "unavailableNotice": "Les métadonnées de chaîne de blocage sont actuellement indisponibles sur ce serveur."
     }
+  },
+  "tenant": {
+    "accessDenied": "L'accès à cette connexion ou base de données a été révoqué ou n'est pas autorisé pour votre compte."
   }
 }

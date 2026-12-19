@@ -4527,5 +4527,8 @@
     "maxDateLabel": "Tanggal maksimum {{column}}",
     "enumValuesLabel": "Nilai enum {{column}}",
     "invalidIntegerRange": "Rentang bilangan bulat untuk kolom {{column}} tidak memuat bilangan bulat."
+  },
+  "tenant": {
+    "accessDenied": "Akses ke koneksi atau basis data ini telah dicabut atau tidak diizinkan untuk akun Anda."
   }
 }

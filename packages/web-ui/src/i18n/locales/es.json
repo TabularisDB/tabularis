@@ -4364,5 +4364,8 @@
       "insufficientPrivilegesNotice": "Los metadatos de cadenas de bloqueo no están disponibles con los privilegios actuales.",
       "unavailableNotice": "Los metadatos de cadenas de bloqueo no están disponibles actualmente en este servidor."
     }
+  },
+  "tenant": {
+    "accessDenied": "El acceso a esta conexión o base de datos fue revocado o no está permitido para tu cuenta."
   }
 }

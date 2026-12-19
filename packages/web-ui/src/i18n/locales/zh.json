@@ -4367,5 +4367,8 @@
       "insufficientPrivilegesNotice": "当前数据库权限无法读取阻塞链元数据。",
       "unavailableNotice": "此服务器当前无法获取阻塞链元数据。"
     }
+  },
+  "tenant": {
+    "accessDenied": "此连接或数据库的访问权限已被撤销，或您的账号无权访问。"
   }
 }

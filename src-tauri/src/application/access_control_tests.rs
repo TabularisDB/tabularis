@@ -311,3 +311,54 @@ fn grant_structs_reject_unknown_fields() {
     });
     assert!(serde_json::from_value::<AccessGrantKey>(typo_key).is_err());
 }
+
+#[test]
+fn principal_workspace_dir_isolates_tenants_users_and_resists_traversal() {
+    let base = std::path::Path::new("/tmp/tabularis-test");
+    let alice_a = AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+    let bob_a = AuthenticatedPrincipal::new("tenant-a", "bob").unwrap();
+    let alice_b = AuthenticatedPrincipal::new("tenant-b", "alice").unwrap();
+    let traversal = AuthenticatedPrincipal::new("../escape", "../../root").unwrap();
+
+    let dir_alice_a = principal_workspace_dir(base, &alice_a);
+    let dir_bob_a = principal_workspace_dir(base, &bob_a);
+    let dir_alice_b = principal_workspace_dir(base, &alice_b);
+    let dir_traversal = principal_workspace_dir(base, &traversal);
+
+    assert_ne!(dir_alice_a, dir_bob_a);
+    assert_ne!(dir_alice_a, dir_alice_b);
+    assert!(dir_traversal.starts_with(base.join("tenants")));
+    assert!(!dir_traversal.to_string_lossy().contains(".."));
+}
+
+#[test]
+fn prune_orphans_preserves_and_advances_monotonic_epochs() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = AccessGrantStore::empty();
+    let key = AccessGrantKey {
+        tenant_id: "tenant-a".into(),
+        user_id: "alice".into(),
+        connection_id: "provisioned-a".into(),
+    };
+    store
+        .commit_upsert(
+            temp.path(),
+            AccessGrant {
+                tenant_id: "tenant-a".into(),
+                user_id: "alice".into(),
+                connection_id: "provisioned-a".into(),
+                allowed_databases: None,
+            },
+        )
+        .unwrap();
+    let epoch_before = store.current_epoch_for(&key);
+    let pruned = store
+        .prune_orphans(temp.path(), &std::collections::HashSet::new())
+        .unwrap();
+    assert_eq!(pruned, 1);
+    let epoch_after = store.current_epoch_for(&key);
+    assert!(
+        epoch_after > epoch_before,
+        "epoch must advance monotonically on prune rather than resetting to 0"
+    );
+}

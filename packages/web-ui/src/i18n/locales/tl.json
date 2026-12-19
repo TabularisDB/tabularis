@@ -4448,5 +4448,8 @@
       "insufficientPrivilegesNotice": "Hindi magagamit ang metadata ng kadena ng pagharang sa kasalukuyang mga pribilehiyo ng database.",
       "unavailableNotice": "Kasalukuyang hindi magagamit ang metadata ng kadena ng pagharang sa server na ito."
     }
+  },
+  "tenant": {
+    "accessDenied": "Ang access sa koneksyon o database na ito ay binawi o hindi pinapayagan para sa iyong account."
   }
 }

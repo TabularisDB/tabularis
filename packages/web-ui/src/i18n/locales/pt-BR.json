@@ -4571,5 +4571,8 @@
       "insufficientPrivilegesNotice": "Os metadados de cadeia de bloqueio estão indisponíveis com os privilégios atuais do banco de dados.",
       "unavailableNotice": "Os metadados de cadeia de bloqueio estão indisponíveis neste servidor no momento."
     }
+  },
+  "tenant": {
+    "accessDenied": "O acesso a esta conexão ou banco de dados foi revogado ou não é permitido para sua conta."
   }
 }

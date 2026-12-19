@@ -709,20 +709,22 @@ impl ApplicationApi for RuntimeApplicationApi {
 
     async fn execute_productivity_command(
         &self,
-        _context: ApplicationRequestContext,
+        context: ApplicationRequestContext,
         command: productivity::ProductivityCommand,
     ) -> Result<Value, ApplicationError> {
-        productivity::execute(self.runtime.paths.config_dir(), command)
+        let dir = self.workspace_dir(&context);
+        productivity::execute(&dir, command)
             .await
             .map_err(ApplicationError::new)
     }
 
     async fn execute_notebook_command(
         &self,
-        _context: ApplicationRequestContext,
+        context: ApplicationRequestContext,
         command: notebooks::NotebookCommand,
     ) -> Result<Value, ApplicationError> {
-        notebooks::execute(self.runtime.paths.config_dir(), command).map_err(ApplicationError::new)
+        let dir = self.workspace_dir(&context);
+        notebooks::execute(&dir, command).map_err(ApplicationError::new)
     }
 
     async fn execute_plugin_command(
@@ -798,11 +800,31 @@ impl ApplicationApi for RuntimeApplicationApi {
 
     async fn execute_ui_state_command(
         &self,
-        _context: ApplicationRequestContext,
+        context: ApplicationRequestContext,
         command: ui_state::UiStateCommand,
     ) -> Result<Value, ApplicationError> {
-        ui_state::execute(&self.runtime, command)
+        let dir = self.workspace_dir(&context);
+        // In tenant mode, scope ui-state://changed notifications strictly to the
+        // caller's session so UI state updates never broadcast across tenants.
+        let target_session = if context.principal.is_some() {
+            context.session_id
+        } else {
+            None
+        };
+        ui_state::execute_in(&self.runtime, &dir, target_session, command)
             .await
             .map_err(ApplicationError::new)
+    }
+}
+
+impl RuntimeApplicationApi {
+    fn workspace_dir(&self, context: &ApplicationRequestContext) -> std::path::PathBuf {
+        match context.principal.as_ref() {
+            Some(principal) => super::access_control::principal_workspace_dir(
+                self.runtime.paths.config_dir(),
+                principal,
+            ),
+            None => self.runtime.paths.config_dir().to_path_buf(),
+        }
     }
 }

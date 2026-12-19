@@ -4489,5 +4489,8 @@
     "maxDateLabel": "{{column}} 最晚日期",
     "enumValuesLabel": "{{column}} 列舉值",
     "invalidIntegerRange": "欄位 {{column}} 的整數範圍不包含任何整數。"
+  },
+  "tenant": {
+    "accessDenied": "此連線或資料庫的存取權限已被撤銷，或您的帳號無權存取。"
   }
 }
