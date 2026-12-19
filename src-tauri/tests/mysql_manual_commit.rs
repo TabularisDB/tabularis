@@ -449,6 +449,40 @@ async fn a_connection_the_server_closed_ends_the_transaction() {
 
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn a_batch_reports_the_statements_a_lost_connection_skipped() {
+    with_fixture(|mut fixture| async move {
+        let tab = "manual-lost-mid-batch";
+        run(&fixture, "INSERT INTO items VALUES (1)", manual(tab))
+            .await
+            .unwrap();
+        let id = pinned_connection_id(&fixture, tab).await;
+        let queries = [
+            format!("KILL CONNECTION {id}"),
+            "INSERT INTO items VALUES (2)".to_string(),
+        ];
+
+        let error = tab_session::execute_batch_in_session(
+            &fixture.params,
+            &queries,
+            None,
+            1,
+            None,
+            manual(tab),
+            None,
+        )
+        .await
+        .expect_err("the second statement could not run, which is not a success");
+
+        assert!(error.contains("connection was lost"), "{error}");
+        assert!(!tab_session::in_transaction(tab).await);
+        assert_eq!(fixture.committed_rows().await, 0);
+        fixture
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn an_interrupted_export_keeps_the_tab_s_transaction() {
     with_fixture(|mut fixture| async move {
         let tab = "manual-export-interrupted";

@@ -28,7 +28,9 @@ Local changes relative to the published crate:
   [Round trips](#round-trips).
 - `connection/mod.rs`: add `MySqlConnection::server_hung_up`. See
   [Round trips](#round-trips).
-- `connection/mod.rs`: make `MySqlConnection::in_transaction` public. See
+- `connection/mod.rs`: make `MySqlConnection::in_transaction` public, and add
+  `MySqlConnection::autocommit`. `connection/establish.rs` seeds the status flags
+  with the handshake's, so both read right before the first statement. See
   [Transaction state](#transaction-state).
 
 ## Local socket authentication
@@ -99,7 +101,7 @@ implicitly and a deadlock rolls back, and keyword matching sees neither
 patch only changes its visibility.
 
 `autocommit` reads `SERVER_STATUS_AUTOCOMMIT` the same way, so a connection
-goes back to the pool with autocommit on even after a typed
+goes back to the pool with the autocommit it came with even after a typed
 `SET autocommit = 0`. The connection keeps the status from the handshake
 until its first statement answers: upstream starts from empty flags, which
 would read as autocommit off.

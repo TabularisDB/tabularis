@@ -76,10 +76,31 @@ async fn the_sweep_discards_only_sessions_idle_too_long() {
     SESSIONS.sweep_idle(Duration::ZERO).await;
     assert_eq!(DISCARDED.load(Ordering::SeqCst), 1);
     assert!(!SESSIONS.is_pinned("idle").await);
+    let lost = SESSIONS.lock("idle").await.take_lost();
     assert!(
-        SESSIONS.lock("idle").await.take_expired(),
+        lost.is_some_and(|reason| reason.contains("rolled back")),
         "the tab learns its transaction is gone"
     );
+}
+
+#[tokio::test]
+async fn a_lost_transaction_is_reported_once_and_pinning_forgets_it() {
+    static SESSIONS: PinnedSessions<Fake> = PinnedSessions::new("test");
+    static DISCARDED: AtomicUsize = AtomicUsize::new(0);
+    let mut slot = SESSIONS.lock("tab").await;
+    slot.mark_lost("it ended".to_string());
+    assert_eq!(slot.take_lost().as_deref(), Some("it ended"));
+    assert_eq!(slot.take_lost(), None, "asking clears it");
+
+    slot.mark_lost("it ended".to_string());
+    slot.pin(Fake(&DISCARDED), "db".to_string());
+    assert_eq!(slot.take_lost(), None, "a new transaction starts afresh");
+}
+
+#[test]
+fn the_driver_sweep_waits_longer_than_the_host_sweep() {
+    use crate::application::query_sessions::MANUAL_COMMIT_IDLE_TIMEOUT;
+    assert!(MAX_IDLE >= MANUAL_COMMIT_IDLE_TIMEOUT + Duration::from_secs(5 * 60));
 }
 
 #[tokio::test]

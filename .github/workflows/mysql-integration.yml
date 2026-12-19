@@ -86,3 +86,70 @@ jobs:
         env:
           MYSQL_UNIX_SOCKET: /tmp/tabularis-mysql-socket/mysqld.sock
         run: cargo test --test socket_integration mysql_socket_auth_and_tcp_regression -- --ignored --exact
+
+  # Manual commit leans on MariaDB behaviour MySQL does not share: turning
+  # autocommit on commits the open transaction. The image ships without TLS,
+  # which the tests require, so the server starts here with a throwaway
+  # certificate instead of as a service.
+  test-mariadb:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-mysql-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-mysql-
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev build-essential libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Prepare Tauri frontend resource directory
+        run: mkdir -p packages/web-ui/dist
+
+      - name: Start MariaDB with TLS
+        run: |
+          tls="$RUNNER_TEMP/mariadb-tls"
+          mkdir -p "$tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" \
+            -keyout "$tls/key.pem" -out "$tls/cert.pem"
+          chmod 644 "$tls/key.pem" "$tls/cert.pem"
+          docker run --detach --name mariadb \
+            --publish 33060:3306 \
+            --env MARIADB_ROOT_PASSWORD=password \
+            --env MARIADB_DATABASE=testdb \
+            --volume "$tls:/etc/mysql/tls:ro" \
+            mariadb:10.11 \
+            --ssl-cert=/etc/mysql/tls/cert.pem --ssl-key=/etc/mysql/tls/key.pem
+          # Over TCP: the temporary server the image starts to initialise
+          # itself does not listen on it.
+          for _ in $(seq 1 30); do
+            docker exec mariadb mariadb -h127.0.0.1 -uroot -ppassword -e 'SELECT 1' >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs mariadb
+          exit 1
+
+      - name: Run MariaDB integration tests
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+          TABULARIS_TEST_MYSQL: "1"
+          TABULARIS_TEST_MYSQL_HOST: 127.0.0.1
+          TABULARIS_TEST_MYSQL_PORT: "33060"
+          TABULARIS_TEST_MYSQL_USER: root
+          TABULARIS_TEST_MYSQL_PASSWORD: password
+        run: cargo test --test mysql_manual_commit -- --include-ignored

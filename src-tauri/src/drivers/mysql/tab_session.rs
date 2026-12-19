@@ -10,7 +10,8 @@
 //! after a typed `COMMIT` or a DDL statement that commits implicitly. The
 //! state reported is the server's own (`SERVER_STATUS_IN_TRANS`), not a
 //! guess from the statement keywords. A connection goes back to the pool
-//! with no transaction and with autocommit on, or is closed.
+//! with no transaction and with the autocommit it had when taken from it
+//! (the pool's startup script may set it), or is closed.
 
 use std::time::{Duration, Instant};
 
@@ -75,15 +76,31 @@ fn handoff(in_transaction: Option<bool>, has_slot: bool) -> Handoff {
     }
 }
 
+/// The statement that puts the connection's autocommit back on `baseline`,
+/// if the server reports it elsewhere.
+fn restore_autocommit(baseline: bool, current: bool) -> Option<&'static str> {
+    match (baseline, current) {
+        (true, false) => Some("SET autocommit = 1"),
+        (false, true) => Some("SET autocommit = 0"),
+        _ => None,
+    }
+}
+
 /// A connection a tab's run uses.
 pub(super) struct SessionConn {
     run: InFlight,
+    /// The autocommit the pool handed the connection out with, which its
+    /// startup script may have set. The pool gets it back that way.
+    baseline_autocommit: bool,
 }
 
 impl SessionConn {
     async fn acquire(params: &ConnectionParams, schema: Option<&str>) -> Result<Self, String> {
+        let mut run = acquire_mysql_conn(params, schema).await?;
+        let baseline_autocommit = run.conn().autocommit();
         Ok(Self {
-            run: acquire_mysql_conn(params, schema).await?,
+            run,
+            baseline_autocommit,
         })
     }
 
@@ -168,13 +185,16 @@ impl SessionConn {
         }
     }
 
-    /// Give the connection back to the pool with autocommit on, as the server
-    /// reports it. Called with no transaction open: on MariaDB, turning
-    /// autocommit on commits an open one.
+    /// Give the connection back to the pool with the autocommit it came with,
+    /// as the server reports it. Called with no transaction open: on MariaDB,
+    /// turning autocommit on commits an open one.
     async fn return_to_pool(mut self) {
-        if !self.run.conn().autocommit() && self.execute("SET autocommit = 1").await.is_err() {
-            self.run.detach();
-            return;
+        let current = self.run.conn().autocommit();
+        if let Some(sql) = restore_autocommit(self.baseline_autocommit, current) {
+            if self.execute(sql).await.is_err() {
+                self.run.detach();
+                return;
+            }
         }
         self.run.release();
     }
@@ -275,27 +295,51 @@ impl Batch {
             // Before taking the connection, so its transaction stays intact.
             check_pinned_database(slot.database(), &database, "run")?;
             // The run reports the tab's state afresh.
-            slot.take_expired();
+            slot.take_lost();
         }
         let mut conn = match slot.as_mut().and_then(|slot| slot.take()) {
             Some(conn) => conn,
-            None => SessionConn::acquire(&self.params, schema).await?,
+            // A Stop must not wait for a busy pool with the tab's lock held.
+            None => tokio::select! {
+                biased;
+                conn = SessionConn::acquire(&self.params, schema) => conn?,
+                () = stop.wait() => return Ok(false),
+            },
         };
-        let in_transaction = self.run_statements(&mut conn, &results, &mut stop).await?;
+        let (in_transaction, ran) = match self.run_statements(&mut conn, &results, &mut stop).await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                // The connection is dropped, and the server rolls its transaction
+                // back. A Stop leaves nobody to read the error, so the next Commit
+                // is told instead.
+                if let (Some(slot), true) = (slot.as_mut(), conn.run.conn().in_transaction()) {
+                    slot.mark_lost(format!("The transaction was rolled back: {error}"));
+                }
+                return Err(error);
+            }
+        };
         conn.settle(slot.as_deref_mut(), in_transaction, database)
             .await;
+        if in_transaction.is_none() && ran < self.queries.len() {
+            return Err(format!(
+                "The connection was lost after statement {ran}, so the remaining {} did not run. \
+                 The server rolls back what it had not committed.",
+                self.queries.len() - ran
+            ));
+        }
         Ok(in_transaction == Some(true))
     }
 
     /// Run the queries in order on `conn` until Stop. A failed statement is
     /// reported in its result and does not stop the batch. Returns the
-    /// transaction state after the last one.
+    /// transaction state after the last one, and how many statements ran.
     async fn run_statements(
         &self,
         conn: &mut SessionConn,
         results: &mpsc::UnboundedSender<BatchStatementResult>,
         stop: &mut Stop,
-    ) -> Result<Option<bool>, String> {
+    ) -> Result<(Option<bool>, usize), String> {
         let statement = Statement {
             params: &self.params,
             limit: self.limit,
@@ -303,6 +347,7 @@ impl Batch {
             text: TextProto::protocol_only(force_text_protocol(&self.params)),
         };
         let mut in_transaction = Some(conn.run.conn().in_transaction());
+        let mut ran = 0;
         for query in &self.queries {
             if self.manual_commit {
                 conn.start_manual_commit().await?;
@@ -316,12 +361,13 @@ impl Batch {
             in_transaction = conn.in_transaction_after(outcome.is_ok()).await;
             // After a Stop nobody is left to read it.
             let _ = results.send(BatchStatementResult::from_outcome(start, outcome));
+            ran += 1;
             // The connection no longer answers: the rest cannot run on it.
             if in_transaction.is_none() {
                 break;
             }
         }
-        Ok(in_transaction)
+        Ok((in_transaction, ran))
     }
 }
 
@@ -395,20 +441,18 @@ const ROLLBACK: &str = "ROLLBACK AND NO CHAIN NO RELEASE";
 
 /// Commit or roll back the transaction `session_id` holds, and give its
 /// connection back to the pool. A tab with no transaction has nothing to
-/// end, but a Commit fails when the idle sweep rolled the transaction back.
+/// end, but a Commit fails when the transaction was rolled back without the
+/// tab being told.
 /// After a failure the connection stays pinned if the server still reports
 /// the transaction open.
 async fn end_transaction(session_id: &str, statement: &str, commit: bool) -> Result<(), String> {
     let mut slot = SESSIONS.lock(session_id).await;
     let database = slot.database().unwrap_or_default().to_string();
     let Some(mut conn) = slot.take() else {
-        if slot.take_expired() && commit {
-            return Err(format!(
-                "The transaction was rolled back after {} minutes without activity.",
-                crate::drivers::pinned_sessions::MAX_IDLE.as_secs() / 60
-            ));
-        }
-        return Ok(());
+        return match slot.take_lost() {
+            Some(reason) if commit => Err(reason),
+            _ => Ok(()),
+        };
     };
     let ended = conn.execute(statement).await;
     let in_transaction = match &ended {

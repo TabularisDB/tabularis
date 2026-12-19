@@ -46,16 +46,17 @@ struct Pinned<C> {
 /// A session's pinned connection, if any. Holding the guard serializes runs.
 pub struct Slot<C> {
     pinned: Option<Pinned<C>>,
-    /// The idle sweep rolled the session's transaction back, and the tab has
-    /// not been told: a Commit must fail rather than report success.
-    expired: bool,
+    /// Why the session's transaction is gone without the tab having been told
+    /// (the idle sweep rolled it back, a stopped statement would not end): a
+    /// Commit must fail with this rather than report success.
+    lost: Option<String>,
 }
 
 impl<C> Default for Slot<C> {
     fn default() -> Self {
         Self {
             pinned: None,
-            expired: false,
+            lost: None,
         }
     }
 }
@@ -86,7 +87,7 @@ impl<C> Slot<C> {
 
     /// Pin `conn` on `database` until the tab ends its transaction.
     pub fn pin(&mut self, conn: C, database: String) {
-        self.expired = false;
+        self.lost = None;
         self.pinned = Some(Pinned {
             conn,
             database,
@@ -94,10 +95,15 @@ impl<C> Slot<C> {
         });
     }
 
-    /// Whether the idle sweep rolled the transaction back since the tab last
-    /// asked. Asking clears it.
-    pub fn take_expired(&mut self) -> bool {
-        std::mem::take(&mut self.expired)
+    /// Record that the session's transaction ended without the tab knowing.
+    pub fn mark_lost(&mut self, reason: String) {
+        self.lost = Some(reason);
+    }
+
+    /// Why the transaction ended without the tab knowing, if it did, since
+    /// the tab last asked. Asking clears it.
+    pub fn take_lost(&mut self) -> Option<String> {
+        self.lost.take()
     }
 
     fn idle_since(&self, now: Instant) -> Option<Duration> {
@@ -127,7 +133,12 @@ pub fn check_pinned_database(
 /// A pinned connection holds its transaction's locks until the tab ends it.
 /// A tab abandoned mid-transaction would hold them indefinitely, so a
 /// session untouched for this long is rolled back and released.
-pub(crate) const MAX_IDLE: Duration = Duration::from_secs(30 * 60);
+///
+/// The host rolls idle transactions back after
+/// `MANUAL_COMMIT_IDLE_TIMEOUT` and tells the tab. This sweep is the silent
+/// backstop behind it, so it waits a few minutes longer: the host always gets
+/// there first.
+pub(crate) const MAX_IDLE: Duration = Duration::from_secs(35 * 60);
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -188,11 +199,14 @@ impl<C: PinnedConnection> PinnedSessions<C> {
                 };
                 if guard.idle_since(now).is_some_and(|idle| idle > max_idle) {
                     expired.extend(guard.take());
-                    guard.expired = true;
+                    guard.mark_lost(format!(
+                        "The transaction was rolled back after {} minutes without activity.",
+                        max_idle.as_secs() / 60
+                    ));
                 }
                 // Kept while it holds something the tab still has to learn,
                 // or while a run waits on it.
-                guard.pinned.is_some() || guard.expired || Arc::strong_count(slot) > 1
+                guard.pinned.is_some() || guard.lost.is_some() || Arc::strong_count(slot) > 1
             });
         }
         if expired.is_empty() {
@@ -213,7 +227,7 @@ impl<C: PinnedConnection> PinnedSessions<C> {
     /// after any run still in flight for it finishes.
     pub async fn release(&'static self, session_id: &str) {
         let mut slot = self.lock(session_id).await;
-        slot.expired = false;
+        slot.lost = None;
         if let Some(conn) = slot.take() {
             log::info!("{}: releasing pinned session {session_id}", self.label);
             conn.discard().await;

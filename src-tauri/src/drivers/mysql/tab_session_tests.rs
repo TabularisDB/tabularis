@@ -20,6 +20,14 @@ fn a_connection_is_pinned_only_for_a_tab_with_an_open_transaction() {
     assert_eq!(handoff(None, false), Handoff::Close);
 }
 
+#[test]
+fn a_connection_goes_back_to_the_pool_with_the_autocommit_it_came_with() {
+    assert_eq!(restore_autocommit(true, false), Some("SET autocommit = 1"));
+    assert_eq!(restore_autocommit(false, true), Some("SET autocommit = 0"));
+    assert_eq!(restore_autocommit(true, true), None);
+    assert_eq!(restore_autocommit(false, false), None);
+}
+
 #[tokio::test]
 async fn dropping_the_caller_requests_a_stop() {
     let (running, receiver) = tokio::sync::watch::channel(());
