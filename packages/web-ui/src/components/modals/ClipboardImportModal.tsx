@@ -416,7 +416,17 @@ export function ClipboardImportModal({
     }, [tableExists, importMode]);
 
     const handleColumnChange = useCallback((index: number, patch: Partial<SchemaColumn>) => {
-        setColumns((prev) => prev.map((col, i) => (i === index ? {...col, ...patch} : col)));
+        setColumns((prev) =>
+            prev.map((col, i) => {
+                if (i !== index) return col;
+                const next = {...col, ...patch};
+                // A renamed column is matched by the name the user gave it,
+                // not by the header it came with.
+                if (patch.name !== undefined && patch.name !== col.name)
+                    next.sourceName = undefined;
+                return next;
+            }),
+        );
     }, []);
 
     const handleDeleteColumns = useCallback((indices: number[]) => {
