@@ -191,7 +191,7 @@ const HistoryPanel = ({onClose, query, loadVersions, onRestore}: HistoryPanelPro
 };
 
 export const SavedQueryHistoryModal = ({isOpen, query, ...props}: SavedQueryHistoryModalProps) => (
-    <Modal isOpen={isOpen && query !== null} onClose={props.onClose}>
+    <Modal fullScreenOnCompact isOpen={isOpen && query !== null} onClose={props.onClose}>
         {query && <HistoryPanel key={query.id} query={query} {...props} />}
     </Modal>
 );

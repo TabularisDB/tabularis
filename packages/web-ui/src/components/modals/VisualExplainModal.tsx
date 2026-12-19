@@ -153,7 +153,7 @@ export const VisualExplainModal = ({
     ]);
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose}>
+        <Modal fullScreenOnCompact isOpen={isOpen} onClose={onClose}>
             <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[90vw] h-[85vh] overflow-hidden flex flex-col">
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div className="flex items-center gap-3">

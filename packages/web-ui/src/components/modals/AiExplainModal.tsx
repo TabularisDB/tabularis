@@ -79,6 +79,7 @@ export const AiExplainModal = ({isOpen, onClose, query}: AiExplainModalProps) =>
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={onClose}
             overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"

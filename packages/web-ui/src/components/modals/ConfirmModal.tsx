@@ -123,10 +123,10 @@ export const ConfirmModal = ({
                 aria-labelledby={titleId}
                 aria-describedby={messageId}
                 aria-busy={busy || undefined}
-                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] overflow-hidden flex flex-col"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] max-w-full max-h-[90dvh] overflow-hidden flex flex-col"
             >
                 {/* Header */}
-                <div className="flex items-center justify-between p-4 border-b border-default bg-base">
+                <div className="flex items-center justify-between gap-2 p-4 border-b border-default bg-base shrink-0">
                     <div className="flex items-center gap-3">
                         <div className={`p-2 ${currentVariant.iconBg} rounded-lg`}>
                             {currentVariant.icon}
@@ -139,14 +139,14 @@ export const ConfirmModal = ({
                         onClick={onClose}
                         disabled={busy}
                         aria-label={t('common.close')}
-                        className="text-secondary hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="text-secondary hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 pointer-coarse:min-h-touch pointer-coarse:min-w-touch flex items-center justify-center"
                     >
                         <X size={20} />
                     </button>
                 </div>
 
                 {/* Content */}
-                <div className="p-6 space-y-4">
+                <div className="p-6 max-md:p-4 space-y-4 overflow-y-auto min-h-0 flex-1">
                     <p id={messageId} className="text-sm text-secondary leading-relaxed">
                         {message}
                     </p>
@@ -155,12 +155,12 @@ export const ConfirmModal = ({
                 </div>
 
                 {/* Footer */}
-                <div className="p-4 border-t border-default bg-base/50 flex justify-end gap-3">
+                <div className="p-4 border-t border-default bg-base/50 flex flex-wrap justify-end gap-3 shrink-0">
                     <button
                         ref={cancelRef}
                         onClick={onClose}
                         disabled={busy}
-                        className="px-4 py-2 text-secondary hover:text-primary transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="px-4 py-2 text-secondary hover:text-primary transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed pointer-coarse:min-h-touch"
                     >
                         {cancelLabel ?? t('common.cancel')}
                     </button>
@@ -172,7 +172,7 @@ export const ConfirmModal = ({
                         className={`${
                             confirmClassName ??
                             `px-4 py-2 ${currentVariant.button} rounded-lg text-sm font-medium transition-colors`
-                        } disabled:opacity-50 disabled:cursor-not-allowed`}
+                        } disabled:opacity-50 disabled:cursor-not-allowed pointer-coarse:min-h-touch`}
                     >
                         {busy && (
                             <Loader2

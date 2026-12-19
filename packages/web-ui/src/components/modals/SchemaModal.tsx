@@ -57,6 +57,7 @@ export const SchemaModal = ({isOpen, onClose, target}: SchemaModalProps) => {
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={onClose}
             overlayClassName="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[100]"

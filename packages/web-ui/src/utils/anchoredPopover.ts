@@ -19,6 +19,10 @@ export interface PopoverSize {
 export interface ViewportSize {
     width: number;
     height: number;
+    /** Optional top offset of the visible viewport (e.g. visualViewport.offsetTop). */
+    offsetTop?: number;
+    /** Optional left offset of the visible viewport (e.g. visualViewport.offsetLeft). */
+    offsetLeft?: number;
 }
 
 export interface AnchoredPopoverPosition {
@@ -54,18 +58,22 @@ export const computeAnchoredPopoverPosition = (
     margin: number = POPOVER_VIEWPORT_MARGIN,
     gap: number = POPOVER_GAP,
 ): AnchoredPopoverPosition => {
+    const offsetTop = viewport.offsetTop ?? 0;
+    const offsetLeft = viewport.offsetLeft ?? 0;
+    const minLeft = offsetLeft + margin;
+    const minTop = offsetTop + margin;
     const maxWidth = Math.max(viewport.width - margin * 2, 0);
     const maxHeight = Math.max(viewport.height - margin * 2, 0);
     const width = Math.min(popover.width, maxWidth);
     const height = Math.min(popover.height, maxHeight);
 
-    const left = clampTo(anchor.left, margin, viewport.width - margin - width);
+    const left = clampTo(anchor.left, minLeft, offsetLeft + viewport.width - margin - width);
 
-    const spaceBelow = viewport.height - anchor.bottom - gap - margin;
-    const spaceAbove = anchor.top - gap - margin;
+    const spaceBelow = offsetTop + viewport.height - anchor.bottom - gap - margin;
+    const spaceAbove = anchor.top - gap - minTop;
     const placedAbove = height > spaceBelow && spaceAbove > spaceBelow;
     const preferredTop = placedAbove ? anchor.top - gap - height : anchor.bottom + gap;
-    const top = clampTo(preferredTop, margin, viewport.height - margin - height);
+    const top = clampTo(preferredTop, minTop, offsetTop + viewport.height - margin - height);
 
     return {top, left, maxWidth, maxHeight, placedAbove};
 };

@@ -1,5 +1,6 @@
 import {useCallback, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
+import {useVisualViewportOverlay} from '@/hooks/useVisualViewport';
 import {Keyboard, Loader2, X} from 'lucide-react';
 import clsx from 'clsx';
 
@@ -33,7 +34,9 @@ export function ShortcutsEditModal({
     const [recording, setRecording] = useState<RecordedShortcut | null>(null);
     const [needsModifier, setNeedsModifier] = useState(false);
     const [saving, setSaving] = useState(false);
+    const overlayRef = useRef<HTMLDivElement>(null);
     const dialogRef = useRef<HTMLDivElement>(null);
+    useVisualViewportOverlay(isOpen, overlayRef);
 
     const handleDialogKeyDown = useCallback(
         (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -138,7 +141,7 @@ export function ShortcutsEditModal({
                 aria-modal="true"
                 aria-labelledby="shortcut-edit-title"
                 onKeyDown={handleDialogKeyDown}
-                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[600px] max-h-[90vh] overflow-hidden flex flex-col"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[600px] max-h-[90dvh] overflow-hidden flex flex-col"
             >
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div className="flex items-center gap-3">

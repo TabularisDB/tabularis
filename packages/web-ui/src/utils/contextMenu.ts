@@ -10,6 +10,10 @@ export interface MenuPosition {
 export interface ViewportConstraints {
     viewportWidth: number;
     viewportHeight: number;
+    /** Optional top offset of the visible viewport (e.g. visualViewport.offsetTop). */
+    viewportTop?: number;
+    /** Optional left offset of the visible viewport (e.g. visualViewport.offsetLeft). */
+    viewportLeft?: number;
     menuWidth: number;
     menuHeight: number;
     clickX: number;
@@ -28,6 +32,8 @@ export function calculateContextMenuPosition(constraints: ViewportConstraints): 
     const {
         viewportWidth,
         viewportHeight,
+        viewportTop = 0,
+        viewportLeft = 0,
         menuWidth,
         menuHeight,
         clickX,
@@ -36,8 +42,13 @@ export function calculateContextMenuPosition(constraints: ViewportConstraints): 
         boundaryRight,
     } = constraints;
 
+    const minLeft = viewportLeft + margin;
+    const minTop = viewportTop + margin;
+    const viewportRight = viewportLeft + viewportWidth;
+    const viewportBottom = viewportTop + viewportHeight;
+
     // Use the tighter of viewport or explicit boundary
-    const effectiveRight = boundaryRight ? Math.min(viewportWidth, boundaryRight) : viewportWidth;
+    const effectiveRight = boundaryRight ? Math.min(viewportRight, boundaryRight) : viewportRight;
 
     let adjustedX = clickX;
     let adjustedY = clickY;
@@ -48,18 +59,18 @@ export function calculateContextMenuPosition(constraints: ViewportConstraints): 
     }
 
     // Adjust vertical position if menu overflows bottom edge
-    if (clickY + menuHeight > viewportHeight - margin) {
-        adjustedY = viewportHeight - menuHeight - margin;
+    if (clickY + menuHeight > viewportBottom - margin) {
+        adjustedY = viewportBottom - menuHeight - margin;
     }
 
     // Ensure menu doesn't go off the left edge
-    if (adjustedX < margin) {
-        adjustedX = margin;
+    if (adjustedX < minLeft) {
+        adjustedX = minLeft;
     }
 
     // Ensure menu doesn't go off the top edge
-    if (adjustedY < margin) {
-        adjustedY = margin;
+    if (adjustedY < minTop) {
+        adjustedY = minTop;
     }
 
     return {top: adjustedY, left: adjustedX};
@@ -104,6 +115,8 @@ export function shouldPositionAbove(
  * @param submenuTop - Viewport Y of the submenu's top edge before shifting
  * @param submenuHeight - Height of the submenu
  * @param viewportHeight - Height of the viewport
+ * @param margin - Margin from viewport edge in px
+ * @param viewportTop - Optional top offset of the visible viewport
  * @returns Offset in px to add to the submenu's top (0 when it already fits)
  */
 export function calculateSubmenuOffsetY(
@@ -111,9 +124,12 @@ export function calculateSubmenuOffsetY(
     submenuHeight: number,
     viewportHeight: number,
     margin: number = 10,
+    viewportTop: number = 0,
 ): number {
-    const overflow = submenuTop + submenuHeight - (viewportHeight - margin);
+    const minTop = viewportTop + margin;
+    const maxBottom = viewportTop + viewportHeight - margin;
+    const overflow = submenuTop + submenuHeight - maxBottom;
     if (overflow <= 0) return 0;
-    const shift = Math.min(overflow, Math.max(submenuTop - margin, 0));
+    const shift = Math.min(overflow, Math.max(submenuTop - minTop, 0));
     return shift > 0 ? -shift : 0;
 }

@@ -4,6 +4,7 @@ import {useTranslation} from 'react-i18next';
 import {Bookmark, BookmarkPlus, Pencil, Trash2} from 'lucide-react';
 import clsx from 'clsx';
 import {calculateContextMenuPosition} from '@/utils/contextMenu';
+import {getVisibleViewportRect} from '@/utils/responsive';
 import {MAX_FILTER_PRESETS_PER_TABLE, type FilterPreset} from '@/utils/filterPresets';
 
 interface FilterPresetsMenuProps {
@@ -59,15 +60,21 @@ export function FilterPresetsMenu({
     const open = () => {
         if (!trigger.current) return;
         const rect = trigger.current.getBoundingClientRect();
-        const width = Math.min(MENU_WIDTH, window.innerWidth - 16);
+        const vp = getVisibleViewportRect();
+        const width = Math.min(MENU_WIDTH, vp.width - 16);
         setPosition(
             calculateContextMenuPosition({
                 clickX: rect.left,
                 clickY: rect.bottom + 4,
                 menuWidth: width,
-                menuHeight: (Math.max(presets.length, 1) + 1) * ROW_HEIGHT + 16,
-                viewportWidth: window.innerWidth,
-                viewportHeight: window.innerHeight,
+                menuHeight: Math.min(
+                    (Math.max(presets.length, 1) + 1) * ROW_HEIGHT + 16,
+                    vp.height - 16,
+                ),
+                viewportWidth: vp.width,
+                viewportHeight: vp.height,
+                viewportTop: vp.offsetTop,
+                viewportLeft: vp.offsetLeft,
                 margin: 8,
             }),
         );

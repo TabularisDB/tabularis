@@ -832,3 +832,56 @@ select option:active {
     letter-spacing: 0.08em;
     text-transform: uppercase;
 }
+
+/* Compact dialog layout (<48rem, docs/DESIGN.md "Responsive layout"):
+ * Desktop sizing and theme tokens stay untouched; below md, every Modal
+ * overlay binds to the visible dynamic viewport (shrinking above the software
+ * keyboard via --modal-viewport-top/--modal-viewport-height) and constrains
+ * its dialog surface so it fits from 320px upwards in portrait and landscape. */
+@media (width < 48rem) {
+    [data-modal-overlay] {
+        top: var(--modal-viewport-top, 0px);
+        height: var(--modal-viewport-height, 100dvh);
+        bottom: auto;
+        padding: max(0.5rem, env(safe-area-inset-top)) max(0.5rem, env(safe-area-inset-right))
+            max(0.5rem, env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left));
+    }
+
+    [data-modal-overlay] > * {
+        max-width: 100% !important;
+        max-height: 100% !important;
+        min-width: 0;
+    }
+
+    [data-modal-overlay][data-modal-fullscreen='true'] {
+        padding: 0;
+    }
+
+    [data-modal-overlay][data-modal-fullscreen='true'] > * {
+        width: 100% !important;
+        max-width: none !important;
+        height: 100% !important;
+        max-height: 100% !important;
+        border-radius: 0 !important;
+        border-width: 0 !important;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+}
+
+/* Short landscape viewports (even when width >= 48rem, e.g. landscape phones):
+ * bind overlays to the visible dynamic viewport so dialogs scroll instead of
+ * clipping footer controls. */
+@media (height < 36rem) {
+    [data-modal-overlay] {
+        top: var(--modal-viewport-top, 0px);
+        height: var(--modal-viewport-height, 100dvh);
+        bottom: auto;
+        padding-top: max(0.5rem, env(safe-area-inset-top));
+        padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    }
+
+    [data-modal-overlay] > * {
+        max-height: 100% !important;
+    }
+}

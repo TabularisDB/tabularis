@@ -190,6 +190,7 @@ export const ImportTableModal = ({
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={close}
             overlayClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm"
