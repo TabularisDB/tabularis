@@ -125,6 +125,9 @@ pub struct AppConfig {
     /// Default sort direction on data grid header click: `"asc"` or `"desc"`.
     pub default_sort_direction: Option<String>,
     pub remember_table_layout: Option<bool>,
+    /// Scroll the grid to a clicked cell that is only partly visible.
+    /// Default: true. Keyboard navigation always reveals the focused cell.
+    pub scroll_to_clicked_cell: Option<bool>,
     /// Keep the row editor sidebar in sync with the selected grid row. Default: true.
     pub row_editor_follow_selection: Option<bool>,
     pub group_sidebar_connections_by_folder: Option<bool>,
@@ -1109,6 +1112,7 @@ mod tests {
             "rowEditorFollowSelection": false,
             "groupSidebarConnectionsByFolder": true,
             "cellDoubleClickAction": "sidebar",
+            "scrollToClickedCell": false,
             "columnMaskingEnabled": false,
             "columnMaskingPatterns": ["password", "ssn"],
             "columnMaskingOverrides": {
@@ -1128,6 +1132,7 @@ mod tests {
             reloaded.cell_double_click_action.as_deref(),
             Some("sidebar")
         );
+        assert_eq!(reloaded.scroll_to_clicked_cell, Some(false));
         assert_eq!(reloaded.column_masking_enabled, Some(false));
         assert_eq!(
             reloaded.column_masking_patterns,
@@ -1154,6 +1159,7 @@ mod tests {
             "rowEditorFollowSelection",
             "groupSidebarConnectionsByFolder",
             "cellDoubleClickAction",
+            "scrollToClickedCell",
             "columnMaskingEnabled",
             "columnMaskingPatterns",
             "columnMaskingOverrides",
@@ -1169,6 +1175,7 @@ mod tests {
         assert!(config.row_editor_follow_selection.is_none());
         assert!(config.group_sidebar_connections_by_folder.is_none());
         assert!(config.cell_double_click_action.is_none());
+        assert!(config.scroll_to_clicked_cell.is_none());
         assert!(config.column_masking_enabled.is_none());
         assert!(config.column_masking_patterns.is_none());
         assert!(config.column_masking_overrides.is_none());

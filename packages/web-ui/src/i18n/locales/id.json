@@ -958,6 +958,8 @@
       "title": "Grid Data",
       "stickyHeaders": "Judul kolom tetap terlihat",
       "stickyHeadersDesc": "Pertahankan judul kolom tetap terlihat di bagian atas saat menggulir hasil.",
+      "scrollToClickedCell": "Gulir ke sel yang diklik",
+      "scrollToClickedCellDesc": "Jika sel yang diklik hanya terlihat sebagian, gulir hingga seluruh sel terlihat. Navigasi keyboard selalu menjaga sel yang difokuskan tetap terlihat.",
       "zebraStripes": "Latar baris berselang-seling",
       "zebraStripesDesc": "Beri warna pada setiap baris berselang agar lebih mudah mengikuti baris di tabel yang lebar.",
       "rowDensity": "Kepadatan baris",

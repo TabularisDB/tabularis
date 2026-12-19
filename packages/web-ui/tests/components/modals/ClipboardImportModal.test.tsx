@@ -85,6 +85,26 @@ describe('ClipboardImportModal target schema', () => {
         );
     });
 
+    it('sends quoted CSV whitespace as text rather than null', async () => {
+        vi.mocked(readText).mockResolvedValue('id,note\n1,"   "\n2,"  A  "');
+        renderModal('sales');
+        fireEvent.change(
+            await screen.findByPlaceholderText('clipboardImport.tableNamePlaceholder'),
+            {target: {value: 'notes'}},
+        );
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.import'}));
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                req: expect.objectContaining({
+                    rows: [
+                        ['1', '   '],
+                        ['2', '  A  '],
+                    ],
+                }),
+            }),
+        );
+    });
+
     it('imports into the schema it was opened for', async () => {
         renderModal('sales');
 
