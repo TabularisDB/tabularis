@@ -131,6 +131,7 @@ impl ForeignAppImporter for TablePlusImporter {
                 ssl: parse_ssl(dict),
                 group_name,
                 warnings: Vec::new(),
+                unix_socket_path: None,
             };
             let index = envelope.connections.len();
             envelope.connections.push(conn);

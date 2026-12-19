@@ -106,6 +106,7 @@ pub async fn execute_with_affected(
                     runtime,
                     state,
                     id.clone(),
+                    None,
                     input.name,
                     input.params,
                     input.plugin_secret_changes,
