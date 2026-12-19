@@ -5192,10 +5192,22 @@ export const DataGrid = React.memo(function DataGrid({
                 const rect = cell.getBoundingClientRect();
                 const dx = bounds.pinnedX
                     ? 0
-                    : getSnappedRevealDelta(rect.left, rect.right, bounds.left, bounds.right);
+                    : getSnappedRevealDelta(
+                          rect.left,
+                          rect.right,
+                          bounds.left,
+                          bounds.right,
+                          window.devicePixelRatio,
+                      );
                 const dy = bounds.pinnedY
                     ? 0
-                    : getSnappedRevealDelta(rect.top, rect.bottom, bounds.top, bounds.bottom);
+                    : getSnappedRevealDelta(
+                          rect.top,
+                          rect.bottom,
+                          bounds.top,
+                          bounds.bottom,
+                          window.devicePixelRatio,
+                      );
                 // WebKitGTK snaps both axes even for scrollBy({left: 0}).
                 // Write only the clipped axis, once. A later correction could
                 // undo a wheel or scrollbar movement after the click.

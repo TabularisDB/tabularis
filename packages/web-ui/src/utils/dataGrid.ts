@@ -1406,10 +1406,19 @@ export function getSnappedRevealDelta(
     end: number,
     viewStart: number,
     viewEnd: number,
+    pixelRatio = 1,
 ): number {
     const delta = getNearestRevealDelta(start, end, viewStart, viewEnd);
     const spare = viewEnd - viewStart - (end - start);
     if (!delta || spare <= 0) return delta;
+    // Below 100% WebKitGTK rounds both the requested offset and its
+    // device-pixel position down. For a nearly full cell, padding toward
+    // the leading edge can push the far edge outside. Aim at the leading
+    // edge in whole CSS pixels, without losing a small negative movement.
+    if (pixelRatio < 1 && spare < 2 / pixelRatio) {
+        const aligned = Math.ceil(start - viewStart);
+        return aligned || delta;
+    }
     const distance = Math.abs(delta);
     return Math.sign(delta) * Math.min(Math.ceil(distance) + 1, distance + spare);
 }

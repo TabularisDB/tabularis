@@ -2447,6 +2447,18 @@ describe('dataGrid utils', () => {
     });
 
     describe('getSnappedRevealDelta', () => {
+        it('keeps a nearly full cell inside the viewport at fractional scale', () => {
+            const delta = getSnappedRevealDelta(120, 270, 220, 371, 0.9);
+            const snapped = Math.floor((250 + delta) * 0.9) / 0.9;
+            expect(120 + 250 - snapped).toBeGreaterThanOrEqual(220);
+            expect(270 + 250 - snapped).toBeLessThanOrEqual(371);
+            // Measured WebKitGTK geometry with one CSS pixel of spare room.
+            expect(getSnappedRevealDelta(119.983, 269.967, 220, 371, 0.9)).toBe(-100);
+            expect(getSnappedRevealDelta(339.99, 489.98, 220, 371, 0.9)).toBe(120);
+            expect(getSnappedRevealDelta(219.75, 369.75, 220, 371, 0.9)).toBe(-0.25);
+            expect(getSnappedRevealDelta(220.5, 370.5, 220, 371, 0.9)).toBe(0);
+        });
+
         it('caps the rounding allowance at the free space on the opposite edge', () => {
             expect(getSnappedRevealDelta(70.5, 170, 50, 150)).toBe(20.5);
             expect(getSnappedRevealDelta(29.5, 129, 50, 150)).toBe(-21);
