@@ -93,17 +93,8 @@ async fn every_provider_generates_through_the_same_declarative_http_runtime() {
         for request in &mut manifest.ai_assistant.generate.requests {
             route(request, addr);
         }
-        // Same defaults `call` merges before executing, so body references to settings resolve.
-        let settings = manifest
-            .settings
-            .iter()
-            .filter_map(|definition| {
-                definition
-                    .default
-                    .clone()
-                    .map(|value| (definition.key.clone(), value))
-            })
-            .collect::<serde_json::Map<_, _>>();
+        // The same settings `call` builds, so body references to settings resolve.
+        let settings = http::setting_variables(&manifest, None);
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let result = http::execute(&client,&manifest,&json!({"settings":settings,"model":"fixture-model","prompt":"count users","system_prompt":"SQL instructions"}),Some("fixture-key"),"generate").await.unwrap();
         assert_eq!(result, "SELECT 1;", "{id}");
@@ -143,13 +134,62 @@ async fn ollama_think_setting_reaches_the_request_body() {
             route(request, addr);
         }
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let variables = json!({"settings":{"port":11434,"think":think},"model":"m","prompt":"p","system_prompt":"s"});
+        let saved = std::collections::HashMap::from([("think".to_string(), json!(think))]);
+        let settings = http::setting_variables(&manifest, Some(&saved));
+        let variables = json!({"settings":settings,"model":"m","prompt":"p","system_prompt":"s"});
         http::execute(&client, &manifest, &variables, None, "generate")
             .await
             .unwrap();
         assert_eq!(state.captured.lock().unwrap()[0].2["think"], json!(think));
         task.abort();
     }
+}
+
+#[tokio::test]
+async fn ollama_num_ctx_is_left_out_until_the_user_sets_it() {
+    let manifest = parse_manifest(tests::package("ollama").to_string().as_bytes()).unwrap();
+    let unset = http::setting_variables(&manifest, None);
+    let saved = std::collections::HashMap::from([("num_ctx".to_string(), json!(8192))]);
+    let set = http::setting_variables(&manifest, Some(&saved));
+    // The AI settings tab saves null when the user clears the field again.
+    let cleared = std::collections::HashMap::from([("num_ctx".to_string(), Value::Null)]);
+    let cleared = http::setting_variables(&manifest, Some(&cleared));
+    for (settings, expected) in [(unset, None), (set, Some(json!(8192))), (cleared, None)] {
+        let (addr, state, task) = fixture(vec![(
+            StatusCode::OK,
+            json!({"message":{"content":"SELECT 1;"}}),
+        )])
+        .await;
+        let mut manifest = manifest.clone();
+        for request in &mut manifest.ai_assistant.generate.requests {
+            route(request, addr);
+        }
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let variables = json!({"settings":settings,"model":"m","prompt":"p","system_prompt":"s"});
+        http::execute(&client, &manifest, &variables, None, "generate")
+            .await
+            .unwrap();
+        let options = &state.captured.lock().unwrap()[0].2["options"];
+        // Absent, not null: Ollama then keeps its own VRAM-based default context.
+        assert_eq!(options.get("num_ctx"), expected.as_ref());
+        assert_eq!(options["temperature"], json!(0.0));
+        task.abort();
+    }
+}
+
+#[test]
+fn an_empty_saved_setting_falls_back_to_the_manifest_default() {
+    let manifest = parse_manifest(tests::package("ollama").to_string().as_bytes()).unwrap();
+    let saved = std::collections::HashMap::from([("port".to_string(), Value::Null)]);
+    let settings = http::setting_variables(&manifest, Some(&saved));
+    assert_eq!(settings["port"], json!(11434));
+    assert_eq!(settings["num_ctx"], Value::Null);
+}
+
+#[test]
+fn undeclared_setting_references_still_fail() {
+    let variables = json!({"settings":{"num_ctx":null}});
+    assert!(recipe::render(&json!({"x":"{{settings.typo}}"}), &variables).is_err());
 }
 
 #[tokio::test]

@@ -54,7 +54,12 @@ describe('AiTab proxy configuration', () => {
         vi.clearAllMocks();
         providers.splice(1);
         registryPlugins.splice(0);
-        Object.assign(settings, {aiEnabled: true, aiProvider: 'openrouter', aiModel: ''});
+        Object.assign(settings, {
+            aiEnabled: true,
+            aiProvider: 'openrouter',
+            aiModel: '',
+            plugins: undefined,
+        });
         refreshProviders.mockResolvedValue(undefined);
         invoke.mockImplementation(async (cmd: string) => {
             if (cmd === 'check_ai_key_status') return {configured: true, fromEnv: false};
@@ -103,6 +108,34 @@ describe('AiTab proxy configuration', () => {
         expect(toggle).not.toBeChecked();
         fireEvent.click(toggle);
         expect(updateSetting).toHaveBeenCalledWith('aiInlineCompletionEnabled', true);
+    });
+
+    it('saves a cleared number setting as empty instead of zero', async () => {
+        providers.push({
+            ...providers[0],
+            id: 'ollama',
+            name: 'Ollama',
+            settings: [{key: 'num_ctx', label: 'Context window (tokens)', type: 'number'}],
+        });
+        Object.assign(settings, {
+            aiProvider: 'ollama',
+            plugins: {ollama: {settings: {num_ctx: 8192}}},
+        });
+        render(
+            <MemoryRouter>
+                <AiTab />
+            </MemoryRouter>,
+        );
+        const field = await screen.findByLabelText('Context window (tokens)');
+        expect(field).toHaveValue(8192);
+        fireEvent.change(field, {target: {value: ''}});
+        expect(updateSetting).toHaveBeenLastCalledWith('plugins', {
+            ollama: {settings: {num_ctx: null}},
+        });
+        fireEvent.change(field, {target: {value: '4096'}});
+        expect(updateSetting).toHaveBeenLastCalledWith('plugins', {
+            ollama: {settings: {num_ctx: 4096}},
+        });
     });
 
     it('selects an installed provider without a hardcoded provider entry', async () => {

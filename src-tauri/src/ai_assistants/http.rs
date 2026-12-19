@@ -4,6 +4,35 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// The `settings` a recipe can reference: manifest defaults, overridden by saved values.
+/// An empty (`null`) saved value means the default. A declared setting that is neither
+/// required nor set resolves to `null`, which `recipe::render` leaves out of the body.
+pub(crate) fn setting_variables(
+    manifest: &AssistantManifest,
+    saved: Option<&std::collections::HashMap<String, Value>>,
+) -> serde_json::Map<String, Value> {
+    let mut settings = serde_json::Map::new();
+    for definition in &manifest.settings {
+        match &definition.default {
+            Some(value) => {
+                settings.insert(definition.key.clone(), value.clone());
+            }
+            None if !definition.required => {
+                settings.insert(definition.key.clone(), Value::Null);
+            }
+            None => {}
+        }
+    }
+    if let Some(saved) = saved {
+        for (key, value) in saved {
+            if !value.is_null() {
+                settings.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    settings
+}
+
 pub async fn call(
     runtime: &RuntimeContext,
     cache: &CredentialCache,
@@ -17,23 +46,12 @@ pub async fn call(
         manifest.min_runtime_version.as_deref(),
     )?;
     let config = crate::application::persistence::load_config(runtime);
-    let mut settings = manifest
-        .settings
-        .iter()
-        .filter_map(|definition| {
-            definition
-                .default
-                .clone()
-                .map(|value| (definition.key.clone(), value))
-        })
-        .collect::<serde_json::Map<_, _>>();
-    if let Some(plugin) = config
+    let saved = config
         .plugins
         .as_ref()
         .and_then(|plugins| plugins.get(provider))
-    {
-        settings.extend(plugin.settings.clone());
-    }
+        .map(|plugin| &plugin.settings);
+    let settings = setting_variables(&manifest, saved);
     let key = if manifest.ai_assistant.authentication == Authentication::ApiKey {
         crate::application::ai::get_api_key(runtime, cache, provider).ok()
     } else {
