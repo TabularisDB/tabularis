@@ -8,6 +8,7 @@ import {
     Key,
     ChevronDown,
     ChevronRight,
+    MoreVertical,
 } from 'lucide-react';
 import clsx from 'clsx';
 import {SidebarColumnItem} from './SidebarColumnItem';
@@ -271,6 +272,17 @@ const SidebarTableItemImpl = ({
                         {decoration.badge}
                     </span>
                 )}
+                <button
+                    type="button"
+                    aria-label={t('common.moreActions')}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        handleContextMenu(e, 'table', table.name);
+                    }}
+                    className="hidden pointer-coarse:inline-flex items-center justify-center shrink-0 min-h-touch min-w-touch -my-1.5 -mr-2 rounded text-muted hover:text-primary hover:bg-surface-secondary focus-visible:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                >
+                    <MoreVertical size={14} aria-hidden="true" />
+                </button>
             </div>
             {isExpanded && (
                 <div className="ml-[22px] border-l border-default">

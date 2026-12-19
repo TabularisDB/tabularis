@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {X, Download, Loader2, Lock, EyeOff, FileWarning} from 'lucide-react';
+import {Modal} from '@/components/ui/Modal';
 import {PasswordInput} from '@/components/ui/PasswordInput';
 
 export type ExportMode = 'encrypted' | 'noSecrets' | 'plaintext';
@@ -89,8 +90,12 @@ export const ExportConnectionsModal = ({
     };
 
     return (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm">
-            <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[600px] max-h-[90vh] overflow-hidden flex flex-col">
+        <Modal isOpen={isOpen} onClose={onClose} fullScreenOnCompact>
+            <div
+                role="dialog"
+                aria-modal="true"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[600px] max-h-[90dvh] overflow-hidden flex flex-col"
+            >
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div className="flex items-center gap-3">
@@ -211,6 +216,6 @@ export const ExportConnectionsModal = ({
                     </button>
                 </div>
             </div>
-        </div>
+        </Modal>
     );
 };

@@ -708,6 +708,7 @@ export function K8sConnectionsModal({isOpen, onClose, defaultPort}: K8sConnectio
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={handleClose}
             overlayClassName="fixed inset-0 bg-black/60 flex items-center justify-center z-[100] backdrop-blur-sm"

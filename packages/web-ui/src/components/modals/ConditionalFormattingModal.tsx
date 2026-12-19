@@ -124,7 +124,7 @@ export function ConditionalFormattingModal({
     const atLimit = rules.length >= MAX_FORMAT_RULES_PER_TABLE;
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose}>
+        <Modal fullScreenOnCompact isOpen={isOpen} onClose={onClose}>
             <form
                 role="dialog"
                 aria-modal="true"

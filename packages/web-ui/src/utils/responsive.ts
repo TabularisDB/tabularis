@@ -28,3 +28,36 @@ export const MEDIA_QUERIES = {
     /** Primary pointer can hover: hover-only affordances are acceptable as extras. */
     hover: '(hover: hover)',
 } as const;
+
+export interface VisibleViewportRect {
+    width: number;
+    height: number;
+    offsetTop: number;
+    offsetLeft: number;
+}
+
+/**
+ * Returns the currently visible viewport rectangle, accounting for mobile
+ * browser chrome and an open software keyboard via `window.visualViewport`
+ * when unzoomed. Falls back to `window.innerWidth` / `window.innerHeight`.
+ */
+export function getVisibleViewportRect(): VisibleViewportRect {
+    if (typeof window === 'undefined') {
+        return {width: 0, height: 0, offsetTop: 0, offsetLeft: 0};
+    }
+    const vv = window.visualViewport;
+    if (vv && vv.scale === 1 && vv.width > 0 && vv.height > 0) {
+        return {
+            width: vv.width,
+            height: vv.height,
+            offsetTop: vv.offsetTop,
+            offsetLeft: vv.offsetLeft,
+        };
+    }
+    return {
+        width: window.innerWidth,
+        height: window.innerHeight,
+        offsetTop: 0,
+        offsetLeft: 0,
+    };
+}

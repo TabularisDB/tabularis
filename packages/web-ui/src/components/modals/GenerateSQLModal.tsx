@@ -207,7 +207,7 @@ export const GenerateSQLModal = ({isOpen, onClose, target, openEditor}: Generate
     const handleCopy = () => copyText(displayedSql);
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose}>
+        <Modal fullScreenOnCompact isOpen={isOpen} onClose={onClose}>
             <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[900px] max-w-[90vw] h-[80vh] max-h-[800px] overflow-hidden flex flex-col">
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">

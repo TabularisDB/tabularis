@@ -61,7 +61,7 @@ export const CommitTransactionModal = ({
                 aria-labelledby={titleId}
                 aria-describedby={messageId}
                 aria-busy={busy || undefined}
-                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] overflow-hidden flex flex-col"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] overflow-hidden flex flex-col max-h-[90dvh]"
             >
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div className="flex items-center gap-3">

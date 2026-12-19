@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {useTranslation} from 'react-i18next';
 import {ChartColumn, Filter, Loader2, RefreshCw, X} from 'lucide-react';
 import {calculateContextMenuPosition} from '@/utils/contextMenu';
+import {getVisibleViewportRect} from '@/utils/responsive';
 import {
     COLUMN_STATS_TOP_VALUES_LIMIT,
     formatColumnStatValue,
@@ -89,14 +90,17 @@ export const ColumnStatsPopover = ({
     }, [load, attempt]);
 
     const position = useMemo(() => {
-        const width = Math.min(POPOVER_WIDTH, window.innerWidth - 16);
+        const vp = getVisibleViewportRect();
+        const width = Math.min(POPOVER_WIDTH, vp.width - 16);
         return calculateContextMenuPosition({
             clickX: x,
             clickY: y,
             menuWidth: width,
-            menuHeight: Math.min(POPOVER_HEIGHT, window.innerHeight - 16),
-            viewportWidth: window.innerWidth,
-            viewportHeight: window.innerHeight,
+            menuHeight: Math.min(POPOVER_HEIGHT, vp.height - 16),
+            viewportWidth: vp.width,
+            viewportHeight: vp.height,
+            viewportTop: vp.offsetTop,
+            viewportLeft: vp.offsetLeft,
             margin: 8,
         });
     }, [x, y]);

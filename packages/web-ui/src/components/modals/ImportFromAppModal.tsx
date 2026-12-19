@@ -24,6 +24,7 @@ import {useDatabase} from '@/hooks/useDatabase';
 import type {ConnectionGroup} from '@/contexts/DatabaseContext';
 import {flattenGroupTree} from '@/utils/groupTree';
 import {Select} from '@/components/ui/Select';
+import {Modal} from '@/components/ui/Modal';
 import {PasswordInput} from '@/components/ui/PasswordInput';
 import {BetaBadge} from '@/components/ui/BetaBadge';
 import {GITHUB_ISSUES_URL, WEBSITE_URL} from '@/config/links';
@@ -397,8 +398,12 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
         : 0;
 
     return (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm">
-            <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[640px] max-h-[90vh] overflow-hidden flex flex-col">
+        <Modal isOpen={isOpen} onClose={onClose} fullScreenOnCompact>
+            <div
+                role="dialog"
+                aria-modal="true"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[640px] max-h-[90dvh] overflow-hidden flex flex-col"
+            >
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div className="flex items-center gap-3">
@@ -592,7 +597,7 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
                     </div>
                 </div>
             </div>
-        </div>
+        </Modal>
     );
 };
 

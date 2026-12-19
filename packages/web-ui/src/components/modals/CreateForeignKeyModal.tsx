@@ -201,6 +201,7 @@ export const CreateForeignKeyModal = ({
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={onClose}
             overlayClassName="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[100]"
@@ -256,7 +257,7 @@ export const CreateForeignKeyModal = ({
                     </div>
 
                     {/* Column mapping */}
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-xs uppercase font-bold text-muted mb-1">
                                 {t('createFk.column')}
@@ -283,7 +284,7 @@ export const CreateForeignKeyModal = ({
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div></div>
                         <div>
                             <label className="block text-xs uppercase font-bold text-muted mb-1">
@@ -307,7 +308,7 @@ export const CreateForeignKeyModal = ({
                     </div>
 
                     {/* Actions */}
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-xs uppercase font-bold text-muted mb-1">
                                 {t('createFk.onUpdate')}

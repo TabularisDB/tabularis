@@ -2,6 +2,7 @@ import {useTranslation} from 'react-i18next';
 import {X} from 'lucide-react';
 import type {AiActivityEvent} from '@/types/ai';
 import {eventConnectionLabel, formatDurationMs, formatLocalTimestamp} from '@/utils/aiActivity';
+import {Modal} from '@/components/ui/Modal';
 import {useSettings} from '@/hooks/useSettings';
 import {StatusBadge} from './StatusBadge';
 import {QueryKindBadge} from './QueryKindBadge';
@@ -15,8 +16,12 @@ export function EventDetailModal({event, onClose}: EventDetailModalProps) {
     const {t} = useTranslation();
     const {settings} = useSettings();
     return (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm">
-            <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[640px] max-h-[80vh] overflow-hidden flex flex-col">
+        <Modal isOpen onClose={onClose} fullScreenOnCompact>
+            <div
+                role="dialog"
+                aria-modal="true"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[640px] max-h-[80dvh] overflow-hidden flex flex-col"
+            >
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div>
                         <h2 className="text-base font-semibold text-primary">
@@ -107,7 +112,7 @@ export function EventDetailModal({event, onClose}: EventDetailModalProps) {
                     )}
                 </div>
             </div>
-        </div>
+        </Modal>
     );
 }
 

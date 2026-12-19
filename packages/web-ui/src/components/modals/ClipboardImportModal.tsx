@@ -709,6 +709,7 @@ export function ClipboardImportModal({
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={close}
             overlayClassName="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[100] px-4 py-6"

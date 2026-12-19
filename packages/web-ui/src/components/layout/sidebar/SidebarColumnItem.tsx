@@ -3,7 +3,7 @@ import {useTranslation} from 'react-i18next';
 import {confirmPlatformDialog} from '@/platform/dialogs';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useAlert} from '@/hooks/useAlert';
-import {Key, Columns, Edit, Copy, Trash2, Network} from 'lucide-react';
+import {Key, Columns, Edit, Copy, Trash2, Network, MoreVertical} from 'lucide-react';
 import clsx from 'clsx';
 import {ContextMenu} from '@/components/ui/ContextMenu';
 import type {TableColumn} from '@/types/schema';
@@ -124,6 +124,19 @@ export const SidebarColumnItem = ({
                 >
                     {columnType}
                 </span>
+                {!isView && (
+                    <button
+                        type="button"
+                        aria-label={t('common.moreActions')}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            handleContextMenu(e);
+                        }}
+                        className="hidden pointer-coarse:inline-flex items-center justify-center shrink-0 min-h-touch min-w-touch -my-1 -mr-2 rounded text-muted hover:text-primary hover:bg-surface-secondary focus-visible:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                    >
+                        <MoreVertical size={12} aria-hidden="true" />
+                    </button>
+                )}
             </div>
             {contextMenu && !isView && (
                 <ContextMenu

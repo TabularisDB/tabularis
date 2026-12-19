@@ -1,4 +1,5 @@
-import {useEffect, useState} from 'react';
+import {Modal} from '@/components/ui/Modal';
+import {useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Fingerprint, KeyRound, Loader2, X} from 'lucide-react';
 import type {SshAskpassRequest} from '@/types/askpass';
@@ -22,15 +23,6 @@ export const SshAskpassModal = ({isOpen, onClose, request, onSubmit}: SshAskpass
     const {t} = useTranslation();
     const [value, setValue] = useState('');
 
-    useEffect(() => {
-        if (!isOpen) return;
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
-
     if (!isOpen) return null;
 
     const isNotify = request.kind === 'notify';
@@ -46,8 +38,16 @@ export const SshAskpassModal = ({isOpen, onClose, request, onSubmit}: SshAskpass
     return (
         // Above every other modal (highest today is z-[130]): ssh prompts can
         // pop over the connection modals that triggered them.
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[200] backdrop-blur-sm">
-            <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] max-h-[90vh] overflow-hidden flex flex-col">
+        <Modal
+            isOpen={isOpen}
+            onClose={onClose}
+            overlayClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-[200] backdrop-blur-sm"
+        >
+            <div
+                role="dialog"
+                aria-modal="true"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] max-h-[90dvh] overflow-hidden flex flex-col"
+            >
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div className="flex items-center gap-3">
@@ -121,6 +121,6 @@ export const SshAskpassModal = ({isOpen, onClose, request, onSubmit}: SshAskpass
                     </div>
                 </form>
             </div>
-        </div>
+        </Modal>
     );
 };
