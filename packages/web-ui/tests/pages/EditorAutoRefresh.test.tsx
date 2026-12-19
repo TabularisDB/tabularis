@@ -609,6 +609,8 @@ describe('table auto-refresh integration', () => {
                 expect(args).toMatchObject({
                     connectionId: 'connection-1',
                     sessionId: 'table-1',
+                    // An auto-commit tab: a statement the copy repeats is not held.
+                    manualCommit: false,
                     schema: 'private',
                     limit: 10000,
                 });
@@ -643,6 +645,69 @@ describe('table auto-refresh integration', () => {
             {page: 3, limit: 2},
         ]);
         expect(mocks.writeClipboard).toHaveBeenCalledExactlyOnceWith('id\n1\n2\n3\n4');
+    });
+
+    it('copies a Manual commit tab inside its transaction', async () => {
+        mocks.capabilities = {...mocks.capabilities, manual_commit: true};
+        vi.mocked(invoke).mockImplementation(async (command) =>
+            command === 'execute_query' ? {...initialResult, rows: []} : [],
+        );
+        const consoleTab: Tab = {
+            ...initialTab(),
+            type: 'console',
+            query: 'SELECT id FROM users',
+            transactionMode: 'manual',
+        };
+        render(<Harness initialTabs={[consoleTab]} />);
+        fireEvent.click(screen.getByRole('button', {name: 'Copy all rows'}));
+        await advance(0);
+        expect(queries()[0][1]).toMatchObject({sessionId: 'table-1', manualCommit: true});
+        delete mocks.capabilities.manual_commit;
+    });
+
+    it('asks the backend for the transaction state after a failed Manual commit copy', async () => {
+        mocks.capabilities = {...mocks.capabilities, manual_commit: true};
+        vi.mocked(invoke).mockImplementation(async (command) => {
+            if (command === 'execute_query') throw new Error('Request timed out');
+            return [];
+        });
+        const consoleTab: Tab = {
+            ...initialTab(),
+            type: 'console',
+            query: 'SELECT id FROM users',
+            transactionMode: 'manual',
+        };
+        render(<Harness initialTabs={[consoleTab]} />);
+        fireEvent.click(screen.getByRole('button', {name: 'Copy all rows'}));
+        await advance(0);
+        expect(
+            vi.mocked(invoke).mock.calls.filter(([command]) => command === 'get_open_transactions'),
+        ).toHaveLength(1);
+        expect(mocks.writeClipboard).not.toHaveBeenCalled();
+        delete mocks.capabilities.manual_commit;
+    });
+
+    it('stops copying once its tab closes, so no page reopens its session', async () => {
+        const firstPage = deferred<QueryResult>();
+        vi.mocked(invoke).mockImplementation((command, args) => {
+            if (command !== 'execute_query') return Promise.resolve([]);
+            return args?.page === 1
+                ? firstPage.promise
+                : Promise.resolve({...initialResult, rows: []});
+        });
+        render(<Harness />);
+        fireEvent.click(screen.getByRole('button', {name: 'Copy all rows'}));
+        await advance(0);
+        act(() => context.closeTab('table-1'));
+        await act(async () => {
+            firstPage.resolve({
+                ...initialResult,
+                pagination: {page: 1, page_size: 1, total_rows: null, has_more: true},
+            });
+        });
+        await advance(0);
+        expect(queries()).toHaveLength(1);
+        expect(mocks.writeClipboard).not.toHaveBeenCalled();
     });
 
     it('does not copy a partial result when a subsequent page fails', async () => {

@@ -99,6 +99,62 @@ async fn pagination_uses_the_connections_current_sql_mode() {
 
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn parenthesized_queries_return_their_rows() {
+    let (host, port, username, password, _) = test_server_config();
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single("information_schema".into()),
+        ssl_mode: Some("required".into()),
+        connection_id: Some(format!(
+            "test-parenthesized-{}",
+            uuid::Uuid::new_v4().simple()
+        )),
+        ..Default::default()
+    };
+
+    let outcome = AssertUnwindSafe(async {
+        let numbers = "(SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4)";
+        // Each branch keeps its own ORDER BY and LIMIT: the two lowest, then the highest.
+        let union = format!(
+            "(SELECT n FROM {numbers} AS a ORDER BY n LIMIT 2) \
+             UNION ALL \
+             (SELECT n FROM {numbers} AS b ORDER BY n DESC LIMIT 1) \
+             ORDER BY n"
+        );
+        for (query, rows) in [
+            ("(SELECT 7 AS n)", vec![7]),
+            (union.as_str(), vec![1, 2, 4]),
+        ] {
+            let result = mysql::execute_query(&params, query, Some(100), 1, None)
+                .await
+                .unwrap_or_else(|error| panic!("{query}: {error}"));
+            assert_eq!(result.columns, vec!["n".to_string()], "{query}");
+            let expected: Vec<Vec<serde_json::Value>> = rows
+                .into_iter()
+                .map(|n| vec![serde_json::json!(n)])
+                .collect();
+            assert_eq!(result.rows, expected, "{query}");
+            assert_eq!(result.affected_rows, 0, "{query}");
+            assert!(!result.truncated, "{query}");
+            // Like a WITH query, it is fetched up to the row limit and not paged.
+            assert!(result.pagination.is_none(), "{query}");
+        }
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool(&params).await;
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
     let (host, port, username, password, options) = test_server_config();
 

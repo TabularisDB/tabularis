@@ -26,6 +26,7 @@ import type {
 } from '@/types/plugins';
 import type {ConnectionTag} from '@/types/tags';
 import type {ExplainQueryOutput} from '@tabularis/explain';
+import type {TabTransactionStateEvent} from './events';
 import type {
     BatchStatementResult,
     EditorPreferences,
@@ -316,6 +317,8 @@ export interface SaveConnectionRequest {
 
 export interface UpdateConnectionRequest extends SaveConnectionRequest {
     id: string;
+    /** Redacted snapshot from the list when recovering a missing password. */
+    expectedConnection?: SavedConnection;
 }
 
 interface ConnectionIdRequest {
@@ -351,6 +354,8 @@ interface ViewMetadataRequest extends MetadataRequest {
 
 export interface ExecuteQueryRequest extends MetadataRequest {
     sessionId?: string;
+    /** Run in the tab session's transaction instead of committing each statement. */
+    manualCommit?: boolean;
     query: string;
     limit?: number;
     page?: number;
@@ -362,6 +367,8 @@ export interface ExecutePluginReadOnlyQueryRequest extends MetadataRequest {
 
 export interface ExecuteQueryBatchRequest extends MetadataRequest {
     sessionId?: string;
+    /** Run in the tab session's transaction instead of committing each statement. */
+    manualCommit?: boolean;
     queries: string[];
     limit?: number;
     page?: number;
@@ -403,10 +410,22 @@ export interface DmlPreview {
     assignedColumns: string[];
     hasFilter: boolean;
     limit: number;
+    /** Exact number of rows the statement targets, from the same snapshot as `result`. */
+    matchedRows: number;
     truncated: boolean;
+    /** When the count and the rows were read, in UTC. */
+    computedAt: string;
     triggers: number;
     rules: number;
+    /** Row-level security applies, so the statement can affect a different number of rows. */
+    rowSecurity: boolean;
     result: QueryResult;
+}
+
+export interface PreviewPendingApprovalRequest {
+    approvalId: string;
+    /** The reviewer's text, when it differs from the requested one. */
+    editedQuery?: string;
 }
 
 export interface PreviewDeleteImpactRequest extends MetadataRequest {
@@ -873,6 +892,16 @@ export interface CommandMap {
         'database'
     >;
     release_query_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'database'
+    >;
+    commit_query_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'database'
+    >;
+    rollback_query_session: CommandDefinition<
         ConnectionIdRequest & {sessionId: string},
         void,
         'database'
@@ -1467,6 +1496,11 @@ export interface CommandMap {
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
     cancel_transactional_batch: CommandDefinition<CancelQueryRequest, void, 'database'>;
     get_server_now: CommandDefinition<ConnectionIdRequest, string, 'database'>;
+    get_open_transactions: CommandDefinition<
+        ConnectionIdRequest,
+        TabTransactionStateEvent[],
+        'database'
+    >;
 
     get_saved_queries: CommandDefinition<ConnectionIdRequest, SavedQuery[], 'database'>;
     save_query: CommandDefinition<
@@ -1638,6 +1672,11 @@ export interface CommandMap {
     clear_ai_activity: CommandDefinition<undefined, void, 'sensitive'>;
     list_pending_approvals: CommandDefinition<undefined, PendingApproval[], 'sensitive'>;
     decide_pending_approval: CommandDefinition<ApprovalDecisionPayload, void, 'sensitive'>;
+    preview_pending_approval: CommandDefinition<
+        PreviewPendingApprovalRequest,
+        DmlPreview,
+        'sensitive'
+    >;
 
     get_config: CommandDefinition<undefined, PersistedConfig, 'local-admin'>;
     save_config: CommandDefinition<{config: PersistedConfig}, void, 'local-admin'>;

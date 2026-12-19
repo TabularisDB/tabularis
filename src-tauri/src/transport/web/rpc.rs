@@ -13,6 +13,7 @@ use crate::application::{
     plugins::PluginCommand,
     productivity::ProductivityCommand,
     queries::QueryCommand,
+    query_sessions::TransactionEnd,
     records::RecordCommand,
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
@@ -287,6 +288,7 @@ enum AiRpcCommand {
     ClearActivity,
     ListPendingApprovals,
     DecidePendingApproval,
+    PreviewPendingApproval,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -395,6 +397,9 @@ enum PersistenceRpcCommand {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum QueryRpcCommand {
     ReleaseSession,
+    CommitSession,
+    RollbackSession,
+    OpenTransactions,
     Execute,
     PluginReadOnly,
     ExecuteBatch,
@@ -660,6 +665,13 @@ struct AiApprovalDecisionRequest {
     approval_id: String,
     decision: String,
     reason: Option<String>,
+    edited_query: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AiApprovalPreviewRequest {
+    approval_id: String,
     edited_query: Option<String>,
 }
 
@@ -1258,6 +1270,8 @@ struct ExecuteQueryRequest {
     page: Option<u32>,
     schema: Option<String>,
     session_id: Option<String>,
+    #[serde(default)]
+    manual_commit: bool,
     database: Option<String>,
 }
 
@@ -1292,6 +1306,8 @@ struct ExecuteQueryBatchRequest {
     schema: Option<String>,
     batch_id: Option<String>,
     session_id: Option<String>,
+    #[serde(default)]
+    manual_commit: bool,
     database: Option<String>,
 }
 
@@ -1419,6 +1435,7 @@ struct SaveConnectionRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateConnectionRequest {
     id: String,
+    expected_connection: Option<Value>,
     name: String,
     params: ConnectionParams,
     plugin_secret_changes: Option<crate::plugin_secrets::PluginSecretChanges>,
@@ -2804,6 +2821,7 @@ impl AiRpcCommand {
             "clear_ai_activity" => Self::ClearActivity,
             "list_pending_approvals" => Self::ListPendingApprovals,
             "decide_pending_approval" => Self::DecidePendingApproval,
+            "preview_pending_approval" => Self::PreviewPendingApproval,
             _ => return None,
         })
     }
@@ -2997,6 +3015,9 @@ impl QueryRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "release_query_session" => Self::ReleaseSession,
+            "commit_query_session" => Self::CommitSession,
+            "rollback_query_session" => Self::RollbackSession,
+            "get_open_transactions" => Self::OpenTransactions,
             "execute_query" => Self::Execute,
             "execute_plugin_read_only_query" => Self::PluginReadOnly,
             "execute_query_batch" => Self::ExecuteBatch,
@@ -3318,6 +3339,13 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
                 approval_id: request.approval_id,
                 decision: request.decision,
                 reason: request.reason,
+                edited_query: request.edited_query,
+            }
+        }
+        AiRpcCommand::PreviewPendingApproval => {
+            let request: AiApprovalPreviewRequest = decode_payload(body)?;
+            AiCommand::PreviewPendingApproval {
+                approval_id: request.approval_id,
                 edited_query: request.edited_query,
             }
         }
@@ -4045,6 +4073,18 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 query_session_id: request.session_id,
             }
         }
+        QueryRpcCommand::CommitSession | QueryRpcCommand::RollbackSession => {
+            let request: ReleaseQuerySessionRequest = decode_payload(body)?;
+            QueryCommand::EndTransaction {
+                connection_id: request.connection_id,
+                query_session_id: request.session_id,
+                end: if command == QueryRpcCommand::CommitSession {
+                    TransactionEnd::Commit
+                } else {
+                    TransactionEnd::Rollback
+                },
+            }
+        }
         QueryRpcCommand::Execute => {
             let request: ExecuteQueryRequest = decode_payload(body)?;
             QueryCommand::Execute {
@@ -4054,6 +4094,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 page: request.page,
                 schema: request.schema,
                 query_session_id: request.session_id,
+                manual_commit: request.manual_commit,
                 database: request.database,
             }
         }
@@ -4074,6 +4115,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 page: request.page,
                 schema: request.schema,
                 query_session_id: request.session_id,
+                manual_commit: request.manual_commit,
                 batch_id: request.batch_id,
                 database: request.database,
             }
@@ -4125,6 +4167,12 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
         QueryRpcCommand::GetServerNow => {
             let request: ConnectionIdRequest = decode_payload(body)?;
             QueryCommand::GetServerNow {
+                connection_id: request.connection_id,
+            }
+        }
+        QueryRpcCommand::OpenTransactions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            QueryCommand::OpenTransactions {
                 connection_id: request.connection_id,
             }
         }
@@ -4961,6 +5009,7 @@ fn decode_connection_command(
             let request: UpdateConnectionRequest = decode_payload(body)?;
             ConnectionCommand::UpdateConnection {
                 id: request.id,
+                expected_connection: request.expected_connection,
                 name: request.name,
                 params: request.params,
                 plugin_secret_changes: request.plugin_secret_changes,

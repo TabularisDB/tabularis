@@ -10,6 +10,7 @@ mod routines;
 mod row_identity;
 mod sessions;
 mod stmt_classify;
+pub mod tab_session;
 mod users;
 
 #[cfg(test)]
@@ -1915,9 +1916,14 @@ pub async fn execute_in_transaction(
 ) -> Result<Vec<QueryResult>, String> {
     let mut run = acquire_mysql_conn(params, schema).await?;
     let text = TextProto::protocol_only(force_text_protocol(params));
+    // The preflight lookups run under the query timeout like the writes. An
+    // outer `Err` drops `run` unreleased, which closes the connection.
     let mut preflight_text = text;
     if text.enabled {
-        match conn_no_backslash_escapes(run.conn()).await {
+        let killer = run.killer();
+        match cancel::within_query_timeout(params, killer, conn_no_backslash_escapes(run.conn()))
+            .await?
+        {
             Ok(no_bs) => preflight_text.no_backslash_escapes = no_bs,
             Err(error) => {
                 run.release();
@@ -1925,8 +1931,13 @@ pub async fn execute_in_transaction(
             }
         }
     }
-    if let Err(error) =
-        ensure_transactional_mysql_engines(run.conn(), preflight_text, schema, queries).await
+    let killer = run.killer();
+    if let Err(error) = cancel::within_query_timeout(
+        params,
+        killer,
+        ensure_transactional_mysql_engines(run.conn(), preflight_text, schema, queries),
+    )
+    .await?
     {
         run.release();
         return Err(error);
@@ -2657,6 +2668,7 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    manual_commit: true,
                     table_copy: false,
                     transactional_batch: true,
                     table_export: None,
@@ -2664,6 +2676,7 @@ impl MysqlDriver {
                     triggers: true,
                     user_management: true,
                     server_sessions: true,
+                    server_session_cancel: true,
                     server_session_blocking_chains: true,
                     supports_ssl: true,
                     unix_socket: true,
@@ -3245,6 +3258,56 @@ impl DatabaseDriver for MysqlDriver {
         on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
     ) -> Result<crate::models::TransactionalBatchResult, String> {
         execute_transactional_batch(params, queries, schema, cancel, on_progress).await
+    }
+
+    async fn execute_query_in_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        query: &str,
+        limit: Option<u32>,
+        page: u32,
+        schema: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
+    ) -> Result<(crate::models::QueryResult, bool), String> {
+        tab_session::execute_query_in_session(params, query, limit, page, schema, session).await
+    }
+
+    async fn execute_batch_in_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        limit: Option<u32>,
+        page: u32,
+        schema: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
+        on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
+    ) -> Result<(Vec<crate::models::BatchStatementResult>, bool), String> {
+        tab_session::execute_batch_in_session(
+            params,
+            queries,
+            limit,
+            page,
+            schema,
+            session,
+            on_progress,
+        )
+        .await
+    }
+
+    async fn release_session(&self, session_id: &str) {
+        tab_session::release(session_id).await;
+    }
+
+    async fn commit_session(&self, session_id: &str) -> Result<(), String> {
+        tab_session::commit(session_id).await
+    }
+
+    async fn rollback_session(&self, session_id: &str) -> Result<(), String> {
+        tab_session::rollback(session_id).await
+    }
+
+    async fn session_in_transaction(&self, session_id: &str) -> Option<bool> {
+        Some(tab_session::in_transaction(session_id).await)
     }
 
     async fn explain_query(

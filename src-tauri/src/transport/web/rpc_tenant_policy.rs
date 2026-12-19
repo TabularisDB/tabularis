@@ -294,7 +294,8 @@ fn ai_access(cmd: AiRpcCommand) -> TenantAccess {
         | AiRpcCommand::GetSessionEvents
         | AiRpcCommand::ClearActivity
         | AiRpcCommand::ListPendingApprovals
-        | AiRpcCommand::DecidePendingApproval => TenantAccess::DenyFailClosed,
+        | AiRpcCommand::DecidePendingApproval
+        | AiRpcCommand::PreviewPendingApproval => TenantAccess::DenyFailClosed,
     }
 }
 
@@ -384,6 +385,9 @@ fn database_object_access(cmd: DatabaseObjectRpcCommand) -> TenantAccess {
 fn query_access(cmd: QueryRpcCommand) -> TenantAccess {
     match cmd {
         QueryRpcCommand::ReleaseSession
+        | QueryRpcCommand::CommitSession
+        | QueryRpcCommand::RollbackSession
+        | QueryRpcCommand::OpenTransactions
         | QueryRpcCommand::GetServerNow
         | QueryRpcCommand::CancelTransactionalBatch => {
             TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
@@ -647,6 +651,8 @@ fn decode_raw_targets(
                 super::decode_query_command(cmd, body).map_err(InvocationError::InvalidPayload)?;
             Ok(match decoded {
                 QueryCommand::ReleaseSession { connection_id, .. }
+                | QueryCommand::EndTransaction { connection_id, .. }
+                | QueryCommand::OpenTransactions { connection_id }
                 | QueryCommand::GetServerNow { connection_id }
                 | QueryCommand::CancelTransactionalBatch { connection_id, .. } => {
                     vec![RawTarget::connection_only(connection_id)]

@@ -1,6 +1,7 @@
 import type {QueryResult} from '@/types/editor';
 import {
     csvField,
+    csvRecord,
     jsonExportKeys,
     rowToResultObject,
     rowsToHtmlTable,
@@ -118,8 +119,9 @@ function csvValue(value: unknown, delimiter: string): string {
 }
 
 function rowsToCsvExport(rows: unknown[][], columns: string[], delimiter: string): string {
-    const header = columns.map((column) => csvValue(column, delimiter)).join(delimiter);
-    const body = rows.map((row) => row.map((value) => csvValue(value, delimiter)).join(delimiter));
+    const encode = (value: unknown) => csvValue(value, delimiter);
+    const header = csvRecord(columns, delimiter, encode);
+    const body = rows.map((row) => csvRecord(row, delimiter, encode));
     return toLineFile([header, ...body]);
 }
 

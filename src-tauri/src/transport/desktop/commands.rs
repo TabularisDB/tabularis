@@ -123,6 +123,7 @@ pub async fn save_connection<R: Runtime>(
 pub async fn update_connection<R: Runtime>(
     app: AppHandle<R>,
     id: String,
+    expected_connection: Option<serde_json::Value>,
     name: String,
     params: ConnectionParams,
     plugin_secret_changes: Option<crate::plugin_secrets::PluginSecretChanges>,
@@ -133,6 +134,7 @@ pub async fn update_connection<R: Runtime>(
         &app,
         crate::application::connections::ConnectionCommand::UpdateConnection {
             id,
+            expected_connection,
             name,
             params,
             plugin_secret_changes,
@@ -1691,6 +1693,7 @@ pub async fn execute_query<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
     session_id: Option<String>,
+    manual_commit: Option<bool>,
 ) -> Result<QueryResult, String> {
     in_caller_window(&window, async move {
         crate::application::queries::execute_query(
@@ -1705,6 +1708,7 @@ pub async fn execute_query<R: Runtime>(
             page,
             schema,
             session_id,
+            manual_commit.unwrap_or(false),
             database,
         )
         .await
@@ -1756,6 +1760,52 @@ pub async fn release_query_session<R: Runtime>(
     .await
 }
 
+/// The open transactions of the editor tabs on a connection, so the editor
+/// can check them before a tab closes or after it lost track of the
+/// `session-transaction-state` events.
+#[tauri::command]
+pub fn get_open_transactions(
+    connection_id: String,
+) -> Vec<crate::application::query_sessions::OpenTransaction> {
+    crate::application::query_sessions::open_transactions(None, &connection_id)
+}
+
+/// Commits the transaction an editor tab holds in Manual commit mode.
+#[tauri::command]
+pub async fn commit_query_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::query_sessions::end_transaction(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        &session_id,
+        crate::application::query_sessions::TransactionEnd::Commit,
+        Default::default(),
+    )
+    .await
+}
+
+/// Rolls back the transaction an editor tab holds in Manual commit mode.
+#[tauri::command]
+pub async fn rollback_query_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::query_sessions::end_transaction(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        &session_id,
+        crate::application::query_sessions::TransactionEnd::Rollback,
+        Default::default(),
+    )
+    .await
+}
+
 /// Runs a sequence of statements that share a single physical database
 /// connection. Use this — not multiple parallel `execute_query` calls —
 /// whenever statements depend on connection-local session state
@@ -1781,6 +1831,7 @@ pub async fn execute_query_batch<R: Runtime>(
     database: Option<String>,
     batch_id: Option<String>,
     session_id: Option<String>,
+    manual_commit: Option<bool>,
 ) -> Result<Vec<BatchStatementResult>, String> {
     in_caller_window(&window, async move {
         crate::application::queries::execute_query_batch(
@@ -1795,6 +1846,7 @@ pub async fn execute_query_batch<R: Runtime>(
             page,
             schema,
             session_id,
+            manual_commit.unwrap_or(false),
             batch_id,
             database,
         )

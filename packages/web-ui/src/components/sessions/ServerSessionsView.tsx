@@ -44,6 +44,7 @@ interface ServerSessionsViewProps {
     connectionId: string;
     isActive: boolean;
     readOnly?: boolean;
+    supportsCancel?: boolean;
     supportsBlockingChains?: boolean;
 }
 
@@ -64,6 +65,7 @@ export function ServerSessionsView({
     connectionId,
     isActive,
     readOnly = false,
+    supportsCancel = true,
     supportsBlockingChains = false,
 }: ServerSessionsViewProps) {
     const {t} = useTranslation();
@@ -652,25 +654,31 @@ export function ServerSessionsView({
                                         </td>
                                         <td className="px-3 py-2 text-right whitespace-nowrap">
                                             <div className="inline-flex items-center gap-1">
-                                                <button
-                                                    type="button"
-                                                    disabled={readOnly}
-                                                    onClick={() =>
-                                                        openConfirmModal({
-                                                            kind: 'cancel',
-                                                            session,
-                                                        })
-                                                    }
-                                                    title={
-                                                        readOnly
-                                                            ? t('serverSessions.readOnlyBlocked')
-                                                            : t('serverSessions.cancelQuery')
-                                                    }
-                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-warning/30 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 disabled:pointer-events-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                                                >
-                                                    <Square size={11} />
-                                                    <span>{t('serverSessions.cancelQuery')}</span>
-                                                </button>
+                                                {supportsCancel && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={readOnly}
+                                                        onClick={() =>
+                                                            openConfirmModal({
+                                                                kind: 'cancel',
+                                                                session,
+                                                            })
+                                                        }
+                                                        title={
+                                                            readOnly
+                                                                ? t(
+                                                                      'serverSessions.readOnlyBlocked',
+                                                                  )
+                                                                : t('serverSessions.cancelQuery')
+                                                        }
+                                                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-warning/30 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 disabled:pointer-events-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                    >
+                                                        <Square size={11} />
+                                                        <span>
+                                                            {t('serverSessions.cancelQuery')}
+                                                        </span>
+                                                    </button>
+                                                )}
                                                 <button
                                                     type="button"
                                                     disabled={readOnly}

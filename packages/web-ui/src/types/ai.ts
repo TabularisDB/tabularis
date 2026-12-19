@@ -100,6 +100,10 @@ export interface AiActivityEvent {
     error: string | null;
     clientHint: string | null;
     approvalId: string | null;
+    /** The `SELECT` of the last row preview the reviewer saw before deciding. */
+    previewSql?: string;
+    /** That preview was for a different text than `query`. */
+    previewStale?: boolean;
 }
 
 export interface AiSessionSummary {

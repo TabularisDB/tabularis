@@ -1,6 +1,7 @@
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {
     approvalConnectionLabel,
+    approvalEdit,
     buildVisualExplainDeepLink,
     defaultExportFilename,
     eventConnectionLabel,
@@ -404,6 +405,22 @@ describe('approvalConnectionLabel', () => {
 
     it('appends the database the MCP caller picked', () => {
         expect(approvalConnectionLabel({...base, database: 'analytics'})).toBe('dev / analytics');
+    });
+});
+
+describe('approvalEdit', () => {
+    const request = {query: 'DELETE FROM t WHERE id = 1'} as PendingApproval;
+
+    it('is the typed text while the editor is unlocked', () => {
+        expect(approvalEdit(request, true, 'DELETE FROM t WHERE id = 2')).toBe(
+            'DELETE FROM t WHERE id = 2',
+        );
+    });
+
+    it('is nothing when the request would run as it was made', () => {
+        expect(approvalEdit(request, true, request.query)).toBeUndefined();
+        expect(approvalEdit(request, true, `  ${request.query}\n`)).toBeUndefined();
+        expect(approvalEdit(request, false, 'DELETE FROM t WHERE id = 2')).toBeUndefined();
     });
 });
 

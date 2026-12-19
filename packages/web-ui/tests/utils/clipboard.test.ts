@@ -683,6 +683,13 @@ describe('clipboard utils', () => {
 });
 
 describe('CSV clipboard quoting', () => {
+    it('distinguishes an empty string record from no records', () => {
+        expect(rowsToCSVWithHeaders([], ['v'])).toBe('v');
+        expect(rowsToCSVWithHeaders([['']], ['v'])).toBe('v\n""');
+        expect(rowsToCSV([[''], ['A'], [''], ['']])).toBe('""\nA\n""\n""');
+        expect(rowToCSV(['', 'B'])).toBe(',B');
+    });
+
     it('quotes a value that contains the delimiter', () => {
         expect(rowToCSV(['Rome, Italy', 3])).toBe('"Rome, Italy",3');
     });
@@ -725,6 +732,12 @@ describe('rowsToMarkdown', () => {
     it('renders null/undefined cells with the null label', () => {
         const result = rowsToMarkdown([[null, undefined]], ['a', 'b']);
         expect(result).toBe('| a | b |\n| --- | --- |\n| null | null |');
+    });
+
+    it('keeps mixed line endings inside Markdown headers and cells', () => {
+        expect(rowsToMarkdown([['a\rb\r\nc\nd', 42]], ['v\rname', 'n'])).toBe(
+            '| v<br>name | n |\n| --- | --- |\n| a<br>b<br>c<br>d | 42 |',
+        );
     });
 
     it('escapes pipes and converts newlines to <br>', () => {

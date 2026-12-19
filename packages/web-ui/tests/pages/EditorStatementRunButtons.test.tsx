@@ -13,6 +13,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
+import {resetTabTransactions} from '@/hooks/useTabTransactions';
 import type {Tab, QueryResult} from '@/types/editor';
 import type {DataGrid as DataGridType, DataGridCommandTarget} from '@/components/ui/DataGrid';
 import type {ComponentProps} from 'react';
@@ -573,6 +574,50 @@ describe('statement run buttons in the editor', () => {
             expect(latestTabs[0].results).toEqual(shown);
             expect(latestTabs[0].results?.every((entry) => !entry.error)).toBe(true);
         });
+    });
+
+    it('asks the backend for the transaction state after a failed Manual commit batch', async () => {
+        mocks.capabilities.manual_commit = true;
+        const pending = deferQueries();
+        const answerQuery = vi.mocked(invoke).getMockImplementation()!;
+        vi.mocked(invoke).mockImplementation((command, args) =>
+            command === 'get_open_transactions'
+                ? Promise.resolve([
+                      {
+                          session_id: 'console-1',
+                          connection_id: 'connection-1',
+                          in_transaction: true,
+                          pending_statements: 1,
+                      },
+                  ])
+                : answerQuery(command, args),
+        );
+        render(<Harness initialTabs={[{...consoleTab(), transactionMode: 'manual'}]} />);
+        const commit = () => screen.getByRole('button', {name: 'editor.transaction.commit'});
+        const rollback = () => screen.getByRole('button', {name: 'editor.transaction.rollback'});
+        expect(commit()).toHaveProperty('disabled', true);
+        editorState.text = SCRIPT;
+        await act(async () => {
+            capturedRunAll?.();
+        });
+
+        // A web request past its deadline: a statement may have opened the transaction.
+        const [batch] = pending.splice(
+            pending.findIndex((call) => call.query === 'BATCH'),
+            1,
+        );
+        await act(async () => {
+            batch.reject?.(new Error('Request timed out'));
+        });
+
+        expect(calls('get_open_transactions')).toEqual([
+            ['get_open_transactions', {connectionId: 'connection-1'}],
+        ]);
+        // The transaction the batch opened can be ended.
+        expect(commit()).toHaveProperty('disabled', false);
+        expect(rollback()).toHaveProperty('disabled', false);
+        resetTabTransactions();
+        delete mocks.capabilities.manual_commit;
     });
 
     it('drops a row count that finishes after another statement is shown', async () => {

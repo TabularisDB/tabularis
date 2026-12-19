@@ -109,6 +109,7 @@ async fn run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResu
         None,
         None,
         Some(tab.to_string()),
+        false,
         None,
     )
     .await
@@ -130,6 +131,7 @@ async fn script(runtime: &RuntimeContext, tab: &str, statements: &[&str]) {
         None,
         None,
         Some(tab.to_string()),
+        false,
         None,
         None,
     )

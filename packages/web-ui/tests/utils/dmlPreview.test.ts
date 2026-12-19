@@ -1,11 +1,18 @@
 import {describe, expect, it} from 'vitest';
 import {
     canShowPreviewAction,
+    formatRowCount,
     previewableStatementKind,
     supportsDmlPreview,
 } from '@/utils/dmlPreview';
 
 describe('dmlPreview', () => {
+    it('writes a count out in full, grouped for the language', () => {
+        expect(formatRowCount(0, 'en')).toBe('0');
+        expect(formatRowCount(1234567, 'en')).toBe('1,234,567');
+        expect(formatRowCount(1234567, 'de')).toBe('1.234.567');
+    });
+
     it('offers the action only for the PostgreSQL dialect', () => {
         expect(supportsDmlPreview({sql_dialect: 'postgres'})).toBe(true);
         expect(supportsDmlPreview({sql_dialect: 'mysql'})).toBe(false);

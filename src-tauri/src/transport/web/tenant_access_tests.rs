@@ -296,8 +296,9 @@ impl DatabaseDriver for FakeTenantDriver {
         _limit: Option<u32>,
         _page: u32,
         _schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
     ) -> Result<(QueryResult, bool), String> {
+        let session_id = session.map(|session| session.id);
         let in_tx = if let Some(sid) = session_id {
             self.active_sessions.lock().unwrap().insert(sid.to_string());
             true

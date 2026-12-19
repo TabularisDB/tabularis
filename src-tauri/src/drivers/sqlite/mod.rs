@@ -1411,6 +1411,8 @@ impl SqliteDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    // Comes with tab sessions for this driver (#1745).
+                    manual_commit: false,
                     table_copy: false,
                     transactional_batch: true,
                     table_export: None,
@@ -1419,6 +1421,7 @@ impl SqliteDriver {
                     supports_ssl: false,
                     user_management: false,
                     server_sessions: false,
+                    server_session_cancel: false,
                     server_session_blocking_chains: false,
                     unix_socket: false,
                     sql_dialect: Some(SqlDialect::Sqlite),

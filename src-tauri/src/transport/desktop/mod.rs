@@ -474,6 +474,9 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::execute_transactional_batch,
             commands::cancel_transactional_batch,
             commands::release_query_session,
+            commands::commit_query_session,
+            commands::rollback_query_session,
+            commands::get_open_transactions,
             commands::get_server_now,
             commands::explain_query_plan,
             commands::preview_dml_changes,
@@ -657,6 +660,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             ai_commands::export_ai_session_as_notebook,
             ai_commands::list_pending_approvals,
             ai_commands::decide_pending_approval,
+            ai_commands::preview_pending_approval,
             // Themes
             theme_packages::commands::preview_theme_document,
             theme_packages::commands::preview_local_theme_package,
@@ -779,6 +783,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
                 // Back up the freshest state before the process ends (no-op
                 // unless backups are enabled and due).
                 backup::run_exit_backup(app_handle);
+                tauri::async_runtime::block_on(crate::runtime::lifecycle::release_pinned_sessions());
                 run_shutdown_hooks.run();
             }
         });
