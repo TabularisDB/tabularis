@@ -1830,6 +1830,16 @@ describe('join conditions from foreign keys', () => {
                 },
             );
 
+            // Nor does the FROM of PostgreSQL's `ROWS FROM (...)`, a list item.
+            it('reads the comma before a ROWS FROM item', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM invoices i, ROWS FROM (generate_series(1, 2)) AS r (n) ' +
+                        'JOIN orders o ON o.id = r.n JOIN customers c ON ',
+                    {driver: postgres},
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+            });
+
             it('leaves the commas of a select list and of parentheses alone', async () => {
                 const withCommas =
                     'SELECT o.id, c.name FROM invoices i ' +
