@@ -47,6 +47,7 @@ pub enum ConnectionCommand {
     },
     UpdateConnection {
         id: String,
+        expected_connection: Option<Value>,
         name: String,
         params: ConnectionParams,
         plugin_secret_changes: Option<PluginSecretChanges>,
@@ -247,6 +248,7 @@ pub async fn execute_for_principal(
         )?),
         ConnectionCommand::UpdateConnection {
             id,
+            expected_connection,
             name,
             params,
             plugin_secret_changes,
@@ -258,6 +260,7 @@ pub async fn execute_for_principal(
                 runtime,
                 state,
                 id.clone(),
+                expected_connection.as_ref(),
                 name,
                 params,
                 plugin_secret_changes.unwrap_or_default(),
@@ -723,7 +726,11 @@ fn redacted_connections(connections: Vec<SavedConnection>) -> Vec<SavedConnectio
 }
 
 fn redact_connection(mut connection: SavedConnection) -> SavedConnection {
-    connection.params.password = None;
+    connection.params.has_inline_password = connection
+        .params
+        .password
+        .take()
+        .is_some_and(|password| !password.is_empty());
     connection.params.connection_uri = None;
     connection.params.ssh_password = None;
     connection.params.ssh_key_passphrase = None;
@@ -1540,20 +1547,30 @@ fn update_connection(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     id: String,
+    expected_connection: Option<&Value>,
     name: String,
     mut params: ConnectionParams,
     plugin_secret_changes: PluginSecretChanges,
     detect_json_in_text_columns: Option<bool>,
     environment: Option<String>,
 ) -> Result<SavedConnection, String> {
-    let (connection, previous_database) =
-        modify_connections_file(runtime, state, |file, writes| {
+    let (connection, previous_database) = modify_connections_file(
+        runtime,
+        state,
+        |file, writes| {
             let index = file
                 .connections
                 .iter()
                 .position(|connection| connection.id == id)
                 .ok_or_else(|| "Connection not found".to_string())?;
             let existing = file.connections[index].clone();
+            // Password recovery is based on a redacted list entry. Check it
+            // under the same lock as the write, before touching any secrets.
+            if let Some(expected) = expected_connection {
+                if &json(redact_connection(existing.clone()))? != expected {
+                    return Err("The connection changed. Close the editor and reload the connection before saving.".into());
+                }
+            }
             params.mcp_approval_mode = params
                 .mcp_approval_mode
                 .or(existing.params.mcp_approval_mode)
@@ -1612,7 +1629,8 @@ fn update_connection(
             let previous_database = existing.params.database;
             file.connections[index] = connection.clone();
             Ok((connection, previous_database))
-        })?;
+        },
+    )?;
     if !connection.params.save_in_keychain.unwrap_or(false) {
         for suffix in [DB_SECRET_SUFFIX, SSH_SECRET_SUFFIX, SSH_PASSPHRASE_SUFFIX] {
             if suffix == DB_SECRET_SUFFIX && skip_connection_db_keychain_delete(&connection) {
@@ -2295,7 +2313,7 @@ async fn test_connection(
     if let Some(connection_id) = request.connection_id.as_deref() {
         expanded_for_tunnel.connection_id = Some(connection_id.to_string());
     }
-    let resolved = tokio::task::spawn_blocking(move || {
+    let mut resolved = tokio::task::spawn_blocking(move || {
         crate::application::tunnels::resolve_connection_params(
             &runtime_for_tunnel,
             &expanded_for_tunnel,
@@ -2370,6 +2388,16 @@ async fn test_connection(
                 format!("Database file not found: {}", resolved.database),
             ));
         }
+    }
+    // With no password the PostgreSQL client reports "invalid configuration"
+    // when challenged. An empty password lets the server report authentication
+    // failure while trust connections still succeed. Never persist this probe.
+    if resolved.password.is_none()
+        && resolved.unix_socket_path.is_none()
+        && resolved.connection_uri.is_none()
+        && capabilities.sql_dialect == Some(crate::drivers::driver_trait::SqlDialect::Postgres)
+    {
+        resolved.password = Some(String::new());
     }
     driver.test_connection(&resolved).await.map_err(|error| {
         emit_test_failure(

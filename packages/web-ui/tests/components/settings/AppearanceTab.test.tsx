@@ -239,6 +239,30 @@ describe('AppearanceTab theme mode', () => {
     );
 
     it.each([undefined, true, false])(
+        'exposes a keyboard-accessible clicked-cell scroll toggle for value %s',
+        async (scrollToClickedCell) => {
+            appearanceSettings = {scrollToClickedCell};
+            const user = userEvent.setup();
+            render(
+                <MemoryRouter>
+                    <AppearanceTab />
+                </MemoryRouter>,
+            );
+            const toggle = screen.getByRole('checkbox', {
+                name: 'settings.dataGrid.scrollToClickedCell',
+            });
+            // Defaults to on: the grid reveals a clicked cell that is partly hidden.
+            expect(toggle).toHaveProperty('checked', scrollToClickedCell ?? true);
+            toggle.focus();
+            await user.keyboard(' ');
+            expect(updateSetting).toHaveBeenCalledWith(
+                'scrollToClickedCell',
+                !(scrollToClickedCell ?? true),
+            );
+        },
+    );
+
+    it.each([undefined, true, false])(
         'exposes a keyboard-accessible minimap toggle for value %s',
         async (editorMinimap) => {
             appearanceSettings = {editorMinimap};

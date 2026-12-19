@@ -1435,6 +1435,7 @@ struct SaveConnectionRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateConnectionRequest {
     id: String,
+    expected_connection: Option<Value>,
     name: String,
     params: ConnectionParams,
     plugin_secret_changes: Option<crate::plugin_secrets::PluginSecretChanges>,
@@ -5008,6 +5009,7 @@ fn decode_connection_command(
             let request: UpdateConnectionRequest = decode_payload(body)?;
             ConnectionCommand::UpdateConnection {
                 id: request.id,
+                expected_connection: request.expected_connection,
                 name: request.name,
                 params: request.params,
                 plugin_secret_changes: request.plugin_secret_changes,
