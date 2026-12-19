@@ -97,6 +97,16 @@ export const FOREIGN_KEY_WAIT_MS = 150;
 const columnsCache = new Map<string, CachedColumns>();
 const foreignKeysCache = new Map<string, CachedForeignKeys>();
 
+/** A table's columns still being read, and when the read began. */
+interface ColumnLookup {
+    rows: Promise<CachedColumns['data']>;
+    startedAt: number;
+}
+
+// The column reads still running, keyed like the cache, so that a table is
+// read once at a time however many requests ask for it.
+const columnLookups = new Map<string, ColumnLookup>();
+
 /** A table's foreign keys, cached or still being read, and when the read began. */
 interface ForeignKeyLookup {
     rows: Promise<ForeignKey[]>;
@@ -191,6 +201,43 @@ const tableCacheKey = (
     return schema ? `${scope}:${schema}:${tableName}` : `${scope}:${tableName}`;
 };
 
+/**
+ * One `get_columns` call: the columns, or `null` when the call failed or did
+ * not answer with a list. Such an answer is not kept: the table is read again
+ * on the next request.
+ */
+const fetchColumns = async (
+    client: TypedCommandCaller,
+    connectionId: string,
+    tableName: string,
+    schema?: string | null,
+    database?: string | null,
+): Promise<CachedColumns['data'] | null> => {
+    try {
+        const cols = await client.call('get_columns', {
+            connectionId,
+            tableName,
+            ...(schema ? {schema} : {}),
+            ...(database ? {database} : {}),
+        });
+
+        if (!Array.isArray(cols)) {
+            console.warn(`get_columns returned non-array for table ${tableName}`, cols);
+            return null;
+        }
+
+        // Store only essential data (no kind, insertText duplicates)
+        return cols.map((c) => ({
+            label: c.name,
+            detail: c.data_type,
+            ...(c.is_pk ? {isPk: true} : {}),
+        }));
+    } catch (e) {
+        console.error(`Failed to fetch columns for autocomplete: ${tableName}`, e);
+        return null;
+    }
+};
+
 export const getTableColumns = async (
     client: TypedCommandCaller,
     connectionId: string,
@@ -210,40 +257,37 @@ export const getTableColumns = async (
         return cached.data;
     }
 
-    try {
-        const cols = await client.call('get_columns', {
-            connectionId,
-            tableName,
-            ...(schema ? {schema} : {}),
-            ...(database ? {database} : {}),
-        });
-
-        if (!Array.isArray(cols)) {
-            console.warn(`get_columns returned non-array for table ${tableName}`, cols);
-            return [];
-        }
-
-        // Store only essential data (no kind, insertText duplicates)
-        const simpleCols = cols.map((c) => ({
-            label: c.name,
-            detail: c.data_type,
-            ...(c.is_pk ? {isPk: true} : {}),
-        }));
-
-        // Cache with a short TTL for empty results (structurally empty table/view) so we
-        // don't re-issue get_columns on every trigger. Errors are not cached — they remain
-        // transient and will retry on the next trigger.
-        columnsCache.set(cacheKey, {
-            data: simpleCols,
-            timestamp: Date.now(),
-            ttl: simpleCols.length > 0 ? CACHE_TTL : NEGATIVE_CACHE_TTL,
-        });
-        cleanupCache(columnsCache);
-        return simpleCols;
-    } catch (e) {
-        console.error(`Failed to fetch columns for autocomplete: ${tableName}`, e);
-        return [];
+    // A read that is already out for the table is shared, unless it began
+    // before what the caller accepts as fresh.
+    const running = columnLookups.get(cacheKey);
+    if (running && Date.now() - running.startedAt < (maxAgeMs ?? Infinity)) {
+        return running.rows;
     }
+
+    const lookup: ColumnLookup = {
+        startedAt: Date.now(),
+        rows: fetchColumns(client, connectionId, tableName, schema, database).then((columns) => {
+            // A cache clear, or a newer read, has forgotten this one while the
+            // driver was answering: what came back may describe the schema
+            // before it, and is given to those who waited for it only.
+            if (columnLookups.get(cacheKey) !== lookup) return columns ?? [];
+            columnLookups.delete(cacheKey);
+            if (!columns) return [];
+
+            // Cache with a short TTL for empty results (structurally empty table/view) so we
+            // don't re-issue get_columns on every trigger. Errors are not cached — they remain
+            // transient and will retry on the next trigger.
+            columnsCache.set(cacheKey, {
+                data: columns,
+                timestamp: Date.now(),
+                ttl: columns.length > 0 ? CACHE_TTL : NEGATIVE_CACHE_TTL,
+            });
+            cleanupCache(columnsCache);
+            return columns;
+        }),
+    };
+    columnLookups.set(cacheKey, lookup);
+    return lookup.rows;
 };
 
 /**
@@ -324,10 +368,10 @@ const withinWait = <T>(pending: Promise<T>, startedAt: number): Promise<T | null
 };
 
 // Clear cache for a specific connection (call on disconnect, and when its
-// schema changed). Lookups still running are forgotten with it, so that their
-// answer is not cached afterwards.
+// schema changed). Reads and lookups still running are forgotten with it, so
+// that their answer is not cached afterwards.
 export const clearAutocompleteCache = (connectionId?: string) => {
-    for (const cache of [columnsCache, foreignKeysCache, foreignKeyLookups]) {
+    for (const cache of [columnsCache, columnLookups, foreignKeysCache, foreignKeyLookups]) {
         if (connectionId) {
             const keysToDelete = Array.from(cache.keys()).filter((key) =>
                 key.startsWith(`${connectionId}:`),
