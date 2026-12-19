@@ -24,6 +24,13 @@ describe('resultExport', () => {
         expect(formatResultForExport(result, 'csv')).toBe('id,name\n1,John\n2,NULL\n');
     });
 
+    it.each([',', ';', '\t'])('preserves single empty fields with delimiter %j', (delimiter) => {
+        const rows = [[''], ['A'], [''], [''], [null], ['NULL'], [0], [false], ['']];
+        expect(formatRowsForExport(rows, ['v'], 'csv', delimiter)).toBe(
+            'v\n""\nA\n""\n""\nNULL\nNULL\n0\nfalse\n""\n',
+        );
+    });
+
     it('writes NULL the same way the streaming exporter does', () => {
         // Mirrors value_to_csv_string in src-tauri/src/export/format.rs: only NULL
         // gets the sentinel, an empty string stays an empty field.

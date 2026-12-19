@@ -193,6 +193,30 @@ describe('CSV parsing', () => {
         ]);
     });
 
+    it.each([',', ';'])('preserves whitespace inside CSV quotes with %s', (sep) => {
+        const text = `id${sep}note\n1${sep}  "  A  "  \n2${sep}"   "\n3${sep}"\r\nx""y\n"`;
+        const rows = [
+            ['1', '  A  '],
+            ['2', '   '],
+            ['3', '\r\nx"y\n'],
+        ];
+        const parsed = parseClipboardText(text);
+        expect(parsed.rows).toEqual(rows);
+        expect(parseClipboardText(text, 'csv').rows).toEqual(rows);
+        expect(reParseWithHeaderOption(text, true, parsed).rows).toEqual(rows);
+    });
+
+    it('keeps CSV records made entirely of quoted spaces but skips blank lines', () => {
+        const text = 'id,note\n1, first \n  ,  \n"  "," "';
+        const parsed = parseClipboardText(text, 'csv');
+        const rows = [
+            ['1', 'first'],
+            ['  ', ' '],
+        ];
+        expect(parsed.rows).toEqual(rows);
+        expect(reParseWithHeaderOption(text, true, parsed).rows).toEqual(rows);
+    });
+
     it('keeps escaped quotes and CRLF inside quoted cells', () => {
         const result = parseClipboardText('id,note\r\n1,"first ""quoted""\r\nsecond"\r\n2,end\r\n');
         expect(result.rows).toEqual([
