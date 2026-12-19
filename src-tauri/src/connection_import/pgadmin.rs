@@ -155,11 +155,20 @@ fn parse_server(key: &str, server: &Object) -> Option<ImportedConnection> {
     let host_addr = conn_param(server, "hostaddr", "HostAddr");
     let socket_dir = host.as_deref().filter(|h| h.starts_with('/'));
 
+    let mut warnings = Vec::new();
     // libpq dials `hostaddr` over TCP when it is set. A `Host` that starts
     // with `/` is the directory of a Unix socket.
     let (host, unix_socket_path) = match (host.as_deref(), host_addr, socket_dir) {
-        (Some(h), _, None) => (h.to_string(), None),
+        (Some(h), Some(addr), None) if h != addr => {
+            // The plugin accepts one host for both dialing and TLS. Keep
+            // the destination and the original verification mode intact.
+            warnings.push(format!(
+                "Using hostaddr {addr} to connect. The driver cannot use a separate host name ({h}) for authentication or TLS verification. Check the server certificate before connecting."
+            ));
+            (addr, None)
+        }
         (_, Some(addr), _) => (addr, None),
+        (Some(h), None, None) => (h.to_string(), None),
         (_, None, Some(dir)) => ("localhost".to_string(), Some(socket_file(dir, port))),
         (None, None, _) => {
             if text(server, "Service").is_some() {
@@ -173,7 +182,6 @@ fn parse_server(key: &str, server: &Object) -> Option<ImportedConnection> {
         }
     };
 
-    let mut warnings = Vec::new();
     let auth_method = text(server, "AuthMethod").unwrap_or_else(|| "password".to_string());
     if flag(server, "KerberosAuthentication") {
         warnings.push(

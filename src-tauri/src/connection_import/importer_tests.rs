@@ -1274,12 +1274,26 @@ async fn pgadmin_maps_a_unix_socket_host() {
 }
 
 #[tokio::test]
-async fn pgadmin_prefers_host_over_hostaddr_and_ignores_disabled_tunnels() {
+async fn pgadmin_dials_hostaddr_and_ignores_disabled_tunnels() {
     let env = import_pgadmin_fixture(false).await;
     let c = by_name(&env, "Staging");
-    assert_eq!(c.host, "staging.example.com");
+    assert_eq!(c.host, "192.168.1.20");
+    assert!(c.warnings.iter().any(|w| w.contains("staging.example.com")));
     assert!(c.ssh.is_none());
     assert_eq!(c.ssl.as_ref().map(|s| s.mode.as_str()), Some("disable"));
+}
+
+#[tokio::test]
+async fn pgadmin_hostaddr_keeps_strict_tls_and_warns_about_the_separate_name() {
+    let env = import_pgadmin_json(
+        r#"{"Servers":{"1":{"Host":"db.example.org","HostAddr":"192.0.2.1","SSLMode":"verify-full"}}}"#,
+    )
+    .await
+    .unwrap();
+    let c = &env.connections[0];
+    assert_eq!(c.host, "192.0.2.1");
+    assert_eq!(c.ssl.as_ref().unwrap().mode, "verify-full");
+    assert!(c.warnings.iter().any(|w| w.contains("db.example.org")));
 }
 
 #[tokio::test]

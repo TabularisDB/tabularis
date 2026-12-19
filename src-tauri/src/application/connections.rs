@@ -723,7 +723,11 @@ fn redacted_connections(connections: Vec<SavedConnection>) -> Vec<SavedConnectio
 }
 
 fn redact_connection(mut connection: SavedConnection) -> SavedConnection {
-    connection.params.password = None;
+    connection.params.has_inline_password = connection
+        .params
+        .password
+        .take()
+        .is_some_and(|password| !password.is_empty());
     connection.params.connection_uri = None;
     connection.params.ssh_password = None;
     connection.params.ssh_key_passphrase = None;

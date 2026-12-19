@@ -3425,7 +3425,12 @@ fn redacted_connections_drop_every_credential_field() {
         managed: true,
     };
 
-    let json = serde_json::to_string(&redact_connection(connection)).unwrap();
+    let redacted = redact_connection(connection);
+    assert!(redacted.params.has_inline_password);
+    let json = serde_json::to_string(&redacted).unwrap();
+    let round_trip: SavedConnection = serde_json::from_str(&json).unwrap();
+    assert!(!round_trip.params.has_inline_password);
+    assert!(!redact_connection(round_trip).params.has_inline_password);
     for secret in [
         "db-secret",
         "uri-secret",

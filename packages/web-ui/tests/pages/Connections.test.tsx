@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Connections} from '@/pages/Connections';
 import {invoke} from '@tauri-apps/api/core';
@@ -151,10 +151,17 @@ vi.mock('@/components/modals/NewConnectionModal', () => ({
     NewConnectionModal: ({
         promptForPassword,
         onSave,
+        initialConnection,
     }: {
         promptForPassword?: boolean;
         onSave: () => void;
-    }) => (promptForPassword ? <button onClick={onSave}>save-password</button> : null),
+        initialConnection?: SavedConnection;
+    }) =>
+        promptForPassword ? (
+            <button data-id={initialConnection?.id} onClick={onSave}>
+                save-password
+            </button>
+        ) : null,
 }));
 
 vi.mock('@/components/modals/ConfirmModal', () => ({
@@ -274,7 +281,38 @@ describe('Connecting without a saved password', () => {
         await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
         expect(screen.queryByText('save-password')).toBeNull();
     });
+    it('keeps the newer password draft when an older attempt fails late', async () => {
+        let fail!: (error: Error) => void;
+        mocks.connections.push({id: 'reports', name: 'Reports', params});
+        mocks.connect
+            .mockImplementationOnce(
+                () =>
+                    new Promise((_, reject) => {
+                        fail = reject;
+                    }),
+            )
+            .mockRejectedValueOnce(new Error(denied));
+        openOrders();
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="reports"]')!);
+        expect(await screen.findByText('save-password')).toHaveAttribute('data-id', 'reports');
+        await act(async () => fail(new Error(denied)));
+        expect(screen.getByText('save-password')).toHaveAttribute('data-id', 'reports');
+    });
+    it('leaves a manually opened editor in place when authentication fails late', async () => {
+        let fail!: (error: Error) => void;
+        mocks.connect.mockImplementationOnce(
+            () =>
+                new Promise((_, reject) => {
+                    fail = reject;
+                }),
+        );
+        openOrders();
+        fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
+        await act(async () => fail(new Error(denied)));
+        expect(screen.queryByText('save-password')).toBeNull();
+    });
     it.each([
+        ['redacted password', {has_inline_password: true}, denied],
         ['socket', {unix_socket_path: '/tmp/.s.PGSQL.5432'}, denied],
         ['profile', {credential_profile_id: 'profile'}, denied],
         ['keychain', {save_in_keychain: true}, denied],

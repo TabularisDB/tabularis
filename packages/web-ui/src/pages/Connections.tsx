@@ -1,5 +1,14 @@
 import {restoreSession} from '@/utils/restoreSession';
-import {lazy, Suspense, useState, useEffect, useMemo, useRef, useCallback} from 'react';
+import {
+    lazy,
+    Suspense,
+    useState,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useCallback,
+} from 'react';
 import {createPortal} from 'react-dom';
 import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
@@ -150,6 +159,11 @@ export const Connections = () => {
             : `${t('connections.linkUnavailable')}\n\nError: ${linkError}`;
     });
     const [connectingId, setConnectingId] = useState<string | null>(null);
+    const connectAttempt = useRef(0);
+    const editorOpen = useRef(isModalOpen);
+    useLayoutEffect(() => {
+        editorOpen.current = isModalOpen;
+    }, [isModalOpen]);
     const [search, setSearch] = useState('');
     const [driverFilter, setDriverFilter] = useState<string>(ALL_DRIVERS_FILTER);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -567,7 +581,9 @@ export const Connections = () => {
     };
 
     const handleConnect = async (conn: SavedConnection, allowPrompt = true) => {
+        const attempt = ++connectAttempt.current;
         setError(null);
+        setConnectingId(null);
         if (isConnectionOpen(conn.id)) {
             switchConnection(conn.id);
             navigate(buildEditorRoute(conn.id));
@@ -581,8 +597,11 @@ export const Connections = () => {
         setConnectingId(conn.id);
         try {
             await connect(conn.id);
+            if (attempt !== connectAttempt.current || (allowPrompt && editorOpen.current)) return;
             navigate(buildEditorRoute(conn.id));
         } catch (e) {
+            // A newer attempt or a manually opened editor owns the UI now.
+            if (attempt !== connectAttempt.current || (allowPrompt && editorOpen.current)) return;
             // Let trust authentication succeed first. Only offer the existing
             // credential editor when the database specifically rejects a password.
             const message = toErrorMessage(e);
@@ -595,6 +614,7 @@ export const Connections = () => {
                 !params.credential_profile_id &&
                 !params.connection_uri_in_keychain &&
                 !params.save_in_keychain &&
+                !params.has_inline_password &&
                 !params.password &&
                 classifyConnectionError(message).kind === 'db-auth' &&
                 /password authentication failed|using password: NO/i.test(message)
@@ -608,7 +628,7 @@ export const Connections = () => {
                 `${t('connections.failConnect', {name: conn.name})}\n\nError: ${toErrorMessage(e)}`,
             );
         } finally {
-            setConnectingId(null);
+            if (attempt === connectAttempt.current) setConnectingId(null);
         }
     };
 
