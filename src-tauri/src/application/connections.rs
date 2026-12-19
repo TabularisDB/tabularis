@@ -2295,7 +2295,7 @@ async fn test_connection(
     if let Some(connection_id) = request.connection_id.as_deref() {
         expanded_for_tunnel.connection_id = Some(connection_id.to_string());
     }
-    let resolved = tokio::task::spawn_blocking(move || {
+    let mut resolved = tokio::task::spawn_blocking(move || {
         crate::application::tunnels::resolve_connection_params(
             &runtime_for_tunnel,
             &expanded_for_tunnel,
@@ -2370,6 +2370,16 @@ async fn test_connection(
                 format!("Database file not found: {}", resolved.database),
             ));
         }
+    }
+    // With no password the PostgreSQL client reports "invalid configuration"
+    // when challenged. An empty password lets the server report authentication
+    // failure while trust connections still succeed. Never persist this probe.
+    if resolved.password.is_none()
+        && resolved.unix_socket_path.is_none()
+        && resolved.connection_uri.is_none()
+        && capabilities.sql_dialect == Some(crate::drivers::driver_trait::SqlDialect::Postgres)
+    {
+        resolved.password = Some(String::new());
     }
     driver.test_connection(&resolved).await.map_err(|error| {
         emit_test_failure(

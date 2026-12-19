@@ -316,7 +316,7 @@ mod tests {
         let payload = build_payload(
             &env,
             &[res(0, "import"), res(1, "import")],
-            &["postgres".into()],
+            &["postgresql".into()],
             &[],
         );
         assert_eq!(

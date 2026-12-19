@@ -251,6 +251,7 @@ interface NewConnectionModalProps {
     onClose: () => void;
     onSave?: () => void;
     initialConnection?: SavedConnection | null;
+    promptForPassword?: boolean;
 }
 
 interface K8sDiscoveryErrors {
@@ -345,6 +346,7 @@ export const NewConnectionModal = ({
     onClose,
     onSave,
     initialConnection,
+    promptForPassword = false,
 }: NewConnectionModalProps) => {
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -2089,6 +2091,7 @@ export const NewConnectionModal = ({
                     : undefined;
                 const formParams = {
                     ...paramsForForm,
+                    ...(promptForPassword ? {save_in_keychain: true} : {}),
                     default_database: undefined,
                     ...(savedDefaultDatabase !== undefined ? {database: savedDefaultDatabase} : {}),
                 };
@@ -2199,7 +2202,7 @@ export const NewConnectionModal = ({
         };
         void init();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, initialConnection, localAdmin, client]);
+    }, [isOpen, initialConnection, localAdmin, client, promptForPassword]);
 
     const handleDriverChange = (newDriver: string) => {
         const newDriverManifest = drivers.find((d) => d.id === newDriver);
@@ -3397,6 +3400,7 @@ export const NewConnectionModal = ({
                                 }) && (
                                     <FieldInput
                                         label={passwordField?.label ?? t('newConnection.password')}
+                                        autoFocus={promptForPassword}
                                         value={formData.password}
                                         onChange={(v) => {
                                             setPasswordDirty(true);
@@ -3405,6 +3409,7 @@ export const NewConnectionModal = ({
                                         type="password"
                                         placeholder={
                                             initialConnection &&
+                                            !promptForPassword &&
                                             !passwordDirty &&
                                             !formData.password &&
                                             !formData.credential_profile_id
@@ -3417,6 +3422,12 @@ export const NewConnectionModal = ({
                             </div>
                         )}
 
+                    {promptForPassword && (
+                        <p role="alert" className="text-sm text-accent-warning">
+                            {t('connectionErrors.db-auth.summary')}.{' '}
+                            {t('connectionErrors.db-auth.recovery')}
+                        </p>
+                    )}
                     {/* Database (single) — shown unless the connection has opted into
               multi-database selection (flat drivers are always opted in) or
               the plugin hides it through its manifest `connection_fields` */}
@@ -5149,7 +5160,7 @@ export const NewConnectionModal = ({
                                     if (nameError) setNameError(false);
                                 }}
                                 placeholder={t('newConnection.namePlaceholder')}
-                                autoFocus
+                                autoFocus={!promptForPassword}
                                 autoCorrect="off"
                                 autoCapitalize="off"
                                 autoComplete="off"

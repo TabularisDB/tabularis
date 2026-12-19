@@ -1417,12 +1417,12 @@ async fn pgadmin_servers_convert_to_postgres_connections() {
             new_group_parent_id: None,
         })
         .collect();
-    let payload = super::convert::build_payload(&env, &resolutions, &["postgres".into()], &[]);
+    let payload = super::convert::build_payload(&env, &resolutions, &["postgresql".into()], &[]);
     assert_eq!(payload.connections.len(), 4);
     assert!(payload
         .connections
         .iter()
-        .all(|c| c.params.driver == "postgres"
+        .all(|c| c.params.driver == "postgresql"
             && c.params.password.is_none()
             && c.params.save_in_keychain == Some(false)));
     let socket = payload

@@ -59,6 +59,7 @@ import {ManagedConnectionsNotice} from '@/components/connections/ManagedConnecti
 import {GroupHeader} from '@/components/connections/GroupHeader';
 import {ConnectionCard} from '@/components/connections/ConnectionCard';
 import {ConnectionListItem} from '@/components/connections/ConnectionListItem';
+import {classifyConnectionError} from '@/utils/connectionErrors';
 import {ConnectionErrorBanner} from '@/components/ConnectionErrorBanner';
 import {BetaBadge} from '@/components/ui/BetaBadge';
 import {useCreateSqliteDatabase} from '@/hooks/useCreateSqliteDatabase';
@@ -139,6 +140,7 @@ export const Connections = () => {
         }
         setIsImportMenuOpen((v) => !v);
     };
+    const [promptForPassword, setPromptForPassword] = useState(false);
     const [editingConnection, setEditingConnection] = useState<SavedConnection | null>(null);
     const connections = contextConnections as SavedConnection[];
     const [error, setError] = useState<string | null>(() => {
@@ -559,9 +561,12 @@ export const Connections = () => {
     }, [location.state]);
 
     // The modal owns closing, so plugin setup can show import results and warnings first.
-    const handleSave = () => loadConnections();
+    const handleSave = async () => {
+        await loadConnections();
+        if (promptForPassword && editingConnection) await handleConnect(editingConnection, false);
+    };
 
-    const handleConnect = async (conn: SavedConnection) => {
+    const handleConnect = async (conn: SavedConnection, allowPrompt = true) => {
         setError(null);
         if (isConnectionOpen(conn.id)) {
             switchConnection(conn.id);
@@ -578,6 +583,27 @@ export const Connections = () => {
             await connect(conn.id);
             navigate(buildEditorRoute(conn.id));
         } catch (e) {
+            // Let trust authentication succeed first. Only offer the existing
+            // credential editor when the database specifically rejects a password.
+            const message = toErrorMessage(e);
+            const {params} = conn;
+            if (
+                allowPrompt &&
+                caps.canUpdate &&
+                !conn.managed &&
+                !params.unix_socket_path &&
+                !params.credential_profile_id &&
+                !params.connection_uri_in_keychain &&
+                !params.save_in_keychain &&
+                !params.password &&
+                classifyConnectionError(message).kind === 'db-auth' &&
+                /password authentication failed|using password: NO/i.test(message)
+            ) {
+                setPromptForPassword(true);
+                setEditingConnection(conn);
+                setIsModalOpen(true);
+                return;
+            }
             setError(
                 `${t('connections.failConnect', {name: conn.name})}\n\nError: ${toErrorMessage(e)}`,
             );
@@ -1628,12 +1654,14 @@ export const Connections = () => {
                         onClose={() => {
                             setIsModalOpen(false);
                             setEditingConnection(null);
+                            setPromptForPassword(false);
                             // Tag renames/deletions apply immediately, even when the modal is
                             // cancelled, so re-fetch for the chips and the search filter.
                             void refreshTags();
                         }}
                         onSave={handleSave}
                         initialConnection={editingConnection}
+                        promptForPassword={promptForPassword}
                     />
                 )}
                 <ExportConnectionsModal

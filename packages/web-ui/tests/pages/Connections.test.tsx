@@ -148,7 +148,13 @@ vi.mock('@/hooks/useConnectionCatalogue', () => ({
 }));
 
 vi.mock('@/components/modals/NewConnectionModal', () => ({
-    NewConnectionModal: () => null,
+    NewConnectionModal: ({
+        promptForPassword,
+        onSave,
+    }: {
+        promptForPassword?: boolean;
+        onSave: () => void;
+    }) => (promptForPassword ? <button onClick={onSave}>save-password</button> : null),
 }));
 
 vi.mock('@/components/modals/ConfirmModal', () => ({
@@ -227,6 +233,61 @@ describe('Connections SQLite database action', () => {
         rerender(<Connections />);
         expect(invoke).not.toHaveBeenCalledWith('get_last_open_connections');
         expect(mocks.connect).not.toHaveBeenCalled();
+    });
+});
+
+describe('Connecting without a saved password', () => {
+    const params = {driver: 'postgresql', database: 'orders', username: 'demo'};
+    const denied = 'FATAL: password authentication failed for user "demo"';
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.settings.autoConnectLastConnection = false;
+        mocks.drivers = [
+            {
+                id: 'postgresql',
+                name: 'PostgreSQL',
+                capabilities: {sql_dialect: 'postgres'},
+            } as PluginManifest,
+        ];
+        mocks.connections = [{id: 'orders', name: 'Orders', params}];
+        mocks.connect.mockResolvedValue(undefined);
+    });
+    afterEach(() => {
+        mocks.drivers = [];
+        mocks.capabilities = STANDALONE_CONNECTION_CAPABILITIES;
+    });
+    function openOrders() {
+        render(<Connections />);
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+    }
+    it('offers credential entry and retries once by id after saving', async () => {
+        mocks.connect.mockRejectedValueOnce(new Error(denied));
+        openOrders();
+        fireEvent.click(await screen.findByText('save-password'));
+        await waitFor(() =>
+            expect(mocks.navigate).toHaveBeenCalledWith('/connections/orders/editor'),
+        );
+        expect(mocks.connect.mock.calls).toEqual([['orders'], ['orders']]);
+    });
+    it('opens a trust connection without prompting', async () => {
+        openOrders();
+        await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+        expect(screen.queryByText('save-password')).toBeNull();
+    });
+    it.each([
+        ['socket', {unix_socket_path: '/tmp/.s.PGSQL.5432'}, denied],
+        ['profile', {credential_profile_id: 'profile'}, denied],
+        ['keychain', {save_in_keychain: true}, denied],
+        ['network', {}, 'connection refused'],
+        ['tunnel', {}, 'SSH password authentication failed'],
+        ['managed', {}, denied],
+    ] as const)('leaves %s failures in the error banner', async (kind, extra, message) => {
+        mocks.connections[0].params = {...params, ...extra};
+        if (kind === 'managed') mocks.capabilities = {...mocks.capabilities, canUpdate: false};
+        mocks.connect.mockRejectedValueOnce(new Error(message));
+        openOrders();
+        expect(await screen.findByText('connections.failConnect')).toBeInTheDocument();
+        expect(screen.queryByText('save-password')).toBeNull();
     });
 });
 
