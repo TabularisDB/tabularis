@@ -6,6 +6,8 @@
 
 # Tabularis
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tabularisdb-tabularis-9ebf8200/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tabularisdb-tabularis-9ebf8200)
+
 Tabularis ist ein quelloffener SQL-Arbeitsbereich für MySQL/MariaDB, SQLite und PostgreSQL. Über Plugins stehen [30+ weitere Treiber](https://tabularis.dev/plugins/drivers) zur Verfügung. Mit dem MCP-Server können KI-Agenten Schemas erkunden und Abfragen ausführen. Schreibzugriffe erfordern standardmäßig eine Freigabe.
 
 <p align="center">

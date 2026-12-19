@@ -6,6 +6,8 @@
 
 # Tabularis
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tabularisdb-tabularis-9ebf8200/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tabularisdb-tabularis-9ebf8200)
+
 Tabularis is an open-source SQL workspace for MySQL/MariaDB, SQLite and PostgreSQL, with [30+ additional drivers](https://tabularis.dev/plugins/drivers) available through plugins. Its MCP server lets AI agents explore schemas and run queries, with approval required for writes by default.
 
 <p align="center">

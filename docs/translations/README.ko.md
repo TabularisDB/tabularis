@@ -6,6 +6,8 @@
 
 # Tabularis
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tabularisdb-tabularis-9ebf8200/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tabularisdb-tabularis-9ebf8200)
+
 Tabularis는 MySQL/MariaDB, SQLite, PostgreSQL을 지원하는 오픈 소스 SQL 작업 공간입니다. 플러그인으로 [30개 이상의 추가 드라이버](https://tabularis.dev/plugins/drivers)를 사용할 수 있습니다. AI 에이전트는 MCP 서버를 통해 스키마를 탐색하고 쿼리를 실행할 수 있습니다. 기본 설정에서는 쓰기 작업에 승인이 필요합니다.
 
 <p align="center">

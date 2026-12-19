@@ -6,6 +6,8 @@
 
 # Tabularis
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tabularisdb-tabularis-9ebf8200/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tabularisdb-tabularis-9ebf8200)
+
 Tabularis es un entorno SQL de código abierto para MySQL/MariaDB, SQLite y PostgreSQL, con [30+ controladores adicionales](https://tabularis.dev/plugins/drivers) disponibles mediante plugins. Su servidor MCP permite a los agentes de IA explorar esquemas y ejecutar consultas. Por defecto, las escrituras requieren aprobación.
 
 <p align="center">

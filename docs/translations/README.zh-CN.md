@@ -6,6 +6,8 @@
 
 # Tabularis
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tabularisdb-tabularis-9ebf8200/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tabularisdb-tabularis-9ebf8200)
+
 Tabularis 是一款开源 SQL 工作台，支持 MySQL/MariaDB、SQLite 和 PostgreSQL，还可通过插件使用[30 多种其他驱动](https://tabularis.dev/plugins/drivers)。AI 代理可通过 MCP 服务器浏览数据库结构并执行查询。默认情况下，写入操作需要批准。
 
 <p align="center">
