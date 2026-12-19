@@ -50,6 +50,7 @@ import {
     EyeOff,
     Hash,
     KeyRound,
+    Link2,
     ListChecks,
     PencilLine,
     ArrowDownToLine,
@@ -143,6 +144,7 @@ import {
     type TypedEditResult,
 } from '@/utils/bulkCellEdit';
 import {
+    formatForeignKeyReference,
     pickPrimaryForeignKeyByColumn,
     getForeignKeyForPreview,
     isNumericColumnType,
@@ -2365,7 +2367,8 @@ export const DataGrid = React.memo(function DataGrid({
                         // browse), not for arbitrary query results.
                         const colType = columnTypeMap?.get(colName);
                         const colComment = columnCommentMap?.get(colName);
-                        const hasMetadataTooltip = Boolean(colType || colComment);
+                        const colFk = fksByColumn.get(colName);
+                        const hasMetadataTooltip = Boolean(colType || colComment || colFk);
                         const tooltipAlignment =
                             index === visibleColIndices[visibleColIndices.length - 1]
                                 ? 'right-0'
@@ -2391,6 +2394,14 @@ export const DataGrid = React.memo(function DataGrid({
                                 title={hasMetadataTooltip ? undefined : t('dataGrid.selectColumn')}
                             >
                                 <span className="truncate">{colName}</span>
+                                {colFk && (
+                                    <Link2
+                                        size={12}
+                                        className="shrink-0 text-muted"
+                                        aria-hidden="true"
+                                        data-fk-indicator={colName}
+                                    />
+                                )}
                                 {onSort && (
                                     <button
                                         type="button"
@@ -2453,6 +2464,11 @@ export const DataGrid = React.memo(function DataGrid({
                                                 {colType}
                                             </span>
                                         )}
+                                        {colFk && (
+                                            <span className="block whitespace-nowrap">
+                                                → {formatForeignKeyReference(colFk)}
+                                            </span>
+                                        )}
                                         {colComment && (
                                             <span className="mt-1 block whitespace-pre-wrap text-secondary">
                                                 {colComment}
@@ -2474,6 +2490,7 @@ export const DataGrid = React.memo(function DataGrid({
             onSort,
             columnTypeMap,
             columnCommentMap,
+            fksByColumn,
             visibleColIndices,
         ],
     );

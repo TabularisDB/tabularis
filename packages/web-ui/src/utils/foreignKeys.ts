@@ -68,6 +68,15 @@ export function getReferencedSchema(
     return fk.ref_schema || sourceSchema || undefined;
 }
 
+/**
+ * Text for the column header tooltip: `schema.table.column`, with the schema
+ * only when the driver reports one, followed by the constraint name.
+ */
+export function formatForeignKeyReference(fk: ForeignKey): string {
+    const target = [fk.ref_schema, fk.ref_table, fk.ref_column].filter(Boolean).join('.');
+    return fk.name ? `${target} (${fk.name})` : target;
+}
+
 export interface ForeignKeyPreviewOptions {
     isPendingDelete?: boolean;
     isInsertion?: boolean;
