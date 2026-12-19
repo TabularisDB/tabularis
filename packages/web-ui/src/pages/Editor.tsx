@@ -2148,7 +2148,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             : res;
 
                     const fkNamespace = `${currentTab?.database ?? ''}\u0000${schema ?? ''}`;
-                    const namespaceChanged = fkNamespaceRef.current[targetTabId] !== fkNamespace;
+                    const previousFkNamespace = fkNamespaceRef.current[targetTabId];
+                    const namespaceChanged =
+                        previousFkNamespace !== undefined && previousFkNamespace !== fkNamespace;
                     if (!isStaleRun) {
                         fkNamespaceRef.current[targetTabId] = fkNamespace;
                         updateTab(targetTabId, (tab) =>

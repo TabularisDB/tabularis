@@ -2376,8 +2376,7 @@ export const DataGrid = React.memo(function DataGrid({
                         const colFk = fksByColumn.get(colName);
                         const hasMetadataTooltip = Boolean(colType || colComment || colFk);
                         const tooltipAlignment =
-                            !transposed &&
-                            index === visibleColIndices[visibleColIndices.length - 1]
+                            !transposed && index === visibleColIndices[visibleColIndices.length - 1]
                                 ? 'right-0'
                                 : 'left-0';
 
