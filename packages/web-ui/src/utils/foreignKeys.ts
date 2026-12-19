@@ -74,7 +74,7 @@ export function getReferencedSchema(
  */
 export function formatForeignKeyReference(
     fk: ForeignKey,
-    driver?: string | PluginManifest | DriverCapabilities | null,
+    driver?: string | null,
 ): string {
     const target = [fk.ref_schema, fk.ref_table, fk.ref_column].filter(Boolean).join('.');
     // SQLite has no constraint names; the driver synthesizes `fk_<id>_<table>`.

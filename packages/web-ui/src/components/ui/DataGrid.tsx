@@ -2376,6 +2376,7 @@ export const DataGrid = React.memo(function DataGrid({
                         const colFk = fksByColumn.get(colName);
                         const hasMetadataTooltip = Boolean(colType || colComment || colFk);
                         const tooltipAlignment =
+                            !transposed &&
                             index === visibleColIndices[visibleColIndices.length - 1]
                                 ? 'right-0'
                                 : 'left-0';
@@ -2477,7 +2478,7 @@ export const DataGrid = React.memo(function DataGrid({
                                             </span>
                                         )}
                                         {colFk && (
-                                            <span className="block whitespace-nowrap">
+                                            <span className="block break-words">
                                                 → {formatForeignKeyReference(colFk, fkDriverId)}
                                             </span>
                                         )}

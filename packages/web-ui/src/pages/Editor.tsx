@@ -2172,7 +2172,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                   },
                         );
 
-                        if (tableName && !backgroundRefresh) {
+                        const fksCleared =
+                            targetTab?.activeTable !== (tableName || null) || namespaceChanged;
+                        if (tableName && (!backgroundRefresh || fksCleared)) {
+                            // Also refetch when a background refresh cleared the FKs, so the
+                            // indicators come back without a manual run.
                             // Fetch column metadata in the background; tab updates when ready
                             fetchPkColumn(
                                 tableName,
