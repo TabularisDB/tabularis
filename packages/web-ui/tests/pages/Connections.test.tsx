@@ -171,7 +171,9 @@ vi.mock('@/components/modals/NewConnectionModal', () => ({
                 save-password
             </button>
         ) : (
-            <button onClick={onClose}>close-editor</button>
+            <button data-id={initialConnection?.id} onClick={onClose}>
+                close-editor
+            </button>
         ),
 }));
 
@@ -338,6 +340,17 @@ describe('Connecting without a saved password', () => {
     it('opens a trust connection without prompting', async () => {
         openOrders();
         await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+        expect(screen.queryByText('save-password')).toBeNull();
+    });
+    it('opens a fresh connection from the menu during password recovery', async () => {
+        mocks.connect.mockRejectedValueOnce(new Error(denied));
+        const {rerender} = render(<Connections />);
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+        expect(await screen.findByText('save-password')).toHaveAttribute('data-id', 'orders');
+        mocks.locationState = {openNew: true};
+        mocks.locationKey = 'new-from-menu';
+        rerender(<Connections />);
+        expect(await screen.findByText('close-editor')).not.toHaveAttribute('data-id');
         expect(screen.queryByText('save-password')).toBeNull();
     });
     it('opens once per route request and supersedes the previous connection attempt', async () => {

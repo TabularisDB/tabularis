@@ -627,6 +627,9 @@ export const NewConnectionModal = ({
     const actionSequenceRef = useRef(0);
     const activeActionRef = useRef<number | null>(null);
     const persistenceActionRef = useRef<number | null>(null);
+    // Advance only after our own confirmed writes. A fresh read could silently
+    // adopt another window's changes when retrying an appearance or tag failure.
+    const recoverySnapshotRef = useRef<SavedConnection | null>(null);
     const initSequenceRef = useRef(0);
 
     const beginFormAction = useCallback((): number | null => {
@@ -1989,6 +1992,7 @@ export const NewConnectionModal = ({
             return;
         }
         const initSequence = ++initSequenceRef.current;
+        recoverySnapshotRef.current = null;
         const isCurrentInit = () => initSequenceRef.current === initSequence;
         queueMicrotask(() => {
             if (isCurrentInit()) setLoadingDatabases(false);
@@ -2510,6 +2514,12 @@ export const NewConnectionModal = ({
         if (isNewPluginSetup) return;
         if (step === 'catalogue') return;
         if (installStatus === 'installing') return;
+        if (promptForPassword && !formData.credential_profile_id && !formData.password?.trim()) {
+            setStatus('error');
+            setMessage(t('credentialProfiles.errors.passwordRequired'));
+            setTestResult('error');
+            return;
+        }
         if (activeDriverNotInstalled && activeCatalogueDriver) {
             const ok = await installDriver(
                 activeCatalogueDriver.slug,
@@ -2737,7 +2747,12 @@ export const NewConnectionModal = ({
                         if (!params.ssh_password?.trim()) delete params.ssh_password;
                         const updated = await client.call('update_connection', {
                             id: initialConnection.id,
-                            ...(promptForPassword ? {expectedConnection: initialConnection} : {}),
+                            ...(promptForPassword
+                                ? {
+                                      expectedConnection:
+                                          recoverySnapshotRef.current ?? initialConnection,
+                                  }
+                                : {}),
                             name,
                             params,
                             pluginSecretChanges,
@@ -2747,10 +2762,17 @@ export const NewConnectionModal = ({
                         persistedInKeychain = updated?.params?.save_in_keychain;
                         savedConnectionId = initialConnection.id;
                         saveAsRollbackState.connectionPersistenceCommitted = true;
+                        if (promptForPassword) recoverySnapshotRef.current = updated;
                         await client.call('set_connection_appearance', {
                             id: initialConnection.id,
                             appearance: appearancePayload,
                         });
+                        if (promptForPassword) {
+                            recoverySnapshotRef.current = {
+                                ...updated,
+                                appearance: appearancePayload,
+                            };
+                        }
                     } else {
                         const saved = await client.call('save_connection', {
                             name,
@@ -2831,6 +2853,20 @@ export const NewConnectionModal = ({
                 setIsPersistencePending(false);
                 handleClose();
             } catch (err) {
+                if (
+                    promptForPassword &&
+                    saveAsRollbackState.connectionPersistenceCommitted &&
+                    saveAsRollbackState.createdProfileId
+                ) {
+                    // The profile is already linked. A retry must reuse it.
+                    const profileId = saveAsRollbackState.createdProfileId;
+                    setPendingSaveAsProfileName(undefined);
+                    setFormData((previous) => ({
+                        ...previous,
+                        credential_profile_id: profileId,
+                        password: '',
+                    }));
+                }
                 if (shouldRollbackSaveAsCredentialProfile(saveAsRollbackState)) {
                     await deleteCredentialProfile(
                         saveAsRollbackState.createdProfileId!,

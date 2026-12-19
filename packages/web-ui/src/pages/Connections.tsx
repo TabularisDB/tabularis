@@ -134,7 +134,8 @@ export const Connections = () => {
     const routeRequest = (location.state as ConnectionsRouteState | null)?.openNew
         ? location.key
         : null;
-    const isModalOpen = editorOpen || (routeRequest !== null && routeRequest !== dismissedRequest);
+    const openingNew = routeRequest !== null && routeRequest !== dismissedRequest;
+    const isModalOpen = editorOpen || openingNew;
     const [isImportAppModalOpen, setIsImportAppModalOpen] = useState(false);
     const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
     const importMenuBtnRef = useRef<HTMLButtonElement>(null);
@@ -1675,6 +1676,7 @@ export const Connections = () => {
             <Suspense fallback={<LoadingState />}>
                 {isModalOpen && (
                     <NewConnectionModal
+                        key={openingNew ? routeRequest : 'manual'}
                         isOpen={isModalOpen}
                         onClose={() => {
                             setEditorOpen(false);
@@ -1687,8 +1689,8 @@ export const Connections = () => {
                             void refreshTags();
                         }}
                         onSave={handleSave}
-                        initialConnection={editingConnection}
-                        promptForPassword={promptForPassword}
+                        initialConnection={openingNew ? null : editingConnection}
+                        promptForPassword={!openingNew && promptForPassword}
                     />
                 )}
                 <ExportConnectionsModal

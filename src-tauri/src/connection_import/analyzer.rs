@@ -246,7 +246,11 @@ pub(crate) fn dup_key_existing(c: &SavedConnection, profiles: &[SshConnection]) 
     let ssh = if c.params.ssh_enabled == Some(true) {
         Some(if let Some(id) = &c.params.ssh_connection_id {
             let profile = profiles.iter().find(|p| &p.id == id)?;
-            SshEndpoint::new(&profile.host, profile.port, &profile.user)
+            let user = crate::application::tunnels::resolve_ssh_user(
+                c.params.ssh_user.as_deref(),
+                &profile.user,
+            );
+            SshEndpoint::new(&profile.host, profile.port, &user)
         } else {
             SshEndpoint::new(
                 c.params.ssh_host.as_deref()?,
@@ -385,6 +389,19 @@ mod tests {
             std::slice::from_ref(&profile)
         ));
         profile.host = "JUMP.example".into();
+        assert!(duplicate(
+            &incoming,
+            &existing,
+            std::slice::from_ref(&profile)
+        ));
+        profile.user = "base".into();
+        existing.params.ssh_user = Some(" ".into());
+        assert!(!duplicate(
+            &incoming,
+            &existing,
+            std::slice::from_ref(&profile)
+        ));
+        existing.params.ssh_user = Some(" ops ".into());
         assert!(duplicate(
             &incoming,
             &existing,

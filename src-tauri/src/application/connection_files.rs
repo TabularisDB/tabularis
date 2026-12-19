@@ -565,13 +565,9 @@ pub async fn preview_tabularis_payload(
 ) -> Result<analyzer::ImportPreview, String> {
     let existing = load_file(runtime)?.connections;
     let registered_ids = registered_driver_ids().await;
-    let profiles = preview_ssh_profiles(runtime, &existing)?;
-    Ok(tabularis::preview_with_ssh(
-        payload,
-        &existing,
-        &profiles,
-        &registered_ids,
-    ))
+    Ok(preview_ssh_profiles(runtime, &existing, |profiles| {
+        tabularis::preview_with_ssh(payload, &existing, profiles, &registered_ids)
+    }))
 }
 
 pub async fn apply_export_payload(
@@ -608,7 +604,13 @@ fn apply_export_payload_locked(
     let mut imported_plugin_secrets = std::mem::take(&mut payload.plugin_secrets);
     let imported_profile_secrets = std::mem::take(&mut payload.credential_profile_secrets);
     let mut plugin_secret_writes = Vec::new();
-    let mut current_ssh: Vec<SshConnection> = load_json(&ssh_path(runtime))?;
+    // A direct import must neither depend on nor rewrite the SSH profile store.
+    let imports_ssh = !payload.ssh_connections.is_empty();
+    let mut current_ssh: Vec<SshConnection> = if imports_ssh {
+        load_json(&ssh_path(runtime))?
+    } else {
+        Vec::new()
+    };
     crate::commands::merge_groups(&mut current.groups, payload.groups);
     let tag_remap = crate::connection_tags::merge_imported_tags(&mut current.tags, payload.tags);
     for mut profile in payload.credential_profiles {
@@ -659,7 +661,7 @@ fn apply_export_payload_locked(
 
     // Validate imported SSH jump-host links (and any local profiles whose route
     // traverses them) before writing any connection credentials or files.
-    if !payload.ssh_connections.is_empty() {
+    if imports_ssh {
         let mut candidate_ssh = current_ssh.clone();
         let mut imported_ids: Vec<String> = Vec::with_capacity(payload.ssh_connections.len());
         for mut connection in payload.ssh_connections.clone() {
@@ -789,7 +791,9 @@ fn apply_export_payload_locked(
         connection_cache.invalidate();
         return Err(error);
     }
-    save_json(&ssh_path(runtime), &current_ssh)?;
+    if imports_ssh {
+        save_json(&ssh_path(runtime), &current_ssh)?;
+    }
     let mut current_k8s: Vec<K8sConnection> = load_json(&k8s_path(runtime))?;
     for connection in payload.k8s_connections {
         if let Some(existing) = current_k8s
@@ -832,15 +836,33 @@ async fn store_download(
 fn preview_ssh_profiles(
     runtime: &RuntimeContext,
     existing: &[SavedConnection],
-) -> Result<Vec<SshConnection>, String> {
-    if existing
+    build: impl FnOnce(&[SshConnection]) -> analyzer::ImportPreview,
+) -> analyzer::ImportPreview {
+    if !existing
         .iter()
         .any(|c| c.params.ssh_enabled == Some(true) && c.params.ssh_connection_id.is_some())
     {
-        load_json(&ssh_path(runtime))
-    } else {
-        Ok(Vec::new())
+        return build(&[]);
     }
+    if let Ok(profiles) = load_json(&ssh_path(runtime)) {
+        return build(&profiles);
+    }
+    // Never guess a route for unresolved profiles or expose file contents.
+    let mut preview = build(&[]);
+    for item in &mut preview.items {
+        use analyzer::ImportItemStatus::*;
+        let warning =
+            "Could not read saved SSH profiles. Some duplicates may not be detected.".to_string();
+        match &mut item.status {
+            Ready => {
+                item.status = Warnings {
+                    warnings: vec![warning],
+                }
+            }
+            Warnings { warnings } | Duplicate { warnings, .. } => warnings.push(warning),
+        }
+    }
+    preview
 }
 
 async fn analyze_import(
@@ -850,14 +872,9 @@ async fn analyze_import(
     let existing = load_file(runtime)?.connections;
     let registered_ids = registered_driver_ids().await;
     let file_exists = |path: &str| PathBuf::from(expand_home(path)).exists();
-    let profiles = preview_ssh_profiles(runtime, &existing)?;
-    Ok(analyzer::analyze_with_ssh(
-        envelope,
-        &existing,
-        &profiles,
-        &registered_ids,
-        &file_exists,
-    ))
+    Ok(preview_ssh_profiles(runtime, &existing, |profiles| {
+        analyzer::analyze_with_ssh(envelope, &existing, profiles, &registered_ids, &file_exists)
+    }))
 }
 
 async fn registered_driver_ids() -> Vec<String> {
