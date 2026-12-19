@@ -679,7 +679,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const [showNewRowModal, setShowNewRowModal] = useState(false);
     const [exportMenuOpen, setExportMenuOpen] = useState(false);
     const [exportScopeChoice, setExportScopeChoice] = useState<{
-        result: QueryResult;
+        result: WeakRef<QueryResult>;
         scope: ExportScope;
     } | null>(null);
     const [isSaveMenuOpen, setIsSaveMenuOpen] = useState(false);
@@ -1067,9 +1067,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // A new run, page or refresh shows another result, which starts on its own
     // default: a "Current results" pick never silently truncates another
     // result's export, and an "All rows" pick never re-runs another statement.
+    // The result is held weakly, so an old choice does not keep its rows alive.
     const exportScope: ExportScope = !activeExportResult
         ? 'all'
-        : exportScopeChoice !== null && exportScopeChoice.result === activeExportResult
+        : exportScopeChoice !== null && exportScopeChoice.result.deref() === activeExportResult
           ? exportScopeChoice.scope
           : defaultExportScope(activeExportResult);
 
@@ -7163,7 +7164,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 aria-checked={exportScope === scope}
                                                 onClick={() =>
                                                     setExportScopeChoice({
-                                                        result: activeExportResult,
+                                                        result: new WeakRef(activeExportResult),
                                                         scope,
                                                     })
                                                 }
