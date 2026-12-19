@@ -70,6 +70,8 @@ export interface SavedConnection {
         unix_socket_path?: string;
         username?: string;
         password?: string;
+        /** The response omitted an existing non-empty password. */
+        has_inline_password?: boolean;
         /** Shared credential profile supplying the username and password. */
         credential_profile_id?: string;
         ssh_enabled?: boolean;

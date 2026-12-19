@@ -3152,6 +3152,7 @@ mod tests {
             port: Some(1234),
             username: Some("user".to_string()),
             password: Some("secret".to_string()),
+            has_inline_password: false,
             connection_uri: None,
             connection_uri_in_keychain: None,
             database: DatabaseSelection::Single("db".to_string()),
