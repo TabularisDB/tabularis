@@ -427,6 +427,32 @@ describe('file format hints', () => {
 });
 
 describe('cells copied from a spreadsheet', () => {
+    it('preserves quoted TSV whitespace at tabs, line breaks and EOF', () => {
+        const text =
+            'id\tnote\ttag\n1\t"  red  "\t  plain  \n2\t"   "\t"\nblue\n"\n3\tx\t"\r\ny\r\n"';
+        const expected = [
+            ['1', '  red  ', 'plain'],
+            ['2', '   ', '\nblue\n'],
+            ['3', 'x', '\r\ny\r\n'],
+        ];
+        const result = parseClipboardText(text);
+        expect(result.rows).toEqual(expected);
+        expect(parseClipboardText(text, 'tsv').rows).toEqual(expected);
+        const withoutHeaders = reParseWithHeaderOption(text, false, result);
+        expect(withoutHeaders.rows.slice(1)).toEqual(expected);
+        expect(reParseWithHeaderOption(text, true, withoutHeaders).rows).toEqual(expected);
+    });
+
+    it('keeps TSV records of quoted spaces but skips blank and unquoted whitespace rows', () => {
+        const text = 'a\tb\n1\tx\n\n   \t  \n"  "\t" "';
+        const result = parseClipboardText(text, 'tsv');
+        expect(result.rows).toEqual([
+            ['1', 'x'],
+            ['  ', ' '],
+        ]);
+        expect(reParseWithHeaderOption(text, true, result).rows).toEqual(result.rows);
+    });
+
     it('keeps a quoted cell with a line break in one cell', () => {
         const result = parseClipboardText('name\tnote\nAlice\t"line 1\nline 2"\nBob\tok');
         expect(result.rows).toEqual([

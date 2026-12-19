@@ -85,8 +85,11 @@ describe('ClipboardImportModal target schema', () => {
         );
     });
 
-    it('sends quoted CSV whitespace as text rather than null', async () => {
-        vi.mocked(readText).mockResolvedValue('id,note\n1,"   "\n2,"  A  "');
+    it.each([
+        ['CSV', ','],
+        ['TSV', '\t'],
+    ])('sends quoted %s whitespace as text rather than null', async (_, sep) => {
+        vi.mocked(readText).mockResolvedValue(`id${sep}note\n1${sep}"   "\n2${sep}"  A  "`);
         renderModal('sales');
         fireEvent.change(
             await screen.findByPlaceholderText('clipboardImport.tableNamePlaceholder'),
