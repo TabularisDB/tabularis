@@ -683,6 +683,13 @@ describe('clipboard utils', () => {
 });
 
 describe('CSV clipboard quoting', () => {
+    it('distinguishes an empty string record from no records', () => {
+        expect(rowsToCSVWithHeaders([], ['v'])).toBe('v');
+        expect(rowsToCSVWithHeaders([['']], ['v'])).toBe('v\n""');
+        expect(rowsToCSV([[''], ['A'], [''], ['']])).toBe('""\nA\n""\n""');
+        expect(rowToCSV(['', 'B'])).toBe(',B');
+    });
+
     it('quotes a value that contains the delimiter', () => {
         expect(rowToCSV(['Rome, Italy', 3])).toBe('"Rome, Italy",3');
     });

@@ -17,12 +17,24 @@ export function csvField(text: string, delimiter: string): string {
     return text;
 }
 
+export function csvRecord(
+    row: unknown[],
+    delimiter: string,
+    encodeField: (value: unknown) => string,
+): string {
+    // Readers may skip blank lines. Check the raw value so an empty NULL label stays distinct.
+    if (row.length === 1 && row[0] === '') return '""';
+    return row.map(encodeField).join(delimiter);
+}
+
 export function rowToCSV(
     row: unknown[],
     nullLabel: string = 'null',
     delimiter: string = ',',
 ): string {
-    return row.map((cell) => csvField(formatCellValue(cell, nullLabel), delimiter)).join(delimiter);
+    return csvRecord(row, delimiter, (cell) =>
+        csvField(formatCellValue(cell, nullLabel), delimiter),
+    );
 }
 
 export function rowsToCSV(
