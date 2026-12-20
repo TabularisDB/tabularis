@@ -21,7 +21,10 @@ interface UseJoinEditModelOptions {
     viewNames: ReadonlySet<string>;
     /** Names the query's own schema or database can have. */
     contextSchemas: readonly string[];
-    /** Scope the table structures are read in, as for the single-table path. */
+    /**
+     * Scope the table structures are read in, as for the single-table path.
+     * A table whose origin names its schema is read in that schema instead.
+     */
     schema?: string | null;
     database?: string | null;
 }
@@ -62,11 +65,15 @@ export function useJoinEditModel({
         void (async () => {
             const entries = await Promise.all(
                 tablesToLoad.map(async (ref) => {
+                    // The structure is stored under the origin's schema, so it
+                    // is read there too, not in a table of the same name in
+                    // the tab's schema.
+                    const tableSchema = ref.schema ?? schema;
                     try {
                         const columns = await client.call('get_columns', {
                             connectionId,
                             tableName: ref.table,
-                            ...(schema ? {schema} : {}),
+                            ...(tableSchema ? {schema: tableSchema} : {}),
                             ...(database ? {database} : {}),
                         });
                         return [getSourceTableKey(ref), {columns}] as const;

@@ -1951,10 +1951,10 @@
       "unknownColumn": "不是“{{table}}”的列",
       "ambiguousTable": "“{{table}}”在查询中出现多次，无法确定是哪一行",
       "noPrimaryKey": "“{{table}}”没有主键",
-      "primaryKeyNotSelected": "请选择“{{table}}”的主键（{{columns}}）以编辑此列",
+      "primaryKeyNotSelected": "结果中不包含“{{table}}”的主键（{{columns}}）",
       "primaryKey": "“{{table}}”的主键：修改它会改变这是哪一行",
       "generated": "生成列：其值由数据库计算",
-      "duplicateColumn": "此列被选择了多次：请编辑第一个"
+      "duplicateColumn": "此列在结果中较前的位置也已被选择"
     },
     "null": "null",
     "emptySet": "（空集）",

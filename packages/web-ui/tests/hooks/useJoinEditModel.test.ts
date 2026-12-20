@@ -76,6 +76,36 @@ describe('useJoinEditModel', () => {
         ]);
     });
 
+    it('reads each table in the schema its origin names', async () => {
+        const {call, client} = makeClient();
+        const res = result();
+        const {result: hook} = renderHook(() =>
+            useJoinEditModel({
+                client,
+                connectionId: 'c1',
+                enabled: true,
+                result: res,
+                sql: SQL,
+                viewNames: NO_VIEWS,
+                contextSchemas: SCOPE,
+                // No tab schema: the connection's default database is `shop`.
+                schema: undefined,
+            }),
+        );
+
+        await waitFor(() => expect(hook.current).not.toBeNull());
+        expect(call).toHaveBeenCalledWith('get_columns', {
+            connectionId: 'c1',
+            tableName: 'orders',
+            schema: 'shop',
+        });
+        expect(call).toHaveBeenCalledWith('get_columns', {
+            connectionId: 'c1',
+            tableName: 'customers',
+            schema: 'shop',
+        });
+    });
+
     it('does nothing while disabled', () => {
         const {call, client} = makeClient();
         const res = result();

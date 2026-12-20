@@ -2027,10 +2027,10 @@
       "unknownColumn": "Não é uma coluna de \"{{table}}\"",
       "ambiguousTable": "\"{{table}}\" aparece mais de uma vez na consulta, então a linha não pode ser identificada",
       "noPrimaryKey": "\"{{table}}\" não tem chave primária",
-      "primaryKeyNotSelected": "Selecione a chave primária de \"{{table}}\" ({{columns}}) para editar esta coluna",
+      "primaryKeyNotSelected": "O resultado não inclui a chave primária de \"{{table}}\" ({{columns}})",
       "primaryKey": "Chave primária de \"{{table}}\": alterá-la mudaria qual linha é esta",
       "generated": "Coluna gerada: o valor é calculado pelo banco de dados",
-      "duplicateColumn": "Esta coluna está selecionada mais de uma vez: edite a primeira ocorrência"
+      "duplicateColumn": "Esta coluna já está selecionada antes no resultado"
     },
     "columnNotEditable": "A coluna \"{{column}}\" não pode ser editada — não é uma coluna direta da tabela \"{{table}}\" (provavelmente é um alias ou valor calculado).",
     "pkRequiredToEdit": "Para editar este resultado, inclua a coluna de chave primária \"{{pk}}\" no seu SELECT.",

@@ -117,6 +117,14 @@ describe('statement checks', () => {
         expect(hasSetOperation("SELECT '--' FROM t UNION SELECT 1")).toBe(true);
     });
 
+    it('does not read a quoted name as a set operation', () => {
+        expect(
+            hasSetOperation('SELECT o.id, o.total AS `union` FROM orders o JOIN c ON c.id = o.cid'),
+        ).toBe(false);
+        expect(hasSetOperation('SELECT a AS "except" FROM t')).toBe(false);
+        expect(hasSetOperation('SELECT a AS "x" FROM t UNION SELECT a FROM u')).toBe(true);
+    });
+
     it('finds CTEs and derived tables', () => {
         expect(hasDerivedTable('WITH x AS (SELECT * FROM orders) SELECT * FROM x')).toBe(true);
         expect(hasDerivedTable('SELECT * FROM (SELECT * FROM orders) AS o')).toBe(true);

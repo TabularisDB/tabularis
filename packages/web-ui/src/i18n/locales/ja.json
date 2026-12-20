@@ -1988,10 +1988,10 @@
       "unknownColumn": "「{{table}}」の列ではありません",
       "ambiguousTable": "「{{table}}」がクエリに複数回現れるため、行を特定できません",
       "noPrimaryKey": "「{{table}}」に主キーがありません",
-      "primaryKeyNotSelected": "この列を編集するには「{{table}}」の主キー（{{columns}}）を選択してください",
+      "primaryKeyNotSelected": "結果に「{{table}}」の主キー（{{columns}}）が含まれていません",
       "primaryKey": "「{{table}}」の主キー: 変更すると対象の行が変わります",
       "generated": "生成列: 値はデータベースが計算します",
-      "duplicateColumn": "この列は複数回選択されています。最初の列を編集してください"
+      "duplicateColumn": "この列は結果の前の位置でも選択されています"
     },
     "null": "null",
     "emptySet": "（空のセット）",

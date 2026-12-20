@@ -2032,10 +2032,10 @@
       "unknownColumn": "Bukan kolom dari \"{{table}}\"",
       "ambiguousTable": "\"{{table}}\" muncul lebih dari sekali dalam kueri, sehingga baris tidak dapat diidentifikasi",
       "noPrimaryKey": "\"{{table}}\" tidak memiliki primary key",
-      "primaryKeyNotSelected": "Pilih primary key \"{{table}}\" ({{columns}}) untuk mengedit kolom ini",
+      "primaryKeyNotSelected": "Hasil tidak menyertakan primary key \"{{table}}\" ({{columns}})",
       "primaryKey": "Primary key \"{{table}}\": mengubahnya akan mengubah baris mana ini",
       "generated": "Kolom hasil generate: nilainya dihitung oleh database",
-      "duplicateColumn": "Kolom ini dipilih lebih dari sekali: edit kemunculan pertama"
+      "duplicateColumn": "Kolom ini sudah dipilih sebelumnya di hasil"
     },
     "columnNotEditable": "Kolom \"{{column}}\" tidak dapat diedit — kolom ini bukan kolom langsung dari tabel \"{{table}}\" (kemungkinan alias atau nilai hasil perhitungan).",
     "pkRequiredToEdit": "Untuk mengedit hasil ini, sertakan kolom primary key \"{{pk}}\" di SELECT Anda.",

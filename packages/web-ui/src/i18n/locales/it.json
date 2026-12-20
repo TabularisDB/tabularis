@@ -2046,10 +2046,10 @@
       "unknownColumn": "Non è una colonna di \"{{table}}\"",
       "ambiguousTable": "\"{{table}}\" compare più volte nella query, quindi la riga non può essere identificata",
       "noPrimaryKey": "\"{{table}}\" non ha una chiave primaria",
-      "primaryKeyNotSelected": "Seleziona la chiave primaria di \"{{table}}\" ({{columns}}) per modificare questa colonna",
+      "primaryKeyNotSelected": "Il risultato non include la chiave primaria di \"{{table}}\" ({{columns}})",
       "primaryKey": "Chiave primaria di \"{{table}}\": modificarla cambierebbe la riga a cui si riferisce",
       "generated": "Colonna generata: il suo valore è calcolato dal database",
-      "duplicateColumn": "Questa colonna è selezionata più volte: modifica la prima occorrenza"
+      "duplicateColumn": "Questa colonna è già selezionata prima nel risultato"
     },
     "null": "null",
     "emptySet": "(insieme vuoto)",

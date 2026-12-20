@@ -1979,10 +1979,10 @@
       "unknownColumn": "Keine Spalte von \"{{table}}\"",
       "ambiguousTable": "\"{{table}}\" kommt mehrfach in der Abfrage vor, daher lässt sich die Zeile nicht identifizieren",
       "noPrimaryKey": "\"{{table}}\" hat keinen Primärschlüssel",
-      "primaryKeyNotSelected": "Wähle den Primärschlüssel von \"{{table}}\" ({{columns}}) aus, um diese Spalte zu bearbeiten",
+      "primaryKeyNotSelected": "Das Ergebnis enthält den Primärschlüssel von \"{{table}}\" ({{columns}}) nicht",
       "primaryKey": "Primärschlüssel von \"{{table}}\": Eine Änderung würde ändern, um welche Zeile es sich handelt",
       "generated": "Generierte Spalte: Der Wert wird von der Datenbank berechnet",
-      "duplicateColumn": "Diese Spalte ist mehrfach ausgewählt: Bearbeite das erste Vorkommen"
+      "duplicateColumn": "Diese Spalte ist im Ergebnis bereits weiter vorne ausgewählt"
     },
     "null": "null",
     "emptySet": "(leere Menge)",

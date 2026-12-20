@@ -2005,10 +2005,10 @@
       "unknownColumn": "Hindi column ng \"{{table}}\"",
       "ambiguousTable": "Lumalabas nang higit sa isang beses ang \"{{table}}\" sa query, kaya hindi matukoy ang row",
       "noPrimaryKey": "Walang primary key ang \"{{table}}\"",
-      "primaryKeyNotSelected": "Piliin ang primary key ng \"{{table}}\" ({{columns}}) para ma-edit ang column na ito",
+      "primaryKeyNotSelected": "Hindi kasama sa resulta ang primary key ng \"{{table}}\" ({{columns}})",
       "primaryKey": "Primary key ng \"{{table}}\": magbabago kung aling row ito kapag binago",
       "generated": "Generated na column: ang database ang nagkukwenta ng value nito",
-      "duplicateColumn": "Maraming beses napili ang column na ito: i-edit ang una"
+      "duplicateColumn": "Napili na rin ang column na ito nang mas maaga sa resulta"
     },
     "columnNotEditable": "Hindi ma-edit ang column na \"{{column}}\" — hindi ito direktang column ng table na \"{{table}}\" (malamang alias o computed value).",
     "pkRequiredToEdit": "Para ma-edit ang result na ito, isama ang primary key column na \"{{pk}}\" sa iyong SELECT.",

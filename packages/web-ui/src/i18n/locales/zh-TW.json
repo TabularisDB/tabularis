@@ -2058,10 +2058,10 @@
       "unknownColumn": "不是「{{table}}」的欄位",
       "ambiguousTable": "「{{table}}」在查詢中出現多次，無法確定是哪一列",
       "noPrimaryKey": "「{{table}}」沒有主鍵",
-      "primaryKeyNotSelected": "請選取「{{table}}」的主鍵（{{columns}}）以編輯此欄位",
+      "primaryKeyNotSelected": "結果未包含「{{table}}」的主鍵（{{columns}}）",
       "primaryKey": "「{{table}}」的主鍵：修改它會改變這是哪一列",
       "generated": "產生的欄位：其值由資料庫計算",
-      "duplicateColumn": "此欄位被選取多次：請編輯第一個"
+      "duplicateColumn": "此欄位在結果中較前的位置也已選取"
     },
     "columnNotEditable": "無法編輯欄位 \"{{column}}\"：它不是資料表 \"{{table}}\" 的直接欄位（可能是別名或計算值）。",
     "pkRequiredToEdit": "若要編輯此結果，請在 SELECT 中包含主鍵欄位 \"{{pk}}\"。",

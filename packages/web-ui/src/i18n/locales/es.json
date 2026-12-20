@@ -2010,10 +2010,10 @@
       "unknownColumn": "No es una columna de \"{{table}}\"",
       "ambiguousTable": "\"{{table}}\" aparece más de una vez en la consulta, así que no se puede identificar la fila",
       "noPrimaryKey": "\"{{table}}\" no tiene clave primaria",
-      "primaryKeyNotSelected": "Selecciona la clave primaria de \"{{table}}\" ({{columns}}) para editar esta columna",
+      "primaryKeyNotSelected": "El resultado no incluye la clave primaria de \"{{table}}\" ({{columns}})",
       "primaryKey": "Clave primaria de \"{{table}}\": cambiarla cambiaría qué fila es",
       "generated": "Columna generada: su valor lo calcula la base de datos",
-      "duplicateColumn": "Esta columna está seleccionada más de una vez: edita la primera"
+      "duplicateColumn": "Esta columna ya está seleccionada antes en el resultado"
     },
     "null": "null",
     "emptySet": "(conjunto vacío)",

@@ -1924,10 +1924,10 @@
       "unknownColumn": "\"{{table}}\"의 열이 아닙니다",
       "ambiguousTable": "\"{{table}}\"이(가) 쿼리에 여러 번 나타나 행을 식별할 수 없습니다",
       "noPrimaryKey": "\"{{table}}\"에 기본 키가 없습니다",
-      "primaryKeyNotSelected": "이 열을 편집하려면 \"{{table}}\"의 기본 키({{columns}})를 선택하세요",
+      "primaryKeyNotSelected": "결과에 \"{{table}}\"의 기본 키({{columns}})가 포함되어 있지 않습니다",
       "primaryKey": "\"{{table}}\"의 기본 키: 변경하면 어느 행인지가 바뀝니다",
       "generated": "생성된 열: 값은 데이터베이스가 계산합니다",
-      "duplicateColumn": "이 열이 여러 번 선택되었습니다. 첫 번째 열을 편집하세요"
+      "duplicateColumn": "이 열은 결과의 앞쪽에서도 선택되어 있습니다"
     },
     "columnNotEditable": "컬럼 \"{{column}}\"은(는) 편집할 수 없습니다 — 테이블 \"{{table}}\"의 직접적인 컬럼이 아닙니다 (별칭 또는 계산된 값일 수 있음).",
     "pkRequiredToEdit": "이 결과를 편집하려면 SELECT에 기본 키 컬럼 \"{{pk}}\"을(를) 포함하세요.",

@@ -164,7 +164,9 @@ export function isSelectStatement(sql: string): boolean {
 
 /** UNION, INTERSECT or EXCEPT anywhere in the statement. */
 export function hasSetOperation(sql: string): boolean {
-    return /\b(?:UNION|INTERSECT|EXCEPT)\b/i.test(stripSqlNoise(sql));
+    // A quoted name such as AS `union` or AS "except" is not the operator.
+    const code = stripSqlNoise(sql).replace(/`[^`]*`|"[^"]*"/g, ' ');
+    return /\b(?:UNION|INTERSECT|EXCEPT)\b/i.test(code);
 }
 
 /**

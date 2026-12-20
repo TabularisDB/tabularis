@@ -2046,10 +2046,10 @@
       "unknownColumn": "Not a column of \"{{table}}\"",
       "ambiguousTable": "\"{{table}}\" appears more than once in the query, so the row can't be identified",
       "noPrimaryKey": "\"{{table}}\" has no primary key",
-      "primaryKeyNotSelected": "Select the primary key of \"{{table}}\" ({{columns}}) to edit this column",
+      "primaryKeyNotSelected": "The result doesn't include the primary key of \"{{table}}\" ({{columns}})",
       "primaryKey": "Primary key of \"{{table}}\": changing it would change which row this is",
       "generated": "Generated column: its value is computed by the database",
-      "duplicateColumn": "This column is selected more than once: edit its first occurrence"
+      "duplicateColumn": "This column is also selected earlier in the result"
     },
     "columnNotEditable": "Column \"{{column}}\" can't be edited — it is not a direct column of table \"{{table}}\" (likely an alias or computed value).",
     "pkRequiredToEdit": "To edit this result, include the primary key column \"{{pk}}\" in your SELECT.",

@@ -1505,22 +1505,19 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 : NO_VIEW_NAMES,
         [joinEditEnabled, views, materializedViews],
     );
+    // Only the schema or database a saved change is written to (the scope
+    // Save uses): a source table in another one stays locked, as a qualified
+    // name does for a single table.
+    const joinEditScope = getTableDataChangeScope(
+        activeCapabilities,
+        isMultiDb ? activeTabQuerySchema : activeTab?.schema,
+        activeSchema,
+        activeTab?.database,
+    );
+    const joinEditNamespace = joinEditScope.schema ?? joinEditScope.database ?? activeDatabaseName;
     const joinEditContextSchemas = useMemo(
-        () =>
-            [
-                activeTabQuerySchema,
-                activeTab?.schema,
-                activeSchema,
-                activeTab?.database,
-                activeDatabaseName,
-            ].filter((name): name is string => !!name),
-        [
-            activeTabQuerySchema,
-            activeTab?.schema,
-            activeSchema,
-            activeTab?.database,
-            activeDatabaseName,
-        ],
+        () => (joinEditNamespace ? [joinEditNamespace] : []),
+        [joinEditNamespace],
     );
     const joinEdit = useJoinEditModel({
         client,
