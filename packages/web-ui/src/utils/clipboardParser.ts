@@ -79,6 +79,12 @@ function parseTsv(text: string): string[][] {
     const rows: string[][] = [];
     let cells: string[] = [];
     let current = '';
+    let quotedField = false;
+    const finishField = () => {
+        cells.push(quotedField ? current : current.trim());
+        current = '';
+        quotedField = false;
+    };
     // Strip only surrounding line breaks: a leading or trailing tab is an empty
     // cell (a range copied with an empty top-left cell starts with one), and
     // trimming it would shift that row's cells one column to the left.
@@ -87,22 +93,21 @@ function parseTsv(text: string): string[][] {
         const ch = input[i];
         const quoted = ch === '"' && current === '' ? readQuotedTsvField(input, i) : null;
         if (quoted) {
+            quotedField = true;
             current = quoted.text;
             i = quoted.end - 1;
         } else if (ch === '\t') {
-            cells.push(current.trim());
-            current = '';
+            finishField();
         } else if (ch === '\n' || ch === '\r') {
             if (ch === '\r' && input[i + 1] === '\n') i++;
-            cells.push(current.trim());
+            finishField();
             rows.push(cells);
             cells = [];
-            current = '';
         } else {
             current += ch;
         }
     }
-    cells.push(current.trim());
+    finishField();
     rows.push(cells);
     return rows;
 }
@@ -174,8 +179,9 @@ function parseCsv(text: string): string[][] {
 }
 
 function nonEmptyRows(rows: string[][], format: ClipboardFormat): string[][] {
-    // parseCsv already trimmed unquoted fields. Remaining whitespace is data.
-    return rows.filter((row) => row.some((cell) => (format === 'csv' ? cell : cell.trim()) !== ''));
+    // CSV and TSV parsers already trimmed unquoted fields. Remaining whitespace is data.
+    const delimited = format === 'csv' || format === 'tsv';
+    return rows.filter((row) => row.some((cell) => (delimited ? cell : cell.trim()) !== ''));
 }
 
 function jsonRowFields(row: Node): Record<string, Node> {
