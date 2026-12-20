@@ -2266,6 +2266,8 @@
     "newRow": "Новая строка",
     "editing": "Редактирование: {{table}}",
     "rowsRetrieved": "Строк: {{count}}",
+    "rowsRange": "Строки {{from}}–{{to}}",
+    "rowsRangeOf": "Строки {{from}}–{{to}} из {{total}}",
     "pinnedResult": {
       "pin": "Закрепить результат",
       "replace": "Заменить закреплённый",
