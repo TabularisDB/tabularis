@@ -145,18 +145,27 @@ export function uniqueColumnLabels(columns: readonly string[]): string[] {
     return labels;
 }
 
-const SQL_NOISE_RE =
-    /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g;
+// Comments, string literals and quoted names. MySQL reads a backslash in a
+// string as an escape and standard SQL doesn't, so there is one pattern for
+// each reading.
+const SQL_NOISE_RE = {
+    backslash: /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g,
+    standard: /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g,
+};
 
 /**
  * Removes comments and the contents of string literals, so that keyword and
  * table name checks don't match text inside them. Quoted names are kept, as
  * the table name checks read them, unless `blankQuotedNames` is set.
  */
-export function stripSqlNoise(sql: string, {blankQuotedNames = false} = {}): string {
+export function stripSqlNoise(
+    sql: string,
+    {blankQuotedNames = false, backslashEscapes = true} = {},
+): string {
     // One pass, so a quote inside a comment, or a dash pair inside a string
     // or a quoted name (`AS "a--"`), doesn't start the wrong token.
-    return sql.replace(SQL_NOISE_RE, (token) => {
+    const pattern = backslashEscapes ? SQL_NOISE_RE.backslash : SQL_NOISE_RE.standard;
+    return sql.replace(pattern, (token) => {
         if (token.startsWith("'")) return "''";
         if (token.startsWith('"') || token.startsWith('`')) {
             return blankQuotedNames ? ' ' : token;
@@ -170,10 +179,23 @@ export function isSelectStatement(sql: string): boolean {
     return /^[\s(]*(?:SELECT|WITH)\b/i.test(stripSqlNoise(sql));
 }
 
+/**
+ * The statement with and without backslash escapes in strings. A check that
+ * locks columns tries both, so `'C:\'` read the MySQL way can't hide a
+ * keyword from a driver that reads it the standard way, or the reverse.
+ */
+function noiseFreeReadings(sql: string, {blankQuotedNames = false} = {}): string[] {
+    return [true, false].map((backslashEscapes) =>
+        stripSqlNoise(sql, {blankQuotedNames, backslashEscapes}),
+    );
+}
+
 /** UNION, INTERSECT or EXCEPT anywhere in the statement. */
 export function hasSetOperation(sql: string): boolean {
     // A quoted name such as AS `union` or AS "except" is not the operator.
-    return /\b(?:UNION|INTERSECT|EXCEPT)\b/i.test(stripSqlNoise(sql, {blankQuotedNames: true}));
+    return noiseFreeReadings(sql, {blankQuotedNames: true}).some((code) =>
+        /\b(?:UNION|INTERSECT|EXCEPT)\b/i.test(code),
+    );
 }
 
 /**
@@ -183,10 +205,12 @@ export function hasSetOperation(sql: string): boolean {
  * check is conservative: a false positive only keeps the result read-only.
  */
 export function hasDerivedTable(sql: string): boolean {
-    const stripped = stripSqlNoise(sql);
-    if (/^[\s(]*WITH\b/i.test(stripped)) return true;
-    if (/\b(?:FROM|JOIN)\s+(?:LATERAL\s*)?\(/i.test(stripped)) return true;
-    return /\bFROM\b[\s\S]*?,\s*\(\s*(?:SELECT|WITH|VALUES)\b/i.test(stripped);
+    return noiseFreeReadings(sql).some(
+        (stripped) =>
+            /^[\s(]*WITH\b/i.test(stripped) ||
+            /\b(?:FROM|JOIN)\s+(?:LATERAL\s*)?\(/i.test(stripped) ||
+            /\bFROM\b[\s\S]*?,\s*\(\s*(?:SELECT|WITH|VALUES)\b/i.test(stripped),
+    );
 }
 
 function escapeRegExp(text: string): string {
@@ -204,7 +228,9 @@ export function countTableReferences(sql: string, table: string): number {
         `(?:\\bFROM|\\bJOIN|,)\\s*(?:[\`"\\[]?[\\w$]+[\`"\\]]?\\s*\\.\\s*)?[\`"\\[]?${name}[\`"\\]]?(?![\\w$.\`"(\\]])`,
         'gi',
     );
-    return (stripSqlNoise(sql).match(pattern) ?? []).length;
+    return Math.max(
+        ...noiseFreeReadings(sql).map((stripped) => (stripped.match(pattern) ?? []).length),
+    );
 }
 
 /** The distinct tables an editable column could come from, to fetch their structure. */

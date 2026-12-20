@@ -125,6 +125,14 @@ describe('statement checks', () => {
         expect(hasSetOperation('SELECT a AS "x" FROM t UNION SELECT a FROM u')).toBe(true);
     });
 
+    it('finds a keyword that one string-escaping convention would hide', () => {
+        // Standard SQL: 'C:\' is a whole string. MySQL: it runs on to the next quote.
+        expect(hasSetOperation("SELECT 'C:\\' AS p FROM t UNION SELECT 'x' FROM u")).toBe(true);
+        expect(hasDerivedTable("SELECT 'C:\\' AS p FROM (SELECT 'x') d")).toBe(true);
+        // MySQL: 'it\'s' is one string. Standard SQL: it ends at the backslash.
+        expect(hasSetOperation("SELECT 'it\\'s' AS a FROM t UNION SELECT 'b' FROM u")).toBe(true);
+    });
+
     it('does not let a dash pair inside a quoted name start a comment', () => {
         expect(hasSetOperation('SELECT 1 AS "a--"\nUNION SELECT 2 AS "b"')).toBe(true);
         expect(hasSetOperation('SELECT 1 AS `a--`\nUNION SELECT 2')).toBe(true);
