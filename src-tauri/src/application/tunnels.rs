@@ -162,6 +162,9 @@ pub enum TunnelCommand {
     TestSshConnection {
         ssh: SshTestParams,
     },
+    ListSshDockerContainers {
+        ssh: SshTestParams,
+    },
     RespondSshAskpass {
         id: u64,
         response: Option<String>,
@@ -234,6 +237,9 @@ pub async fn execute(
         }
         TunnelCommand::TestSshConnection { ssh } => {
             json(test_ssh_connection(runtime, ssh, session_id).await?)
+        }
+        TunnelCommand::ListSshDockerContainers { ssh } => {
+            json(list_ssh_docker_containers(runtime, ssh, session_id).await?)
         }
         TunnelCommand::RespondSshAskpass { id, response } => {
             crate::askpass::respond_for_session(session_id, id, response)?;
@@ -493,6 +499,97 @@ pub async fn test_ssh_connection(
     session_id: Option<Uuid>,
 ) -> Result<String, String> {
     restore_ssh_test_secrets(runtime, &mut ssh)?;
+    emit_progress(
+        runtime,
+        session_id,
+        ssh.progress_id.as_deref(),
+        "sshTunnel",
+        "start",
+        Some(format!("{}@{}:{}", ssh.user, ssh.host, ssh.port)),
+    );
+    let progress_id = ssh.progress_id.clone();
+    let result = with_ssh_login(runtime, ssh, session_id, |login| {
+        crate::ssh_tunnel::test_ssh_connection_with_askpass(
+            &login.ssh.host,
+            login.ssh.port,
+            &login.ssh.user,
+            login.ssh.password.as_deref(),
+            login.ssh.key_file.as_deref(),
+            login.ssh.key_passphrase.as_deref(),
+            login.allow_prompt,
+            login.askpass,
+            login.tcp_host.as_deref(),
+            login.tcp_port,
+        )
+    })
+    .await;
+
+    match &result {
+        Ok(_) => emit_progress(
+            runtime,
+            session_id,
+            progress_id.as_deref(),
+            "sshTunnel",
+            "ok",
+            None,
+        ),
+        Err(error) => emit_progress(
+            runtime,
+            session_id,
+            progress_id.as_deref(),
+            "sshTunnel",
+            "error",
+            Some(error.clone()),
+        ),
+    }
+    result
+}
+
+/// The running Docker containers on an SSH host, for picking a tunnel target.
+/// Logs in exactly like [`test_ssh_connection`].
+pub async fn list_ssh_docker_containers(
+    runtime: &RuntimeContext,
+    mut ssh: SshTestParams,
+    session_id: Option<Uuid>,
+) -> Result<Vec<crate::ssh_docker::DockerContainerInfo>, String> {
+    restore_ssh_test_secrets(runtime, &mut ssh)?;
+    let output = with_ssh_login(runtime, ssh, session_id, |login| {
+        crate::ssh_tunnel::run_ssh_command_with_askpass(
+            &login.ssh.host,
+            login.ssh.port,
+            &login.ssh.user,
+            login.ssh.password.as_deref(),
+            login.ssh.key_file.as_deref(),
+            login.ssh.key_passphrase.as_deref(),
+            login.allow_prompt,
+            login.askpass,
+            login.tcp_host.as_deref(),
+            login.tcp_port,
+            crate::ssh_docker::LIST_CONTAINERS_COMMAND,
+        )
+    })
+    .await?;
+    Ok(crate::ssh_docker::parse_container_list(&output))
+}
+
+/// One SSH login for a test or a one-off command: the form's settings plus
+/// the askpass bridge and, behind jump hosts, the local forward to dial.
+struct SshLogin {
+    ssh: SshTestParams,
+    allow_prompt: bool,
+    askpass: Option<crate::askpass::AskpassServer>,
+    tcp_host: Option<String>,
+    tcp_port: Option<u16>,
+}
+
+/// Opens any jump-host chain and the askpass bridge for `ssh`, runs `login`
+/// on a blocking thread, then closes the chain.
+async fn with_ssh_login<T: Send + 'static>(
+    runtime: &RuntimeContext,
+    mut ssh: SshTestParams,
+    session_id: Option<Uuid>,
+    login: impl FnOnce(SshLogin) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     ssh.jump_host_id = normalize_optional_id(ssh.jump_host_id);
     let jump_hops = if ssh.jump_host_id.is_some() {
         let all_ssh = get_ssh_connections(runtime, true)?;
@@ -504,15 +601,6 @@ pub async fn test_ssh_connection(
     } else {
         Vec::new()
     };
-
-    emit_progress(
-        runtime,
-        session_id,
-        ssh.progress_id.as_deref(),
-        "sshTunnel",
-        "start",
-        Some(format!("{}@{}:{}", ssh.user, ssh.host, ssh.port)),
-    );
 
     let allow_prompt = ssh.allow_passphrase_prompt.unwrap_or(false);
     let askpass = if allow_prompt || ssh.password.is_some() || ssh.key_passphrase.is_some() {
@@ -535,7 +623,7 @@ pub async fn test_ssh_connection(
         None
     };
     let events = runtime.events.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let ((tcp_host, tcp_port), ephemeral_hops) = if !jump_hops.is_empty() {
             let hop_askpass = |hop: &SshJumpHop| scoped_hop_askpass(&events, hop, session_id);
             let ((host, port), hops) =
@@ -544,45 +632,20 @@ pub async fn test_ssh_connection(
         } else {
             ((None, None), Vec::new())
         };
-        let test_result = crate::ssh_tunnel::test_ssh_connection_with_askpass(
-            &ssh.host,
-            ssh.port,
-            &ssh.user,
-            ssh.password.as_deref(),
-            ssh.key_file.as_deref(),
-            ssh.key_passphrase.as_deref(),
+        let result = login(SshLogin {
+            ssh,
             allow_prompt,
             askpass,
-            tcp_host.as_deref(),
+            tcp_host,
             tcp_port,
-        );
+        });
         for tunnel in ephemeral_hops.into_iter().rev() {
             tunnel.stop();
         }
-        test_result
+        result
     })
     .await
-    .map_err(|error| error.to_string())?;
-
-    match &result {
-        Ok(_) => emit_progress(
-            runtime,
-            session_id,
-            ssh.progress_id.as_deref(),
-            "sshTunnel",
-            "ok",
-            None,
-        ),
-        Err(error) => emit_progress(
-            runtime,
-            session_id,
-            ssh.progress_id.as_deref(),
-            "sshTunnel",
-            "error",
-            Some(error.clone()),
-        ),
-    }
-    result
+    .map_err(|error| error.to_string())?
 }
 
 fn restore_ssh_test_secrets(
@@ -923,10 +986,25 @@ fn is_loopback_host(host: &str) -> bool {
     h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "[::1]"
 }
 
-/// The SSH forward target for a connection: a dynamic SOCKS5 proxy for
-/// drivers with the `socks5_proxy` capability, a remote Unix socket path when
-/// one is configured, or the database host:port otherwise.
+/// The SSH forward target for a connection: a Docker container on the SSH
+/// host when one is configured, a dynamic SOCKS5 proxy for drivers with the
+/// `socks5_proxy` capability, a remote Unix socket path when one is
+/// configured, or the database host:port otherwise.
 pub(crate) fn ssh_forward_target(params: &ConnectionParams) -> crate::ssh_tunnel::ForwardTarget {
+    if crate::ssh_docker::DockerTarget::is_configured(
+        &params.ssh_docker_container,
+        &params.ssh_docker_compose_service,
+    ) {
+        return crate::ssh_tunnel::ForwardTarget::DockerContainer(
+            crate::ssh_docker::DockerTarget {
+                container: params.ssh_docker_container.clone(),
+                compose_project: params.ssh_docker_compose_project.clone(),
+                compose_service: params.ssh_docker_compose_service.clone(),
+                network: params.ssh_docker_network.clone(),
+                port: params.port.unwrap_or(DEFAULT_REMOTE_PORT),
+            },
+        );
+    }
     if crate::drivers::registry::is_socks5_proxy_driver(&params.driver) {
         return crate::ssh_tunnel::ForwardTarget::Socks5;
     }
@@ -1674,7 +1752,8 @@ pub(crate) fn point_at_tunnel(
             resolved.socks5_proxy_username = credentials.map(|c| c.username.clone());
             resolved.socks5_proxy_password = credentials.map(|c| c.password.clone());
         }
-        crate::ssh_tunnel::ForwardTarget::Fixed { .. } => {
+        crate::ssh_tunnel::ForwardTarget::Fixed { .. }
+        | crate::ssh_tunnel::ForwardTarget::DockerContainer(_) => {
             resolved.host = Some("127.0.0.1".to_string());
             resolved.port = Some(tunnel.local_port);
             // The tunnel owns the route: a leftover local socket path would make the

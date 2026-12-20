@@ -320,7 +320,7 @@ Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 
 - Support for **MySQL/MariaDB**, **PostgreSQL** (with multi-schema support) and **SQLite**, with multi-database selection per connection.
 - Save, manage, and clone connection profiles, with optional secure password storage in the system **Keychain**.
-- **SSH Tunneling** with automatic readiness detection.
+- **SSH Tunneling** with automatic readiness detection, including to Docker containers on the SSH host whose port is not published (the container is looked up again when it is recreated).
 - **Per-Connection Appearance:** override the icon ([Lucide](https://lucide.dev/icons/), emoji, or custom image) and accent color of each saved connection.
 
 ### Database Explorer

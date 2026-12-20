@@ -157,6 +157,7 @@ fn tunnel_access(command: TunnelRpcCommand) -> ManagedAccess {
             Action(A::Delete)
         }
         TunnelRpcCommand::TestSshConnection
+        | TunnelRpcCommand::ListSshDockerContainers
         | TunnelRpcCommand::TestK8sConnection
         | TunnelRpcCommand::TestSsmConnection
         | TunnelRpcCommand::GetK8sContexts

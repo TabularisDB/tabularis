@@ -50,6 +50,12 @@ pub(super) fn authorize(
         || params.ssh_key_file.is_some()
         || params.ssh_key_passphrase.is_some()
         || params.ssh_allow_passphrase_prompt == Some(true)
+        // A Docker target runs commands (`docker inspect`/`events`) on the
+        // SSH host, which reaching a host:port or socket does not.
+        || params.ssh_docker_container.is_some()
+        || params.ssh_docker_compose_project.is_some()
+        || params.ssh_docker_compose_service.is_some()
+        || params.ssh_docker_network.is_some()
         || (params.k8s_enabled == Some(true) && params.k8s_connection_id.is_none())
         || params.k8s_context.is_some()
         || params.k8s_namespace.is_some()

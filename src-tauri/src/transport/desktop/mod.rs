@@ -404,6 +404,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::update_ssh_connection,
             commands::delete_ssh_connection,
             commands::test_ssh_connection,
+            commands::list_ssh_docker_containers,
             askpass::respond_ssh_askpass,
             // K8s Connections
             commands::get_k8s_connections,

@@ -3,10 +3,15 @@
  * Extracted for testability and reusability
  */
 
-import type {SshConnection, SshConnectionInput, TypedCommandCaller} from '@/api/contract';
+import type {
+    DockerContainerInfo,
+    SshConnection,
+    SshConnectionInput,
+    TypedCommandCaller,
+} from '@/api/contract';
 import {TauriTransport} from '@/api/transports/tauriTransport';
 
-export type {SshConnection, SshConnectionInput} from '@/api/contract';
+export type {DockerContainerInfo, SshConnection, SshConnectionInput} from '@/api/contract';
 
 const legacyTauriClient = new TauriTransport();
 
@@ -110,6 +115,28 @@ export async function testSshConnection(
                 connection_id: ssh.id,
                 db_connection_id: options.dbConnectionId,
                 progress_id: options.progressId,
+            },
+        },
+        {deadlineMs: 180_000},
+    );
+}
+
+/**
+ * List the running Docker containers on an SSH host, logging in the same way
+ * as {@link testSshConnection}.
+ */
+export async function listSshDockerContainers(
+    ssh: Partial<SshConnection>,
+    options: {dbConnectionId?: string} = {},
+    client?: TypedCommandCaller,
+): Promise<DockerContainerInfo[]> {
+    return await commandClient(client).call(
+        'list_ssh_docker_containers',
+        {
+            ssh: {
+                ...normalizeSshParams(ssh),
+                connection_id: ssh.id,
+                db_connection_id: options.dbConnectionId,
             },
         },
         {deadlineMs: 180_000},

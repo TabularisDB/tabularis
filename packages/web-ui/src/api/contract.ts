@@ -221,6 +221,11 @@ export interface ConnectionParameters {
     ssh_key_file?: string;
     ssh_key_passphrase?: string;
     ssh_allow_passphrase_prompt?: boolean;
+    /** Docker container on the SSH host to forward to instead of host:port. */
+    ssh_docker_container?: string;
+    ssh_docker_compose_project?: string;
+    ssh_docker_compose_service?: string;
+    ssh_docker_network?: string;
     save_in_keychain?: boolean;
     k8s_enabled?: boolean;
     k8s_connection_id?: string;
@@ -267,6 +272,17 @@ export interface CredentialProfile {
     id: string;
     name: string;
     username: string;
+}
+
+/** A running container on an SSH host, offered as a Docker tunnel target. */
+export interface DockerContainerInfo {
+    name: string;
+    image: string;
+    compose_project: string | null;
+    compose_service: string | null;
+    /** TCP ports the container exposes, as seen inside the container. */
+    ports: number[];
+    networks: string[];
 }
 
 export interface SshTestRequest extends Partial<SshConnection> {
@@ -1240,6 +1256,11 @@ export interface CommandMap {
     >;
     delete_ssh_connection: CommandDefinition<{id: string}, void, 'local-admin'>;
     test_ssh_connection: CommandDefinition<{ssh: SshTestRequest}, string, 'local-admin'>;
+    list_ssh_docker_containers: CommandDefinition<
+        {ssh: SshTestRequest},
+        DockerContainerInfo[],
+        'local-admin'
+    >;
     respond_ssh_askpass: CommandDefinition<
         {id: number; response: string | null},
         void,

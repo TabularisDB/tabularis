@@ -344,6 +344,19 @@ pub struct ConnectionParams {
     /// saved SSH profiles and never persisted to `connections.json`.
     #[serde(skip)]
     pub ssh_jump_chain: Vec<SshJumpHop>,
+    /// Docker container on the SSH host to forward to instead of host:port.
+    /// Its IP is looked up on the SSH host and followed while the tunnel
+    /// runs; `port` is the port inside the container. Set either a container
+    /// name or a Compose service (optionally narrowed by project).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_docker_container: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_docker_compose_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_docker_compose_service: Option<String>,
+    /// Network whose address to use when the container is on several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_docker_network: Option<String>,
     pub save_in_keychain: Option<bool>,
     /// When set, `username` (and the DB password in the keychain) are taken
     /// from this shared [`CredentialProfile`] instead of the inline fields.

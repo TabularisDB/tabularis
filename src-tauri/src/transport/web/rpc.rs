@@ -501,6 +501,7 @@ enum TunnelRpcCommand {
     UpdateSshConnection,
     DeleteSshConnection,
     TestSshConnection,
+    ListSshDockerContainers,
     RespondSshAskpass,
     GetK8sConnections,
     SaveK8sConnection,
@@ -3168,6 +3169,7 @@ impl TunnelRpcCommand {
             "update_ssh_connection" => Self::UpdateSshConnection,
             "delete_ssh_connection" => Self::DeleteSshConnection,
             "test_ssh_connection" => Self::TestSshConnection,
+            "list_ssh_docker_containers" => Self::ListSshDockerContainers,
             "respond_ssh_askpass" => Self::RespondSshAskpass,
             "get_k8s_connections" => Self::GetK8sConnections,
             "save_k8s_connection" => Self::SaveK8sConnection,
@@ -4884,6 +4886,10 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
         TunnelRpcCommand::TestSshConnection => {
             let request: TestSshRequest = decode_payload(body)?;
             TunnelCommand::TestSshConnection { ssh: request.ssh }
+        }
+        TunnelRpcCommand::ListSshDockerContainers => {
+            let request: TestSshRequest = decode_payload(body)?;
+            TunnelCommand::ListSshDockerContainers { ssh: request.ssh }
         }
         TunnelRpcCommand::RespondSshAskpass => {
             let request: AskpassResponseRequest = decode_payload(body)?;

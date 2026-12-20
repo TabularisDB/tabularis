@@ -1,6 +1,6 @@
 import {useState, type ComponentProps, type ReactNode} from 'react';
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
-import {act, render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {act, render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
 const save = vi.hoisted(() => vi.fn());
 const settingsState = vi.hoisted(() => ({
@@ -61,6 +61,7 @@ const k8sMocks = vi.hoisted(() => ({
 const sshMocks = vi.hoisted(() => ({
     loadSshConnections: vi.fn(),
     testSshConnection: vi.fn(),
+    listSshDockerContainers: vi.fn(),
 }));
 
 const credentialProfileMocks = vi.hoisted(() => ({
@@ -356,6 +357,8 @@ vi.mock('@/hooks/useConnectionCatalogue', () => ({
 vi.mock('@/utils/ssh', () => ({
     loadSshConnections: () => sshMocks.loadSshConnections(),
     testSshConnection: (ssh: unknown, options: unknown) => sshMocks.testSshConnection(ssh, options),
+    listSshDockerContainers: (ssh: unknown, options: unknown) =>
+        sshMocks.listSshDockerContainers(ssh, options),
 }));
 
 vi.mock('@/utils/credentialProfiles', () => ({
@@ -2613,6 +2616,151 @@ describe('NewConnectionModal keychain default', () => {
         });
         expect(listDatabasesParams?.host).toBe('db2.example.com');
         expect(listDatabasesParams).not.toHaveProperty('unix_socket_path');
+    });
+
+    it('sends the SSH Docker container target with list_databases', async () => {
+        let listDatabasesParams: Record<string, unknown> | undefined;
+        vi.mocked(invoke).mockImplementation(async (command, args) => {
+            if (command === 'list_databases') {
+                const req = args as {request?: {params?: Record<string, unknown>}};
+                listDatabasesParams = req.request?.params;
+                return ['app_db'];
+            }
+            if (command === 'get_connection_by_id') {
+                throw new Error('use initial params');
+            }
+            return 'ok';
+        });
+
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                // The Docker target replaces the host, so it may stay empty.
+                host: '',
+                port: 3306,
+                ssh_enabled: true,
+                ssh_docker_container: 'app-db-1',
+                ssh_docker_network: 'backend',
+            }),
+        );
+
+        fireEvent.click(await screen.findByText('newConnection.loadDatabases'));
+
+        await waitFor(() => {
+            expect(listDatabasesParams).toBeDefined();
+        });
+        expect(listDatabasesParams?.ssh_docker_container).toBe('app-db-1');
+        expect(listDatabasesParams?.ssh_docker_network).toBe('backend');
+    });
+
+    it('keeps the Docker section collapsed until opened', async () => {
+        renderModal(createInitialConnection({driver: 'mysql', ssh_enabled: true}));
+
+        fireEvent.click(await screen.findByText('SSH'));
+        const toggle = await screen.findByRole('button', {name: /newConnection.sshDocker/});
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByPlaceholderText('myapp-postgres-1')).not.toBeInTheDocument();
+
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByPlaceholderText('myapp-postgres-1')).toBeInTheDocument();
+    });
+
+    it('opens the Docker section for a saved Docker target', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_docker_container: 'app-db-1',
+            }),
+        );
+
+        fireEvent.click(await screen.findByText('SSH'));
+        expect(await screen.findByDisplayValue('app-db-1')).toBeInTheDocument();
+    });
+
+    it('detects containers and fills a Compose selection', async () => {
+        sshMocks.listSshDockerContainers.mockResolvedValue([
+            {
+                name: 'cache',
+                image: 'redis:7',
+                compose_project: null,
+                compose_service: null,
+                ports: [6379],
+                networks: ['bridge'],
+            },
+            {
+                name: 'myapp-db-1',
+                image: 'postgres:17',
+                compose_project: 'myapp',
+                compose_service: 'db',
+                ports: [5432],
+                networks: ['myapp_default'],
+            },
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                port: 5432,
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+            }),
+        );
+
+        fireEvent.click(await screen.findByText('SSH'));
+        fireEvent.click(await screen.findByRole('button', {name: /newConnection.sshDocker$/}));
+        fireEvent.click(screen.getByRole('button', {name: /newConnection.sshDockerDetect/}));
+
+        const list = await screen.findByRole('list', {name: 'newConnection.sshDockerDetected'});
+        const options = within(list).getAllByRole('button');
+        // The container exposing the database port is listed first.
+        expect(options[0]).toHaveTextContent('myapp/db');
+        expect(sshMocks.listSshDockerContainers).toHaveBeenCalledWith(
+            expect.objectContaining({host: 'bastion', user: 'deploy'}),
+            expect.anything(),
+        );
+
+        const filter = screen.getByRole('searchbox', {name: 'newConnection.sshDockerFilter'});
+        fireEvent.change(filter, {target: {value: 'REDIS'}});
+        expect(within(list).getAllByRole('button').map((option) => option.textContent)).toEqual([
+            expect.stringContaining('cache'),
+        ]);
+        fireEvent.change(filter, {target: {value: 'nothing-here'}});
+        expect(screen.getByText('newConnection.sshDockerNoMatch')).toBeInTheDocument();
+        fireEvent.change(filter, {target: {value: ''}});
+
+        const filteredList = screen.getByRole('list', {name: 'newConnection.sshDockerDetected'});
+        const all = within(filteredList).getAllByRole('button');
+        fireEvent.click(all[0]);
+        expect(all[0]).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByPlaceholderText('myapp')).toHaveValue('myapp');
+        expect(screen.getByPlaceholderText('postgres')).toHaveValue('db');
+        expect(screen.getByPlaceholderText('myapp-postgres-1')).toHaveValue('');
+    });
+
+    it('warns when both a Docker container and a Compose service are set', async () => {
+        renderModal(createInitialConnection({driver: 'mysql', ssh_enabled: true}));
+
+        fireEvent.click(await screen.findByText('SSH'));
+        fireEvent.click(await screen.findByRole('button', {name: /newConnection.sshDocker$/}));
+        fireEvent.change(await screen.findByPlaceholderText('myapp-postgres-1'), {
+            target: {value: 'app-db-1'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('postgres'), {
+            target: {value: 'postgres'},
+        });
+        expect(
+            screen.getByText('newConnection.sshDockerSelectorConflict'),
+        ).toBeInTheDocument();
+
+        fireEvent.change(screen.getByPlaceholderText('myapp-postgres-1'), {
+            target: {value: ''},
+        });
+        expect(
+            screen.queryByText('newConnection.sshDockerSelectorConflict'),
+        ).not.toBeInTheDocument();
     });
 
     it("keeps an existing connection's stored keychain setting", async () => {

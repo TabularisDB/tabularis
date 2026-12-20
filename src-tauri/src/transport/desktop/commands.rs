@@ -1199,6 +1199,19 @@ pub async fn test_ssh_connection<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn list_ssh_docker_containers<R: Runtime>(
+    app: AppHandle<R>,
+    ssh: SshTestParams,
+) -> Result<Vec<crate::ssh_docker::DockerContainerInfo>, String> {
+    crate::application::tunnels::list_ssh_docker_containers(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        ssh,
+        None,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_k8s_connections<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Vec<K8sConnection>, String> {
