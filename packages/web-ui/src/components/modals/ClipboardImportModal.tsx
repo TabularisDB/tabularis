@@ -451,12 +451,15 @@ export function ClipboardImportModal({
         }
     }, [tableExists, importMode]);
 
-    // Column mappings name the old database's columns; the pasted data stays.
+    // Column mappings and the loaded table belong to the old database; the pasted data stays.
     const chooseDatabase = useCallback(
         (database: string) => {
             if (database === chosenDatabase) return;
             setChosenDatabase(database);
-            setColumns((prev) => prev.map((col) => ({...col, targetColumn: null})));
+            setTarget(NO_TARGET);
+            setColumns((prev) =>
+                prev.map((col) => ({...col, targetColumn: null, isNewColumn: false})),
+            );
         },
         [chosenDatabase],
     );

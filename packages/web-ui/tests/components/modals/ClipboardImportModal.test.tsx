@@ -865,6 +865,51 @@ describe('ClipboardImportModal with no database open', () => {
         );
     });
 
+    it("maps a column marked as new to the other database's column of that name", async () => {
+        const columnsBySchema: Record<string, {name: string}[]> = {
+            shop: [{name: 'name'}],
+            crm: [{name: 'sku'}, {name: 'name'}],
+        };
+        invokeMock.mockImplementation(async (command, args) => {
+            if (command === 'get_tables') return [{name: 'orders'}];
+            if (command === 'get_columns')
+                return columnsBySchema[(args as {schema: string}).schema];
+            if (command === 'execute_clipboard_import')
+                return {rows_inserted: 1, table_created: false};
+            return [];
+        });
+        renderWithDatabases();
+        await screen.findByPlaceholderText('clipboardImport.tableNamePlaceholder');
+        const database = screen.getByRole('button', {name: 'clipboardImport.database'});
+        const importButton = screen.getByRole('button', {name: 'clipboardImport.import'});
+
+        chooseOption(database, 'shop');
+        fireEvent.click(screen.getByRole('button', {name: /clipboardImport\.appendTo/}));
+        chooseOption(
+            await screen.findByRole('button', {name: 'clipboardImport.selectTablePlaceholder'}),
+            'orders',
+        );
+        chooseOption(
+            await screen.findByRole('button', {name: 'clipboardImport.skipColumn'}),
+            '+ clipboardImport.createNewColumn',
+        );
+        chooseOption(database, 'crm');
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith(
+                'get_columns',
+                expect.objectContaining({schema: 'crm'}),
+            ),
+        );
+        await waitFor(() => expect(screen.getByRole('button', {name: 'sku'})).toBeInTheDocument());
+        fireEvent.click(importButton);
+
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                req: expect.objectContaining({schema: 'crm', add_columns: []}),
+            }),
+        );
+    });
+
     it('asks for no database when one is open', async () => {
         openDatabase.schema = 'crm';
         renderWithDatabases();
