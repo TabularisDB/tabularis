@@ -1,0 +1,469 @@
+import {StrictMode} from 'react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {MemoryRouter, Route, Routes, useSearchParams} from 'react-router-dom';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {createInstance} from 'i18next';
+import en from '@/i18n/locales/en.json';
+import itLocale from '@/i18n/locales/it.json';
+import {Settings} from '@/pages/Settings';
+import {PluginUpdateToast} from '@/components/plugins/PluginUpdateToast';
+import {ToastProvider} from '@/contexts/ToastProvider';
+import {useAvailableUpdates} from '@/hooks/useAvailableUpdates';
+import {NavItem} from '@/components/layout/sidebar/NavItem';
+import {UpdateBadge} from '@/components/ui/UpdateBadge';
+import {usePluginRegistry} from '@/hooks/usePluginRegistry';
+import {useUpdate} from '@/hooks/useUpdate';
+import type {RegistryPluginWithStatus} from '@/types/plugins';
+import {ConnectionCapabilitiesContext} from '@/contexts/ConnectionCapabilitiesContext';
+import {STANDALONE_CONNECTION_CAPABILITIES} from '@/api/session';
+
+const i18n = createInstance();
+await i18n.init({
+    lng: 'it',
+    fallbackLng: 'en',
+    resources: {en: {translation: en}, it: {translation: itLocale}},
+});
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({t: i18n.t.bind(i18n)}),
+}));
+vi.mock('lucide-react', async () => await vi.importActual('lucide-react'));
+vi.mock('@/hooks/usePluginRegistry', () => ({
+    usePluginRegistry: vi.fn(),
+}));
+vi.mock('@/hooks/useUpdate', () => ({useUpdate: vi.fn()}));
+vi.mock('@/hooks/useCanManageCredentialProfiles', () => ({
+    useCanManageCredentialProfiles: () => true,
+}));
+vi.mock('@/hooks/useSettings', () => ({
+    useSettings: () => ({settings: {}, isLoading: false, updateSetting: vi.fn()}),
+}));
+const driversMock = vi.hoisted(() => {
+    const defaultDrivers = [
+        {
+            id: 'mysql',
+            name: 'MySQL',
+            is_builtin: true,
+            settings: [{key: 'pool'}],
+        },
+    ];
+    return {
+        defaultDrivers,
+        allDrivers: defaultDrivers as Array<Record<string, unknown>>,
+        installedPlugins: [] as Array<Record<string, unknown>>,
+    };
+});
+vi.mock('@/hooks/useDrivers', () => ({
+    useDrivers: () => ({
+        allDrivers: driversMock.allDrivers,
+        installedPlugins: driversMock.installedPlugins,
+        refresh: vi.fn(),
+    }),
+}));
+vi.mock('@/components/modals/ConfigJsonModal', () => ({
+    ConfigJsonModal: () => null,
+}));
+vi.mock('@/components/settings/PluginsTab', () => ({
+    PluginsTab: () => {
+        const [params] = useSearchParams();
+        return <div data-testid="plugins-content">{params.get('filter') ?? 'all'}</div>;
+    },
+}));
+vi.mock('@/components/settings/GeneralTab', () => ({
+    GeneralTab: () => <div>GeneralTab</div>,
+}));
+vi.mock('@/components/settings/PrivacyTab', () => ({
+    PrivacyTab: () => <div>PrivacyTab</div>,
+}));
+vi.mock('@/components/settings/AppearanceTab', () => ({
+    AppearanceTab: () => <div>AppearanceTab</div>,
+}));
+vi.mock('@/components/settings/LocalizationTab', () => ({
+    LocalizationTab: () => <div>LocalizationTab</div>,
+}));
+vi.mock('@/components/settings/AiTab', () => ({
+    AiTab: () => <div>AiTab</div>,
+}));
+vi.mock('@/components/settings/LogsTab', () => ({
+    LogsTab: () => <div>LogsTab</div>,
+}));
+vi.mock('@/components/settings/ShortcutsTab', () => ({
+    ShortcutsTab: () => <div>ShortcutsTab</div>,
+}));
+vi.mock('@/components/settings/SshTab', () => ({
+    SshTab: () => <div>SshTab</div>,
+}));
+vi.mock('@/components/settings/CredentialProfilesTab', () => ({
+    CredentialProfilesTab: () => <div>CredentialProfilesTab</div>,
+}));
+vi.mock('@/components/settings/BackupTab', () => ({
+    BackupTab: () => <div>BackupTab</div>,
+}));
+vi.mock('@/components/settings/StorageTab', () => ({
+    StorageTab: () => <div>StorageTab</div>,
+}));
+vi.mock('@/components/settings/NetworkTab', () => ({
+    NetworkTab: () => <div>NetworkTab</div>,
+}));
+vi.mock('@/components/settings/AiActivityPanel', () => ({
+    AiActivityPanel: () => <div>AiActivityPanel</div>,
+}));
+vi.mock('@/components/settings/InfoTab', () => ({
+    InfoTab: () => <div>InfoTab</div>,
+}));
+vi.mock('@/components/settings/PluginSettingsPage', () => ({
+    PluginSettingsPage: () => <div>PluginSettingsPage</div>,
+}));
+
+const plugin: RegistryPluginWithStatus = {
+    id: 'postgresql',
+    name: 'PostgreSQL',
+    description: '',
+    author: '',
+    homepage: '',
+    installed_version: '1.0.0',
+    latest_version: '2.0.0',
+    update_available: true,
+    platform_supported: true,
+    releases: [],
+};
+
+function SettingsLink() {
+    const updates = useAvailableUpdates();
+    return (
+        <NavItem
+            to="/settings"
+            icon={() => null}
+            label="Impostazioni"
+            tooltip={updates.summary}
+            badge={<UpdateBadge count={updates.totalCount} tooltip={updates.summary} />}
+        />
+    );
+}
+
+function renderApp(path = '/settings', capabilities = STANDALONE_CONNECTION_CAPABILITIES) {
+    return render(
+        <StrictMode>
+            <ConnectionCapabilitiesContext.Provider value={capabilities}>
+                <ToastProvider>
+                    <MemoryRouter initialEntries={[path]}>
+                        <PluginUpdateToast />
+                        <SettingsLink />
+                        <Routes>
+                            <Route path="/connections" element={<div>Connections</div>} />
+                            <Route path="/settings" element={<Settings />} />
+                        </Routes>
+                    </MemoryRouter>
+                </ToastProvider>
+            </ConnectionCapabilitiesContext.Provider>
+        </StrictMode>,
+    );
+}
+
+describe('update navigation', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            plugins: [],
+            updates: [],
+            loading: false,
+            error: null,
+            refresh: vi.fn(),
+        });
+        vi.mocked(useUpdate).mockReturnValue({
+            updateInfo: null,
+            availableUpdate: null,
+            isChecking: false,
+            isDownloading: false,
+            downloadProgress: 0,
+            checkForUpdates: vi.fn(),
+            downloadAndInstall: vi.fn(),
+            dismissUpdate: vi.fn(),
+            error: null,
+            isUpToDate: true,
+            installationSource: null,
+        });
+    });
+
+    it('hides update badges even when built-in driver settings exist', () => {
+        renderApp();
+        expect(screen.getByRole('button', {name: 'MySQL'})).toBeInTheDocument();
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(
+            screen.getByRole('link', {name: 'Impostazioni'}).querySelector('[title]'),
+        ).toBeNull();
+        expect(screen.getByRole('button', {name: 'Plugin'}).querySelector('[title]')).toBeNull();
+    });
+
+    it('aggregates the rail counter and splits core/plugin counts in the settings navigation', () => {
+        vi.mocked(useUpdate).mockReturnValue({
+            ...useUpdate(),
+            availableUpdate: {
+                hasUpdate: true,
+                currentVersion: '0.24.0',
+                latestVersion: '0.25.0',
+                releaseNotes: '',
+                releaseUrl: '',
+                publishedAt: '',
+                downloadUrls: [],
+            },
+        });
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            ...usePluginRegistry(),
+            updates: [plugin, {...plugin, id: 'redis', name: 'Redis'}],
+        });
+        renderApp();
+        const link = screen.getByRole('link', {name: /^Impostazioni:/});
+        expect(link).not.toHaveAttribute('title');
+        expect(link.querySelector('[title]')).toBeNull();
+        const railBadge = within(link).getByLabelText(
+            '1 aggiornamento core disponibile, 2 aggiornamenti plugins disponibili',
+        );
+        expect(railBadge).toHaveTextContent('3');
+        expect(railBadge.style.backgroundColor).toContain('--accent-primary');
+        const pluginsButton = screen.getByRole('button', {name: /^Plugin/});
+        const pluginBadge = within(pluginsButton).getByLabelText(
+            '2 aggiornamenti plugins disponibili',
+        );
+        fireEvent.mouseEnter(pluginBadge);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('PostgreSQL 1.0.0 → 2.0.0');
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Redis 1.0.0 → 2.0.0');
+        expect(within(screen.getByRole('tooltip')).getAllByRole('listitem')).toHaveLength(2);
+        fireEvent.mouseLeave(pluginBadge);
+        const infoButton = screen.getByRole('button', {name: /^Info/});
+        const coreBadge = within(infoButton).getByText('1');
+        fireEvent.focus(infoButton);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Tabularis 0.25.0 è disponibile');
+        // Same pill everywhere: the rail, Info and Plugins counters share tone and shape.
+        for (const badge of [railBadge, coreBadge, pluginBadge]) {
+            expect(badge).toHaveClass('rounded-full');
+            expect(badge.style.backgroundColor).toBe(railBadge.style.backgroundColor);
+        }
+        expect(screen.getAllByRole('status')).toHaveLength(1);
+    });
+
+    it('bounds a long plugin list and closes the tooltip with Escape', () => {
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            ...usePluginRegistry(),
+            updates: Array.from({length: 12}, (_, index) => ({
+                ...plugin,
+                id: `plugin-${index}`,
+                name: `Plugin ${index}`,
+            })),
+        });
+        renderApp();
+        const button = screen.getByRole('button', {name: /^Plugin/});
+        fireEvent.focus(button);
+        const tooltip = screen.getByRole('tooltip');
+        expect(button).toHaveAttribute('aria-describedby', tooltip.id);
+        expect(within(tooltip).getAllByRole('listitem')).toHaveLength(6);
+        expect(tooltip).toHaveTextContent('Plugin 4 1.0.0 → 2.0.0');
+        expect(tooltip).not.toHaveTextContent('Plugin 5');
+        expect(tooltip).toHaveTextContent('Altri 7');
+        expect(tooltip.parentElement).toBe(document.body);
+        fireEvent.keyDown(button, {key: 'Escape'});
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+        expect(button).not.toHaveAttribute('aria-describedby');
+    });
+
+    it('opens the updates filter by clicking the startup toast and does not repeat on navigation', async () => {
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            ...usePluginRegistry(),
+            updates: [plugin],
+        });
+        renderApp('/connections');
+        const toast = screen.getByRole('status');
+        expect(toast.parentElement).toHaveClass('bottom-4', 'right-4');
+        fireEvent.click(
+            within(toast).getByRole('button', {
+                name: /Aggiornamenti dei plugin disponibili/,
+            }),
+        );
+        expect(await screen.findByTestId('plugins-content')).toHaveTextContent('updates');
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'Info'}));
+        fireEvent.click(screen.getByRole('button', {name: /^Plugin/}));
+        expect(screen.getByTestId('plugins-content')).toHaveTextContent('all');
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+
+    it('navigates to Plugins from the toast even when Settings is already open', async () => {
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            ...usePluginRegistry(),
+            updates: [plugin],
+        });
+        renderApp('/settings?tab=info');
+        expect(screen.getByText('InfoTab')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'Apri Plugins'}));
+        expect(await screen.findByTestId('plugins-content')).toHaveTextContent('updates');
+    });
+
+    it('waits for the registry and can notify after recovery from a failed startup check', async () => {
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            ...usePluginRegistry(),
+            loading: true,
+        });
+        const app = renderApp();
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            ...usePluginRegistry(),
+            loading: false,
+            error: 'Offline',
+        });
+        app.rerender(
+            <ToastProvider>
+                <MemoryRouter>
+                    <PluginUpdateToast />
+                </MemoryRouter>
+            </ToastProvider>,
+        );
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            ...usePluginRegistry(),
+            error: null,
+            updates: [plugin],
+        });
+        await act(async () =>
+            app.rerender(
+                <ToastProvider>
+                    <MemoryRouter>
+                        <PluginUpdateToast />
+                    </MemoryRouter>
+                </ToastProvider>,
+            ),
+        );
+        await waitFor(() =>
+            expect(screen.getByRole('status')).toHaveTextContent(
+                '1 aggiornamento plugin disponibile',
+            ),
+        );
+    });
+});
+
+describe('managed connections', () => {
+    const managed = {...STANDALONE_CONNECTION_CAPABILITIES, managed: true};
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            plugins: [],
+            updates: [],
+            loading: false,
+            error: null,
+            refresh: vi.fn(),
+        });
+        vi.mocked(useUpdate).mockReturnValue({
+            updateInfo: null,
+            availableUpdate: null,
+            isChecking: false,
+            isDownloading: false,
+            downloadProgress: 0,
+            checkForUpdates: vi.fn(),
+            downloadAndInstall: vi.fn(),
+            dismissUpdate: vi.fn(),
+            error: null,
+            isUpToDate: true,
+            installationSource: null,
+        });
+    });
+
+    it('offers the tunnel and backup tabs outside managed mode', () => {
+        renderApp('/settings');
+
+        expect(screen.getByRole('button', {name: 'Connessioni SSH'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Backup'})).toBeInTheDocument();
+    });
+
+    it('hides the tunnel and backup tabs, which would retarget or export connections', () => {
+        renderApp('/settings', managed);
+
+        expect(screen.queryByRole('button', {name: 'Connessioni SSH'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'Backup'})).not.toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'MySQL'})).toBeInTheDocument();
+    });
+
+    it('does not open a hidden tab from its URL', () => {
+        renderApp('/settings?tab=ssh', managed);
+
+        expect(screen.queryByText('SshTab')).not.toBeInTheDocument();
+        expect(screen.getByText('GeneralTab')).toBeInTheDocument();
+    });
+
+    it('hides credential profiles in managed mode, including a direct tab URL', () => {
+        renderApp('/settings', managed);
+        expect(screen.queryByRole('button', {name: 'Profili credenziali'})).not.toBeInTheDocument();
+
+        renderApp('/settings?tab=credential-profiles', managed);
+        expect(screen.queryByText('CredentialProfilesTab')).not.toBeInTheDocument();
+        expect(screen.getAllByText('GeneralTab').length).toBeGreaterThan(0);
+    });
+
+    it('still opens the tab from its URL outside managed mode', () => {
+        renderApp('/settings?tab=ssh');
+
+        expect(screen.getByText('SshTab')).toBeInTheDocument();
+    });
+});
+
+describe('plugin sidebar with a deprecated built-in driver', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(usePluginRegistry).mockReturnValue({
+            plugins: [],
+            updates: [],
+            loading: false,
+            error: null,
+            refresh: vi.fn(),
+        });
+        vi.mocked(useUpdate).mockReturnValue({
+            updateInfo: null,
+            availableUpdate: null,
+            isChecking: false,
+            isDownloading: false,
+            downloadProgress: 0,
+            checkForUpdates: vi.fn(),
+            downloadAndInstall: vi.fn(),
+            dismissUpdate: vi.fn(),
+            error: null,
+            isUpToDate: true,
+            installationSource: null,
+        });
+        driversMock.allDrivers = [
+            ...driversMock.defaultDrivers,
+            {
+                id: 'postgres',
+                name: 'PostgreSQL',
+                is_builtin: true,
+                settings: [{key: 'pool'}],
+                deprecated: {replacement_id: 'postgresql', removal_date: '2026-10-05'},
+            },
+            {id: 'postgresql', name: 'PostgreSQL', is_builtin: false, settings: []},
+        ];
+        driversMock.installedPlugins = [{id: 'postgresql', name: 'PostgreSQL'}];
+    });
+
+    afterEach(() => {
+        driversMock.allDrivers = driversMock.defaultDrivers;
+        driversMock.installedPlugins = [];
+    });
+
+    it('marks the deprecated built-in entry so it can be told apart from its plugin replacement', () => {
+        renderApp();
+
+        const entries = screen.getAllByRole('button', {name: /^PostgreSQL/});
+        expect(entries).toHaveLength(2);
+        const [builtin, replacement] = entries;
+        expect(builtin).toHaveTextContent('Deprecato');
+        expect(builtin).toHaveAttribute(
+            'title',
+            expect.stringContaining('viene sostituito dal plugin postgresql'),
+        );
+        expect(replacement).toHaveAccessibleName('PostgreSQL');
+        expect(replacement).not.toHaveTextContent('Deprecato');
+    });
+
+    it('leaves non-deprecated entries unchanged', () => {
+        renderApp();
+
+        expect(screen.getByRole('button', {name: 'MySQL'})).not.toHaveTextContent('Deprecato');
+    });
+});

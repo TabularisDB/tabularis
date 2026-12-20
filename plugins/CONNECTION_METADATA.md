@@ -117,19 +117,23 @@ An abbreviated response:
 retain their manifest values. An explicit `false` replaces `true`, and an empty
 type list or mapping replaces the static collection. Type mappings use uppercase
 keys, just like the manifest. `readonly: false` cannot lift a manifest-level
-read-only restriction.
+read-only restriction, and `server_session_cancel: true` cannot lift a
+manifest-level `server_session_cancel: false`.
 
 The allowed capability overrides are:
 
 - `schemas`, `views`, `materialized_views`, `routines`, `triggers`
-- `user_management`, `routine_management`, `explain`
+- `user_management`, `server_sessions`, `server_session_cancel`, `server_session_blocking_chains`, `routine_management`, `explain`
 - `identifier_quote`, `sql_dialect`
 - `alter_primary_key`, `alter_column`, `create_foreign_keys`, `manage_tables`
 - `readonly`, `auto_increment_keyword`, `serial_type`, `inline_pk`
 
 Connection-form fields, plugin identity and executable settings cannot be
-overridden. Unknown fields, invalid field types and unknown SQL dialects are
-rejected. Identifier quoting currently accepts a double quote or backtick, as
+overridden, and neither can `sql_syntax`: it always comes from the manifest. A
+descriptor without `extends` extends the overridden `sql_dialect`. Unknown
+fields and invalid field types are rejected. An unknown `sql_dialect` name is
+ignored with a warning and the manifest's dialect stays in force (it does not
+become `generic`). Identifier quoting currently accepts a double quote or backtick, as
 in the manifest schema. Do not forward JDBC's single-space value for unsupported
 quoting as a delimiter; omit the override and disable operations that cannot be
 implemented correctly with the fallback.

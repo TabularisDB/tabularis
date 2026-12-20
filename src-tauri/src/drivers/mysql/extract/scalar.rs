@@ -3,6 +3,7 @@ use rust_decimal::Decimal;
 use sqlx::Row;
 use uuid::Uuid;
 
+use super::temporal::format_mysql_datetime;
 use crate::drivers::common::{encode_blob, float4_to_json_f64, i64_to_json, u64_to_json};
 
 pub(super) fn extract_decimal_value(
@@ -37,10 +38,14 @@ pub(super) fn extract_fallback_value(
         }
     }
 
+    if effective_type == "TIME" {
+        if let Some(value) = super::temporal::extract_out_of_day_time(row, index) {
+            return Some(value);
+        }
+    }
+
     if let Ok(value) = row.try_get::<NaiveDateTime, _>(index) {
-        return Some(serde_json::Value::String(
-            value.format("%Y-%m-%d %H:%M:%S").to_string(),
-        ));
+        return Some(serde_json::Value::String(format_mysql_datetime(&value)));
     }
     if let Ok(value) = row.try_get::<NaiveDate, _>(index) {
         return Some(serde_json::Value::String(value.to_string()));

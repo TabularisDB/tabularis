@@ -1,29 +1,32 @@
 mod format;
 mod progress;
 mod sink;
+mod xlsx;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+#[path = "export/read_only_tests.rs"]
+mod read_only_tests;
+
+#[cfg(test)]
+#[path = "export/xlsx_tests.rs"]
+mod xlsx_tests;
+
 pub use format::{parse_csv_delimiter, value_to_csv_string, ExportFormat, DEFAULT_CSV_DELIMITER};
 pub use progress::{ProgressEmitter, DEFAULT_INTERVAL as DEFAULT_PROGRESS_INTERVAL};
-pub use sink::{CsvSink, JsonSink, MarkdownSink, RowSink};
+pub use sink::{CsvSink, HtmlSink, JsonSink, MarkdownSink, NdjsonSink, RowSink};
+pub use xlsx::{xlsx_cell, XlsxCell, XlsxSink, XLSX_MAX_ROWS_PER_SHEET};
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::BufWriter;
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Runtime, State};
 
-use crate::commands::{
-    expand_k8s_connection_params, expand_ssh_connection_params, find_connection_by_id,
-    register_abort_handle, resolve_connection_params_with_id, unregister_abort_handle,
-    AbortHandleMap,
-};
-use crate::drivers::{mysql, postgres, sqlite};
+use crate::commands::AbortHandleMap;
+use crate::drivers::{mysql, sqlite};
 use crate::models::ConnectionParams;
 
 pub struct ExportCancellationState {
@@ -38,118 +41,78 @@ impl Default for ExportCancellationState {
     }
 }
 
-#[derive(Clone, Serialize)]
-struct ExportProgressPayload {
-    rows_processed: u64,
-}
-
-const EXPORT_PROGRESS_EVENT: &str = "export_progress";
-
-fn sanitize_query(query: &str) -> String {
-    query.trim().trim_end_matches(';').to_string()
-}
-
-#[tauri::command]
-pub async fn cancel_export(
-    state: State<'_, ExportCancellationState>,
-    connection_id: String,
+/// Writes rows already held in memory, such as the rows loaded in the result
+/// grid, to an Excel workbook with the same cell rules as the streaming
+/// export.
+/// `byte_limit` caps the worksheet XML in bytes (see
+/// `XlsxSink::with_byte_limit`).
+pub fn write_rows_to_xlsx<W: Write + Send>(
+    writer: W,
+    columns: &[String],
+    rows: &[Vec<Value>],
+    byte_limit: Option<u64>,
 ) -> Result<(), String> {
-    let entries = {
-        let mut handles = state.handles.lock().unwrap();
-        handles.remove(&connection_id).unwrap_or_default()
-    };
-    for handle in entries {
-        handle.abort();
+    let mut sink = XlsxSink::new(writer).with_byte_limit(byte_limit);
+    sink.start_with_headers(columns)?;
+    for row in rows {
+        sink.write_row(columns, row)?;
     }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn export_query_to_file<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, ExportCancellationState>,
-    connection_id: String,
-    query: String,
-    file_path: String,
-    format: String,
-    csv_delimiter: Option<String>,
-    database: Option<String>,
-    session_id: Option<String>,
-) -> Result<(), String> {
-    let sanitized_query = sanitize_query(&query);
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let mut params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    // Scope the export to the selected database on connections that expose multiple
-    // databases (e.g. MySQL/MariaDB), so the query runs against the database the
-    // user is viewing rather than the connection's primary database.
-    if let Some(db) = database.filter(|d| !d.is_empty()) {
-        params.database = crate::models::DatabaseSelection::Single(db);
-    }
-    let driver = saved_conn.params.driver.clone();
-
-    let export_format = ExportFormat::parse(&format)?;
-    let delimiter = parse_csv_delimiter(csv_delimiter.as_deref());
-
-    let app_for_task = app.clone();
-    let task_connection_id = connection_id.clone();
-
-    let task = tokio::spawn(async move {
-        let file = File::create(&file_path).map_err(|e| e.to_string())?;
-        let writer = BufWriter::new(file);
-        run_export(
-            app_for_task,
-            &driver,
-            &params,
-            &sanitized_query,
-            writer,
-            export_format,
-            delimiter,
-            session_id.as_deref(),
-        )
-        .await
-    });
-
-    let abort_handle = Arc::new(task.abort_handle());
-    register_abort_handle(
-        &state.handles,
-        task_connection_id.clone(),
-        abort_handle.clone(),
-    );
-
-    let result = task.await;
-
-    unregister_abort_handle(&state.handles, &task_connection_id, &abort_handle);
-
-    match result {
-        Ok(res) => res,
-        Err(_) => Err("Export cancelled".into()),
-    }
+    sink.finish()
 }
 
 /// Wires the driver stream, the row sink, and the progress emitter together.
-/// Kept as a free function so the spawned task body stays linear and the
-/// pieces remain individually unit-testable.
-async fn run_export<R: Runtime>(
-    app: AppHandle<R>,
+#[allow(clippy::too_many_arguments)]
+pub async fn run_export<W, F>(
     driver: &str,
     params: &ConnectionParams,
     query: &str,
-    writer: BufWriter<File>,
+    writer: W,
     format: ExportFormat,
     delimiter: u8,
     session_id: Option<&str>,
-) -> Result<(), String> {
-    let app_for_progress = app.clone();
-    let mut progress = ProgressEmitter::new(DEFAULT_PROGRESS_INTERVAL, move |count| {
-        let _ = app_for_progress.emit(
-            EXPORT_PROGRESS_EVENT,
-            ExportProgressPayload {
-                rows_processed: count,
-            },
-        );
-    });
+    on_progress: F,
+) -> Result<(), String>
+where
+    W: Write + Send,
+    F: FnMut(u64) + Send,
+{
+    run_export_with_limit(
+        driver,
+        params,
+        query,
+        writer,
+        format,
+        delimiter,
+        session_id,
+        None,
+        on_progress,
+    )
+    .await
+}
+
+/// `run_export` with a cap on the export size, for browser downloads.
+///
+/// Text formats are capped by the caller's writer, which sees every byte as
+/// it is written. An Excel workbook only reaches the writer when it is zipped
+/// on `finish`, after its rows have piled up in temp files, so for `xlsx` the
+/// same limit is also applied to the worksheet XML as rows arrive.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_export_with_limit<W, F>(
+    driver: &str,
+    params: &ConnectionParams,
+    query: &str,
+    writer: W,
+    format: ExportFormat,
+    delimiter: u8,
+    session_id: Option<&str>,
+    byte_limit: Option<u64>,
+    on_progress: F,
+) -> Result<(), String>
+where
+    W: Write + Send,
+    F: FnMut(u64) + Send,
+{
+    let mut progress = ProgressEmitter::new(DEFAULT_PROGRESS_INTERVAL, on_progress);
 
     match format {
         ExportFormat::Csv => {
@@ -164,6 +127,21 @@ async fn run_export<R: Runtime>(
         }
         ExportFormat::Markdown => {
             let mut sink = MarkdownSink::new(writer);
+            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            sink.finish()?;
+        }
+        ExportFormat::Ndjson => {
+            let mut sink = NdjsonSink::new(writer);
+            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            sink.finish()?;
+        }
+        ExportFormat::Html => {
+            let mut sink = HtmlSink::new(writer);
+            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            sink.finish()?;
+        }
+        ExportFormat::Xlsx => {
+            let mut sink = XlsxSink::new(writer).with_byte_limit(byte_limit);
             stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
             sink.finish()?;
         }
@@ -185,27 +163,29 @@ where
     S: RowSink + Send,
     F: FnMut(u64) + Send,
 {
+    if params.read_only {
+        let driver = crate::drivers::registry::get_connection_driver(params).await?;
+        crate::application::read_only::validate_query(driver.as_ref(), params, query).await?;
+    }
+    // An editor session may still hold a writable transaction opened before
+    // the policy changed. Protected exports must use the isolated pool/RPC.
+    let session_id = if params.read_only { None } else { session_id };
     let mut on_row = |headers: &[String], values: &[Value]| -> Result<(), String> {
         sink.write_row(headers, values)?;
         progress.tick();
         Ok(())
     };
 
-    // Only PostgreSQL connections pin, so only they receive a session.
+    // SQLite does not pin, so it receives no session.
     match driver {
-        "mysql" => mysql::export::stream_query(params, query, &mut on_row).await,
-        "postgres" => postgres::export::stream_query(params, query, session_id, &mut on_row).await,
+        "mysql" => mysql::export::stream_query(params, query, session_id, &mut on_row).await,
         "sqlite" => sqlite::export::stream_query(params, query, &mut on_row).await,
-        // External plugin drivers: page through the driver's own paginated
-        // `execute_query` and forward every row to the sink.
         other => stream_query_via_plugin(other, params, query, session_id, &mut on_row).await,
     }
 }
 
 /// Streams a query for an external plugin driver by repeatedly calling its
-/// `execute_query` with the driver's pagination, forwarding each row to
-/// `on_row`. Built-in drivers stream directly from the database; plugins only
-/// expose paged query execution over JSON-RPC, so we drive that here.
+/// paginated execution API and forwarding each row to the export sink.
 async fn stream_query_via_plugin<F>(
     driver_id: &str,
     params: &ConnectionParams,
@@ -223,25 +203,58 @@ where
         .ok_or_else(|| format!("Unsupported driver for export: {driver_id}"))?;
     let driver = driver.for_connection(params).await?.unwrap_or(driver);
 
+    // Paging re-sends the query once per page, which is only safe for a read.
+    // Anything else (`UPDATE ... RETURNING`, an unclassifiable statement) runs
+    // exactly once with no row cap, so it neither repeats nor truncates. A
+    // read-only connection was already restricted to reads above.
+    let single_run = !params.read_only
+        && crate::application::read_only::classify_query(driver.as_ref(), params, query).await
+            != "select";
+    let limit = if single_run { None } else { Some(PAGE_SIZE) };
+
     let mut page: u32 = 1;
     loop {
-        let result = match session_id {
-            Some(id) => {
-                crate::commands::read_in_open_transaction(
-                    driver.as_ref(),
-                    params,
-                    query,
-                    Some(PAGE_SIZE),
-                    page,
-                    None,
-                    id,
-                )
-                .await?
-            }
-            None => {
-                driver
-                    .execute_query(params, query, Some(PAGE_SIZE), page, None)
+        let result = if params.read_only {
+            crate::application::read_only::execute_query(
+                driver.as_ref(),
+                params,
+                query,
+                limit,
+                page,
+                None,
+            )
+            .await?
+        } else {
+            match session_id {
+                Some(id) if single_run => {
+                    crate::commands::write_in_open_transaction(
+                        driver.as_ref(),
+                        params,
+                        query,
+                        limit,
+                        page,
+                        None,
+                        id,
+                    )
                     .await?
+                }
+                Some(id) => {
+                    crate::commands::read_in_open_transaction(
+                        driver.as_ref(),
+                        params,
+                        query,
+                        limit,
+                        page,
+                        None,
+                        id,
+                    )
+                    .await?
+                }
+                None => {
+                    driver
+                        .execute_query(params, query, limit, page, None)
+                        .await?
+                }
             }
         };
 
@@ -253,10 +266,10 @@ where
         let has_more = result
             .pagination
             .as_ref()
-            .map(|p| p.has_more)
+            .map(|pagination| pagination.has_more)
             .unwrap_or(fetched >= PAGE_SIZE);
 
-        if fetched == 0 || !has_more {
+        if single_run || fetched == 0 || !has_more {
             break;
         }
         page += 1;

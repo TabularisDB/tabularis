@@ -45,6 +45,12 @@ pub struct ApprovalDecision {
     pub decision: String,
     pub reason: Option<String>,
     pub edited_query: Option<String>,
+    /// The `SELECT` of the last row preview the reviewer saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_sql: Option<String>,
+    /// That preview was for a different text than the one decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_stale: Option<bool>,
 }
 
 /// Result of polling for an approval decision when liveness checking is in
@@ -103,6 +109,11 @@ pub fn read_pending_in(base: &Path, id: &str) -> Result<Option<PendingApproval>,
     serde_json::from_str(&content)
         .map(Some)
         .map_err(|e| e.to_string())
+}
+
+/// Whether the request still waits for a decision.
+pub fn is_undecided_in(base: &Path, id: &str) -> bool {
+    pending_file(base, id).exists() && !decision_file(base, id).exists()
 }
 
 pub fn list_pending_in(base: &Path) -> Result<Vec<PendingApproval>, String> {
@@ -165,10 +176,8 @@ pub async fn poll_decision_in(
     timeout_secs: u64,
     poll_interval_ms: u64,
 ) -> Result<Option<ApprovalDecision>, String> {
-    match poll_decision_with_liveness_in(base, approval_id, timeout_secs, poll_interval_ms, || {
-        true
-    })
-    .await?
+    match poll_decision_with_liveness_in(base, approval_id, timeout_secs, poll_interval_ms, || true)
+        .await?
     {
         PollOutcome::Decided(d) => Ok(Some(d)),
         PollOutcome::TimedOut => Ok(None),

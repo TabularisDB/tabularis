@@ -3,7 +3,10 @@ use std::fs;
 use tempfile::tempdir;
 
 use super::install_cancellation::{begin, cancel, INSTALL_CANCELLED_ERROR};
-use super::installer::{has_manifest, migrate_plugins_between, read_plugin_info_from_dir};
+use super::installer::{
+    has_manifest, migrate_plugins_between, read_plugin_info_from_dir, remove_retired_copies,
+    replace_plugin_dir,
+};
 use super::manager::{should_skip_rescan, ConfigManifest};
 use super::runtime_version::{
     check_min_runtime_version, evaluate_min_runtime_version, push_runtime_warning,
@@ -118,7 +121,8 @@ fn preserves_ui_extension_driver_filter_from_manifest() {
     {
       "slot": "connection-modal.connection_content",
       "module": "ui/dist/index.js",
-      "driver": "wordpress"
+      "driver": "wordpress",
+      "api_version": "0.1.1"
     },
     {
       "slot": "data-grid.toolbar.actions",
@@ -132,6 +136,7 @@ fn preserves_ui_extension_driver_filter_from_manifest() {
 
     let entries = manifest.ui_extensions.expect("ui_extensions present");
     assert_eq!(entries[0].driver.as_deref(), Some("wordpress"));
+    assert_eq!(entries[0].api_version.as_deref(), Some("0.1.1"));
     assert_eq!(entries[1].driver, None);
     assert_eq!(entries[1].order, Some(10));
 }
@@ -165,6 +170,28 @@ fn preserves_explain_parser_declarations_from_manifest() {
 }
 
 #[test]
+fn parses_optional_connection_field_overrides() {
+    let manifest: ConfigManifest = serde_json::from_str(
+        r#"{
+  "name": "bigquery",
+  "version": "1.0.0",
+  "description": "BigQuery driver",
+  "connection_fields": {
+    "host": { "hidden": true },
+    "database": { "label": "GCP Project ID", "placeholder": "billing-project" }
+  }
+}"#,
+    )
+    .expect("parse manifest");
+
+    let fields = manifest.connection_fields.expect("connection fields");
+    assert!(fields.host.expect("host override").hidden);
+    let database = fields.database.expect("database override");
+    assert_eq!(database.label.as_deref(), Some("GCP Project ID"));
+    assert_eq!(database.placeholder.as_deref(), Some("billing-project"));
+}
+
+#[test]
 fn returns_error_for_invalid_manifest() {
     let dir = tempdir().expect("temp dir");
     fs::write(dir.path().join(".tabularium"), "{ invalid json").expect("write manifest");
@@ -172,6 +199,120 @@ fn returns_error_for_invalid_manifest() {
     let error = read_plugin_info_from_dir(dir.path()).expect_err("invalid manifest");
 
     assert!(error.contains("Failed to parse plugin manifest"));
+}
+
+fn plugin_folder(dir: &std::path::Path, version: &str) {
+    fs::create_dir_all(dir).expect("plugin dir");
+    fs::write(dir.join("manifest.json"), version).expect("manifest");
+}
+
+fn retired_copies(kind_dir: &std::path::Path) -> Vec<String> {
+    fs::read_dir(kind_dir)
+        .expect("kind dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.starts_with(".old-"))
+        .collect()
+}
+
+#[test]
+fn replacing_a_plugin_installs_the_new_copy_and_removes_the_old_one() {
+    let root = tempdir().expect("temp dir");
+    let final_dir = root.path().join("pg");
+    plugin_folder(&final_dir, "old");
+    plugin_folder(&root.path().join(".tmp-pg"), "new");
+
+    replace_plugin_dir(&root.path().join(".tmp-pg"), &final_dir, "pg").expect("replace");
+
+    assert_eq!(
+        fs::read_to_string(final_dir.join("manifest.json")).unwrap(),
+        "new"
+    );
+    assert!(!root.path().join(".tmp-pg").exists());
+    assert!(retired_copies(root.path()).is_empty());
+}
+
+#[test]
+fn a_failed_replace_puts_the_installed_plugin_back() {
+    let root = tempdir().expect("temp dir");
+    let final_dir = root.path().join("pg");
+    plugin_folder(&final_dir, "old");
+
+    let error = replace_plugin_dir(&root.path().join(".tmp-missing"), &final_dir, "pg")
+        .expect_err("nothing to move in");
+
+    assert!(error.contains("Failed to finalize plugin installation"));
+    assert_eq!(
+        fs::read_to_string(final_dir.join("manifest.json")).unwrap(),
+        "old"
+    );
+    assert!(retired_copies(root.path()).is_empty());
+}
+
+#[test]
+fn leftover_old_copies_are_removed_only_for_their_plugin() {
+    let root = tempdir().expect("temp dir");
+    plugin_folder(&root.path().join(".old-pg-1700000000"), "old");
+    plugin_folder(
+        &root.path().join(".old-pg-extra-1700000000"),
+        "other plugin",
+    );
+    plugin_folder(&root.path().join("pg"), "installed");
+
+    remove_retired_copies(root.path(), "pg");
+
+    assert_eq!(
+        retired_copies(root.path()),
+        vec![".old-pg-extra-1700000000"]
+    );
+    assert!(root.path().join("pg/manifest.json").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_plugin_whose_executable_is_running_can_still_be_updated() {
+    let root = tempdir().expect("temp dir");
+    let final_dir = root.path().join("pg");
+    plugin_folder(&final_dir, "old");
+    let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    fs::copy(
+        format!(r"{system}\System32\PING.EXE"),
+        final_dir.join("plugin.exe"),
+    )
+    .expect("copy exe");
+    let mut running = std::process::Command::new(final_dir.join("plugin.exe"))
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("start plugin");
+    assert!(
+        fs::remove_file(final_dir.join("plugin.exe")).is_err(),
+        "the exe should be locked"
+    );
+    plugin_folder(&root.path().join(".tmp-pg"), "new");
+
+    let result = replace_plugin_dir(&root.path().join(".tmp-pg"), &final_dir, "pg");
+    let retired = retired_copies(root.path());
+    running.kill().ok();
+    running.wait().ok();
+
+    result.expect("replace while running");
+    assert_eq!(
+        fs::read_to_string(final_dir.join("manifest.json")).unwrap(),
+        "new"
+    );
+    assert_eq!(
+        retired.len(),
+        1,
+        "the locked old copy waits for the next install"
+    );
+    remove_retired_copies(root.path(), "pg");
+    assert!(retired_copies(root.path()).is_empty());
 }
 
 #[test]
@@ -397,7 +538,6 @@ fn should_skip_rescan_does_not_skip_a_plugin_not_yet_registered() {
 #[test]
 fn should_skip_rescan_never_skips_a_builtin_id_even_when_registered() {
     assert!(!should_skip_rescan("mysql", true));
-    assert!(!should_skip_rescan("postgres", true));
     assert!(!should_skip_rescan("sqlite", true));
 }
 

@@ -20,7 +20,11 @@ fn expanded(raw: &str) -> String {
 #[test]
 fn windows_percent_syntax_resolves() {
     assert_eq!(
-        expand_with("%USERPROFILE%\\ssh_keys\\id_ed25519.ppk", env, Some(WIN_HOME)),
+        expand_with(
+            "%USERPROFILE%\\ssh_keys\\id_ed25519.ppk",
+            env,
+            Some(WIN_HOME)
+        ),
         "C:\\Users\\Matteo\\ssh_keys\\id_ed25519.ppk"
     );
 }
@@ -52,7 +56,10 @@ fn a_tilde_that_is_not_the_first_segment_is_left_alone() {
 
 #[test]
 fn several_variables_in_one_path_resolve() {
-    assert_eq!(expanded("$SSH_DIR/${HOME}/key"), "/etc/keys//home/matteo/key");
+    assert_eq!(
+        expanded("$SSH_DIR/${HOME}/key"),
+        "/etc/keys//home/matteo/key"
+    );
 }
 
 #[test]

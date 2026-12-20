@@ -75,8 +75,9 @@ impl StoredSecrets {
     /// is released for password prompts, because that secret is for this server.
     pub(super) fn take_for_prompt(&mut self, prompt: &str) -> Option<String> {
         if let Some(path) = self.key_path.as_deref() {
-            // OpenSSH expands a leading `~` in `-i` before building the prompt.
-            let expanded = expand_leading_tilde(path);
+            // `ssh -i` gets the path after `path_vars::expand`, so the prompt
+            // shows that form.
+            let expanded = crate::path_vars::expand(path);
             if prompt == openssh_key_passphrase_prompt(&expanded) {
                 return self.key_passphrase.take();
             }
@@ -85,25 +86,6 @@ impl StoredSecrets {
             return self.password.take();
         }
         None
-    }
-}
-
-/// Expand a leading `~` or `~/` to the current user's home directory.
-/// `~otheruser` is left unchanged. If the home directory is unavailable, the
-/// path is returned as typed.
-fn expand_leading_tilde(path: &str) -> String {
-    let relative = if path == "~" {
-        Some("")
-    } else {
-        path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"))
-    };
-    match (relative, directories::BaseDirs::new()) {
-        (Some(rest), Some(base_dirs)) => base_dirs
-            .home_dir()
-            .join(rest)
-            .to_string_lossy()
-            .into_owned(),
-        _ => path.to_string(),
     }
 }
 

@@ -4,8 +4,7 @@
 //! `$HOME/.ssh/id_rsa` or `~/.ssh/id_rsa`, and expect them to work. Expansion
 //! happens at *use* time, never when the path is saved: the stored value keeps
 //! the variable in it, which is what lets the same profile work on a
-//! colleague's machine — and matters doubly for the SSH profiles shared
-//! through [`crate::team_share`].
+//! colleague's machine.
 //!
 //! Every syntax is accepted on every platform, and `HOME`/`USERPROFILE` both
 //! resolve to the home directory wherever the app runs, so a path written on
@@ -31,12 +30,10 @@ pub fn expand(raw: &str) -> String {
     )
 }
 
-/// The user's home directory, whichever variable the platform sets.
+/// The platform's home directory (`USERPROFILE` on Windows even when an
+/// MSYS-style `HOME` is set), as askpass resolves it.
 fn home_dir() -> Option<String> {
-    std::env::var("HOME")
-        .ok()
-        .or_else(|| std::env::var("USERPROFILE").ok())
-        .filter(|value| !value.is_empty())
+    directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_string_lossy().into_owned())
 }
 
 /// Pure core of [`expand`]: `lookup` resolves a variable name, `home` is what

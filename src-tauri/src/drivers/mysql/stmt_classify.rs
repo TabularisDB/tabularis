@@ -1,7 +1,32 @@
-/// For `CREATE [OR REPLACE] DEFINER = …` statements the object-type
-/// keyword (`PROCEDURE`/`FUNCTION`/`VIEW`/`TRIGGER`/`EVENT`/`TABLE`)
-/// follows the definer clause. Returns the slice starting at that
-/// keyword, or `None` if the definer clause cannot be skipped.
+use once_cell::sync::Lazy;
+
+use crate::drivers::driver_trait::SqlDialect;
+use crate::drivers::sql_syntax::SqlSyntax;
+
+/// Whether the MySQL driver's resolved syntax reads `#` as a line comment
+/// (it does), so a leading `# note` line is skipped like `-- note`.
+pub(super) static HASH_COMMENTS: Lazy<bool> =
+    Lazy::new(|| SqlSyntax::preset(Some(SqlDialect::Mysql)).hash_comments);
+
+/// Whether `query` is provably one statement: with the terminators at its end
+/// set aside, it holds no `;` at all.
+///
+/// The prepared-statement protocol refuses a text of several statements,
+/// while the text protocol runs every one of them. `;` is the only thing that
+/// separates statements on the wire, so a text without one cannot carry a
+/// second statement, whatever its quoting, its comments or the server's
+/// `sql_mode`. A `;` inside a string or a comment fails the test as well:
+/// that statement keeps the prepared protocol, at the price of a round trip.
+pub(super) fn is_single_statement(query: &str) -> bool {
+    !query
+        .trim_end_matches(|c: char| c == ';' || c.is_whitespace())
+        .contains(';')
+}
+
+/// For `CREATE [OR REPLACE] DEFINER = …` and `ALTER DEFINER = …`
+/// statements the object-type keyword
+/// (`PROCEDURE`/`FUNCTION`/`VIEW`/`TRIGGER`/`EVENT`/`TABLE`) follows the
+/// definer clause. Returns the slice starting at that keyword, or `None` if the definer clause cannot be skipped.
 ///
 /// The definer value is NOT always a single token: MySQL accepts spaced
 /// quoted forms such as `'root' @ 'localhost'`, backtick-quoted
@@ -16,9 +41,9 @@
 /// `procedure@localhost` is not mistaken for the `PROCEDURE` keyword.
 pub(super) fn after_definer_clause(head: &str) -> Option<&str> {
     // `head` is already uppercased and known to start with
-    // `CREATE [OR REPLACE] DEFINER`, so a plain `find` is sufficient
-    // here — there is no risk of matching `DEFINER` inside a quoted
-    // body before the clause itself.
+    // `CREATE [OR REPLACE] DEFINER` or `ALTER DEFINER`, so a plain `find`
+    // is sufficient here — there is no risk of matching `DEFINER` inside
+    // a quoted body before the clause itself.
     let definer_idx = head.find("DEFINER")?;
     let after_eq = head[definer_idx + "DEFINER".len()..]
         .trim_start()
@@ -146,16 +171,17 @@ fn is_keyword_boundary(bytes: &[u8], idx: usize) -> bool {
     idx >= bytes.len() || bytes[idx].is_ascii_whitespace()
 }
 
-/// Returns `true` when a `CREATE [OR REPLACE] DEFINER = …` statement's
-/// object-type keyword — the first top-level object keyword after the
-/// definer clause — is `PROCEDURE` or `FUNCTION`. This is tighter than
-/// `contains` over the full statement, which would overmatch when a
-/// VIEW's `SELECT` body mentions ` PROCEDURE`/` FUNCTION`, and it
-/// tolerates spaced definer forms such as `'root' @ 'localhost'`.
-pub(super) fn definer_stmt_is_routine(head: &str) -> bool {
+/// Returns `true` when the object-type keyword of a
+/// `CREATE [OR REPLACE] DEFINER = …` or `ALTER DEFINER = …` statement — the
+/// first top-level object keyword after the definer clause — names a stored
+/// program: `PROCEDURE`, `FUNCTION`, `TRIGGER` or `EVENT`. This is tighter
+/// than `contains` over the full statement, which would overmatch when a
+/// VIEW's `SELECT` body mentions one of those words, and it tolerates
+/// spaced definer forms such as `'root' @ 'localhost'`.
+pub(super) fn definer_stmt_is_stored_program(head: &str) -> bool {
     matches!(
         after_definer_clause(head).and_then(|rest| rest.split_whitespace().next()),
-        Some("PROCEDURE" | "FUNCTION")
+        Some("PROCEDURE" | "FUNCTION" | "TRIGGER" | "EVENT")
     )
 }
 
@@ -187,24 +213,30 @@ fn token_matches(tok: &str, kw: &str) -> bool {
     }
     match tok.strip_prefix(kw) {
         None => false,
-        Some(rest) => rest.chars().next().map_or(true, |c| {
-            !(c.is_ascii_alphanumeric() || c == '_')
-        }),
+        Some(rest) => rest
+            .chars()
+            .next()
+            .map_or(true, |c| !(c.is_ascii_alphanumeric() || c == '_')),
     }
 }
 
+/// Whether `query` has to bypass the prepared-statement protocol, which
+/// rejects it with server error 1295: transaction control, table locks, and
+/// the DDL of stored programs (procedures, functions, triggers and events).
+/// A `BEGIN … END` body holds inner `;`, so [`is_single_statement`] alone
+/// would leave such DDL on the prepared protocol.
 pub(super) fn is_text_protocol_stmt(query: &str) -> bool {
-    let head = crate::drivers::common::strip_leading_sql_comments(query).to_uppercase();
-    let is_create_definer_routine =
-        starts_with_keywords(&head, &["CREATE", "DEFINER"]) && definer_stmt_is_routine(&head);
-    // MariaDB allows `CREATE OR REPLACE [DEFINER = …] PROCEDURE|FUNCTION`,
+    let head = crate::drivers::common::strip_leading_sql_comments_for(query, *HASH_COMMENTS)
+        .to_uppercase();
+    // MariaDB allows `CREATE OR REPLACE [DEFINER = …]` for stored programs,
     // which is likewise rejected by the prepared-statement protocol. MySQL
-    // does NOT support `OR REPLACE` for routines, but the same text-protocol
+    // does NOT support `OR REPLACE` for them, but the same text-protocol
     // routing applies whenever such a statement is submitted against a
-    // MariaDB backend.
-    let is_create_or_replace_routine =
-        starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "DEFINER"])
-            && definer_stmt_is_routine(&head);
+    // MariaDB backend. `ALTER DEFINER = … EVENT` is valid on both.
+    let is_definer_stored_program = (starts_with_keywords(&head, &["CREATE", "DEFINER"])
+        || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "DEFINER"])
+        || starts_with_keywords(&head, &["ALTER", "DEFINER"]))
+        && definer_stmt_is_stored_program(&head);
 
     head.starts_with("BEGIN")
         || head.starts_with("START TRANSACTION")
@@ -225,6 +257,208 @@ pub(super) fn is_text_protocol_stmt(query: &str) -> bool {
         // fragile `starts_with` form would miss the double space.
         || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "PROCEDURE"])
         || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "FUNCTION"])
-        || is_create_definer_routine
-        || is_create_or_replace_routine
+        || starts_with_keywords(&head, &["CREATE", "TRIGGER"])
+        || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "TRIGGER"])
+        || starts_with_keywords(&head, &["DROP", "TRIGGER"])
+        || starts_with_keywords(&head, &["CREATE", "EVENT"])
+        || starts_with_keywords(&head, &["CREATE", "OR", "REPLACE", "EVENT"])
+        || starts_with_keywords(&head, &["ALTER", "EVENT"])
+        || starts_with_keywords(&head, &["DROP", "EVENT"])
+        || is_definer_stored_program
+}
+
+fn skip_ws_and_mysql_comments(s: &str) -> &str {
+    let mut rest = s;
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("--") {
+            let follows_space = after
+                .chars()
+                .next()
+                .map_or(true, |c| c.is_whitespace() || c == '-');
+            if follows_space {
+                rest = match after.find('\n') {
+                    Some(idx) => &after[idx + 1..],
+                    None => "",
+                };
+                continue;
+            }
+        }
+        if let Some(after) = rest.strip_prefix('#') {
+            rest = match after.find('\n') {
+                Some(idx) => &after[idx + 1..],
+                None => "",
+            };
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("/*") {
+            if let Some(end) = after.find("*/") {
+                rest = &after[end + 2..];
+                continue;
+            }
+            return "";
+        }
+        return rest;
+    }
+}
+
+fn parse_mysql_ident_token(s: &str) -> Option<(String, &str)> {
+    let rest = skip_ws_and_mysql_comments(s);
+    let first = rest.chars().next()?;
+    if first == '`' || first == '"' {
+        let quote = first;
+        let mut out = String::new();
+        let mut chars = rest[quote.len_utf8()..].char_indices();
+        while let Some((idx, ch)) = chars.next() {
+            if ch == quote {
+                let next_pos = quote.len_utf8() + idx + ch.len_utf8();
+                if rest[next_pos..].starts_with(quote) {
+                    out.push(quote);
+                    let _ = chars.next();
+                } else {
+                    return Some((out, &rest[next_pos..]));
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        return None;
+    }
+    let end = rest
+        .char_indices()
+        .find(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .map_or(rest.len(), |(idx, _)| idx);
+    if end == 0 {
+        None
+    } else {
+        Some((rest[..end].to_string(), &rest[end..]))
+    }
+}
+
+fn strip_keyword_ci<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
+    let rest = skip_ws_and_mysql_comments(s);
+    if rest.len() < kw.len() || !rest.is_char_boundary(kw.len()) {
+        return None;
+    }
+    let (head, tail) = rest.split_at(kw.len());
+    if !head.eq_ignore_ascii_case(kw) {
+        return None;
+    }
+    if tail
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    {
+        return None;
+    }
+    Some(tail)
+}
+
+/// Extracts `(optional_schema, table)` from a single-table DML statement
+/// (`INSERT`, `REPLACE`, `UPDATE`, `DELETE`) for storage-engine preflight.
+pub(super) fn extract_transactional_target_table(sql: &str) -> Option<(Option<String>, String)> {
+    let mut rest = if let Some(t) = strip_keyword_ci(sql, "INSERT") {
+        let mut r = t;
+        for kw in ["LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE", "INTO"] {
+            if let Some(next) = strip_keyword_ci(r, kw) {
+                r = next;
+            }
+        }
+        r
+    } else if let Some(t) = strip_keyword_ci(sql, "REPLACE") {
+        let mut r = t;
+        for kw in ["LOW_PRIORITY", "DELAYED", "INTO"] {
+            if let Some(next) = strip_keyword_ci(r, kw) {
+                r = next;
+            }
+        }
+        r
+    } else if let Some(t) = strip_keyword_ci(sql, "UPDATE") {
+        let mut r = t;
+        for kw in ["LOW_PRIORITY", "IGNORE"] {
+            if let Some(next) = strip_keyword_ci(r, kw) {
+                r = next;
+            }
+        }
+        r
+    } else {
+        let mut r = strip_keyword_ci(sql, "DELETE")?;
+        for kw in ["LOW_PRIORITY", "QUICK", "IGNORE"] {
+            if let Some(next) = strip_keyword_ci(r, kw) {
+                r = next;
+            }
+        }
+        strip_keyword_ci(r, "FROM")?
+    };
+
+    let (first_ident, after_first) = parse_mysql_ident_token(rest)?;
+    rest = skip_ws_and_mysql_comments(after_first);
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let (table_ident, _) = parse_mysql_ident_token(after_dot)?;
+        Some((Some(first_ident), table_ident))
+    } else {
+        Some((None, first_ident))
+    }
+}
+
+/// Statements that cause an implicit commit on MySQL/MariaDB (§15.3.3),
+/// breaking transactional batch atomicity if executed mid-transaction.
+const MYSQL_IMPLICIT_COMMIT_KEYWORDS: &[&str] = &[
+    "ALTER",
+    "ANALYZE",
+    "CACHE",
+    "CHECK",
+    "CLONE",
+    "FLUSH",
+    "GRANT",
+    "IMPORT",
+    "INSTALL",
+    "LOAD",
+    "LOCK",
+    "OPTIMIZE",
+    "PURGE",
+    "RENAME",
+    "REPAIR",
+    "RESET",
+    "REVOKE",
+    "TRUNCATE",
+    "UNINSTALL",
+    "UNLOCK",
+    "XA",
+];
+
+fn is_mysql_implicit_commit_statement(sql: &str) -> Option<&'static str> {
+    for &kw in MYSQL_IMPLICIT_COMMIT_KEYWORDS {
+        if strip_keyword_ci(sql, kw).is_some() {
+            return Some(kw);
+        }
+    }
+    if let Some(after_create) = strip_keyword_ci(sql, "CREATE") {
+        if strip_keyword_ci(after_create, "TEMPORARY").is_none() {
+            return Some("CREATE");
+        }
+    }
+    if let Some(after_drop) = strip_keyword_ci(sql, "DROP") {
+        if strip_keyword_ci(after_drop, "TEMPORARY").is_none() {
+            return Some("DROP");
+        }
+    }
+    if let Some(after_set) = strip_keyword_ci(sql, "SET") {
+        if strip_keyword_ci(after_set, "PASSWORD").is_some() {
+            return Some("SET PASSWORD");
+        }
+    }
+    None
+}
+
+/// Rejects MySQL statements that would cause an implicit commit mid-transaction.
+pub(super) fn validate_transactional_mysql_statements(queries: &[String]) -> Result<(), String> {
+    for query in queries {
+        if let Some(stmt_kw) = is_mysql_implicit_commit_statement(query) {
+            return Err(format!(
+                "MySQL `{stmt_kw}` causes an implicit commit and cannot run inside a transactional batch"
+            ));
+        }
+    }
+    Ok(())
 }

@@ -4,6 +4,8 @@
 //! `SshConnection` records linked by `ssh_connection_id`; groups are matched to
 //! existing groups by name or created fresh.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 
 use super::driver_map;
@@ -53,6 +55,9 @@ pub fn build_payload(
         ssh_connections: Vec::new(),
         k8s_connections: Vec::new(),
         tags: Vec::new(),
+        credential_profiles: Vec::new(),
+        credential_profile_secrets: HashMap::new(),
+        plugin_secrets: HashMap::new(),
     };
 
     // Resolve group name -> group id, reusing an existing group when the name
@@ -108,10 +113,7 @@ pub fn build_payload(
         };
 
         let conn_id = match res.action.as_str() {
-            "replace" => res
-                .replace_existing_id
-                .clone()
-                .unwrap_or_else(new_id),
+            "replace" => res.replace_existing_id.clone().unwrap_or_else(new_id),
             _ => new_id(),
         };
 
@@ -175,6 +177,7 @@ fn build_connection(
         username: (!conn.username.is_empty()).then(|| conn.username.clone()),
         password: creds.and_then(|c| c.password.clone()),
         database: DatabaseSelection::Single(conn.database.clone()),
+        unix_socket_path: conn.unix_socket_path.clone(),
         ..Default::default()
     };
 
@@ -208,6 +211,7 @@ fn build_connection(
             key_passphrase: creds.and_then(|c| c.ssh_key_passphrase.clone()),
             allow_passphrase_prompt: None,
             save_in_keychain: Some(has_ssh_secret),
+            jump_host_id: None,
         }
     });
 
@@ -219,12 +223,14 @@ fn build_connection(
         id: conn_id.to_string(),
         name: conn.name.clone(),
         params,
+        plugin_secret_keys: Vec::new(),
         group_id,
         sort_order: None,
         detect_json_in_text_columns: None,
         appearance: None,
         tag_ids: None,
         environment: None,
+        managed: false,
     };
     (saved, ssh_record)
 }
@@ -249,6 +255,8 @@ mod tests {
             ssh: None,
             ssl: None,
             group_name: Some("Work".to_string()),
+            warnings: Vec::new(),
+            unix_socket_path: None,
         }
     }
 
@@ -291,9 +299,31 @@ mod tests {
         assert_eq!(payload.connections.len(), 1);
         assert_eq!(payload.groups.len(), 1);
         let c = &payload.connections[0];
-        assert_eq!(c.params.driver, "postgres");
+        assert_eq!(c.params.driver, "postgresql");
         assert_eq!(c.group_id.as_deref(), Some(payload.groups[0].id.as_str()));
         assert_eq!(c.params.save_in_keychain, Some(false));
+    }
+
+    #[test]
+    fn unix_socket_path_is_kept() {
+        let mut conn = base_conn();
+        conn.unix_socket_path = Some("/var/run/postgresql/.s.PGSQL.5432".into());
+        let env = ImportEnvelope {
+            source_name: "X".into(),
+            connections: vec![conn, base_conn()],
+            ..Default::default()
+        };
+        let payload = build_payload(
+            &env,
+            &[res(0, "import"), res(1, "import")],
+            &["postgresql".into()],
+            &[],
+        );
+        assert_eq!(
+            payload.connections[0].params.unix_socket_path.as_deref(),
+            Some("/var/run/postgresql/.s.PGSQL.5432")
+        );
+        assert!(payload.connections[1].params.unix_socket_path.is_none());
     }
 
     #[test]
@@ -333,7 +363,10 @@ mod tests {
         assert_eq!(payload.ssh_connections.len(), 1);
         let ssh = &payload.ssh_connections[0];
         let conn = &payload.connections[0];
-        assert_eq!(conn.params.ssh_connection_id.as_deref(), Some(ssh.id.as_str()));
+        assert_eq!(
+            conn.params.ssh_connection_id.as_deref(),
+            Some(ssh.id.as_str())
+        );
         assert_eq!(conn.params.ssh_enabled, Some(true));
         assert_eq!(ssh.port, 2222);
         assert_eq!(ssh.save_in_keychain, Some(true));

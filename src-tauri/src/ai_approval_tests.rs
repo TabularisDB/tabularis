@@ -1,13 +1,13 @@
 #[cfg(test)]
 mod tests {
     use crate::ai_approval::{
-        cleanup_expired_in, list_pending_in, new_approval_id, poll_decision_in,
+        cleanup_expired_in, is_undecided_in, list_pending_in, new_approval_id, poll_decision_in,
         poll_decision_with_liveness_in, read_decision_in, read_pending_in, write_decision_in,
         write_pending_in, ApprovalDecision, PendingApproval, PollOutcome,
     };
+    use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use std::path::Path;
     use tempfile::TempDir;
     use tokio::time::Duration;
 
@@ -34,6 +34,8 @@ mod tests {
             decision: decision.to_string(),
             reason: None,
             edited_query: None,
+            preview_sql: None,
+            preview_stale: None,
         }
     }
 
@@ -48,6 +50,29 @@ mod tests {
         write_pending_in(tmp.path(), &p).unwrap();
         let read = read_pending_in(tmp.path(), "p1").unwrap();
         assert_eq!(read.unwrap(), p);
+    }
+
+    #[test]
+    fn a_decision_without_preview_fields_still_parses() {
+        let tmp = TempDir::new().unwrap();
+        let decision = make_decision("d1", "approve");
+        write_decision_in(tmp.path(), &decision).unwrap();
+        let path = tmp.path().join("pending_approvals/d1.decision.json");
+        assert!(!std::fs::read_to_string(path).unwrap().contains("preview"));
+        assert_eq!(
+            read_decision_in(tmp.path(), "d1").unwrap().unwrap(),
+            decision
+        );
+    }
+
+    #[test]
+    fn a_request_is_undecided_between_its_two_files() {
+        let tmp = TempDir::new().unwrap();
+        assert!(!is_undecided_in(tmp.path(), "p1"));
+        write_pending_in(tmp.path(), &make_pending("p1")).unwrap();
+        assert!(is_undecided_in(tmp.path(), "p1"));
+        write_decision_in(tmp.path(), &make_decision("p1", "deny")).unwrap();
+        assert!(!is_undecided_in(tmp.path(), "p1"));
     }
 
     #[test]
@@ -237,7 +262,8 @@ mod tests {
         let old_time = std::time::SystemTime::now()
             .checked_sub(Duration::from_secs(3600))
             .unwrap();
-        let _ = filetime::set_file_mtime(&stale_path, filetime::FileTime::from_system_time(old_time));
+        let _ =
+            filetime::set_file_mtime(&stale_path, filetime::FileTime::from_system_time(old_time));
         let deleted = cleanup_expired_in(tmp.path(), 60).unwrap();
         assert_eq!(deleted, 1);
         assert!(!stale_path.exists());

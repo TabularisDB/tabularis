@@ -8,14 +8,13 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc, Arc, Mutex,
 };
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::io::copy_bidirectional;
 use tokio::runtime::Runtime;
-use tokio::sync::Mutex as TokioMutex;
 
 // Constants for timeouts and configuration
 const SSH_TUNNEL_TIMEOUT_SECS: u64 = 10;
@@ -23,6 +22,10 @@ const SSH_AUTH_TIMEOUT_SECS: u64 = 30;
 const SSH_ACCEPT_POLL_MS: u64 = 200;
 const SSH_CONNECT_RETRY_MS: u64 = 100;
 const DEFAULT_SSH_PORT: u16 = 22;
+/// Seconds between keepalives on an idle tunnel session.
+const SSH_KEEPALIVE_INTERVAL_SECS: u64 = 15;
+/// Unanswered keepalives after which the session counts as dropped.
+const SSH_KEEPALIVE_MAX: usize = 3;
 const LOG_BUFFER_INITIAL_CAPACITY: usize = 64;
 
 #[derive(Clone)]
@@ -75,16 +78,63 @@ impl client::Handler for RusshClientHandler {
     }
 }
 
+/// What the tunnel's local port forwards to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForwardTarget {
+    /// Like `ssh -L`: every connection goes to one `host:port`.
+    Fixed { host: String, port: u16 },
+    /// Like `ssh -L <localPort>:/path/to/socket`: every connection opens a
+    /// `direct-streamlocal@openssh.com` channel to a remote Unix socket.
+    UnixSocket { path: String },
+    /// Like `ssh -D`: the local port is a SOCKS5 proxy and each connection
+    /// names its own destination, resolved on the SSH server side.
+    Socks5,
+}
+
+impl ForwardTarget {
+    pub fn log_description(&self) -> String {
+        match self {
+            Self::Fixed { host, port } => format!("{}:{}", host, port),
+            Self::UnixSocket { path } => path.clone(),
+            Self::Socks5 => "socks5".to_string(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SshTunnel {
     pub local_port: u16,
+    /// Credentials the local SOCKS5 listener requires. Set for a SOCKS5
+    /// tunnel on the russh backend only: OpenSSH's `-D` listener cannot
+    /// authenticate clients.
+    pub socks5_credentials: Option<crate::ssh_socks5::Credentials>,
+    /// Unique per opened tunnel, so a tunnel replaced under the same cache
+    /// key can be told apart from the one a connection used.
+    pub generation: u64,
+    /// Ordered `(cache_key, generation)` pairs for any jump-host hops this
+    /// tunnel dialed through when opened.
+    pub(crate) parent_hops: Vec<(String, u64)>,
     backend: TunnelBackend,
+}
+
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
 pub static TUNNELS: OnceLock<Mutex<HashMap<String, SshTunnel>>> = OnceLock::new();
 
 pub fn get_tunnels() -> &'static Mutex<HashMap<String, SshTunnel>> {
     TUNNELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn host_key_alias_arg(ssh_host: &str, ssh_port: u16) -> String {
+    if ssh_port == DEFAULT_SSH_PORT {
+        format!("HostKeyAlias={}", ssh_host)
+    } else {
+        format!("HostKeyAlias=[{}]:{}", ssh_host, ssh_port)
+    }
 }
 
 fn create_ssh_command() -> Command {
@@ -111,7 +161,7 @@ impl SshTunnel {
         remote_host: &str,
         remote_port: u16,
     ) -> Result<Self, String> {
-        Self::new_with_tcp_override(
+        Self::new_with_askpass(
             ssh_host,
             ssh_port,
             ssh_user,
@@ -123,13 +173,16 @@ impl SshTunnel {
             remote_port,
             None,
             None,
+            None,
         )
     }
 
-    /// Like [`Self::new`], but optionally dials `tcp_host:tcp_port` instead of
-    /// `ssh_host:ssh_port` (used when an HTTP/SOCKS proxy forward is in front
-    /// of the bastion). Host-key checks still use the logical `ssh_host`.
-    pub fn new_with_tcp_override(
+    /// Like [`Self::new`], but with an optional askpass bridge for interactive
+    /// passphrase prompts and an optional `tcp_host:tcp_port` to dial instead
+    /// of `ssh_host:ssh_port` (used when an HTTP/SOCKS proxy forward is in
+    /// front of the bastion). Host-key checks still use the logical `ssh_host`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_askpass(
         ssh_host: &str,
         ssh_port: u16,
         ssh_user: &str,
@@ -139,22 +192,63 @@ impl SshTunnel {
         ssh_allow_passphrase_prompt: bool,
         remote_host: &str,
         remote_port: u16,
+        askpass_server: Option<crate::askpass::AskpassServer>,
         tcp_host: Option<&str>,
         tcp_port: Option<u16>,
     ) -> Result<Self, String> {
-        // Resolve `%USERPROFILE%`, `$HOME`, `${HOME}` and `~` now rather than
-        // when the path was saved, so the stored profile stays portable across
-        // machines and platforms. Done here rather than in `new` so the
-        // proxy-fronted path gets it too.
+        Self::new_with_target(
+            ssh_host,
+            ssh_port,
+            ssh_user,
+            ssh_password,
+            ssh_key_file,
+            ssh_key_passphrase,
+            ssh_allow_passphrase_prompt,
+            ForwardTarget::Fixed {
+                host: remote_host.to_string(),
+                port: remote_port,
+            },
+            askpass_server,
+            tcp_host,
+            tcp_port,
+        )
+    }
+
+    /// Like [`Self::new_with_askpass`], but forwards to `target`: one fixed
+    /// destination (`ssh -L`), a remote Unix socket (`ssh -L <port>:<path>`),
+    /// or a SOCKS5 proxy (`ssh -D`) for drivers that declare the `socks5_proxy`
+    /// capability.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_with_target(
+        ssh_host: &str,
+        ssh_port: u16,
+        ssh_user: &str,
+        ssh_password: Option<&str>,
+        ssh_key_file: Option<&str>,
+        ssh_key_passphrase: Option<&str>,
+        ssh_allow_passphrase_prompt: bool,
+        target: ForwardTarget,
+        askpass_server: Option<crate::askpass::AskpassServer>,
+        tcp_host: Option<&str>,
+        tcp_port: Option<u16>,
+    ) -> Result<Self, String> {
+        // Variables in the key path resolve at use time so the saved profile
+        // stays portable; askpass matches its prompt against the same expansion.
         let expanded_key_file = ssh_key_file.map(crate::path_vars::expand);
         let ssh_key_file = expanded_key_file.as_deref();
-
         let use_system_ssh = should_use_system_ssh(ssh_password, ssh_key_file);
         let connect_host = tcp_host.unwrap_or(ssh_host);
         let connect_port = tcp_port.unwrap_or(ssh_port);
         eprintln!(
-            "[SSH Tunnel] New Request: Host={}, Port={}, Connect={}:{}, User={}, UseSystemSSH={}, AllowPrompt={}",
-            ssh_host, ssh_port, connect_host, connect_port, ssh_user, use_system_ssh, ssh_allow_passphrase_prompt
+            "[SSH Tunnel] New Request: Host={}, Port={}, Connect={}:{}, User={}, Destination={}, UseSystemSSH={}, AllowPrompt={}",
+            ssh_host,
+            ssh_port,
+            connect_host,
+            connect_port,
+            ssh_user,
+            target.log_description(),
+            use_system_ssh,
+            ssh_allow_passphrase_prompt
         );
 
         let local_port = {
@@ -176,9 +270,9 @@ impl SshTunnel {
                 ssh_key_file,
                 ssh_key_passphrase,
                 ssh_allow_passphrase_prompt,
-                remote_host,
-                remote_port,
+                &target,
                 local_port,
+                askpass_server,
                 connect_host,
                 connect_port,
             ) {
@@ -195,8 +289,7 @@ impl SshTunnel {
                         ssh_password,
                         ssh_key_file,
                         ssh_key_passphrase,
-                        remote_host,
-                        remote_port,
+                        target.clone(),
                         local_port,
                         connect_host,
                         connect_port,
@@ -219,8 +312,7 @@ impl SshTunnel {
                 ssh_password,
                 ssh_key_file,
                 ssh_key_passphrase,
-                remote_host,
-                remote_port,
+                target,
                 local_port,
                 connect_host,
                 connect_port,
@@ -240,9 +332,9 @@ impl SshTunnel {
         ssh_key_file: Option<&str>,
         ssh_key_passphrase: Option<&str>,
         ssh_allow_passphrase_prompt: bool,
-        remote_host: &str,
-        remote_port: u16,
+        target: &ForwardTarget,
         local_port: u16,
+        askpass_server: Option<crate::askpass::AskpassServer>,
         connect_host: &str,
         connect_port: u16,
     ) -> Result<Self, String> {
@@ -252,29 +344,33 @@ impl SshTunnel {
         args.push("-v".to_string());
 
         args.push("-N".to_string());
-        args.push("-L".to_string());
-        args.push(format!(
-            "127.0.0.1:{}:{}:{}",
-            local_port, remote_host, remote_port
-        ));
+        args.extend(forward_args(target, local_port));
+        args.extend(keepalive_args());
 
         let via_proxy_forward = connect_host != ssh_host || connect_port != ssh_port;
         let destination = if !ssh_user.trim().is_empty() {
-            format!("{}@{}", ssh_user, connect_host)
+            format!("{}@{}", ssh_user, ssh_host)
         } else {
-            connect_host.to_string()
+            ssh_host.to_string()
         };
 
-        if connect_port != DEFAULT_SSH_PORT {
+        if via_proxy_forward || connect_port != DEFAULT_SSH_PORT {
             args.push("-p".to_string());
             args.push(connect_port.to_string());
         }
 
         if via_proxy_forward {
-            // Dial the local proxy forward, but look up host keys under the
-            // real bastion name.
+            // Keep the logical bastion name as the SSH destination so ~/.ssh/config
+            // Host blocks still match, while routing TCP to the local forward and
+            // checking host keys under the logical bastion identity.
             args.push("-o".to_string());
-            args.push(format!("HostKeyAlias={}", ssh_host));
+            args.push(format!("Hostname={}", connect_host));
+            args.push("-o".to_string());
+            args.push("ProxyJump=none".to_string());
+            args.push("-o".to_string());
+            args.push("ProxyCommand=none".to_string());
+            args.push("-o".to_string());
+            args.push(host_key_alias_arg(ssh_host, ssh_port));
         }
 
         push_identity_args(&mut args, ssh_key_file);
@@ -307,22 +403,31 @@ impl SshTunnel {
             ssh_password,
             ssh_key_file,
             ssh_key_passphrase,
+            askpass_server,
         )?;
 
-        let mut child = command.spawn().map_err(|e| {
-            let err = format!(
-                "Failed to launch system ssh: {}. Ensure 'ssh' is in PATH.",
-                e
-            );
-            eprintln!("[SSH Tunnel Error] {}", err);
-            err
-        })?;
+        // Tracked from spawn: the tunnel is only cached once it is ready.
+        let (starting, child_arc) =
+            crate::tunnel_processes::Starting::spawn(&mut command, crate::tunnel_processes::kill)
+                .map_err(|e| {
+                let err = format!(
+                    "Failed to launch system ssh: {}. Ensure 'ssh' is in PATH.",
+                    e
+                );
+                eprintln!("[SSH Tunnel Error] {}", err);
+                err
+            })?;
+
+        let (stdout, stderr) = {
+            let mut child = child_arc.lock().unwrap();
+            (child.stdout.take(), child.stderr.take())
+        };
 
         let stdout_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
 
         // Spawn threads to capture and log stdout/stderr in real-time
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             let log = stdout_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stdout);
@@ -339,7 +444,7 @@ impl SshTunnel {
             });
         }
 
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             let log = stderr_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stderr);
@@ -355,8 +460,6 @@ impl SshTunnel {
                 }
             });
         }
-
-        let child_arc = Arc::new(Mutex::new(child));
 
         // Wait for the tunnel to become ready (port listening)
         let mut start = Instant::now();
@@ -413,8 +516,12 @@ impl SshTunnel {
             return Err("Timed out waiting for SSH tunnel to establish connection.".to_string());
         }
 
+        starting.started();
         Ok(Self {
             local_port,
+            socks5_credentials: None,
+            generation: next_generation(),
+            parent_hops: Vec::new(),
             backend: TunnelBackend::SystemSsh(child_arc),
         })
     }
@@ -426,8 +533,7 @@ impl SshTunnel {
         ssh_password: Option<&str>,
         ssh_key_file: Option<&str>,
         ssh_key_passphrase: Option<&str>,
-        remote_host: &str,
-        remote_port: u16,
+        target: ForwardTarget,
         local_port: u16,
         connect_host: &str,
         connect_port: u16,
@@ -450,13 +556,16 @@ impl SshTunnel {
 
         let running = Arc::new(AtomicBool::new(true));
         let running_clone = running.clone();
+        let running_thread = running.clone();
         let ssh_host = ssh_host.to_string();
         let ssh_user = ssh_user.to_string();
         let ssh_password = ssh_password.map(|p| p.to_string());
         let ssh_key_file = ssh_key_file.map(|p| p.to_string());
         let ssh_key_passphrase = ssh_key_passphrase.map(|p| p.to_string());
-        let remote_host = remote_host.to_string();
         let connect_host = connect_host.to_string();
+        let socks5_credentials =
+            (target == ForwardTarget::Socks5).then(crate::ssh_socks5::Credentials::generate);
+        let listener_credentials = socks5_credentials.clone().map(Arc::new);
 
         let (ready_tx, ready_rx) = mpsc::channel();
 
@@ -473,7 +582,7 @@ impl SshTunnel {
 
             let ready_tx_inner = ready_tx.clone();
             let result = runtime.block_on(async move {
-                let config = Arc::new(client::Config::default());
+                let config = Arc::new(tunnel_client_config());
                 let addr = format!("{}:{}", connect_host, connect_port);
 
                 let mut handle = client::connect(
@@ -517,13 +626,23 @@ impl SshTunnel {
                 let listener = tokio::net::TcpListener::from_std(listener)
                     .map_err(|e| format!("Failed to configure async listener: {}", e))?;
 
-                let handle = Arc::new(TokioMutex::new(handle));
+                // Channel opens only borrow the handle, so connections open
+                // concurrently: a destination sshd is slow to reach must not
+                // hold up the others sharing the tunnel.
+                let handle = Arc::new(handle);
 
                 eprintln!("[SSH Tunnel] Tunnel is ready, sending success signal");
                 let _ = ready_tx_inner.send(Ok(()));
 
                 eprintln!("[SSH Tunnel] Starting tunnel forwarding loop");
                 while running_clone.load(Ordering::Relaxed) {
+                    // Once the SSH session is gone, every new channel fails, so
+                    // stop forwarding and let `is_alive` report the tunnel dead.
+                    if handle.is_closed() {
+                        eprintln!("[SSH Tunnel] SSH session closed, stopping tunnel");
+                        break;
+                    }
+
                     let accept = tokio::time::timeout(
                         Duration::from_millis(SSH_ACCEPT_POLL_MS),
                         listener.accept(),
@@ -543,27 +662,102 @@ impl SshTunnel {
                     };
 
                     let handle = handle.clone();
-                    let r_host = remote_host.clone();
+                    let target = target.clone();
+                    let credentials = listener_credentials.clone();
                     tokio::spawn(async move {
-                        let handle = handle.lock().await;
-                        let channel = match handle
-                            .channel_open_direct_tcpip(
-                                r_host,
-                                u32::from(remote_port),
-                                "127.0.0.1",
-                                0,
-                            )
-                            .await
-                        {
+                        let mut stream = stream;
+                        let socks5 = target == ForwardTarget::Socks5;
+                        let (channel_result, target_desc) = match (target, credentials) {
+                            (ForwardTarget::Fixed { host, port }, _) => {
+                                let desc = format!("{}:{}", host, port);
+                                let res = handle
+                                    .channel_open_direct_tcpip(
+                                        host.as_str(),
+                                        u32::from(port),
+                                        "127.0.0.1",
+                                        0,
+                                    )
+                                    .await;
+                                (res, desc)
+                            }
+                            (ForwardTarget::UnixSocket { path }, _) => {
+                                let res =
+                                    handle.channel_open_direct_streamlocal(path.as_str()).await;
+                                (res, path)
+                            }
+                            (ForwardTarget::Socks5, None) => return,
+                            (ForwardTarget::Socks5, Some(credentials)) => {
+                                let request = tokio::time::timeout(
+                                    Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS),
+                                    crate::ssh_socks5::read_connect_request(
+                                        &mut stream,
+                                        &credentials,
+                                    ),
+                                )
+                                .await
+                                .unwrap_or_else(|_| {
+                                    Err(crate::ssh_socks5::HandshakeError::Protocol(
+                                        "handshake timed out".to_string(),
+                                    ))
+                                });
+                                let (r_host, r_port) = match request {
+                                    Ok(destination) => {
+                                        log::debug!(
+                                            "[SSH Tunnel] SOCKS5 CONNECT {}:{}",
+                                            destination.0,
+                                            destination.1
+                                        );
+                                        destination
+                                    }
+                                    Err(e) => {
+                                        eprintln!("[SSH Tunnel Error] {}", e);
+                                        return;
+                                    }
+                                };
+                                let desc = format!("{}:{}", r_host, r_port);
+                                let res = handle
+                                    .channel_open_direct_tcpip(
+                                        r_host.as_str(),
+                                        u32::from(r_port),
+                                        "127.0.0.1",
+                                        0,
+                                    )
+                                    .await;
+                                (res, desc)
+                            }
+                        };
+
+                        let channel = match channel_result {
                             Ok(c) => c,
                             Err(e) => {
-                                eprintln!("[SSH Tunnel Error] Failed to open SSH channel: {}", e);
+                                eprintln!(
+                                    "[SSH Tunnel Error] Failed to open SSH channel to {}: {}",
+                                    target_desc, e
+                                );
+                                if socks5 {
+                                    let _ = crate::ssh_socks5::send_reply(
+                                        &mut stream,
+                                        crate::ssh_socks5::Reply::HostUnreachable,
+                                    )
+                                    .await;
+                                }
                                 return;
                             }
                         };
                         drop(handle);
 
-                        let mut stream = stream;
+                        if socks5 {
+                            if let Err(e) = crate::ssh_socks5::send_reply(
+                                &mut stream,
+                                crate::ssh_socks5::Reply::Succeeded,
+                            )
+                            .await
+                            {
+                                eprintln!("[SSH Tunnel Error] SOCKS5 reply failed: {}", e);
+                                return;
+                            }
+                        }
+
                         let mut channel_stream = channel.into_stream();
                         if let Err(e) = copy_bidirectional(&mut stream, &mut channel_stream).await {
                             eprintln!("[SSH Tunnel Error] Forwarding failed: {}", e);
@@ -574,6 +768,9 @@ impl SshTunnel {
                 Ok(())
             });
 
+            // The forwarding loop has ended, whether stopped, closed or failed.
+            running_thread.store(false, Ordering::Relaxed);
+
             if let Err(err) = result {
                 let _ = ready_tx.send(Err(err));
             }
@@ -582,6 +779,9 @@ impl SshTunnel {
         match ready_rx.recv_timeout(Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS)) {
             Ok(Ok(())) => Ok(Self {
                 local_port,
+                socks5_credentials,
+                generation: next_generation(),
+                parent_hops: Vec::new(),
                 backend: TunnelBackend::Russh(running),
             }),
             Ok(Err(err)) => Err(err),
@@ -589,6 +789,18 @@ impl SshTunnel {
                 "Timed out waiting for Russh tunnel to initialize ({}s)",
                 SSH_TUNNEL_TIMEOUT_SECS
             )),
+        }
+    }
+
+    /// Whether the tunnel can still forward connections.
+    ///
+    /// A cached tunnel goes stale when its SSH session ends (the bastion went
+    /// away, the `ssh` process exited), so reuse has to check this rather than
+    /// trust the map.
+    pub fn is_alive(&self) -> bool {
+        match &self.backend {
+            TunnelBackend::Russh(running) => running.load(Ordering::Relaxed),
+            TunnelBackend::SystemSsh(child) => is_child_running(child),
         }
     }
 
@@ -601,8 +813,35 @@ impl SshTunnel {
                 if let Ok(mut c) = child.lock() {
                     let _ = c.kill();
                 }
+                crate::tunnel_processes::untrack(child);
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl SshTunnel {
+    /// A russh tunnel with no session behind it, for cache tests.
+    pub(crate) fn russh_for_test(
+        local_port: u16,
+        running: bool,
+        socks5_credentials: Option<crate::ssh_socks5::Credentials>,
+    ) -> Self {
+        Self {
+            local_port,
+            socks5_credentials,
+            generation: next_generation(),
+            parent_hops: Vec::new(),
+            backend: TunnelBackend::Russh(Arc::new(AtomicBool::new(running))),
+        }
+    }
+}
+
+/// Whether the `ssh` child process behind a system SSH tunnel is still running.
+fn is_child_running(child: &Mutex<Child>) -> bool {
+    match child.lock() {
+        Ok(mut c) => matches!(c.try_wait(), Ok(None)),
+        Err(_) => false,
     }
 }
 
@@ -626,15 +865,41 @@ pub fn test_ssh_connection(
     ssh_key_passphrase: Option<&str>,
     ssh_allow_passphrase_prompt: bool,
 ) -> Result<String, String> {
-    // Expanded once here so both backends read the same file, and so "Test
-    // connection" behaves exactly like opening the tunnel.
+    test_ssh_connection_with_askpass(
+        ssh_host,
+        ssh_port,
+        ssh_user,
+        ssh_password,
+        ssh_key_file,
+        ssh_key_passphrase,
+        ssh_allow_passphrase_prompt,
+        None,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn test_ssh_connection_with_askpass(
+    ssh_host: &str,
+    ssh_port: u16,
+    ssh_user: &str,
+    ssh_password: Option<&str>,
+    ssh_key_file: Option<&str>,
+    ssh_key_passphrase: Option<&str>,
+    ssh_allow_passphrase_prompt: bool,
+    askpass_server: Option<crate::askpass::AskpassServer>,
+    tcp_host: Option<&str>,
+    tcp_port: Option<u16>,
+) -> Result<String, String> {
     let expanded_key_file = ssh_key_file.map(crate::path_vars::expand);
     let ssh_key_file = expanded_key_file.as_deref();
-
     let use_system_ssh = should_use_system_ssh(ssh_password, ssh_key_file);
+    let connect_host = tcp_host.unwrap_or(ssh_host);
+    let connect_port = tcp_port.unwrap_or(ssh_port);
     eprintln!(
-        "[SSH Test] Testing connection to {}:{} as {} (UseSystemSSH={}, AllowPrompt={})",
-        ssh_host, ssh_port, ssh_user, use_system_ssh, ssh_allow_passphrase_prompt
+        "[SSH Test] Testing connection to {}:{} (Connect={}:{}) as {} (UseSystemSSH={}, AllowPrompt={})",
+        ssh_host, ssh_port, connect_host, connect_port, ssh_user, use_system_ssh, ssh_allow_passphrase_prompt
     );
 
     if use_system_ssh {
@@ -646,6 +911,9 @@ pub fn test_ssh_connection(
             ssh_key_file,
             ssh_key_passphrase,
             ssh_allow_passphrase_prompt,
+            askpass_server,
+            connect_host,
+            connect_port,
         ) {
             Err(e) if should_fall_back_to_russh(&e, ssh_password, ssh_key_passphrase) => {
                 eprintln!(
@@ -659,6 +927,8 @@ pub fn test_ssh_connection(
                     ssh_password,
                     ssh_key_file,
                     ssh_key_passphrase,
+                    connect_host,
+                    connect_port,
                 )
             }
             other => other,
@@ -671,11 +941,72 @@ pub fn test_ssh_connection(
             ssh_password,
             ssh_key_file,
             ssh_key_passphrase,
+            connect_host,
+            connect_port,
         )
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_test_ssh_system_args(
+    ssh_host: &str,
+    ssh_port: u16,
+    ssh_user: &str,
+    ssh_password: Option<&str>,
+    ssh_key_file: Option<&str>,
+    ssh_key_passphrase: Option<&str>,
+    ssh_allow_passphrase_prompt: bool,
+    connect_host: &str,
+    connect_port: u16,
+) -> Vec<String> {
+    let via_forward = connect_host != ssh_host || connect_port != ssh_port;
+    let destination = format!("{}@{}", ssh_user, ssh_host);
+
+    let mut args = Vec::with_capacity(24);
+    args.extend([
+        "-o".to_string(),
+        batch_mode_arg(
+            ssh_allow_passphrase_prompt,
+            ssh_password,
+            ssh_key_passphrase,
+        )
+        .to_string(),
+        "-o".to_string(),
+        "ConnectTimeout=10".to_string(),
+        "-o".to_string(),
+        "StrictHostKeyChecking=accept-new".to_string(),
+    ]);
+
+    if via_forward || connect_port != DEFAULT_SSH_PORT {
+        args.push("-p".to_string());
+        args.push(connect_port.to_string());
+    }
+
+    if via_forward {
+        args.push("-o".to_string());
+        args.push(format!("Hostname={}", connect_host));
+        args.push("-o".to_string());
+        args.push("ProxyJump=none".to_string());
+        args.push("-o".to_string());
+        args.push("ProxyCommand=none".to_string());
+        args.push("-o".to_string());
+        args.push(host_key_alias_arg(ssh_host, ssh_port));
+    }
+
+    if let Some(key) = ssh_key_file.filter(|k| !k.trim().is_empty()) {
+        args.push("-o".to_string());
+        args.push("IdentitiesOnly=yes".to_string());
+        args.push("-i".to_string());
+        args.push(key.to_string());
+    }
+
+    args.push(destination);
+    args.push("exit".to_string());
+    args
+}
+
 /// Test SSH connection using system ssh command (supports ~/.ssh/config)
+#[allow(clippy::too_many_arguments)]
 fn test_ssh_connection_system(
     ssh_host: &str,
     ssh_port: u16,
@@ -684,41 +1015,23 @@ fn test_ssh_connection_system(
     ssh_key_file: Option<&str>,
     ssh_key_passphrase: Option<&str>,
     ssh_allow_passphrase_prompt: bool,
+    askpass_server: Option<crate::askpass::AskpassServer>,
+    connect_host: &str,
+    connect_port: u16,
 ) -> Result<String, String> {
     eprintln!("[SSH Test] Using system SSH (supports ~/.ssh/config)");
 
-    // Create owned strings to avoid lifetime issues
-    let port_string = ssh_port.to_string();
-    let destination = format!("{}@{}", ssh_user, ssh_host);
-
-    let mut args = Vec::with_capacity(16);
-    args.extend([
-        "-o",
-        batch_mode_arg(
-            ssh_allow_passphrase_prompt,
-            ssh_password,
-            ssh_key_passphrase,
-        ),
-        "-o",
-        "ConnectTimeout=10",
-        "-o",
-        "StrictHostKeyChecking=accept-new",
-    ]);
-
-    if ssh_port != DEFAULT_SSH_PORT {
-        args.push("-p");
-        args.push(&port_string);
-    }
-
-    if let Some(key) = ssh_key_file.filter(|k| !k.trim().is_empty()) {
-        args.push("-o");
-        args.push("IdentitiesOnly=yes");
-        args.push("-i");
-        args.push(key);
-    }
-
-    args.push(&destination);
-    args.push("exit");
+    let args = build_test_ssh_system_args(
+        ssh_host,
+        ssh_port,
+        ssh_user,
+        ssh_password,
+        ssh_key_file,
+        ssh_key_passphrase,
+        ssh_allow_passphrase_prompt,
+        connect_host,
+        connect_port,
+    );
 
     eprintln!("[SSH Test] Executing: ssh {:?}", args);
 
@@ -733,6 +1046,7 @@ fn test_ssh_connection_system(
         ssh_password,
         ssh_key_file,
         ssh_key_passphrase,
+        askpass_server,
     )?;
 
     let output = command.output().map_err(|e| {
@@ -757,6 +1071,7 @@ fn test_ssh_connection_system(
 }
 
 /// Async helper for testing SSH connection
+#[allow(clippy::too_many_arguments)]
 async fn test_ssh_connection_russh_async(
     ssh_host: &str,
     ssh_port: u16,
@@ -764,9 +1079,11 @@ async fn test_ssh_connection_russh_async(
     ssh_password: Option<&str>,
     ssh_key_file: Option<&str>,
     ssh_key_passphrase: Option<&str>,
+    connect_host: &str,
+    connect_port: u16,
 ) -> Result<String, String> {
     let config = Arc::new(client::Config::default());
-    let addr = format!("{}:{}", ssh_host, ssh_port);
+    let addr = format!("{}:{}", connect_host, connect_port);
     let mut handle = client::connect(
         config,
         addr,
@@ -806,6 +1123,7 @@ async fn test_ssh_connection_russh_async(
 }
 
 /// Test SSH connection using russh (for password authentication)
+#[allow(clippy::too_many_arguments)]
 fn test_ssh_connection_russh(
     ssh_host: &str,
     ssh_port: u16,
@@ -813,6 +1131,8 @@ fn test_ssh_connection_russh(
     ssh_password: Option<&str>,
     ssh_key_file: Option<&str>,
     ssh_key_passphrase: Option<&str>,
+    connect_host: &str,
+    connect_port: u16,
 ) -> Result<String, String> {
     eprintln!("[SSH Test] Using russh for authentication");
 
@@ -822,6 +1142,7 @@ fn test_ssh_connection_russh(
     let ssh_password = ssh_password.map(|s| s.to_string());
     let ssh_key_file = ssh_key_file.map(|s| s.to_string());
     let ssh_key_passphrase = ssh_key_passphrase.map(|s| s.to_string());
+    let connect_host = connect_host.to_string();
 
     // Use std::thread::spawn to run in a completely separate OS thread
     // This avoids any Tokio runtime nesting issues
@@ -835,6 +1156,8 @@ fn test_ssh_connection_russh(
             ssh_password.as_deref(),
             ssh_key_file.as_deref(),
             ssh_key_passphrase.as_deref(),
+            &connect_host,
+            connect_port,
         ))
     })
     .join()
@@ -891,6 +1214,7 @@ fn configure_askpass(
     ssh_password: Option<&str>,
     ssh_key_file: Option<&str>,
     ssh_key_passphrase: Option<&str>,
+    askpass_server: Option<crate::askpass::AskpassServer>,
 ) -> Result<Option<crate::askpass::AskpassServer>, String> {
     let password = ssh_password.filter(|p| !p.trim().is_empty());
     let key_passphrase = ssh_key_passphrase.filter(|p| !p.trim().is_empty());
@@ -904,7 +1228,10 @@ fn configure_askpass(
         key_path: key_path.map(str::to_string),
         allow_ui: ssh_allow_passphrase_prompt,
     };
-    match crate::askpass::start_frontend_server_with(options) {
+    let server = askpass_server
+        .map(Ok)
+        .unwrap_or_else(|| crate::askpass::start_frontend_server_with(options));
+    match server {
         Ok(server) => {
             server.configure_command(command)?;
             eprintln!(
@@ -1026,6 +1353,49 @@ fn password_for_prompt(prompt: &str, password: &str) -> String {
     }
 }
 
+/// `ssh` options that end the process once the server stops answering, so a
+/// silently dropped connection shows up in `is_alive` and is reopened.
+pub fn keepalive_args() -> [String; 4] {
+    [
+        "-o".to_string(),
+        format!("ServerAliveInterval={SSH_KEEPALIVE_INTERVAL_SECS}"),
+        "-o".to_string(),
+        format!("ServerAliveCountMax={SSH_KEEPALIVE_MAX}"),
+    ]
+}
+
+/// russh settings for a tunnel session; the keepalives match
+/// [`keepalive_args`].
+fn tunnel_client_config() -> client::Config {
+    client::Config {
+        keepalive_interval: Some(Duration::from_secs(SSH_KEEPALIVE_INTERVAL_SECS)),
+        keepalive_max: SSH_KEEPALIVE_MAX,
+        ..client::Config::default()
+    }
+}
+
+/// `ssh` arguments that open the local listener for `target`.
+pub fn forward_args(target: &ForwardTarget, local_port: u16) -> [String; 2] {
+    match target {
+        ForwardTarget::Fixed { host, port } => [
+            "-L".to_string(),
+            format!("127.0.0.1:{}:{}:{}", local_port, host, port),
+        ],
+        ForwardTarget::UnixSocket { path } => [
+            "-L".to_string(),
+            format!("127.0.0.1:{}:{}", local_port, path),
+        ],
+        ForwardTarget::Socks5 => ["-D".to_string(), format!("127.0.0.1:{}", local_port)],
+    }
+}
+
+/// Cache key for a SOCKS5 (dynamic forward) tunnel. Distinct from
+/// [`build_tunnel_key`], so a fixed and a dynamic tunnel through the same
+/// bastion never share an entry.
+pub fn build_socks5_tunnel_key(ssh_user: &str, ssh_host: &str, ssh_port: u16) -> String {
+    format!("{}@{}:{}->socks5", ssh_user, ssh_host, ssh_port)
+}
+
 /// Build tunnel map key from SSH parameters.
 /// This is a pure function that can be tested in isolation.
 #[inline]
@@ -1033,13 +1403,17 @@ pub fn build_tunnel_key(
     ssh_user: &str,
     ssh_host: &str,
     ssh_port: u16,
-    remote_host: &str,
-    remote_port: u16,
+    target: &ForwardTarget,
 ) -> String {
-    format!(
-        "{}@{}:{}:{}->{}",
-        ssh_user, ssh_host, ssh_port, remote_host, remote_port
-    )
+    match target {
+        ForwardTarget::Fixed { host, port } => {
+            format!("{}@{}:{}:{}->{}", ssh_user, ssh_host, ssh_port, host, port)
+        }
+        ForwardTarget::UnixSocket { path } => {
+            format!("{}@{}:{}:socket->{}", ssh_user, ssh_host, ssh_port, path)
+        }
+        ForwardTarget::Socks5 => build_socks5_tunnel_key(ssh_user, ssh_host, ssh_port),
+    }
 }
 
 /// Check if a string is empty or contains only whitespace.
@@ -1061,25 +1435,174 @@ pub fn should_use_system_ssh(ssh_password: Option<&str>, ssh_key_file: Option<&s
 mod tests {
     use super::*;
 
+    mod is_alive_tests {
+        use super::*;
+
+        fn russh_tunnel(running: bool) -> SshTunnel {
+            SshTunnel::russh_for_test(0, running, None)
+        }
+
+        #[test]
+        fn test_running_russh_tunnel_is_alive() {
+            assert!(russh_tunnel(true).is_alive());
+        }
+
+        #[test]
+        fn test_russh_tunnel_whose_loop_ended_is_dead() {
+            assert!(!russh_tunnel(false).is_alive());
+        }
+
+        #[test]
+        fn test_stopped_russh_tunnel_is_dead() {
+            let tunnel = russh_tunnel(true);
+            tunnel.stop();
+            assert!(!tunnel.is_alive());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn test_system_ssh_tunnel_follows_its_process() {
+            let child = Command::new("sleep").arg("30").spawn().unwrap();
+            let tunnel = SshTunnel {
+                local_port: 0,
+                socks5_credentials: None,
+                generation: next_generation(),
+                parent_hops: Vec::new(),
+                backend: TunnelBackend::SystemSsh(Arc::new(Mutex::new(child))),
+            };
+            assert!(tunnel.is_alive());
+
+            tunnel.stop();
+            if let TunnelBackend::SystemSsh(child) = &tunnel.backend {
+                child.lock().unwrap().wait().unwrap();
+            }
+            assert!(!tunnel.is_alive());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn test_exited_child_is_not_running() {
+            let mut child = Command::new("true").spawn().unwrap();
+            child.wait().unwrap();
+            assert!(!is_child_running(&Mutex::new(child)));
+        }
+    }
+
     mod build_tunnel_key_tests {
         use super::*;
 
+        fn tcp(host: &str, port: u16) -> ForwardTarget {
+            ForwardTarget::Fixed {
+                host: host.to_string(),
+                port,
+            }
+        }
+
         #[test]
         fn test_basic_key_format() {
-            let key = build_tunnel_key("user", "host.example.com", 22, "db.internal", 3306);
+            let key = build_tunnel_key("user", "host.example.com", 22, &tcp("db.internal", 3306));
             assert_eq!(key, "user@host.example.com:22:db.internal->3306");
         }
 
         #[test]
         fn test_non_standard_port() {
-            let key = build_tunnel_key("admin", "jump.server", 2222, "localhost", 5432);
+            let key = build_tunnel_key("admin", "jump.server", 2222, &tcp("localhost", 5432));
             assert_eq!(key, "admin@jump.server:2222:localhost->5432");
         }
 
         #[test]
         fn test_empty_user() {
-            let key = build_tunnel_key("", "host", 22, "remote", 80);
+            let key = build_tunnel_key("", "host", 22, &tcp("remote", 80));
             assert_eq!(key, "@host:22:remote->80");
+        }
+
+        #[test]
+        fn test_unix_socket_destination() {
+            let target = ForwardTarget::UnixSocket {
+                path: "/var/run/mysqld/mysqld.sock".to_string(),
+            };
+            let key = build_tunnel_key("user", "host", 22, &target);
+            assert_eq!(key, "user@host:22:socket->/var/run/mysqld/mysqld.sock");
+        }
+
+        #[test]
+        fn test_socket_and_tcp_keys_differ() {
+            let socket = ForwardTarget::UnixSocket {
+                path: "/tmp/db.sock".to_string(),
+            };
+            assert_ne!(
+                build_tunnel_key("user", "host", 22, &socket),
+                build_tunnel_key("user", "host", 22, &tcp("/tmp/db.sock", 0))
+            );
+        }
+    }
+
+    mod forward_args_tests {
+        use super::*;
+
+        #[test]
+        fn fixed_target_is_a_local_forward() {
+            let target = ForwardTarget::Fixed {
+                host: "db.internal".to_string(),
+                port: 5432,
+            };
+            assert_eq!(
+                forward_args(&target, 40000),
+                ["-L", "127.0.0.1:40000:db.internal:5432"]
+            );
+        }
+
+        #[test]
+        fn unix_socket_target_is_a_streamlocal_forward() {
+            let target = ForwardTarget::UnixSocket {
+                path: "/var/run/postgresql/.s.PGSQL.5432".to_string(),
+            };
+            assert_eq!(
+                forward_args(&target, 15000),
+                ["-L", "127.0.0.1:15000:/var/run/postgresql/.s.PGSQL.5432"]
+            );
+        }
+
+        #[test]
+        fn socks5_target_is_a_dynamic_forward() {
+            assert_eq!(
+                forward_args(&ForwardTarget::Socks5, 40000),
+                ["-D", "127.0.0.1:40000"]
+            );
+        }
+
+        #[test]
+        fn keepalives_end_a_session_after_45_silent_seconds() {
+            assert_eq!(
+                keepalive_args(),
+                [
+                    "-o",
+                    "ServerAliveInterval=15",
+                    "-o",
+                    "ServerAliveCountMax=3"
+                ]
+            );
+            let config = tunnel_client_config();
+            assert_eq!(config.keepalive_interval, Some(Duration::from_secs(15)));
+            assert_eq!(config.keepalive_max, 3);
+        }
+
+        #[test]
+        fn socks5_key_differs_from_any_fixed_key() {
+            let socks5 = build_socks5_tunnel_key("user", "jump", 22);
+            assert_eq!(socks5, "user@jump:22->socks5");
+            assert_ne!(
+                socks5,
+                build_tunnel_key(
+                    "user",
+                    "jump",
+                    22,
+                    &ForwardTarget::Fixed {
+                        host: "localhost".to_string(),
+                        port: 27017,
+                    },
+                )
+            );
         }
     }
 
@@ -1186,6 +1709,69 @@ mod tests {
                 password_for_prompt("Verification code:", "account-secret"),
                 ""
             );
+        }
+    }
+
+    mod test_ssh_system_args_tests {
+        use super::*;
+
+        #[test]
+        fn test_direct_connection_omits_host_key_alias() {
+            let args = build_test_ssh_system_args(
+                "bastion.internal",
+                22,
+                "deploy",
+                None,
+                None,
+                None,
+                false,
+                "bastion.internal",
+                22,
+            );
+            assert!(!args.iter().any(|a| a.starts_with("HostKeyAlias=")));
+            assert!(args.contains(&"deploy@bastion.internal".to_string()));
+        }
+
+        #[test]
+        fn test_forwarded_jump_hop_dials_local_port_with_host_key_alias() {
+            let args = build_test_ssh_system_args(
+                "db-bastion.internal",
+                22,
+                "deploy",
+                None,
+                Some("/home/u/.ssh/id_ed25519"),
+                None,
+                false,
+                "127.0.0.1",
+                54321,
+            );
+            assert!(args.contains(&"-p".to_string()));
+            assert!(args.contains(&"54321".to_string()));
+            assert!(args.contains(&"Hostname=127.0.0.1".to_string()));
+            assert!(args.contains(&"ProxyJump=none".to_string()));
+            assert!(args.contains(&"ProxyCommand=none".to_string()));
+            assert!(args.contains(&"HostKeyAlias=db-bastion.internal".to_string()));
+            assert!(args.contains(&"deploy@db-bastion.internal".to_string()));
+        }
+
+        #[test]
+        fn test_forwarded_jump_hop_preserves_non_default_port_in_host_key_alias() {
+            let args = build_test_ssh_system_args(
+                "db-bastion.internal",
+                2222,
+                "deploy",
+                None,
+                Some("/home/u/.ssh/id_ed25519"),
+                None,
+                false,
+                "127.0.0.1",
+                54321,
+            );
+            assert!(args.contains(&"-p".to_string()));
+            assert!(args.contains(&"54321".to_string()));
+            assert!(args.contains(&"Hostname=127.0.0.1".to_string()));
+            assert!(args.contains(&"HostKeyAlias=[db-bastion.internal]:2222".to_string()));
+            assert!(args.contains(&"deploy@db-bastion.internal".to_string()));
         }
     }
 }

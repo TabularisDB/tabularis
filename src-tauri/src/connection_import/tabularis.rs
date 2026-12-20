@@ -6,7 +6,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::analyzer::{dup_key_existing, ImportItem, ImportItemStatus, ImportPreview};
+use super::analyzer::{
+    dup_key_existing, existing_keys, ImportItem, ImportItemStatus, ImportPreview,
+};
 use super::convert::{new_id, resolve_group, ImportResolution};
 use crate::models::{ConnectionGroup, ExportPayload, SavedConnection};
 
@@ -21,10 +23,16 @@ pub fn preview(
     existing: &[SavedConnection],
     registered_ids: &[String],
 ) -> ImportPreview {
-    let existing_keys: Vec<(_, String, String)> = existing
-        .iter()
-        .map(|c| (dup_key_existing(c), c.id.clone(), c.name.clone()))
-        .collect();
+    preview_with_ssh(payload, existing, &[], registered_ids)
+}
+
+pub(crate) fn preview_with_ssh(
+    payload: &ExportPayload,
+    existing: &[SavedConnection],
+    profiles: &[crate::models::SshConnection],
+    registered_ids: &[String],
+) -> ImportPreview {
+    let existing_keys = existing_keys(existing, profiles);
 
     let items = payload
         .connections
@@ -32,23 +40,28 @@ pub fn preview(
         .enumerate()
         .map(|(index, conn)| {
             let driver_installed = registered_ids.iter().any(|r| r == &conn.params.driver);
-            let key = dup_key_existing(conn);
-            let status = if let Some((_, id, name)) =
-                existing_keys.iter().find(|(k, _, _)| k == &key)
+            let warnings = if driver_installed {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "Database driver \"{}\" is not installed",
+                    conn.params.driver
+                )]
+            };
+            let key = dup_key_existing(conn, &payload.ssh_connections);
+            let status = if let Some((_, id, name)) = existing_keys
+                .iter()
+                .find(|(k, _, _)| Some(k) == key.as_ref())
             {
                 ImportItemStatus::Duplicate {
                     existing_id: id.clone(),
                     existing_name: name.clone(),
+                    warnings,
                 }
-            } else if !driver_installed {
-                ImportItemStatus::Warnings {
-                    warnings: vec![format!(
-                        "Database driver \"{}\" is not installed",
-                        conn.params.driver
-                    )],
-                }
-            } else {
+            } else if warnings.is_empty() {
                 ImportItemStatus::Ready
+            } else {
+                ImportItemStatus::Warnings { warnings }
             };
 
             let group_name = conn
@@ -69,9 +82,11 @@ pub fn preview(
                 driver_installed,
                 host: conn.params.host.clone().unwrap_or_default(),
                 port: conn.params.port.unwrap_or(0),
+                unix_socket_path: conn.params.unix_socket_path.clone(),
                 database: conn.params.database.primary().to_string(),
                 username: conn.params.username.clone().unwrap_or_default(),
                 has_ssh,
+                ssh_endpoint: key.and_then(|k| k.ssh),
                 has_password,
                 group_name,
                 status,
@@ -105,8 +120,13 @@ pub fn apply(
         // Carried through wholesale so any tag_ids on imported connections
         // keep resolving; the merge in apply_export_payload dedups by id.
         tags: payload.tags.clone(),
+        credential_profiles: Vec::new(),
+        credential_profile_secrets: HashMap::new(),
+        plugin_secrets: HashMap::new(),
     };
     let mut group_ids: HashMap<String, String> = HashMap::new();
+    let mut profile_ids: HashMap<String, String> = HashMap::new();
+    let mut ssh_ids: HashMap<String, String> = HashMap::new();
     // Original payload group ids to preserve verbatim (with their ancestor
     // chain) for connections that keep their source group.
     let mut keep_original: HashSet<String> = HashSet::new();
@@ -161,6 +181,7 @@ pub fn apply(
             original_group.clone()
         };
 
+        let source_connection_id = conn.id.clone();
         let mut new_conn = conn;
         new_conn.id = if res.action == "replace" {
             res.replace_existing_id.clone().unwrap_or_else(new_id)
@@ -169,15 +190,53 @@ pub fn apply(
         };
         new_conn.group_id = group_id;
         new_conn.sort_order = None;
+        // The marker comes from the instance, never from the imported file.
+        new_conn.managed = false;
+        if let Some(secrets) = payload.plugin_secrets.get(&source_connection_id) {
+            out.plugin_secrets
+                .insert(new_conn.id.clone(), secrets.clone());
+        }
 
-        // Remap the linked SSH record to a fresh id so the copy doesn't share
-        // (and later clobber) the original's keychain entry.
+        // Remap the linked SSH record (and any jump-host chain it depends on)
+        // to fresh ids so copies never share or clobber the originals' keychain entries.
         if let Some(old_ssh_id) = new_conn.params.ssh_connection_id.clone() {
-            if let Some(ssh) = payload.ssh_connections.iter().find(|s| s.id == old_ssh_id) {
-                let mut ssh_clone = ssh.clone();
-                ssh_clone.id = new_id();
-                new_conn.params.ssh_connection_id = Some(ssh_clone.id.clone());
-                out.ssh_connections.push(ssh_clone);
+            if let Some(remapped_id) = remap_ssh_chain(
+                &old_ssh_id,
+                &payload.ssh_connections,
+                &mut ssh_ids,
+                &mut out.ssh_connections,
+            ) {
+                new_conn.params.ssh_connection_id = Some(remapped_id);
+            }
+        }
+
+        // Remap the linked credential profile the same way, sharing one fresh
+        // profile id between connections that referenced the same source
+        // profile, and never overwriting an existing profile with that id.
+        if let Some(old_profile_id) = new_conn.params.credential_profile_id.clone() {
+            if let Some(profile) = payload
+                .credential_profiles
+                .iter()
+                .find(|profile| profile.id == old_profile_id)
+            {
+                let new_profile_id = match profile_ids.get(&old_profile_id) {
+                    Some(id) => id.clone(),
+                    None => {
+                        let id = new_id();
+                        let mut imported = profile.clone();
+                        imported.id = id.clone();
+                        out.credential_profiles.push(imported);
+                        if let Some(password) =
+                            payload.credential_profile_secrets.get(&old_profile_id)
+                        {
+                            out.credential_profile_secrets
+                                .insert(id.clone(), password.clone());
+                        }
+                        profile_ids.insert(old_profile_id, id.clone());
+                        id
+                    }
+                };
+                new_conn.params.credential_profile_id = Some(new_profile_id);
             }
         }
 
@@ -213,10 +272,63 @@ fn include_group_chains(
     }
 }
 
+fn remap_ssh_chain(
+    old_id: &str,
+    source: &[crate::models::SshConnection],
+    ssh_ids: &mut HashMap<String, String>,
+    out: &mut Vec<crate::models::SshConnection>,
+) -> Option<String> {
+    let start_id = crate::application::tunnels::normalized_id_ref(Some(old_id))?;
+    if let Some(existing) = ssh_ids.get(start_id) {
+        return Some(existing.clone());
+    }
+
+    // Walk iteratively and cap at one hop beyond MAX_SSH_JUMP_HOPS so deep
+    // imports cannot overflow the stack while still preserving an over-limit
+    // chain for downstream validation to reject explicitly.
+    let max_nodes = crate::application::tunnels::MAX_SSH_JUMP_HOPS + 2;
+    let mut chain: Vec<&crate::models::SshConnection> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut current_id = Some(start_id);
+    let mut tail_remapped_jump: Option<String> = None;
+
+    while let Some(id) = current_id {
+        if let Some(existing) = ssh_ids.get(id) {
+            tail_remapped_jump = Some(existing.clone());
+            break;
+        }
+        if !seen.insert(id) || chain.len() >= max_nodes {
+            break;
+        }
+        let Some(ssh) = source.iter().find(|s| s.id == id) else {
+            break;
+        };
+        chain.push(ssh);
+        current_id = crate::application::tunnels::normalized_id_ref(ssh.jump_host_id.as_deref());
+    }
+
+    if chain.is_empty() {
+        return None;
+    }
+
+    let mut next_jump_id = tail_remapped_jump;
+    for ssh in chain.into_iter().rev() {
+        let fresh_id = new_id();
+        let mut ssh_clone = ssh.clone();
+        ssh_clone.id = fresh_id.clone();
+        ssh_clone.jump_host_id = next_jump_id;
+        ssh_ids.insert(ssh.id.clone(), fresh_id.clone());
+        out.push(ssh_clone);
+        next_jump_id = Some(fresh_id);
+    }
+
+    next_jump_id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{ConnectionParams, DatabaseSelection, SshConnection};
+    use crate::models::{ConnectionParams, CredentialProfile, DatabaseSelection, SshConnection};
 
     fn group(id: &str, name: &str, parent: Option<&str>) -> ConnectionGroup {
         ConnectionGroup {
@@ -240,12 +352,14 @@ mod tests {
                 database: DatabaseSelection::Single(db.into()),
                 ..Default::default()
             },
+            plugin_secret_keys: Vec::new(),
             group_id: group_id.map(str::to_string),
             sort_order: Some(3),
             detect_json_in_text_columns: None,
             appearance: None,
             tag_ids: None,
             environment: None,
+            managed: false,
         }
     }
 
@@ -268,6 +382,9 @@ mod tests {
             ssh_connections: Vec::new(),
             k8s_connections: Vec::new(),
             tags: Vec::new(),
+            credential_profiles: Vec::new(),
+            credential_profile_secrets: HashMap::new(),
+            plugin_secrets: HashMap::new(),
         }
     }
 
@@ -277,7 +394,13 @@ mod tests {
             vec![group("g1", "Work", None)],
             vec![conn("c1", "Prod", "db.example.com", "app", Some("g1"))],
         );
-        let existing = vec![conn("existing", "Existing Prod", "db.example.com", "app", None)];
+        let existing = vec![conn(
+            "existing",
+            "Existing Prod",
+            "db.example.com",
+            "app",
+            None,
+        )];
         let preview = preview(&p, &existing, &["postgres".into()]);
 
         assert_eq!(preview.source_name, "Tabularis");
@@ -315,6 +438,17 @@ mod tests {
         // Both the group and its ancestor are carried over verbatim.
         let ids: Vec<&str> = out.groups.iter().map(|g| g.id.as_str()).collect();
         assert!(ids.contains(&"A1") && ids.contains(&"A"));
+    }
+
+    #[test]
+    fn apply_never_carries_an_incoming_managed_marker() {
+        let mut connection = conn("c1", "Prod", "h", "app", None);
+        connection.managed = true;
+        let p = payload(vec![], vec![connection]);
+        let out = apply(&p, &[res(0, "import")], &[]);
+
+        assert_eq!(out.connections.len(), 1);
+        assert!(!out.connections[0].managed);
     }
 
     #[test]
@@ -375,6 +509,41 @@ mod tests {
     }
 
     #[test]
+    fn apply_remaps_shared_credential_profile_to_one_fresh_id() {
+        let mut first = conn("c1", "One", "h1", "app", None);
+        first.params.credential_profile_id = Some("profile-old".into());
+        let mut second = conn("c2", "Two", "h2", "app", None);
+        second.params.credential_profile_id = Some("profile-old".into());
+        let mut p = payload(vec![], vec![first, second]);
+        p.credential_profiles.push(CredentialProfile {
+            id: "profile-old".into(),
+            name: "Shared login".into(),
+            username: "deploy".into(),
+        });
+        p.credential_profile_secrets
+            .insert("profile-old".into(), "shared-password".into());
+
+        let out = apply(&p, &[res(0, "import"), res(1, "import")], &[]);
+
+        assert_eq!(out.credential_profiles.len(), 1);
+        let new_profile_id = &out.credential_profiles[0].id;
+        assert_ne!(new_profile_id, "profile-old");
+        assert_eq!(
+            out.connections[0].params.credential_profile_id.as_ref(),
+            Some(new_profile_id)
+        );
+        assert_eq!(
+            out.connections[1].params.credential_profile_id.as_ref(),
+            Some(new_profile_id)
+        );
+        assert_eq!(out.credential_profile_secrets.len(), 1);
+        assert_eq!(
+            out.credential_profile_secrets.get(new_profile_id),
+            Some(&"shared-password".to_string())
+        );
+    }
+
+    #[test]
     fn apply_remaps_linked_ssh_to_fresh_id() {
         let mut c = conn("c1", "Prod", "h", "app", None);
         c.params.ssh_enabled = Some(true);
@@ -392,6 +561,7 @@ mod tests {
             key_passphrase: None,
             allow_passphrase_prompt: None,
             save_in_keychain: Some(false),
+            jump_host_id: None,
         });
 
         let out = apply(&p, &[res(0, "import")], &[]);
@@ -402,5 +572,107 @@ mod tests {
             out.connections[0].params.ssh_connection_id.as_ref(),
             Some(new_ssh_id)
         );
+    }
+
+    #[test]
+    fn apply_remaps_ssh_jump_host_chain_with_fresh_ids() {
+        let mut c = conn("c1", "db", "db.internal", "app", None);
+        c.params.ssh_connection_id = Some("ssh-target".into());
+        let mut p = payload(vec![], vec![c]);
+        p.ssh_connections.push(SshConnection {
+            id: "ssh-bastion".into(),
+            name: "bastion".into(),
+            host: "bastion.internal".into(),
+            port: 22,
+            user: "deploy".into(),
+            auth_type: Some("password".into()),
+            password: None,
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: None,
+            save_in_keychain: Some(false),
+            jump_host_id: None,
+        });
+        p.ssh_connections.push(SshConnection {
+            id: "ssh-target".into(),
+            name: "target".into(),
+            host: "db-gate.internal".into(),
+            port: 22,
+            user: "deploy".into(),
+            auth_type: Some("password".into()),
+            password: None,
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: None,
+            save_in_keychain: Some(false),
+            jump_host_id: Some("ssh-bastion".into()),
+        });
+
+        let out = apply(&p, &[res(0, "import")], &[]);
+        assert_eq!(out.ssh_connections.len(), 2);
+        let imported_bastion = out
+            .ssh_connections
+            .iter()
+            .find(|s| s.name == "bastion")
+            .unwrap();
+        let imported_target = out
+            .ssh_connections
+            .iter()
+            .find(|s| s.name == "target")
+            .unwrap();
+        assert_ne!(imported_bastion.id, "ssh-bastion");
+        assert_ne!(imported_target.id, "ssh-target");
+        assert_eq!(
+            imported_target.jump_host_id.as_deref(),
+            Some(imported_bastion.id.as_str())
+        );
+        assert_eq!(
+            out.connections[0].params.ssh_connection_id.as_deref(),
+            Some(imported_target.id.as_str())
+        );
+    }
+
+    #[test]
+    fn apply_normalizes_padded_jump_host_id_and_preserves_over_limit_chain_for_validation() {
+        let mut c = conn("c1", "db", "db.internal", "app", None);
+        c.params.ssh_connection_id = Some("  ssh-6  ".into());
+        let mut p = payload(vec![], vec![c]);
+        // Build a 6-hop chain (7 profiles: ssh-0 <- ssh-1 <- ... <- ssh-6) with padded jump IDs.
+        for idx in 0..=6 {
+            p.ssh_connections.push(SshConnection {
+                id: format!("ssh-{idx}"),
+                name: format!("hop-{idx}"),
+                host: format!("hop-{idx}.internal"),
+                port: 22,
+                user: "deploy".into(),
+                auth_type: Some("password".into()),
+                password: None,
+                key_file: None,
+                key_passphrase: None,
+                allow_passphrase_prompt: None,
+                save_in_keychain: Some(false),
+                jump_host_id: (idx > 0).then(|| format!("  ssh-{}  ", idx - 1)),
+            });
+        }
+
+        let out = apply(&p, &[res(0, "import")], &[]);
+        assert_eq!(out.ssh_connections.len(), 7);
+        let target_id = out.connections[0]
+            .params
+            .ssh_connection_id
+            .as_deref()
+            .unwrap();
+        let target = out
+            .ssh_connections
+            .iter()
+            .find(|s| s.id == target_id)
+            .unwrap();
+        let err = crate::application::tunnels::resolve_ssh_jump_chain(
+            Some(&target.id),
+            target.jump_host_id.as_deref(),
+            &out.ssh_connections,
+        )
+        .unwrap_err();
+        assert!(err.contains("cannot exceed"), "unexpected error: {err}");
     }
 }
