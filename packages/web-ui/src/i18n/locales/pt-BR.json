@@ -1697,6 +1697,7 @@
     "sshPasswordPlaceholder": "Digite a senha SSH",
     "sshKeyFile": "Arquivo de Chave SSH (Opcional)",
     "sshKeyFilePlaceholder": "/caminho/para/id_rsa",
+    "sshKeyFileVarsHint": "As variáveis de ambiente são resolvidas ao conectar: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Use ~ para que o caminho funcione em qualquer máquina.",
     "sshKeyPassphrase": "Frase-senha da Chave SSH (Opcional)",
     "sshKeyPassphrasePlaceholder": "Digite a frase-senha da chave se estiver criptografada",
     "allowSshPrompt": "Permitir prompt de senha/PIN SSH",

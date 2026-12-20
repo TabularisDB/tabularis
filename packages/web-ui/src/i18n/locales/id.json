@@ -1708,6 +1708,7 @@
     "sshPasswordPlaceholder": "Masukkan kata sandi SSH",
     "sshKeyFile": "File Kunci SSH (Opsional)",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "Variabel lingkungan diselesaikan saat terhubung: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Gunakan ~ agar path berfungsi di setiap mesin.",
     "sshKeyPassphrase": "Passphrase Kunci SSH (Opsional)",
     "sshKeyPassphrasePlaceholder": "Masukkan passphrase kunci jika terenkripsi",
     "allowSshPrompt": "Izinkan prompt kata sandi/PIN SSH",

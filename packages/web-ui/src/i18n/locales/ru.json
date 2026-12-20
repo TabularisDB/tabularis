@@ -1646,6 +1646,7 @@
     "sshPasswordPlaceholder": "Введите SSH-пароль",
     "sshKeyFile": "SSH-ключ (необязательно)",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "Переменные окружения подставляются при подключении: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Используйте ~, чтобы путь работал на любой машине.",
     "sshKeyPassphrase": "Пароль SSH-ключа (необязательно)",
     "sshKeyPassphrasePlaceholder": "Введите пароль, если ключ зашифрован",
     "allowSshPrompt": "Разрешить запрос пароля/PIN-кода SSH",

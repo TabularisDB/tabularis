@@ -1649,6 +1649,7 @@
     "sshPasswordPlaceholder": "SSH-Passwort eingeben",
     "sshKeyFile": "SSH-Schlüsseldatei (optional)",
     "sshKeyFilePlaceholder": "/pfad/zu/id_rsa",
+    "sshKeyFileVarsHint": "Umgebungsvariablen werden beim Verbinden aufgelöst: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Mit ~ funktioniert der Pfad auf jedem Rechner.",
     "sshKeyPassphrase": "Passphrase für SSH-Schlüssel (optional)",
     "sshKeyPassphrasePlaceholder": "Passphrase eingeben, falls der Schlüssel verschlüsselt ist",
     "allowSshPrompt": "SSH-Passwort/PIN-Eingabeaufforderung erlauben",

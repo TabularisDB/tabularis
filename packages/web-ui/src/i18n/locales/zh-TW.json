@@ -1712,6 +1712,7 @@
     "sshPasswordPlaceholder": "輸入 SSH 密碼",
     "sshKeyFile": "SSH 金鑰檔案（選用）",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "連線時會解析環境變數：%USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa。使用 ~ 可讓路徑在每台機器上都能運作。",
     "sshKeyPassphrase": "SSH 金鑰密碼（選用）",
     "sshKeyPassphrasePlaceholder": "如果加密請輸入金鑰密碼",
     "allowSshPrompt": "允許 SSH 密碼/PIN 提示",

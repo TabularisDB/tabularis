@@ -1622,6 +1622,7 @@
     "sshPasswordPlaceholder": "输入 SSH 密码",
     "sshKeyFile": "SSH 密钥文件（可选）",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "连接时会解析环境变量：%USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa。使用 ~ 可让路径在每台机器上都有效。",
     "sshKeyPassphrase": "SSH 密钥密码（可选）",
     "sshKeyPassphrasePlaceholder": "如果加密请输入密钥密码",
     "allowSshPrompt": "允许 SSH 密码/PIN 提示",

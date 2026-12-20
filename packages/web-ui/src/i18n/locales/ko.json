@@ -1595,6 +1595,7 @@
     "sshPasswordPlaceholder": "SSH 비밀번호 입력",
     "sshKeyFile": "SSH 키 파일 (선택)",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "환경 변수는 연결할 때 확인됩니다: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. ~를 사용하면 모든 컴퓨터에서 경로가 작동합니다.",
     "sshKeyPassphrase": "SSH 키 암호(선택)",
     "sshKeyPassphrasePlaceholder": "암호화된 경우 키 암호를 입력하세요",
     "allowSshPrompt": "SSH 비밀번호/PIN 입력창 허용",

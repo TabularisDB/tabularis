@@ -1660,6 +1660,7 @@
     "sshPasswordPlaceholder": "SSH パスワードを入力",
     "sshKeyFile": "SSH 鍵ファイル (任意)",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "環境変数は接続時に展開されます: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa。~ を使うとどのマシンでもパスが機能します。",
     "sshKeyPassphrase": "SSH 鍵のパスフレーズ (任意)",
     "sshKeyPassphrasePlaceholder": "鍵が暗号化されている場合はパスフレーズを入力",
     "allowSshPrompt": "SSHパスワード/PINプロンプトを許可する",

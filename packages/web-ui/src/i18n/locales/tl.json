@@ -1676,6 +1676,7 @@
     "sshPasswordPlaceholder": "Ilagay ang SSH password",
     "sshKeyFile": "SSH Key File (Opsyonal)",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "Nire-resolve ang mga environment variable kapag kumokonekta: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Gamitin ang ~ para gumana ang path sa bawat makina.",
     "sshKeyPassphrase": "SSH Key Passphrase (Opsyonal)",
     "sshKeyPassphrasePlaceholder": "Ilagay ang key passphrase kung naka-encrypt",
     "allowSshPrompt": "Payagan ang SSH password/PIN prompt",

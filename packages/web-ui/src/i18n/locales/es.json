@@ -1680,6 +1680,7 @@
     "sshPasswordPlaceholder": "Ingresa la contraseña SSH",
     "sshKeyFile": "Archivo de Clave SSH (Opcional)",
     "sshKeyFilePlaceholder": "/ruta/a/id_rsa",
+    "sshKeyFileVarsHint": "Las variables de entorno se resuelven al conectar: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Usa ~ para que la ruta funcione en cualquier equipo.",
     "sshKeyPassphrase": "Frase de Paso de Clave SSH (Opcional)",
     "sshKeyPassphrasePlaceholder": "Ingresa la frase de paso si la clave está cifrada",
     "allowSshPrompt": "Permitir solicitud de contraseña/PIN de SSH",

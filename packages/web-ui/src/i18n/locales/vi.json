@@ -1706,6 +1706,7 @@
     "sshPasswordPlaceholder": "Nhập mật khẩu SSH",
     "sshKeyFile": "Tệp SSH key (không bắt buộc)",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "Biến môi trường được phân giải khi kết nối: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Dùng ~ để đường dẫn hoạt động trên mọi máy.",
     "sshKeyPassphrase": "Passphrase của SSH key (không bắt buộc)",
     "sshKeyPassphrasePlaceholder": "Nhập passphrase nếu key được mã hóa",
     "allowSshPrompt": "Cho phép hỏi mật khẩu/PIN SSH",

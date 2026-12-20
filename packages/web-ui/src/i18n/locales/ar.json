@@ -1743,6 +1743,7 @@
     "sshPasswordPlaceholder": "أدخل كلمة مرور SSH",
     "sshKeyFile": "ملف مفتاح SSH (اختياري)",
     "sshKeyFilePlaceholder": "/path/to/id_rsa",
+    "sshKeyFileVarsHint": "تُستبدل متغيرات البيئة عند الاتصال: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. استخدم ~ ليعمل المسار على كل جهاز.",
     "sshKeyPassphrase": "عبارة مرور مفتاح SSH (اختياري)",
     "sshKeyPassphrasePlaceholder": "أدخل عبارة مرور المفتاح إذا كان مشفَّرًا",
     "allowSshPrompt": "السماح بطلب كلمة مرور/رمز PIN لـ SSH",

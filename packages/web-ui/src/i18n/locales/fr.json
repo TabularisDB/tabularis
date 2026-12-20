@@ -1683,6 +1683,7 @@
     "sshPasswordPlaceholder": "Saisir le mot de passe SSH",
     "sshKeyFile": "Fichier de clé SSH (optionnel)",
     "sshKeyFilePlaceholder": "/chemin/vers/id_rsa",
+    "sshKeyFileVarsHint": "Les variables d’environnement sont résolues à la connexion : %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Utilisez ~ pour que le chemin fonctionne sur chaque machine.",
     "sshKeyPassphrase": "Phrase secrète de clé SSH (optionnel)",
     "sshKeyPassphrasePlaceholder": "Saisissez la phrase secrète si la clé est chiffrée",
     "allowSshPrompt": "Autoriser l'invite de mot de passe/PIN SSH",
