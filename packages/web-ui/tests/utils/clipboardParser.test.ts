@@ -45,6 +45,51 @@ describe('TSV parsing', () => {
         const result = parseClipboardText('id\tid\tid\n1\t2\t3');
         expect(result.headers).toEqual(['id', 'id_1', 'id_2']);
     });
+
+    it('preserves quoted TSV whitespace and boundary line breaks', () => {
+        const input = 'id\tnote\n1\t"  red  "\n2\t"   "\n3\t"blue\n"';
+        const result = parseClipboardText(input, 'tsv');
+        expect(result.rows).toEqual([
+            ['1', '  red  '],
+            ['2', '   '],
+            ['3', 'blue\n'],
+        ]);
+    });
+
+    it('preserves quoted TSV fields with CRLF boundaries', () => {
+        const input = 'id\tnote\r\n1\t"  red  "\r\n2\t"blue\r\n"';
+        const result = parseClipboardText(input, 'tsv');
+        expect(result.rows).toEqual([
+            ['1', '  red  '],
+            ['2', 'blue\r\n'],
+        ]);
+    });
+
+    it('keeps embedded tabs and doubled quotes in quoted TSV fields', () => {
+        const result = parseClipboardText('id\tnote\n1\t"a\tb ""x"" c"', 'tsv');
+        expect(result.rows).toEqual([['1', 'a\tb "x" c']]);
+    });
+
+    it('detects quoted TSV fields automatically and keeps them through header toggling', () => {
+        const input = 'id\tnote\n1\t"  red  "\n2\t"   "\n3\t"blue\n"';
+        const auto = parseClipboardText(input);
+        expect(auto.format).toBe('tsv');
+        expect(auto.rows).toEqual([
+            ['1', '  red  '],
+            ['2', '   '],
+            ['3', 'blue\n'],
+        ]);
+        const toggled = reParseWithHeaderOption(input, true, auto);
+        expect(toggled.rows).toEqual(auto.rows);
+    });
+
+    it('still trims unquoted TSV fields and skips blank lines', () => {
+        const result = parseClipboardText('id\tnote\n1\t  red  \n\n2\t', 'tsv');
+        expect(result.rows).toEqual([
+            ['1', 'red'],
+            ['2', ''],
+        ]);
+    });
 });
 
 describe('JSON parsing', () => {

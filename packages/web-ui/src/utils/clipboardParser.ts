@@ -79,30 +79,36 @@ function parseTsv(text: string): string[][] {
     const rows: string[][] = [];
     let cells: string[] = [];
     let current = '';
+    let quotedField = false;
     // Strip only surrounding line breaks: a leading or trailing tab is an empty
     // cell (a range copied with an empty top-left cell starts with one), and
     // trimming it would shift that row's cells one column to the left.
     const input = text.replace(/^[\r\n]+|[\r\n]+$/g, '');
+    const finishCell = () => {
+        // Whitespace inside a quoted field is data the user copied, not padding.
+        cells.push(quotedField ? current : current.trim());
+        current = '';
+        quotedField = false;
+    };
     for (let i = 0; i < input.length; i++) {
         const ch = input[i];
         const quoted = ch === '"' && current === '' ? readQuotedTsvField(input, i) : null;
         if (quoted) {
             current = quoted.text;
+            quotedField = true;
             i = quoted.end - 1;
         } else if (ch === '\t') {
-            cells.push(current.trim());
-            current = '';
+            finishCell();
         } else if (ch === '\n' || ch === '\r') {
             if (ch === '\r' && input[i + 1] === '\n') i++;
-            cells.push(current.trim());
+            finishCell();
             rows.push(cells);
             cells = [];
-            current = '';
         } else {
             current += ch;
         }
     }
-    cells.push(current.trim());
+    finishCell();
     rows.push(cells);
     return rows;
 }
@@ -174,8 +180,14 @@ function parseCsv(text: string): string[][] {
 }
 
 function nonEmptyRows(rows: string[][], format: ClipboardFormat): string[][] {
-    // parseCsv already trimmed unquoted fields. Remaining whitespace is data.
-    return rows.filter((row) => row.some((cell) => (format === 'csv' ? cell : cell.trim()) !== ''));
+    // parseCsv and parseTsv already trim unquoted fields, and a quoted
+    // whitespace-only cell is data. For the other formats a trim keeps
+    // whitespace-only lines skippable.
+    const cellKeepsRow =
+        format === 'csv' || format === 'tsv'
+            ? (cell: string) => cell !== ''
+            : (cell: string) => cell.trim() !== '';
+    return rows.filter((row) => row.some(cellKeepsRow));
 }
 
 function jsonRowFields(row: Node): Record<string, Node> {
