@@ -283,6 +283,7 @@ fn ai_access(cmd: AiRpcCommand) -> TenantAccess {
         | AiRpcCommand::CheckKeyStatus
         | AiRpcCommand::GetModels
         | AiRpcCommand::GenerateQuery
+        | AiRpcCommand::CancelGeneration
         | AiRpcCommand::CompleteInline
         | AiRpcCommand::CancelInline
         | AiRpcCommand::ExplainQuery

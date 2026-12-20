@@ -2,6 +2,7 @@ use crate::credential_cache::CredentialCache;
 use crate::runtime::RuntimeContext;
 
 pub mod inline;
+pub(crate) mod requests;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;

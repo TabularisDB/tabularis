@@ -145,6 +145,11 @@ interface SelectActionMenu {
 
 interface SelectCommonProps {
     id?: string;
+    /** A native modal dialog makes portals outside the dialog inert. */
+    portalTarget?: HTMLElement | null;
+    /** A compact trigger can show the selected item's icon. Keep its full name in ariaLabel. */
+    triggerIcon?: ReactNode;
+    optionIcon?: (value: string) => ReactNode;
     ariaLabel?: string;
     value: string | null;
     onChange: (value: string) => void;
@@ -181,6 +186,9 @@ type SelectProps = SelectCommonProps &
 
 export const Select = ({
     id,
+    portalTarget,
+    triggerIcon,
+    optionIcon,
     ariaLabel,
     value,
     options,
@@ -668,6 +676,7 @@ export const Select = ({
                                           ))}
                                       </span>
                                   )}
+                                  {optionIcon?.(option)}
                                   <span
                                       className={clsx(
                                           'min-w-0 flex-1',
@@ -725,7 +734,7 @@ export const Select = ({
             <button
                 id={id}
                 aria-label={ariaLabel}
-                title={actionMenu ? ariaLabel : undefined}
+                title={actionMenu || triggerIcon ? ariaLabel : undefined}
                 aria-describedby={ariaDescribedBy}
                 // Spread so the invalid state reaches assistive tech: the native
                 // select this replaced exposed it, and jsx-a11y does not list
@@ -763,17 +772,19 @@ export const Select = ({
                     actionMenu.icon
                 ) : (
                     <>
-                        <span
-                            className={clsx(
-                                'truncate',
-                                !hasValue && 'text-muted',
-                                hasError && 'text-accent-error',
-                            )}
-                        >
-                            {hasValue ? getLabel(value) : placeholder}
-                        </span>
+                        {triggerIcon ?? (
+                            <span
+                                className={clsx(
+                                    'truncate',
+                                    !hasValue && 'text-muted',
+                                    hasError && 'text-accent-error',
+                                )}
+                            >
+                                {hasValue ? getLabel(value) : placeholder}
+                            </span>
+                        )}
                         <ChevronDown
-                            size={style.chevron}
+                            size={triggerIcon ? 14 : style.chevron}
                             aria-hidden="true"
                             className={clsx(
                                 'shrink-0',
@@ -789,7 +800,7 @@ export const Select = ({
                 )}
             </button>
 
-            {dropdown && createPortal(dropdown, document.body)}
+            {dropdown && createPortal(dropdown, portalTarget ?? document.body)}
         </div>
     );
 };

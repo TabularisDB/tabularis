@@ -21,13 +21,53 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         },
         environment: 'development',
     });
-    const prompts: string[] = [];
+    const prompts: Array<{provider: string; model: string; prompt: string}> = [];
     let executions = 0;
+    const providers = ['ollama', 'second', 'unconfigured'].map((id) => ({
+        id,
+        name: id === 'ollama' ? 'Ollama' : id,
+        settings: [],
+        ai_assistant: {authentication: id === 'ollama' ? 'none' : 'api-key', default_models: []},
+    }));
+    await page.route('**/rpc/get_ai_providers', (route) =>
+        route.fulfill({json: {ok: true, data: {providers, pendingMigration: []}}}),
+    );
+    await page.route('**/rpc/get_ai_models', (route) =>
+        route.fulfill({
+            json: {
+                ok: true,
+                data: {
+                    ollama: ['edit-fixture', 'local'],
+                    second: ['edit-fixture'],
+                    unconfigured: ['hidden'],
+                },
+            },
+        }),
+    );
+    await page.route('**/rpc/check_ai_key_status', (route) =>
+        route.fulfill({
+            json: {
+                ok: true,
+                data: {configured: route.request().postDataJSON().provider === 'second'},
+            },
+        }),
+    );
     page.on('request', (request) => {
         if (/\/rpc\/(?:execute_(?:query|batch)|run_query)/.test(request.url())) executions++;
     });
-    await page.route('**/rpc/generate_ai_query', (route) => {
-        prompts.push(route.request().postData() ?? '');
+    let release!: () => void;
+    const stopped = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let firstRequestId = '';
+    await page.route('**/rpc/generate_ai_query', async (route) => {
+        const {requestId, req} = route.request().postDataJSON();
+        if (!firstRequestId) {
+            firstRequestId = requestId;
+            await stopped;
+            return route.fulfill({json: {ok: true, data: 'SELECT 42;'}});
+        }
+        prompts.push(req);
         return route.fulfill({
             json: {ok: true, data: prompts.length === 1 ? 'SELECT 2;' : 'SELECT 2 AS result;'},
         });
@@ -59,22 +99,55 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         const input = panel.getByRole('textbox');
         await expect(input).toBeFocused();
         await input.fill('Select two instead');
+        await panel.getByRole('button', {name: 'Send request'}).click();
+        await expect.poll(() => firstRequestId).toBeTruthy();
+        const cancel = page.waitForResponse('**/rpc/cancel_ai_generation');
+        await panel.getByRole('button', {name: 'Stop generating'}).press('Enter');
+        const response = await cancel;
+        expect(response.ok()).toBe(true);
+        expect(response.request().postDataJSON()).toEqual({requestId: firstRequestId});
+        release();
+        await expect(input).toBeFocused();
+        await expect(input).toHaveValue('Select two instead');
         await input.press('Enter');
         await expect(panel.getByText('SELECT 2;', {exact: true})).toBeVisible();
+        await expect(panel.getByText('SELECT 42;', {exact: true})).toHaveCount(0);
+        expect(prompts[0]).toMatchObject({provider: 'ollama', model: 'edit-fixture'});
         await input.fill('Alias it as result');
-        await input.press('Enter');
-        await expect(panel.getByText('SELECT 2 AS result;', {exact: true})).toBeVisible();
-        expect(prompts).toHaveLength(2);
-        expect(prompts[0]).toContain('SELECT 1;');
-        expect(prompts[1]).toContain('SELECT 2;');
-        expect(prompts.join('')).not.toContain('untouched');
-        expect(await editorValue()).toBe(original);
 
-        // A narrow pane must preserve the draft and make the controls reachable.
+        // A native dialog must keep the searchable menu inside the focus trap.
         await page.setViewportSize({width: 390, height: 750});
         const dialog = page.getByRole('dialog', {name: 'Edit selection with AI'});
-        await expect(dialog.getByRole('textbox')).toBeFocused();
+        const draft = dialog.getByRole('textbox');
+        await expect(draft).toBeFocused();
+        await expect(draft).toHaveValue('Alias it as result');
+        const picker = dialog.getByRole('button', {name: /Chat model/});
+        await picker.press('Enter');
+        const search = dialog.getByRole('combobox');
+        await expect(search).toBeFocused();
+        await expect(dialog.getByRole('option')).toHaveCount(3);
+        await expect(dialog.getByRole('option', {name: /hidden/})).toHaveCount(0);
+        await search.press('Escape');
+        await expect(picker).toBeFocused();
+        await picker.press('Enter');
+        await search.fill('second');
+        await search.press('Enter');
+        await expect(picker).toHaveAccessibleName(/second · edit-fixture/);
+        await expect(dialog.getByRole('status')).toContainText('second');
+        expect(prompts).toHaveLength(1);
+        await draft.press('Enter');
         await expect(dialog.getByText('SELECT 2 AS result;', {exact: true})).toBeVisible();
+        expect(prompts).toHaveLength(2);
+        expect(prompts[1]).toMatchObject({provider: 'second', model: 'edit-fixture'});
+        expect(await rpc(page, 'get_config')).toMatchObject({
+            aiProvider: 'ollama',
+            aiModel: 'edit-fixture',
+        });
+        expect(prompts[0].prompt).toContain('SELECT 1;');
+        expect(prompts[1].prompt).toContain('SELECT 2;');
+        expect(JSON.stringify(prompts)).not.toContain('untouched');
+        expect(await editorValue()).toBe(original);
+
         await dialog.getByRole('button', {name: 'Replace selection'}).press('Enter');
         await expect(dialog).not.toBeVisible();
         await expect.poll(editorValue).toBe('SELECT 2 AS result;\nSELECT 99 AS untouched;');
@@ -85,6 +158,7 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         await expect.poll(editorValue).toBe(original);
         expect(executions).toBe(before);
     } finally {
+        release();
         await rpc(page, 'save_config', {
             config: {...previous, aiEnabled: previous.aiEnabled ?? false},
         });

@@ -274,6 +274,7 @@ enum AiRpcCommand {
     CheckKeyStatus,
     GetModels,
     GenerateQuery,
+    CancelGeneration,
     CompleteInline,
     CancelInline,
     ExplainQuery,
@@ -2825,6 +2826,7 @@ impl AiRpcCommand {
             "check_ai_key_status" => Self::CheckKeyStatus,
             "get_ai_models" => Self::GetModels,
             "generate_ai_query" => Self::GenerateQuery,
+            "cancel_ai_generation" => Self::CancelGeneration,
             "complete_ai_inline" => Self::CompleteInline,
             "cancel_ai_inline" => Self::CancelInline,
             "explain_ai_query" => Self::ExplainQuery,
@@ -3278,22 +3280,37 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
             }
         }
         AiRpcCommand::GenerateQuery => {
-            let request: AiRequest<crate::ai::AiGenerateRequest> = decode_payload(body)?;
-            AiCommand::GenerateQuery(request.req)
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Generate {
+                req: crate::ai::AiGenerateRequest,
+                request_id: Option<String>,
+            }
+            let request: Generate = decode_payload(body)?;
+            match request.request_id {
+                Some(request_id) => AiCommand::GenerateCancellable {
+                    request: request.req,
+                    request_id,
+                },
+                None => AiCommand::GenerateQuery(request.req),
+            }
         }
         AiRpcCommand::CompleteInline => {
             let request: AiRequest<crate::ai::inline::InlineRequest> = decode_payload(body)?;
             AiCommand::CompleteInline(request.req)
         }
-        AiRpcCommand::CancelInline => {
+        AiRpcCommand::CancelInline | AiRpcCommand::CancelGeneration => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct Cancel {
                 request_id: String,
             }
             let request: Cancel = decode_payload(body)?;
-            AiCommand::CancelInline {
-                request_id: request.request_id,
+            let request_id = request.request_id;
+            if command == AiRpcCommand::CancelGeneration {
+                AiCommand::CancelGeneration { request_id }
+            } else {
+                AiCommand::CancelInline { request_id }
             }
         }
         AiRpcCommand::ExplainQuery => {

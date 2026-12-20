@@ -9,6 +9,17 @@ vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call})
 vi.mock('@/hooks/useSettings', () => ({
     useSettings: () => ({settings: {aiProvider: 'ollama', aiModel: 'test-model'}}),
 }));
+vi.mock('@/hooks/useAiChatModels', () => ({
+    useAiChatModels: () => ({
+        selected: {provider: 'ollama', model: 'test-model', label: 'Ollama · test-model'},
+        value: 'test-model',
+        options: ['test-model'],
+        labels: {},
+        icons: new Map(),
+        choices: new Map(),
+        setOverride: vi.fn(),
+    }),
+}));
 vi.mock('@/utils/sqlHighlight', () => ({useColorizedSql: () => null}));
 vi.unmock('lucide-react');
 
@@ -76,6 +87,7 @@ describe('AiSqlEditPanel', () => {
         send();
         expect(await screen.findByRole('button', {name: 'ai.replaceSelection'})).toBeEnabled();
         expect(call).toHaveBeenLastCalledWith('generate_ai_query', {
+            requestId: expect.any(String),
             req: {
                 model: 'test-model',
                 provider: 'ollama',
@@ -102,6 +114,55 @@ describe('AiSqlEditPanel', () => {
         unmount();
         await act(async () => finish('Table orders'));
         expect(call).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops during schema lookup without sending SQL and keeps the prompt for retry', async () => {
+        let finish!: (schema: string) => void;
+        call.mockReturnValueOnce(
+            new Promise<string>((resolve) => {
+                finish = resolve;
+            }),
+        );
+        const {input, send} = setup();
+        fireEvent.change(input, {target: {value: 'Keep my instruction'}});
+        send();
+        fireEvent.click(screen.getByRole('button', {name: 'ai.stopGeneration'}));
+        expect(input).toHaveFocus();
+        expect(input).toHaveValue('Keep my instruction');
+        await act(async () => finish('Table orders'));
+        expect(call).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancels the matching request and ignores its late response during the next request', async () => {
+        let finish!: (sql: string) => void;
+        let retry!: (sql: string) => void;
+        call.mockResolvedValueOnce('Table orders')
+            .mockReturnValueOnce(
+                new Promise<string>((resolve) => {
+                    finish = resolve;
+                }),
+            )
+            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce('Table orders')
+            .mockReturnValueOnce(
+                new Promise<string>((resolve) => {
+                    retry = resolve;
+                }),
+            );
+        const {input, send, code} = setup();
+        fireEvent.change(input, {target: {value: 'Select two'}});
+        await act(async () => send());
+        const {requestId} = call.mock.calls[1][1];
+        fireEvent.click(screen.getByRole('button', {name: 'ai.stopGeneration'}));
+        expect(call).toHaveBeenLastCalledWith('cancel_ai_generation', {requestId});
+        await act(async () => send());
+        expect(call.mock.calls[4][1].requestId).not.toEqual(requestId);
+        await act(async () => finish('SELECT 1'));
+        expect(screen.getByRole('button', {name: 'ai.stopGeneration'})).toBeEnabled();
+        expect(screen.queryByText('SELECT 1')).not.toBeInTheDocument();
+        await act(async () => retry('SELECT 2'));
+        expect(screen.getByText('SELECT 2')).toBeInTheDocument();
+        expect(code.executeEdits).not.toHaveBeenCalled();
     });
 
     it('blocks stale proposals and returns focus to Monaco on Escape', async () => {

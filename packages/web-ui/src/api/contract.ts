@@ -1653,7 +1653,12 @@ export interface CommandMap {
         AiProviderModels,
         'sensitive'
     >;
-    generate_ai_query: CommandDefinition<{req: AiGenerateRequest}, string, 'sensitive'>;
+    generate_ai_query: CommandDefinition<
+        {req: AiGenerateRequest; requestId?: string},
+        string,
+        'sensitive'
+    >;
+    cancel_ai_generation: CommandDefinition<{requestId: string}, void, 'sensitive'>;
     complete_ai_inline: CommandDefinition<{req: AiInlineRequest}, string, 'sensitive'>;
     cancel_ai_inline: CommandDefinition<{requestId: string}, void, 'sensitive'>;
     explain_ai_query: CommandDefinition<{req: AiExplainRequest}, string, 'sensitive'>;

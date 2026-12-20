@@ -1,8 +1,14 @@
-import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import DOMPurify from 'dompurify';
-import {ArrowUp, Gauge, Loader2, Replace, Sparkles, TextSelect, X} from 'lucide-react';
+import clsx from 'clsx';
+import {ArrowUp, Loader2, Plus, Replace, Sparkles, Square, TextSelect, X} from 'lucide-react';
+import {createRequestId} from '@/api/errors';
+import {AiProviderIcon} from '@/components/icons/AiProviderIcon';
+import {OpenAIIcon} from '@/components/icons/ClientIcons';
 import {useSettings} from '@/hooks/useSettings';
+import {useAiChatModels} from '@/hooks/useAiChatModels';
+import {Select} from '@/components/ui/Select';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {
@@ -29,6 +35,8 @@ interface AiSqlEditPanelProps {
 interface Revision {
     instruction: string;
     sql: string;
+    provider: string;
+    source: string;
 }
 
 function SqlBlock({sql}: {sql: string}) {
@@ -52,6 +60,8 @@ export function AiSqlEditPanel({
     const {t} = useTranslation();
     const client = useTabularisClient();
     const {settings} = useSettings();
+    const models = useAiChatModels();
+    const model = models.selected;
     const [revisions, setRevisions] = useState<Revision[]>([]);
     const [prompt, setPrompt] = useState('');
     const [pending, setPending] = useState(false);
@@ -59,40 +69,65 @@ export function AiSqlEditPanel({
     const [stale, setStale] = useState(false);
     const [focused, setFocused] = useState(false);
     const titleId = useId();
-    const dialog = useRef<HTMLDialogElement>(null);
+    const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
     const input = useRef<HTMLTextAreaElement>(null);
     const transcript = useRef<HTMLDivElement>(null);
-    const active = useRef(true);
+    const active = useRef<{cancel?: () => void} | null>(null);
     const latest = revisions.at(-1);
-    const disabled = pending || stale || !settings.aiProvider;
+    const disabled = pending || stale || !model;
+    const changedProvider = model && model.provider !== (latest?.provider ?? settings.aiProvider);
+    const modelIcon = (provider: string | undefined, size: number) =>
+        provider === 'chatgpt' ? (
+            <span aria-hidden="true">
+                <OpenAIIcon size={size} />
+            </span>
+        ) : (
+            <AiProviderIcon src={provider && models.icons.get(provider)} size={size} />
+        );
+
+    const cancelRequest = useCallback(() => {
+        const request = active.current;
+        // Invalidate immediately, even when Stop races a response or precedes generation.
+        active.current = null;
+        request?.cancel?.();
+    }, []);
 
     useLayoutEffect(() => {
-        const overlay = dialog.current;
-        if (!overlay) return;
-        overlay.showModal();
+        const node = input.current;
+        if (!node) return;
+        node.style.height = 'auto';
+        if (prompt) node.style.height = `${node.scrollHeight}px`;
+    }, [prompt, docked, dialog]);
+
+    useLayoutEffect(() => {
+        if (!dialog) return;
+        dialog.showModal();
         input.current?.focus();
-        return () => overlay.close();
-    }, [docked]);
+        return () => dialog.close();
+    }, [dialog]);
 
     useEffect(() => {
-        active.current = true;
-        const invalidate = () => setStale(true);
+        const invalidate = () => {
+            cancelRequest();
+            setPending(false);
+            setStale(true);
+        };
         const content = selection.editor.onDidChangeModelContent(invalidate);
         const model = selection.editor.onDidChangeModel(invalidate);
         return () => {
-            active.current = false;
+            cancelRequest();
             content.dispose();
             model.dispose();
         };
-    }, [selection]);
+    }, [selection, cancelRequest]);
 
     useEffect(() => {
         const node = transcript.current;
         if (node) node.scrollTop = node.scrollHeight;
-    }, [revisions, pending, error, docked]);
+    }, [revisions, pending, error, docked, dialog]);
 
     const close = () => {
-        dialog.current?.close();
+        dialog?.close();
         onClose();
         selection.editor.focus();
     };
@@ -100,12 +135,14 @@ export function AiSqlEditPanel({
 
     const submit = async () => {
         const instruction = prompt.trim();
-        if (disabled || !instruction || !settings.aiProvider) return;
+        if (disabled || !instruction || !model || active.current) return;
         if (!isCurrentSqlSelection(selection)) {
             setStale(true);
             return;
         }
         input.current?.focus();
+        const request: {cancel?: () => void} = {};
+        active.current = request;
         setPending(true);
         setError('');
         try {
@@ -114,29 +151,42 @@ export function AiSqlEditPanel({
                 ...(database ? {database} : {}),
                 ...(schema ? {schema} : {}),
             });
-            if (!active.current || !isCurrentSqlSelection(selection)) return;
+            if (active.current !== request || !isCurrentSqlSelection(selection)) return;
             // Each follow-up refines the last proposed SQL. Only the original
             // selection is ever a target for applying a revision.
+            const requestId = createRequestId();
+            request.cancel = () => {
+                void client.call('cancel_ai_generation', {requestId}).catch(() => {
+                    // Closing a disconnected session can also close its transport.
+                });
+            };
             const response = await client.call('generate_ai_query', {
+                requestId,
                 req: {
-                    provider: settings.aiProvider,
-                    model: settings.aiModel ?? '',
+                    provider: model.provider,
+                    model: model.model,
                     prompt: buildSqlEditPrompt(latest?.sql ?? selection.sql, instruction, dialect),
                     schema: context,
                 },
             });
-            if (!active.current || !isCurrentSqlSelection(selection)) return;
+            if (active.current !== request || !isCurrentSqlSelection(selection)) return;
             const sql = sqlEditResponse(response);
             if (!sql) {
                 setError(t('ai.emptyResponse'));
                 return;
             }
-            setRevisions([...revisions, {instruction, sql}]);
+            setRevisions([
+                ...revisions,
+                {instruction, sql, provider: model.provider, source: model.label},
+            ]);
             setPrompt('');
         } catch (err) {
-            setError(toErrorMessage(err));
+            if (active.current === request) setError(toErrorMessage(err));
         } finally {
-            setPending(false);
+            if (active.current === request) {
+                active.current = null;
+                setPending(false);
+            }
         }
     };
 
@@ -178,15 +228,18 @@ export function AiSqlEditPanel({
                         </p>
                         <div className="overflow-hidden rounded-lg border border-default">
                             <div className="flex items-center gap-2 border-b border-default px-3 py-2 text-xs font-medium text-secondary">
-                                <Sparkles size={14} className="text-accent" />
-                                {t('ai.suggestion')}
+                                <Sparkles size={14} className="shrink-0 text-accent" />
+                                <span className="shrink-0">{t('ai.suggestion')}</span>
+                                <span className="ml-auto truncate" title={revision.source}>
+                                    {revision.source}
+                                </span>
                             </div>
                             <SqlBlock sql={revision.sql} />
                             {revision === latest && (
                                 <div className="flex justify-end border-t border-default p-2">
                                     <button
                                         type="button"
-                                        disabled={disabled}
+                                        disabled={pending || stale}
                                         onClick={() => {
                                             if (replaceSqlSelection(selection, revision.sql))
                                                 close();
@@ -210,40 +263,55 @@ export function AiSqlEditPanel({
                 )}
             </div>
             <form
-                className="space-y-2 border-t border-default p-3"
+                className="space-y-2 p-3"
                 onSubmit={(event) => {
                     event.preventDefault();
                     void submit();
                 }}
             >
-                {stale || error || !settings.aiProvider ? (
+                {stale || error || (!model && !models.loading) ? (
                     <p
                         role="alert"
                         className="max-h-24 overflow-auto break-words text-xs text-accent-error"
                     >
-                        {stale ? t('ai.staleSelection') : error || t('ai.configRequired')}
+                        {stale
+                            ? t('ai.staleSelection')
+                            : error ||
+                              (models.options.length
+                                  ? t('settings.ai.modelPlaceholder')
+                                  : t('ai.configRequired'))}
                     </p>
                 ) : (
-                    <button
-                        type="button"
-                        disabled={pending || !!prompt.trim()}
-                        onClick={() => {
-                            setPrompt(t('ai.optimizePrompt'));
-                            input.current?.focus();
-                        }}
-                        className="flex items-center gap-1.5 rounded-md border border-default px-2 py-1 text-xs text-secondary enabled:hover:bg-surface-secondary enabled:hover:text-primary disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
-                    >
-                        <Gauge size={14} />
-                        {t('ai.optimize')}
-                    </button>
+                    <div className="flex items-center justify-between gap-2 px-1 text-xs text-secondary">
+                        <button
+                            type="button"
+                            disabled={pending || !!prompt.trim()}
+                            onClick={() => {
+                                setPrompt(t('ai.optimizePrompt'));
+                                input.current?.focus();
+                            }}
+                            className="flex shrink-0 items-center gap-1 rounded-full border border-default px-2 py-1 enabled:hover:bg-surface-secondary enabled:hover:text-primary disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
+                        >
+                            <Plus size={14} />
+                            {t('ai.optimize')}
+                        </button>
+                        <span className="truncate" title={model?.label}>
+                            {model?.label}
+                        </span>
+                    </div>
                 )}
-                <div className="rounded-lg border border-strong bg-base p-2">
+                {changedProvider && !stale && (
+                    <p role="status" className="break-words text-xs text-secondary">
+                        {t('ai.shareSql', {provider: model.name})}
+                    </p>
+                )}
+                <div className="flex items-end gap-1 rounded-3xl border border-strong bg-base py-1.5 pl-3.5 pr-1.5 shadow-sm focus-within:border-focus has-[textarea:focus-visible]:outline has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-focus">
                     <textarea
                         ref={input}
                         autoFocus
                         autoComplete="off"
-                        rows={3}
-                        readOnly={disabled}
+                        rows={1}
+                        readOnly={pending || stale}
                         aria-label={latest ? t('ai.refinePrompt') : t('ai.editPrompt')}
                         aria-keyshortcuts="Enter"
                         placeholder={latest ? t('ai.refinePrompt') : t('ai.editPrompt')}
@@ -260,22 +328,61 @@ export function AiSqlEditPanel({
                                 void submit();
                             }
                         }}
-                        className="block w-full resize-none rounded bg-transparent p-1 text-sm text-primary placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        className="my-auto block max-h-32 min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-1.5 text-sm leading-5 text-primary placeholder:truncate placeholder:text-muted focus-visible:outline-none"
                     />
-                    <div className="mt-2 flex items-center justify-between gap-2">
-                        <span className="truncate px-1 text-xs text-secondary">
-                            {settings.aiModel || settings.aiProvider}
-                        </span>
-                        <button
-                            type="submit"
-                            aria-label={t('ai.send')}
-                            title={t('ai.send')}
-                            disabled={disabled || !prompt.trim()}
-                            className="flex items-center justify-center rounded-md bg-accent-primary p-1.5 text-inverse disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch pointer-coarse:min-w-touch"
-                        >
-                            <ArrowUp size={16} />
-                        </button>
-                    </div>
+                    <Select
+                        portalTarget={dialog}
+                        variant="inline"
+                        className="shrink-0"
+                        triggerIcon={modelIcon(model?.provider, 20)}
+                        optionIcon={(value) => modelIcon(models.choices.get(value)?.provider, 16)}
+                        triggerClassName="h-9 gap-1 rounded-full px-1.5 hover:bg-surface-tertiary pointer-coarse:min-h-touch pointer-coarse:min-w-touch"
+                        ariaLabel={
+                            model ? `${t('ai.chatModel')} · ${model.label}` : t('ai.chatModel')
+                        }
+                        value={models.value}
+                        options={models.options}
+                        labels={models.labels}
+                        searchable
+                        placeholder={
+                            models.loading ? t('common.loading') : t('settings.ai.modelPlaceholder')
+                        }
+                        searchPlaceholder={t('settings.ai.searchPlaceholder')}
+                        noResultsLabel={t('settings.ai.noResults')}
+                        disabled={pending || stale || !models.options.length}
+                        onChange={(value) => {
+                            models.setOverride(value);
+                            setError('');
+                        }}
+                    />
+                    <button
+                        type={pending ? 'button' : 'submit'}
+                        aria-label={pending ? t('ai.stopGeneration') : t('ai.send')}
+                        title={pending ? t('ai.stopGeneration') : t('ai.send')}
+                        onClick={
+                            pending
+                                ? (event) => {
+                                      event.preventDefault();
+                                      cancelRequest();
+                                      setPending(false);
+                                      input.current?.focus();
+                                  }
+                                : undefined
+                        }
+                        disabled={!pending && (disabled || !prompt.trim())}
+                        className={clsx(
+                            'flex size-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch pointer-coarse:min-w-touch',
+                            pending
+                                ? 'bg-accent-error/10 text-accent-error hover:bg-accent-error/15'
+                                : 'bg-accent-primary text-inverse enabled:hover:bg-accent-primary/90 disabled:bg-surface-tertiary disabled:text-muted',
+                        )}
+                    >
+                        {pending ? (
+                            <Square size={15} fill="currentColor" />
+                        ) : (
+                            <ArrowUp size={20} strokeWidth={2.5} />
+                        )}
+                    </button>
                 </div>
             </form>
         </>
@@ -284,7 +391,7 @@ export function AiSqlEditPanel({
     if (!docked) {
         return (
             <dialog
-                ref={dialog}
+                ref={setDialog}
                 aria-modal="true"
                 aria-labelledby={titleId}
                 onCancel={close}
