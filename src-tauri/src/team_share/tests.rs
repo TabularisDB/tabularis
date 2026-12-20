@@ -1156,4 +1156,456 @@ mod local_side {
         assert_eq!(tunnels[2].managed_by.as_deref(), Some("another-source"));
         assert!(!reconcile_k8s_flags(&mut tunnels, &wanted_k8s));
     }
+
+    fn shared_base(ids: &[&str]) -> VaultPayload {
+        payload(
+            ids.iter()
+                .map(|id| entry(id, "db", Some("team-pw"), "T1"))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_shared_connection_missing_here_travels_unchanged_unless_deleted_here() {
+        // The file lost "gone" (a stale copy written over a sync result, say)
+        // but nobody here deleted it: the share must not read that as a
+        // deletion.
+        let local = files(vec![saved("kept", Some(SOURCE_ID))]);
+        let base = shared_base(&["kept", "gone"]);
+
+        let payload = build_payload(
+            &local,
+            &SecretMaps::default(),
+            &base,
+            &LocalRemovals::default(),
+        );
+
+        let carried = payload.entries.iter().find(|e| e.id == "gone").unwrap();
+        assert_eq!(carried, &base.entries[1]);
+        let (merged, _) = merge_payload(&base, &base, &payload, &ctx());
+        assert!(merged.entries.iter().all(|e| !e.deleted));
+    }
+
+    #[test]
+    fn a_shared_connection_deleted_here_is_tombstoned() {
+        let local = files(vec![saved("kept", Some(SOURCE_ID))]);
+        let base = shared_base(&["kept", "gone"]);
+        let mut removals = LocalRemovals::default();
+        removals.record(crate::managed::ManagedKind::Connection, "gone");
+
+        let payload = build_payload(&local, &SecretMaps::default(), &base, &removals);
+
+        assert!(payload.entries.iter().all(|e| e.id != "gone"));
+        let (merged, _) = merge_payload(&base, &base, &payload, &ctx());
+        assert!(merged.entries.iter().any(|e| e.id == "gone" && e.deleted));
+    }
+
+    #[test]
+    fn a_synced_removal_is_forgotten_and_a_newer_one_kept() {
+        let mut removals = LocalRemovals::default();
+        removals.record(crate::managed::ManagedKind::Connection, "a");
+        let synced = removals.clone();
+        removals.record(crate::managed::ManagedKind::SshProfile, "s");
+
+        removals.forget(&synced);
+
+        assert!(removals.connections.is_empty());
+        assert!(removals.ssh.contains("s"));
+    }
+
+    #[test]
+    fn a_shared_profile_brings_its_jump_hosts() {
+        let mut shared = saved("shared", Some(SOURCE_ID));
+        shared.params.ssh_enabled = Some(true);
+        shared.params.ssh_connection_id = Some("inner".to_string());
+        let mut local = files(vec![shared]);
+        let mut inner = ssh_profile("inner", "db-host", None);
+        inner.jump_host_id = Some("middle".to_string());
+        let mut middle = ssh_profile("middle", "hop", None);
+        middle.jump_host_id = Some("outer".to_string());
+        local.ssh = vec![
+            inner,
+            middle,
+            ssh_profile("outer", "bastion", None),
+            ssh_profile("other", "x", None),
+        ];
+
+        let (wanted_ssh, _) = wanted_profiles(&local.connections, &local.ssh);
+
+        assert_eq!(wanted_ssh.len(), 3);
+        assert!(wanted_ssh.contains("outer"));
+        assert!(!wanted_ssh.contains("other"));
+    }
+}
+
+/// Membership changes and syncs against a real vault in a temp directory, with
+/// a sync step that can be made to fail before or after the vault is written.
+mod membership_side {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    use zeroize::Zeroizing;
+
+    use super::{cheap_kdf, entry, params, payload};
+    use crate::credential_cache::CredentialCache;
+    use crate::managed::ManagedKind;
+    use crate::models::{ConnectionsFile, SavedConnection};
+    use crate::persistence;
+    use crate::runtime::events::NoopRuntimeEvents;
+    use crate::runtime::paths::FixedRuntimePaths;
+    use crate::runtime::secrets::RuntimeSecrets;
+    use crate::runtime::RuntimeContext;
+    use crate::team_share::membership::{disable_with, set_connections_shared_with};
+    use crate::team_share::vault::{self, VaultPayload};
+    use crate::team_share::{
+        open_session, sync_session, Session, SyncFailure, SyncReport, TeamShareState, SOURCE_ID,
+    };
+
+    #[derive(Default)]
+    struct MemorySecrets(Mutex<HashMap<String, String>>);
+
+    impl RuntimeSecrets for MemorySecrets {
+        fn get(&self, account: &str) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().get(account).cloned())
+        }
+        fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(account.to_string(), secret.to_string());
+            Ok(())
+        }
+        fn delete(&self, account: &str) -> Result<(), String> {
+            self.0.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        runtime: RuntimeContext,
+        secrets: Arc<MemorySecrets>,
+        cache: CredentialCache,
+        state: TeamShareState,
+        key: Zeroizing<[u8; 32]>,
+        vault_path: PathBuf,
+    }
+
+    impl Fixture {
+        /// A local connection "c1" with its password in the keychain, and an
+        /// unlocked share holding `remote`.
+        fn new(remote: VaultPayload) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let secrets = Arc::new(MemorySecrets::default());
+            let runtime = RuntimeContext::new(
+                Arc::new(FixedRuntimePaths::new(dir.path().into(), dir.path().into())),
+                Arc::new(NoopRuntimeEvents),
+                secrets.clone(),
+            );
+            let mut c1 = saved("c1");
+            c1.params.save_in_keychain = Some(true);
+            secrets.set("c1:db", "local-pw").unwrap();
+            write_connections(
+                &runtime,
+                ConnectionsFile {
+                    connections: vec![c1],
+                    ..Default::default()
+                },
+            );
+
+            let kdf = cheap_kdf();
+            let key = vault::derive_key("master", &kdf).unwrap();
+            let file = vault::create(kdf, &key, &remote).unwrap();
+            let vault_path = dir.path().join("share").join("team.vault");
+            std::fs::create_dir_all(vault_path.parent().unwrap()).unwrap();
+            vault::write(&vault_path, &file).unwrap();
+
+            let state = TeamShareState::default();
+            open_session(&runtime, &state, key.clone(), vault_path.clone(), &file).unwrap();
+            Self {
+                _dir: dir,
+                runtime,
+                secrets,
+                cache: CredentialCache::default(),
+                state,
+                key,
+                vault_path,
+            }
+        }
+
+        fn share(
+            &self,
+            shared: bool,
+            sync: &mut dyn FnMut(
+                &RuntimeContext,
+                &TeamShareState,
+                &mut Session,
+            ) -> Result<SyncReport, SyncFailure>,
+        ) -> Result<(), String> {
+            set_connections_shared_with(
+                &self.runtime,
+                &self.cache,
+                &self.state,
+                vec!["c1".to_string()],
+                shared,
+                sync,
+            )
+            .map(|_| ())
+        }
+
+        fn sync(&self) {
+            let mut session = self.state.session();
+            sync_session(&self.runtime, &self.state, session.as_mut().unwrap()).unwrap();
+        }
+
+        fn local(&self) -> ConnectionsFile {
+            persistence::read_connections_file(&self.runtime.paths.connections_file()).unwrap()
+        }
+
+        fn connection(&self, id: &str) -> Option<SavedConnection> {
+            self.local().connections.into_iter().find(|c| c.id == id)
+        }
+
+        fn remote(&self) -> VaultPayload {
+            let file = vault::read(&self.vault_path).unwrap().unwrap();
+            vault::open_payload(&file, &self.key).unwrap()
+        }
+
+        fn keychain(&self, account: &str) -> Option<String> {
+            self.secrets.get(account).unwrap()
+        }
+    }
+
+    fn saved(id: &str) -> SavedConnection {
+        SavedConnection {
+            id: id.to_string(),
+            name: format!("conn-{id}"),
+            params: params("db", None),
+            group_id: None,
+            sort_order: None,
+            detect_json_in_text_columns: None,
+            appearance: None,
+            tag_ids: None,
+            environment: None,
+            managed: false,
+            plugin_secret_keys: Vec::new(),
+            managed_by: None,
+        }
+    }
+
+    fn write_connections(runtime: &RuntimeContext, file: ConnectionsFile) {
+        let path = runtime.paths.connections_file();
+        persistence::with_connections_file_exclusive(|| {
+            persistence::write_connections_file(&path, &file)
+        })
+        .unwrap();
+    }
+
+    fn fail_before_write(
+        _: &RuntimeContext,
+        _: &TeamShareState,
+        _: &mut Session,
+    ) -> Result<SyncReport, SyncFailure> {
+        Err(SyncFailure {
+            message: "share unreachable".to_string(),
+            vault_written: false,
+        })
+    }
+
+    /// Runs the real sync, so the vault is written, then fails as if the
+    /// local write-back had.
+    fn fail_after_write(
+        runtime: &RuntimeContext,
+        state: &TeamShareState,
+        session: &mut Session,
+    ) -> Result<SyncReport, SyncFailure> {
+        sync_session(runtime, state, session)?;
+        Err(SyncFailure {
+            message: "disk full".to_string(),
+            vault_written: true,
+        })
+    }
+
+    fn remote_entry(fixture: &Fixture, id: &str) -> Option<vault::VaultEntry> {
+        fixture.remote().entries.into_iter().find(|e| e.id == id)
+    }
+
+    #[test]
+    fn sharing_moves_the_password_from_the_keychain_into_the_vault() {
+        let fixture = Fixture::new(VaultPayload::default());
+
+        fixture.share(true, &mut sync_session).unwrap();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by.as_deref(), Some(SOURCE_ID));
+        assert_eq!(c1.params.password, None);
+        let shared = remote_entry(&fixture, "c1").unwrap();
+        assert_eq!(shared.params.password.as_deref(), Some("local-pw"));
+        assert_eq!(fixture.keychain("c1:db"), None);
+    }
+
+    #[test]
+    fn sharing_that_fails_before_the_vault_write_is_undone() {
+        let fixture = Fixture::new(VaultPayload::default());
+
+        let err = fixture.share(true, &mut fail_before_write).unwrap_err();
+
+        assert_eq!(err, "share unreachable");
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by, None);
+        assert_eq!(c1.params.save_in_keychain, Some(true));
+        assert_eq!(fixture.keychain("c1:db").as_deref(), Some("local-pw"));
+        assert!(remote_entry(&fixture, "c1").is_none());
+        assert!(fixture
+            .state
+            .read()
+            .as_ref()
+            .unwrap()
+            .secrets
+            .connections
+            .get("c1")
+            .is_none());
+    }
+
+    #[test]
+    fn sharing_that_fails_after_the_vault_write_stays_shared() {
+        let fixture = Fixture::new(VaultPayload::default());
+
+        fixture.share(true, &mut fail_after_write).unwrap();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by.as_deref(), Some(SOURCE_ID));
+        let shared = remote_entry(&fixture, "c1").unwrap();
+        assert_eq!(shared.params.password.as_deref(), Some("local-pw"));
+        // The vault holds the password, so the keychain copy goes.
+        assert_eq!(fixture.keychain("c1:db"), None);
+    }
+
+    #[test]
+    fn unsharing_that_fails_after_the_vault_write_stays_local() {
+        let fixture = Fixture::new(VaultPayload::default());
+        fixture.share(true, &mut sync_session).unwrap();
+
+        fixture.share(false, &mut fail_after_write).unwrap();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by, None);
+        assert_eq!(c1.params.save_in_keychain, Some(true));
+        assert_eq!(fixture.keychain("c1:db").as_deref(), Some("local-pw"));
+        assert!(remote_entry(&fixture, "c1").unwrap().deleted);
+    }
+
+    #[test]
+    fn unsharing_that_fails_before_the_vault_write_is_undone() {
+        let fixture = Fixture::new(VaultPayload::default());
+        fixture.share(true, &mut sync_session).unwrap();
+
+        fixture.share(false, &mut fail_before_write).unwrap_err();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by.as_deref(), Some(SOURCE_ID));
+        // The share still holds the password: no second copy in the keychain.
+        assert_eq!(fixture.keychain("c1:db"), None);
+        assert!(fixture.state.removals().connections.is_empty());
+        assert!(!remote_entry(&fixture, "c1").unwrap().deleted);
+    }
+
+    #[test]
+    fn a_rollback_keeps_an_edit_made_while_the_sync_ran() {
+        let fixture = Fixture::new(VaultPayload::default());
+        let path = fixture.runtime.paths.connections_file();
+
+        let mut edit_then_fail =
+            |runtime: &RuntimeContext, state: &TeamShareState, session: &mut Session| {
+                persistence::update_connections_file(&path, |file| {
+                    file.connections[0].name = "renamed meanwhile".to_string();
+                    file.connections.push(saved("c2"));
+                    Ok(())
+                })
+                .unwrap();
+                fail_before_write(runtime, state, session)
+            };
+        fixture.share(true, &mut edit_then_fail).unwrap_err();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.name, "renamed meanwhile");
+        assert_eq!(c1.managed_by, None);
+        assert!(fixture.connection("c2").is_some());
+    }
+
+    #[test]
+    fn a_stale_save_does_not_delete_a_shared_connection_for_everyone() {
+        let fixture = Fixture::new(payload(vec![entry("team", "db", Some("pw"), "T1")]));
+        assert!(fixture.connection("team").is_some());
+
+        // A writer holding a copy read before the pull saves it back.
+        write_connections(
+            &fixture.runtime,
+            ConnectionsFile {
+                connections: vec![saved("c1")],
+                ..Default::default()
+            },
+        );
+        fixture.sync();
+
+        assert!(!remote_entry(&fixture, "team").unwrap().deleted);
+        assert!(fixture.connection("team").is_some());
+    }
+
+    #[test]
+    fn a_shared_connection_deleted_here_is_deleted_on_the_share() {
+        let fixture = Fixture::new(payload(vec![entry("team", "db", Some("pw"), "T1")]));
+        let path = fixture.runtime.paths.connections_file();
+        persistence::update_connections_file(&path, |file| {
+            file.connections.retain(|c| c.id != "team");
+            Ok(())
+        })
+        .unwrap();
+        fixture
+            .state
+            .removals()
+            .record(ManagedKind::Connection, "team");
+
+        fixture.sync();
+
+        assert!(remote_entry(&fixture, "team").unwrap().deleted);
+        assert!(fixture.state.removals().connections.is_empty());
+    }
+
+    #[test]
+    fn leaving_with_kept_connections_puts_passwords_in_the_keychain() {
+        // Whoever shared it chose not to use the keychain; this machine must
+        // still not write the team's password into its file.
+        let mut team = entry("team", "db", Some("team-pw"), "T1");
+        team.params.save_in_keychain = Some(false);
+        let fixture = Fixture::new(payload(vec![team]));
+
+        disable_with(&fixture.runtime, &fixture.cache, &fixture.state, true).unwrap();
+
+        let kept = fixture.connection("team").unwrap();
+        assert_eq!(kept.managed_by, None);
+        assert_eq!(kept.params.password, None);
+        assert_eq!(kept.params.save_in_keychain, Some(true));
+        assert_eq!(fixture.keychain("team:db").as_deref(), Some("team-pw"));
+        assert!(fixture.state.read().is_none());
+    }
+
+    #[test]
+    fn locking_clears_the_credentials() {
+        let fixture = Fixture::new(VaultPayload::default());
+
+        crate::team_share::lock_with(&fixture.state);
+
+        assert!(fixture.state.read().is_none());
+        assert!(fixture.state.session().is_none());
+    }
+}
+
+#[test]
+fn a_command_never_prints_the_master_password() {
+    let command = super::TeamShareCommand::Unlock {
+        master_password: zeroize::Zeroizing::new("hunter2".to_string()),
+    };
+    assert!(!format!("{command:?}").contains("hunter2"));
 }

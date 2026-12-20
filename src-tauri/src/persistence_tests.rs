@@ -328,4 +328,87 @@ mod tests {
         assert!(stored.contains("location"));
         assert!(stored.contains("EU"));
     }
+
+    #[test]
+    fn concurrent_updates_all_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    crate::persistence::update_connections_file(path, |file| {
+                        let mut connection = connection_with_secret(true);
+                        connection.id = format!("conn-{n}");
+                        file.connections.push(connection);
+                        Ok(())
+                    })
+                    .unwrap();
+                });
+            }
+        });
+
+        let stored = load_connections_file(&path).unwrap();
+        assert_eq!(stored.connections.len(), 8);
+    }
+
+    #[test]
+    fn a_write_bumps_the_generation_of_that_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let other = dir.path().join("other.json");
+        let before = crate::persistence::file_generation(&path);
+
+        crate::persistence::update_connections_file(&path, |_| Ok(())).unwrap();
+
+        assert_eq!(crate::persistence::file_generation(&path), before + 1);
+        assert_eq!(crate::persistence::file_generation(&other), 0);
+    }
+
+    #[test]
+    fn a_managed_connection_is_written_without_its_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let mut connection = connection_with_secret(false);
+        connection.managed_by = Some("team-share".to_string());
+
+        crate::persistence::update_connections_file(&path, |file| {
+            file.connections.push(connection);
+            Ok(())
+        })
+        .unwrap();
+
+        let stored = std::fs::read_to_string(&path).unwrap();
+        assert!(!stored.contains("db-secret"));
+        assert!(!stored.contains("ssh-secret"));
+        assert!(stored.contains("team-share"));
+    }
+
+    #[test]
+    fn a_managed_ssh_profile_is_written_without_its_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ssh_connections.json");
+        let profile = crate::models::SshConnection {
+            id: "ssh-1".to_string(),
+            name: "bastion".to_string(),
+            host: "bastion".to_string(),
+            port: 22,
+            user: "ops".to_string(),
+            auth_type: None,
+            password: Some("ssh-secret".to_string()),
+            key_file: None,
+            key_passphrase: Some("key-secret".to_string()),
+            allow_passphrase_prompt: None,
+            save_in_keychain: Some(false),
+            jump_host_id: None,
+            managed_by: Some("team-share".to_string()),
+        };
+
+        crate::persistence::write_ssh_connections_file(&path, &[profile]).unwrap();
+
+        let stored = crate::persistence::load_ssh_connections_file(&path).unwrap();
+        assert_eq!(stored[0].password, None);
+        assert_eq!(stored[0].key_passphrase, None);
+        assert_eq!(stored[0].managed_by.as_deref(), Some("team-share"));
+    }
 }
