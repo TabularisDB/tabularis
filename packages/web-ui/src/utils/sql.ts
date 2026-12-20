@@ -357,7 +357,8 @@ export function extractTableName(sql: string, expectedSchema?: string | null): s
 
     // Only a FROM at the top level of the statement names the table; a FROM
     // inside a function call such as EXTRACT(YEAR FROM x) does not.
-    const fromRe = /(?<![\p{L}\p{N}_$])FROM(?![\p{L}\p{N}_$])/giu;
+    const ident = '[\\p{L}\\p{M}\\p{N}_$]';
+    const fromRe = new RegExp(`(?<!${ident})FROM(?!${ident})`, 'giu');
     let fromEnd = -1;
     for (const m of masked.matchAll(fromRe)) {
         if (depths[m.index] === 0) {
@@ -367,17 +368,52 @@ export function extractTableName(sql: string, expectedSchema?: string | null): s
     }
     if (fromEnd < 0) return null;
 
+    // A single edit source only: reject a derived table, a function source
+    // or a comma-separated source list anywhere in the top-level FROM clause.
+    const clauseRe =
+        /(?<![\p{L}\p{M}\p{N}_$])(WHERE|GROUP|HAVING|ORDER|LIMIT|OFFSET|FETCH|WINDOW|FOR|UNION|INTERSECT|EXCEPT)(?![\p{L}\p{M}\p{N}_$])/giu;
+    clauseRe.lastIndex = fromEnd;
+    let clauseEnd = masked.length;
+    for (let m = clauseRe.exec(masked); m; m = clauseRe.exec(masked)) {
+        if (depths[m.index] === 0) {
+            clauseEnd = m.index;
+            break;
+        }
+    }
+    for (let i = fromEnd; i < clauseEnd; i += 1) {
+        const c = masked[i];
+        if (c === ',' || c === '(' || depths[i] > 0) return null;
+    }
+
     // Match an optionally schema-qualified identifier. Each identifier can be
     // quoted independently, for example `Ops`.`Addresses` or Ops.Addresses.
-    // Unquoted names may contain any Unicode letter or digit.
-    const nameRe =
-        /\s+(?:(?:`([^`]+)`|"([^"]+)"|'([^']+)'|([\p{L}\p{N}_$]+))\s*\.\s*)?(?:`([^`]+)`|"([^"]+)"|'([^']+)'|([\p{L}\p{N}_$]+))/uy;
+    // A doubled quote inside a quoted name is an escaped quote. Unquoted names
+    // may contain any Unicode letter, combining mark or digit.
+    const nameRe = new RegExp(
+        '\\s+(?:(?:`((?:[^`]|``)+)`|"((?:[^"]|"")+)"|\'((?:[^\']|\'\')+)\'|(' +
+            ident +
+            '+))\\s*\\.\\s*)?' +
+            '(?:`((?:[^`]|``)+)`|"((?:[^"]|"")+)"|\'((?:[^\']|\'\')+)\'|(' +
+            ident +
+            '+))',
+        'uy',
+    );
     nameRe.lastIndex = fromEnd;
     const fromMatch = nameRe.exec(blanked);
     if (!fromMatch) return null;
 
-    const schema = fromMatch[1] ?? fromMatch[2] ?? fromMatch[3] ?? fromMatch[4];
-    const table = fromMatch[5] ?? fromMatch[6] ?? fromMatch[7] ?? fromMatch[8];
+    const unquote = (value: string | undefined, quote: string): string | undefined =>
+        value?.split(quote + quote).join(quote);
+    const schema =
+        unquote(fromMatch[1], '`') ??
+        unquote(fromMatch[2], '"') ??
+        unquote(fromMatch[3], "'") ??
+        fromMatch[4];
+    const table =
+        unquote(fromMatch[5], '`') ??
+        unquote(fromMatch[6], '"') ??
+        unquote(fromMatch[7], "'") ??
+        fromMatch[8];
     if (!table) return null;
 
     if (schema && schema !== expectedSchema) return null;

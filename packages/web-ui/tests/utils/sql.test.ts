@@ -191,6 +191,30 @@ describe('sql utils', () => {
             expect(extractTableName(sql)).toBe(expected);
         });
 
+        it.each([
+            'SELECT * FROM a, b',
+            'SELECT * FROM a x, (SELECT id FROM y) z WHERE 1 = 1',
+            'SELECT * FROM a, LATERAL f(a.id) g',
+            'SELECT * FROM generate_series(1, 3)',
+        ])('should return null for more than one source: %s', (sql) => {
+            expect(extractTableName(sql)).toBeNull();
+        });
+
+        it('should keep a single source with an alias, filter or ordering', () => {
+            expect(
+                extractTableName('SELECT * FROM users u WHERE u.id IN (1, 2) ORDER BY u.id'),
+            ).toBe('users');
+            expect(extractTableName('SELECT * FROM users LIMIT 10')).toBe('users');
+        });
+
+        it('should read the whole name, including combining marks and doubled quotes', () => {
+            expect(extractTableName('SELECT * FROM cafe\u0301')).toBe('cafe\u0301');
+            expect(extractTableName('SELECT * FROM "a""b"')).toBe('a"b');
+            expect(extractTableName('SELECT * FROM `a``b`')).toBe('a`b');
+            expect(extractTableName('SELECT * FROM "a"" JOIN ""b"')).toBe('a" JOIN "b');
+            expect(extractTableName('SELECT * FROM "O""ps"."t"', 'O"ps')).toBe('t');
+        });
+
         it('should still return null when a keyword is outside strings', () => {
             expect(
                 extractTableName("SELECT * FROM a JOIN b ON a.id = b.id WHERE x = 'y'"),
