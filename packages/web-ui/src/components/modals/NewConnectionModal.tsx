@@ -4696,12 +4696,17 @@ export const NewConnectionModal = ({
                                         )}
                                 </div>
                             </div>
-                            <FieldInput
-                                label={t('newConnection.sshKeyFile')}
-                                value={formData.ssh_key_file}
-                                onChange={(v) => updateSshField('ssh_key_file', v)}
-                                placeholder={t('newConnection.sshKeyFilePlaceholder')}
-                            />
+                            <div className="flex flex-col">
+                                <FieldInput
+                                    label={t('newConnection.sshKeyFile')}
+                                    value={formData.ssh_key_file}
+                                    onChange={(v) => updateSshField('ssh_key_file', v)}
+                                    placeholder={t('newConnection.sshKeyFilePlaceholder')}
+                                />
+                                <span className="text-xs text-muted mt-1">
+                                    {t('newConnection.sshKeyFileVarsHint')}
+                                </span>
+                            </div>
                             <FieldInput
                                 label={t('newConnection.sshKeyPassphrase')}
                                 value={formData.ssh_key_passphrase}

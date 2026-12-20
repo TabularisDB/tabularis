@@ -665,6 +665,7 @@ mod sqlite_round_trip {
                     tag_ids: None,
                     environment: None,
                     managed: false,
+                    managed_by: None,
                 }
             })
             .collect();

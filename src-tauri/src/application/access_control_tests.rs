@@ -14,6 +14,7 @@ fn sample_connection(id: &str, database: DatabaseSelection) -> SavedConnection {
         params,
         plugin_secret_keys: Vec::new(),
         managed: true,
+        managed_by: None,
         group_id: None,
         sort_order: None,
         detect_json_in_text_columns: None,

@@ -200,6 +200,7 @@ fn build_connection(
             .unwrap_or(false);
 
         SshConnection {
+            managed_by: None,
             id: ssh_id,
             name: ssh.host.clone(),
             host: ssh.host.clone(),
@@ -231,6 +232,7 @@ fn build_connection(
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     };
     (saved, ssh_record)
 }

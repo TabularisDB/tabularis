@@ -50,9 +50,9 @@ mod tenant_policy;
 #[path = "rpc_host_commands.rs"]
 mod host_commands;
 use host_commands::{
-    decode_host_settings_command, decode_theme_command, decode_ui_state_command,
-    HostSettingsRpcCommand, ReadSqlFileRequest, ThemeRpcCommand, UiStateRpcCommand,
-    WriteSqlFileRequest,
+    decode_host_settings_command, decode_team_share_command, decode_theme_command,
+    decode_ui_state_command, HostSettingsRpcCommand, ReadSqlFileRequest, TeamShareRpcCommand,
+    ThemeRpcCommand, UiStateRpcCommand, WriteSqlFileRequest,
 };
 
 pub const RPC_DEADLINE_HEADER_NAME: &str = "x-tabularis-deadline-ms";
@@ -192,6 +192,7 @@ enum RpcCommand {
     WriteSqlFile,
     Theme(ThemeRpcCommand),
     HostSettings(HostSettingsRpcCommand),
+    TeamShare(TeamShareRpcCommand),
     UiState(UiStateRpcCommand),
     Connection(ConnectionRpcCommand),
     ConnectionFiles(ConnectionFilesRpcCommand),
@@ -2469,6 +2470,18 @@ impl RpcDispatcher {
                     .await
                     .map_err(InvocationError::Application)
             }
+            RpcCommand::TeamShare(command) => {
+                let command = decode_team_share_command(
+                    command,
+                    body,
+                    &self.access_policy.server_file_browser_roots,
+                )
+                .map_err(InvocationError::InvalidPayload)?;
+                self.application
+                    .execute_team_share_command(context, command)
+                    .await
+                    .map_err(InvocationError::Application)
+            }
             RpcCommand::UiState(command) => {
                 let command = decode_ui_state_command(command, body)
                     .map_err(InvocationError::InvalidPayload)?;
@@ -2538,6 +2551,7 @@ impl RpcCommand {
                 .or_else(|| WriteUnlockRpcCommand::parse(name).map(Self::WriteUnlock))
                 .or_else(|| ThemeRpcCommand::parse(name).map(Self::Theme))
                 .or_else(|| HostSettingsRpcCommand::parse(name).map(Self::HostSettings))
+                .or_else(|| TeamShareRpcCommand::parse(name).map(Self::TeamShare))
                 .or_else(|| UiStateRpcCommand::parse(name).map(Self::UiState)),
         }
     }
@@ -2704,6 +2718,11 @@ impl RpcCommand {
             Self::HostSettings(command) => CommandMetadata {
                 authorization: command.authorization(),
                 application_error_code: "HOST_SETTINGS_COMMAND_FAILED",
+                application_error_status: StatusCode::CONFLICT,
+            },
+            Self::TeamShare(_) => CommandMetadata {
+                authorization: AuthorizationLevel::LocalAdmin,
+                application_error_code: "TEAM_SHARE_COMMAND_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
             Self::UiState(_) => CommandMetadata {

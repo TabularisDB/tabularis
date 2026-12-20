@@ -76,11 +76,15 @@ pub mod keychain_utils;
 pub mod keychain_utils_tests;
 pub mod log_commands;
 pub mod logger;
+pub mod managed;
 pub mod mcp;
 pub mod models;
 #[cfg(test)]
 pub mod models_tests;
 
+pub mod path_vars;
+#[cfg(test)]
+pub mod path_vars_tests;
 pub mod paths; // Added
 #[cfg(test)]
 pub mod paths_tests;

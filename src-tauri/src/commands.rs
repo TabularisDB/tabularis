@@ -406,6 +406,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }
     }
 
@@ -441,6 +442,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         };
 
         // Simulate the pattern used in update_connection after the fix.
@@ -458,6 +460,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         };
 
         let app = updated
@@ -574,6 +577,7 @@ mod tests {
             save_in_keychain: bool,
         ) -> SshConnection {
             SshConnection {
+                managed_by: None,
                 id: id.to_string(),
                 name: "Test".to_string(),
                 host: "localhost".to_string(),
@@ -1389,6 +1393,7 @@ mod tests {
             environment: None,
             plugin_secret_keys: Vec::new(),
             managed: false,
+            managed_by: None,
         }
     }
 

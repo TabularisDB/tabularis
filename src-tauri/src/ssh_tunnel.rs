@@ -232,6 +232,10 @@ impl SshTunnel {
         tcp_host: Option<&str>,
         tcp_port: Option<u16>,
     ) -> Result<Self, String> {
+        // Variables in the key path resolve at use time so the saved profile
+        // stays portable; askpass matches its prompt against the same expansion.
+        let expanded_key_file = ssh_key_file.map(crate::path_vars::expand);
+        let ssh_key_file = expanded_key_file.as_deref();
         let use_system_ssh = should_use_system_ssh(ssh_password, ssh_key_file);
         let connect_host = tcp_host.unwrap_or(ssh_host);
         let connect_port = tcp_port.unwrap_or(ssh_port);
@@ -888,6 +892,8 @@ pub fn test_ssh_connection_with_askpass(
     tcp_host: Option<&str>,
     tcp_port: Option<u16>,
 ) -> Result<String, String> {
+    let expanded_key_file = ssh_key_file.map(crate::path_vars::expand);
+    let ssh_key_file = expanded_key_file.as_deref();
     let use_system_ssh = should_use_system_ssh(ssh_password, ssh_key_file);
     let connect_host = tcp_host.unwrap_or(ssh_host);
     let connect_port = tcp_port.unwrap_or(ssh_port);

@@ -90,6 +90,18 @@ fn classifies_core_command_categories() {
         access(RpcCommand::Operational(OperationalRpcCommand::GetLogs)),
         TenantAccess::DenyFailClosed
     );
+    for name in [
+        "get_team_share_status",
+        "setup_team_share",
+        "unlock_team_share",
+        "lock_team_share",
+        "sync_team_share",
+        "disable_team_share",
+        "set_connections_shared",
+    ] {
+        let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("{name} is not a command"));
+        assert_eq!(access(command), TenantAccess::DenyFailClosed, "{name}");
+    }
 }
 
 #[tokio::test]

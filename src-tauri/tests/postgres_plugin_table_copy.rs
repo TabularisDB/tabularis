@@ -67,6 +67,7 @@ impl tabularis_lib::runtime::secrets::RuntimeSecrets for NoSecrets {
 
 fn saved(id: &str, params: ConnectionParams) -> SavedConnection {
     SavedConnection {
+        managed_by: None,
         id: id.to_string(),
         name: id.to_string(),
         params,

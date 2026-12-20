@@ -264,7 +264,10 @@ impl WebEventBus {
             "update-progress"
             | "update-installing"
             | "server://lifecycle"
-            | "tabularis://open-data-files" => Some(AuthorizationLevel::LocalAdmin),
+            | "tabularis://open-data-files"
+            | "team-share-synced"
+            | "team-share-locked"
+            | "team-share-status" => Some(AuthorizationLevel::LocalAdmin),
             _ => None,
         }
     }

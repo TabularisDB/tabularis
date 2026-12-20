@@ -415,6 +415,7 @@ fn postgres_connection() -> crate::models::SavedConnection {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }
 }
 
