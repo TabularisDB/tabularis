@@ -24,6 +24,7 @@ fn ssh_profile(id: &str, host: &str, password: Option<&str>) -> SshConnection {
         key_passphrase: None,
         allow_passphrase_prompt: None,
         save_in_keychain: Some(true),
+        jump_host_id: None,
         managed_by: None,
     }
 }
@@ -805,7 +806,7 @@ mod local_side {
     use crate::models::{ConnectionsFile, SavedConnection};
     use crate::team_share::local::{
         apply_payload, build_payload, is_team, leave_share, reconcile_k8s_flags, wanted_profiles,
-        LocalFiles, SecretMaps,
+        LocalFiles, LocalRemovals, SecretMaps,
     };
     use crate::team_share::SOURCE_ID;
 
@@ -820,6 +821,8 @@ mod local_side {
             appearance: None,
             tag_ids: None,
             environment: None,
+            managed: false,
+            plugin_secret_keys: Vec::new(),
             managed_by: managed_by.map(str::to_string),
         }
     }
@@ -903,7 +906,12 @@ mod local_side {
             EntrySecrets::from_params(&params("db", Some("team-pw"))),
         );
 
-        let payload = build_payload(&local, &secrets, &VaultPayload::default());
+        let payload = build_payload(
+            &local,
+            &secrets,
+            &VaultPayload::default(),
+            &LocalRemovals::default(),
+        );
 
         assert_eq!(payload.entries.len(), 1);
         assert_eq!(payload.entries[0].id, "shared");
@@ -923,7 +931,12 @@ mod local_side {
         profile.managed_by = Some(SOURCE_ID.to_string());
         local.ssh = vec![profile];
 
-        let payload = build_payload(&local, &SecretMaps::default(), &VaultPayload::default());
+        let payload = build_payload(
+            &local,
+            &SecretMaps::default(),
+            &VaultPayload::default(),
+            &LocalRemovals::default(),
+        );
 
         assert_eq!(payload.ssh_profiles.len(), 1);
         assert_eq!(payload.ssh_profiles[0].profile.managed_by, None);
@@ -1127,7 +1140,7 @@ mod local_side {
         mine.params.k8s_connection_id = Some("k2".to_string());
         let local = files(vec![shared, mine]);
 
-        let (wanted_ssh, wanted_k8s) = wanted_profiles(&local.connections);
+        let (wanted_ssh, wanted_k8s) = wanted_profiles(&local.connections, &local.ssh);
         assert!(wanted_ssh.contains("s1"));
         assert!(wanted_k8s.contains("k1"));
         assert!(!wanted_k8s.contains("k2"));

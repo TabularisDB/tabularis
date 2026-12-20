@@ -2,38 +2,36 @@
 //! under [`super::SOURCE_ID`].
 //!
 //! Lookups read the unlocked secrets and never wait for the shared folder;
-//! local changes are recorded in memory and pushed from a blocking thread.
-
-use tauri::{AppHandle, Manager, Runtime};
+//! local changes are recorded in memory and pushed from a thread of their own.
 
 use crate::managed::{
     ConnectionSource, CredentialProvider, ManagedChange, ManagedKind, TypedSecrets,
 };
 use crate::models::{SavedConnection, SshConnection};
+use crate::runtime::RuntimeContext;
 
 use super::secrets::SshSecrets;
-use super::{request_unlock_prompt, schedule_push, TeamShareState};
+use super::{request_unlock_prompt, schedule_push, state};
 
-/// Zero-sized: everything lives in [`TeamShareState`].
+/// Zero-sized: everything lives in [`super::TeamShareState`].
 pub struct TeamShareSource;
 
-impl<R: Runtime> CredentialProvider<R> for TeamShareSource {
-    fn is_available(&self, app: &AppHandle<R>) -> bool {
-        app.state::<TeamShareState>().read().is_some()
+impl CredentialProvider for TeamShareSource {
+    fn is_available(&self) -> bool {
+        state().is_unlocked()
     }
 
     fn connection_secrets(
         &self,
-        app: &AppHandle<R>,
+        runtime: &RuntimeContext,
         connection: &mut SavedConnection,
     ) -> Result<(), String> {
-        let state = app.state::<TeamShareState>();
-        let unlocked = state.read();
+        let unlocked = state().read();
         let Some(open) = unlocked.as_ref() else {
             drop(unlocked);
             // Ask for the master password instead of leaving the user with a
             // dead end: the prompt is what they actually need at this point.
-            request_unlock_prompt(app, false);
+            request_unlock_prompt(runtime, false);
             return Err(
                 "This connection is shared with your team. Unlock the team share with the master password to use it."
                     .to_string(),
@@ -51,12 +49,15 @@ impl<R: Runtime> CredentialProvider<R> for TeamShareSource {
         }
     }
 
-    fn ssh_secrets(&self, app: &AppHandle<R>, profile: &mut SshConnection) -> Result<(), String> {
-        let state = app.state::<TeamShareState>();
-        let unlocked = state.read();
+    fn ssh_secrets(
+        &self,
+        runtime: &RuntimeContext,
+        profile: &mut SshConnection,
+    ) -> Result<(), String> {
+        let unlocked = state().read();
         let Some(open) = unlocked.as_ref() else {
             drop(unlocked);
-            request_unlock_prompt(app, false);
+            request_unlock_prompt(runtime, false);
             return Err(
                 "This SSH tunnel is shared with your team. Unlock the team share with the master password to use it."
                     .to_string(),
@@ -74,8 +75,8 @@ impl<R: Runtime> CredentialProvider<R> for TeamShareSource {
         }
     }
 
-    fn unavailable_error(&self, app: &AppHandle<R>, kind: ManagedKind) -> String {
-        request_unlock_prompt(app, true);
+    fn unavailable_error(&self, runtime: &RuntimeContext, kind: ManagedKind) -> String {
+        request_unlock_prompt(runtime, true);
         let what = match kind {
             ManagedKind::Connection => "connection",
             ManagedKind::SshProfile => "SSH tunnel",
@@ -87,15 +88,20 @@ impl<R: Runtime> CredentialProvider<R> for TeamShareSource {
     }
 }
 
-impl<R: Runtime> ConnectionSource<R> for TeamShareSource {
+impl ConnectionSource for TeamShareSource {
     fn local_change(
         &self,
-        app: &AppHandle<R>,
+        runtime: &RuntimeContext,
         kind: ManagedKind,
         id: &str,
         change: ManagedChange<'_>,
     ) {
-        let state = app.state::<TeamShareState>();
+        let state = state();
+        if let ManagedChange::Deleted = change {
+            // Recorded whether or not the share is unlocked: this is what lets
+            // the next sync tell a deletion from a copy that went missing.
+            state.removals().record(kind, id);
+        }
         {
             let mut unlocked = state.write();
             let Some(open) = unlocked.as_mut() else {
@@ -150,6 +156,6 @@ impl<R: Runtime> ConnectionSource<R> for TeamShareSource {
                 _ => {}
             }
         }
-        schedule_push(app);
+        schedule_push(runtime);
     }
 }

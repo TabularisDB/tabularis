@@ -1,7 +1,3 @@
-use std::sync::Arc;
-
-use tauri::{AppHandle, Wry};
-
 use super::*;
 use crate::models::{ConnectionParams, ConnectionsFile, SavedConnection, SshConnection};
 
@@ -16,6 +12,8 @@ fn connection(id: &str, managed_by: Option<&str>) -> SavedConnection {
         appearance: None,
         tag_ids: None,
         environment: None,
+        managed: false,
+        plugin_secret_keys: Vec::new(),
         managed_by: managed_by.map(str::to_string),
     }
 }
@@ -33,6 +31,7 @@ fn ssh_profile() -> SshConnection {
         key_passphrase: Some("phrase".to_string()),
         allow_passphrase_prompt: None,
         save_in_keychain: Some(true),
+        jump_host_id: None,
         managed_by: None,
     }
 }
@@ -108,40 +107,10 @@ mod lookup {
         assert!(profile.is_managed());
     }
 
-    /// A source whose methods are never called: only the registry is tested.
-    struct Inert;
-
-    impl CredentialProvider<Wry> for Inert {
-        fn is_available(&self, _: &AppHandle<Wry>) -> bool {
-            unreachable!()
-        }
-        fn connection_secrets(
-            &self,
-            _: &AppHandle<Wry>,
-            _: &mut SavedConnection,
-        ) -> Result<(), String> {
-            unreachable!()
-        }
-        fn ssh_secrets(&self, _: &AppHandle<Wry>, _: &mut SshConnection) -> Result<(), String> {
-            unreachable!()
-        }
-        fn unavailable_error(&self, _: &AppHandle<Wry>, _: ManagedKind) -> String {
-            unreachable!()
-        }
-    }
-
-    impl ConnectionSource<Wry> for Inert {
-        fn local_change(&self, _: &AppHandle<Wry>, _: ManagedKind, _: &str, _: ManagedChange<'_>) {
-            unreachable!()
-        }
-    }
-
     #[test]
-    fn the_registry_answers_only_for_registered_ids() {
-        let registry = ManagedRegistry::<Wry>::default().with("team-share", Arc::new(Inert));
-
-        assert!(registry.get("team-share").is_some());
-        assert!(registry.get("some-plugin").is_none());
+    fn only_the_team_share_is_a_known_source() {
+        assert!(source("team-share").is_ok());
+        assert!(source("some-plugin").is_err());
     }
 }
 

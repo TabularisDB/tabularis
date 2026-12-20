@@ -1,0 +1,226 @@
+# Path rules for actions/labeler (used by .github/workflows/pr-labeler.yml).
+# Area and driver labels are synced on every push; size labels are computed
+# separately in pr-labeler.yml from changed line counts.
+
+# --- Area labels ---
+"area: grid":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "packages/web-ui/**/*DataGrid*"
+          - "packages/web-ui/**/*dataGrid*"
+          - "packages/web-ui/**/*GridFind*"
+          - "packages/web-ui/**/*gridFind*"
+          - "packages/web-ui/**/*gridUndo*"
+          - "packages/web-ui/**/*GridFormat*"
+          - "packages/web-ui/**/MiniResultGrid*"
+          - "packages/web-ui/**/PaginationControls*"
+          - "packages/web-ui/**/PageIndicator*"
+          - "packages/web-ui/**/PageSizeSelector*"
+          - "packages/web-ui/**/pagination*"
+          - "packages/web-ui/**/FilterRow*"
+          - "packages/web-ui/**/FilterValuePicker*"
+          - "packages/web-ui/**/filterBar*"
+          - "packages/web-ui/**/tabFilters*"
+          - "packages/web-ui/**/cellValueFilter*"
+          - "packages/web-ui/**/ColumnResizeHandle*"
+          - "packages/web-ui/**/ColumnStatsPopover*"
+          - "packages/web-ui/**/ColumnVisibilityPopover*"
+          - "packages/web-ui/**/HiddenColumnsIndicator*"
+          - "packages/web-ui/**/*HiddenColumns*"
+          - "packages/web-ui/**/*hiddenColumns*"
+          - "packages/web-ui/**/*ColumnResize*"
+          - "packages/web-ui/**/*columnResize*"
+          - "packages/web-ui/**/*columnStats*"
+          - "packages/web-ui/**/*columnMasking*"
+          - "packages/web-ui/**/*RowEditor*"
+          - "packages/web-ui/**/rowIdentity*"
+          - "packages/web-ui/**/bulkCellEdit*"
+          - "packages/web-ui/**/TableToolbar*"
+          - "packages/web-ui/**/tableToolbar*"
+          - "packages/web-ui/**/CellCodeEditor*"
+          - "packages/web-ui/**/CellDiffEditor*"
+          - "packages/web-ui/**/JsonCell*"
+          - "packages/web-ui/**/TextCell*"
+          - "packages/web-ui/**/RelatedRecordsPanel*"
+          - "packages/web-ui/**/MultiResultPanel*"
+          - "packages/web-ui/**/ResultEntryContent*"
+          - "packages/web-ui/**/ResultViewToggle*"
+          - "packages/web-ui/**/StackedResultItem*"
+
+"area: editor":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "packages/web-ui/**/pages/Editor.*"
+          - "packages/web-ui/**/SqlEditor*"
+          - "packages/web-ui/**/*Monaco*"
+          - "packages/web-ui/**/*monaco*"
+          - "packages/web-ui/**/EditorErrorBoundary*"
+          - "packages/web-ui/**/useEditor*"
+          - "packages/web-ui/**/types/editor.*"
+          - "packages/web-ui/**/utils/editor*"
+          - "packages/web-ui/**/pendingEditorChanges*"
+          - "packages/web-ui/**/useSql*"
+          - "packages/web-ui/**/utils/sql*"
+          - "packages/web-ui/**/utils/sqlSplitter/**"
+          - "packages/web-ui/**/SqlHighlight*"
+          - "packages/web-ui/**/SqlMatchExcerpt*"
+          - "packages/web-ui/**/SqlPreview*"
+          - "packages/web-ui/**/VisualQueryBuilder*"
+          - "packages/web-ui/**/visualQuery*"
+          - "packages/web-ui/**/queryBuilderLayout*"
+          - "packages/web-ui/**/useQueryGuards*"
+          - "packages/web-ui/**/useDangerousQueryGuard*"
+          - "packages/web-ui/**/queryGuard*"
+          - "packages/web-ui/**/QueryParamsModal*"
+          - "packages/web-ui/**/queryParameters*"
+          - "packages/web-ui/**/QueryHistory*"
+          - "packages/web-ui/**/queryHistory*"
+          - "packages/web-ui/**/useQueryHistory*"
+          - "packages/web-ui/**/SavedQuery*"
+          - "packages/web-ui/**/savedQuery*"
+
+"area: notebook":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "packages/web-ui/**/notebook/**"
+          - "packages/web-ui/**/*Notebook*"
+          - "packages/web-ui/**/*notebook*"
+          - "src-tauri/**/*notebook*"
+
+"area: connections":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "packages/web-ui/**/connections/**"
+          - "packages/web-ui/**/ssh/**"
+          - "packages/web-ui/**/credentialProfiles/**"
+          - "packages/web-ui/**/*Connection*"
+          - "packages/web-ui/**/*connection*"
+          - "packages/web-ui/**/*Ssh*"
+          - "packages/web-ui/**/*K8s*"
+          - "src-tauri/src/connection_import/**"
+          - "src-tauri/src/ssh_socks5/**"
+          - "src-tauri/src/k8s_tunnel/**"
+          - "src-tauri/src/ssm_tunnel/**"
+          - "src-tauri/src/proxy/**"
+          - "src-tauri/src/pool_manager/**"
+          - "src-tauri/src/askpass/**"
+
+"area: explain":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "packages/web-ui/**/explain/**"
+          - "packages/web-ui/**/visual-explain/**"
+          - "packages/web-ui/**/*Explain*"
+          - "packages/web-ui/**/*explain*"
+          - "packages/explain/**"
+
+"area: ai":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/ai.rs"
+          - "src-tauri/src/ai/**"
+          - "src-tauri/src/ai_*.rs"
+          - "src-tauri/src/ai_*/**"
+          - "src-tauri/src/application/ai.rs"
+          - "src-tauri/src/application/ai/**"
+          - "src-tauri/src/chatgpt/**"
+          - "src-tauri/src/transport/*/ai*.rs"
+          - "src-tauri/src/transport/*/chatgpt*"
+          - "src-tauri/src/transport/*/chatgpt/**"
+          - "plugins/ai-assistants/**"
+          - "packages/web-ui/**/*Ai[A-Z]*"
+          - "packages/web-ui/**/ai[A-Z]*"
+          - "packages/web-ui/**/ai.ts"
+          - "packages/web-ui/**/ai-activity/**"
+          - "packages/web-ui/**/*{ChatGpt,chatgpt}*"
+          - "e2e/**/ai-*"
+
+"area: plugins":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "plugins/**"
+          - "packages/plugin-api/**"
+          - "packages/plugin-guest/**"
+          - "packages/create-plugin/**"
+          - "src-tauri/src/plugins/**"
+          - "packages/web-ui/**/plugins/**"
+          - "packages/web-ui/**/*Plugin*"
+          - "packages/web-ui/**/*plugin*"
+
+"area: web":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/transport/web/**"
+          - "e2e/web/**"
+          - "tests/web/**"
+          - "scripts/web/**"
+          - "packages/web-ui/src/platform/browser*"
+          - "packages/web-ui/tests/platform/browser*"
+
+"area: desktop":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/transport/desktop/**"
+          - "src-tauri/capabilities/**"
+          - "src-tauri/tauri.conf.json"
+          - "packages/web-ui/src/platform/tauri*"
+          - "packages/web-ui/tests/platform/tauri*"
+
+"area: i18n":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "packages/web-ui/src/i18n/**"
+          - "packages/web-ui/tests/i18n/**"
+
+"area: docs":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "*.md"
+          - "plugins/**/*.md"
+
+"area: ci":
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**"
+
+"area: packaging":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "aur/**"
+          - "snap/**"
+          - "docker/**"
+          - "charts/**"
+          - "src-tauri/linux/**"
+          - "src-tauri/windows/**"
+
+# --- Driver labels ---
+"driver: mysql":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/drivers/mysql/**"
+          - "src-tauri/**/*{mysql,MySql,Mysql}*"
+          - "src-tauri/vendor/sqlx-mysql/**"
+          - "packages/**/*{mysql,MySql,Mysql}*"
+          - "demo/init/mysql/**"
+          - "tests/**/*{mysql,MySql,Mysql}*"
+
+"driver: postgres":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/drivers/postgres/**"
+          - "src-tauri/**/*{postgres,Postgres}*"
+          - "src-tauri/tests/postgres_integration/**"
+          - "packages/**/*{postgres,Postgres}*"
+          - "demo/init/postgres/**"
+          - "tests/**/*{postgres,Postgres}*"
+
+"driver: sqlite":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src-tauri/src/drivers/sqlite/**"
+          - "src-tauri/**/*{sqlite,Sqlite}*"
+          - "src-tauri/vendor/sqlx-sqlite/**"
+          - "packages/**/*{sqlite,Sqlite}*"
+          - "demo/init/sqlite/**"
+          - "tests/**/*{sqlite,Sqlite}*"

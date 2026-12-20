@@ -31,7 +31,7 @@ plugins/
 
 Tabularis supports extending its database support via an **external plugin system**. Plugins are standalone executables that communicate with the app through **JSON-RPC 2.0 over stdin/stdout**. They can be written in any programming language and distributed independently of the main application.
 
-Built-in drivers (MySQL, PostgreSQL, SQLite) are compiled into the binary. All additional databases (DuckDB, MongoDB, etc.) are supported through plugins.
+Tabularis includes two built-in drivers, MySQL/MariaDB and SQLite. PostgreSQL uses the [official PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin). The [driver catalog](https://tabularis.dev/plugins/drivers) lists installable drivers for other databases, including DuckDB and MongoDB.
 
 ### How It Works
 
@@ -148,7 +148,7 @@ To add your plugin to the official registry:
 
 ## Available Plugins
 
-The full list is maintained in [`registry.json`](./registry.json).
+There are 30 shipped driver plugins, 6 themes, the [Neon cloud integration](https://registry.tabularis.dev/plugins/neon) and the [Google Gemini AI assistant](https://registry.tabularis.dev/plugins/gemini). Browse the current catalog on [tabularis.dev/plugins](https://tabularis.dev/plugins), backed by the [Tabularium registry](https://registry.tabularis.dev). The app also loads the legacy entries in [`registry.json`](./registry.json).
 
 ---
 

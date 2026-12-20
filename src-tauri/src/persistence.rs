@@ -2,137 +2,73 @@ use crate::models::{
     ConnectionGroup, ConnectionParams, ConnectionsFile, K8sConnection, SavedConnection,
     SshConnection,
 };
+use once_cell::sync::Lazy;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::path::PathBuf;
+use std::sync::Mutex;
 
-/// Serialises the writes to one local file and counts them.
-///
-/// A reader that takes a snapshot of the file, works on it for a while (the
-/// team share reads and writes a shared folder in between) and then writes a
-/// result back can hold the gate, compare the count with the one it saw, and
-/// so tell whether a local edit landed in the meantime instead of silently
-/// overwriting it.
-pub struct WriteGate {
-    generation: Mutex<u64>,
+static CONNECTIONS_FILE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+/// Number of writes this process made to each of `connections.json`,
+/// `ssh_connections.json` and `k8s_connections.json`, by path. Bumped while the
+/// file's lock is held, so a reader holding the same lock can tell whether the
+/// file changed since it last looked (the team share does, before writing a
+/// sync result back; the connection cache does, before serving an entry).
+static FILE_GENERATIONS: Lazy<Mutex<HashMap<PathBuf, u64>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// Writes made so far to the connection file at `path`.
+pub fn file_generation(path: &Path) -> u64 {
+    FILE_GENERATIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(path)
+        .copied()
+        .unwrap_or(0)
 }
 
-impl WriteGate {
-    pub const fn new() -> Self {
-        Self {
-            generation: Mutex::new(0),
-        }
-    }
-
-    /// Hold the gate: no other write to the file lands until the guard drops.
-    /// The guarded value is the number of writes so far.
-    pub fn hold(&self) -> MutexGuard<'_, u64> {
-        // A panic while holding the gate leaves the count as good as it was;
-        // refusing every later write over it would be worse.
-        self.generation
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
+fn bump_file_generation(path: &Path) {
+    *FILE_GENERATIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(path.to_path_buf())
+        .or_insert(0) += 1;
 }
 
-impl Default for WriteGate {
-    fn default() -> Self {
-        Self::new()
-    }
+fn connections_file_lock() -> std::sync::MutexGuard<'static, ()> {
+    CONNECTIONS_FILE_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
 }
 
-/// Gate of `connections.json`.
-pub static CONNECTIONS_FILE_GATE: WriteGate = WriteGate::new();
-/// Gate of `ssh_connections.json`.
-pub static SSH_FILE_GATE: WriteGate = WriteGate::new();
-/// Gate of `k8s_connections.json`.
-pub static K8S_FILE_GATE: WriteGate = WriteGate::new();
-
-/// Load `ssh_connections.json`. A missing or unparseable file yields an empty
-/// list, matching what every call site did inline before.
-pub fn load_ssh_connections_file(path: &Path) -> Result<Vec<SshConnection>, String> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    Ok(serde_json::from_str(&content).unwrap_or_default())
+/// Serializes the whole import merge, including deferred credential-profile
+/// keychain writes and snapshot restore on failure, so recovery cannot clobber
+/// a concurrent `connections.json` edit.
+pub(crate) fn with_connections_file_exclusive<R>(
+    operation: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
+    let _guard = connections_file_lock();
+    operation()
 }
 
-/// Write `ssh_connections.json`, keeping the secrets of managed profiles out
-/// of it: those belong to their source (see [`crate::managed`]), and a copy
-/// here would outlive the source being locked. The single write path for this
-/// file, so no caller can leak one by accident.
-pub fn save_ssh_connections_file(
+/// Read, modify and write `connections.json` with the lock held across all
+/// three steps, so a concurrent writer (a team share sync, another command)
+/// can never land between the read and the write and be overwritten by a
+/// stale copy. `modify` must not call [`load_connections_file`] or
+/// [`save_connections_file`]: the lock is not reentrant.
+pub fn update_connections_file<T>(
     path: &Path,
-    connections: &[SshConnection],
-) -> Result<(), String> {
-    let mut generation = SSH_FILE_GATE.hold();
-    save_ssh_connections_file_held(&mut generation, path, connections)
-}
-
-/// [`save_ssh_connections_file`] for a caller already holding [`SSH_FILE_GATE`].
-pub fn save_ssh_connections_file_held(
-    generation: &mut u64,
-    path: &Path,
-    connections: &[SshConnection],
-) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-    }
-    let to_save: Vec<SshConnection> = connections
-        .iter()
-        .map(|ssh| {
-            let mut copy = ssh.clone();
-            if copy.is_managed() {
-                crate::managed::strip_ssh_secrets(&mut copy);
-            }
-            copy
-        })
-        .collect();
-    let json = serde_json::to_string_pretty(&to_save).map_err(|e| e.to_string())?;
-    write_private_file(path, json)?;
-    *generation += 1;
-    Ok(())
-}
-
-/// Load `k8s_connections.json`. A missing or unparseable file yields an empty
-/// list.
-pub fn load_k8s_connections_file(path: &Path) -> Result<Vec<K8sConnection>, String> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    Ok(serde_json::from_str(&content).unwrap_or_default())
-}
-
-/// Write `k8s_connections.json`. The single write path for this file.
-pub fn save_k8s_connections_file(
-    path: &Path,
-    connections: &[K8sConnection],
-) -> Result<(), String> {
-    let mut generation = K8S_FILE_GATE.hold();
-    save_k8s_connections_file_held(&mut generation, path, connections)
-}
-
-/// [`save_k8s_connections_file`] for a caller already holding [`K8S_FILE_GATE`].
-pub fn save_k8s_connections_file_held(
-    generation: &mut u64,
-    path: &Path,
-    connections: &[K8sConnection],
-) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-    }
-    let json = serde_json::to_string_pretty(connections).map_err(|e| e.to_string())?;
-    write_private_file(path, json)?;
-    *generation += 1;
-    Ok(())
+    modify: impl FnOnce(&mut ConnectionsFile) -> Result<T, String>,
+) -> Result<T, String> {
+    with_connections_file_exclusive(|| {
+        let mut file = read_connections_file(path)?;
+        let value = modify(&mut file)?;
+        write_connections_file(path, &file)?;
+        Ok(value)
+    })
 }
 
 /// Parses connections file content already read from disk. Supports both
@@ -155,6 +91,7 @@ pub fn parse_connections_file(content: &str) -> Result<ConnectionsFile, String> 
         groups: Vec::new(),
         connections,
         tags: Vec::new(),
+        credential_profiles: Vec::new(),
     })
 }
 
@@ -162,6 +99,14 @@ pub fn parse_connections_file(content: &str) -> Result<ConnectionsFile, String> 
 /// Supports both old format (array of connections) and new format (with groups).
 /// Use `load_connections` or `load_connections_with_passwords` when passwords are needed.
 pub fn load_connections_file(path: &Path) -> Result<ConnectionsFile, String> {
+    let _guard = connections_file_lock();
+    read_connections_file(path)
+}
+
+/// Reads `connections.json` without acquiring [`CONNECTIONS_FILE_LOCK`].
+/// Call only while the lock is already held (for example inside
+/// [`with_connections_file_exclusive`]).
+pub(crate) fn read_connections_file(path: &Path) -> Result<ConnectionsFile, String> {
     if !path.exists() {
         return Ok(ConnectionsFile::default());
     }
@@ -176,17 +121,13 @@ pub fn load_connections(path: &Path) -> Result<Vec<SavedConnection>, String> {
 }
 
 pub fn save_connections_file(path: &Path, file: &ConnectionsFile) -> Result<(), String> {
-    let mut generation = CONNECTIONS_FILE_GATE.hold();
-    save_connections_file_held(&mut generation, path, file)
+    let _guard = connections_file_lock();
+    write_connections_file(path, file)
 }
 
-/// [`save_connections_file`] for a caller already holding
-/// [`CONNECTIONS_FILE_GATE`].
-pub fn save_connections_file_held(
-    generation: &mut u64,
-    path: &Path,
-    file: &ConnectionsFile,
-) -> Result<(), String> {
+/// Writes `connections.json` without acquiring [`CONNECTIONS_FILE_LOCK`].
+/// Call only while the lock is already held.
+pub(crate) fn write_connections_file(path: &Path, file: &ConnectionsFile) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.exists() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -197,15 +138,22 @@ pub fn save_connections_file_held(
     let mut connections_to_save = Vec::new();
     for conn in &file.connections {
         let mut c = conn.clone();
+        c.params.normalize_saved_approval();
+        for key in &c.plugin_secret_keys {
+            c.params.extra.remove(key);
+        }
         if c.is_managed() {
             // Credentials of a managed connection belong to its source only.
-            // Strip every secret here as well, so no code path can leak one
-            // into the local file.
+            // Stripped here so no code path can leak one into the file.
             crate::managed::strip_connection_secrets(&mut c.params);
-        } else if c.params.save_in_keychain.unwrap_or(false) {
-            // Passwords are stored in keychain, remove from JSON
+        } else if c.params.save_in_keychain.unwrap_or(false)
+            || c.params.credential_profile_id.is_some()
+        {
+            // Passwords live in the keychain (connection or shared profile), not JSON.
             c.params.password = None;
-            c.params.ssh_password = None;
+            if c.params.save_in_keychain.unwrap_or(false) {
+                c.params.ssh_password = None;
+            }
         }
         connections_to_save.push(c);
     }
@@ -214,14 +162,71 @@ pub fn save_connections_file_held(
         groups: file.groups.clone(),
         connections: connections_to_save,
         tags: file.tags.clone(),
+        credential_profiles: file.credential_profiles.clone(),
     };
 
     let mut json = serde_json::to_value(&to_save).map_err(|e| e.to_string())?;
     preserve_unknown_fields(path, &mut json);
     let json = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
-    write_private_file(path, json)?;
-    *generation += 1;
+    atomic_private_write(path, json.as_bytes())?;
+    bump_file_generation(path);
     Ok(())
+}
+
+/// Load `ssh_connections.json`. A missing file is an empty list; an
+/// unparseable one is an error, so a caller never writes an empty list over
+/// profiles it could not read.
+pub fn load_ssh_connections_file(path: &Path) -> Result<Vec<SshConnection>, String> {
+    load_json_list(path)
+}
+
+/// Write `ssh_connections.json`, keeping the secrets of managed profiles out
+/// of it: those belong to their source (see [`crate::managed`]). Call with
+/// `application::tunnels::with_ssh_profiles_exclusive` held.
+pub fn write_ssh_connections_file(path: &Path, profiles: &[SshConnection]) -> Result<(), String> {
+    let to_save: Vec<SshConnection> = profiles
+        .iter()
+        .map(|profile| {
+            let mut copy = profile.clone();
+            if copy.is_managed() {
+                crate::managed::strip_ssh_secrets(&mut copy);
+            }
+            copy
+        })
+        .collect();
+    write_json_list(path, &to_save)?;
+    bump_file_generation(path);
+    Ok(())
+}
+
+/// Load `k8s_connections.json`, with the same rules as
+/// [`load_ssh_connections_file`].
+pub fn load_k8s_connections_file(path: &Path) -> Result<Vec<K8sConnection>, String> {
+    load_json_list(path)
+}
+
+/// Write `k8s_connections.json`. Call with
+/// `application::tunnels::with_k8s_profiles_exclusive` held.
+pub fn write_k8s_connections_file(path: &Path, profiles: &[K8sConnection]) -> Result<(), String> {
+    write_json_list(path, profiles)?;
+    bump_file_generation(path);
+    Ok(())
+}
+
+fn load_json_list<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    serde_json::from_str(&content).map_err(|error| error.to_string())
+}
+
+fn write_json_list(path: &Path, values: &[impl serde::Serialize]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let content = serde_json::to_string_pretty(values).map_err(|error| error.to_string())?;
+    write_private_file(path, content)
 }
 
 /// Writes `contents` so that, on Unix, the file is readable and writable only
@@ -259,6 +264,9 @@ pub fn write_private_file(path: &Path, contents: impl AsRef<[u8]>) -> Result<(),
 /// `save_in_keychain` is cleared so the file is the source of truth and the
 /// save can still succeed.
 pub fn apply_secret_persistence(params: &mut ConnectionParams, keychain_stored: bool) {
+    if params.credential_profile_id.is_some() {
+        params.password = None;
+    }
     if !params.save_in_keychain.unwrap_or(false) {
         return;
     }
@@ -396,14 +404,16 @@ fn preserve_unknown_fields(path: &Path, next: &mut Value) {
 
 /// Legacy function for backward compatibility - saves using new format
 pub fn save_connections(path: &Path, connections: &[SavedConnection]) -> Result<(), String> {
-    // Load existing groups if any
-    let existing = load_connections_file(path).unwrap_or_default();
-    let file = ConnectionsFile {
-        groups: existing.groups,
-        connections: connections.to_vec(),
-        tags: existing.tags,
-    };
-    save_connections_file(path, &file)
+    with_connections_file_exclusive(|| {
+        let existing = read_connections_file(path).unwrap_or_default();
+        let file = ConnectionsFile {
+            groups: existing.groups,
+            connections: connections.to_vec(),
+            tags: existing.tags,
+            credential_profiles: existing.credential_profiles,
+        };
+        write_connections_file(path, &file)
+    })
 }
 
 pub fn load_groups(path: &Path) -> Result<Vec<ConnectionGroup>, String> {
@@ -412,7 +422,28 @@ pub fn load_groups(path: &Path) -> Result<Vec<ConnectionGroup>, String> {
 }
 
 pub fn save_groups(path: &Path, groups: &[ConnectionGroup]) -> Result<(), String> {
-    let mut file = load_connections_file(path).unwrap_or_default();
-    file.groups = groups.to_vec();
-    save_connections_file(path, &file)
+    with_connections_file_exclusive(|| {
+        let mut file = read_connections_file(path).unwrap_or_default();
+        file.groups = groups.to_vec();
+        write_connections_file(path, &file)
+    })
 }
+
+/// Replace the connection snapshot only after the complete private file has
+/// reached disk. A failed write must leave the previous snapshot readable.
+fn atomic_private_write(path: &Path, contents: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    file.write_all(contents).map_err(|e| e.to_string())?;
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    file.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "persistence_atomic_tests.rs"]
+mod tests;

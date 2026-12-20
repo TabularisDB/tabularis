@@ -12,12 +12,8 @@
 //! source move out of the core crate later (into a plugin, over RPC) without
 //! touching the credential paths a second time.
 
-use std::collections::HashMap;
-use std::sync::Arc;
-
-use tauri::{AppHandle, Manager, Runtime};
-
 use crate::models::{ConnectionParams, ConnectionsFile, SavedConnection, SshConnection};
+use crate::runtime::RuntimeContext;
 
 #[cfg(test)]
 mod tests;
@@ -48,9 +44,8 @@ pub enum TypedSecrets<'a> {
 pub enum ManagedChange<'a> {
     /// The record was saved. `secrets` is `None` for a change that left the
     /// credentials alone: appearance, tags, the group it sits in, a K8s tunnel.
-    Saved {
-        secrets: Option<TypedSecrets<'a>>,
-    },
+    Saved { secrets: Option<TypedSecrets<'a>> },
+    /// The user deleted the record (or took it out of the source) here.
     Deleted,
 }
 
@@ -59,34 +54,38 @@ pub enum ManagedChange<'a> {
 /// A source may be *unavailable* — the team share is locked until the master
 /// password is typed. Every method then fails rather than letting core fall
 /// back to the keychain or a stale local copy.
-pub trait CredentialProvider<R: Runtime>: Send + Sync {
+pub trait CredentialProvider: Send + Sync {
     /// Whether the secrets can be provided right now.
-    fn is_available(&self, app: &AppHandle<R>) -> bool;
+    fn is_available(&self) -> bool;
 
     /// Fill in the secrets of a managed connection.
     fn connection_secrets(
         &self,
-        app: &AppHandle<R>,
+        runtime: &RuntimeContext,
         connection: &mut SavedConnection,
     ) -> Result<(), String>;
 
     /// Fill in the secrets of a managed SSH profile.
-    fn ssh_secrets(&self, app: &AppHandle<R>, profile: &mut SshConnection) -> Result<(), String>;
+    fn ssh_secrets(
+        &self,
+        runtime: &RuntimeContext,
+        profile: &mut SshConnection,
+    ) -> Result<(), String>;
 
     /// The error for an action that needs the secrets while they are
     /// unavailable. The source may also ask the user to make them available.
-    fn unavailable_error(&self, app: &AppHandle<R>, kind: ManagedKind) -> String;
+    fn unavailable_error(&self, runtime: &RuntimeContext, kind: ManagedKind) -> String;
 }
 
 /// Hears about local changes to the records a source manages.
-pub trait ConnectionSource<R: Runtime>: Send + Sync {
+pub trait ConnectionSource: Send + Sync {
     /// A managed record changed on this machine and is already on disk.
     ///
-    /// Called from async commands, so it must return quickly: any I/O the
-    /// source needs to propagate the change runs off the async workers.
+    /// Called from commands, so it must return quickly: any I/O the source
+    /// needs to propagate the change runs on a thread of its own.
     fn local_change(
         &self,
-        app: &AppHandle<R>,
+        runtime: &RuntimeContext,
         kind: ManagedKind,
         id: &str,
         change: ManagedChange<'_>,
@@ -94,42 +93,19 @@ pub trait ConnectionSource<R: Runtime>: Send + Sync {
 }
 
 /// A registered source: both halves.
-pub trait ManagedSource<R: Runtime>: CredentialProvider<R> + ConnectionSource<R> {}
+pub trait ManagedSource: CredentialProvider + ConnectionSource {}
 
-impl<R: Runtime, T: CredentialProvider<R> + ConnectionSource<R>> ManagedSource<R> for T {}
+impl<T: CredentialProvider + ConnectionSource> ManagedSource for T {}
 
-/// The sources this build knows about, by the id stored in `managed_by`.
-/// Managed as Tauri state.
-pub struct ManagedRegistry<R: Runtime> {
-    sources: HashMap<&'static str, Arc<dyn ManagedSource<R>>>,
-}
-
-impl<R: Runtime> Default for ManagedRegistry<R> {
-    fn default() -> Self {
-        Self {
-            sources: HashMap::new(),
-        }
+/// The source registered under `managed_by`.
+///
+/// ponytail: the team share is the only source, so the registry is a match.
+/// Turn it into a map once a plugin can register one.
+fn source(managed_by: &str) -> Result<&'static dyn ManagedSource, String> {
+    match managed_by {
+        crate::team_share::SOURCE_ID => Ok(&crate::team_share::TeamShareSource),
+        other => Err(missing_source_message(other)),
     }
-}
-
-impl<R: Runtime> ManagedRegistry<R> {
-    pub fn with(mut self, id: &'static str, source: Arc<dyn ManagedSource<R>>) -> Self {
-        self.sources.insert(id, source);
-        self
-    }
-
-    pub fn get(&self, id: &str) -> Option<Arc<dyn ManagedSource<R>>> {
-        self.sources.get(id).cloned()
-    }
-}
-
-fn source<R: Runtime>(
-    app: &AppHandle<R>,
-    managed_by: &str,
-) -> Result<Arc<dyn ManagedSource<R>>, String> {
-    app.try_state::<ManagedRegistry<R>>()
-        .and_then(|registry| registry.get(managed_by))
-        .ok_or_else(|| missing_source_message(managed_by))
 }
 
 /// Error for a record whose source is not part of this build.
@@ -141,45 +117,58 @@ pub fn missing_source_message(managed_by: &str) -> String {
 
 /// Fill in the secrets of a managed connection from its source. A connection
 /// that is not managed is left untouched.
-pub fn resolve_connection_secrets<R: Runtime>(
-    app: &AppHandle<R>,
+pub fn resolve_connection_secrets(
+    runtime: &RuntimeContext,
     connection: &mut SavedConnection,
 ) -> Result<(), String> {
     let Some(managed_by) = connection.managed_by.clone() else {
         return Ok(());
     };
-    source(app, &managed_by)?.connection_secrets(app, connection)
+    source(&managed_by)?.connection_secrets(runtime, connection)?;
+    // An IAM-auth connection's password is a 15-minute RDS token: whatever the
+    // source holds is stale by the time it is read, so the caller supplies a
+    // fresh one, as on the keychain path.
+    if connection.params.use_iam_auth.unwrap_or(false) {
+        connection.params.password = None;
+    }
+    Ok(())
 }
 
 /// Fill in the secrets of a managed SSH profile from its source. A profile
 /// that is not managed is left untouched.
-pub fn resolve_ssh_secrets<R: Runtime>(
-    app: &AppHandle<R>,
+pub fn resolve_ssh_secrets(
+    runtime: &RuntimeContext,
     profile: &mut SshConnection,
 ) -> Result<(), String> {
     let Some(managed_by) = profile.managed_by.clone() else {
         return Ok(());
     };
-    source(app, &managed_by)?.ssh_secrets(app, profile)
+    source(&managed_by)?.ssh_secrets(runtime, profile)
+}
+
+/// Whether the source named by `managed_by` can provide secrets right now.
+/// For best-effort reads (listings, redaction) that must not prompt the user.
+pub fn is_available(managed_by: &str) -> bool {
+    source(managed_by).is_ok_and(|source| source.is_available())
 }
 
 /// Fail unless the source of a managed record can take its secrets right now.
 ///
 /// For edits: saving a form while the source is unavailable would drop the
 /// credentials the user typed, so it is refused instead of silently succeeding.
-pub fn require_available<R: Runtime>(
-    app: &AppHandle<R>,
+pub fn require_available(
+    runtime: &RuntimeContext,
     managed_by: Option<&str>,
     kind: ManagedKind,
 ) -> Result<(), String> {
     let Some(managed_by) = managed_by else {
         return Ok(());
     };
-    let source = source(app, managed_by)?;
-    if source.is_available(app) {
+    let source = source(managed_by)?;
+    if source.is_available() {
         Ok(())
     } else {
-        Err(source.unavailable_error(app, kind))
+        Err(source.unavailable_error(runtime, kind))
     }
 }
 
@@ -188,8 +177,8 @@ pub fn require_available<R: Runtime>(
 /// The single place core reports local changes, so a call site does not need
 /// to know which source — if any — owns the record. No-op for a record that is
 /// not managed, or whose source is not part of this build.
-pub fn notify_managed_change<R: Runtime>(
-    app: &AppHandle<R>,
+pub fn notify_managed_change(
+    runtime: &RuntimeContext,
     managed_by: Option<&str>,
     kind: ManagedKind,
     id: &str,
@@ -198,8 +187,8 @@ pub fn notify_managed_change<R: Runtime>(
     let Some(managed_by) = managed_by else {
         return;
     };
-    match source(app, managed_by) {
-        Ok(source) => source.local_change(app, kind, id, change),
+    match source(managed_by) {
+        Ok(source) => source.local_change(runtime, kind, id, change),
         Err(e) => log::warn!("[Managed] {kind:?} {id} changed: {e}"),
     }
 }
@@ -232,7 +221,7 @@ pub fn strip_ssh_secrets(profile: &mut SshConnection) {
 /// as its own process), where no source can be unlocked.
 pub fn unavailable_outside_app_message(managed_by: &str, name: &str) -> String {
     match managed_by {
-        "team-share" => format!(
+        crate::team_share::SOURCE_ID => format!(
             "Connection '{name}' is shared with your team: its credentials live in the team share, which only the Tabularis app can unlock. It cannot be used over MCP."
         ),
         other => format!(

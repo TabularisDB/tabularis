@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::managed::ManagedKind;
 use crate::models::{
     collect_group_ancestors, ConnectionsFile, K8sConnection, SavedConnection, SshConnection,
 };
@@ -33,6 +34,64 @@ fn team_flag() -> Option<String> {
 pub struct SecretMaps {
     pub connections: HashMap<String, EntrySecrets>,
     pub ssh: HashMap<String, SshSecrets>,
+}
+
+impl SecretMaps {
+    /// The credentials a payload carries for its live records.
+    pub fn from_payload(payload: &VaultPayload) -> Self {
+        Self {
+            connections: payload
+                .entries
+                .iter()
+                .filter(|entry| !entry.deleted)
+                .map(|entry| (entry.id.clone(), EntrySecrets::from_params(&entry.params)))
+                .collect(),
+            ssh: payload
+                .ssh_profiles
+                .iter()
+                .filter(|profile| !profile.deleted)
+                .map(|profile| {
+                    (
+                        profile.profile.id.clone(),
+                        SshSecrets::from_profile(&profile.profile),
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Shared records this app deleted (or took out of the share) and the share
+/// has not heard about yet.
+///
+/// A shared record that is missing from the local files is only a deletion
+/// when it is listed here. Anything else that made it disappear — another
+/// process writing a stale copy of the file, an edit racing a sync — must not
+/// delete it for the whole team: the next sync puts it back instead.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalRemovals {
+    pub connections: HashSet<String>,
+    pub ssh: HashSet<String>,
+    pub k8s: HashSet<String>,
+}
+
+impl LocalRemovals {
+    pub fn record(&mut self, kind: ManagedKind, id: &str) {
+        let set = match kind {
+            ManagedKind::Connection => &mut self.connections,
+            ManagedKind::SshProfile => &mut self.ssh,
+            ManagedKind::K8sTunnel => &mut self.k8s,
+        };
+        set.insert(id.to_string());
+    }
+
+    /// Drop the removals a completed sync carried to the share.
+    pub fn forget(&mut self, synced: &LocalRemovals) {
+        self.connections
+            .retain(|id| !synced.connections.contains(id));
+        self.ssh.retain(|id| !synced.ssh.contains(id));
+        self.k8s.retain(|id| !synced.k8s.contains(id));
+    }
 }
 
 /// The local files, as read for a sync.
@@ -70,11 +129,14 @@ fn find_k8s_profile<'a>(payload: &'a VaultPayload, id: &str) -> Option<&'a Vault
 /// `base` is the payload of the last sync. Its stamps are carried over so an
 /// untouched record stays byte-identical to it, and its SSH and K8s records
 /// keep travelling while they still exist here, so unsharing the last
-/// connection using a profile does not delete it for the team.
+/// connection using a profile does not delete it for the team. A base record
+/// missing here that is not in `removals` travels as it was in the base, so
+/// the merge sees no local change to it (see [`LocalRemovals`]).
 pub fn build_payload(
     files: &LocalFiles,
     secrets: &SecretMaps,
     base: &VaultPayload,
+    removals: &LocalRemovals,
 ) -> VaultPayload {
     let file = &files.connections;
 
@@ -107,6 +169,17 @@ pub fn build_payload(
             deleted: false,
         });
     }
+    let carried: Vec<_> = base
+        .entries
+        .iter()
+        .filter(|e| {
+            !e.deleted
+                && !removals.connections.contains(&e.id)
+                && !entries.iter().any(|local: &VaultEntry| local.id == e.id)
+        })
+        .cloned()
+        .collect();
+    entries.extend(carried);
 
     // A group is on the share exactly while it holds a shared connection,
     // directly or through a descendant — the ancestor chain comes along so the
@@ -117,7 +190,7 @@ pub fn build_payload(
         &file.groups,
         entries.iter().filter_map(|e| e.group_id.as_deref()),
     );
-    let groups = file
+    let mut groups: Vec<VaultGroup> = file
         .groups
         .iter()
         .filter(|g| wanted_groups.contains(&g.id))
@@ -129,6 +202,18 @@ pub fn build_payload(
             deleted: false,
         })
         .collect();
+    // A carried entry keeps its group even when the local file lost it.
+    let carried: Vec<_> = base
+        .groups
+        .iter()
+        .filter(|g| {
+            !g.deleted
+                && wanted_groups.contains(&g.group.id)
+                && !groups.iter().any(|local| local.group.id == g.group.id)
+        })
+        .cloned()
+        .collect();
+    groups.extend(carried);
 
     // Same rule for tags: only the ones a shared connection actually wears.
     let wanted_tags: HashSet<String> = entries
@@ -136,7 +221,7 @@ pub fn build_payload(
         .flat_map(|e| e.tag_ids.iter().flatten())
         .cloned()
         .collect();
-    let tags = file
+    let mut tags: Vec<VaultTag> = file
         .tags
         .iter()
         .filter(|t| wanted_tags.contains(&t.id))
@@ -148,6 +233,17 @@ pub fn build_payload(
             deleted: false,
         })
         .collect();
+    let carried: Vec<_> = base
+        .tags
+        .iter()
+        .filter(|t| {
+            !t.deleted
+                && wanted_tags.contains(&t.tag.id)
+                && !tags.iter().any(|local| local.tag.id == t.tag.id)
+        })
+        .cloned()
+        .collect();
+    tags.extend(carried);
 
     let mut wanted_ssh: HashSet<String> = entries
         .iter()
@@ -155,7 +251,8 @@ pub fn build_payload(
         .filter_map(|entry| entry.params.ssh_connection_id.clone())
         .collect();
     wanted_ssh.extend(base.ssh_profiles.iter().map(|p| p.profile.id.clone()));
-    let ssh_profiles = files
+    add_jump_hosts(&mut wanted_ssh, &files.ssh);
+    let mut ssh_profiles: Vec<VaultSshProfile> = files
         .ssh
         .iter()
         .filter(|profile| wanted_ssh.contains(&profile.id))
@@ -180,6 +277,19 @@ pub fn build_payload(
             }
         })
         .collect();
+    let carried: Vec<_> = base
+        .ssh_profiles
+        .iter()
+        .filter(|p| {
+            !p.deleted
+                && !removals.ssh.contains(&p.profile.id)
+                && !ssh_profiles
+                    .iter()
+                    .any(|local| local.profile.id == p.profile.id)
+        })
+        .cloned()
+        .collect();
+    ssh_profiles.extend(carried);
 
     let mut wanted_k8s: HashSet<String> = entries
         .iter()
@@ -187,7 +297,7 @@ pub fn build_payload(
         .filter_map(|entry| entry.params.k8s_connection_id.clone())
         .collect();
     wanted_k8s.extend(base.k8s_profiles.iter().map(|p| p.profile.id.clone()));
-    let k8s_profiles = files
+    let mut k8s_profiles: Vec<VaultK8sProfile> = files
         .k8s
         .iter()
         .filter(|profile| wanted_k8s.contains(&profile.id))
@@ -207,6 +317,19 @@ pub fn build_payload(
             }
         })
         .collect();
+    let carried: Vec<_> = base
+        .k8s_profiles
+        .iter()
+        .filter(|p| {
+            !p.deleted
+                && !removals.k8s.contains(&p.profile.id)
+                && !k8s_profiles
+                    .iter()
+                    .any(|local| local.profile.id == p.profile.id)
+        })
+        .cloned()
+        .collect();
+    k8s_profiles.extend(carried);
 
     VaultPayload {
         entries,
@@ -257,6 +380,10 @@ fn apply_entries(
             id: entry.id.clone(),
             name: entry.name.clone(),
             params,
+            // A shared connection carries no driver secrets (sharing one that
+            // has some is refused).
+            plugin_secret_keys: Vec::new(),
+            managed: false,
             group_id: entry.group_id.clone(),
             // Ordering stays a per-member preference; the look does not.
             sort_order: existing.and_then(|c| c.sort_order),
@@ -394,9 +521,32 @@ fn apply_k8s_profiles(profiles: &mut Vec<K8sConnection>, payload: &VaultPayload)
     }
 }
 
+/// Add the jump hosts of every profile in `wanted`, transitively: a shared
+/// profile is unusable without the bastions it hops through.
+fn add_jump_hosts(wanted: &mut HashSet<String>, profiles: &[SshConnection]) {
+    let mut pending: Vec<String> = wanted.iter().cloned().collect();
+    while let Some(id) = pending.pop() {
+        let jump = profiles
+            .iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.jump_host_id.as_deref())
+            .map(str::trim)
+            .filter(|j| !j.is_empty());
+        if let Some(jump) = jump {
+            if wanted.insert(jump.to_string()) {
+                pending.push(jump.to_string());
+            }
+        }
+    }
+}
+
 /// The SSH profiles and K8s tunnels that must be on the share for `file`: the
-/// ones a shared connection goes through.
-pub fn wanted_profiles(file: &ConnectionsFile) -> (HashSet<String>, HashSet<String>) {
+/// ones a shared connection goes through, with the jump hosts of those
+/// profiles.
+pub fn wanted_profiles(
+    file: &ConnectionsFile,
+    profiles: &[SshConnection],
+) -> (HashSet<String>, HashSet<String>) {
     let shared = file.connections.iter().filter(|c| is_team(&c.managed_by));
     let mut ssh = HashSet::new();
     let mut k8s = HashSet::new();
@@ -412,6 +562,7 @@ pub fn wanted_profiles(file: &ConnectionsFile) -> (HashSet<String>, HashSet<Stri
             }
         }
     }
+    add_jump_hosts(&mut ssh, profiles);
     (ssh, k8s)
 }
 

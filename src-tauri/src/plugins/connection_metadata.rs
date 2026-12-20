@@ -18,16 +18,6 @@ pub struct DriverManifestDetails {
     pub connection_metadata: Option<bool>,
 }
 
-/// The UI invalidates only discovery-enabled contexts. Emitting for every
-/// replacement also covers an update that removes a plugin's discovery opt-in.
-pub async fn notify_plugin_reload<R: tauri::Runtime>(app: &tauri::AppHandle<R>, driver_id: &str) {
-    use tauri::Emitter;
-    let _ = app.emit(
-        "connection-metadata-invalidated",
-        serde_json::json!({"driverId": driver_id}),
-    );
-}
-
 /// Only connection-dependent fields belong here. Connection-form fields and
 /// plugin identity always come from the installed manifest.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -39,8 +29,16 @@ pub struct ConnectionCapabilityOverrides {
     pub routines: Option<bool>,
     pub triggers: Option<bool>,
     pub user_management: Option<bool>,
+    pub server_sessions: Option<bool>,
+    pub server_session_cancel: Option<bool>,
+    pub server_session_blocking_chains: Option<bool>,
     pub routine_management: Option<bool>,
     pub identifier_quote: Option<String>,
+    /// An unknown dialect is ignored with a warning, keeping the manifest's.
+    #[serde(
+        default,
+        deserialize_with = "crate::drivers::sql_dialect::deserialize_lenient_override"
+    )]
     pub sql_dialect: Option<SqlDialect>,
     pub alter_primary_key: Option<bool>,
     pub alter_column: Option<bool>,
@@ -70,6 +68,8 @@ impl ConnectionCapabilityOverrides {
             routines,
             triggers,
             user_management,
+            server_sessions,
+            server_session_blocking_chains,
             routine_management,
             identifier_quote,
             alter_primary_key,
@@ -84,8 +84,10 @@ impl ConnectionCapabilityOverrides {
         if let Some(dialect) = self.sql_dialect {
             result.sql_dialect = Some(dialect);
         }
-        // Discovery cannot lift a manifest-level read-only restriction.
+        // Discovery cannot lift a manifest-level read-only or cancel restriction.
         result.readonly = base.readonly || self.readonly.unwrap_or(false);
+        result.server_session_cancel =
+            base.server_session_cancel && self.server_session_cancel.unwrap_or(true);
         if let Some(quote) = &self.identifier_quote {
             if !matches!(quote.as_str(), "\"" | "`") {
                 return Err(
