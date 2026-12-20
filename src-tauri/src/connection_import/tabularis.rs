@@ -6,7 +6,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::analyzer::{dup_key_existing, ImportItem, ImportItemStatus, ImportPreview};
+use super::analyzer::{
+    dup_key_existing, existing_keys, ImportItem, ImportItemStatus, ImportPreview,
+};
 use super::convert::{new_id, resolve_group, ImportResolution};
 use crate::models::{ConnectionGroup, ExportPayload, SavedConnection};
 
@@ -21,10 +23,16 @@ pub fn preview(
     existing: &[SavedConnection],
     registered_ids: &[String],
 ) -> ImportPreview {
-    let existing_keys: Vec<(_, String, String)> = existing
-        .iter()
-        .map(|c| (dup_key_existing(c), c.id.clone(), c.name.clone()))
-        .collect();
+    preview_with_ssh(payload, existing, &[], registered_ids)
+}
+
+pub(crate) fn preview_with_ssh(
+    payload: &ExportPayload,
+    existing: &[SavedConnection],
+    profiles: &[crate::models::SshConnection],
+    registered_ids: &[String],
+) -> ImportPreview {
+    let existing_keys = existing_keys(existing, profiles);
 
     let items = payload
         .connections
@@ -32,23 +40,29 @@ pub fn preview(
         .enumerate()
         .map(|(index, conn)| {
             let driver_installed = registered_ids.iter().any(|r| r == &conn.params.driver);
-            let key = dup_key_existing(conn);
-            let status =
-                if let Some((_, id, name)) = existing_keys.iter().find(|(k, _, _)| k == &key) {
-                    ImportItemStatus::Duplicate {
-                        existing_id: id.clone(),
-                        existing_name: name.clone(),
-                    }
-                } else if !driver_installed {
-                    ImportItemStatus::Warnings {
-                        warnings: vec![format!(
-                            "Database driver \"{}\" is not installed",
-                            conn.params.driver
-                        )],
-                    }
-                } else {
-                    ImportItemStatus::Ready
-                };
+            let warnings = if driver_installed {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "Database driver \"{}\" is not installed",
+                    conn.params.driver
+                )]
+            };
+            let key = dup_key_existing(conn, &payload.ssh_connections);
+            let status = if let Some((_, id, name)) = existing_keys
+                .iter()
+                .find(|(k, _, _)| Some(k) == key.as_ref())
+            {
+                ImportItemStatus::Duplicate {
+                    existing_id: id.clone(),
+                    existing_name: name.clone(),
+                    warnings,
+                }
+            } else if warnings.is_empty() {
+                ImportItemStatus::Ready
+            } else {
+                ImportItemStatus::Warnings { warnings }
+            };
 
             let group_name = conn
                 .group_id
@@ -68,9 +82,11 @@ pub fn preview(
                 driver_installed,
                 host: conn.params.host.clone().unwrap_or_default(),
                 port: conn.params.port.unwrap_or(0),
+                unix_socket_path: conn.params.unix_socket_path.clone(),
                 database: conn.params.database.primary().to_string(),
                 username: conn.params.username.clone().unwrap_or_default(),
                 has_ssh,
+                ssh_endpoint: key.and_then(|k| k.ssh),
                 has_password,
                 group_name,
                 status,
@@ -344,6 +360,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }
     }
 
@@ -534,6 +551,7 @@ mod tests {
         c.params.ssh_connection_id = Some("ssh-old".into());
         let mut p = payload(vec![], vec![c]);
         p.ssh_connections.push(SshConnection {
+            managed_by: None,
             id: "ssh-old".into(),
             name: "bastion".into(),
             host: "bastion".into(),
@@ -564,6 +582,7 @@ mod tests {
         c.params.ssh_connection_id = Some("ssh-target".into());
         let mut p = payload(vec![], vec![c]);
         p.ssh_connections.push(SshConnection {
+            managed_by: None,
             id: "ssh-bastion".into(),
             name: "bastion".into(),
             host: "bastion.internal".into(),
@@ -578,6 +597,7 @@ mod tests {
             jump_host_id: None,
         });
         p.ssh_connections.push(SshConnection {
+            managed_by: None,
             id: "ssh-target".into(),
             name: "target".into(),
             host: "db-gate.internal".into(),
@@ -624,6 +644,7 @@ mod tests {
         // Build a 6-hop chain (7 profiles: ssh-0 <- ssh-1 <- ... <- ssh-6) with padded jump IDs.
         for idx in 0..=6 {
             p.ssh_connections.push(SshConnection {
+                managed_by: None,
                 id: format!("ssh-{idx}"),
                 name: format!("hop-{idx}"),
                 host: format!("hop-{idx}.internal"),

@@ -155,6 +155,13 @@ const MATRIX: &[(&str, &str, ManagedAccess)] = &[
         "tunnel",
         Action(A::TestWithParams),
     ),
+    ("get_team_share_status", "team_share", Unrestricted),
+    ("setup_team_share", "team_share", Action(A::Update)),
+    ("unlock_team_share", "team_share", Action(A::Update)),
+    ("lock_team_share", "team_share", Action(A::Update)),
+    ("sync_team_share", "team_share", Action(A::Update)),
+    ("disable_team_share", "team_share", Action(A::Update)),
+    ("set_connections_shared", "team_share", Action(A::Update)),
 ];
 
 const SAMPLE_UNRESTRICTED: &[&str] = &[

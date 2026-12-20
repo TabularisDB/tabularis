@@ -7,6 +7,26 @@ use axum::http::HeaderValue;
 use uuid::Uuid;
 
 #[test]
+fn update_connection_preserves_the_password_recovery_precondition() {
+    let expected =
+        serde_json::json!({"id":"saved-db", "params":{"driver":"postgresql","host":"db"}});
+    let payload = serde_json::json!({
+        "id":"saved-db", "name":"DB", "params":{"driver":"postgresql","database":"orders"},
+        "expectedConnection": expected
+    });
+    let command = decode_connection_command(
+        ConnectionRpcCommand::UpdateConnection,
+        None,
+        AuthorizationLevel::LocalAdmin,
+        &serde_json::to_vec(&payload).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(command, ConnectionCommand::UpdateConnection {
+        expected_connection: Some(snapshot), ..
+    } if snapshot == expected));
+}
+
+#[test]
 fn connection_rpc_preserves_missing_null_and_explicit_mcp_approval() {
     use crate::models::McpApprovalMode::WritesOnly;
 
@@ -564,6 +584,15 @@ impl ApplicationApi for FixtureApplication {
         &self,
         context: ApplicationRequestContext,
         command: crate::application::ui_state::UiStateCommand,
+    ) -> Result<Value, ApplicationError> {
+        self.record(context).await;
+        Ok(Value::String(format!("{command:?}")))
+    }
+
+    async fn execute_team_share_command(
+        &self,
+        context: ApplicationRequestContext,
+        command: crate::team_share::TeamShareCommand,
     ) -> Result<Value, ApplicationError> {
         self.record(context).await;
         Ok(Value::String(format!("{command:?}")))
@@ -2482,6 +2511,13 @@ fn registers_merged_host_commands_with_explicit_authorization() {
         ("set_storage_location", AuthorizationLevel::LocalAdmin),
         ("reset_storage_location", AuthorizationLevel::LocalAdmin),
         ("get_app_data_dir", AuthorizationLevel::LocalAdmin),
+        ("get_team_share_status", AuthorizationLevel::LocalAdmin),
+        ("setup_team_share", AuthorizationLevel::LocalAdmin),
+        ("unlock_team_share", AuthorizationLevel::LocalAdmin),
+        ("lock_team_share", AuthorizationLevel::LocalAdmin),
+        ("sync_team_share", AuthorizationLevel::LocalAdmin),
+        ("disable_team_share", AuthorizationLevel::LocalAdmin),
+        ("set_connections_shared", AuthorizationLevel::LocalAdmin),
         ("read_sql_file", AuthorizationLevel::LocalAdmin),
         ("write_sql_file", AuthorizationLevel::LocalAdmin),
         ("get_connection_metadata", AuthorizationLevel::Database),
@@ -2658,7 +2694,12 @@ async fn keeps_host_commands_behind_their_authorization_level() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    for command in ["import_theme", "set_proxy_password", "set_storage_location"] {
+    for command in [
+        "import_theme",
+        "set_proxy_password",
+        "set_storage_location",
+        "set_connections_shared",
+    ] {
         let response = dispatch_json(
             &dispatcher,
             command,
@@ -2746,6 +2787,10 @@ async fn confines_server_paths_for_sql_files_theme_archives_and_storage() {
         (
             "inspect_storage_location",
             serde_json::json!({"path": "relative/folder"}),
+        ),
+        (
+            "setup_team_share",
+            serde_json::json!({"path": outside.path().to_string_lossy(), "masterPassword": "pw"}),
         ),
     ] {
         let response = dispatch_json(

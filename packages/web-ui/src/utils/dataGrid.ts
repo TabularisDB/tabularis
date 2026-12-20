@@ -1385,6 +1385,49 @@ export function buildCellRange(a: CellPosition, b: CellPosition): CellRangeRect 
 }
 
 /**
+ * The smallest scroll that brings `[start, end]` inside `[viewStart, viewEnd]`:
+ * zero when it already fits, the overflowing edge's distance otherwise. An
+ * element larger than the viewport aligns its start.
+ */
+export function getNearestRevealDelta(
+    start: number,
+    end: number,
+    viewStart: number,
+    viewEnd: number,
+): number {
+    if (start >= viewStart && end <= viewEnd) return 0;
+    if (end - start >= viewEnd - viewStart) return start - viewStart;
+    return end > viewEnd ? end - viewEnd : start - viewStart;
+}
+
+/** Allow for device-pixel snapping without clipping the opposite edge. */
+export function getSnappedRevealDelta(
+    start: number,
+    end: number,
+    viewStart: number,
+    viewEnd: number,
+    pixelRatio = 1,
+    scrollOffset = 0,
+): number {
+    const delta = getNearestRevealDelta(start, end, viewStart, viewEnd);
+    const spare = viewEnd - viewStart - (end - start);
+    if (!delta || spare < 0) return delta;
+    if (pixelRatio > 0 && pixelRatio < 1 && spare * pixelRatio < 2) {
+        // Choose the device pixel nearest the middle of the valid range.
+        // If neither edge can fit exactly, this minimizes the larger overflow.
+        const shift = Math.round(((start - viewStart + end - viewEnd) / 2) * pixelRatio);
+        if (!shift) return 0;
+        if (!Number.isInteger(scrollOffset)) return shift / pixelRatio;
+        // WebKitGTK exposes a truncated CSS offset and snaps writes down.
+        // Recover the current physical pixel before rounding the absolute target.
+        const current = Math.ceil(scrollOffset * pixelRatio);
+        return Math.ceil((current + shift) / pixelRatio) - scrollOffset;
+    }
+    const distance = Math.abs(delta);
+    return Math.sign(delta) * Math.min(Math.ceil(distance) + 1, distance + spare);
+}
+
+/**
  * Moves a cell position in the direction of an arrow key, clamped to the grid.
  * With `toEdge` the position jumps straight to the first/last row or column
  * (spreadsheet Ctrl+Arrow); otherwise it moves a single step.

@@ -125,6 +125,11 @@
           "default": false,
           "description": "true if the driver supports listing active server sessions and cancelling or terminating them via list_server_sessions, cancel_server_session, and terminate_server_session."
         },
+        "server_session_cancel": {
+          "type": "boolean",
+          "default": true,
+          "description": "true if the driver supports cancelling a running query on another session without terminating it (cancel_server_session). Defaults to true when server_sessions is enabled; set to false for engines that only support terminating a session (for example, SQL Server KILL)."
+        },
         "server_session_blocking_chains": {
           "type": "boolean",
           "default": false,

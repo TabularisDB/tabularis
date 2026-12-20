@@ -251,6 +251,7 @@ interface NewConnectionModalProps {
     onClose: () => void;
     onSave?: () => void;
     initialConnection?: SavedConnection | null;
+    promptForPassword?: boolean;
 }
 
 interface K8sDiscoveryErrors {
@@ -345,6 +346,7 @@ export const NewConnectionModal = ({
     onClose,
     onSave,
     initialConnection,
+    promptForPassword = false,
 }: NewConnectionModalProps) => {
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -625,6 +627,9 @@ export const NewConnectionModal = ({
     const actionSequenceRef = useRef(0);
     const activeActionRef = useRef<number | null>(null);
     const persistenceActionRef = useRef<number | null>(null);
+    // Advance only after our own confirmed writes. A fresh read could silently
+    // adopt another window's changes when retrying an appearance or tag failure.
+    const recoverySnapshotRef = useRef<SavedConnection | null>(null);
     const initSequenceRef = useRef(0);
 
     const beginFormAction = useCallback((): number | null => {
@@ -1987,6 +1992,7 @@ export const NewConnectionModal = ({
             return;
         }
         const initSequence = ++initSequenceRef.current;
+        recoverySnapshotRef.current = null;
         const isCurrentInit = () => initSequenceRef.current === initSequence;
         queueMicrotask(() => {
             if (isCurrentInit()) setLoadingDatabases(false);
@@ -2034,16 +2040,18 @@ export const NewConnectionModal = ({
                 const db = initialConnection.params.database;
                 setSshMode(initialConnection.params.ssh_connection_id ? 'existing' : 'inline');
                 let params = initialConnection.params;
-                try {
-                    const fullConn = await fetchConnectionWithCredentials(
-                        client,
-                        initialConnection.id,
-                    );
-                    // A response without params would blank the form, so keep the
-                    // secret-less ones instead of overwriting them with nothing.
-                    if (fullConn?.params) params = fullConn.params;
-                } catch {
-                    // fallback: use params without secrets (backend will retrieve from keychain)
+                // Recovery displays the same destination checked by the save
+                // precondition. Never silently switch to a newer destination.
+                if (!promptForPassword) {
+                    try {
+                        const fullConn = await fetchConnectionWithCredentials(
+                            client,
+                            initialConnection.id,
+                        );
+                        if (fullConn?.params) params = fullConn.params;
+                    } catch {
+                        // Keep the redacted params. The backend retrieves stored secrets.
+                    }
                 }
                 if (!isCurrentInit()) return;
 
@@ -2089,6 +2097,7 @@ export const NewConnectionModal = ({
                     : undefined;
                 const formParams = {
                     ...paramsForForm,
+                    ...(promptForPassword ? {save_in_keychain: true} : {}),
                     default_database: undefined,
                     ...(savedDefaultDatabase !== undefined ? {database: savedDefaultDatabase} : {}),
                 };
@@ -2199,7 +2208,7 @@ export const NewConnectionModal = ({
         };
         void init();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, initialConnection, localAdmin, client]);
+    }, [isOpen, initialConnection, localAdmin, client, promptForPassword]);
 
     const handleDriverChange = (newDriver: string) => {
         const newDriverManifest = drivers.find((d) => d.id === newDriver);
@@ -2505,6 +2514,12 @@ export const NewConnectionModal = ({
         if (isNewPluginSetup) return;
         if (step === 'catalogue') return;
         if (installStatus === 'installing') return;
+        if (promptForPassword && !formData.credential_profile_id && !formData.password?.trim()) {
+            setStatus('error');
+            setMessage(t('credentialProfiles.errors.passwordRequired'));
+            setTestResult('error');
+            return;
+        }
         if (activeDriverNotInstalled && activeCatalogueDriver) {
             const ok = await installDriver(
                 activeCatalogueDriver.slug,
@@ -2732,6 +2747,12 @@ export const NewConnectionModal = ({
                         if (!params.ssh_password?.trim()) delete params.ssh_password;
                         const updated = await client.call('update_connection', {
                             id: initialConnection.id,
+                            ...(promptForPassword
+                                ? {
+                                      expectedConnection:
+                                          recoverySnapshotRef.current ?? initialConnection,
+                                  }
+                                : {}),
                             name,
                             params,
                             pluginSecretChanges,
@@ -2741,10 +2762,17 @@ export const NewConnectionModal = ({
                         persistedInKeychain = updated?.params?.save_in_keychain;
                         savedConnectionId = initialConnection.id;
                         saveAsRollbackState.connectionPersistenceCommitted = true;
+                        if (promptForPassword) recoverySnapshotRef.current = updated;
                         await client.call('set_connection_appearance', {
                             id: initialConnection.id,
                             appearance: appearancePayload,
                         });
+                        if (promptForPassword) {
+                            recoverySnapshotRef.current = {
+                                ...updated,
+                                appearance: appearancePayload,
+                            };
+                        }
                     } else {
                         const saved = await client.call('save_connection', {
                             name,
@@ -2825,6 +2853,20 @@ export const NewConnectionModal = ({
                 setIsPersistencePending(false);
                 handleClose();
             } catch (err) {
+                if (
+                    promptForPassword &&
+                    saveAsRollbackState.connectionPersistenceCommitted &&
+                    saveAsRollbackState.createdProfileId
+                ) {
+                    // The profile is already linked. A retry must reuse it.
+                    const profileId = saveAsRollbackState.createdProfileId;
+                    setPendingSaveAsProfileName(undefined);
+                    setFormData((previous) => ({
+                        ...previous,
+                        credential_profile_id: profileId,
+                        password: '',
+                    }));
+                }
                 if (shouldRollbackSaveAsCredentialProfile(saveAsRollbackState)) {
                     await deleteCredentialProfile(
                         saveAsRollbackState.createdProfileId!,
@@ -3397,6 +3439,7 @@ export const NewConnectionModal = ({
                                 }) && (
                                     <FieldInput
                                         label={passwordField?.label ?? t('newConnection.password')}
+                                        autoFocus={promptForPassword}
                                         value={formData.password}
                                         onChange={(v) => {
                                             setPasswordDirty(true);
@@ -3405,6 +3448,7 @@ export const NewConnectionModal = ({
                                         type="password"
                                         placeholder={
                                             initialConnection &&
+                                            !promptForPassword &&
                                             !passwordDirty &&
                                             !formData.password &&
                                             !formData.credential_profile_id
@@ -3417,6 +3461,12 @@ export const NewConnectionModal = ({
                             </div>
                         )}
 
+                    {promptForPassword && (
+                        <p role="alert" className="text-sm text-accent-warning">
+                            {t('connectionErrors.db-auth.summary')}.{' '}
+                            {t('connectionErrors.db-auth.recovery')}
+                        </p>
+                    )}
                     {/* Database (single) — shown unless the connection has opted into
               multi-database selection (flat drivers are always opted in) or
               the plugin hides it through its manifest `connection_fields` */}
@@ -4646,12 +4696,17 @@ export const NewConnectionModal = ({
                                         )}
                                 </div>
                             </div>
-                            <FieldInput
-                                label={t('newConnection.sshKeyFile')}
-                                value={formData.ssh_key_file}
-                                onChange={(v) => updateSshField('ssh_key_file', v)}
-                                placeholder={t('newConnection.sshKeyFilePlaceholder')}
-                            />
+                            <div className="flex flex-col">
+                                <FieldInput
+                                    label={t('newConnection.sshKeyFile')}
+                                    value={formData.ssh_key_file}
+                                    onChange={(v) => updateSshField('ssh_key_file', v)}
+                                    placeholder={t('newConnection.sshKeyFilePlaceholder')}
+                                />
+                                <span className="text-xs text-muted mt-1">
+                                    {t('newConnection.sshKeyFileVarsHint')}
+                                </span>
+                            </div>
                             <FieldInput
                                 label={t('newConnection.sshKeyPassphrase')}
                                 value={formData.ssh_key_passphrase}
@@ -5149,7 +5204,7 @@ export const NewConnectionModal = ({
                                     if (nameError) setNameError(false);
                                 }}
                                 placeholder={t('newConnection.namePlaceholder')}
-                                autoFocus
+                                autoFocus={!promptForPassword}
                                 autoCorrect="off"
                                 autoCapitalize="off"
                                 autoComplete="off"

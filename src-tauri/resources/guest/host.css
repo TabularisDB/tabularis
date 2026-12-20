@@ -1492,6 +1492,9 @@
   .w-screen {
     width: 100vw;
   }
+  .max-w-0 {
+    max-width: calc(var(--spacing) * 0);
+  }
   .max-w-2xl {
     max-width: var(--container-2xl);
   }
@@ -5463,6 +5466,11 @@
       display: none;
     }
   }
+  .focus-within\:z-\[6\] {
+    &:focus-within {
+      z-index: 6;
+    }
+  }
   .focus-within\:border-accent-error {
     &:focus-within {
       border-color: var(--color-accent-error);
@@ -5486,6 +5494,13 @@
       border-color: var(--color-focus);
       @supports (color: color-mix(in lab, red, red)) {
         border-color: color-mix(in oklab, var(--color-focus) 60%, transparent);
+      }
+    }
+  }
+  .hover\:z-\[6\] {
+    &:hover {
+      @media (hover: hover) {
+        z-index: 6;
       }
     }
   }
@@ -5624,6 +5639,16 @@
         border-color: var(--color-accent-secondary);
         @supports (color: color-mix(in lab, red, red)) {
           border-color: color-mix(in oklab, var(--color-accent-secondary) 40%, transparent);
+        }
+      }
+    }
+  }
+  .hover\:border-accent-secondary\/50 {
+    &:hover {
+      @media (hover: hover) {
+        border-color: var(--color-accent-secondary);
+        @supports (color: color-mix(in lab, red, red)) {
+          border-color: color-mix(in oklab, var(--color-accent-secondary) 50%, transparent);
         }
       }
     }

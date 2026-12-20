@@ -185,6 +185,24 @@ describe('ResultToolbar', () => {
     });
 });
 describe('ResultToolbar CSV delimiter', () => {
+    it('keeps an empty-string record in a one-column result', async () => {
+        useCsvDelimiter(',');
+        mockSave.mockReset().mockResolvedValue('/exports/result.csv');
+        mockWriteFile.mockReset().mockResolvedValue(undefined);
+        render(
+            <AlertContext.Provider value={{showAlert}}>
+                <ResultToolbar result={{...result, columns: ['v'], rows: [['A'], [''], ['B']]}} />
+            </AlertContext.Provider>,
+        );
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'CSV'}));
+        });
+        expect(mockWriteFile).toHaveBeenCalledExactlyOnceWith(
+            '/exports/result.csv',
+            new TextEncoder().encode('v\nA\n""\nB\n'),
+        );
+    });
+
     it('writes the CSV with the configured delimiter, like the editor export', async () => {
         useCsvDelimiter(';');
         mockSave.mockReset().mockResolvedValue('/exports/result.csv');

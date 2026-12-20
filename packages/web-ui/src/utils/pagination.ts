@@ -55,3 +55,20 @@ export function resolvePageJump(raw: string, totalPages: number | null): number 
 
     return clamp(value, 1, knownTotal);
 }
+
+/**
+ * 1-based inclusive range of rows a page holds, from the page, the page size
+ * and the rows actually returned. Null when the page is empty or the
+ * pagination values are unusable, so an empty result never starts at 1.
+ */
+export function loadedRowRange(
+    page: number,
+    pageSize: number,
+    returnedRows: number,
+): {from: number; to: number} | null {
+    if (!Number.isInteger(page) || page < 1) return null;
+    if (!Number.isFinite(pageSize) || pageSize <= 0) return null;
+    if (!Number.isInteger(returnedRows) || returnedRows <= 0) return null;
+    const from = (page - 1) * pageSize + 1;
+    return {from, to: from + returnedRows - 1};
+}
