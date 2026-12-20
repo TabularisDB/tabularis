@@ -60,6 +60,7 @@
     --radius-lg: 0.5rem;
     --radius-xl: 0.75rem;
     --radius-2xl: var(--radius-xl);
+    --radius-3xl: var(--radius-xl);
     --ease-out: cubic-bezier(0, 0, 0.2, 1);
     --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
     --animate-spin: spin 1s linear infinite;
@@ -705,6 +706,9 @@
   .my-2 {
     margin-block: calc(var(--spacing) * 2);
   }
+  .my-auto {
+    margin-block: auto;
+  }
   .-mt-2 {
     margin-top: calc(var(--spacing) * -2);
   }
@@ -746,6 +750,9 @@
   }
   .-mr-1 {
     margin-right: calc(var(--spacing) * -1);
+  }
+  .mr-0 {
+    margin-right: calc(var(--spacing) * 0);
   }
   .mr-0\.5 {
     margin-right: calc(var(--spacing) * 0.5);
@@ -889,6 +896,10 @@
   .size-6 {
     width: calc(var(--spacing) * 6);
     height: calc(var(--spacing) * 6);
+  }
+  .size-9 {
+    width: calc(var(--spacing) * 9);
+    height: calc(var(--spacing) * 9);
   }
   .\!h-1 {
     height: calc(var(--spacing) * 1) !important;
@@ -1165,6 +1176,9 @@
   }
   .max-h-\[min\(360px\,calc\(100vh-16px\)\)\] {
     max-height: min(360px, calc(100vh - 16px));
+  }
+  .max-h-dvh {
+    max-height: 100dvh;
   }
   .max-h-full {
     max-height: 100%;
@@ -1545,6 +1559,9 @@
   }
   .max-w-\[80px\] {
     max-width: 80px;
+  }
+  .max-w-\[90\%\] {
+    max-width: 90%;
   }
   .max-w-\[90vw\] {
     max-width: 90vw;
@@ -2209,6 +2226,9 @@
   }
   .rounded-2xl {
     border-radius: var(--radius-2xl);
+  }
+  .rounded-3xl {
+    border-radius: var(--radius-3xl);
   }
   .rounded-\[inherit\] {
     border-radius: inherit;
@@ -3705,6 +3725,9 @@
   .pr-1 {
     padding-right: calc(var(--spacing) * 1);
   }
+  .pr-1\.5 {
+    padding-right: calc(var(--spacing) * 1.5);
+  }
   .pr-2 {
     padding-right: calc(var(--spacing) * 2);
   }
@@ -3731,6 +3754,9 @@
   }
   .pr-12 {
     padding-right: calc(var(--spacing) * 12);
+  }
+  .pr-96 {
+    padding-right: calc(var(--spacing) * 96);
   }
   .pb-1 {
     padding-bottom: calc(var(--spacing) * 1);
@@ -3776,6 +3802,9 @@
   }
   .pl-3 {
     padding-left: calc(var(--spacing) * 3);
+  }
+  .pl-3\.5 {
+    padding-left: calc(var(--spacing) * 3.5);
   }
   .pl-4 {
     padding-left: calc(var(--spacing) * 4);
@@ -5005,6 +5034,18 @@
       color: var(--color-primary);
     }
   }
+  .placeholder\:truncate {
+    &::-moz-placeholder {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    &::placeholder {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
   .placeholder\:text-accent-error\/60 {
     &::-moz-placeholder {
       color: var(--color-accent-error);
@@ -5055,6 +5096,14 @@
     }
     &::placeholder {
       font-style: italic;
+    }
+  }
+  .backdrop\:bg-base\/50 {
+    &::backdrop {
+      background-color: var(--color-base);
+      @supports (color: color-mix(in lab, red, red)) {
+        background-color: color-mix(in oklab, var(--color-base) 50%, transparent);
+      }
     }
   }
   .before\:pointer-events-none {
@@ -5459,6 +5508,16 @@
       @supports (color: color-mix(in lab, red, red)) {
         background-color: color-mix(in oklab, var(--color-surface-secondary) 40%, transparent);
       }
+    }
+  }
+  .open\:flex {
+    &:is([open], :popover-open, :open) {
+      display: flex;
+    }
+  }
+  .open\:flex-col {
+    &:is([open], :popover-open, :open) {
+      flex-direction: column;
     }
   }
   .empty\:hidden {
@@ -6668,6 +6727,18 @@
       }
     }
   }
+  .enabled\:hover\:bg-accent-primary\/10 {
+    &:enabled {
+      &:hover {
+        @media (hover: hover) {
+          background-color: var(--color-accent-primary);
+          @supports (color: color-mix(in lab, red, red)) {
+            background-color: color-mix(in oklab, var(--color-accent-primary) 10%, transparent);
+          }
+        }
+      }
+    }
+  }
   .enabled\:hover\:bg-accent-primary\/15 {
     &:enabled {
       &:hover {
@@ -6675,6 +6746,18 @@
           background-color: var(--color-accent-primary);
           @supports (color: color-mix(in lab, red, red)) {
             background-color: color-mix(in oklab, var(--color-accent-primary) 15%, transparent);
+          }
+        }
+      }
+    }
+  }
+  .enabled\:hover\:bg-accent-primary\/90 {
+    &:enabled {
+      &:hover {
+        @media (hover: hover) {
+          background-color: var(--color-accent-primary);
+          @supports (color: color-mix(in lab, red, red)) {
+            background-color: color-mix(in oklab, var(--color-accent-primary) 90%, transparent);
           }
         }
       }
@@ -6796,6 +6879,11 @@
       background-color: var(--color-surface-secondary);
     }
   }
+  .disabled\:bg-surface-tertiary {
+    &:disabled {
+      background-color: var(--color-surface-tertiary);
+    }
+  }
   .disabled\:from-accent-primary\/25 {
     &:disabled {
       --tw-gradient-from: var(--color-accent-primary);
@@ -6908,6 +6996,28 @@
           color: var(--color-secondary);
         }
       }
+    }
+  }
+  .has-\[textarea\:focus-visible\]\:outline {
+    &:has(*:is(textarea:focus-visible)) {
+      outline-style: var(--tw-outline-style);
+      outline-width: 1px;
+    }
+  }
+  .has-\[textarea\:focus-visible\]\:outline-2 {
+    &:has(*:is(textarea:focus-visible)) {
+      outline-style: var(--tw-outline-style);
+      outline-width: 2px;
+    }
+  }
+  .has-\[textarea\:focus-visible\]\:outline-offset-2 {
+    &:has(*:is(textarea:focus-visible)) {
+      outline-offset: 2px;
+    }
+  }
+  .has-\[textarea\:focus-visible\]\:outline-focus {
+    &:has(*:is(textarea:focus-visible)) {
+      outline-color: var(--color-focus);
     }
   }
   .aria-expanded\:text-accent {
@@ -8256,6 +8366,35 @@
     &>:first-child {
       border-left-style: var(--tw-border-style);
       border-left-width: 0px;
+    }
+  }
+  .pointer-coarse\:\[\&\>button\]\:min-h-touch {
+    @media (pointer: coarse) {
+      &>button {
+        min-height: var(--spacing-touch);
+      }
+    }
+  }
+  .\[\&\>button\:focus-visible\]\:outline {
+    &>button:focus-visible {
+      outline-style: var(--tw-outline-style);
+      outline-width: 1px;
+    }
+  }
+  .\[\&\>button\:focus-visible\]\:outline-2 {
+    &>button:focus-visible {
+      outline-style: var(--tw-outline-style);
+      outline-width: 2px;
+    }
+  }
+  .\[\&\>button\:focus-visible\]\:-outline-offset-2 {
+    &>button:focus-visible {
+      outline-offset: calc(2px * -1);
+    }
+  }
+  .\[\&\>button\:focus-visible\]\:outline-focus {
+    &>button:focus-visible {
+      outline-color: var(--color-focus);
     }
   }
   .\[\&\>span\]\:\!bg-transparent {
