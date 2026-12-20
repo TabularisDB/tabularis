@@ -36,6 +36,8 @@ import {
     type ResultExportFormat,
 } from '@/utils/resultExport';
 import {serializePkKey, buildPkMap, updateSortClause} from '@/utils/dataGrid';
+import {COLUMN_LOCK_MESSAGE_KEYS} from '@/utils/columnEditability';
+import {useJoinEditModel} from '@/hooks/useJoinEditModel';
 import {
     createGridHistory,
     recordGridEdit,
@@ -414,6 +416,8 @@ interface RunQueryOptions {
     /** The user already agreed to drop the tab's unsaved grid edits, so this run does not ask again. */
     discardConfirmed?: boolean;
 }
+
+const NO_VIEW_NAMES: ReadonlySet<string> = new Set();
 
 interface EditorProps {
     /** Split panes provide a connection id; the routed editor owns the root scope. */
@@ -1482,6 +1486,71 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const processingRef = useRef<string | null>(null);
     const pendingExecutionsRef = useRef<Record<string, {sql: string; page: number}>>({});
+
+    // A result that spans several tables (a JOIN) has no single table. The
+    // driver's `column_sources` say where each column comes from, and the
+    // grid shows why each column that can't be edited is locked.
+    const joinEditEnabled =
+        !!activeTab &&
+        (activeTab.type === 'console' || activeTab.type === 'query_builder') &&
+        !activeTab.activeTable &&
+        !driverReadonly &&
+        !activeTab.materialized &&
+        !!activeTab.result?.column_sources;
+    // Only a result the model applies to needs the view names.
+    const viewNames = useMemo(
+        () =>
+            joinEditEnabled
+                ? new Set([...views, ...materializedViews].map((v) => v.name.toLowerCase()))
+                : NO_VIEW_NAMES,
+        [joinEditEnabled, views, materializedViews],
+    );
+    const joinEditContextSchemas = useMemo(
+        () =>
+            [
+                activeTabQuerySchema,
+                activeTab?.schema,
+                activeSchema,
+                activeTab?.database,
+                activeDatabaseName,
+            ].filter((name): name is string => !!name),
+        [
+            activeTabQuerySchema,
+            activeTab?.schema,
+            activeSchema,
+            activeTab?.database,
+            activeDatabaseName,
+        ],
+    );
+    const joinEdit = useJoinEditModel({
+        client,
+        connectionId: activeConnectionId,
+        enabled: joinEditEnabled,
+        result: activeTab?.result,
+        sql: activeTab ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query) : null,
+        viewNames,
+        contextSchemas: joinEditContextSchemas,
+        schema: activeTabQuerySchema,
+        database: activeTab?.database,
+    });
+    // The result column names the grid shows: unique labels for a join result,
+    // so a repeated name such as `id` gets its own lock reason.
+    const gridColumnNames = joinEdit?.gridColumns ?? activeTab?.result?.columns;
+    const joinColumnLocks = useMemo(() => {
+        if (!joinEdit) return undefined;
+        const locks = new Map<string, string>();
+        joinEdit.columnStates.forEach((state, index) => {
+            if (state.editable || !state.reason) return;
+            locks.set(
+                joinEdit.gridColumns[index],
+                t(COLUMN_LOCK_MESSAGE_KEYS[state.reason], {
+                    table: state.table,
+                    columns: state.primaryKey?.join(', '),
+                }),
+            );
+        });
+        return locks;
+    }, [joinEdit, t]);
 
     // Identity used to address rows in UPDATE/DELETE statements: the primary
     // key when the table has one, otherwise a fallback on all comparable
@@ -8317,9 +8386,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 revealRowRequest={revealRow}
                                                 onRevealRowHandled={clearRevealRow}
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}`}
-                                                columns={activeTab.result?.columns || []}
+                                                columns={gridColumnNames || []}
                                                 data={activeTab.result?.rows || []}
                                                 tableName={activeTab.activeTable}
+                                                columnLocks={joinColumnLocks}
                                                 pkColumns={rowIdentity?.columns ?? null}
                                                 isKeyless={rowIdentity?.isKeyless}
                                                 autoIncrementColumns={
