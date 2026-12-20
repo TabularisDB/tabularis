@@ -145,16 +145,24 @@ export function uniqueColumnLabels(columns: readonly string[]): string[] {
     return labels;
 }
 
+const SQL_NOISE_RE =
+    /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g;
+
 /**
  * Removes comments and the contents of string literals, so that keyword and
- * table name checks don't match text inside them.
+ * table name checks don't match text inside them. Quoted names are kept, as
+ * the table name checks read them, unless `blankQuotedNames` is set.
  */
-export function stripSqlNoise(sql: string): string {
-    // One pass, so a quote inside a comment or a dash pair inside a string
-    // doesn't start the wrong token.
-    return sql.replace(/\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'/g, (token) =>
-        token.startsWith("'") ? "''" : ' ',
-    );
+export function stripSqlNoise(sql: string, {blankQuotedNames = false} = {}): string {
+    // One pass, so a quote inside a comment, or a dash pair inside a string
+    // or a quoted name (`AS "a--"`), doesn't start the wrong token.
+    return sql.replace(SQL_NOISE_RE, (token) => {
+        if (token.startsWith("'")) return "''";
+        if (token.startsWith('"') || token.startsWith('`')) {
+            return blankQuotedNames ? ' ' : token;
+        }
+        return ' ';
+    });
 }
 
 /** True for a statement that reads rows: SELECT or WITH ... SELECT. */
@@ -165,8 +173,7 @@ export function isSelectStatement(sql: string): boolean {
 /** UNION, INTERSECT or EXCEPT anywhere in the statement. */
 export function hasSetOperation(sql: string): boolean {
     // A quoted name such as AS `union` or AS "except" is not the operator.
-    const code = stripSqlNoise(sql).replace(/`[^`]*`|"[^"]*"/g, ' ');
-    return /\b(?:UNION|INTERSECT|EXCEPT)\b/i.test(code);
+    return /\b(?:UNION|INTERSECT|EXCEPT)\b/i.test(stripSqlNoise(sql, {blankQuotedNames: true}));
 }
 
 /**

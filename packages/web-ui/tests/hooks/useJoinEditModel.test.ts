@@ -106,6 +106,38 @@ describe('useJoinEditModel', () => {
         });
     });
 
+    it('does not use the tables of the previous scope while the new one loads', async () => {
+        const {client} = makeClient();
+        // A plugin that reports no schema: both scopes key the tables by name.
+        const res: QueryResult = {
+            ...result(),
+            column_sources: result().column_sources!.map((source) => ({
+                table: source!.table,
+                column: source!.column,
+                table_alias: source!.table_alias,
+            })),
+        };
+        const pending = {call: vi.fn(() => new Promise(() => {}))} as unknown as TabularisClient;
+        const {result: hook, rerender} = renderHook(
+            ({scope, api}: {scope: string; api: TabularisClient}) =>
+                useJoinEditModel({
+                    client: api,
+                    connectionId: 'c1',
+                    enabled: true,
+                    result: res,
+                    sql: SQL,
+                    viewNames: NO_VIEWS,
+                    contextSchemas: [scope],
+                    schema: scope,
+                }),
+            {initialProps: {scope: 'shop', api: client}},
+        );
+        await waitFor(() => expect(hook.current).not.toBeNull());
+
+        rerender({scope: 'archive', api: pending});
+        expect(hook.current).toBeNull();
+    });
+
     it('does nothing while disabled', () => {
         const {call, client} = makeClient();
         const res = result();

@@ -125,6 +125,11 @@ describe('statement checks', () => {
         expect(hasSetOperation('SELECT a AS "x" FROM t UNION SELECT a FROM u')).toBe(true);
     });
 
+    it('does not let a dash pair inside a quoted name start a comment', () => {
+        expect(hasSetOperation('SELECT 1 AS "a--"\nUNION SELECT 2 AS "b"')).toBe(true);
+        expect(hasSetOperation('SELECT 1 AS `a--`\nUNION SELECT 2')).toBe(true);
+    });
+
     it('finds CTEs and derived tables', () => {
         expect(hasDerivedTable('WITH x AS (SELECT * FROM orders) SELECT * FROM x')).toBe(true);
         expect(hasDerivedTable('SELECT * FROM (SELECT * FROM orders) AS o')).toBe(true);

@@ -32,6 +32,8 @@ interface UseJoinEditModelOptions {
 interface LoadedTables {
     /** The origins the tables were loaded for; a re-run result carries a new array. */
     sources: NonNullable<QueryResult['column_sources']>;
+    /** The scope they were read in: another scope's tables are not used. */
+    scopeKey: string;
     tables: ReadonlyMap<string, SourceTableMetadata>;
 }
 
@@ -57,6 +59,7 @@ export function useJoinEditModel({
 
     const sources = enabled ? result?.column_sources : undefined;
     const contextKey = contextSchemas.join('\u0000');
+    const scopeKey = [contextKey, schema ?? '', database ?? ''].join('\u0001');
 
     useEffect(() => {
         if (!enabled || !sources || !connectionId) return;
@@ -87,6 +90,7 @@ export function useJoinEditModel({
             if (cancelled) return;
             setLoaded({
                 sources,
+                scopeKey,
                 tables: new Map(entries.filter((entry) => entry !== null)),
             });
         })();
@@ -99,7 +103,15 @@ export function useJoinEditModel({
     }, [client, connectionId, enabled, sources, viewNames, contextKey, schema, database]);
 
     return useMemo(() => {
-        if (!enabled || !result || !loaded || loaded.sources !== result.column_sources) return null;
+        if (
+            !enabled ||
+            !result ||
+            !loaded ||
+            loaded.sources !== result.column_sources ||
+            loaded.scopeKey !== scopeKey
+        ) {
+            return null;
+        }
         return buildJoinEditModel({
             columns: result.columns,
             sources: result.column_sources,
@@ -109,5 +121,5 @@ export function useJoinEditModel({
             contextSchemas,
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [enabled, result, loaded, sql, viewNames, contextKey]);
+    }, [enabled, result, loaded, sql, viewNames, contextKey, scopeKey]);
 }
