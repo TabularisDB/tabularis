@@ -2104,6 +2104,8 @@
     "newRow": "새 행",
     "editing": "편집 중: {{table}}",
     "rowsRetrieved": "{{count}}개 행 조회됨",
+    "rowsRange": "{{from}}–{{to}}번째 행",
+    "rowsRangeOf": "{{from}}–{{to}}번째 행 / 전체 {{total}}개",
     "pinnedResult": {
       "pin": "결과 고정",
       "replace": "고정 바꾸기",

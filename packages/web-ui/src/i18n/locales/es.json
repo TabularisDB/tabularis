@@ -2209,6 +2209,8 @@
     "newRow": "Nueva Fila",
     "editing": "Editando: {{table}}",
     "rowsRetrieved": "{{count}} filas obtenidas",
+    "rowsRange": "Filas {{from}}–{{to}}",
+    "rowsRangeOf": "Filas {{from}}–{{to}} de {{total}}",
     "pinnedResult": {
       "pin": "Fijar resultado",
       "replace": "Reemplazar fijado",

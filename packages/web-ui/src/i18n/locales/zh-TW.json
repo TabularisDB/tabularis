@@ -2206,6 +2206,8 @@
     "newRow": "新建列",
     "editing": "編輯中：{{table}}",
     "rowsRetrieved": "已檢索 {{count}} 列",
+    "rowsRange": "第 {{from}}–{{to}} 列",
+    "rowsRangeOf": "第 {{from}}–{{to}} 列，共 {{total}} 列",
     "pinnedResult": {
       "pin": "釘選結果",
       "replace": "取代釘選",

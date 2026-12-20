@@ -2196,6 +2196,8 @@
     "newRow": "Dòng mới",
     "editing": "Đang sửa: {{table}}",
     "rowsRetrieved": "Đã lấy {{count}} dòng",
+    "rowsRange": "Dòng {{from}}–{{to}}",
+    "rowsRangeOf": "Dòng {{from}}–{{to}} / {{total}}",
     "pinnedResult": {
       "pin": "Ghim kết quả",
       "replace": "Thay bản ghim",

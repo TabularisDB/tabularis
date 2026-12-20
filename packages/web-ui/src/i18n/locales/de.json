@@ -2176,6 +2176,8 @@
     "newRow": "Neue Zeile",
     "editing": "Bearbeitung: {{table}}",
     "rowsRetrieved": "{{count}} Zeilen abgerufen",
+    "rowsRange": "Zeilen {{from}}–{{to}}",
+    "rowsRangeOf": "Zeilen {{from}}–{{to}} von {{total}}",
     "pinnedResult": {
       "pin": "Ergebnis anheften",
       "replace": "Anheftung ersetzen",

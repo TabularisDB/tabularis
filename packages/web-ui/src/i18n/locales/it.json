@@ -2223,6 +2223,8 @@
     "newRow": "Nuova riga",
     "editing": "Modifica: {{table}}",
     "rowsRetrieved": "{{count}} righe recuperate",
+    "rowsRange": "Righe {{from}}–{{to}}",
+    "rowsRangeOf": "Righe {{from}}–{{to}} di {{total}}",
     "pinnedResult": {
       "pin": "Fissa risultato",
       "replace": "Sostituisci fissato",

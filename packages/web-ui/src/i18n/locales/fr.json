@@ -2195,6 +2195,8 @@
     "newRow": "Nouvelle ligne",
     "editing": "Modification : {{table}}",
     "rowsRetrieved": "{{count}} lignes récupérées",
+    "rowsRange": "Lignes {{from}}–{{to}}",
+    "rowsRangeOf": "Lignes {{from}}–{{to}} sur {{total}}",
     "pinnedResult": {
       "pin": "Épingler le résultat",
       "replace": "Remplacer l'épingle",

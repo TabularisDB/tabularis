@@ -2278,6 +2278,8 @@
     "newRow": "صف جديد",
     "editing": "جارٍ التعديل: {{table}}",
     "rowsRetrieved": "الصفوف المسترجعة: {{count}}",
+    "rowsRange": "الصفوف {{from}}–{{to}}",
+    "rowsRangeOf": "الصفوف {{from}}–{{to}} من {{total}}",
     "pinnedResult": {
       "pin": "تثبيت النتيجة",
       "replace": "استبدال المثبَّت",
