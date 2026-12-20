@@ -1650,6 +1650,18 @@
     "openServerUpgradeGuide": "Abrir la guía de actualización del servidor"
   },
   "ai": {
+    "editSelection": "Editar selección con IA",
+    "selectSql": "Selecciona un solo bloque de SQL para editar.",
+    "selectedSql": "SQL seleccionado",
+    "editPrompt": "Describe el cambio que quieres hacer…",
+    "refinePrompt": "Refina la propuesta…",
+    "optimize": "Optimizar SQL",
+    "optimizePrompt": "Optimiza este SQL manteniendo los mismos resultados.",
+    "send": "Enviar solicitud",
+    "suggestion": "SQL sugerido",
+    "replaceSelection": "Reemplazar selección",
+    "staleSelection": "El texto ha cambiado. Vuelve a seleccionar el SQL que quieres editar.",
+    "emptyResponse": "El proveedor no devolvió SQL. Inténtalo de nuevo.",
     "assist": "Asistente IA",
     "explain": "Explicar",
     "generateSql": "Generar SQL",

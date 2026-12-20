@@ -1682,6 +1682,18 @@
     "openServerUpgradeGuide": "Buka panduan upgrade server"
   },
   "ai": {
+    "editSelection": "Edit pilihan dengan AI",
+    "selectSql": "Pilih satu blok SQL untuk diedit.",
+    "selectedSql": "SQL terpilih",
+    "editPrompt": "Jelaskan perubahan yang Anda inginkan…",
+    "refinePrompt": "Sempurnakan saran…",
+    "optimize": "Optimalkan SQL",
+    "optimizePrompt": "Optimalkan SQL ini tanpa mengubah hasilnya.",
+    "send": "Kirim permintaan",
+    "suggestion": "SQL yang disarankan",
+    "replaceSelection": "Ganti pilihan",
+    "staleSelection": "Teks editor telah berubah. Pilih kembali SQL yang ingin diedit.",
+    "emptyResponse": "Penyedia tidak mengembalikan SQL. Coba lagi.",
     "assist": "AI Assist",
     "explain": "Jelaskan",
     "generateSql": "Buat SQL",

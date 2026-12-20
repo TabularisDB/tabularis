@@ -1686,6 +1686,18 @@
     "openServerUpgradeGuide": "Apri la guida all’aggiornamento del server"
   },
   "ai": {
+    "editSelection": "Modifica selezione con AI",
+    "selectSql": "Seleziona un solo blocco di SQL da modificare.",
+    "selectedSql": "SQL selezionato",
+    "editPrompt": "Descrivi la modifica che vuoi apportare…",
+    "refinePrompt": "Perfeziona la proposta…",
+    "optimize": "Ottimizza SQL",
+    "optimizePrompt": "Ottimizza questo SQL mantenendo gli stessi risultati.",
+    "send": "Invia richiesta",
+    "suggestion": "SQL proposto",
+    "replaceSelection": "Sostituisci selezione",
+    "staleSelection": "Il testo è cambiato. Seleziona di nuovo il codice SQL da modificare.",
+    "emptyResponse": "Il provider non ha restituito codice SQL. Riprova.",
     "assist": "AI Assist",
     "explain": "Spiega",
     "generateSql": "Genera SQL",

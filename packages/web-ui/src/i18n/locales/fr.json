@@ -1653,6 +1653,18 @@
     "openServerUpgradeGuide": "Ouvrir le guide de mise à niveau du serveur"
   },
   "ai": {
+    "editSelection": "Modifier la sélection avec l’IA",
+    "selectSql": "Sélectionnez un seul bloc SQL à modifier.",
+    "selectedSql": "SQL sélectionné",
+    "editPrompt": "Décrivez la modification souhaitée…",
+    "refinePrompt": "Affinez la proposition…",
+    "optimize": "Optimiser le SQL",
+    "optimizePrompt": "Optimise ce SQL en conservant les mêmes résultats.",
+    "send": "Envoyer la demande",
+    "suggestion": "SQL proposé",
+    "replaceSelection": "Remplacer la sélection",
+    "staleSelection": "Le texte a changé. Sélectionnez à nouveau le SQL à modifier.",
+    "emptyResponse": "Le fournisseur n’a renvoyé aucun SQL. Réessayez.",
     "assist": "AI Assist",
     "explain": "Expliquer",
     "generateSql": "Générer du SQL",

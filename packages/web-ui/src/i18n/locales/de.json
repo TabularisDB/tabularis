@@ -1619,6 +1619,18 @@
     "openServerUpgradeGuide": "Server-Upgrade-Anleitung öffnen"
   },
   "ai": {
+    "editSelection": "Auswahl mit KI bearbeiten",
+    "selectSql": "Wähle einen zusammenhängenden SQL-Block aus.",
+    "selectedSql": "Ausgewähltes SQL",
+    "editPrompt": "Beschreibe die gewünschte Änderung…",
+    "refinePrompt": "Vorschlag verfeinern…",
+    "optimize": "SQL optimieren",
+    "optimizePrompt": "Optimiere dieses SQL unter Beibehaltung der Ergebnisse.",
+    "send": "Anfrage senden",
+    "suggestion": "SQL-Vorschlag",
+    "replaceSelection": "Auswahl ersetzen",
+    "staleSelection": "Der Text wurde geändert. Wähle das SQL erneut aus.",
+    "emptyResponse": "Der Anbieter hat kein SQL zurückgegeben. Versuche es erneut.",
     "assist": "AI Assist",
     "explain": "Erklären",
     "generateSql": "SQL generieren",

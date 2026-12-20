@@ -1675,6 +1675,18 @@
     "openServerUpgradeGuide": "開啟伺服器升級指南"
   },
   "ai": {
+    "editSelection": "使用 AI 編輯選取範圍",
+    "selectSql": "請選取一段連續的 SQL 進行編輯。",
+    "selectedSql": "選取的 SQL",
+    "editPrompt": "描述您想進行的修改…",
+    "refinePrompt": "進一步調整建議…",
+    "optimize": "最佳化 SQL",
+    "optimizePrompt": "請在保持結果不變的前提下最佳化這段 SQL。",
+    "send": "送出請求",
+    "suggestion": "建議的 SQL",
+    "replaceSelection": "取代選取範圍",
+    "staleSelection": "編輯器內容已變更。請重新選取要編輯的 SQL。",
+    "emptyResponse": "提供者未傳回 SQL，請再試一次。",
     "assist": "AI 輔助",
     "explain": "解釋",
     "generateSql": "產生 SQL",

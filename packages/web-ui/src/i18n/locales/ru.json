@@ -1623,6 +1623,18 @@
     "openServerUpgradeGuide": "Открыть руководство по обновлению сервера"
   },
   "ai": {
+    "editSelection": "Изменить выделение с ИИ",
+    "selectSql": "Выделите один фрагмент SQL для редактирования.",
+    "selectedSql": "Выделенный SQL",
+    "editPrompt": "Опишите нужное изменение…",
+    "refinePrompt": "Уточните предложение…",
+    "optimize": "Оптимизировать SQL",
+    "optimizePrompt": "Оптимизируй этот SQL, сохранив результаты.",
+    "send": "Отправить запрос",
+    "suggestion": "Предложенный SQL",
+    "replaceSelection": "Заменить выделение",
+    "staleSelection": "Текст изменился. Выделите нужный SQL заново.",
+    "emptyResponse": "Провайдер не вернул SQL. Попробуйте ещё раз.",
     "assist": "AI-помощник",
     "explain": "Объяснить",
     "generateSql": "Сгенерировать SQL",

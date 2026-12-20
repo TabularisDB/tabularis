@@ -1630,6 +1630,18 @@
     "openServerUpgradeGuide": "サーバーアップグレードガイドを開く"
   },
   "ai": {
+    "editSelection": "選択範囲を AI で編集",
+    "selectSql": "編集する SQL を 1 か所だけ選択してください。",
+    "selectedSql": "選択した SQL",
+    "editPrompt": "変更内容を入力…",
+    "refinePrompt": "提案を調整…",
+    "optimize": "SQL を最適化",
+    "optimizePrompt": "結果が変わらないように、この SQL を最適化してください。",
+    "send": "リクエストを送信",
+    "suggestion": "提案された SQL",
+    "replaceSelection": "選択範囲を置換",
+    "staleSelection": "エディターの内容が変わりました。編集する SQL をもう一度選択してください。",
+    "emptyResponse": "プロバイダーから SQL が返されませんでした。もう一度お試しください。",
     "assist": "AI Assist",
     "explain": "Explain",
     "generateSql": "SQL を生成",

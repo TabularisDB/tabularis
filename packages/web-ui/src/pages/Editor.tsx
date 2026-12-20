@@ -81,6 +81,9 @@ import {
 import {AiQueryModal} from '@/components/modals/AiQueryModal';
 import {AiExplainModal} from '@/components/modals/AiExplainModal';
 import {AiDropdownButton} from '@/components/ui/AiDropdownButton';
+import {AiSqlEditPanel} from '@/components/ui/AiSqlEditPanel';
+import {useAiPanelDocking} from '@/hooks/useAiPanelDocking';
+import {captureSqlSelection, type SqlSelection} from '@/utils/aiSqlEdit';
 import {VisualExplainModal} from '@/components/modals/VisualExplainModal';
 import {
     Play,
@@ -1086,6 +1089,32 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeSchema,
     );
 
+    const aiEditDatabase = activeTab?.database ?? activeDatabaseName ?? undefined;
+    const aiEditScope =
+        settings.aiEnabled &&
+        activeConnectionId &&
+        activeTab?.type === 'console' &&
+        !activeTab.readOnly &&
+        isEditorOpen
+            ? JSON.stringify([
+                  activeConnectionId,
+                  activeTab.id,
+                  aiEditDatabase,
+                  activeTabQuerySchema,
+                  settings.aiProvider,
+                  settings.aiModel,
+              ])
+            : null;
+    const [aiSelection, setAiSelection] = useState<SqlSelection | null>(null);
+    // A selection and its conversation belong to one console and provider.
+    if (aiSelection && aiSelection.scope !== aiEditScope) setAiSelection(null);
+    const editSelectionWithAi = useCallback(() => {
+        if (!aiEditScope || !activeTabId) return;
+        const selection = captureSqlSelection(editorsRef.current[activeTabId], aiEditScope);
+        if (selection) setAiSelection(selection);
+        else showToast(t('ai.selectSql'), {kind: 'info'});
+    }, [activeTabId, aiEditScope, showToast, t]);
+
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
     const activeFilterHistoryScope =
@@ -1309,6 +1338,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const tabScrollRef = useRef<HTMLDivElement>(null);
     // Tabs run along the top by default, or down the left side when set to vertical.
     const verticalTabs = resolveTabLayout(settings.tabLayout) === 'vertical';
+    const dockAiPanel = useAiPanelDocking(editorRootRef, !!aiSelection, verticalTabs);
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -6508,7 +6538,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     return (
         <div
             ref={editorRootRef}
-            className={clsx('relative flex flex-col h-full bg-base', verticalTabs && 'pl-56')}
+            className={clsx(
+                'relative flex flex-col h-full bg-base',
+                verticalTabs && 'pl-56',
+                dockAiPanel && 'pr-96',
+            )}
         >
             {commandPaletteScopeBridge}
             {/* Tab Bar — tinted with the active connection's accent color */}
@@ -7437,6 +7471,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         : undefined
                                 }
                                 onRunContextChange={isActive ? handleRunContextChange : undefined}
+                                onEditSelectionWithAi={
+                                    isActive && aiEditScope ? editSelectionWithAi : undefined
+                                }
                                 onMount={(editor, monaco) =>
                                     handleEditorMount(editor, monaco, tab.id)
                                 }
@@ -7470,6 +7507,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             setIsAiModalOpen(true);
                                         }}
                                         onExplain={() => setIsAiExplainModalOpen(true)}
+                                        onEditSelection={
+                                            isActive && aiEditScope
+                                                ? editSelectionWithAi
+                                                : undefined
+                                        }
+                                        hasSelection={runContext.hasSelection}
                                         disableAll={!activeConnectionId}
                                         disableExplain={!tab.query?.trim()}
                                     />
@@ -8539,6 +8582,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         )
                     }
                     title={t('editor.saveQuery')}
+                />
+            )}
+            {aiSelection && activeConnectionId && (
+                <AiSqlEditPanel
+                    key={aiSelection.id}
+                    selection={aiSelection}
+                    docked={dockAiPanel}
+                    connectionId={activeConnectionId}
+                    database={aiEditDatabase}
+                    schema={activeTabQuerySchema ?? undefined}
+                    dialect={activeDialect.dialect ?? 'generic'}
+                    onClose={() => setAiSelection(null)}
                 />
             )}
             <AiQueryModal

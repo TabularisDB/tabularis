@@ -1729,6 +1729,18 @@
     "openServerUpgradeGuide": "فتح دليل ترقية الخادم"
   },
   "ai": {
+    "editSelection": "تعديل التحديد بالذكاء الاصطناعي",
+    "selectSql": "حدد مقطع SQL واحدًا لتعديله.",
+    "selectedSql": "نص SQL المحدد",
+    "editPrompt": "صِف التغيير المطلوب…",
+    "refinePrompt": "عدّل الاقتراح…",
+    "optimize": "تحسين SQL",
+    "optimizePrompt": "حسّن هذا الاستعلام مع الحفاظ على النتائج نفسها.",
+    "send": "إرسال الطلب",
+    "suggestion": "نص SQL المقترح",
+    "replaceSelection": "استبدال التحديد",
+    "staleSelection": "تغيّر النص في المحرر. أعد تحديد مقطع SQL لتعديله.",
+    "emptyResponse": "لم يُرجع المزوّد أي نص SQL. حاول مرة أخرى.",
     "assist": "مساعدة الذكاء الاصطناعي",
     "explain": "شرح",
     "generateSql": "إنشاء SQL",

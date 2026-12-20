@@ -1686,6 +1686,18 @@
     "openServerUpgradeGuide": "Open server upgrade guide"
   },
   "ai": {
+    "editSelection": "Edit selection with AI",
+    "selectSql": "Select a single block of SQL to edit.",
+    "selectedSql": "Selected SQL",
+    "editPrompt": "Describe the change you want…",
+    "refinePrompt": "Refine the suggestion…",
+    "optimize": "Optimize SQL",
+    "optimizePrompt": "Optimize this SQL while preserving the results.",
+    "send": "Send request",
+    "suggestion": "Suggested SQL",
+    "replaceSelection": "Replace selection",
+    "staleSelection": "The editor changed. Select the SQL again to start a new edit.",
+    "emptyResponse": "The provider returned no SQL. Try again.",
     "assist": "AI Assist",
     "explain": "Explain",
     "generateSql": "Generate SQL",

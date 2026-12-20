@@ -1565,6 +1565,18 @@
     "openServerUpgradeGuide": "서버 업그레이드 가이드 열기"
   },
   "ai": {
+    "editSelection": "AI로 선택 영역 편집",
+    "selectSql": "편집할 SQL 블록 하나를 선택하세요.",
+    "selectedSql": "선택한 SQL",
+    "editPrompt": "원하는 변경 사항을 입력하세요…",
+    "refinePrompt": "제안 다듬기…",
+    "optimize": "SQL 최적화",
+    "optimizePrompt": "결과를 유지하면서 이 SQL을 최적화하세요.",
+    "send": "요청 보내기",
+    "suggestion": "제안된 SQL",
+    "replaceSelection": "선택 영역 바꾸기",
+    "staleSelection": "편집기 내용이 변경되었습니다. 편집할 SQL을 다시 선택하세요.",
+    "emptyResponse": "공급자가 SQL을 반환하지 않았습니다. 다시 시도하세요.",
     "assist": "AI 어시스트",
     "explain": "설명",
     "generateSql": "SQL 생성",

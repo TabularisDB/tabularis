@@ -1592,6 +1592,18 @@
     "openServerUpgradeGuide": "打开服务器升级指南"
   },
   "ai": {
+    "editSelection": "使用 AI 编辑选中内容",
+    "selectSql": "请选择一段连续的 SQL 进行编辑。",
+    "selectedSql": "选中的 SQL",
+    "editPrompt": "描述你希望进行的修改…",
+    "refinePrompt": "继续调整建议…",
+    "optimize": "优化 SQL",
+    "optimizePrompt": "请在保持结果不变的前提下优化这段 SQL。",
+    "send": "发送请求",
+    "suggestion": "建议的 SQL",
+    "replaceSelection": "替换选中内容",
+    "staleSelection": "编辑器内容已更改。请重新选择要编辑的 SQL。",
+    "emptyResponse": "提供商未返回 SQL，请重试。",
     "assist": "AI 辅助",
     "explain": "解释",
     "generateSql": "生成 SQL",

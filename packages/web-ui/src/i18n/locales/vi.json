@@ -1669,6 +1669,18 @@
     "openServerUpgradeGuide": "Mở hướng dẫn nâng cấp máy chủ"
   },
   "ai": {
+    "editSelection": "Chỉnh sửa vùng chọn bằng AI",
+    "selectSql": "Chọn một đoạn SQL liên tục để chỉnh sửa.",
+    "selectedSql": "SQL đã chọn",
+    "editPrompt": "Mô tả thay đổi bạn muốn…",
+    "refinePrompt": "Tinh chỉnh đề xuất…",
+    "optimize": "Tối ưu SQL",
+    "optimizePrompt": "Tối ưu đoạn SQL này và giữ nguyên kết quả.",
+    "send": "Gửi yêu cầu",
+    "suggestion": "SQL đề xuất",
+    "replaceSelection": "Thay thế vùng chọn",
+    "staleSelection": "Nội dung trình soạn thảo đã thay đổi. Hãy chọn lại SQL cần chỉnh sửa.",
+    "emptyResponse": "Nhà cung cấp không trả về SQL. Hãy thử lại.",
     "assist": "AI Assist",
     "explain": "Giải thích",
     "generateSql": "Sinh SQL",

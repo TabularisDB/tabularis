@@ -1646,6 +1646,18 @@
     "openServerUpgradeGuide": "Buksan ang gabay sa pag-upgrade ng server"
   },
   "ai": {
+    "editSelection": "I-edit ang napili gamit ang AI",
+    "selectSql": "Pumili ng isang bloke ng SQL na ie-edit.",
+    "selectedSql": "Napiling SQL",
+    "editPrompt": "Ilarawan ang gusto mong baguhin…",
+    "refinePrompt": "Pinuhin ang mungkahi…",
+    "optimize": "I-optimize ang SQL",
+    "optimizePrompt": "I-optimize ang SQL na ito nang hindi binabago ang mga resulta.",
+    "send": "Ipadala ang kahilingan",
+    "suggestion": "Iminungkahing SQL",
+    "replaceSelection": "Palitan ang napili",
+    "staleSelection": "Nagbago ang teksto sa editor. Piliin muli ang SQL na ie-edit.",
+    "emptyResponse": "Walang ibinalik na SQL ang provider. Subukang muli.",
     "assist": "AI Assist",
     "explain": "Ipaliwanag",
     "generateSql": "Gumawa ng SQL",
