@@ -3758,6 +3758,8 @@
     "title": "Nhập dữ liệu",
     "subtitle": "Tải dữ liệu có cấu trúc từ clipboard hoặc tệp và xem lại trước khi nhập",
     "selectTablePlaceholder": "Chọn một bảng...",
+    "database": "Cơ sở dữ liệu",
+    "selectDatabasePlaceholder": "Chọn cơ sở dữ liệu...",
     "contextMenuLabel": "Nhập dữ liệu...",
     "firstRowHeader": "Dùng dòng đầu làm tiêu đề",
     "tableName": "Tên bảng",

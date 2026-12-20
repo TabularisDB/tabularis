@@ -3752,6 +3752,8 @@
     "title": "Mag-import ng data",
     "subtitle": "Mag-load ng structured data mula sa clipboard o file at suriin bago mag-import",
     "selectTablePlaceholder": "Pumili ng table...",
+    "database": "Database",
+    "selectDatabasePlaceholder": "Pumili ng database...",
     "contextMenuLabel": "Mag-import ng data...",
     "firstRowHeader": "Unang row bilang header",
     "tableName": "Pangalan ng table",

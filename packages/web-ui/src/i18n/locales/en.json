@@ -3799,6 +3799,8 @@
     "title": "Import data",
     "subtitle": "Load structured data from the clipboard or a file and review it before importing",
     "selectTablePlaceholder": "Select a table...",
+    "database": "Database",
+    "selectDatabasePlaceholder": "Select a database...",
     "contextMenuLabel": "Import data...",
     "firstRowHeader": "First row as header",
     "tableName": "Table name",
