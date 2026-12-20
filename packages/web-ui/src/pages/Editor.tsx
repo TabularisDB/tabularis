@@ -26,6 +26,7 @@ import {
 import {onActivationKey, isTypingTarget} from '@/utils/keyboardEvents';
 import {
     formatResultForExport,
+    defaultExportScope,
     hasUnloadedRows,
     resolveExportScope,
     type ExportScope,
@@ -678,7 +679,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const [showNewRowModal, setShowNewRowModal] = useState(false);
     const [exportMenuOpen, setExportMenuOpen] = useState(false);
     const [exportScopeChoice, setExportScopeChoice] = useState<{
-        target: string;
+        result: WeakRef<QueryResult>;
         scope: ExportScope;
     } | null>(null);
     const [isSaveMenuOpen, setIsSaveMenuOpen] = useState(false);
@@ -1062,12 +1063,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const canStreamActiveResult = !pinnedExportResult && !activeResultEntry?.fromResultSets;
     const showExportScope =
         !!activeExportResult && canStreamActiveResult && hasUnloadedRows(activeExportResult);
-    // The scope choice belongs to the tab and result it was made on. Anywhere
-    // else the export falls back to "All rows", so a "Current results" pick
-    // never silently truncates another result's export.
-    const exportScopeTarget = `${activeTab?.id ?? ''}:${activeResultEntry?.id ?? ''}`;
-    const exportScope: ExportScope =
-        exportScopeChoice?.target === exportScopeTarget ? exportScopeChoice.scope : 'all';
+    // The scope choice belongs to the result it was made on, the same object.
+    // A new run, page or refresh shows another result, which starts on its own
+    // default: a "Current results" pick never silently truncates another
+    // result's export, and an "All rows" pick never re-runs another statement.
+    // The result is held weakly, so an old choice does not keep its rows alive.
+    const exportScope: ExportScope = !activeExportResult
+        ? 'all'
+        : exportScopeChoice !== null && exportScopeChoice.result.deref() === activeExportResult
+          ? exportScopeChoice.scope
+          : defaultExportScope(activeExportResult);
 
     const activeTabFlatDatabase = isMultiDb
         ? resolveFlatMultiDbTabDatabase(activeTab, selectedDatabases)
@@ -7159,7 +7164,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 aria-checked={exportScope === scope}
                                                 onClick={() =>
                                                     setExportScopeChoice({
-                                                        target: exportScopeTarget,
+                                                        result: new WeakRef(activeExportResult),
                                                         scope,
                                                     })
                                                 }
