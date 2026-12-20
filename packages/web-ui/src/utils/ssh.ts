@@ -125,20 +125,23 @@ export async function testSshConnection(
  * List the running Docker containers on an SSH host, logging in the same way
  * as {@link testSshConnection}.
  */
-export async function listSshDockerContainers(
-    ssh: Partial<SshConnection>,
+/** Running containers on the SSH host, or on this machine without `ssh`. */
+export async function listDockerContainers(
+    ssh: Partial<SshConnection> | null,
     options: {dbConnectionId?: string} = {},
     client?: TypedCommandCaller,
 ): Promise<DockerContainerInfo[]> {
     return await commandClient(client).call(
-        'list_ssh_docker_containers',
-        {
-            ssh: {
-                ...normalizeSshParams(ssh),
-                connection_id: ssh.id,
-                db_connection_id: options.dbConnectionId,
-            },
-        },
+        'list_docker_containers',
+        ssh
+            ? {
+                  ssh: {
+                      ...normalizeSshParams(ssh),
+                      connection_id: ssh.id,
+                      db_connection_id: options.dbConnectionId,
+                  },
+              }
+            : {},
         {deadlineMs: 180_000},
     );
 }

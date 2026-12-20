@@ -349,14 +349,18 @@ pub struct ConnectionParams {
     /// runs; `port` is the port inside the container. Set either a container
     /// name or a Compose service (optionally narrowed by project).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh_docker_container: Option<String>,
+    pub docker_container: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh_docker_compose_project: Option<String>,
+    pub docker_compose_project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh_docker_compose_service: Option<String>,
+    pub docker_compose_service: Option<String>,
     /// Network whose address to use when the container is on several.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh_docker_network: Option<String>,
+    pub docker_network: Option<String>,
+    /// How a container on this machine is reached without SSH: `exec`
+    /// (default) or `run`. See [`crate::docker_relay::RelayMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_relay: Option<String>,
     pub save_in_keychain: Option<bool>,
     /// When set, `username` (and the DB password in the keychain) are taken
     /// from this shared [`CredentialProfile`] instead of the inline fields.

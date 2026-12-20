@@ -162,8 +162,9 @@ pub enum TunnelCommand {
     TestSshConnection {
         ssh: SshTestParams,
     },
-    ListSshDockerContainers {
-        ssh: SshTestParams,
+    /// Without `ssh`, the containers on this machine.
+    ListDockerContainers {
+        ssh: Option<SshTestParams>,
     },
     RespondSshAskpass {
         id: u64,
@@ -238,8 +239,8 @@ pub async fn execute(
         TunnelCommand::TestSshConnection { ssh } => {
             json(test_ssh_connection(runtime, ssh, session_id).await?)
         }
-        TunnelCommand::ListSshDockerContainers { ssh } => {
-            json(list_ssh_docker_containers(runtime, ssh, session_id).await?)
+        TunnelCommand::ListDockerContainers { ssh } => {
+            json(list_docker_containers(runtime, ssh, session_id).await?)
         }
         TunnelCommand::RespondSshAskpass { id, response } => {
             crate::askpass::respond_for_session(session_id, id, response)?;
@@ -545,13 +546,19 @@ pub async fn test_ssh_connection(
     result
 }
 
-/// The running Docker containers on an SSH host, for picking a tunnel target.
-/// Logs in exactly like [`test_ssh_connection`].
-pub async fn list_ssh_docker_containers(
+/// The running Docker containers on an SSH host, or on this machine without
+/// `ssh`, for picking a container target. Logs in exactly like
+/// [`test_ssh_connection`].
+pub async fn list_docker_containers(
     runtime: &RuntimeContext,
-    mut ssh: SshTestParams,
+    ssh: Option<SshTestParams>,
     session_id: Option<Uuid>,
 ) -> Result<Vec<crate::ssh_docker::DockerContainerInfo>, String> {
+    let Some(mut ssh) = ssh else {
+        return tokio::task::spawn_blocking(crate::docker_relay::list_containers)
+            .await
+            .map_err(|e| e.to_string())?;
+    };
     restore_ssh_test_secrets(runtime, &mut ssh)?;
     let output = with_ssh_login(runtime, ssh, session_id, |login| {
         crate::ssh_tunnel::run_ssh_command_with_askpass(
@@ -950,6 +957,9 @@ fn resolve_connection_transport_with_hops(
     if params.ssh_enabled.unwrap_or(false) {
         return resolve_ssh_params_with_hops(params, askpass_server, hop_askpass);
     }
+    if let Some(target) = docker_target(params) {
+        return resolve_local_docker_params(params, &target);
+    }
 
     // A local Unix socket is a file on this machine: there is no host:port to
     // proxy, so the database-scope proxy does not apply.
@@ -990,20 +1000,39 @@ fn is_loopback_host(host: &str) -> bool {
 /// host when one is configured, a dynamic SOCKS5 proxy for drivers with the
 /// `socks5_proxy` capability, a remote Unix socket path when one is
 /// configured, or the database host:port otherwise.
+/// The Docker container the connection targets, if any. The port is the
+/// one inside the container.
+fn docker_target(params: &ConnectionParams) -> Option<crate::ssh_docker::DockerTarget> {
+    crate::ssh_docker::DockerTarget::is_configured(
+        &params.docker_container,
+        &params.docker_compose_service,
+    )
+    .then(|| crate::ssh_docker::DockerTarget {
+        container: params.docker_container.clone(),
+        compose_project: params.docker_compose_project.clone(),
+        compose_service: params.docker_compose_service.clone(),
+        network: params.docker_network.clone(),
+        port: params.port.unwrap_or(DEFAULT_REMOTE_PORT),
+    })
+}
+
+/// A container on this machine, reached through a local Docker relay.
+fn resolve_local_docker_params(
+    params: &ConnectionParams,
+    target: &crate::ssh_docker::DockerTarget,
+) -> Result<ConnectionParams, String> {
+    let mode = crate::docker_relay::RelayMode::parse(params.docker_relay.as_deref())?;
+    let local_port = crate::docker_relay::ensure_relay(target, mode)?;
+    let mut resolved = params.clone();
+    resolved.host = Some("127.0.0.1".to_string());
+    resolved.port = Some(local_port);
+    resolved.unix_socket_path = None;
+    Ok(resolved)
+}
+
 pub(crate) fn ssh_forward_target(params: &ConnectionParams) -> crate::ssh_tunnel::ForwardTarget {
-    if crate::ssh_docker::DockerTarget::is_configured(
-        &params.ssh_docker_container,
-        &params.ssh_docker_compose_service,
-    ) {
-        return crate::ssh_tunnel::ForwardTarget::DockerContainer(
-            crate::ssh_docker::DockerTarget {
-                container: params.ssh_docker_container.clone(),
-                compose_project: params.ssh_docker_compose_project.clone(),
-                compose_service: params.ssh_docker_compose_service.clone(),
-                network: params.ssh_docker_network.clone(),
-                port: params.port.unwrap_or(DEFAULT_REMOTE_PORT),
-            },
-        );
+    if let Some(target) = docker_target(params) {
+        return crate::ssh_tunnel::ForwardTarget::DockerContainer(target);
     }
     if crate::drivers::registry::is_socks5_proxy_driver(&params.driver) {
         return crate::ssh_tunnel::ForwardTarget::Socks5;

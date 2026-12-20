@@ -501,7 +501,7 @@ enum TunnelRpcCommand {
     UpdateSshConnection,
     DeleteSshConnection,
     TestSshConnection,
-    ListSshDockerContainers,
+    ListDockerContainers,
     RespondSshAskpass,
     GetK8sConnections,
     SaveK8sConnection,
@@ -1585,6 +1585,13 @@ struct UpdateSshRequest {
 #[serde(deny_unknown_fields)]
 struct TestSshRequest {
     ssh: SshTestParams,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListDockerContainersRequest {
+    #[serde(default)]
+    ssh: Option<SshTestParams>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3169,7 +3176,7 @@ impl TunnelRpcCommand {
             "update_ssh_connection" => Self::UpdateSshConnection,
             "delete_ssh_connection" => Self::DeleteSshConnection,
             "test_ssh_connection" => Self::TestSshConnection,
-            "list_ssh_docker_containers" => Self::ListSshDockerContainers,
+            "list_docker_containers" => Self::ListDockerContainers,
             "respond_ssh_askpass" => Self::RespondSshAskpass,
             "get_k8s_connections" => Self::GetK8sConnections,
             "save_k8s_connection" => Self::SaveK8sConnection,
@@ -4887,9 +4894,9 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
             let request: TestSshRequest = decode_payload(body)?;
             TunnelCommand::TestSshConnection { ssh: request.ssh }
         }
-        TunnelRpcCommand::ListSshDockerContainers => {
-            let request: TestSshRequest = decode_payload(body)?;
-            TunnelCommand::ListSshDockerContainers { ssh: request.ssh }
+        TunnelRpcCommand::ListDockerContainers => {
+            let request: ListDockerContainersRequest = decode_payload(body)?;
+            TunnelCommand::ListDockerContainers { ssh: request.ssh }
         }
         TunnelRpcCommand::RespondSshAskpass => {
             let request: AskpassResponseRequest = decode_payload(body)?;

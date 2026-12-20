@@ -127,7 +127,11 @@ const MATRIX: &[(&str, &str, ManagedAccess)] = &[
     ("update_ssh_connection", "tunnel", Action(A::Update)),
     ("delete_ssh_connection", "tunnel", Action(A::Delete)),
     ("test_ssh_connection", "tunnel", Action(A::TestWithParams)),
-    ("list_ssh_docker_containers", "tunnel", Action(A::TestWithParams)),
+    (
+        "list_docker_containers",
+        "tunnel",
+        Action(A::TestWithParams),
+    ),
     ("respond_ssh_askpass", "tunnel", Unrestricted),
     ("get_k8s_connections", "tunnel", Unrestricted),
     ("save_k8s_connection", "tunnel", Action(A::Create)),

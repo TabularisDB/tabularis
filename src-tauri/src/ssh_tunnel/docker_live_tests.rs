@@ -267,7 +267,7 @@ fn docker_live_system_ssh_cached_tunnel_follows_recreated_container() {
         ssh_port: Some(fixture.ssh_port),
         ssh_user: Some(fixture.user.clone()),
         ssh_key_file: Some(fixture.key.display().to_string()),
-        ssh_docker_container: Some(fixture.container.clone()),
+        docker_container: Some(fixture.container.clone()),
         ..Default::default()
     };
 

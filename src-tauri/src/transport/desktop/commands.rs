@@ -1199,11 +1199,11 @@ pub async fn test_ssh_connection<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn list_ssh_docker_containers<R: Runtime>(
+pub async fn list_docker_containers<R: Runtime>(
     app: AppHandle<R>,
-    ssh: SshTestParams,
+    ssh: Option<SshTestParams>,
 ) -> Result<Vec<crate::ssh_docker::DockerContainerInfo>, String> {
-    crate::application::tunnels::list_ssh_docker_containers(
+    crate::application::tunnels::list_docker_containers(
         &app.state::<crate::runtime::RuntimeContext>(),
         ssh,
         None,

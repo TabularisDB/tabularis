@@ -222,10 +222,11 @@ export interface ConnectionParameters {
     ssh_key_passphrase?: string;
     ssh_allow_passphrase_prompt?: boolean;
     /** Docker container on the SSH host to forward to instead of host:port. */
-    ssh_docker_container?: string;
-    ssh_docker_compose_project?: string;
-    ssh_docker_compose_service?: string;
-    ssh_docker_network?: string;
+    docker_container?: string;
+    docker_compose_project?: string;
+    docker_compose_service?: string;
+    docker_network?: string;
+    docker_relay?: 'exec' | 'run';
     save_in_keychain?: boolean;
     k8s_enabled?: boolean;
     k8s_connection_id?: string;
@@ -1256,8 +1257,8 @@ export interface CommandMap {
     >;
     delete_ssh_connection: CommandDefinition<{id: string}, void, 'local-admin'>;
     test_ssh_connection: CommandDefinition<{ssh: SshTestRequest}, string, 'local-admin'>;
-    list_ssh_docker_containers: CommandDefinition<
-        {ssh: SshTestRequest},
+    list_docker_containers: CommandDefinition<
+        {ssh?: SshTestRequest},
         DockerContainerInfo[],
         'local-admin'
     >;

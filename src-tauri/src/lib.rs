@@ -123,6 +123,7 @@ pub mod sql_file_tests;
 pub mod sqlite_database;
 #[cfg(test)]
 pub mod sqlite_database_tests;
+pub mod docker_relay;
 pub mod ssh_docker;
 pub mod ssh_socks5;
 pub mod ssh_tunnel;

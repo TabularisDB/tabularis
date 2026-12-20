@@ -60,7 +60,7 @@ import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
 import {
     loadSshConnections,
     testSshConnection,
-    listSshDockerContainers,
+    listDockerContainers,
     formatJumpChainLabel,
     type DockerContainerInfo,
     type SshConnection,
@@ -207,10 +207,11 @@ interface ConnectionParams {
     ssh_allow_passphrase_prompt?: boolean;
     // Docker container on the SSH host to forward to instead of host:port;
     // `port` is then the port inside the container
-    ssh_docker_container?: string;
-    ssh_docker_compose_project?: string;
-    ssh_docker_compose_service?: string;
-    ssh_docker_network?: string;
+    docker_container?: string;
+    docker_compose_project?: string;
+    docker_compose_service?: string;
+    docker_network?: string;
+    docker_relay?: 'exec' | 'run';
     // Unix socket at the connection's destination, replacing host:port:
     // dialed locally without a tunnel, by the SSH server with SSH enabled
     unix_socket_path?: string;
@@ -765,13 +766,14 @@ export const NewConnectionModal = ({
     const usesLocalSocket = supportsUnixSocket && !tunnelEnabled && socketPathSet;
     const usesSocket = usesForwardSocket || usesLocalSocket;
     const dockerTargetSet = !!(
-        formData.ssh_docker_container?.trim() ||
-        formData.ssh_docker_compose_service?.trim() ||
-        formData.ssh_docker_compose_project?.trim() ||
-        formData.ssh_docker_network?.trim()
+        formData.docker_container?.trim() ||
+        formData.docker_compose_service?.trim() ||
+        formData.docker_compose_project?.trim() ||
+        formData.docker_network?.trim()
     );
     // The tunnel resolves a Docker target itself, so the host field is unused.
-    const needsHost = !usesSocket && !(formData.ssh_enabled && dockerTargetSet);
+    const needsHost =
+        !usesSocket && !(dockerTargetSet && !formData.k8s_enabled && !formData.ssm_enabled);
     const socketPathIssue = unixSocketPathIssue(formData.unix_socket_path ?? '');
     const socketPathPlaceholder = isPostgresDialect
         ? '/var/run/postgresql/.s.PGSQL.5432'
@@ -1431,7 +1433,7 @@ export const NewConnectionModal = ({
     }, [formData.port, formData.ssm_enabled, formData.ssm_target, t]);
 
     // The SSH login the form describes, as `test_ssh_connection` and
-    // `list_ssh_docker_containers` take it. Null, with the error shown, when the
+    // `list_docker_containers` take it. Null, with the error shown, when the
     // selected saved profile no longer exists.
     const buildSshLoginRequest = (): {
         ssh: Partial<SshConnection>;
@@ -1471,18 +1473,21 @@ export const NewConnectionModal = ({
         };
     };
 
-    // Lists the running containers on the SSH host so one can be picked
-    // instead of typed.
+    // Lists the running containers on the SSH host, or on this machine
+    // without SSH, so one can be picked instead of typed.
     const detectDockerContainers = async () => {
-        if (!validateInlineSshSelection()) return;
-        const login = buildSshLoginRequest();
-        if (!login) return;
+        let login: ReturnType<typeof buildSshLoginRequest> = null;
+        if (formData.ssh_enabled) {
+            if (!validateInlineSshSelection()) return;
+            login = buildSshLoginRequest();
+            if (!login) return;
+        }
         const sequence = ++dockerDetectSequenceRef.current;
         setDockerDetect({status: 'loading'});
         try {
-            const containers = await listSshDockerContainers(
-                login.ssh,
-                {dbConnectionId: login.dbConnectionId},
+            const containers = await listDockerContainers(
+                login?.ssh ?? null,
+                {dbConnectionId: login?.dbConnectionId},
                 client,
             );
             if (dockerDetectSequenceRef.current !== sequence) return;
@@ -1499,15 +1504,14 @@ export const NewConnectionModal = ({
         invalidateSshTest();
         setFormData((previous) => ({
             ...previous,
-            ssh_docker_container: container.compose_service ? undefined : container.name,
-            ssh_docker_compose_project: container.compose_service
+            docker_container: container.compose_service ? undefined : container.name,
+            docker_compose_project: container.compose_service
                 ? (container.compose_project ?? undefined)
                 : undefined,
-            ssh_docker_compose_service: container.compose_service ?? undefined,
-            ssh_docker_network:
-                previous.ssh_docker_network &&
-                container.networks.includes(previous.ssh_docker_network)
-                    ? previous.ssh_docker_network
+            docker_compose_service: container.compose_service ?? undefined,
+            docker_network:
+                previous.docker_network && container.networks.includes(previous.docker_network)
+                    ? previous.docker_network
                     : undefined,
         }));
     };
@@ -4597,16 +4601,16 @@ export const NewConnectionModal = ({
 
     // Opens by itself for a saved target until the user toggles it.
     const dockerSectionExpanded = isDockerSectionOpen ?? dockerTargetSet;
-    const dockerTargetSummary = formData.ssh_docker_compose_service?.trim()
-        ? [formData.ssh_docker_compose_project?.trim(), formData.ssh_docker_compose_service.trim()]
+    const dockerTargetSummary = formData.docker_compose_service?.trim()
+        ? [formData.docker_compose_project?.trim(), formData.docker_compose_service.trim()]
               .filter(Boolean)
               .join('/')
-        : (formData.ssh_docker_container?.trim() ?? '');
+        : (formData.docker_container?.trim() ?? '');
     const isSelectedDockerContainer = (container: DockerContainerInfo) =>
         container.compose_service
-            ? container.compose_service === formData.ssh_docker_compose_service &&
-              (container.compose_project ?? undefined) === formData.ssh_docker_compose_project
-            : container.name === formData.ssh_docker_container;
+            ? container.compose_service === formData.docker_compose_service &&
+              (container.compose_project ?? undefined) === formData.docker_compose_project
+            : container.name === formData.docker_container;
     // Containers exposing the database port first: likely what is wanted.
     const dockerFilterTerm = dockerFilter.trim().toLowerCase();
     const sortedDockerContainers =
@@ -4841,198 +4845,6 @@ export const NewConnectionModal = ({
                             </div>
                         </div>
                     )}
-
-                    {/* Optional Docker container on the SSH host instead of host:port */}
-                    <div className="pt-3 border-t border-default space-y-2">
-                        <button
-                            type="button"
-                            aria-expanded={dockerSectionExpanded}
-                            aria-controls={dockerSectionId}
-                            onClick={() => setIsDockerSectionOpen(!dockerSectionExpanded)}
-                            className="flex items-center gap-1.5 text-xs font-semibold text-secondary hover:text-primary transition-colors"
-                        >
-                            {dockerSectionExpanded ? (
-                                <ChevronDown size={13} />
-                            ) : (
-                                <ChevronRight size={13} />
-                            )}
-                            {t('newConnection.sshDocker')}
-                            {dockerTargetSet && !dockerSectionExpanded && (
-                                <span className="font-normal text-muted">
-                                    ({dockerTargetSummary})
-                                </span>
-                            )}
-                        </button>
-                        {dockerSectionExpanded && (
-                            <div id={dockerSectionId} className="space-y-2">
-                                <p className="text-[11px] text-muted">
-                                    {t('newConnection.sshDockerHint')}
-                                </p>
-                                <div className="flex items-center gap-3">
-                                    <button
-                                        type="button"
-                                        onClick={detectDockerContainers}
-                                        disabled={
-                                            dockerDetect.status === 'loading' || isActionPending
-                                        }
-                                        className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-strong bg-elevated text-xs font-medium text-secondary hover:text-primary hover:bg-surface-secondary transition-colors disabled:opacity-50"
-                                    >
-                                        {dockerDetect.status === 'loading' ? (
-                                            <Loader2 size={13} className="animate-spin" />
-                                        ) : (
-                                            <Search size={13} />
-                                        )}
-                                        {t('newConnection.sshDockerDetect')}
-                                    </button>
-                                    {dockerDetect.status === 'done' && (
-                                        <p aria-live="polite" className="text-[11px] text-muted">
-                                            {t('newConnection.sshDockerDetectCount', {
-                                                count: dockerDetect.containers.length,
-                                            })}
-                                        </p>
-                                    )}
-                                </div>
-                                {dockerDetect.status === 'error' && (
-                                    <p
-                                        role="alert"
-                                        className="text-xs text-accent-error flex items-start gap-1.5 break-words"
-                                    >
-                                        <AlertCircle size={12} className="shrink-0 mt-0.5" />
-                                        {dockerDetect.message}
-                                    </p>
-                                )}
-                                {dockerDetect.status === 'done' &&
-                                    dockerDetect.containers.length > 0 && (
-                                        <div className="relative">
-                                            <Search
-                                                size={13}
-                                                aria-hidden="true"
-                                                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
-                                            />
-                                            <input
-                                                type="search"
-                                                autoFocus
-                                                aria-label={t('newConnection.sshDockerFilter')}
-                                                value={dockerFilter}
-                                                onChange={(e) => setDockerFilter(e.target.value)}
-                                                placeholder={t('newConnection.sshDockerFilter')}
-                                                className="w-full pl-8 pr-3 py-1.5 bg-base border border-strong rounded-md text-xs text-primary focus:border-focus focus:outline-none"
-                                            />
-                                        </div>
-                                    )}
-                                {dockerDetect.status === 'done' &&
-                                    dockerDetect.containers.length > 0 &&
-                                    sortedDockerContainers.length === 0 && (
-                                        <p className="text-[11px] text-muted italic">
-                                            {t('newConnection.sshDockerNoMatch')}
-                                        </p>
-                                    )}
-                                {dockerDetect.status === 'done' &&
-                                    sortedDockerContainers.length > 0 && (
-                                        <ul
-                                            aria-label={t('newConnection.sshDockerDetected')}
-                                            className="max-h-48 overflow-y-auto border border-strong rounded-md divide-y divide-default"
-                                        >
-                                            {sortedDockerContainers.map((container) => {
-                                                const selected =
-                                                    isSelectedDockerContainer(container);
-                                                const matchesPort = container.ports.includes(
-                                                    Number(formData.port),
-                                                );
-                                                return (
-                                                    <li key={container.name}>
-                                                        <button
-                                                            type="button"
-                                                            aria-pressed={selected}
-                                                            onClick={() =>
-                                                                selectDockerContainer(container)
-                                                            }
-                                                            className={clsx(
-                                                                'w-full text-left px-3 py-1.5 text-xs transition-colors',
-                                                                selected
-                                                                    ? 'bg-accent-primary/10 text-primary'
-                                                                    : 'text-secondary hover:bg-surface-secondary',
-                                                            )}
-                                                        >
-                                                            <span className="flex items-center gap-2">
-                                                                {selected && <Check size={12} />}
-                                                                <span className="font-medium text-primary">
-                                                                    {container.compose_service
-                                                                        ? `${container.compose_project ?? ''}/${container.compose_service}`
-                                                                        : container.name}
-                                                                </span>
-                                                                {matchesPort && (
-                                                                    <span className="px-1.5 rounded bg-accent-success/10 text-accent-success text-[10px]">
-                                                                        :{formData.port}
-                                                                    </span>
-                                                                )}
-                                                            </span>
-                                                            <span className="block text-[11px] text-muted truncate">
-                                                                {container.image}
-                                                                {container.ports.length > 0 &&
-                                                                    ` · ${container.ports.join(', ')}`}
-                                                                {container.networks.length > 0 &&
-                                                                    ` · ${container.networks.join(', ')}`}
-                                                            </span>
-                                                        </button>
-                                                    </li>
-                                                );
-                                            })}
-                                        </ul>
-                                    )}
-                                <FieldInput
-                                    label={t('newConnection.sshDockerContainer')}
-                                    value={formData.ssh_docker_container}
-                                    onChange={(v) =>
-                                        updateSshField('ssh_docker_container', v || undefined)
-                                    }
-                                    placeholder="myapp-postgres-1"
-                                />
-                                <div className="grid grid-cols-2 gap-3">
-                                    <FieldInput
-                                        label={t('newConnection.sshDockerComposeProject')}
-                                        value={formData.ssh_docker_compose_project}
-                                        onChange={(v) =>
-                                            updateSshField(
-                                                'ssh_docker_compose_project',
-                                                v || undefined,
-                                            )
-                                        }
-                                        placeholder="myapp"
-                                    />
-                                    <FieldInput
-                                        label={t('newConnection.sshDockerComposeService')}
-                                        value={formData.ssh_docker_compose_service}
-                                        onChange={(v) =>
-                                            updateSshField(
-                                                'ssh_docker_compose_service',
-                                                v || undefined,
-                                            )
-                                        }
-                                        placeholder="postgres"
-                                    />
-                                </div>
-                                <FieldInput
-                                    label={t('newConnection.sshDockerNetwork')}
-                                    value={formData.ssh_docker_network}
-                                    onChange={(v) =>
-                                        updateSshField('ssh_docker_network', v || undefined)
-                                    }
-                                    placeholder={t('newConnection.sshDockerNetworkPlaceholder')}
-                                />
-                                {!!formData.ssh_docker_container?.trim() &&
-                                    !!formData.ssh_docker_compose_service?.trim() && (
-                                        <p
-                                            role="alert"
-                                            className="text-[10px] text-accent-warning flex items-center gap-1"
-                                        >
-                                            <AlertCircle size={10} />{' '}
-                                            {t('newConnection.sshDockerSelectorConflict')}
-                                        </p>
-                                    )}
-                            </div>
-                        )}
-                    </div>
 
                     {/* SSH-only test: verifies the tunnel without touching the database */}
                     <div className="pt-3 border-t border-default space-y-2">
@@ -5440,6 +5252,8 @@ export const NewConnectionModal = ({
             : 'direct';
     const selectConnectionRoute = (route: typeof connectionRoute) => {
         if (route === connectionRoute) return;
+        dockerDetectSequenceRef.current += 1;
+        setDockerDetect({status: 'idle'});
         if (route === 'ssh') return handleSshEnabledChange(true);
         if (route === 'k8s') return handleK8sEnabledChange(true);
         if (route === 'ssm') return handleSsmEnabledChange(true);
@@ -5449,6 +5263,209 @@ export const NewConnectionModal = ({
         if (formData.k8s_enabled) handleK8sEnabledChange(false);
         if (formData.ssm_enabled) handleSsmEnabledChange(false);
     };
+    // Optional Docker container instead of host:port: on this machine for
+    // Direct, on the SSH host for SSH.
+    const dockerSection = (
+        <div className="pt-3 border-t border-default space-y-2">
+            <button
+                type="button"
+                aria-expanded={dockerSectionExpanded}
+                aria-controls={dockerSectionId}
+                onClick={() => setIsDockerSectionOpen(!dockerSectionExpanded)}
+                className="flex items-center gap-1.5 text-xs font-semibold text-secondary hover:text-primary transition-colors"
+            >
+                {dockerSectionExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                {t('newConnection.docker')}
+                {dockerTargetSet && !dockerSectionExpanded && (
+                    <span className="font-normal text-muted">({dockerTargetSummary})</span>
+                )}
+            </button>
+            {dockerSectionExpanded && (
+                <div id={dockerSectionId} className="space-y-2">
+                    <p className="text-[11px] text-muted">
+                        {connectionRoute === 'ssh'
+                            ? t('newConnection.dockerHintSsh')
+                            : t('newConnection.dockerHintLocal')}
+                    </p>
+                    <div className="flex items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={detectDockerContainers}
+                            disabled={dockerDetect.status === 'loading' || isActionPending}
+                            className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-strong bg-elevated text-xs font-medium text-secondary hover:text-primary hover:bg-surface-secondary transition-colors disabled:opacity-50"
+                        >
+                            {dockerDetect.status === 'loading' ? (
+                                <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                                <Search size={13} />
+                            )}
+                            {t('newConnection.dockerDetect')}
+                        </button>
+                        {dockerDetect.status === 'done' && (
+                            <p aria-live="polite" className="text-[11px] text-muted">
+                                {t('newConnection.dockerDetectCount', {
+                                    count: dockerDetect.containers.length,
+                                })}
+                            </p>
+                        )}
+                    </div>
+                    {dockerDetect.status === 'error' && (
+                        <p
+                            role="alert"
+                            className="text-xs text-accent-error flex items-start gap-1.5 break-words"
+                        >
+                            <AlertCircle size={12} className="shrink-0 mt-0.5" />
+                            {dockerDetect.message}
+                        </p>
+                    )}
+                    {dockerDetect.status === 'done' && dockerDetect.containers.length > 0 && (
+                        <div className="relative">
+                            <Search
+                                size={13}
+                                aria-hidden="true"
+                                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
+                            />
+                            <input
+                                type="search"
+                                autoFocus
+                                aria-label={t('newConnection.dockerFilter')}
+                                value={dockerFilter}
+                                onChange={(e) => setDockerFilter(e.target.value)}
+                                placeholder={t('newConnection.dockerFilter')}
+                                className="w-full pl-8 pr-3 py-1.5 bg-base border border-strong rounded-md text-xs text-primary focus:border-focus focus:outline-none"
+                            />
+                        </div>
+                    )}
+                    {dockerDetect.status === 'done' &&
+                        dockerDetect.containers.length > 0 &&
+                        sortedDockerContainers.length === 0 && (
+                            <p className="text-[11px] text-muted italic">
+                                {t('newConnection.dockerNoMatch')}
+                            </p>
+                        )}
+                    {dockerDetect.status === 'done' && sortedDockerContainers.length > 0 && (
+                        <ul
+                            aria-label={t('newConnection.dockerDetected')}
+                            className="max-h-48 overflow-y-auto border border-strong rounded-md divide-y divide-default"
+                        >
+                            {sortedDockerContainers.map((container) => {
+                                const selected = isSelectedDockerContainer(container);
+                                const matchesPort = container.ports.includes(Number(formData.port));
+                                return (
+                                    <li key={container.name}>
+                                        <button
+                                            type="button"
+                                            aria-pressed={selected}
+                                            onClick={() => selectDockerContainer(container)}
+                                            className={clsx(
+                                                'w-full text-left px-3 py-1.5 text-xs transition-colors',
+                                                selected
+                                                    ? 'bg-accent-primary/10 text-primary'
+                                                    : 'text-secondary hover:bg-surface-secondary',
+                                            )}
+                                        >
+                                            <span className="flex items-center gap-2">
+                                                {selected && <Check size={12} />}
+                                                <span className="font-medium text-primary">
+                                                    {container.compose_service
+                                                        ? `${container.compose_project ?? ''}/${container.compose_service}`
+                                                        : container.name}
+                                                </span>
+                                                {matchesPort && (
+                                                    <span className="px-1.5 rounded bg-accent-success/10 text-accent-success text-[10px]">
+                                                        :{formData.port}
+                                                    </span>
+                                                )}
+                                            </span>
+                                            <span className="block text-[11px] text-muted truncate">
+                                                {container.image}
+                                                {container.ports.length > 0 &&
+                                                    ` · ${container.ports.join(', ')}`}
+                                                {container.networks.length > 0 &&
+                                                    ` · ${container.networks.join(', ')}`}
+                                            </span>
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
+                    <FieldInput
+                        label={t('newConnection.dockerContainer')}
+                        value={formData.docker_container}
+                        onChange={(v) => updateSshField('docker_container', v || undefined)}
+                        placeholder="myapp-postgres-1"
+                    />
+                    <div className="grid grid-cols-2 gap-3">
+                        <FieldInput
+                            label={t('newConnection.dockerComposeProject')}
+                            value={formData.docker_compose_project}
+                            onChange={(v) =>
+                                updateSshField('docker_compose_project', v || undefined)
+                            }
+                            placeholder="myapp"
+                        />
+                        <FieldInput
+                            label={t('newConnection.dockerComposeService')}
+                            value={formData.docker_compose_service}
+                            onChange={(v) =>
+                                updateSshField('docker_compose_service', v || undefined)
+                            }
+                            placeholder="postgres"
+                        />
+                    </div>
+                    {connectionRoute === 'ssh' ? (
+                        <FieldInput
+                            label={t('newConnection.dockerNetwork')}
+                            value={formData.docker_network}
+                            onChange={(v) => updateSshField('docker_network', v || undefined)}
+                            placeholder={t('newConnection.dockerNetworkPlaceholder')}
+                        />
+                    ) : (
+                        <fieldset className="space-y-1.5">
+                            <legend className="text-[10px] uppercase font-semibold tracking-wider text-muted mb-1">
+                                {t('newConnection.dockerRelay')}
+                            </legend>
+                            {(['exec', 'run'] as const).map((relay) => (
+                                <label
+                                    key={relay}
+                                    className="flex items-start gap-2 cursor-pointer select-none text-xs text-secondary"
+                                >
+                                    <input
+                                        type="radio"
+                                        name="docker-relay"
+                                        value={relay}
+                                        checked={(formData.docker_relay ?? 'exec') === relay}
+                                        onChange={() =>
+                                            updateField(
+                                                'docker_relay',
+                                                relay === 'exec' ? undefined : relay,
+                                            )
+                                        }
+                                        className="accent-accent-primary w-3.5 h-3.5 mt-0.5"
+                                    />
+                                    {relay === 'exec'
+                                        ? t('newConnection.dockerRelayExec')
+                                        : t('newConnection.dockerRelayRun')}
+                                </label>
+                            ))}
+                        </fieldset>
+                    )}
+                    {!!formData.docker_container?.trim() &&
+                        !!formData.docker_compose_service?.trim() && (
+                            <p
+                                role="alert"
+                                className="text-[10px] text-accent-warning flex items-center gap-1"
+                            >
+                                <AlertCircle size={10} />{' '}
+                                {t('newConnection.dockerSelectorConflict')}
+                            </p>
+                        )}
+                </div>
+            )}
+        </div>
+    );
+
     const connectionRouteSection = isNetworkDriver ? (
         <fieldset className="space-y-4 border-t border-default pt-4">
             <legend className="text-[10px] uppercase font-semibold tracking-wider text-muted mb-2">
@@ -5486,6 +5503,7 @@ export const NewConnectionModal = ({
                   : connectionRoute === 'ssm'
                     ? ssmTabContent
                     : null}
+            {(connectionRoute === 'direct' || connectionRoute === 'ssh') && dockerSection}
         </fieldset>
     ) : null;
     return (

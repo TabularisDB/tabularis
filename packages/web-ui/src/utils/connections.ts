@@ -89,10 +89,11 @@ export interface ConnectionParams {
     ssh_key_passphrase?: string;
     ssh_allow_passphrase_prompt?: boolean;
     /** Docker container on the SSH host to forward to instead of host:port. */
-    ssh_docker_container?: string;
-    ssh_docker_compose_project?: string;
-    ssh_docker_compose_service?: string;
-    ssh_docker_network?: string;
+    docker_container?: string;
+    docker_compose_project?: string;
+    docker_compose_service?: string;
+    docker_network?: string;
+    docker_relay?: 'exec' | 'run';
     // K8s
     k8s_enabled?: boolean;
     k8s_connection_id?: string;
