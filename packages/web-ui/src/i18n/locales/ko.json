@@ -3685,6 +3685,8 @@
     "title": "데이터 가져오기",
     "subtitle": "클립보드 또는 파일에서 구조화된 데이터를 불러와 가져오기 전에 검토합니다",
     "selectTablePlaceholder": "테이블 선택...",
+    "database": "데이터베이스",
+    "selectDatabasePlaceholder": "데이터베이스 선택...",
     "contextMenuLabel": "데이터 가져오기...",
     "firstRowHeader": "첫 행을 헤더로 사용",
     "tableName": "테이블 이름",

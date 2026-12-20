@@ -3740,6 +3740,8 @@
     "title": "匯入資料",
     "subtitle": "從剪貼簿或檔案載入結構化資料，並在匯入前檢查",
     "selectTablePlaceholder": "選擇一個資料表...",
+    "database": "資料庫",
+    "selectDatabasePlaceholder": "選擇一個資料庫...",
     "contextMenuLabel": "匯入資料...",
     "firstRowHeader": "第一列作為標題",
     "tableName": "資料表名",

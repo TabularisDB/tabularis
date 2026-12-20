@@ -3796,6 +3796,8 @@
     "title": "Importar dados",
     "subtitle": "Carregue dados estruturados da área de transferência ou de um arquivo e revise antes de importar",
     "selectTablePlaceholder": "Selecione uma tabela...",
+    "database": "Banco de dados",
+    "selectDatabasePlaceholder": "Selecione um banco de dados...",
     "contextMenuLabel": "Importar dados...",
     "firstRowHeader": "Primeira linha como cabeçalho",
     "tableName": "Nome da tabela",
