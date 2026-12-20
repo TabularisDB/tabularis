@@ -2303,6 +2303,8 @@
     "newRow": "New Row",
     "editing": "Editing: {{table}}",
     "rowsRetrieved": "{{count}} rows retrieved",
+    "rowsRange": "Rows {{from}}–{{to}}",
+    "rowsRangeOf": "Rows {{from}}–{{to}} of {{total}}",
     "pinnedResult": {
       "pin": "Pin result",
       "replace": "Replace pin",

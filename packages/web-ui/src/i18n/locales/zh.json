@@ -2223,6 +2223,8 @@
     "newRow": "新建行",
     "editing": "编辑中：{{table}}",
     "rowsRetrieved": "已检索 {{count}} 行",
+    "rowsRange": "第 {{from}}–{{to}} 行",
+    "rowsRangeOf": "第 {{from}}–{{to}} 行，共 {{total}} 行",
     "pinnedResult": {
       "pin": "固定结果",
       "replace": "替换固定",

@@ -2288,6 +2288,8 @@
     "newRow": "Baris Baru",
     "editing": "Mengedit: {{table}}",
     "rowsRetrieved": "{{count}} baris diambil",
+    "rowsRange": "Baris {{from}}–{{to}}",
+    "rowsRangeOf": "Baris {{from}}–{{to}} dari {{total}}",
     "pinnedResult": {
       "pin": "Sematkan hasil",
       "replace": "Ganti sematan",

@@ -2284,6 +2284,8 @@
     "newRow": "Nova Linha",
     "editing": "Editando: {{table}}",
     "rowsRetrieved": "{{count}} linhas obtidas",
+    "rowsRange": "Linhas {{from}}–{{to}}",
+    "rowsRangeOf": "Linhas {{from}}–{{to}} de {{total}}",
     "pinnedResult": {
       "pin": "Fixar resultado",
       "replace": "Substituir fixado",

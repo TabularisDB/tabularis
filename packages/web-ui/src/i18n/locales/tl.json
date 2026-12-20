@@ -2261,6 +2261,8 @@
     "newRow": "Bagong Row",
     "editing": "Ine-edit: {{table}}",
     "rowsRetrieved": "{{count}} row ang nakuha",
+    "rowsRange": "Mga row {{from}}–{{to}}",
+    "rowsRangeOf": "Mga row {{from}}–{{to}} sa {{total}}",
     "pinnedResult": {
       "pin": "I-pin ang resulta",
       "replace": "Palitan ang pin",
