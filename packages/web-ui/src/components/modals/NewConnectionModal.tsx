@@ -503,10 +503,7 @@ export const NewConnectionModal = ({
     const [activeTab, setActiveTab] = useState<
         | 'general'
         | 'databases'
-        | 'ssh'
         | 'ssl'
-        | 'k8s'
-        | 'ssm'
         | 'advanced'
         | 'appearance'
         | 'privacy'
@@ -1323,7 +1320,7 @@ export const NewConnectionModal = ({
 
         if (errorKey) {
             setK8sSelectionError(t(errorKey));
-            setActiveTab('k8s');
+            setActiveTab('general');
             return false;
         }
 
@@ -1368,7 +1365,7 @@ export const NewConnectionModal = ({
         if (errorKey) {
             setSshSelectionError(t(errorKey));
             setSshTabError(true);
-            setActiveTab('ssh');
+            setActiveTab('general');
             return false;
         }
 
@@ -1401,7 +1398,7 @@ export const NewConnectionModal = ({
 
         if (errorKey) {
             setSsmSelectionError(t(errorKey));
-            setActiveTab('ssm');
+            setActiveTab('general');
             return false;
         }
 
@@ -4495,6 +4492,23 @@ export const NewConnectionModal = ({
     );
 
     // ── rendered SSH tab content ──
+    const handleSshEnabledChange = (enabled: boolean) => {
+        invalidateSshTest();
+        setFormData((previous) => ({
+            ...previous,
+            ssh_enabled: enabled,
+            ssh_port: enabled && !previous.ssh_port ? 22 : previous.ssh_port,
+            k8s_enabled:
+                enabled && previous.k8s_enabled ? false : previous.k8s_enabled,
+            ssm_enabled:
+                enabled && previous.ssm_enabled ? false : previous.ssm_enabled,
+        }));
+        if (enabled && formData.k8s_enabled) {
+            invalidateK8sDiscovery();
+            invalidateInlineK8sTest();
+        }
+    };
+
     const sshTabContent = !isNetworkDriver ? (
         <p className="text-xs text-muted italic">
             {t('newConnection.sshNotAvailable', {
@@ -4503,35 +4517,6 @@ export const NewConnectionModal = ({
         </p>
     ) : (
         <div className="space-y-4">
-            {/* Enable toggle */}
-            <label className="flex items-center gap-2.5 cursor-pointer select-none w-fit">
-                <input
-                    type="checkbox"
-                    id="ssh-toggle"
-                    checked={!!formData.ssh_enabled}
-                    onChange={(event) => {
-                        const enabled = event.target.checked;
-                        invalidateSshTest();
-                        setFormData((previous) => ({
-                            ...previous,
-                            ssh_enabled: enabled,
-                            ssh_port: enabled && !previous.ssh_port ? 22 : previous.ssh_port,
-                            k8s_enabled:
-                                enabled && previous.k8s_enabled ? false : previous.k8s_enabled,
-                            ssm_enabled:
-                                enabled && previous.ssm_enabled ? false : previous.ssm_enabled,
-                        }));
-                        if (enabled && formData.k8s_enabled) {
-                            invalidateK8sDiscovery();
-                            invalidateInlineK8sTest();
-                        }
-                    }}
-                    className="accent-accent-primary w-3.5 h-3.5 rounded"
-                />
-                <span className="text-sm font-medium text-secondary">
-                    {t('newConnection.useSsh')}
-                </span>
-            </label>
 
             {formData.ssh_enabled && (
                 <div className="space-y-4">
@@ -4819,18 +4804,6 @@ export const NewConnectionModal = ({
         <p className="text-xs text-muted italic">{t('newConnection.ssmNotAvailable')}</p>
     ) : (
         <div className="space-y-4">
-            <label className="flex items-center gap-2.5 cursor-pointer select-none w-fit">
-                <input
-                    type="checkbox"
-                    id="ssm-toggle"
-                    checked={!!formData.ssm_enabled}
-                    onChange={(event) => handleSsmEnabledChange(event.target.checked)}
-                    className="accent-accent-primary w-3.5 h-3.5 rounded"
-                />
-                <span className="text-sm font-medium text-secondary">
-                    {t('newConnection.useSsm')}
-                </span>
-            </label>
 
             {formData.ssm_enabled && (
                 <div className="space-y-4">
@@ -4928,21 +4901,6 @@ export const NewConnectionModal = ({
         </p>
     ) : (
         <div className="space-y-4">
-            {/* Enable toggle */}
-            <label className="flex items-center gap-2.5 cursor-pointer select-none w-fit">
-                <input
-                    type="checkbox"
-                    id="k8s-toggle"
-                    checked={!!formData.k8s_enabled}
-                    onChange={(event) => handleK8sEnabledChange(event.target.checked)}
-                    className="accent-accent-primary w-3.5 h-3.5 rounded"
-                />
-                <span className="text-sm font-medium text-secondary">
-                    {t('newConnection.useK8s', {
-                        defaultValue: 'Use Kubernetes Port-Forward',
-                    })}
-                </span>
-            </label>
 
             {formData.k8s_enabled && (
                 <div className="space-y-4">
@@ -5161,6 +5119,64 @@ export const NewConnectionModal = ({
         </div>
     );
 
+
+    // One exclusive choice: the tunnel flags are mutually exclusive in the
+    // saved params, so a radio group replaces the per-tab enable checkboxes.
+    const connectionRoute: 'direct' | 'ssh' | 'k8s' | 'ssm' = formData.ssh_enabled
+        ? 'ssh'
+        : formData.k8s_enabled
+          ? 'k8s'
+          : formData.ssm_enabled
+            ? 'ssm'
+            : 'direct';
+    const selectConnectionRoute = (route: typeof connectionRoute) => {
+        if (route === connectionRoute) return;
+        if (route === 'ssh') return handleSshEnabledChange(true);
+        if (route === 'k8s') return handleK8sEnabledChange(true);
+        if (route === 'ssm') return handleSsmEnabledChange(true);
+        if (connectionRoute === 'ssh') handleSshEnabledChange(false);
+        if (connectionRoute === 'k8s') handleK8sEnabledChange(false);
+        if (connectionRoute === 'ssm') handleSsmEnabledChange(false);
+    };
+    const connectionRouteSection = isNetworkDriver ? (
+        <fieldset className="space-y-4 border-t border-default pt-4">
+            <legend className="text-[10px] uppercase font-semibold tracking-wider text-muted mb-2">
+                {t('newConnection.connectVia')}
+            </legend>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {(
+                    [
+                        ['direct', t('newConnection.connectDirect')],
+                        ['ssh', 'SSH'],
+                        ['k8s', 'Kubernetes'],
+                        ['ssm', 'AWS SSM'],
+                    ] as const
+                ).map(([route, label]) => (
+                    <label
+                        key={route}
+                        className="flex items-center gap-2 cursor-pointer select-none text-sm text-secondary"
+                    >
+                        <input
+                            type="radio"
+                            name="connection-route"
+                            value={route}
+                            checked={connectionRoute === route}
+                            onChange={() => selectConnectionRoute(route)}
+                            className="accent-accent-primary w-3.5 h-3.5"
+                        />
+                        {label}
+                    </label>
+                ))}
+            </div>
+            {connectionRoute === 'ssh'
+                ? sshTabContent
+                : connectionRoute === 'k8s'
+                  ? k8sTabContent
+                  : connectionRoute === 'ssm'
+                    ? ssmTabContent
+                    : null}
+        </fieldset>
+    ) : null;
     return (
         <Modal
             isOpen={isOpen}
@@ -5421,13 +5437,6 @@ export const NewConnectionModal = ({
                                             isNetworkDriver
                                                 ? [{id: 'ssl', label: 'SSL'}]
                                                 : []),
-                                            ...(isNetworkDriver ? [{id: 'ssh', label: 'SSH'}] : []),
-                                            ...(isNetworkDriver
-                                                ? [{id: 'k8s', label: 'Kubernetes'}]
-                                                : []),
-                                            ...(isNetworkDriver
-                                                ? [{id: 'ssm', label: 'AWS SSM'}]
-                                                : []),
                                             {
                                                 id: 'advanced',
                                                 label: t('newConnection.advanced', {
@@ -5449,10 +5458,7 @@ export const NewConnectionModal = ({
                                             id:
                                                 | 'general'
                                                 | 'databases'
-                                                | 'ssh'
                                                 | 'ssl'
-                                                | 'k8s'
-                                                | 'ssm'
                                                 | 'advanced'
                                                 | 'appearance'
                                                 | 'privacy';
@@ -5492,7 +5498,7 @@ export const NewConnectionModal = ({
                                                     selectedDatabasesState.length === 0 && (
                                                         <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
                                                     )}
-                                                {tab.id === 'ssh' && sshTabError && (
+                                                {tab.id === 'general' && sshTabError && (
                                                     <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
                                                 )}
                                             </button>
@@ -5539,17 +5545,14 @@ export const NewConnectionModal = ({
                                     }
                                 />
                             ) : activeTab === 'general' ? (
-                                generalTabContent
+                                <div className="space-y-4">
+                                    {generalTabContent}
+                                    {connectionRouteSection}
+                                </div>
                             ) : activeTab === 'databases' ? (
                                 databasesTabContent
                             ) : activeTab === 'ssl' ? (
                                 sslTabContent
-                            ) : activeTab === 'k8s' ? (
-                                k8sTabContent
-                            ) : activeTab === 'ssm' ? (
-                                ssmTabContent
-                            ) : activeTab === 'ssh' ? (
-                                sshTabContent
                             ) : activeTab === 'advanced' ? (
                                 hasPluginSetup ? (
                                     <div className="space-y-4">
