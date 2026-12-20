@@ -50,6 +50,7 @@ import {
     EyeOff,
     Hash,
     KeyRound,
+    Link2,
     ListChecks,
     PencilLine,
     ArrowDownToLine,
@@ -144,6 +145,7 @@ import {
     type TypedEditResult,
 } from '@/utils/bulkCellEdit';
 import {
+    formatForeignKeyReference,
     pickPrimaryForeignKeyByColumn,
     getForeignKeyForPreview,
     isNumericColumnType,
@@ -581,6 +583,7 @@ export const DataGrid = React.memo(function DataGrid({
     // Whether the column types come from a PostgreSQL dialect, where `point`
     // and `polygon` are native types and not geometries.
     const postgresDialect = isPostgresDialect(copyDriver);
+    const fkDriverId = connectionData?.driver ?? activeDriver;
     const activeSchema = schemaProp ?? globalActiveSchema;
     const guardProductionWrite = useProductionGuard();
     const {showAlert} = useAlert();
@@ -1053,7 +1056,12 @@ export const DataGrid = React.memo(function DataGrid({
         ],
     );
 
-    const fksByColumn = useMemo(() => pickPrimaryForeignKeyByColumn(foreignKeys), [foreignKeys]);
+    // FKs belong to the source table; ignore stale ones for table-less results.
+    const fksByColumn = useMemo(
+        () => pickPrimaryForeignKeyByColumn(tableName ? foreignKeys : undefined),
+        [foreignKeys, tableName],
+    );
+    const headerTooltipIdPrefix = useId();
 
     const insertionOrder = useMemo(() => Object.keys(pendingInsertions ?? {}), [pendingInsertions]);
     const previousInsertionLayout = useRef({order: insertionOrder, storedCount: data.length});
@@ -2376,9 +2384,10 @@ export const DataGrid = React.memo(function DataGrid({
                         // browse), not for arbitrary query results.
                         const colType = columnTypeMap?.get(colName);
                         const colComment = columnCommentMap?.get(colName);
-                        const hasMetadataTooltip = Boolean(colType || colComment);
+                        const colFk = fksByColumn.get(colName);
+                        const hasMetadataTooltip = Boolean(colType || colComment || colFk);
                         const tooltipAlignment =
-                            index === visibleColIndices[visibleColIndices.length - 1]
+                            !transposed && index === visibleColIndices[visibleColIndices.length - 1]
                                 ? 'right-0'
                                 : 'left-0';
 
@@ -2400,8 +2409,21 @@ export const DataGrid = React.memo(function DataGrid({
                                         handleColumnHeaderSelectRef.current(index, e),
                                 )}
                                 title={hasMetadataTooltip ? undefined : t('dataGrid.selectColumn')}
+                                aria-describedby={
+                                    hasMetadataTooltip
+                                        ? `${headerTooltipIdPrefix}-hdr-${index}`
+                                        : undefined
+                                }
                             >
                                 <span className="truncate">{colName}</span>
+                                {colFk && (
+                                    <Link2
+                                        size={12}
+                                        className="shrink-0 text-muted"
+                                        aria-hidden="true"
+                                        data-fk-indicator={colName}
+                                    />
+                                )}
                                 {onSort && (
                                     <button
                                         type="button"
@@ -2456,12 +2478,18 @@ export const DataGrid = React.memo(function DataGrid({
                                 {hasMetadataTooltip && (
                                     <span
                                         role="tooltip"
+                                        id={`${headerTooltipIdPrefix}-hdr-${index}`}
                                         className={`pointer-events-none absolute ${tooltipAlignment} top-full z-20 mt-1 hidden max-w-sm whitespace-normal rounded-lg border border-strong bg-tooltip px-2 py-1 text-left text-xs font-normal normal-case tracking-normal text-secondary shadow-xl group-hover/header:block group-focus-within/header:block`}
                                     >
                                         {colType && (
                                             <span className="block whitespace-nowrap">
                                                 <span className="text-primary">{colName}</span>:{' '}
                                                 {colType}
+                                            </span>
+                                        )}
+                                        {colFk && (
+                                            <span className="block break-words">
+                                                → {formatForeignKeyReference(colFk, fkDriverId)}
                                             </span>
                                         )}
                                         {colComment && (
@@ -2485,6 +2513,9 @@ export const DataGrid = React.memo(function DataGrid({
             onSort,
             columnTypeMap,
             columnCommentMap,
+            fksByColumn,
+            fkDriverId,
+            transposed,
             visibleColIndices,
         ],
     );
