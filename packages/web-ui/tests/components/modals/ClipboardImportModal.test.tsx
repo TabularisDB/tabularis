@@ -85,6 +85,29 @@ describe('ClipboardImportModal target schema', () => {
         );
     });
 
+    it.each([
+        ['CSV', ','],
+        ['TSV', '\t'],
+    ])('sends quoted %s whitespace as text rather than null', async (_, sep) => {
+        vi.mocked(readText).mockResolvedValue(`id${sep}note\n1${sep}"   "\n2${sep}"  A  "`);
+        renderModal('sales');
+        fireEvent.change(
+            await screen.findByPlaceholderText('clipboardImport.tableNamePlaceholder'),
+            {target: {value: 'notes'}},
+        );
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.import'}));
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                req: expect.objectContaining({
+                    rows: [
+                        ['1', '   '],
+                        ['2', '  A  '],
+                    ],
+                }),
+            }),
+        );
+    });
+
     it('imports into the schema it was opened for', async () => {
         renderModal('sales');
 
@@ -798,6 +821,37 @@ describe('ClipboardImportModal row modes', () => {
         await waitFor(() =>
             expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
                 req: expect.objectContaining({columns: [expect.objectContaining({name: 'v'})]}),
+            }),
+        );
+    });
+
+    it('maps a renamed column by its new name, not by its source header', async () => {
+        vi.mocked(readText).mockResolvedValue('Name\tv\nAda\tx');
+        mockTable([tableColumn('name'), tableColumn('full_name'), tableColumn('v')]);
+        renderModal();
+
+        // Rename `name` (from the header `Name`) while creating, then append instead.
+        fireEvent.change(await screen.findByDisplayValue('name'), {target: {value: 'full_name'}});
+        fireEvent.click(screen.getByRole('button', {name: /clipboardImport\.appendTo/}));
+        fireEvent.click(
+            await screen.findByRole('button', {name: 'clipboardImport.selectTablePlaceholder'}),
+        );
+        fireEvent.click(await screen.findByRole('option', {name: 'items'}));
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeEnabled(),
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                req: expect.objectContaining({
+                    create_table: false,
+                    columns: [
+                        expect.objectContaining({name: 'full_name'}),
+                        expect.objectContaining({name: 'v'}),
+                    ],
+                }),
             }),
         );
     });

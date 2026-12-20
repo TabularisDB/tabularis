@@ -2344,6 +2344,12 @@ impl DatabaseDriver for RpcDriver {
         params: &ConnectionParams,
         session_id: &str,
     ) -> Result<(), String> {
+        if !self.manifest.capabilities.server_session_cancel {
+            return Err(
+                "Query-only cancellation is not supported by this database driver; terminate the session instead."
+                    .to_string(),
+            );
+        }
         self.process
             .call(
                 "cancel_server_session",
@@ -3152,6 +3158,7 @@ mod tests {
             port: Some(1234),
             username: Some("user".to_string()),
             password: Some("secret".to_string()),
+            has_inline_password: false,
             connection_uri: None,
             connection_uri_in_keychain: None,
             database: DatabaseSelection::Single("db".to_string()),
@@ -4862,6 +4869,25 @@ mod tests {
             .get_tables(&params, None)
             .await
             .expect("get_tables must fall back to the postgres maintenance db");
+    }
+
+    #[tokio::test]
+    async fn cancel_server_session_refuses_when_capability_is_false() {
+        let mut driver = test_driver(|request| {
+            panic!("unexpected RPC call when server_session_cancel is false: {request:?}");
+        });
+        driver.manifest.capabilities.server_sessions = true;
+        driver.manifest.capabilities.server_session_cancel = false;
+
+        let params = test_connection_params();
+        let err = driver
+            .cancel_server_session(&params, "55")
+            .await
+            .expect_err("cancel_server_session must fail when server_session_cancel is false");
+        assert!(
+            err.contains("Query-only cancellation is not supported"),
+            "unexpected error: {err}"
+        );
     }
 }
 

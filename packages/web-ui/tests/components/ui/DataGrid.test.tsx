@@ -5579,7 +5579,12 @@ describe('DataGrid touch actions (#1587)', () => {
             expect(cell(container, 1, 1)).toBeNull();
             expect(cell(container, 1, 2)).toHaveClass('ring-2');
             expect(cell(container, 1, 2)).toHaveTextContent('Pending Bob');
-            expect(scrollToIndexMock).toHaveBeenLastCalledWith(1, {align: 'auto'});
+            await waitFor(() =>
+                expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(
+                    cell(container, 1, 2),
+                ),
+            );
+            expect(scrollToIndexMock).not.toHaveBeenCalled();
 
             tap(screen.getByRole('button', {name: 'dataGrid.copyCell'}));
             await waitFor(() => expect(writeText).toHaveBeenCalledWith('Bob'));
