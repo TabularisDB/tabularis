@@ -225,6 +225,13 @@ pub fn set_schema_preference(
     .map(|_| ())
 }
 
+/// Record (or clear, with `None`) the team share vault path. Kept out of
+/// [`save_config`] on purpose: the path is only set once the master password
+/// was checked against the vault.
+pub fn set_team_share_path(runtime: &RuntimeContext, path: Option<String>) -> Result<(), String> {
+    update_config(runtime, |config| config.team_share_path = path).map(|_| ())
+}
+
 fn update_config(
     runtime: &RuntimeContext,
     update: impl FnOnce(&mut AppConfig),

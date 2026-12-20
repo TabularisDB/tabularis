@@ -1062,6 +1062,7 @@ fn sql_builder_secrets_bind_stored_plugin_secrets_and_tolerate_missing_ones() {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     };
 
     bind_sql_builder_secrets(&runtime, &mut connection).unwrap();
@@ -1469,6 +1470,7 @@ fn profile_connection(
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }
 }
 
@@ -3498,6 +3500,7 @@ fn redacted_connections_drop_every_credential_field() {
         tag_ids: None,
         environment: None,
         managed: true,
+        managed_by: None,
     };
 
     let redacted = redact_connection(connection);
@@ -4328,6 +4331,7 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
                 params: params_a,
                 plugin_secret_keys: Vec::new(),
                 managed: true,
+                managed_by: None,
                 group_id: Some("grp-child".into()),
                 sort_order: None,
                 detect_json_in_text_columns: None,
@@ -4341,6 +4345,7 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
                 params: params_b,
                 plugin_secret_keys: Vec::new(),
                 managed: true,
+                managed_by: None,
                 group_id: Some("grp-bob".into()),
                 sort_order: None,
                 detect_json_in_text_columns: None,

@@ -145,6 +145,19 @@ pub struct SshConnection {
     pub save_in_keychain: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_host_id: Option<String>,
+    /// Id of the source that owns this profile (see [`crate::managed`]), e.g.
+    /// `"team-share"` when a shared connection tunnels through it. Its secrets
+    /// then come from that source instead of this machine's keychain, and
+    /// never reach this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl SshConnection {
+    /// True when the credentials of this profile come from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -527,6 +540,20 @@ pub struct SavedConnection {
     /// protects: managed-only mode protects every connection regardless of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub managed: bool,
+    /// Id of the source that owns this connection (see [`crate::managed`]),
+    /// e.g. `"team-share"`. Its credentials are not in this file and not in
+    /// the OS keychain: core asks that source for them, and they are only
+    /// available while it can provide them. Unrelated to `managed`, which
+    /// marks connections provisioned by a Web instance administrator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl SavedConnection {
+    /// True when the credentials of this connection come from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 /// A user-defined colored label. Tags are purely organizational: a
@@ -578,6 +605,18 @@ pub struct K8sConnection {
     pub kubectl_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kubeconfig_path: Option<String>,
+    /// Id of the source that owns this tunnel (see [`crate::managed`]), e.g.
+    /// `"team-share"` when a shared connection routes through it. Unlike an
+    /// SSH profile it carries no secrets, only reachability settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl K8sConnection {
+    /// True when this tunnel comes from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]

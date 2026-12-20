@@ -61,6 +61,7 @@ fn fixture() -> (tempfile::TempDir, RuntimeContext, Arc<TestSecrets>) {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }],
         ..Default::default()
     };
@@ -365,6 +366,7 @@ fn postgres_profile_connection(id: &str, profile_id: &str) -> crate::models::Sav
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }
 }
 
@@ -1418,6 +1420,7 @@ async fn import_rejects_connection_profile_link_with_colliding_imported_ids() {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }];
     payload.credential_profiles = vec![CredentialProfile {
         id: "abc".to_string(),
@@ -1541,6 +1544,7 @@ async fn rejected_ssh_jump_chain_import_does_not_overwrite_existing_db_secret() 
     // 6-hop chain exceeds MAX_SSH_JUMP_HOPS (5).
     payload.ssh_connections = (0..=6)
         .map(|idx| SshConnection {
+            managed_by: None,
             id: format!("hop-{idx}"),
             name: format!("Hop {idx}"),
             host: format!("hop-{idx}.internal"),
@@ -1581,6 +1585,7 @@ async fn rejected_ssh_jump_chain_import_does_not_overwrite_existing_db_secret() 
 async fn plain_db_import_ignores_unrelated_preexisting_broken_ssh_profile() {
     let (_temp, runtime, _secrets) = fixture();
     let broken_ssh = vec![SshConnection {
+        managed_by: None,
         id: "broken-local".to_string(),
         name: "Broken Local".to_string(),
         host: "broken.internal".to_string(),
@@ -1594,7 +1599,7 @@ async fn plain_db_import_ignores_unrelated_preexisting_broken_ssh_profile() {
         save_in_keychain: Some(false),
         jump_host_id: Some("missing-bastion".to_string()),
     }];
-    save_json(&ssh_path(&runtime), &broken_ssh).unwrap();
+    crate::persistence::write_ssh_connections_file(&ssh_path(&runtime), &broken_ssh).unwrap();
 
     let mut payload = export_payload(&runtime, false, None).await.unwrap();
     payload.ssh_connections.clear();
@@ -1690,6 +1695,7 @@ async fn selected_export_includes_jump_host_chain_transitively_and_round_trips_i
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     });
     crate::persistence::save_connections_file(&src_runtime.paths.connections_file(), &file)
         .unwrap();
@@ -1842,6 +1848,7 @@ async fn selected_export_skips_retained_ssh_profile_when_ssh_is_disabled() {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     });
     crate::persistence::save_connections_file(&src_runtime.paths.connections_file(), &file)
         .unwrap();

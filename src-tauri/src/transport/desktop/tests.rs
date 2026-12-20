@@ -180,6 +180,7 @@ fn linked_connection(id: &str, profile_id: &str) -> SavedConnection {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }
 }
 

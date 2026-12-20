@@ -47,6 +47,16 @@ pub(crate) fn with_ssh_profiles_exclusive<T>(operation: impl FnOnce() -> T) -> T
     operation()
 }
 
+/// Same as [`with_ssh_profiles_exclusive`], for `k8s_connections.json`.
+pub(crate) fn with_k8s_profiles_exclusive<T>(operation: impl FnOnce() -> T) -> T {
+    static K8S_PROFILES_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = K8S_PROFILES_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    operation()
+}
+
 pub(crate) fn resolve_ssh_jump_chain(
     target_id: Option<&str>,
     jump_host_id: Option<&str>,
@@ -323,7 +333,13 @@ pub fn get_ssh_connections(
     let mut connections: Vec<SshConnection> = load_json(&ssh_path(runtime))?;
     for connection in &mut connections {
         normalize_ssh_auth_type(connection);
-        if connection.save_in_keychain.unwrap_or(false) {
+        if let Some(managed_by) = connection.managed_by.clone() {
+            // A managed profile's secrets come from its source. A listing
+            // takes them only when they are at hand: it must not prompt.
+            if reveal_secrets && crate::managed::is_available(&managed_by) {
+                let _ = crate::managed::resolve_ssh_secrets(runtime, connection);
+            }
+        } else if connection.save_in_keychain.unwrap_or(false) {
             connection.password = runtime
                 .secrets
                 .get(&secret_account(&connection.id, SSH_SECRET_SUFFIX))?;
@@ -356,7 +372,7 @@ pub fn save_ssh_connection(
         let input_passphrase = ssh.key_passphrase.clone();
         let connection = persist_ssh_input(runtime, id, name, ssh, None)?;
         connections.push(connection.clone());
-        save_json(&path, &connections)?;
+        crate::persistence::write_ssh_connections_file(&path, &connections)?;
         Ok(with_input_secrets(
             redact_ssh(connection, reveal_secrets),
             reveal_secrets,
@@ -386,11 +402,35 @@ pub fn update_ssh_connection(
         candidate_connections[index].jump_host_id = ssh.jump_host_id.clone();
         validate_affected_ssh_jump_chains_for_ids(&[id.as_str()], &candidate_connections)?;
         let previous = connections[index].clone();
+        // A managed profile keeps its secrets with its source, so none of the
+        // keychain work applies. Refused while the source is unavailable:
+        // saving then would drop the credentials just typed.
+        crate::managed::require_available(
+            runtime,
+            previous.managed_by.as_deref(),
+            crate::managed::ManagedKind::SshProfile,
+        )?;
         let input_password = ssh.password.clone();
         let input_passphrase = ssh.key_passphrase.clone();
-        let connection = persist_ssh_input(runtime, id, name, ssh, Some(&previous))?;
+        let connection = if previous.is_managed() {
+            managed_ssh_from_input(id, name, ssh, &previous)
+        } else {
+            persist_ssh_input(runtime, id, name, ssh, Some(&previous))?
+        };
         connections[index] = connection.clone();
-        save_json(&path, &connections)?;
+        crate::persistence::write_ssh_connections_file(&path, &connections)?;
+        crate::managed::notify_managed_change(
+            runtime,
+            connection.managed_by.as_deref(),
+            crate::managed::ManagedKind::SshProfile,
+            &connection.id,
+            crate::managed::ManagedChange::Saved {
+                secrets: Some(crate::managed::TypedSecrets::SshProfile {
+                    password: input_password.as_deref(),
+                    key_passphrase: input_passphrase.as_deref(),
+                }),
+            },
+        );
         Ok(with_input_secrets(
             redact_ssh(connection, reveal_secrets),
             reveal_secrets,
@@ -422,6 +462,10 @@ pub fn delete_ssh_connection(runtime: &RuntimeContext, id: &str) -> Result<(), S
                 dependents.join(", ")
             ));
         }
+        let managed_by = connections
+            .iter()
+            .find(|connection| connection.id == target_id)
+            .and_then(|connection| connection.managed_by.clone());
         connections.retain(|connection| connection.id != target_id);
         runtime
             .secrets
@@ -429,7 +473,17 @@ pub fn delete_ssh_connection(runtime: &RuntimeContext, id: &str) -> Result<(), S
         runtime
             .secrets
             .delete(&secret_account(target_id, SSH_PASSPHRASE_SUFFIX))?;
-        save_json(&path, &connections)
+        crate::persistence::write_ssh_connections_file(&path, &connections)?;
+        // Propagate the removal to the profile's source, so it does not come
+        // back on the next sync.
+        crate::managed::notify_managed_change(
+            runtime,
+            managed_by.as_deref(),
+            crate::managed::ManagedKind::SshProfile,
+            target_id,
+            crate::managed::ManagedChange::Deleted,
+        );
+        Ok(())
     })
 }
 
@@ -587,12 +641,16 @@ pub fn save_k8s_connection(
     k8s: K8sConnectionInput,
 ) -> Result<K8sConnection, String> {
     validate_k8s_input(&k8s)?;
-    let path = k8s_path(runtime);
-    let mut connections: Vec<K8sConnection> = load_json(&path)?;
-    let connection = k8s_from_input(Uuid::new_v4().to_string(), k8s);
-    connections.push(connection.clone());
-    save_json(&path, &connections)?;
-    Ok(connection)
+    with_k8s_profiles_exclusive(|| {
+        let path = k8s_path(runtime);
+        let mut connections: Vec<K8sConnection> = load_json(&path)?;
+        // A new tunnel is local; it joins a source only when a managed
+        // connection starts routing through it.
+        let connection = k8s_from_input(Uuid::new_v4().to_string(), k8s, None);
+        connections.push(connection.clone());
+        crate::persistence::write_k8s_connections_file(&path, &connections)?;
+        Ok(connection)
+    })
 }
 
 pub fn update_k8s_connection(
@@ -601,26 +659,53 @@ pub fn update_k8s_connection(
     k8s: K8sConnectionInput,
 ) -> Result<K8sConnection, String> {
     validate_k8s_input(&k8s)?;
-    let path = k8s_path(runtime);
-    let mut connections: Vec<K8sConnection> = load_json(&path)?;
-    let index = connections
-        .iter()
-        .position(|connection| connection.id == id)
-        .ok_or_else(|| format!("K8s connection with ID {id} not found"))?;
-    let connection = k8s_from_input(id, k8s);
-    connections[index] = connection.clone();
-    save_json(&path, &connections)?;
-    Ok(connection)
+    with_k8s_profiles_exclusive(|| {
+        let path = k8s_path(runtime);
+        let mut connections: Vec<K8sConnection> = load_json(&path)?;
+        let index = connections
+            .iter()
+            .position(|connection| connection.id == id)
+            .ok_or_else(|| format!("K8s connection with ID {id} not found"))?;
+        // A managed tunnel stays managed across an edit, and its source hears
+        // about it. It holds no secrets, so a locked source is no reason to
+        // refuse the edit.
+        let managed_by = connections[index].managed_by.clone();
+        let connection = k8s_from_input(id, k8s, managed_by);
+        connections[index] = connection.clone();
+        crate::persistence::write_k8s_connections_file(&path, &connections)?;
+        crate::managed::notify_managed_change(
+            runtime,
+            connection.managed_by.as_deref(),
+            crate::managed::ManagedKind::K8sTunnel,
+            &connection.id,
+            crate::managed::ManagedChange::Saved { secrets: None },
+        );
+        Ok(connection)
+    })
 }
 
 pub fn delete_k8s_connection(runtime: &RuntimeContext, id: &str) -> Result<(), String> {
-    let path = k8s_path(runtime);
-    if !path.exists() {
-        return Ok(());
-    }
-    let mut connections: Vec<K8sConnection> = load_json(&path)?;
-    connections.retain(|connection| connection.id != id);
-    save_json(&path, &connections)
+    with_k8s_profiles_exclusive(|| {
+        let path = k8s_path(runtime);
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut connections: Vec<K8sConnection> = load_json(&path)?;
+        let managed_by = connections
+            .iter()
+            .find(|connection| connection.id == id)
+            .and_then(|connection| connection.managed_by.clone());
+        connections.retain(|connection| connection.id != id);
+        crate::persistence::write_k8s_connections_file(&path, &connections)?;
+        crate::managed::notify_managed_change(
+            runtime,
+            managed_by.as_deref(),
+            crate::managed::ManagedKind::K8sTunnel,
+            id,
+            crate::managed::ManagedChange::Deleted,
+        );
+        Ok(())
+    })
 }
 
 pub fn resolve_ssh_user(override_user: Option<&str>, profile_user: &str) -> String {
@@ -639,11 +724,15 @@ pub fn expand_connection_params(
     if expanded.ssh_enabled.unwrap_or(false) {
         if let Some(id) = expanded.ssh_connection_id.as_deref() {
             let all_ssh = get_ssh_connections(runtime, true)?;
-            let ssh = all_ssh
+            let mut ssh = all_ssh
                 .iter()
                 .find(|connection| connection.id == id)
                 .cloned()
                 .ok_or_else(|| format!("SSH connection with ID {id} not found"))?;
+            // A managed profile needs its source: while it is unavailable this
+            // fails with the reason (and asks for the master password) instead
+            // of an SSH authentication error.
+            crate::managed::resolve_ssh_secrets(runtime, &mut ssh)?;
             expanded.ssh_jump_chain =
                 resolve_ssh_jump_chain(Some(&ssh.id), ssh.jump_host_id.as_deref(), &all_ssh)?;
             expanded.ssh_host = Some(ssh.host);
@@ -1852,7 +1941,36 @@ fn persist_ssh_input(
         allow_passphrase_prompt: ssh.allow_passphrase_prompt,
         save_in_keychain: ssh.save_in_keychain,
         jump_host_id: normalize_optional_id(ssh.jump_host_id),
+        // A brand-new profile is local; it joins a source only when a managed
+        // connection starts tunnelling through it.
+        managed_by: None,
     })
+}
+
+/// The profile an edit form produces for a managed profile: secrets stay on
+/// it only in memory, for the source (`write_ssh_connections_file` strips
+/// them), and the keychain is not touched.
+fn managed_ssh_from_input(
+    id: String,
+    name: String,
+    ssh: SshConnectionInput,
+    previous: &SshConnection,
+) -> SshConnection {
+    SshConnection {
+        id,
+        name,
+        host: ssh.host,
+        port: ssh.port,
+        user: ssh.user,
+        auth_type: Some(ssh.auth_type),
+        password: None,
+        key_file: ssh.key_file,
+        key_passphrase: None,
+        allow_passphrase_prompt: ssh.allow_passphrase_prompt,
+        save_in_keychain: ssh.save_in_keychain,
+        jump_host_id: normalize_optional_id(ssh.jump_host_id),
+        managed_by: previous.managed_by.clone(),
+    }
 }
 
 fn validate_ssh_input(name: &str, ssh: &SshConnectionInput) -> Result<(), String> {
@@ -1894,8 +2012,13 @@ fn validate_k8s_input(k8s: &K8sConnectionInput) -> Result<(), String> {
     )
 }
 
-fn k8s_from_input(id: String, input: K8sConnectionInput) -> K8sConnection {
+fn k8s_from_input(
+    id: String,
+    input: K8sConnectionInput,
+    managed_by: Option<String>,
+) -> K8sConnection {
     K8sConnection {
+        managed_by,
         id,
         name: input.name,
         context: input.context,
@@ -2010,14 +2133,6 @@ fn load_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, Stri
     }
     let content = fs::read_to_string(path).map_err(|error| error.to_string())?;
     serde_json::from_str(&content).map_err(|error| error.to_string())
-}
-
-fn save_json(path: &Path, values: &[impl Serialize]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let content = serde_json::to_string_pretty(values).map_err(|error| error.to_string())?;
-    crate::persistence::write_private_file(path, content)
 }
 
 fn json(value: impl Serialize) -> Result<Value, String> {

@@ -41,6 +41,7 @@ pub mod sqlite_database;
 pub mod storage_location;
 pub mod system_theme;
 pub mod task_manager;
+pub mod team_share;
 #[cfg(test)]
 mod tests;
 pub mod theme_commands;
@@ -557,6 +558,13 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             storage_location::reset_storage_location,
             storage_location::open_storage_location,
             storage_location::get_app_data_dir,
+            team_share::get_team_share_status,
+            team_share::setup_team_share,
+            team_share::unlock_team_share,
+            team_share::lock_team_share,
+            team_share::sync_team_share,
+            team_share::disable_team_share,
+            team_share::set_connections_shared,
             ui_state_commands::get_ui_state,
             ui_state_commands::set_ui_state,
             ui_state_commands::delete_ui_state,
