@@ -192,7 +192,9 @@ describe('sql utils', () => {
         });
 
         it('should still return null when a keyword is outside strings', () => {
-            expect(extractTableName("SELECT * FROM a JOIN b ON a.id = b.id WHERE x = 'y'")).toBeNull();
+            expect(
+                extractTableName("SELECT * FROM a JOIN b ON a.id = b.id WHERE x = 'y'"),
+            ).toBeNull();
             expect(extractTableName('SELECT * FROM (SELECT 1) t')).toBeNull();
             expect(extractTableName('SELECT EXTRACT(YEAR FROM d) AS y')).toBeNull();
         });
