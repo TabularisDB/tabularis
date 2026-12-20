@@ -10,6 +10,10 @@ const labels = {
     closeTab: 'Close tab',
     aiGenerate: 'AI Assist: Generate SQL',
     aiExplain: 'AI Assist: Explain',
+    toggleBookmark: 'Toggle Bookmark',
+    nextBookmark: 'Go to Next Bookmark',
+    previousBookmark: 'Go to Previous Bookmark',
+    clearBookmarks: 'Clear Bookmarks',
 };
 
 const actions = () => ({
@@ -20,6 +24,10 @@ const actions = () => ({
     closeTab: vi.fn(),
     aiGenerate: vi.fn(),
     aiExplain: vi.fn(),
+    toggleBookmark: vi.fn(),
+    nextBookmark: vi.fn(),
+    previousBookmark: vi.fn(),
+    clearBookmarks: vi.fn(),
 });
 
 describe('createActiveEditorCommands', () => {
@@ -83,6 +91,53 @@ describe('createActiveEditorCommands', () => {
         });
 
         expect(Object.keys(commands)).toEqual(['closeTab']);
+    });
+
+    it('offers the bookmark commands when the editor has bookmarks, even read-only', () => {
+        const bookmarkKeys = [
+            'toggleBookmark',
+            'nextBookmark',
+            'previousBookmark',
+            'clearBookmarks',
+        ];
+        const create = (hasBookmarks: boolean) =>
+            createActiveEditorCommands({
+                tabType: 'console',
+                hasConnection: true,
+                hasRunnableQuery: true,
+                isReadOnly: true,
+                isLoading: false,
+                canSaveSqlFile: false,
+                statementCount: 1,
+                aiEnabled: false,
+                hasBookmarks,
+                labels,
+                actions: actions(),
+            });
+
+        expect(Object.keys(create(true))).toEqual(['closeTab', ...bookmarkKeys]);
+        expect(create(true).nextBookmark?.label).toBe('Go to Next Bookmark');
+        expect(Object.keys(create(false))).toEqual(['closeTab']);
+    });
+
+    it('leaves the bookmark commands out on a table tab, whose editor is hidden', () => {
+        const commands = createActiveEditorCommands({
+            tabType: 'table',
+            hasConnection: true,
+            hasRunnableQuery: true,
+            isReadOnly: false,
+            isLoading: false,
+            canSaveSqlFile: false,
+            statementCount: 0,
+            aiEnabled: false,
+            hasBookmarks: true,
+            labels,
+            actions: actions(),
+        });
+
+        expect(commands.toggleBookmark).toBeUndefined();
+        expect(commands.nextBookmark).toBeUndefined();
+        expect(commands.clearBookmarks).toBeUndefined();
     });
 
     it('should run table tabs without SQL text but omit console-only commands', () => {

@@ -125,6 +125,16 @@
           "default": false,
           "description": "true if the driver supports listing active server sessions and cancelling or terminating them via list_server_sessions, cancel_server_session, and terminate_server_session."
         },
+        "server_session_cancel": {
+          "type": "boolean",
+          "default": true,
+          "description": "true if the driver supports cancelling a running query on another session without terminating it (cancel_server_session). Defaults to true when server_sessions is enabled; set to false for engines that only support terminating a session (for example, SQL Server KILL)."
+        },
+        "server_session_blocking_chains": {
+          "type": "boolean",
+          "default": false,
+          "description": "true if the driver supports reporting session-to-session lock wait relationships via list_server_session_waits so the Sessions view can trace blocking chains."
+        },
         "file_based": {
           "type": "boolean",
           "description": "true for local file databases (e.g. SQLite, DuckDB). Replaces the host/port fields with a file path input."
@@ -440,6 +450,11 @@
           "type": "boolean",
           "default": false,
           "description": "Implements execute_read_only_query with database-enforced write protection. Enables optional read-only mode per connection. Errors must never fall back to ordinary execution."
+        },
+        "manual_commit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Supports the editor's Manual commit mode. Requires session-aware execute_query and execute_query_batch that honour manual_commit, plus commit_session, rollback_session and get_session_state. Without it the editor stays in auto-commit and the host refuses Manual commit runs. See \"Manual Commit\" in PLUGIN_GUIDE.md."
         },
         "table_copy": {
           "type": "boolean",

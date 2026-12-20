@@ -476,6 +476,7 @@ fn saves_all_grid_preferences_and_preserves_them_on_partial_updates() {
         "resultZebraStripes": false,
         "resultGridDensity": "compact",
         "rowEditorFollowSelection": false,
+        "scrollToClickedCell": false,
         "stickyColumnHeaders": false
     });
     save_config(
@@ -525,4 +526,38 @@ fn database_backup_plan_survives_unrelated_config_updates() {
     )
     .unwrap();
     assert_eq!(load_config(&runtime).database_backup_plan, Some(plan));
+}
+
+#[test]
+fn save_config_rejects_malformed_config_without_overwriting_restrictions() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    let config_path = temp.path().join(CONFIG_FILE);
+    let malformed = "{ \"mcpDisabledConnections\": [\"prod\"], broken";
+    std::fs::write(&config_path, malformed).unwrap();
+
+    let result = save_config(
+        &runtime,
+        AppConfig {
+            language: Some("fr".to_string()),
+            ..Default::default()
+        },
+    );
+
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), malformed);
+}
+
+#[test]
+fn set_last_active_connection_for_desktop_rejects_malformed_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    let config_path = temp.path().join(CONFIG_FILE);
+    let malformed = "{ \"mcpDisabledConnections\": [\"prod\"], broken";
+    std::fs::write(&config_path, malformed).unwrap();
+
+    let result = set_last_active_connection_for_desktop(&runtime, Some("conn-1".to_string()));
+
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), malformed);
 }

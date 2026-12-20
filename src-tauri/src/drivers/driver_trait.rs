@@ -9,7 +9,8 @@ use std::str::FromStr;
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
-    RoutineParameter, ServerSession, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    RoutineParameter, ServerSession, ServerSessionWaitsResult, TableColumn, TableInfo, TableSchema,
+    TriggerInfo, ViewInfo,
 };
 
 /// One column of a [`CopyRows`] page: its name and the driver's own type name
@@ -139,6 +140,30 @@ pub enum SqlDialect {
     Oracle,
     Generic,
 }
+
+/// The long-lived caller a run belongs to (an editor tab), and how its
+/// statements commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuerySession<'a> {
+    pub id: &'a str,
+    /// Run in the session's transaction instead of committing each
+    /// statement, starting one if none is open. Only sent to a driver that
+    /// declares [`DriverCapabilities::manual_commit`].
+    pub manual_commit: bool,
+}
+
+impl<'a> QuerySession<'a> {
+    /// A session whose statements commit as today: a transaction stays open
+    /// only when the statements open one themselves.
+    pub fn auto_commit(id: &'a str) -> Self {
+        Self {
+            id,
+            manual_commit: false,
+        }
+    }
+}
+
+pub const MANUAL_COMMIT_UNSUPPORTED: &str = "This driver does not support manual commit";
 
 /// A labeled connection URI preset displayed in the connection modal.
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -306,6 +331,20 @@ pub struct DriverCapabilities {
     pub user_management: bool,
     #[serde(default, alias = "serverSessions")]
     pub server_sessions: bool,
+    /// Supports cancelling a running query on another session without
+    /// terminating the session itself (`cancel_server_session`). Defaults to
+    /// `true` via serde when `server_sessions` is enabled so existing plugins
+    /// stay backward-compatible; drivers that only support full session
+    /// termination (for example, SQL Server `KILL`) can set this to `false` so
+    /// the UI hides query-only cancellation while keeping termination
+    /// available. Note: `#[derive(Default)]` sets this field to `false` in
+    /// Rust struct literals, so built-in drivers enabling `server_sessions`
+    /// should set `server_session_cancel` explicitly.
+    #[serde(default = "default_true", alias = "serverSessionCancel")]
+    pub server_session_cancel: bool,
+    /// Supports reporting lock-wait blocking relationships between server sessions.
+    #[serde(default, alias = "serverSessionBlockingChains")]
+    pub server_session_blocking_chains: bool,
     /// Supports managing stored routines (run with parameters, create from
     /// template, edit definition, drop). Requires `routines` to be useful;
     /// plugins opt in via their manifest. Defaults to `false`.
@@ -341,6 +380,27 @@ pub struct DriverCapabilities {
     /// this allows users to switch a writable connection into read-only mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only_queries: bool,
+    /// Supports the editor's Manual commit mode. A driver that declares it
+    /// promises that, in a session run with [`QuerySession::manual_commit`]:
+    ///
+    /// - every statement runs in one transaction on the session's own
+    ///   connection, from its first statement until the transaction ends,
+    ///   so an `UPDATE` and a later `SELECT` see the same uncommitted data;
+    /// - [`DatabaseDriver::rollback_session`] undoes everything since the
+    ///   transaction started and [`DatabaseDriver::commit_session`] makes it
+    ///   permanent;
+    /// - the reported `in_transaction` is the real state after every run, and
+    ///   [`DatabaseDriver::session_in_transaction`] answers. A transaction
+    ///   that ended any other way (a typed `COMMIT`, an implicit commit, an
+    ///   error after which the driver rolled it back, a lost connection)
+    ///   reads `false`. A failed transaction block the session still holds
+    ///   (PostgreSQL after an error, until `ROLLBACK`) reads `true`: it still
+    ///   has to be ended.
+    ///
+    /// Without it the editor stays in auto-commit and the host refuses
+    /// Manual commit runs. Defaults to `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_commit: bool,
     /// Implements the lossless `read_rows`, `insert_records` and
     /// `release_session` RPCs, so the host can copy a table row by row to or
     /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
@@ -1016,7 +1076,7 @@ pub trait DatabaseDriver: Send + Sync {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        _session_id: Option<&str>,
+        _session: Option<QuerySession<'_>>,
     ) -> Result<(QueryResult, bool), String> {
         let result = self
             .execute_query(params, query, limit, page, schema)
@@ -1068,7 +1128,7 @@ pub trait DatabaseDriver: Send + Sync {
 
     /// `execute_batch` with the caller's connection carried across calls.
     ///
-    /// `session_id` identifies a long-lived caller — an editor tab. When a
+    /// `session` identifies a long-lived caller — an editor tab. When a
     /// batch leaves an explicit transaction open, a driver that implements
     /// this keeps the physical connection reserved for that session instead
     /// of returning it to the pool, so the next batch from the same tab
@@ -1089,7 +1149,7 @@ pub trait DatabaseDriver: Send + Sync {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        _session_id: Option<&str>,
+        _session: Option<QuerySession<'_>>,
         on_progress: Option<&BatchProgressFn>,
     ) -> Result<(Vec<BatchStatementResult>, bool), String> {
         let results = self
@@ -1121,6 +1181,40 @@ pub trait DatabaseDriver: Send + Sync {
     /// connections have nothing to do.
     async fn release_session(&self, _session_id: &str) {}
 
+    /// Commit the transaction `session_id` holds and release its connection,
+    /// for the editor's Commit button. A session with no open transaction has
+    /// nothing to commit and succeeds. Required with
+    /// [`DriverCapabilities::manual_commit`].
+    ///
+    /// After an error the caller asks [`Self::session_in_transaction`]: a
+    /// failed commit may have ended the transaction (PostgreSQL rolls it back)
+    /// or left it open.
+    async fn commit_session(&self, _session_id: &str) -> Result<(), String> {
+        Err(MANUAL_COMMIT_UNSUPPORTED.to_string())
+    }
+
+    /// Roll back the transaction `session_id` holds and release its
+    /// connection, for the editor's Rollback button. Unlike
+    /// [`Self::release_session`] a failure is reported. Required with
+    /// [`DriverCapabilities::manual_commit`].
+    async fn rollback_session(&self, _session_id: &str) -> Result<(), String> {
+        Err(MANUAL_COMMIT_UNSUPPORTED.to_string())
+    }
+
+    /// Rolls back and releases `session_id` without borrowing the driver.
+    ///
+    /// [`Self::execute_in_transaction`] spawns it when its future is dropped
+    /// (a cancelled import) before the session was released. Drivers that do
+    /// not pin connections have nothing to do.
+    fn abandoned_transaction_cleanup(
+        &self,
+        _params: &ConnectionParams,
+        _schema: Option<&str>,
+        _session_id: &str,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        None
+    }
+
     /// Runs `queries` in one transaction: either all of them apply, or none
     /// does and the first failure is returned. Returns one result per query.
     ///
@@ -1145,9 +1239,15 @@ pub trait DatabaseDriver: Send + Sync {
             Some(SqlDialect::Mssql) => "BEGIN TRANSACTION",
             _ => "BEGIN",
         };
+        let mut cleanup = SpawnOnDrop(self.abandoned_transaction_cleanup(params, schema, &session));
+        // `BEGIN` opens the transaction: the session runs in auto-commit.
+        let import_session = QuerySession {
+            id: &session,
+            manual_commit: false,
+        };
         let outcome = async {
             let (_, in_transaction) = self
-                .execute_query_in_session(params, begin, None, 1, schema, Some(&session))
+                .execute_query_in_session(params, begin, None, 1, schema, Some(import_session))
                 .await?;
             if !in_transaction {
                 return Err(format!(
@@ -1158,7 +1258,7 @@ pub trait DatabaseDriver: Send + Sync {
             let mut applied = Vec::with_capacity(queries.len());
             for query in queries {
                 let error = match self
-                    .execute_query_in_session(params, query, None, 1, schema, Some(&session))
+                    .execute_query_in_session(params, query, None, 1, schema, Some(import_session))
                     .await
                 {
                     Ok((result, true)) => {
@@ -1173,16 +1273,24 @@ pub trait DatabaseDriver: Send + Sync {
                     Err(error) => error,
                 };
                 let _ = self
-                    .execute_query_in_session(params, "ROLLBACK", None, 1, schema, Some(&session))
+                    .execute_query_in_session(
+                        params,
+                        "ROLLBACK",
+                        None,
+                        1,
+                        schema,
+                        Some(import_session),
+                    )
                     .await;
                 return Err(error);
             }
-            self.execute_query_in_session(params, "COMMIT", None, 1, schema, Some(&session))
+            self.execute_query_in_session(params, "COMMIT", None, 1, schema, Some(import_session))
                 .await?;
             Ok(applied)
         }
         .await;
         self.release_session(&session).await;
+        cleanup.0 = None;
         outcome
     }
 
@@ -1604,6 +1712,13 @@ pub trait DatabaseDriver: Send + Sync {
         Err("Server sessions are not supported by this driver".into())
     }
 
+    async fn list_server_session_waits(
+        &self,
+        _params: &ConnectionParams,
+    ) -> Result<ServerSessionWaitsResult, String> {
+        Ok(ServerSessionWaitsResult::unsupported())
+    }
+
     async fn cancel_server_session(
         &self,
         _params: &ConnectionParams,
@@ -1716,4 +1831,15 @@ pub trait DatabaseDriver: Send + Sync {
         params: &ConnectionParams,
         schema: Option<&str>,
     ) -> Result<HashMap<String, Vec<ForeignKey>>, String>;
+}
+
+/// Spawns the held future when dropped, so it outlives a cancelled caller.
+struct SpawnOnDrop(Option<futures::future::BoxFuture<'static, ()>>);
+
+impl Drop for SpawnOnDrop {
+    fn drop(&mut self) {
+        if let (Some(task), Ok(runtime)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(task);
+        }
+    }
 }

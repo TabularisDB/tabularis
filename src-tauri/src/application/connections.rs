@@ -47,6 +47,7 @@ pub enum ConnectionCommand {
     },
     UpdateConnection {
         id: String,
+        expected_connection: Option<Value>,
         name: String,
         params: ConnectionParams,
         plugin_secret_changes: Option<PluginSecretChanges>,
@@ -183,6 +184,16 @@ pub async fn execute_for_session(
     session_id: Option<Uuid>,
     command: ConnectionCommand,
 ) -> Result<Value, String> {
+    execute_for_principal(runtime, state, session_id, None, command).await
+}
+
+pub async fn execute_for_principal(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    session_id: Option<Uuid>,
+    principal: Option<&crate::application::AuthenticatedPrincipal>,
+    command: ConnectionCommand,
+) -> Result<Value, String> {
     match command {
         ConnectionCommand::SetSelectedDatabases {
             connection_id,
@@ -192,15 +203,32 @@ pub async fn execute_for_session(
             Ok(Value::Null)
         }
         ConnectionCommand::GetConnections => {
-            json(redacted_connections(load_file(runtime)?.connections))
+            let connections = redacted_connections(load_file(runtime)?.connections);
+            let connections = match principal {
+                Some(p) => state.access_grants.filter_connections(p, connections),
+                None => connections,
+            };
+            json(connections)
         }
         ConnectionCommand::GetConnectionById { id } => {
-            let connection = find_connection(&load_file(runtime)?, &id)?;
-            json(redact_connection(connection))
+            let connection = redact_connection(find_connection(&load_file(runtime)?, &id)?);
+            let connection = match principal {
+                Some(p) => state
+                    .access_grants
+                    .filter_connections(p, vec![connection])
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| crate::application::TENANT_ACCESS_DENIED.to_string())?,
+                None => connection,
+            };
+            json(connection)
         }
         ConnectionCommand::GetConnectionsWithGroups => {
             let mut file = load_file(runtime)?;
             file.connections = redacted_connections(file.connections);
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
             json(file)
         }
         ConnectionCommand::SaveConnection {
@@ -220,6 +248,7 @@ pub async fn execute_for_session(
         )?),
         ConnectionCommand::UpdateConnection {
             id,
+            expected_connection,
             name,
             params,
             plugin_secret_changes,
@@ -231,6 +260,7 @@ pub async fn execute_for_session(
                 runtime,
                 state,
                 id.clone(),
+                expected_connection.as_ref(),
                 name,
                 params,
                 plugin_secret_changes.unwrap_or_default(),
@@ -279,7 +309,13 @@ pub async fn execute_for_session(
             delete_icon(runtime.paths.data_dir(), &relative_path)?;
             Ok(Value::Null)
         }
-        ConnectionCommand::GetConnectionGroups => json(load_file(runtime)?.groups),
+        ConnectionCommand::GetConnectionGroups => {
+            let mut file = load_file(runtime)?;
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
+            json(file.groups)
+        }
         ConnectionCommand::CreateConnectionGroup { name, parent_id } => {
             json(create_group(runtime, state, name, parent_id)?)
         }
@@ -320,7 +356,13 @@ pub async fn execute_for_session(
             reorder_connections(runtime, state, connection_orders)?;
             Ok(Value::Null)
         }
-        ConnectionCommand::ListConnectionTags => json(load_file(runtime)?.tags),
+        ConnectionCommand::ListConnectionTags => {
+            let mut file = load_file(runtime)?;
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
+            json(file.tags)
+        }
         ConnectionCommand::CreateConnectionTag { name, color } => {
             json(create_connection_tag(runtime, state, name, color)?)
         }
@@ -375,7 +417,12 @@ pub async fn execute_for_session(
             json(manifest)
         }
         ConnectionCommand::GetActiveConnections => {
-            json(active_connections(state, session_id).await)
+            let active = active_connections(state, session_id).await;
+            let active = match principal {
+                Some(p) => state.access_grants.filter_connection_ids(p, active),
+                None => active,
+            };
+            json(active)
         }
         ConnectionCommand::RegisterActiveConnection { connection_id } => {
             register_active_connection(runtime, Some(state), session_id, connection_id).await;
@@ -406,6 +453,52 @@ pub async fn execute_for_session(
 
 pub fn load_connections(path: &Path) -> Result<Vec<SavedConnection>, String> {
     crate::persistence::load_connections(path)
+}
+
+fn filter_connections_file_for_principal(
+    grants: &crate::application::AccessGrantStore,
+    principal: &crate::application::AuthenticatedPrincipal,
+    file: &mut ConnectionsFile,
+) {
+    let connections = std::mem::take(&mut file.connections);
+    file.connections = grants.filter_connections(principal, connections);
+
+    let mut allowed_group_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .filter_map(|c| c.group_id.clone())
+        .collect();
+    // Retain ancestor groups of any referenced group.
+    let parent_by_id: std::collections::HashMap<String, Option<String>> = file
+        .groups
+        .iter()
+        .map(|g| (g.id.clone(), g.parent_id.clone()))
+        .collect();
+    let mut frontier: Vec<String> = allowed_group_ids.iter().cloned().collect();
+    while let Some(gid) = frontier.pop() {
+        if let Some(Some(parent)) = parent_by_id.get(&gid) {
+            if allowed_group_ids.insert(parent.clone()) {
+                frontier.push(parent.clone());
+            }
+        }
+    }
+    file.groups.retain(|g| allowed_group_ids.contains(&g.id));
+
+    let allowed_tag_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .flat_map(|c| c.tag_ids.iter().flatten())
+        .cloned()
+        .collect();
+    file.tags.retain(|t| allowed_tag_ids.contains(&t.id));
+
+    let allowed_profile_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .filter_map(|c| c.params.credential_profile_id.clone())
+        .collect();
+    file.credential_profiles
+        .retain(|p| allowed_profile_ids.contains(&p.id));
 }
 
 pub fn load_redacted_connections(path: &Path) -> Result<Vec<SavedConnection>, String> {
@@ -633,7 +726,11 @@ fn redacted_connections(connections: Vec<SavedConnection>) -> Vec<SavedConnectio
 }
 
 fn redact_connection(mut connection: SavedConnection) -> SavedConnection {
-    connection.params.password = None;
+    connection.params.has_inline_password = connection
+        .params
+        .password
+        .take()
+        .is_some_and(|password| !password.is_empty());
     connection.params.connection_uri = None;
     connection.params.ssh_password = None;
     connection.params.ssh_key_passphrase = None;
@@ -1450,20 +1547,30 @@ fn update_connection(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     id: String,
+    expected_connection: Option<&Value>,
     name: String,
     mut params: ConnectionParams,
     plugin_secret_changes: PluginSecretChanges,
     detect_json_in_text_columns: Option<bool>,
     environment: Option<String>,
 ) -> Result<SavedConnection, String> {
-    let (connection, previous_database) =
-        modify_connections_file(runtime, state, |file, writes| {
+    let (connection, previous_database) = modify_connections_file(
+        runtime,
+        state,
+        |file, writes| {
             let index = file
                 .connections
                 .iter()
                 .position(|connection| connection.id == id)
                 .ok_or_else(|| "Connection not found".to_string())?;
             let existing = file.connections[index].clone();
+            // Password recovery is based on a redacted list entry. Check it
+            // under the same lock as the write, before touching any secrets.
+            if let Some(expected) = expected_connection {
+                if &json(redact_connection(existing.clone()))? != expected {
+                    return Err("The connection changed. Close the editor and reload the connection before saving.".into());
+                }
+            }
             params.mcp_approval_mode = params
                 .mcp_approval_mode
                 .or(existing.params.mcp_approval_mode)
@@ -1522,7 +1629,8 @@ fn update_connection(
             let previous_database = existing.params.database;
             file.connections[index] = connection.clone();
             Ok((connection, previous_database))
-        })?;
+        },
+    )?;
     if !connection.params.save_in_keychain.unwrap_or(false) {
         for suffix in [DB_SECRET_SUFFIX, SSH_SECRET_SUFFIX, SSH_PASSPHRASE_SUFFIX] {
             if suffix == DB_SECRET_SUFFIX && skip_connection_db_keychain_delete(&connection) {
@@ -2205,7 +2313,7 @@ async fn test_connection(
     if let Some(connection_id) = request.connection_id.as_deref() {
         expanded_for_tunnel.connection_id = Some(connection_id.to_string());
     }
-    let resolved = tokio::task::spawn_blocking(move || {
+    let mut resolved = tokio::task::spawn_blocking(move || {
         crate::application::tunnels::resolve_connection_params(
             &runtime_for_tunnel,
             &expanded_for_tunnel,
@@ -2280,6 +2388,16 @@ async fn test_connection(
                 format!("Database file not found: {}", resolved.database),
             ));
         }
+    }
+    // With no password the PostgreSQL client reports "invalid configuration"
+    // when challenged. An empty password lets the server report authentication
+    // failure while trust connections still succeed. Never persist this probe.
+    if resolved.password.is_none()
+        && resolved.unix_socket_path.is_none()
+        && resolved.connection_uri.is_none()
+        && capabilities.sql_dialect == Some(crate::drivers::driver_trait::SqlDialect::Postgres)
+    {
+        resolved.password = Some(String::new());
     }
     driver.test_connection(&resolved).await.map_err(|error| {
         emit_test_failure(

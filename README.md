@@ -71,13 +71,23 @@ brew install --cask tabularis     # macOS
 sudo snap install tabularis       # Linux
 ```
 
+Or use the [install script](#install-script) for your system:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh    # macOS and Linux
+```
+
+```powershell
+irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex    # Windows (PowerShell)
+```
+
 Or grab an installer directly:
 
-- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64-setup.exe)
+- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64-setup.exe)
 
-- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64.dmg)
+- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_x64.dmg)
 
-- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis-0.36.0-1.x86_64.rpm)
+- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis_0.37.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.37.0/tabularis-0.37.0-1.x86_64.rpm)
 
 The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chinese (Traditional), French, German, Japanese, Russian, Korean, Tagalog, Portuguese (Brazilian), Vietnamese, Arabic and Indonesian.
 
@@ -89,6 +99,7 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
 - [Why tabularis?](#why-tabularis)
   - [Database support](#database-support)
 - [Installation](#installation)
+  - [Install script](#install-script)
   - [Windows](#windows)
   - [macOS](#macos)
   - [Linux (Snap)](#linux-snap)
@@ -175,6 +186,33 @@ By default, Tabularis automatically installs the official PostgreSQL plugin. The
 Tabularium also publishes [7 themes](https://tabularis.dev/plugins/themes), [Neon](https://registry.tabularis.dev/plugins/neon) for cloud database management and [Google Gemini](https://registry.tabularis.dev/plugins/gemini) as an AI assistant.
 
 ## Installation
+
+### Install script
+
+One command picks the right package from the [latest release](https://github.com/TabularisDB/tabularis/releases/latest), checks it against the SHA-256 digest GitHub lists for it, and installs it.
+
+**macOS and Linux**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | sh
+```
+
+- **macOS** (Apple silicon or Intel): installs `tabularis.app` in `/Applications`, or in `~/Applications` when `/Applications` isn't writable.
+- **Linux** (x86_64): installs the `.deb` with apt, or the `.rpm` with dnf, yum or zypper, as root or through sudo. Otherwise (no root or sudo, or none of those package managers) it puts the AppImage in `~/.local/bin/tabularis` with a menu entry. To choose, set `TABULARIS_INSTALL_METHOD` to `deb`, `rpm` or `appimage` on the `sh` side of the pipe:
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.sh | TABULARIS_INSTALL_METHOD=appimage sh
+  ```
+
+**Windows** (x64)
+
+```powershell
+irm https://raw.githubusercontent.com/TabularisDB/tabularis/main/scripts/install.ps1 | iex
+```
+
+Runs the setup.exe silently. It installs for the current user, so no administrator rights are needed.
+
+Read the scripts before running them: [`scripts/install.sh`](scripts/install.sh) and [`scripts/install.ps1`](scripts/install.ps1).
 
 ### Windows
 

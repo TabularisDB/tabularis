@@ -81,6 +81,9 @@ pub mod models;
 #[cfg(test)]
 pub mod models_tests;
 
+pub mod path_vars;
+#[cfg(test)]
+pub mod path_vars_tests;
 pub mod paths; // Added
 #[cfg(test)]
 pub mod paths_tests;
@@ -154,6 +157,7 @@ pub mod drivers {
     #[cfg(test)]
     pub mod driver_trait_tests;
     pub mod mysql;
+    pub mod pinned_sessions;
     pub mod registry;
     pub mod sql_dialect;
     #[cfg(test)]
@@ -254,6 +258,7 @@ pub fn run() {
                     allowed_origins: web_args.allowed_origins.clone(),
                     allow_high_risk: web_args.allow_high_risk,
                     connection_policy: web_args.connection_policy(),
+                    access_scope: web_args.access_scope(),
                     server_file_browser_roots: web_args.server_file_browser_roots.clone(),
                     application: application_api,
                     events: web_events,

@@ -2,6 +2,7 @@ import {createContext} from 'react';
 import type {ProxyOverride} from '@/types/proxy';
 import type {McpApprovalMode} from '@/types/ai';
 import type {ConnectionMetadata, DriverCapabilities} from '@/types/plugins';
+import type {TransactionMode} from '@/utils/transactionMode';
 
 export interface TableInfo {
     name: string;
@@ -56,6 +57,8 @@ export interface SavedConnection {
     params: {
         driver: string;
         read_only?: boolean;
+        /** Commit mode of new editor tabs; absent means auto-commit. */
+        transaction_mode?: TransactionMode;
         mcp_approval_mode?: McpApprovalMode | null;
         mcp_skip_read_only_transaction?: boolean;
         host?: string;
@@ -67,6 +70,8 @@ export interface SavedConnection {
         unix_socket_path?: string;
         username?: string;
         password?: string;
+        /** The response omitted an existing non-empty password. */
+        has_inline_password?: boolean;
         /** Shared credential profile supplying the username and password. */
         credential_profile_id?: string;
         ssh_enabled?: boolean;

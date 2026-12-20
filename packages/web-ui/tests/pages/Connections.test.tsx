@@ -1,9 +1,10 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Connections} from '@/pages/Connections';
 import {invoke} from '@tauri-apps/api/core';
 import type {ConnectionGroup, SavedConnection} from '@/contexts/DatabaseContext';
 import {STANDALONE_CONNECTION_CAPABILITIES, type ConnectionCapabilities} from '@/api/session';
+import type {PluginManifest} from '@/types/plugins';
 
 const mocks = vi.hoisted(() => ({
     connect: vi.fn(),
@@ -13,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     moveConnectionToGroup: vi.fn(),
     connections: [] as SavedConnection[],
     createSqliteDatabase: vi.fn(),
-    drivers: [],
+    drivers: [] as PluginManifest[],
     loadConnections: vi.fn(),
     navigate: vi.fn(),
     openConnectionInNewWindow: vi.fn(),
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
     settings: {autoConnectLastConnection: false},
     isSettingsLoading: false,
     locationState: null as unknown,
+    locationKey: 'initial',
     capabilities: null as unknown as ConnectionCapabilities,
     toggleGroupCollapsed: vi.fn(),
 }));
@@ -52,7 +54,7 @@ vi.mock('lucide-react', async (importOriginal) => ({
 
 vi.mock('react-router-dom', async (importOriginal) => ({
     ...(await importOriginal<typeof import('react-router-dom')>()),
-    useLocation: () => ({state: mocks.locationState}),
+    useLocation: () => ({state: mocks.locationState, key: mocks.locationKey}),
     useNavigate: () => mocks.navigate,
 }));
 
@@ -147,7 +149,32 @@ vi.mock('@/hooks/useConnectionCatalogue', () => ({
 }));
 
 vi.mock('@/components/modals/NewConnectionModal', () => ({
-    NewConnectionModal: () => null,
+    NewConnectionModal: ({
+        promptForPassword,
+        onSave,
+        onClose,
+        initialConnection,
+    }: {
+        promptForPassword?: boolean;
+        onSave: () => void;
+        onClose: () => void;
+        initialConnection?: SavedConnection;
+    }) =>
+        promptForPassword ? (
+            <button
+                data-id={initialConnection?.id}
+                onClick={() => {
+                    onSave();
+                    onClose();
+                }}
+            >
+                save-password
+            </button>
+        ) : (
+            <button data-id={initialConnection?.id} onClick={onClose}>
+                close-editor
+            </button>
+        ),
 }));
 
 vi.mock('@/components/modals/ConfirmModal', () => ({
@@ -196,6 +223,24 @@ describe('Connections SQLite database action', () => {
         });
     });
 
+    it('does not open the created database after Add supersedes the pending reload', async () => {
+        render(<Connections />);
+        let finish!: () => void;
+        mocks.loadConnections.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        fireEvent.click(screen.getByText('connections.newSqliteDatabase.menuLabel'));
+        await waitFor(() => expect(mocks.loadConnections).toHaveBeenCalledTimes(2));
+        fireEvent.click(screen.getByText('connections.createFirst'));
+        expect(await screen.findByText('close-editor')).toBeInTheDocument();
+        await act(async () => finish());
+        expect(mocks.connect).not.toHaveBeenCalled();
+        expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+
     it('also exposes the action in the add-connection menu', () => {
         render(<Connections />);
 
@@ -226,6 +271,174 @@ describe('Connections SQLite database action', () => {
         rerender(<Connections />);
         expect(invoke).not.toHaveBeenCalledWith('get_last_open_connections');
         expect(mocks.connect).not.toHaveBeenCalled();
+    });
+
+    it('keeps the editor when startup restoration finishes after Add', async () => {
+        mocks.connections = [sqliteConnection];
+        mocks.settings.autoConnectLastConnection = true;
+        vi.mocked(invoke).mockImplementation(async (cmd) =>
+            cmd === 'get_last_open_connections' ? ['sqlite-1'] : 'sqlite-1',
+        );
+        let finish!: () => void;
+        mocks.connect.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        render(<Connections />);
+        await waitFor(() =>
+            expect(mocks.connect).toHaveBeenCalledWith('sqlite-1', {activate: true}),
+        );
+        fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
+        await act(async () => finish());
+        expect(await screen.findByText('close-editor')).toBeInTheDocument();
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        vi.mocked(invoke).mockReset();
+    });
+});
+
+describe('Connecting without a saved password', () => {
+    const params = {driver: 'postgresql', database: 'orders', username: 'demo'};
+    const denied = 'FATAL: password authentication failed for user "demo"';
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.settings.autoConnectLastConnection = false;
+        mocks.drivers = [
+            {
+                id: 'postgresql',
+                name: 'PostgreSQL',
+                capabilities: {sql_dialect: 'postgres'},
+            } as PluginManifest,
+        ];
+        mocks.connections = [{id: 'orders', name: 'Orders', params}];
+        mocks.connect.mockResolvedValue(undefined);
+    });
+    afterEach(() => {
+        mocks.drivers = [];
+        mocks.locationState = null;
+        mocks.locationKey = 'initial';
+        mocks.capabilities = STANDALONE_CONNECTION_CAPABILITIES;
+    });
+    function openOrders() {
+        render(<Connections />);
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+    }
+    it('refreshes after credential entry and waits for an explicit connection request', async () => {
+        mocks.connect.mockRejectedValueOnce(new Error(denied));
+        openOrders();
+        fireEvent.click(await screen.findByText('save-password'));
+        await waitFor(() => expect(mocks.loadConnections).toHaveBeenCalled());
+        expect(mocks.connect).toHaveBeenCalledTimes(1);
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+        await waitFor(() =>
+            expect(mocks.navigate).toHaveBeenCalledWith('/connections/orders/editor'),
+        );
+        expect(mocks.connect.mock.calls).toEqual([['orders'], ['orders']]);
+    });
+    it('opens a trust connection without prompting', async () => {
+        openOrders();
+        await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+        expect(screen.queryByText('save-password')).toBeNull();
+    });
+    it('opens a fresh connection from the menu during password recovery', async () => {
+        mocks.connect.mockRejectedValueOnce(new Error(denied));
+        const {rerender} = render(<Connections />);
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+        expect(await screen.findByText('save-password')).toHaveAttribute('data-id', 'orders');
+        mocks.locationState = {openNew: true};
+        mocks.locationKey = 'new-from-menu';
+        rerender(<Connections />);
+        expect(await screen.findByText('close-editor')).not.toHaveAttribute('data-id');
+        expect(screen.queryByText('save-password')).toBeNull();
+    });
+    it('opens once per route request and supersedes the previous connection attempt', async () => {
+        let finish!: () => void;
+        mocks.connect.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        const {rerender} = render(<Connections />);
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+        mocks.locationState = {openNew: true};
+        mocks.locationKey = 'new-1';
+        rerender(<Connections />);
+        fireEvent.click(await screen.findByText('close-editor'));
+        await act(async () => finish());
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(screen.queryByText('close-editor')).toBeNull();
+        mocks.locationKey = 'new-2';
+        rerender(<Connections />);
+        expect(await screen.findByText('close-editor')).toBeInTheDocument();
+    });
+    it('keeps the newer password draft when an older attempt fails late', async () => {
+        let fail!: (error: Error) => void;
+        mocks.connections.push({id: 'reports', name: 'Reports', params});
+        mocks.connect
+            .mockImplementationOnce(
+                () =>
+                    new Promise((_, reject) => {
+                        fail = reject;
+                    }),
+            )
+            .mockRejectedValueOnce(new Error(denied));
+        openOrders();
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="reports"]')!);
+        expect(await screen.findByText('save-password')).toHaveAttribute('data-id', 'reports');
+        await act(async () => fail(new Error(denied)));
+        expect(screen.getByText('save-password')).toHaveAttribute('data-id', 'reports');
+    });
+    it.each(['open', 'closed'])(
+        'ignores a late failure after a manual editor is %s',
+        async (state) => {
+            let fail!: (error: Error) => void;
+            mocks.connect.mockImplementationOnce(
+                () =>
+                    new Promise((_, reject) => {
+                        fail = reject;
+                    }),
+            );
+            openOrders();
+            fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
+            const close = await screen.findByText('close-editor');
+            if (state === 'closed') fireEvent.click(close);
+            await act(async () => fail(new Error(denied)));
+            expect(screen.queryByText('save-password')).toBeNull();
+            expect(screen.queryByText('connections.failConnect')).toBeNull();
+        },
+    );
+    it('does not navigate on late success after opening and closing an editor', async () => {
+        let finish!: () => void;
+        mocks.connect.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        openOrders();
+        fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
+        fireEvent.click(await screen.findByText('close-editor'));
+        await act(async () => finish());
+        expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+    it.each([
+        ['redacted password', {has_inline_password: true}, denied],
+        ['socket', {unix_socket_path: '/tmp/.s.PGSQL.5432'}, denied],
+        ['profile', {credential_profile_id: 'profile'}, denied],
+        ['keychain', {save_in_keychain: true}, denied],
+        ['network', {}, 'connection refused'],
+        ['tunnel', {}, 'SSH password authentication failed'],
+        ['managed', {}, denied],
+    ] as const)('leaves %s failures in the error banner', async (kind, extra, message) => {
+        mocks.connections[0].params = {...params, ...extra};
+        if (kind === 'managed') mocks.capabilities = {...mocks.capabilities, canUpdate: false};
+        mocks.connect.mockRejectedValueOnce(new Error(message));
+        openOrders();
+        expect(await screen.findByText('connections.failConnect')).toBeInTheDocument();
+        expect(screen.queryByText('save-password')).toBeNull();
     });
 });
 
@@ -630,5 +843,215 @@ describe('Connections in managed mode', () => {
         expect(card('a')?.querySelector('[aria-pressed]')).not.toBeNull();
         expect(screen.getAllByTitle('connections.edit')).toHaveLength(2);
         expect(screen.getAllByTitle('connections.delete')).toHaveLength(2);
+    });
+});
+
+describe('Connections driver filter', () => {
+    const makeConnection = (
+        id: string,
+        name: string,
+        driver: SavedConnection['params']['driver'],
+        groupId?: string,
+    ) =>
+        ({
+            id,
+            name,
+            group_id: groupId,
+            params: {driver, database: `/tmp/${id}.db`},
+        }) as SavedConnection;
+
+    const card = (id: string) =>
+        document.querySelector(`[data-connection-id="${id}"]`) as HTMLElement | null;
+
+    const filterTrigger = () => screen.getByRole('button', {name: 'connections.filterByDriver'});
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.settings.autoConnectLastConnection = false;
+        mocks.isSettingsLoading = false;
+        mocks.capabilities = STANDALONE_CONNECTION_CAPABILITIES;
+        mocks.connections = [];
+        mocks.connectionGroups = [];
+        mocks.drivers = [];
+        mocks.loadConnections.mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+        mocks.connections = [];
+        mocks.connectionGroups = [];
+        mocks.drivers = [];
+    });
+
+    it('builds driver options dynamically from saved connections including plugin drivers', () => {
+        mocks.drivers = [
+            {
+                id: 'duckdb',
+                name: 'DuckDB',
+                capabilities: {
+                    schemas: true,
+                    views: true,
+                    routines: false,
+                    file_based: true,
+                    folder_based: false,
+                    identifier_quote: '"',
+                    alter_primary_key: false,
+                },
+            } as PluginManifest,
+            {id: 'clickhouse', name: 'ClickHouse'} as PluginManifest,
+        ];
+        mocks.connections = [
+            makeConnection('c1', 'Primary PG', 'postgres'),
+            makeConnection('c2', 'Analytics', 'duckdb'),
+            makeConnection('c3', 'Local Cache', 'sqlite'),
+            makeConnection('c4', 'Replica PG', 'postgres'),
+        ];
+
+        render(<Connections />);
+
+        expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
+        fireEvent.click(filterTrigger());
+
+        const options = screen.getAllByRole('option').map((opt) => opt.textContent);
+        expect(options).toEqual(['connections.allDrivers', 'DuckDB', 'PostgreSQL', 'SQLite']);
+    });
+
+    it('filters by exact driver and hides groups without matching connections', () => {
+        mocks.drivers = [
+            {
+                id: 'duckdb',
+                name: 'DuckDB',
+                capabilities: {
+                    schemas: true,
+                    views: true,
+                    routines: false,
+                    file_based: true,
+                    folder_based: false,
+                    identifier_quote: '"',
+                    alter_primary_key: false,
+                },
+            } as PluginManifest,
+        ];
+        mocks.connectionGroups = [
+            {id: 'g1', name: 'Backend'} as ConnectionGroup,
+            {id: 'g2', name: 'Analytics'} as ConnectionGroup,
+        ];
+        mocks.connections = [
+            makeConnection('pg-main', 'Primary PG', 'postgres', 'g1'),
+            makeConnection('sq-cache', 'PostgreSQL Backup', 'sqlite', 'g1'),
+            makeConnection('duck-1', 'Warehouse', 'duckdb', 'g2'),
+            makeConnection('pg-un', 'Scratch PG', 'postgres'),
+        ];
+
+        render(<Connections />);
+
+        fireEvent.click(filterTrigger());
+        fireEvent.click(screen.getByRole('option', {name: 'PostgreSQL'}));
+
+        expect(filterTrigger()).toHaveAttribute('data-active', 'true');
+        expect(card('pg-main')).not.toBeNull();
+        expect(card('pg-un')).not.toBeNull();
+        expect(card('sq-cache')).toBeNull();
+        expect(card('duck-1')).toBeNull();
+        expect(screen.getByText('Backend')).toBeInTheDocument();
+        expect(screen.queryByText('Analytics')).not.toBeInTheDocument();
+    });
+
+    it('combines search and driver filter across grid and list views and clears filter', () => {
+        mocks.connections = [
+            makeConnection('pg-prod', 'Prod DB', 'postgres'),
+            makeConnection('pg-staging', 'Staging DB', 'postgres'),
+            makeConnection('sq-prod', 'Prod Local', 'sqlite'),
+        ];
+
+        render(<Connections />);
+
+        const searchInput = screen.getByPlaceholderText('connections.searchPlaceholder');
+        fireEvent.change(searchInput, {target: {value: 'Prod'}});
+
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('sq-prod')).not.toBeNull();
+        expect(card('pg-staging')).toBeNull();
+
+        fireEvent.click(filterTrigger());
+        fireEvent.click(screen.getByRole('option', {name: 'PostgreSQL'}));
+
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('sq-prod')).toBeNull();
+        expect(card('pg-staging')).toBeNull();
+
+        fireEvent.click(screen.getByTitle('connections.listView'));
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('sq-prod')).toBeNull();
+        expect(card('pg-staging')).toBeNull();
+
+        fireEvent.change(searchInput, {target: {value: 'missing'}});
+        expect(screen.getByText('connections.noSearchResults')).toBeInTheDocument();
+        expect(screen.getByText('connections.clearDriverFilter')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByText('connections.clearDriverFilter'));
+        expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
+        expect(screen.queryByText('connections.clearDriverFilter')).not.toBeInTheDocument();
+
+        fireEvent.change(searchInput, {target: {value: ''}});
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('pg-staging')).not.toBeNull();
+        expect(card('sq-prod')).not.toBeNull();
+
+        fireEvent.click(screen.getByTitle('connections.gridView'));
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('pg-staging')).not.toBeNull();
+        expect(card('sq-prod')).not.toBeNull();
+    });
+
+    it('resets the active driver filter when the final connection for that driver is removed', () => {
+        const pgConn = makeConnection('pg-1', 'Primary PG', 'postgres');
+        const sqliteConn = makeConnection('sq-1', 'Local SQLite', 'sqlite');
+        mocks.connections = [pgConn, sqliteConn];
+
+        const {rerender} = render(<Connections />);
+
+        fireEvent.click(filterTrigger());
+        fireEvent.click(screen.getByRole('option', {name: 'SQLite'}));
+
+        expect(card('sq-1')).not.toBeNull();
+        expect(card('pg-1')).toBeNull();
+        expect(filterTrigger()).toHaveTextContent('SQLite');
+
+        mocks.connections = [pgConn];
+        rerender(<Connections />);
+
+        expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
+        expect(filterTrigger()).not.toHaveAttribute('data-active');
+
+        expect(card('pg-1')).not.toBeNull();
+        const sqliteReadded = makeConnection('sq-2', 'SQLite Readded', 'sqlite');
+        mocks.connections = [pgConn, sqliteReadded];
+        rerender(<Connections />);
+
+        expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
+        expect(filterTrigger()).not.toHaveAttribute('data-active');
+        expect(card('pg-1')).not.toBeNull();
+        expect(card('sq-2')).not.toBeNull();
+    });
+
+    it('supports opening and selecting a driver option with ArrowDown and Enter', () => {
+        mocks.connections = [
+            makeConnection('my-1', 'Analytics MySQL', 'mysql'),
+            makeConnection('pg-1', 'Primary PG', 'postgres'),
+        ];
+
+        render(<Connections />);
+
+        const trigger = filterTrigger();
+        fireEvent.keyDown(trigger, {key: 'ArrowDown'});
+
+        const listbox = screen.getByRole('listbox', {name: 'connections.filterByDriver'});
+        fireEvent.keyDown(listbox, {key: 'ArrowDown'});
+        fireEvent.keyDown(listbox, {key: 'Enter'});
+
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        expect(filterTrigger()).toHaveTextContent('MySQL');
+        expect(card('my-1')).not.toBeNull();
+        expect(card('pg-1')).toBeNull();
     });
 });

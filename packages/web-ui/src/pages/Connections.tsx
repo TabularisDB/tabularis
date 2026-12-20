@@ -1,10 +1,20 @@
 import {restoreSession} from '@/utils/restoreSession';
-import {lazy, Suspense, useState, useEffect, useMemo, useRef, useCallback} from 'react';
+import {
+    lazy,
+    Suspense,
+    useState,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useCallback,
+} from 'react';
 import {createPortal} from 'react-dom';
 import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import {SlotAnchor} from '@/components/ui/SlotAnchor';
 import {LoadingState} from '@/components/ui/LoadingState';
+import {Select} from '@/components/ui/Select';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExportConnectionsModal, type ExportMode} from '@/components/modals/ExportConnectionsModal';
 import {
@@ -28,6 +38,7 @@ import {
     Loader2,
 } from 'lucide-react';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useConfirmDisconnect} from '@/hooks/useConfirmDisconnect';
 import {useDrivers} from '@/hooks/useDrivers';
 import {useSettings} from '@/hooks/useSettings';
 import clsx from 'clsx';
@@ -42,6 +53,7 @@ import {
 import {toErrorMessage} from '@/utils/errors';
 import {
     connectionOrderAfterMove,
+    getDriverLabel,
     planGroupDrop,
     connectionDropZone,
     groupDropZone,
@@ -56,6 +68,7 @@ import {ManagedConnectionsNotice} from '@/components/connections/ManagedConnecti
 import {GroupHeader} from '@/components/connections/GroupHeader';
 import {ConnectionCard} from '@/components/connections/ConnectionCard';
 import {ConnectionListItem} from '@/components/connections/ConnectionListItem';
+import {classifyConnectionError} from '@/utils/connectionErrors';
 import {ConnectionErrorBanner} from '@/components/ConnectionErrorBanner';
 import {BetaBadge} from '@/components/ui/BetaBadge';
 import {useCreateSqliteDatabase} from '@/hooks/useCreateSqliteDatabase';
@@ -77,6 +90,8 @@ const ImportFromAppModal = lazy(() =>
         default: m.ImportFromAppModal,
     })),
 );
+
+const ALL_DRIVERS_FILTER = '__all__';
 
 let autoConnectAttempted = false;
 
@@ -110,10 +125,17 @@ export const Connections = () => {
         connections: contextConnections,
     } = useDatabase();
     const {drivers, allDrivers} = useDrivers();
+    const confirmDisconnect = useConfirmDisconnect();
     const {tags, refresh: refreshTags} = useConnectionTags();
     const openConnectionInNewWindow = useOpenConnectionInNewWindow();
     const {createSqliteDatabase, isCreating: isCreatingSqliteDatabase} = useCreateSqliteDatabase();
-    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editorOpen, setEditorOpen] = useState(false);
+    const [dismissedRequest, setDismissedRequest] = useState<string | null>(null);
+    const routeRequest = (location.state as ConnectionsRouteState | null)?.openNew
+        ? location.key
+        : null;
+    const openingNew = routeRequest !== null && routeRequest !== dismissedRequest;
+    const isModalOpen = editorOpen || openingNew;
     const [isImportAppModalOpen, setIsImportAppModalOpen] = useState(false);
     const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
     const importMenuBtnRef = useRef<HTMLButtonElement>(null);
@@ -133,6 +155,7 @@ export const Connections = () => {
         }
         setIsImportMenuOpen((v) => !v);
     };
+    const [promptForPassword, setPromptForPassword] = useState(false);
     const [editingConnection, setEditingConnection] = useState<SavedConnection | null>(null);
     const connections = contextConnections as SavedConnection[];
     const [error, setError] = useState<string | null>(() => {
@@ -142,7 +165,22 @@ export const Connections = () => {
             : `${t('connections.linkUnavailable')}\n\nError: ${linkError}`;
     });
     const [connectingId, setConnectingId] = useState<string | null>(null);
+    const connectAttempt = useRef(0);
+    // The menu and keyboard shortcut can request a new connection while
+    // this page is already mounted. A new history entry owns the editor.
+    useLayoutEffect(() => {
+        if (routeRequest !== null) connectAttempt.current++;
+    }, [routeRequest]);
+    const openEditor = useCallback((connection: SavedConnection | null, prompt = false) => {
+        // A pending connection must stay superseded even after this editor closes.
+        connectAttempt.current++;
+        setConnectingId(null);
+        setEditingConnection(connection);
+        setPromptForPassword(prompt);
+        setEditorOpen(true);
+    }, []);
     const [search, setSearch] = useState('');
+    const [driverFilter, setDriverFilter] = useState<string>(ALL_DRIVERS_FILTER);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
     const [isCreatingGroup, setIsCreatingGroup] = useState(false);
     const [newGroupName, setNewGroupName] = useState('');
@@ -206,12 +244,15 @@ export const Connections = () => {
         if (connections.length === 0) return;
         if (settings.autoConnectLastConnection === false) return;
         autoConnectAttempted = true;
+        // Restore only owns navigation until the first explicit user action.
+        if (connectAttempt.current !== 0) return;
         void (async () => {
             try {
                 const [openIds, activeId] = await Promise.all([
                     client.call('get_last_open_connections', undefined),
                     client.call('get_last_active_connection', undefined),
                 ]);
+                if (connectAttempt.current !== 0) return;
                 const toRestore = (openIds ?? []).filter(
                     (id) => connections.some((c) => c.id === id) && !isConnectionOpen(id),
                 );
@@ -222,10 +263,12 @@ export const Connections = () => {
                     activeId,
                     connect,
                     onForegroundStart: (id) => {
+                        if (connectAttempt.current !== 0) return;
                         foregroundId = id;
                         setConnectingId(id);
                     },
                     onForegroundReady: () => {
+                        if (connectAttempt.current !== 0) return;
                         setConnectingId(null);
                         if (foregroundId) navigate(buildEditorRoute(foregroundId));
                     },
@@ -235,7 +278,7 @@ export const Connections = () => {
             } catch (e) {
                 console.error('Auto-connect to last connections failed:', e);
             } finally {
-                setConnectingId(null);
+                if (connectAttempt.current === 0) setConnectingId(null);
             }
         })();
     }, [
@@ -491,6 +534,15 @@ export const Connections = () => {
 
     const clearSelection = () => setSelectedIds(new Set());
 
+    // Editing or deleting an open connection disconnects it first, which asks
+    // about its Manual commit transactions. False when the user keeps them.
+    const closeBeforeChange = async (id: string): Promise<boolean> => {
+        if (!isConnectionOpenAnywhere(id)) return true;
+        if (!(await confirmDisconnect(id))) return false;
+        await disconnect(id);
+        return true;
+    };
+
     const handleBulkDelete = () => {
         const ids = [...selectedIds];
         if (ids.length === 0) return;
@@ -501,7 +553,7 @@ export const Connections = () => {
                 setConfirmModal(null);
                 try {
                     for (const id of ids) {
-                        if (isConnectionOpenAnywhere(id)) await disconnect(id);
+                        if (!(await closeBeforeChange(id))) break;
                         await client.call('delete_connection', {id});
                     }
                 } catch (e) {
@@ -535,18 +587,15 @@ export const Connections = () => {
         }
     };
 
-    useEffect(() => {
-        if ((location.state as ConnectionsRouteState | null)?.openNew) {
-            setEditingConnection(null);
-            setIsModalOpen(true);
-        }
-    }, [location.state]);
-
     // The modal owns closing, so plugin setup can show import results and warnings first.
+    // Connecting by ID after a save could open a different revision. Let the
+    // user choose Connect from the refreshed list.
     const handleSave = () => loadConnections();
 
     const handleConnect = async (conn: SavedConnection) => {
+        const attempt = ++connectAttempt.current;
         setError(null);
+        setConnectingId(null);
         if (isConnectionOpen(conn.id)) {
             switchConnection(conn.id);
             navigate(buildEditorRoute(conn.id));
@@ -560,17 +609,41 @@ export const Connections = () => {
         setConnectingId(conn.id);
         try {
             await connect(conn.id);
+            if (attempt !== connectAttempt.current) return;
             navigate(buildEditorRoute(conn.id));
         } catch (e) {
+            // A newer attempt or a manually opened editor owns the UI now.
+            if (attempt !== connectAttempt.current) return;
+            // Let trust authentication succeed first. Only offer the existing
+            // credential editor when the database specifically rejects a password.
+            const message = toErrorMessage(e);
+            const {params} = conn;
+            if (
+                caps.canUpdate &&
+                !conn.managed &&
+                !params.unix_socket_path &&
+                !params.credential_profile_id &&
+                !params.connection_uri_in_keychain &&
+                !params.save_in_keychain &&
+                !params.has_inline_password &&
+                !params.password &&
+                classifyConnectionError(message).kind === 'db-auth' &&
+                /password authentication failed|using password: NO/i.test(message)
+            ) {
+                openEditor(conn, true);
+                return;
+            }
             setError(
                 `${t('connections.failConnect', {name: conn.name})}\n\nError: ${toErrorMessage(e)}`,
             );
         } finally {
-            setConnectingId(null);
+            if (attempt === connectAttempt.current) setConnectingId(null);
         }
     };
 
     const handleCreateSqliteDatabase = async () => {
+        const attempt = ++connectAttempt.current;
+        setConnectingId(null);
         setIsImportMenuOpen(false);
         setError(null);
         try {
@@ -578,8 +651,10 @@ export const Connections = () => {
             if (!connection) return;
 
             await loadConnections();
+            if (attempt !== connectAttempt.current) return;
             await handleConnect(connection);
         } catch (e) {
+            if (attempt !== connectAttempt.current) return;
             setError(`${t('connections.newSqliteDatabase.error')}\n\nError: ${toErrorMessage(e)}`);
         }
     };
@@ -627,6 +702,7 @@ export const Connections = () => {
 
     const handleDisconnect = async (connId: string) => {
         setError(null);
+        if (!(await confirmDisconnect(connId))) return;
         try {
             await disconnect(connId);
         } catch (e) {
@@ -641,7 +717,7 @@ export const Connections = () => {
             onConfirm: async () => {
                 setConfirmModal(null);
                 try {
-                    if (isConnectionOpenAnywhere(id)) await disconnect(id);
+                    if (!(await closeBeforeChange(id))) return;
                     await client.call('delete_connection', {id});
                     void loadConnections();
                 } catch (e) {
@@ -657,11 +733,8 @@ export const Connections = () => {
     // (by design), so re-entering it after switching is the tradeoff being
     // confirmed, not a surprise discovered after the fact.
     const openEdit = async (conn: SavedConnection) => {
-        if (isConnectionOpenAnywhere(conn.id)) {
-            await disconnect(conn.id);
-        }
-        setEditingConnection(conn);
-        setIsModalOpen(true);
+        if (!(await closeBeforeChange(conn.id))) return;
+        openEditor(conn);
     };
 
     const handleDuplicate = async (id: string) => {
@@ -685,21 +758,88 @@ export const Connections = () => {
                 .join(' ')}`;
     }, [tags]);
 
+    const driverById = useMemo(() => new Map(allDrivers.map((d) => [d.id, d])), [allDrivers]);
+
+    const availableDrivers = useMemo(() => {
+        const seen = new Set<SavedConnection['params']['driver']>();
+        for (const conn of connections) {
+            seen.add(conn.params.driver);
+        }
+        return Array.from(seen)
+            .map((id) => ({id, label: getDriverLabel(driverById.get(id) ?? id)}))
+            .sort((a, b) => a.label.localeCompare(b.label));
+    }, [connections, driverById]);
+
+    const effectiveDriverFilter =
+        driverFilter !== ALL_DRIVERS_FILTER && availableDrivers.some((d) => d.id === driverFilter)
+            ? driverFilter
+            : ALL_DRIVERS_FILTER;
+
+    // Reset during render rather than in an effect so react-hooks/set-state-in-effect stays happy.
+    if (
+        driverFilter !== ALL_DRIVERS_FILTER &&
+        !availableDrivers.some((d) => d.id === driverFilter)
+    ) {
+        setDriverFilter(ALL_DRIVERS_FILTER);
+    }
+
+    const hasSearch = search.trim().length > 0;
+    const hasDriverFilter = effectiveDriverFilter !== ALL_DRIVERS_FILTER;
+    const hasActiveFilter = hasSearch || hasDriverFilter;
+
+    const driverFilterOptions = useMemo(
+        () => [ALL_DRIVERS_FILTER, ...availableDrivers.map((d) => d.id)],
+        [availableDrivers],
+    );
+
+    const driverFilterLabels = useMemo(() => {
+        const labels: Record<string, string> = {[ALL_DRIVERS_FILTER]: t('connections.allDrivers')};
+        for (const driver of availableDrivers) {
+            labels[driver.id] = driver.label;
+        }
+        return labels;
+    }, [availableDrivers, t]);
+
     const filteredGroupedConnections = useMemo(() => {
-        if (!search.trim()) return groupedConnections;
+        if (!hasActiveFilter) return groupedConnections;
         const result: Record<string, SavedConnection[]> = {};
         for (const groupId in groupedConnections) {
-            const filteredConns = fuzzyFilter(groupedConnections[groupId], search, searchTarget);
+            const driverConns = hasDriverFilter
+                ? groupedConnections[groupId].filter(
+                      (conn) => conn.params.driver === effectiveDriverFilter,
+                  )
+                : groupedConnections[groupId];
+            const filteredConns = hasSearch
+                ? fuzzyFilter(driverConns, search, searchTarget)
+                : driverConns;
             if (filteredConns.length > 0) {
                 result[groupId] = filteredConns;
             }
         }
         return result;
-    }, [groupedConnections, search, searchTarget]);
+    }, [
+        groupedConnections,
+        hasActiveFilter,
+        hasDriverFilter,
+        effectiveDriverFilter,
+        hasSearch,
+        search,
+        searchTarget,
+    ]);
 
     const filteredUngroupedConnections = useMemo(() => {
-        return fuzzyFilter(ungroupedConnections, search, searchTarget);
-    }, [ungroupedConnections, search, searchTarget]);
+        const driverConns = hasDriverFilter
+            ? ungroupedConnections.filter((conn) => conn.params.driver === effectiveDriverFilter)
+            : ungroupedConnections;
+        return hasSearch ? fuzzyFilter(driverConns, search, searchTarget) : driverConns;
+    }, [
+        ungroupedConnections,
+        hasDriverFilter,
+        effectiveDriverFilter,
+        hasSearch,
+        search,
+        searchTarget,
+    ]);
 
     const openCount = connections.filter((c) => isConnectionOpenAnywhere(c.id)).length;
     // Connections open in THIS window — gates the "Open in New Window" action,
@@ -906,7 +1046,7 @@ export const Connections = () => {
         return children.map((group) => {
             const groupConns = filteredGroupedConnections[group.id] || [];
             const isCollapsed = collapsedGroups.has(group.id);
-            if (search.trim() && !hasAnyMatchingDescendant(group.id, search)) {
+            if (hasActiveFilter && !hasAnyMatchingDescendant(group.id, search)) {
                 return null;
             }
             const indentPx = Math.min(depth, 6) * 16;
@@ -990,7 +1130,7 @@ export const Connections = () => {
     };
 
     const hasAnyMatchingDescendant = (rootGroupId: string, query: string): boolean => {
-        const lc = query.toLowerCase();
+        const lc = query.trim().toLowerCase();
         const stack: string[] = [rootGroupId];
         const visited = new Set<string>();
         while (stack.length > 0) {
@@ -1000,7 +1140,7 @@ export const Connections = () => {
             const conns = filteredGroupedConnections[id] || [];
             if (conns.length > 0) return true;
             const g = connectionGroups.find((x) => x.id === id);
-            if (g && g.name.toLowerCase().includes(lc)) return true;
+            if (lc && !hasDriverFilter && g && g.name.toLowerCase().includes(lc)) return true;
             const kids = groupsByParent.get(id) ?? [];
             for (const kid of kids) stack.push(kid.id);
         }
@@ -1021,6 +1161,31 @@ export const Connections = () => {
         }
         return total;
     };
+
+    const emptyFilterNotice = Object.keys(filteredGroupedConnections).length === 0 &&
+        filteredUngroupedConnections.length === 0 &&
+        hasActiveFilter && (
+            <div className="text-center py-12 text-sm text-muted space-y-2">
+                <p>
+                    {hasSearch
+                        ? t('connections.noSearchResults', {query: search})
+                        : t('connections.noDriverResults', {
+                              driver:
+                                  driverFilterLabels[effectiveDriverFilter] ??
+                                  effectiveDriverFilter,
+                          })}
+                </p>
+                {hasDriverFilter && (
+                    <button
+                        type="button"
+                        onClick={() => setDriverFilter(ALL_DRIVERS_FILTER)}
+                        className="mt-2 text-xs text-accent hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus rounded px-2 py-1"
+                    >
+                        {t('connections.clearDriverFilter')}
+                    </button>
+                )}
+            </div>
+        );
 
     return (
         <div className="h-full flex flex-col overflow-hidden bg-base">
@@ -1069,10 +1234,7 @@ export const Connections = () => {
                         />
                         <div className="relative flex items-stretch shadow-lg shadow-accent-primary/20 rounded-xl">
                             <button
-                                onClick={() => {
-                                    setEditingConnection(null);
-                                    setIsModalOpen(true);
-                                }}
+                                onClick={() => openEditor(null)}
                                 className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse pl-4 pr-3.5 py-2.5 rounded-l-xl font-semibold text-sm transition-colors duration-150"
                             >
                                 <Plus size={15} />
@@ -1259,10 +1421,7 @@ export const Connections = () => {
                             {caps.canCreate && (
                                 <>
                                     <button
-                                        onClick={() => {
-                                            setEditingConnection(null);
-                                            setIsModalOpen(true);
-                                        }}
+                                        onClick={() => openEditor(null)}
                                         className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse px-4 py-2.5 rounded-xl font-semibold text-sm transition-all shadow-lg shadow-accent-primary/20 hover:-translate-y-px"
                                     >
                                         <Plus size={14} />
@@ -1330,6 +1489,17 @@ export const Connections = () => {
                                     </button>
                                 )}
                             </div>
+                            <Select
+                                ariaLabel={t('connections.filterByDriver')}
+                                value={effectiveDriverFilter}
+                                options={driverFilterOptions}
+                                labels={driverFilterLabels}
+                                onChange={setDriverFilter}
+                                variant="field"
+                                active={hasDriverFilter}
+                                className="shrink-0"
+                                triggerClassName="bg-elevated rounded-xl py-2.5 min-w-36"
+                            />
 
                             {/* New Group button or input */}
                             {!caps.canEditOrganization ? null : isCreatingGroup ? (
@@ -1461,13 +1631,7 @@ export const Connections = () => {
                                     </div>
                                 )}
 
-                                {Object.keys(filteredGroupedConnections).length === 0 &&
-                                    filteredUngroupedConnections.length === 0 &&
-                                    search && (
-                                        <div className="text-center py-12 text-sm text-muted">
-                                            {t('connections.noSearchResults', {query: search})}
-                                        </div>
-                                    )}
+                                {emptyFilterNotice}
                             </div>
                         ) : (
                             /* ── List view ──────────────────────────────────────────────── */
@@ -1502,13 +1666,7 @@ export const Connections = () => {
                                     </div>
                                 )}
 
-                                {Object.keys(filteredGroupedConnections).length === 0 &&
-                                    filteredUngroupedConnections.length === 0 &&
-                                    search && (
-                                        <div className="text-center py-12 text-sm text-muted">
-                                            {t('connections.noSearchResults', {query: search})}
-                                        </div>
-                                    )}
+                                {emptyFilterNotice}
                             </div>
                         )}
                     </>
@@ -1518,16 +1676,21 @@ export const Connections = () => {
             <Suspense fallback={<LoadingState />}>
                 {isModalOpen && (
                     <NewConnectionModal
+                        key={openingNew ? routeRequest : 'manual'}
                         isOpen={isModalOpen}
                         onClose={() => {
-                            setIsModalOpen(false);
+                            setEditorOpen(false);
+                            setDismissedRequest(routeRequest);
+                            setConnectingId(null);
                             setEditingConnection(null);
+                            setPromptForPassword(false);
                             // Tag renames/deletions apply immediately, even when the modal is
                             // cancelled, so re-fetch for the chips and the search filter.
                             void refreshTags();
                         }}
                         onSave={handleSave}
-                        initialConnection={editingConnection}
+                        initialConnection={openingNew ? null : editingConnection}
+                        promptForPassword={!openingNew && promptForPassword}
                     />
                 )}
                 <ExportConnectionsModal

@@ -82,6 +82,7 @@ export type {
     ExplainIndexStat,
 } from './stats';
 export {getExplainPlanStats} from './stats';
+export {EXPLAIN_TIMING_VERSION, normalizePlanTimings} from './timing';
 
 export type {
     NodeCostStyle,
@@ -105,6 +106,8 @@ export {
     getExplainDriverLegend,
     getExplainTableRows,
 } from './plan';
+
+export {findExplainSearchMatches} from './search';
 
 export type {ExplainTableColumnId} from './tableColumns';
 export {

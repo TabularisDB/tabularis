@@ -9,6 +9,8 @@ import {
     ArrowUpDown,
     Copy,
     Eye,
+    GitBranch,
+    Info,
     Loader2,
     Lock,
     RefreshCw,
@@ -19,11 +21,13 @@ import {
     XCircle,
 } from 'lucide-react';
 import clsx from 'clsx';
-import type {ServerSession} from '@/api/contract';
+import type {ServerSession, ServerSessionWaitsResult} from '@/api/contract';
 import type {AutoRefreshInterval} from '@/types/editor';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {AUTO_REFRESH_INTERVALS, normalizeAutoRefreshInterval} from '@/utils/autoRefresh';
 import {StyledSelect} from '@/components/ui/StyledSelect';
+import {BlockingChainPanel} from '@/components/sessions/BlockingChainPanel';
+import {buildBlockingIndex, traceBlockingChain} from '@/utils/blockingChains';
 import {
     filterServerSessions,
     formatSessionDuration,
@@ -40,6 +44,8 @@ interface ServerSessionsViewProps {
     connectionId: string;
     isActive: boolean;
     readOnly?: boolean;
+    supportsCancel?: boolean;
+    supportsBlockingChains?: boolean;
 }
 
 type PendingAction = {
@@ -59,11 +65,17 @@ export function ServerSessionsView({
     connectionId,
     isActive,
     readOnly = false,
+    supportsCancel = true,
+    supportsBlockingChains = false,
 }: ServerSessionsViewProps) {
     const {t} = useTranslation();
     const client = useTabularisClient();
 
     const [sessions, setSessions] = useState<ServerSession[]>([]);
+    const [waitsResult, setWaitsResult] = useState<ServerSessionWaitsResult>(() => ({
+        status: supportsBlockingChains ? 'available' : 'unsupported',
+        waits: [],
+    }));
     const [loading, setLoading] = useState(false);
     const [hasLoaded, setHasLoaded] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -93,10 +105,33 @@ export function ServerSessionsView({
                 setLoading(true);
                 setError(null);
             }
-            try {
-                const result = await client.call('list_server_sessions', {connectionId});
+            // Start blocking waits in parallel without holding back the sessions list
+            // if the waits metadata query is slow or falls back.
+            const waitsPromise = supportsBlockingChains
+                ? client
+                      .call('list_server_session_waits', {connectionId})
+                      .catch((waitErr): ServerSessionWaitsResult => ({
+                          status: 'unavailable',
+                          waits: [],
+                          message: waitErr instanceof Error ? waitErr.message : String(waitErr),
+                      }))
+                : Promise.resolve<ServerSessionWaitsResult>({
+                      status: 'unsupported',
+                      waits: [],
+                  });
+
+            void waitsPromise.then((waitsResponse) => {
                 if (requestGenerationRef.current !== gen) return;
-                setSessions(result);
+                setWaitsResult(waitsResponse);
+            });
+
+            try {
+                const sessionsResponse = await client.call('list_server_sessions', {connectionId});
+                if (requestGenerationRef.current !== gen) return;
+                setSessions(sessionsResponse);
+                setInspectedSession((current) =>
+                    current ? (sessionsResponse.find((s) => s.id === current.id) ?? current) : null,
+                );
                 setError(null);
                 setHasLoaded(true);
             } catch (err) {
@@ -110,7 +145,7 @@ export function ServerSessionsView({
                 }
             }
         },
-        [client, connectionId],
+        [client, connectionId, supportsBlockingChains],
     );
 
     useEffect(() => {
@@ -146,11 +181,12 @@ export function ServerSessionsView({
         const frame = requestAnimationFrame(() => {
             const panel = dialogRef.current;
             if (!panel) return;
+            if (panel.contains(document.activeElement)) return;
             const firstFocusable = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
             (firstFocusable ?? panel).focus();
         });
         return () => cancelAnimationFrame(frame);
-    }, [openDialogActive]);
+    }, [openDialogActive, inspectedSession?.id]);
 
     const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
         if (event.key === 'Escape') {
@@ -194,6 +230,33 @@ export function ServerSessionsView({
         const filtered = filterServerSessions(sessions, search, onlyActive, minDurationSeconds);
         return sortServerSessions(filtered, sortKey, sortDir);
     }, [sessions, search, onlyActive, minDurationSeconds, sortKey, sortDir]);
+
+    const blockingIndex = useMemo(
+        () =>
+            buildBlockingIndex(
+                sessions,
+                waitsResult.status === 'available' ? waitsResult.waits : [],
+            ),
+        [sessions, waitsResult],
+    );
+
+    const inspectedTrace = useMemo(
+        () => (inspectedSession ? traceBlockingChain(inspectedSession.id, blockingIndex) : null),
+        [inspectedSession, blockingIndex],
+    );
+
+    const blockingStatusNotice = useMemo(() => {
+        if (!supportsBlockingChains || waitsResult.status === 'unsupported') {
+            return t('serverSessions.blocking.unsupportedNotice');
+        }
+        if (waitsResult.status === 'insufficient_privileges') {
+            return t('serverSessions.blocking.insufficientPrivilegesNotice');
+        }
+        if (waitsResult.status === 'unavailable') {
+            return t('serverSessions.blocking.unavailableNotice');
+        }
+        return null;
+    }, [supportsBlockingChains, waitsResult.status, t]);
 
     const toggleSort = (key: SessionSortKey) => {
         if (sortKey === key) {
@@ -380,6 +443,16 @@ export function ServerSessionsView({
                 </div>
             )}
 
+            {blockingStatusNotice && hasLoaded && (
+                <div
+                    role="status"
+                    className="flex items-center gap-2 px-4 py-2 bg-surface-secondary/50 border-b border-default text-secondary text-xs shrink-0"
+                >
+                    <Info size={13} className="text-muted shrink-0" />
+                    <span>{blockingStatusNotice}</span>
+                </div>
+            )}
+
             <div className="flex-1 overflow-auto min-h-0">
                 {!hasLoaded && sessions.length === 0 ? (
                     <div className="flex items-center justify-center h-full gap-2 text-sm text-muted">
@@ -418,6 +491,11 @@ export function ServerSessionsView({
                                         </button>
                                     </th>
                                 ))}
+                                {supportsBlockingChains && waitsResult.status === 'available' && (
+                                    <th className="px-3 py-2 font-medium whitespace-nowrap">
+                                        {t('serverSessions.columns.blocking')}
+                                    </th>
+                                )}
                                 <th className="px-3 py-2 font-medium">
                                     {t('serverSessions.columns.statement')}
                                 </th>
@@ -463,6 +541,88 @@ export function ServerSessionsView({
                                         <td className="px-3 py-2 font-mono whitespace-nowrap text-secondary">
                                             {formatSessionDuration(session.duration_ms)}
                                         </td>
+                                        {supportsBlockingChains &&
+                                            waitsResult.status === 'available' && (
+                                                <td className="px-3 py-2 whitespace-nowrap">
+                                                    {(() => {
+                                                        const blockers =
+                                                            blockingIndex.blockersBySession.get(
+                                                                session.id,
+                                                            ) ?? [];
+                                                        const blocked =
+                                                            blockingIndex.blockingBySession.get(
+                                                                session.id,
+                                                            ) ?? [];
+                                                        if (
+                                                            blockers.length === 0 &&
+                                                            blocked.length === 0
+                                                        ) {
+                                                            return (
+                                                                <span className="text-muted">
+                                                                    —
+                                                                </span>
+                                                            );
+                                                        }
+                                                        const trace = traceBlockingChain(
+                                                            session.id,
+                                                            blockingIndex,
+                                                        );
+                                                        return (
+                                                            <div className="inline-flex items-center gap-1">
+                                                                {blockers.length > 0 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            openQueryModal(session)
+                                                                        }
+                                                                        className={clsx(
+                                                                            'inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                                                                            trace.hasCycle
+                                                                                ? 'bg-accent-error/15 border-accent-error/30 text-accent-error hover:bg-accent-error/25'
+                                                                                : 'bg-accent-warning/15 border-accent-warning/30 text-accent-warning hover:bg-accent-warning/25',
+                                                                        )}
+                                                                    >
+                                                                        <GitBranch size={11} />
+                                                                        <span>
+                                                                            {blockers.length === 1
+                                                                                ? t(
+                                                                                      'serverSessions.blocking.waitingOnSingle',
+                                                                                      {
+                                                                                          id: blockers[0],
+                                                                                      },
+                                                                                  )
+                                                                                : t(
+                                                                                      'serverSessions.blocking.waitingOnMultiple',
+                                                                                      {
+                                                                                          count: blockers.length,
+                                                                                      },
+                                                                                  )}
+                                                                        </span>
+                                                                    </button>
+                                                                )}
+                                                                {blocked.length > 0 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            openQueryModal(session)
+                                                                        }
+                                                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] border bg-accent-primary/15 border-accent-primary/30 text-accent hover:bg-accent-primary/25 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                                    >
+                                                                        <span>
+                                                                            {t(
+                                                                                'serverSessions.blocking.blockingCount',
+                                                                                {
+                                                                                    count: blocked.length,
+                                                                                },
+                                                                            )}
+                                                                        </span>
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })()}
+                                                </td>
+                                            )}
                                         <td className="px-3 py-2 max-w-md">
                                             {preview ? (
                                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -494,25 +654,31 @@ export function ServerSessionsView({
                                         </td>
                                         <td className="px-3 py-2 text-right whitespace-nowrap">
                                             <div className="inline-flex items-center gap-1">
-                                                <button
-                                                    type="button"
-                                                    disabled={readOnly}
-                                                    onClick={() =>
-                                                        openConfirmModal({
-                                                            kind: 'cancel',
-                                                            session,
-                                                        })
-                                                    }
-                                                    title={
-                                                        readOnly
-                                                            ? t('serverSessions.readOnlyBlocked')
-                                                            : t('serverSessions.cancelQuery')
-                                                    }
-                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-warning/30 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 disabled:pointer-events-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                                                >
-                                                    <Square size={11} />
-                                                    <span>{t('serverSessions.cancelQuery')}</span>
-                                                </button>
+                                                {supportsCancel && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={readOnly}
+                                                        onClick={() =>
+                                                            openConfirmModal({
+                                                                kind: 'cancel',
+                                                                session,
+                                                            })
+                                                        }
+                                                        title={
+                                                            readOnly
+                                                                ? t(
+                                                                      'serverSessions.readOnlyBlocked',
+                                                                  )
+                                                                : t('serverSessions.cancelQuery')
+                                                        }
+                                                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-warning/30 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 disabled:pointer-events-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                    >
+                                                        <Square size={11} />
+                                                        <span>
+                                                            {t('serverSessions.cancelQuery')}
+                                                        </span>
+                                                    </button>
+                                                )}
                                                 <button
                                                     type="button"
                                                     disabled={readOnly}
@@ -580,20 +746,63 @@ export function ServerSessionsView({
                                 <X size={16} />
                             </button>
                         </div>
+                        {inspectedTrace && (
+                            <BlockingChainPanel
+                                trace={inspectedTrace}
+                                index={blockingIndex}
+                                onSelectSession={(target) => setInspectedSession(target)}
+                            />
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 border-b border-default bg-base/60 text-xs text-secondary font-mono">
+                            <span>
+                                {t('serverSessions.columns.user')}:{' '}
+                                <strong className="text-primary font-normal">
+                                    {inspectedSession.user || '—'}
+                                </strong>
+                            </span>
+                            <span>
+                                {t('serverSessions.columns.database')}:{' '}
+                                <strong className="text-primary font-normal">
+                                    {inspectedSession.database || '—'}
+                                </strong>
+                            </span>
+                            <span>
+                                {t('serverSessions.columns.state')}:{' '}
+                                <strong className="text-primary font-normal">
+                                    {inspectedSession.state || inspectedSession.command || '—'}
+                                </strong>
+                            </span>
+                            <span>
+                                {t('serverSessions.columns.duration')}:{' '}
+                                <strong className="text-primary font-normal">
+                                    {formatSessionDuration(inspectedSession.duration_ms)}
+                                </strong>
+                            </span>
+                        </div>
                         <div className="p-4 overflow-auto flex-1 bg-base/40">
-                            <pre className="text-xs font-mono text-primary whitespace-pre-wrap break-words">
-                                {inspectedSession.query}
-                            </pre>
+                            {inspectedSession.query ? (
+                                <pre className="text-xs font-mono text-primary whitespace-pre-wrap break-words">
+                                    {inspectedSession.query}
+                                </pre>
+                            ) : (
+                                <p className="text-xs text-muted">
+                                    {t('serverSessions.blocking.noActiveStatement')}
+                                </p>
+                            )}
                         </div>
                         <div className="flex justify-end gap-2 px-4 py-3 border-t border-default bg-base/50">
-                            <button
-                                type="button"
-                                onClick={() => void handleCopyQuery(inspectedSession.query ?? '')}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-default bg-elevated hover:bg-surface-secondary text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                            >
-                                <Copy size={13} />
-                                <span>{copied ? t('common.copied') : t('common.copy')}</span>
-                            </button>
+                            {inspectedSession.query && (
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        void handleCopyQuery(inspectedSession.query ?? '')
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-default bg-elevated hover:bg-surface-secondary text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                >
+                                    <Copy size={13} />
+                                    <span>{copied ? t('common.copied') : t('common.copy')}</span>
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 onClick={closeDialogs}

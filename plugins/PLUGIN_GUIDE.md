@@ -155,6 +155,8 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
 | `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
+| `server_session_cancel` | bool | `true` if the driver supports cancelling a running query on another session without terminating it (`cancel_server_session`). Also accepted as camelCase `serverSessionCancel`. Defaults to `true` when `server_sessions` is enabled; set to `false` for engines that only support full session termination (e.g., SQL Server `KILL`) so the UI hides query-only cancellation while keeping termination available. |
+| `server_session_blocking_chains` | bool | `true` if the driver supports reporting session-to-session lock wait relationships via `list_server_session_waits` so the Sessions view can trace blocking chains. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
 | `folder_based` | bool | `true` for plugins that connect to a directory rather than a single file (e.g. CSV plugin). Replaces host/port with a folder picker. |
@@ -175,7 +177,8 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `alter_primary_key` | bool | `true` if the database supports altering primary keys after table creation. |
 | `manage_tables` | bool | `true` to enable table and column management UI (Create Table, Add/Modify/Drop Column, Drop Table). Does not control index or FK operations. Defaults to `true`. |
 | `readonly` | bool | When `true`, the driver is read-only: all data modification operations (INSERT, UPDATE, DELETE) are disabled in the UI. The add/delete row buttons, inline cell editing, and context menu edit actions are hidden. Table and column management is also hidden regardless of `manage_tables`. Defaults to `false`. |
-| `read_only_queries` | bool | Implements the optional database-enforced `execute_read_only_query` RPC, allowing users to enable read-only mode per connection. Defaults to `false`. See [Optional protected read-only queries](#optional-protected-read-only-queries). |
+| `read_only_queries` | bool | Implements the optional database-enforced `execute_read_only_query` RPC, allowing users to enable read-only mode per connection. The row count and preview in the MCP approval dialog also need it, together with `sql_dialect: "postgres"`: they read the table before anyone has approved the write. Defaults to `false`. See [Optional protected read-only queries](#optional-protected-read-only-queries). |
+| `manual_commit` | bool | Supports the editor's Manual commit mode: a tab's statements share one transaction until Commit or Rollback. Requires `commit_session`, `rollback_session` and `get_session_state`. Defaults to `false`: the editor stays in auto-commit. See [Manual Commit](#manual-commit-optional). |
 | `table_copy` | bool | Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so the host can copy a table row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to `false`. See [Table copy](#table-copy-optional). |
 | `table_export` | bool | Offers **Export table to SQL...** on table nodes. Defaults to `true`; set `false` for non-SQL plugins. See [Table Export and Import](#table-export-and-import). |
 | `table_import` | bool | Offers **Import table from SQL...** on database and schema nodes. Defaults to `true`; set `false` for non-SQL plugins. Always off when `readonly` is `true`. |
@@ -1142,6 +1145,45 @@ Session-aware drivers can implement `get_session_state` with params `{ "session_
 
 The host uses this read-only probe after a failed or cancelled query/batch, because the abandoned response may have carried a transaction-state change. It waits at most five seconds. Return JSON-RPC `-32601` when unsupported. Unsupported, failed or malformed probes retain the last cached state, if any; an unavailable probe does not prove that a transaction closed. Cancellation may preserve or abort a transaction depending on the driver, so the host does not infer the state solely from cancellation.
 
+### Manual Commit (Optional)
+
+In Manual commit, an editor tab works like a JDBC connection after `setAutoCommit(false)`: its statements accumulate in one transaction until the user clicks **Commit** or **Rollback**. The host never sends `BEGIN`, `COMMIT` or `ROLLBACK` itself. It tells the driver the mode and asks it to end the transaction, so each driver uses its own mechanism (`BEGIN`, turning autocommit off, an Oracle-style implicit start).
+
+Declare `capabilities.manual_commit: true` only if the plugin keeps these promises:
+
+1. In a run with `manual_commit`, every statement runs in one transaction on the session's own connection, from the tab's first statement until the transaction ends. An `UPDATE` and a later `SELECT` in the same tab see the same uncommitted data.
+2. `rollback_session` undoes everything since the transaction started, and `commit_session` makes it permanent.
+3. `in_transaction` is the real state after every run. When the transaction ends any other way (a typed `COMMIT`, an implicit commit such as DDL on MySQL, an error after which the driver rolled it back, a lost connection), the next response and `get_session_state` report `false`. A failed transaction block the session still holds (PostgreSQL after an error, until `ROLLBACK`) reports `true`, because it still has to be ended. Report the server's state where the protocol gives it, not only what the statement keywords suggest.
+
+Without the capability the host never sends `manual_commit` and refuses Manual commit runs, so the editor stays in auto-commit, production connections included. A read-only connection never runs in Manual commit.
+
+**Runs.** `execute_query` and `execute_query_batch` carry `"manual_commit": true` next to `session_id` for a tab in Manual commit. Auto-commit requests do not carry the field, so they are unchanged. When no transaction is open on the session, start one before the first statement and keep the connection pinned to the session. A run whose first statement opens a transaction itself (`BEGIN ISOLATION LEVEL SERIALIZABLE`) may start it that way. After a `COMMIT` or `ROLLBACK` typed by the user, the session has no transaction, and the next statement starts a new one.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "execute_query",
+  "params": {
+    "params": {"driver": "example", "database": "shop"},
+    "query": "UPDATE customer SET active = false WHERE id = 42",
+    "limit": 100,
+    "page": 1,
+    "schema": null,
+    "session_id": "<session key>",
+    "manual_commit": true
+  }
+}
+```
+
+Answer with the session-aware shape: `{ "result": QueryResult, "in_transaction": true }`, or `{ "results": [...], "in_transaction": true }` for a batch.
+
+**Ending the transaction.** `commit_session` and `rollback_session` take `{ "session_id": "..." }`, end the session's transaction, release its connection and return `{ "in_transaction": false }`. A session with no transaction has nothing to end: return the same result. On failure, return a JSON-RPC error; the host then asks `get_session_state`, because a failed commit may have ended the transaction (PostgreSQL rolls it back) or left it open. `release_session` is unchanged: the host calls it when a tab closes, and it rolls back and releases without reporting errors.
+
+**Order.** Handle the calls of one session in the order you receive them, even if several workers serve requests. The host sends `release_session` or `rollback_session` only after the runs it is still waiting for, but a run whose request it abandoned (a timeout) may still be queued in the plugin: if the release ran first, that run would pin a transaction nobody ends.
+
+**Idle transactions.** The host rolls back a Manual commit transaction left without a run for 30 minutes, through `rollback_session`, and tells the user. A driver's own idle sweep may stay as a backstop.
+
 ---
 
 ## 5. Required Methods
@@ -1522,6 +1564,30 @@ Terminate a server session (e.g. `KILL CONNECTION <id>` in MySQL, `pg_terminate_
 **Params:** `{ "params": ConnectionParams, "session_id": string }`
 
 **Result:** `null`
+
+---
+
+#### `list_server_session_waits`
+
+Optional read-only RPC gated by `capabilities.server_session_blocking_chains: true`. Returns current waiter-to-blocker session ID relationships so Tabularis can trace blocking chains in the **Sessions** view. Drivers that do not declare `server_session_blocking_chains: true` are never called and inherit `status: "unsupported"` from the host.
+
+**Params:** `{ "params": ConnectionParams }`
+
+**Result:**
+```json
+{
+  "status": "available",
+  "waits": [
+    {
+      "waiting_session_id": "21",
+      "blocking_session_id": "14"
+    }
+  ],
+  "message": null
+}
+```
+
+`status` is one of `"available"`, `"unsupported"`, `"insufficient_privileges"`, or `"unavailable"`. Omit self-edges and the observer connection's own ID, and deduplicate `(waiting_session_id, blocking_session_id)` pairs.
 
 ---
 

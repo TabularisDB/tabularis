@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {describe, expect, it, vi} from 'vitest';
 import type {PlatformCapabilities} from '@/platform/capabilities';
 import type {NotebookState} from '@/types/notebook';
@@ -5,9 +7,11 @@ import {
     chooseNotebookImport,
     downloadNotebook,
     downloadNotebookHtml,
+    downloadNotebookIpynb,
     downloadNotebookMarkdown,
     downloadNotebookSql,
 } from '@/utils/notebookTransfer';
+import {SAMPLE_NOTEBOOK} from '../fixtures/notebook/sampleNotebook';
 
 const state: NotebookState = {
     cells: [
@@ -205,6 +209,59 @@ describe('notebookTransfer', () => {
         const markdown = new TextDecoder('utf-8', {fatal: true}).decode(request.contents);
         expect(markdown).toBe('```sql\nSELECT 42 AS answer\n```\n\n# Results\n');
         expect(markdown).not.toContain('eu');
+    });
+
+    it('exports the sample notebook as the committed Jupyter fixture', async () => {
+        const downloadFile = vi.fn().mockResolvedValue(true);
+
+        await expect(
+            downloadNotebookIpynb(
+                platformFixture({downloadFile}),
+                'Invoice review',
+                SAMPLE_NOTEBOOK,
+            ),
+        ).resolves.toBe(true);
+
+        const request = downloadFile.mock.calls[0][0];
+        expect(request.fileName).toBe('Invoice_review.ipynb');
+        expect(request.mimeType).toBe('application/x-ipynb+json');
+        expect(request.filters).toEqual([{name: 'Jupyter Notebook', extensions: ['ipynb']}]);
+        const fixture = readFileSync(resolve(__dirname, '../fixtures/notebook/sample.ipynb'));
+        expect(new TextDecoder('utf-8', {fatal: true}).decode(request.contents)).toBe(
+            fixture.toString('utf8'),
+        );
+
+        // Parsing the file back gives the cells in order with their exact source.
+        const parsed = JSON.parse(fixture.toString('utf8'));
+        expect(
+            parsed.cells.map((cell: {cell_type: string; source: string}) => [
+                cell.cell_type,
+                cell.source,
+            ]),
+        ).toEqual(
+            SAMPLE_NOTEBOOK.cells.map((cell) => [
+                cell.type === 'sql' ? 'code' : 'markdown',
+                cell.content,
+            ]),
+        );
+        expect(fixture.toString('utf8')).not.toContain('100');
+    });
+
+    it('reports a cancelled Jupyter save dialog and passes on a failed write', async () => {
+        await expect(
+            downloadNotebookIpynb(
+                platformFixture({downloadFile: vi.fn().mockResolvedValue(false)}),
+                'Revenue',
+                state,
+            ),
+        ).resolves.toBe(false);
+        await expect(
+            downloadNotebookIpynb(
+                platformFixture({downloadFile: vi.fn().mockRejectedValue(new Error('disk full'))}),
+                'Revenue',
+                state,
+            ),
+        ).rejects.toThrow('disk full');
     });
 
     it('reports a cancelled Markdown save dialog', async () => {

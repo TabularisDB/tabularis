@@ -133,7 +133,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     frozenTop !== null
                         ? TRANSPOSED_FROZEN_FIELD_LABEL_CLASS
                         : TRANSPOSED_FIELD_LABEL_CLASS
-                } ${isFrozenBoundary ? FROZEN_FIELD_BOUNDARY_CLASS : ''} px-4 ${ctx.cellDensityClass} text-xs font-semibold tracking-wider border-b border-r border-default whitespace-nowrap truncate ${labelDragClass ?? ''} ${
+                } ${isFrozenBoundary ? FROZEN_FIELD_BOUNDARY_CLASS : ''} px-4 ${ctx.cellDensityClass} text-xs font-semibold tracking-wider border-b border-r border-default whitespace-nowrap max-w-0 ${frozenTop === null ? 'hover:z-[6] focus-within:z-[6]' : ''} ${labelDragClass ?? ''} ${
                     isFieldSelected
                         ? 'text-primary bg-accent-primary/20'
                         : isZebra

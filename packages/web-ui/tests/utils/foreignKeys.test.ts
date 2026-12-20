@@ -9,6 +9,7 @@ import {
     buildForeignKeyFilterClause,
     getForeignKeyForPreview,
     getReferencedSchema,
+    formatForeignKeyReference,
 } from '@/utils/foreignKeys';
 
 const fk = (
@@ -346,5 +347,41 @@ describe('foreignKeys', () => {
             ]);
             expect(getForeignKeyForPreview('tenant_id', 1, compositeMap)).toBeNull();
         });
+    });
+});
+
+describe('formatForeignKeyReference', () => {
+    it('names the referenced column and the constraint', () => {
+        expect(formatForeignKeyReference(fk('fk_user', 'user_id', 'users', 'id'))).toBe(
+            'users.id (fk_user)',
+        );
+    });
+
+    it('includes the schema when the driver reports one', () => {
+        expect(
+            formatForeignKeyReference({
+                ...fk('fk_user', 'user_id', 'users', 'id'),
+                ref_schema: 'auth',
+            }),
+        ).toBe('auth.users.id (fk_user)');
+    });
+
+    it('omits generated SQLite constraint names', () => {
+        expect(
+            formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'), 'sqlite'),
+        ).toBe('users.id');
+    });
+
+    it('keeps names of the same shape on other drivers', () => {
+        expect(
+            formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'), 'postgres'),
+        ).toBe('users.id (fk_0_users)');
+        expect(formatForeignKeyReference(fk('fk_0_users', 'user_id', 'users', 'id'))).toBe(
+            'users.id (fk_0_users)',
+        );
+    });
+
+    it('omits the constraint name when it is empty', () => {
+        expect(formatForeignKeyReference(fk('', 'user_id', 'users', 'id'))).toBe('users.id');
     });
 });

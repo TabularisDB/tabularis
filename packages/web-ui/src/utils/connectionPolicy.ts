@@ -19,6 +19,8 @@ export function effectiveConnectionCapabilities(
         // Visual EXPLAIN has no protected driver contract. Raw EXPLAIN remains
         // available through the SQL editor's protected execution path.
         explain: false,
+        // Every statement runs read-only and outside the tab session.
+        manual_commit: false,
     };
 }
 

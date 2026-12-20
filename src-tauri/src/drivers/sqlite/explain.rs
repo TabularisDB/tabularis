@@ -2,6 +2,8 @@
 //! `(id, parent, detail)` triples to the frontend as a JSON array, where
 //! `@tabularis/explain` builds the plan tree.
 
+use crate::drivers::common::check_explainable_statement_for_dialect;
+use crate::drivers::driver_trait::SqlDialect;
 use crate::models::{ConnectionParams, ExplainQueryOutput, RawExplainOutput};
 use crate::pool_manager::get_sqlite_pool;
 use sqlx::Row;
@@ -10,6 +12,10 @@ pub async fn explain_query(
     params: &ConnectionParams,
     query: &str,
 ) -> Result<ExplainQueryOutput, String> {
+    // SQLite runs every statement of a string, so a `; DELETE …` tail would
+    // execute after the EXPLAIN. Refuse it before touching the pool.
+    check_explainable_statement_for_dialect(query, SqlDialect::Sqlite, false)?;
+
     let pool = get_sqlite_pool(params).await?;
     let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
 

@@ -23,6 +23,11 @@ interface NotebookCellWrapperProps {
     onMoveDown: () => void;
     onRun: () => void;
     onRunAffected?: () => void;
+    /** Run the enabled SQL cells above or below this one. */
+    onRunAbove?: () => void;
+    canRunAbove?: boolean;
+    onRunBelow?: () => void;
+    canRunBelow?: boolean;
     isRunBusy?: boolean;
     runDisabled?: boolean;
     onDuplicate?: () => void;
@@ -40,6 +45,12 @@ interface NotebookCellWrapperProps {
     onSchemaChange?: (schema: string) => void;
     isDragging?: boolean;
     compactControls?: boolean;
+    /** The notebook parameters or a referenced cell changed since this cell last ran. */
+    isInputOutdated?: boolean;
+    /** A referenced cell loaded only part of its rows. */
+    isInputPartial?: boolean;
+    /** The cell's SQL with the notebook parameters filled in, for its row count check. */
+    checkedSql?: string;
     dragHandleProps?: {
         onDragStart: (e: React.DragEvent) => void;
         onDragEnd: (e: React.DragEvent) => void;
@@ -59,6 +70,10 @@ function CellControls({
     onMoveDown,
     onRun,
     onRunAffected,
+    onRunAbove,
+    canRunAbove,
+    onRunBelow,
+    canRunBelow,
     isRunBusy,
     runDisabled,
     onDuplicate,
@@ -102,6 +117,10 @@ function CellControls({
                 onRunAffected={
                     cell.type === 'sql' && cell.content.trim() ? onRunAffected : undefined
                 }
+                onRunAbove={onRunAbove}
+                canRunAbove={canRunAbove}
+                onRunBelow={onRunBelow}
+                canRunBelow={canRunBelow}
                 isRunBusy={isRunBusy}
                 runDisabled={runDisabled}
                 onTogglePreview={
@@ -182,6 +201,9 @@ export function NotebookCellWrapper(props: NotebookCellWrapperProps) {
         activeSchema,
         isDragging,
         getReferenceSuggestions,
+        isInputOutdated,
+        isInputPartial,
+        checkedSql,
     } = props;
     const toggleQueryPlan = () => onUpdate({isQueryPlanVisible: !cell.isQueryPlanVisible});
     return (
@@ -208,6 +230,10 @@ export function NotebookCellWrapper(props: NotebookCellWrapperProps) {
                     onKpiConfigChange={(config) => onUpdate({kpiConfig: config})}
                     onToggleKpiVisible={(visible) => onUpdate({isKpiVisible: visible})}
                     onToggleQueryPlanVisible={toggleQueryPlan}
+                    onRowCountCheckChange={(rowCountCheck) => onUpdate({rowCountCheck})}
+                    isInputOutdated={isInputOutdated}
+                    isInputPartial={isInputPartial}
+                    checkedSql={checkedSql}
                     connectionId={connectionId}
                     explainQuery={explainQuery}
                     explainError={explainError}

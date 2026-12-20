@@ -277,6 +277,9 @@ pub async fn import_with_runtime(
         add_new_columns(drv.as_ref(), &params, &req, schema_ref, &tbl_ref, quote).await?;
     }
 
+    if table_created && matches!(req.if_exists, IfExistsStrategy::Fail) {
+        return fill_new_table(drv.as_ref(), &params, &req, schema_ref, &tbl_ref, quote).await;
+    }
     insert_rows(
         drv.as_ref(),
         &params,
@@ -287,6 +290,48 @@ pub async fn import_with_runtime(
         table_created,
     )
     .await
+}
+
+/// Fills the table the import just created, dropping it again if the insert
+/// fails so the import can be retried under the same name.
+async fn fill_new_table(
+    drv: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    req: &ClipboardImportRequest,
+    schema_ref: Option<&str>,
+    tbl_ref: &str,
+    quote: &str,
+) -> Result<ClipboardImportResult, String> {
+    let error = match insert_rows(drv, params, req, schema_ref, tbl_ref, quote, true).await {
+        Ok(result) => return Ok(result),
+        Err(error) => error,
+    };
+    if drop_new_table(drv, params, schema_ref, tbl_ref).await {
+        // Earlier batches may have gone in before the failing one; none remain.
+        return Err(format!("{error}; the new table was dropped"));
+    }
+    Err(error)
+}
+
+/// Drops a table the import created and returns whether that worked.
+/// A failure is only logged: the insert error is the one to show.
+async fn drop_new_table(
+    drv: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    schema_ref: Option<&str>,
+    tbl_ref: &str,
+) -> bool {
+    let drop_sql = format!("DROP TABLE {}", tbl_ref);
+    match drv
+        .execute_query(params, &drop_sql, None, 1, schema_ref)
+        .await
+    {
+        Ok(_) => true,
+        Err(e) => {
+            log::warn!("Clipboard import: could not drop {tbl_ref} after a failed insert: {e}");
+            false
+        }
+    }
 }
 
 async fn add_new_columns(
@@ -423,7 +468,14 @@ async fn write_rows_by_key(
         .map_err(|e| format!("Failed to read the keys of the table: {e}"))?;
     let keys = import_row_modes::unique_keys(&table_columns, &indexes);
     let names: Vec<String> = req.columns.iter().map(|c| c.name.clone()).collect();
-    let key = import_row_modes::check(req.row_mode, &req.key_columns, &names, &keys, &req.rows)?;
+    let key = import_row_modes::check(
+        req.row_mode,
+        &req.key_columns,
+        &names,
+        &keys,
+        &table_columns,
+        &req.rows,
+    )?;
     let dialect = drv.manifest().capabilities.sql_dialect;
     let strategy = import_row_modes::strategy(
         dialect,

@@ -646,6 +646,101 @@ describe('NewConnectionModal layout', () => {
         });
     });
 
+    it('requires a password when recovering a missing one', async () => {
+        const snapshot = createInitialConnection({host: 'orders.example', username: 'demo'});
+        render(
+            <NewConnectionModal
+                isOpen
+                onClose={vi.fn()}
+                initialConnection={snapshot}
+                promptForPassword
+            />,
+        );
+        await screen.findByDisplayValue('orders.example');
+        fireEvent.click(screen.getByText('newConnection.save'));
+        expect(
+            await screen.findByText('credentialProfiles.errors.passwordRequired'),
+        ).toBeInTheDocument();
+        expect(invoke).not.toHaveBeenCalledWith('update_connection', expect.anything());
+    });
+
+    it.each(['set_connection_appearance', 'set_connection_tags'])(
+        'retries recovery with its own committed snapshot after %s fails',
+        async (failedCommand) => {
+            const snapshot = createInitialConnection({host: 'orders.example', username: 'demo'});
+            const updated = {...snapshot, params: {...snapshot.params, save_in_keychain: true}};
+            let failed = false;
+            vi.mocked(invoke).mockImplementation(async (command) => {
+                if (command === 'update_connection') return updated;
+                if (!failed && command === failedCommand) {
+                    failed = true;
+                    throw new Error('persistence failed');
+                }
+                return 'ok';
+            });
+            const onClose = vi.fn();
+            render(
+                <NewConnectionModal
+                    isOpen
+                    onClose={onClose}
+                    initialConnection={snapshot}
+                    promptForPassword
+                />,
+            );
+            await screen.findByDisplayValue('orders.example');
+            fireEvent.change(document.querySelector('input[type="password"]')!, {
+                target: {value: 'test-password'},
+            });
+            const save = screen.getByText('newConnection.save');
+            fireEvent.click(save);
+            await waitFor(() => {
+                expect(failed).toBe(true);
+                expect(save).toBeEnabled();
+            });
+            expect(onClose).not.toHaveBeenCalled();
+            fireEvent.click(save);
+            await waitFor(() => expect(onClose).toHaveBeenCalled());
+            const updates = vi
+                .mocked(invoke)
+                .mock.calls.filter(([cmd]) => cmd === 'update_connection');
+            expect(updates).toHaveLength(2);
+            expect(updates[0][1]).toMatchObject({expectedConnection: snapshot});
+            expect(updates[1][1]).toMatchObject({expectedConnection: updated});
+            expect(invoke).not.toHaveBeenCalledWith('get_connection_by_id', expect.anything());
+        },
+    );
+
+    it('binds password recovery to the redacted connection that failed', async () => {
+        const snapshot = createInitialConnection({host: 'orders.example', username: 'demo'});
+        render(
+            <NewConnectionModal
+                isOpen
+                onClose={vi.fn()}
+                initialConnection={snapshot}
+                promptForPassword
+            />,
+        );
+        expect(await screen.findByDisplayValue('orders.example')).toBeInTheDocument();
+        expect(invoke).not.toHaveBeenCalledWith('get_connection_by_id', expect.anything());
+        fireEvent.change(document.querySelector('input[type="password"]')!, {
+            target: {value: 'test-password'},
+        });
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    expectedConnection: snapshot,
+                    params: expect.objectContaining({
+                        host: 'orders.example',
+                        password: 'test-password',
+                    }),
+                }),
+            ),
+        );
+        expect(snapshot.params.password).toBeUndefined();
+    });
+
     it('saves a passthrough connection whose URI only lives in the keychain', async () => {
         // The browser receives a redacted connection: the URI stays on the server.
         driverState.uriPassthrough = true;
@@ -888,6 +983,37 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
         k8sMocks.getK8sResources.mockResolvedValue(['mysql-svc']);
         k8sMocks.getK8sResourcePorts.mockResolvedValue([6543]);
         k8sMocks.validateK8sPath.mockResolvedValue(undefined);
+    });
+
+    it('offers every supported resource type in the inline form', async () => {
+        await openInlineK8s();
+        const typeSelect = screen.getByLabelText(
+            'newConnection.k8sSelectType',
+        ) as HTMLSelectElement;
+        expect(
+            Array.from(typeSelect.options)
+                .map((option) => option.value)
+                .filter(Boolean),
+        ).toEqual(['service', 'pod', 'deployment', 'replicaset', 'statefulset']);
+
+        fireEvent.change(screen.getByLabelText('newConnection.chooseContext'), {
+            target: {value: 'ctx'},
+        });
+        await waitFor(() => {
+            expect(screen.getByRole('option', {name: 'db'})).toBeInTheDocument();
+        });
+        fireEvent.change(screen.getByLabelText('newConnection.chooseNamespace'), {
+            target: {value: 'db'},
+        });
+        fireEvent.change(typeSelect, {target: {value: 'statefulset'}});
+
+        await waitFor(() => {
+            expect(
+                k8sMocks.getK8sResources.mock.calls.some(
+                    ([, , resourceType]) => resourceType === 'statefulset',
+                ),
+            ).toBe(true);
+        });
     });
 
     it('fetches inline contexts once instead of eagerly loading them', async () => {

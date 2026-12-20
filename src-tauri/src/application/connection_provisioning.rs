@@ -20,19 +20,31 @@ pub async fn execute(
     state: &Arc<ApplicationState>,
     command: ProvisionCommand,
 ) -> Result<Value, String> {
+    let (value, _) = execute_with_affected(runtime, state, command).await?;
+    Ok(value)
+}
+
+pub async fn execute_with_affected(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    command: ProvisionCommand,
+) -> Result<(Value, Vec<crate::application::AuthenticatedPrincipal>), String> {
     // All machine writes are serialized, including their runtime cleanup.
     // Deterministic IDs also make retries after process restarts idempotent.
     let _guard = state.provisioning_lock.lock().await;
     let file = load_file(runtime)?;
     let reference = match &command {
         ProvisionCommand::List => {
-            return json(
-                file.connections
-                    .into_iter()
-                    .filter(|c| c.managed && c.id.starts_with("provisioned-"))
-                    .map(metadata)
-                    .collect::<Vec<_>>(),
-            )
+            return Ok((
+                json(
+                    file.connections
+                        .into_iter()
+                        .filter(|c| c.managed && c.id.starts_with("provisioned-"))
+                        .map(metadata)
+                        .collect::<Vec<_>>(),
+                )?,
+                Vec::new(),
+            ))
         }
         ProvisionCommand::Get(r) | ProvisionCommand::Put(r, _) | ProvisionCommand::Delete(r) => r,
     };
@@ -40,13 +52,22 @@ pub async fn execute(
     let existing = file.connections.iter().find(|c| c.id == id).cloned();
     match command {
         ProvisionCommand::List => unreachable!(),
-        ProvisionCommand::Get(_) => json(metadata(existing.ok_or("not_found")?)),
+        ProvisionCommand::Get(_) => Ok((json(metadata(existing.ok_or("not_found")?))?, Vec::new())),
         ProvisionCommand::Delete(_) => {
+            // Crash-safe order: remove grants from access_grants.json BEFORE
+            // deleting the connection from connections.json so a crash between
+            // writes fails closed (connection present with no grants).
+            let (affected_principals, outcome) = state
+                .access_grants
+                .commit_delete_for_connection(runtime.paths.config_dir(), &id)?;
+            for handle in outcome.abort_handles {
+                handle.abort();
+            }
             if let Some(existing) = existing {
                 delete_connection(runtime, state, &id)?;
                 invalidate(runtime, state, &existing).await;
             }
-            Ok(Value::Null)
+            Ok((Value::Null, affected_principals))
         }
         ProvisionCommand::Put(_, mut input) => {
             if input.name.trim().is_empty() || input.name.len() > 256 {
@@ -85,6 +106,7 @@ pub async fn execute(
                     runtime,
                     state,
                     id.clone(),
+                    None,
                     input.name,
                     input.params,
                     input.plugin_secret_changes,
@@ -92,6 +114,15 @@ pub async fn execute(
                     previous.environment.clone(),
                 )?
             } else {
+                // Prune any orphaned grants referencing missing connection IDs
+                // before creating a brand-new connection ID, so an orphaned
+                // grant for the same `provisioned-{external_ref}` can never
+                // reactivate.
+                let valid_ids: std::collections::HashSet<String> =
+                    file.connections.iter().map(|c| c.id.clone()).collect();
+                let _ = state
+                    .access_grants
+                    .prune_orphans(runtime.paths.config_dir(), &valid_ids)?;
                 // Read, profile check, secret writes, and the file save share one
                 // lock, so a profile delete cannot land between them.
                 modify_connections_file(runtime, state, |file, writes| {
@@ -133,7 +164,7 @@ pub async fn execute(
                 [&connection.params.driver, &connection.params.driver],
             )
             .await;
-            json(metadata(connection))
+            Ok((json(metadata(connection))?, Vec::new()))
         }
     }
 }
