@@ -188,6 +188,19 @@ async fn expand_ssh_params_for_mcp(
             data: None,
         })?;
 
+    // Same rule as for a managed connection: a local connection tunnelling
+    // through a shared SSH profile cannot get its secrets here either.
+    if let Some(managed_by) = &all_ssh[target_index].managed_by {
+        return Err(JsonRpcError {
+            code: -32000,
+            message: crate::managed::unavailable_outside_app_message(
+                managed_by,
+                &format!("SSH tunnel {}", all_ssh[target_index].name),
+            ),
+            data: None,
+        });
+    }
+
     hydrate_ssh_profile_for_mcp(&mut all_ssh[target_index]).await?;
     let jump_ids: Vec<String> = crate::application::tunnels::resolve_ssh_jump_chain(
         Some(&all_ssh[target_index].id),
@@ -330,6 +343,17 @@ async fn resolve_db_params(
 ) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
     let mut conn = find_connection(conn_id)?;
     connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
+
+    // A managed connection (the team share) has no credentials in the
+    // keychain or the file: its source lives in the app, which this process is
+    // not. Say so, instead of failing authentication with a misleading error.
+    if let Some(managed_by) = &conn.managed_by {
+        return Err(JsonRpcError {
+            code: -32000,
+            message: crate::managed::unavailable_outside_app_message(managed_by, &conn.name),
+            data: None,
+        });
+    }
     crate::application::read_only::prepare_params(&mut conn.params);
 
     // A shared credential profile owns the login. Resolve it before the

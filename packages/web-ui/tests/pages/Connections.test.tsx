@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Connections} from '@/pages/Connections';
 import {invoke} from '@tauri-apps/api/core';
@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
     settings: {autoConnectLastConnection: false},
     isSettingsLoading: false,
     locationState: null as unknown,
+    locationKey: 'initial',
     capabilities: null as unknown as ConnectionCapabilities,
     toggleGroupCollapsed: vi.fn(),
 }));
@@ -47,13 +48,15 @@ vi.mock('lucide-react', async (importOriginal) => ({
     Loader2: () => null,
     Plus: () => null,
     Search: () => null,
+    Share2: () => null,
     Trash2: () => null,
+    Users: () => null,
     X: () => null,
 }));
 
 vi.mock('react-router-dom', async (importOriginal) => ({
     ...(await importOriginal<typeof import('react-router-dom')>()),
-    useLocation: () => ({state: mocks.locationState}),
+    useLocation: () => ({state: mocks.locationState, key: mocks.locationKey}),
     useNavigate: () => mocks.navigate,
 }));
 
@@ -147,8 +150,44 @@ vi.mock('@/hooks/useConnectionCatalogue', () => ({
     }),
 }));
 
+// The page reads the team share status on mount; these tests are not about
+// the share, so it is simply absent.
+vi.mock('@/hooks/useTeamShare', () => ({
+    useTeamShare: () => ({
+        status: null,
+        setStatus: vi.fn(),
+        refresh: vi.fn(),
+        setConnectionsShared: vi.fn(),
+    }),
+}));
+
 vi.mock('@/components/modals/NewConnectionModal', () => ({
-    NewConnectionModal: () => null,
+    NewConnectionModal: ({
+        promptForPassword,
+        onSave,
+        onClose,
+        initialConnection,
+    }: {
+        promptForPassword?: boolean;
+        onSave: () => void;
+        onClose: () => void;
+        initialConnection?: SavedConnection;
+    }) =>
+        promptForPassword ? (
+            <button
+                data-id={initialConnection?.id}
+                onClick={() => {
+                    onSave();
+                    onClose();
+                }}
+            >
+                save-password
+            </button>
+        ) : (
+            <button data-id={initialConnection?.id} onClick={onClose}>
+                close-editor
+            </button>
+        ),
 }));
 
 vi.mock('@/components/modals/ConfirmModal', () => ({
@@ -197,6 +236,24 @@ describe('Connections SQLite database action', () => {
         });
     });
 
+    it('does not open the created database after Add supersedes the pending reload', async () => {
+        render(<Connections />);
+        let finish!: () => void;
+        mocks.loadConnections.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        fireEvent.click(screen.getByText('connections.newSqliteDatabase.menuLabel'));
+        await waitFor(() => expect(mocks.loadConnections).toHaveBeenCalledTimes(2));
+        fireEvent.click(screen.getByText('connections.createFirst'));
+        expect(await screen.findByText('close-editor')).toBeInTheDocument();
+        await act(async () => finish());
+        expect(mocks.connect).not.toHaveBeenCalled();
+        expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+
     it('also exposes the action in the add-connection menu', () => {
         render(<Connections />);
 
@@ -227,6 +284,174 @@ describe('Connections SQLite database action', () => {
         rerender(<Connections />);
         expect(invoke).not.toHaveBeenCalledWith('get_last_open_connections');
         expect(mocks.connect).not.toHaveBeenCalled();
+    });
+
+    it('keeps the editor when startup restoration finishes after Add', async () => {
+        mocks.connections = [sqliteConnection];
+        mocks.settings.autoConnectLastConnection = true;
+        vi.mocked(invoke).mockImplementation(async (cmd) =>
+            cmd === 'get_last_open_connections' ? ['sqlite-1'] : 'sqlite-1',
+        );
+        let finish!: () => void;
+        mocks.connect.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        render(<Connections />);
+        await waitFor(() =>
+            expect(mocks.connect).toHaveBeenCalledWith('sqlite-1', {activate: true}),
+        );
+        fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
+        await act(async () => finish());
+        expect(await screen.findByText('close-editor')).toBeInTheDocument();
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        vi.mocked(invoke).mockReset();
+    });
+});
+
+describe('Connecting without a saved password', () => {
+    const params = {driver: 'postgresql', database: 'orders', username: 'demo'};
+    const denied = 'FATAL: password authentication failed for user "demo"';
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.settings.autoConnectLastConnection = false;
+        mocks.drivers = [
+            {
+                id: 'postgresql',
+                name: 'PostgreSQL',
+                capabilities: {sql_dialect: 'postgres'},
+            } as PluginManifest,
+        ];
+        mocks.connections = [{id: 'orders', name: 'Orders', params}];
+        mocks.connect.mockResolvedValue(undefined);
+    });
+    afterEach(() => {
+        mocks.drivers = [];
+        mocks.locationState = null;
+        mocks.locationKey = 'initial';
+        mocks.capabilities = STANDALONE_CONNECTION_CAPABILITIES;
+    });
+    function openOrders() {
+        render(<Connections />);
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+    }
+    it('refreshes after credential entry and waits for an explicit connection request', async () => {
+        mocks.connect.mockRejectedValueOnce(new Error(denied));
+        openOrders();
+        fireEvent.click(await screen.findByText('save-password'));
+        await waitFor(() => expect(mocks.loadConnections).toHaveBeenCalled());
+        expect(mocks.connect).toHaveBeenCalledTimes(1);
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+        await waitFor(() =>
+            expect(mocks.navigate).toHaveBeenCalledWith('/connections/orders/editor'),
+        );
+        expect(mocks.connect.mock.calls).toEqual([['orders'], ['orders']]);
+    });
+    it('opens a trust connection without prompting', async () => {
+        openOrders();
+        await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+        expect(screen.queryByText('save-password')).toBeNull();
+    });
+    it('opens a fresh connection from the menu during password recovery', async () => {
+        mocks.connect.mockRejectedValueOnce(new Error(denied));
+        const {rerender} = render(<Connections />);
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+        expect(await screen.findByText('save-password')).toHaveAttribute('data-id', 'orders');
+        mocks.locationState = {openNew: true};
+        mocks.locationKey = 'new-from-menu';
+        rerender(<Connections />);
+        expect(await screen.findByText('close-editor')).not.toHaveAttribute('data-id');
+        expect(screen.queryByText('save-password')).toBeNull();
+    });
+    it('opens once per route request and supersedes the previous connection attempt', async () => {
+        let finish!: () => void;
+        mocks.connect.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        const {rerender} = render(<Connections />);
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="orders"]')!);
+        mocks.locationState = {openNew: true};
+        mocks.locationKey = 'new-1';
+        rerender(<Connections />);
+        fireEvent.click(await screen.findByText('close-editor'));
+        await act(async () => finish());
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(screen.queryByText('close-editor')).toBeNull();
+        mocks.locationKey = 'new-2';
+        rerender(<Connections />);
+        expect(await screen.findByText('close-editor')).toBeInTheDocument();
+    });
+    it('keeps the newer password draft when an older attempt fails late', async () => {
+        let fail!: (error: Error) => void;
+        mocks.connections.push({id: 'reports', name: 'Reports', params});
+        mocks.connect
+            .mockImplementationOnce(
+                () =>
+                    new Promise((_, reject) => {
+                        fail = reject;
+                    }),
+            )
+            .mockRejectedValueOnce(new Error(denied));
+        openOrders();
+        fireEvent.doubleClick(document.querySelector('[data-connection-id="reports"]')!);
+        expect(await screen.findByText('save-password')).toHaveAttribute('data-id', 'reports');
+        await act(async () => fail(new Error(denied)));
+        expect(screen.getByText('save-password')).toHaveAttribute('data-id', 'reports');
+    });
+    it.each(['open', 'closed'])(
+        'ignores a late failure after a manual editor is %s',
+        async (state) => {
+            let fail!: (error: Error) => void;
+            mocks.connect.mockImplementationOnce(
+                () =>
+                    new Promise((_, reject) => {
+                        fail = reject;
+                    }),
+            );
+            openOrders();
+            fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
+            const close = await screen.findByText('close-editor');
+            if (state === 'closed') fireEvent.click(close);
+            await act(async () => fail(new Error(denied)));
+            expect(screen.queryByText('save-password')).toBeNull();
+            expect(screen.queryByText('connections.failConnect')).toBeNull();
+        },
+    );
+    it('does not navigate on late success after opening and closing an editor', async () => {
+        let finish!: () => void;
+        mocks.connect.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finish = resolve;
+                }),
+        );
+        openOrders();
+        fireEvent.click(screen.getAllByText('connections.addConnection')[0]);
+        fireEvent.click(await screen.findByText('close-editor'));
+        await act(async () => finish());
+        expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+    it.each([
+        ['redacted password', {has_inline_password: true}, denied],
+        ['socket', {unix_socket_path: '/tmp/.s.PGSQL.5432'}, denied],
+        ['profile', {credential_profile_id: 'profile'}, denied],
+        ['keychain', {save_in_keychain: true}, denied],
+        ['network', {}, 'connection refused'],
+        ['tunnel', {}, 'SSH password authentication failed'],
+        ['managed', {}, denied],
+    ] as const)('leaves %s failures in the error banner', async (kind, extra, message) => {
+        mocks.connections[0].params = {...params, ...extra};
+        if (kind === 'managed') mocks.capabilities = {...mocks.capabilities, canUpdate: false};
+        mocks.connect.mockRejectedValueOnce(new Error(message));
+        openOrders();
+        expect(await screen.findByText('connections.failConnect')).toBeInTheDocument();
+        expect(screen.queryByText('save-password')).toBeNull();
     });
 });
 

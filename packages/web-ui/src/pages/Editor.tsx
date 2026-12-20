@@ -26,6 +26,7 @@ import {
 import {onActivationKey, isTypingTarget} from '@/utils/keyboardEvents';
 import {
     formatResultForExport,
+    defaultExportScope,
     hasUnloadedRows,
     resolveExportScope,
     type ExportScope,
@@ -142,7 +143,7 @@ import {buildFixQueryPrompt} from '@/utils/aiFixPrompt';
 import {PageIndicator} from '@/components/ui/PageIndicator';
 import {PageSizeSelector} from '@/components/ui/PageSizeSelector';
 import {LazyResultChart} from '@/components/ui/LazyResultChart';
-import {totalPageCount} from '@/utils/pagination';
+import {loadedRowRange, totalPageCount} from '@/utils/pagination';
 import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchSnapshot';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {LazyResultMap} from '@/components/ui/LazyResultMap';
@@ -222,6 +223,7 @@ import {NotebookView} from '@/components/notebook/NotebookView';
 import {UserManagementView} from '@/components/users/UserManagementView';
 import {ServerSessionsView} from '@/components/sessions/ServerSessionsView';
 import {supportsServerSessionBlockingChains} from '@/utils/blockingChains';
+import {supportsServerSessionCancel} from '@/utils/serverSessions';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
@@ -677,7 +679,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const [showNewRowModal, setShowNewRowModal] = useState(false);
     const [exportMenuOpen, setExportMenuOpen] = useState(false);
     const [exportScopeChoice, setExportScopeChoice] = useState<{
-        target: string;
+        result: WeakRef<QueryResult>;
         scope: ExportScope;
     } | null>(null);
     const [isSaveMenuOpen, setIsSaveMenuOpen] = useState(false);
@@ -1061,12 +1063,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const canStreamActiveResult = !pinnedExportResult && !activeResultEntry?.fromResultSets;
     const showExportScope =
         !!activeExportResult && canStreamActiveResult && hasUnloadedRows(activeExportResult);
-    // The scope choice belongs to the tab and result it was made on. Anywhere
-    // else the export falls back to "All rows", so a "Current results" pick
-    // never silently truncates another result's export.
-    const exportScopeTarget = `${activeTab?.id ?? ''}:${activeResultEntry?.id ?? ''}`;
-    const exportScope: ExportScope =
-        exportScopeChoice?.target === exportScopeTarget ? exportScopeChoice.scope : 'all';
+    // The scope choice belongs to the result it was made on, the same object.
+    // A new run, page or refresh shows another result, which starts on its own
+    // default: a "Current results" pick never silently truncates another
+    // result's export, and an "All rows" pick never re-runs another statement.
+    // The result is held weakly, so an old choice does not keep its rows alive.
+    const exportScope: ExportScope = !activeExportResult
+        ? 'all'
+        : exportScopeChoice !== null && exportScopeChoice.result.deref() === activeExportResult
+          ? exportScopeChoice.scope
+          : defaultExportScope(activeExportResult);
 
     const activeTabFlatDatabase = isMultiDb
         ? resolveFlatMultiDbTabDatabase(activeTab, selectedDatabases)
@@ -1262,6 +1268,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Last executed SQL per tab — used to preserve the loaded row count across
     // pagination of the SAME query while resetting it when the query changes.
     const lastRunQueryRef = useRef<Record<string, string>>({});
+    // Database/schema the tab's foreign keys were last loaded for.
+    const fkNamespaceRef = useRef<Record<string, string>>({});
     // Bumped on every runQuery call per tab so a slower, earlier run's async
     // fetchPkColumn response can detect it's stale (e.g. cursor-driven runs on
     // two different statements/tables in quick succession) and skip applying
@@ -2145,7 +2153,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               }
                             : res;
 
+                    const fkNamespace = `${currentTab?.database ?? ''}\u0000${schema ?? ''}`;
+                    const previousFkNamespace = fkNamespaceRef.current[targetTabId];
+                    const namespaceChanged =
+                        previousFkNamespace !== undefined && previousFkNamespace !== fkNamespace;
                     if (!isStaleRun) {
+                        fkNamespaceRef.current[targetTabId] = fkNamespace;
                         updateTab(targetTabId, (tab) =>
                             backgroundRefresh && !canApplyRefresh(tab)
                                 ? {}
@@ -2154,6 +2167,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                       executionTime: end - start,
                                       isLoading: false,
                                       activeTable: tableName || null,
+                                      // FKs belong to the previous table until its metadata loads.
+                                      ...(tab.activeTable !== (tableName || null) ||
+                                      namespaceChanged
+                                          ? {foreignKeys: []}
+                                          : {}),
                                       // A manual Refresh keeps the grid in place, but the indexes
                                       // may now point at different records, so drop the selection.
                                       ...(backgroundRefresh && tab.selectedRows?.length
@@ -2162,7 +2180,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                   },
                         );
 
-                        if (tableName && !backgroundRefresh) {
+                        const fksCleared =
+                            targetTab?.activeTable !== (tableName || null) || namespaceChanged;
+                        if (tableName && (!backgroundRefresh || fksCleared)) {
+                            // Also refetch when a background refresh cleared the FKs, so the
+                            // indicators come back without a manual run.
                             // Fetch column metadata in the background; tab updates when ready
                             fetchPkColumn(
                                 tableName,
@@ -7158,7 +7180,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 aria-checked={exportScope === scope}
                                                 onClick={() =>
                                                     setExportScopeChoice({
-                                                        target: exportScopeTarget,
+                                                        result: new WeakRef(activeExportResult),
                                                         scope,
                                                     })
                                                 }
@@ -7336,6 +7358,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 connectionId={tab.connectionId}
                                 isActive={isActive}
                                 readOnly={driverReadonly || tabConnectionReadOnly}
+                                supportsCancel={supportsServerSessionCancel(activeCapabilities)}
                                 supportsBlockingChains={supportsServerSessionBlockingChains(
                                     activeCapabilities,
                                 )}
@@ -7785,9 +7808,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     <div className="@container min-w-0 p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
                                         <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                                             <span className="truncate whitespace-nowrap">
-                                                {t('editor.rowsRetrieved', {
-                                                    count: activeTab.result.rows.length,
-                                                })}
+                                                {(() => {
+                                                    const pg = activeTab.result.pagination;
+                                                    const range = pg
+                                                        ? loadedRowRange(
+                                                              pg.page,
+                                                              pg.page_size,
+                                                              activeTab.result.rows.length,
+                                                          )
+                                                        : null;
+                                                    if (!range) {
+                                                        return t('editor.rowsRetrieved', {
+                                                            count: activeTab.result.rows.length,
+                                                        });
+                                                    }
+                                                    const from = range.from.toLocaleString();
+                                                    const to = range.to.toLocaleString();
+                                                    return pg!.total_rows === null
+                                                        ? t('editor.rowsRange', {from, to})
+                                                        : t('editor.rowsRangeOf', {
+                                                              from,
+                                                              to,
+                                                              total: pg!.total_rows.toLocaleString(),
+                                                          });
+                                                })()}
                                                 {activeTab.result.columns.length > 0 && (
                                                     <span className="hidden @[400px]:inline text-muted">
                                                         {' · '}

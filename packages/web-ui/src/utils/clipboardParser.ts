@@ -79,6 +79,12 @@ function parseTsv(text: string): string[][] {
     const rows: string[][] = [];
     let cells: string[] = [];
     let current = '';
+    let quotedField = false;
+    const finishField = () => {
+        cells.push(quotedField ? current : current.trim());
+        current = '';
+        quotedField = false;
+    };
     // Strip only surrounding line breaks: a leading or trailing tab is an empty
     // cell (a range copied with an empty top-left cell starts with one), and
     // trimming it would shift that row's cells one column to the left.
@@ -87,22 +93,21 @@ function parseTsv(text: string): string[][] {
         const ch = input[i];
         const quoted = ch === '"' && current === '' ? readQuotedTsvField(input, i) : null;
         if (quoted) {
+            quotedField = true;
             current = quoted.text;
             i = quoted.end - 1;
         } else if (ch === '\t') {
-            cells.push(current.trim());
-            current = '';
+            finishField();
         } else if (ch === '\n' || ch === '\r') {
             if (ch === '\r' && input[i + 1] === '\n') i++;
-            cells.push(current.trim());
+            finishField();
             rows.push(cells);
             cells = [];
-            current = '';
         } else {
             current += ch;
         }
     }
-    cells.push(current.trim());
+    finishField();
     rows.push(cells);
     return rows;
 }
@@ -139,30 +144,44 @@ function parseCsv(text: string): string[][] {
     let cells: string[] = [];
     let current = '';
     let inQuotes = false;
+    let quotedField = false;
+    const finishField = () => {
+        cells.push(quotedField ? current : current.trim());
+        current = '';
+        quotedField = false;
+    };
     // Keep quote state across physical lines: a quoted newline is cell data.
     for (let i = 0; i < input.length; i++) {
         const ch = input[i];
-        if (ch === '"' && (inQuotes || current.trim() === '')) {
-            if (inQuotes && input[i + 1] === '"') {
+        if (ch === '"' && !quotedField && current.trim() === '') {
+            current = ''; // Discard padding before the opening quote only.
+            quotedField = true;
+            inQuotes = true;
+        } else if (ch === '"' && inQuotes) {
+            if (input[i + 1] === '"') {
                 current += '"';
                 i++;
-            } else inQuotes = !inQuotes;
+            } else inQuotes = false;
         } else if (ch === separator && !inQuotes) {
-            cells.push(current.trim());
-            current = '';
+            finishField();
         } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
             if (ch === '\r' && input[i + 1] === '\n') i++;
-            cells.push(current.trim());
+            finishField();
             rows.push(cells);
             cells = [];
-            current = '';
-        } else {
+        } else if (inQuotes || !quotedField || ch.trim() !== '') {
             current += ch;
         }
     }
-    cells.push(current.trim());
+    finishField();
     rows.push(cells);
     return rows;
+}
+
+function nonEmptyRows(rows: string[][], format: ClipboardFormat): string[][] {
+    // CSV and TSV parsers already trimmed unquoted fields. Remaining whitespace is data.
+    const delimited = format === 'csv' || format === 'tsv';
+    return rows.filter((row) => row.some((cell) => (delimited ? cell : cell.trim()) !== ''));
 }
 
 function jsonRowFields(row: Node): Record<string, Node> {
@@ -404,7 +423,7 @@ export function parseClipboardText(
     }
 
     const before = rawRows.length;
-    rawRows = rawRows.filter((r) => r.some((c) => c.trim() !== ''));
+    rawRows = nonEmptyRows(rawRows, format);
     const skipped = before - rawRows.length;
     if (skipped > 0) warnings.push(`${skipped} empty rows skipped`);
 
@@ -502,7 +521,7 @@ export function reParseWithHeaderOption(
             .split('\n')
             .map((l) => [l.trim()]);
 
-    rawRows = rawRows.filter((r) => r.some((c) => c.trim() !== ''));
+    rawRows = nonEmptyRows(rawRows, format);
     if (rawRows.length === 0) return {...existingParsed, headers: [], rows: [], rowCount: 0};
 
     rawRows = normalizeRows(rawRows);

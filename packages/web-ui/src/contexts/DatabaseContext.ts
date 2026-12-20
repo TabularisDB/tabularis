@@ -70,6 +70,8 @@ export interface SavedConnection {
         unix_socket_path?: string;
         username?: string;
         password?: string;
+        /** The response omitted an existing non-empty password. */
+        has_inline_password?: boolean;
         /** Shared credential profile supplying the username and password. */
         credential_profile_id?: string;
         ssh_enabled?: boolean;
@@ -102,6 +104,10 @@ export interface SavedConnection {
     environment?: 'development' | 'staging' | 'production';
     /** Set on administrator-provisioned connections; absent means false. */
     managed?: boolean;
+    /** Source that owns this connection, e.g. `"team-share"`. Its credentials
+     * then live with that source, not on this machine, and are only usable
+     * while it is unlocked. Unrelated to `managed`. */
+    managed_by?: string;
 }
 
 export interface ConnectionGroup {

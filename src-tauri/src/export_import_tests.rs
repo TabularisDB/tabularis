@@ -40,8 +40,10 @@ mod tests {
                 tag_ids: None,
                 environment: None,
                 managed: false,
+                managed_by: None,
             }],
             ssh_connections: vec![SshConnection {
+                managed_by: None,
                 id: "ssh1".to_string(),
                 name: "Test SSH".to_string(),
                 host: "remote".to_string(),
@@ -116,6 +118,7 @@ mod tests {
                 tag_ids: None,
                 environment: None,
                 managed: false,
+                managed_by: None,
             }],
             ssh_connections: vec![],
             k8s_connections: vec![],

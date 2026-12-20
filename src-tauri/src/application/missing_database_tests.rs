@@ -90,6 +90,7 @@ fn save_as(runtime: &RuntimeContext, id: &str, database: DatabaseSelection) {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     };
     crate::persistence::save_connections_file(
         &runtime.paths.connections_file(),
@@ -346,6 +347,7 @@ fn save_sqlite(runtime: &RuntimeContext, database: &str) {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     };
     crate::persistence::save_connections_file(
         &runtime.paths.connections_file(),

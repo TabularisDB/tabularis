@@ -97,6 +97,7 @@ import type {
 } from '@/types/themeCatalog';
 import type {ThemeRegistryPlugin, ThemeRegistrySnapshot} from '@/utils/themeDiscovery';
 import type {StorageLocationInfo, StorageLocationInspection} from '@/utils/storageLocation';
+import type {TeamShareStatus} from '@/utils/teamShare';
 
 export type AuthorizationLevel = 'session' | 'database' | 'sensitive' | 'local-admin';
 
@@ -317,6 +318,8 @@ export interface SaveConnectionRequest {
 
 export interface UpdateConnectionRequest extends SaveConnectionRequest {
     id: string;
+    /** Redacted snapshot from the list when recovering a missing password. */
+    expectedConnection?: SavedConnection;
 }
 
 interface ConnectionIdRequest {
@@ -1820,6 +1823,28 @@ export interface CommandMap {
     >;
     reset_storage_location: CommandDefinition<undefined, StorageLocationInfo, 'local-admin'>;
     get_app_data_dir: CommandDefinition<undefined, string, 'local-admin'>;
+
+    /** Team share: selected connections and their credentials in a vault on a shared folder. */
+    get_team_share_status: CommandDefinition<undefined, TeamShareStatus, 'local-admin'>;
+    /** `path` is a host folder; browsers may only use server file browser roots. */
+    setup_team_share: CommandDefinition<
+        {path: string; masterPassword: string},
+        TeamShareStatus,
+        'local-admin'
+    >;
+    unlock_team_share: CommandDefinition<{masterPassword: string}, TeamShareStatus, 'local-admin'>;
+    lock_team_share: CommandDefinition<undefined, TeamShareStatus, 'local-admin'>;
+    sync_team_share: CommandDefinition<undefined, TeamShareStatus, 'local-admin'>;
+    disable_team_share: CommandDefinition<
+        {keepConnections: boolean},
+        TeamShareStatus,
+        'local-admin'
+    >;
+    set_connections_shared: CommandDefinition<
+        {connectionIds: string[]; shared: boolean},
+        TeamShareStatus,
+        'local-admin'
+    >;
 
     /** Paths are host paths; browsers may only use server file browser roots. */
     read_sql_file: CommandDefinition<{path: string}, string, 'local-admin'>;

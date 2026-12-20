@@ -384,6 +384,41 @@ describe('DataGrid layout', () => {
         expect(tooltips[1]).not.toHaveClass('left-0');
         expect(tooltips[1]).toHaveTextContent('Customer display name');
     });
+
+    it('refreshes the last header tooltip alignment when the layout is toggled', () => {
+        const props = {
+            columns: ['id', 'name'],
+            data: [[1, 'Alice']],
+            columnMetadata: [
+                {
+                    name: 'id',
+                    data_type: 'integer',
+                    is_pk: true,
+                    is_nullable: false,
+                    is_auto_increment: false,
+                },
+                {
+                    name: 'name',
+                    data_type: 'text',
+                    is_pk: false,
+                    is_nullable: false,
+                    is_auto_increment: false,
+                    comment: 'Customer display name',
+                },
+            ],
+            selectedRows: new Set<number>(),
+            onSelectionChange: vi.fn(),
+            readonly: true,
+        };
+        const {container, rerender} = render(<DataGrid {...props} />);
+        const lastTooltip = () =>
+            Array.from(container.querySelectorAll('[role="tooltip"]')).find((el) =>
+                el.textContent?.includes('Customer display name'),
+            );
+        expect(lastTooltip()).toHaveClass('right-0');
+        rerender(<DataGrid {...props} transposed />);
+        expect(lastTooltip()).not.toHaveClass('right-0');
+    });
 });
 
 describe('DataGrid NULL display (#1300)', () => {
@@ -5544,7 +5579,12 @@ describe('DataGrid touch actions (#1587)', () => {
             expect(cell(container, 1, 1)).toBeNull();
             expect(cell(container, 1, 2)).toHaveClass('ring-2');
             expect(cell(container, 1, 2)).toHaveTextContent('Pending Bob');
-            expect(scrollToIndexMock).toHaveBeenLastCalledWith(1, {align: 'auto'});
+            await waitFor(() =>
+                expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(
+                    cell(container, 1, 2),
+                ),
+            );
+            expect(scrollToIndexMock).not.toHaveBeenCalled();
 
             tap(screen.getByRole('button', {name: 'dataGrid.copyCell'}));
             await waitFor(() => expect(writeText).toHaveBeenCalledWith('Bob'));

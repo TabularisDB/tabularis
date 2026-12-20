@@ -187,6 +187,7 @@ fn parse_connection(dict: &plist::Dictionary, group_name: Option<&str>) -> Impor
         ssl: parse_ssl(dict),
         group_name: group_name.map(|s| s.to_string()),
         warnings: Vec::new(),
+        unix_socket_path: None,
     }
 }
 
