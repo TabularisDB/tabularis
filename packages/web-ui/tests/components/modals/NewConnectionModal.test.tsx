@@ -256,6 +256,26 @@ vi.mock('@/hooks/useDrivers', () => ({
                     connection_string: true,
                 },
             },
+            {
+                // A cloud plugin that needs no host, as Firestore does.
+                id: 'firestore',
+                name: 'Firestore',
+                version: '1.0.0',
+                is_builtin: false,
+                capabilities: {
+                    file_based: false,
+                    folder_based: false,
+                    no_connection_required: true,
+                },
+            },
+            {
+                // A plugin that opens a local folder.
+                id: 'csv-folder',
+                name: 'CSV Folder',
+                version: '1.0.0',
+                is_builtin: false,
+                capabilities: {file_based: false, folder_based: true},
+            },
         ],
         allDrivers: [],
         installedPlugins: [],
@@ -823,6 +843,33 @@ describe('NewConnectionModal layout', () => {
             );
         });
     });
+
+    it.each(['postgresql', 'surrealdb', 'redis'])(
+        'offers the tunnel routes on the General tab for the %s network plugin',
+        async (driver) => {
+            vi.mocked(invoke).mockImplementation(async (command) =>
+                ['list_databases', 'list_connection_tags'].includes(String(command)) ? [] : 'ok',
+            );
+            renderModal(createInitialConnection({driver, host: 'db.internal', username: 'u'}));
+
+            fireEvent.click(await screen.findByRole('radio', {name: 'SSH'}));
+            expect(screen.getByText('newConnection.createInlineSsh')).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
+            expect(screen.getByRole('radio', {name: 'SSH'})).not.toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
+        },
+    );
+
+    it.each(['firestore', 'csv-folder', 'sqlite'])(
+        'shows no tunnel routes for the %s driver, which has no network endpoint',
+        async (driver) => {
+            renderModal(createInitialConnection({driver}));
+
+            expect(await screen.findByTestId('modal')).toBeInTheDocument();
+            expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
+            expect(screen.queryByRole('radio', {name: 'SSH'})).not.toBeInTheDocument();
+        },
+    );
 
     it('keeps the dialog shell at a stable viewport-bounded height', () => {
         const {container} = renderModal();
@@ -3259,6 +3306,7 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(screen.queryByRole('button', {name: 'environment.label'})).not.toBeInTheDocument();
         expect(screen.queryByPlaceholderText('localhost')).not.toBeInTheDocument();
         expect(screen.queryByText('newConnection.connectionString')).not.toBeInTheDocument();
+        expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
         expect(
             screen.queryByRole('button', {name: 'newConnection.general'}),
         ).not.toBeInTheDocument();
@@ -3352,6 +3400,7 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(screen.queryByPlaceholderText('localhost')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'SSL'})).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'SSH'})).not.toBeInTheDocument();
+        expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
         expect(
             screen.queryByRole('button', {name: 'newConnection.testConnection'}),
         ).not.toBeInTheDocument();
