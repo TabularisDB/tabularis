@@ -167,6 +167,36 @@ describe('sql utils', () => {
     });
 
     describe('extractTableName', () => {
+        it.each([
+            ['SELECT * FROM orders', 'orders'],
+            ['SELECT * FROM 订单', '订单'],
+            ['SELECT * FROM пользователи', 'пользователи'],
+            ['SELECT * FROM café', 'café'],
+            ['SELECT * FROM usuários WHERE id = 1', 'usuários'],
+            ['SELECT * FROM `café`', 'café'],
+        ])('should read a non-ASCII table name: %s', (sql, expected) => {
+            expect(extractTableName(sql)).toBe(expected);
+        });
+
+        it.each([
+            ['SELECT id, EXTRACT(YEAR FROM created_at) AS y FROM orders', 'orders'],
+            ['SELECT id, SUBSTRING(name FROM 2 FOR 3) AS s FROM customers', 'customers'],
+            ["SELECT id, TRIM(LEADING '0' FROM code) AS c FROM items", 'items'],
+            ["SELECT id, 'imported from legacy' AS note FROM customers", 'customers'],
+            ["SELECT id, name FROM customers WHERE note LIKE '%join%'", 'customers'],
+            ["SELECT id FROM t WHERE label = 'count(*)'", 't'],
+            ["SELECT id FROM t WHERE label = 'it''s from x'", 't'],
+            ['SELECT id /* from hidden */ FROM t -- from other', 't'],
+        ])('should use only the top-level FROM: %s', (sql, expected) => {
+            expect(extractTableName(sql)).toBe(expected);
+        });
+
+        it('should still return null when a keyword is outside strings', () => {
+            expect(extractTableName("SELECT * FROM a JOIN b ON a.id = b.id WHERE x = 'y'")).toBeNull();
+            expect(extractTableName('SELECT * FROM (SELECT 1) t')).toBeNull();
+            expect(extractTableName('SELECT EXTRACT(YEAR FROM d) AS y')).toBeNull();
+        });
+
         it('should extract table name from simple SELECT', () => {
             expect(extractTableName('SELECT * FROM users')).toBe('users');
             expect(extractTableName('select * from "users"')).toBe('users');

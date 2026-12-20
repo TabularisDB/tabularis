@@ -322,12 +322,8 @@ export function statementLabel(query: string): string {
  * Returns null for aggregate queries (COUNT, SUM, etc.) since they don't return table rows.
  */
 export function extractTableName(sql: string, expectedSchema?: string | null): string | null {
-    // Remove comments and normalize whitespace
-    const cleaned = sql
-        .replace(/--[^\n]*/g, '') // Remove line comments
-        .replace(/\/\*[\s\S]*?\*\//g, '') // Remove block comments
-        .replace(/\s+/g, ' ') // Normalize whitespace
-        .trim();
+    const {blanked, masked, depths} = maskSqlForTableLookup(sql);
+    const cleaned = masked.replace(/\s+/g, ' ').trim();
 
     // Check if it's a SELECT query
     if (!/^\s*SELECT\s+/i.test(cleaned)) {
@@ -359,16 +355,25 @@ export function extractTableName(sql: string, expectedSchema?: string | null): s
         return null;
     }
 
-    // Subquery in FROM clause (derived table)
-    if (/\bFROM\s*\(/i.test(cleaned)) {
-        return null;
+    // Only a FROM at the top level of the statement names the table; a FROM
+    // inside a function call such as EXTRACT(YEAR FROM x) does not.
+    const fromRe = /(?<![\p{L}\p{N}_$])FROM(?![\p{L}\p{N}_$])/giu;
+    let fromEnd = -1;
+    for (const m of masked.matchAll(fromRe)) {
+        if (depths[m.index] === 0) {
+            fromEnd = m.index + m[0].length;
+            break;
+        }
     }
+    if (fromEnd < 0) return null;
 
     // Match an optionally schema-qualified identifier. Each identifier can be
     // quoted independently, for example `Ops`.`Addresses` or Ops.Addresses.
-    const fromMatch = cleaned.match(
-        /\bFROM\s+(?:(?:`([^`]+)`|"([^"]+)"|'([^']+)'|([\w$]+))\s*\.\s*)?(?:`([^`]+)`|"([^"]+)"|'([^']+)'|([\w$]+))/i,
-    );
+    // Unquoted names may contain any Unicode letter or digit.
+    const nameRe =
+        /\s+(?:(?:`([^`]+)`|"([^"]+)"|'([^']+)'|([\p{L}\p{N}_$]+))\s*\.\s*)?(?:`([^`]+)`|"([^"]+)"|'([^']+)'|([\p{L}\p{N}_$]+))/uy;
+    nameRe.lastIndex = fromEnd;
+    const fromMatch = nameRe.exec(blanked);
     if (!fromMatch) return null;
 
     const schema = fromMatch[1] ?? fromMatch[2] ?? fromMatch[3] ?? fromMatch[4];
@@ -378,4 +383,89 @@ export function extractTableName(sql: string, expectedSchema?: string | null): s
     if (schema && schema !== expectedSchema) return null;
 
     return table;
+}
+
+/**
+ * Scans `sql` once and returns three strings of the same length:
+ * - `blanked`: comments replaced by spaces;
+ * - `masked`: additionally, the contents of string literals and quoted
+ *   identifiers replaced by `x`, so keywords inside them are never matched;
+ * - `depths`: the parenthesis depth at each character of `masked`.
+ */
+function maskSqlForTableLookup(sql: string): {blanked: string; masked: string; depths: number[]} {
+    const blanked: string[] = [];
+    const masked: string[] = [];
+    const depths: number[] = [];
+    let depth = 0;
+    let i = 0;
+    const n = sql.length;
+
+    const push = (b: string, m: string) => {
+        blanked.push(b);
+        masked.push(m);
+        depths.push(depth);
+    };
+
+    while (i < n) {
+        const ch = sql[i];
+        const next = sql[i + 1];
+
+        if (ch === '-' && next === '-') {
+            while (i < n && sql[i] !== '\n') {
+                push(' ', ' ');
+                i += 1;
+            }
+            continue;
+        }
+
+        if (ch === '/' && next === '*') {
+            const end = sql.indexOf('*/', i + 2);
+            const stop = end === -1 ? n : end + 2;
+            for (; i < stop; i += 1) push(' ', ' ');
+            continue;
+        }
+
+        if (ch === "'" || ch === '"' || ch === '`') {
+            push(ch, ch);
+            i += 1;
+            while (i < n) {
+                if (sql[i] === ch) {
+                    // A doubled quote is an escaped quote inside the literal.
+                    if (sql[i + 1] === ch) {
+                        push(ch, 'x');
+                        push(ch, 'x');
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                push(sql[i], 'x');
+                i += 1;
+            }
+            if (i < n) {
+                push(ch, ch);
+                i += 1;
+            }
+            continue;
+        }
+
+        if (ch === '(') {
+            push(ch, ch);
+            depth += 1;
+            i += 1;
+            continue;
+        }
+
+        if (ch === ')') {
+            depth = Math.max(0, depth - 1);
+            push(ch, ch);
+            i += 1;
+            continue;
+        }
+
+        push(ch, ch);
+        i += 1;
+    }
+
+    return {blanked: blanked.join(''), masked: masked.join(''), depths};
 }
