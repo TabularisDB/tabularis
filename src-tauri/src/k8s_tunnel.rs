@@ -37,6 +37,29 @@ pub struct K8sTunnelKey {
     port: u16,
     kubectl: command::KubectlSelection,
     kubeconfig: command::KubeconfigSelection,
+    proxy: Option<String>,
+}
+
+/// Where kubectl runs for discovery and tests: on this machine (optionally
+/// through a proxy) or on an SSH host.
+pub trait Kubectl {
+    /// kubectl's stdout, or `failure_context` with its stderr.
+    fn run(&self, args: &[&str], failure_context: &str) -> Result<String, String>;
+
+    fn verify(&self) -> Result<(), String> {
+        self.run(
+            &["version", "--client"],
+            "kubectl version check failed. Please verify your kubectl installation",
+        )
+        .map(|_| ())
+    }
+}
+
+impl Kubectl for K8sCommandOptions {
+    fn run(&self, args: &[&str], failure_context: &str) -> Result<String, String> {
+        command::run_kubectl(args, self, failure_context)
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
 }
 
 pub static TUNNELS: OnceLock<Mutex<HashMap<K8sTunnelKey, K8sTunnel>>> = OnceLock::new();
@@ -174,7 +197,7 @@ impl K8sTunnel {
         );
 
         // Verify kubectl is available
-        Self::verify_kubectl(options)?;
+        options.verify()?;
 
         // Require the previous local port when replacing a dead tunnel so
         // cached pools never point at a different endpoint after a respawn.
@@ -331,16 +354,6 @@ impl K8sTunnel {
             Err(_) => false,
         }
     }
-
-    /// Check that kubectl is available.
-    fn verify_kubectl(options: &K8sCommandOptions) -> Result<(), String> {
-        command::run_kubectl(
-            &["version", "--client"],
-            options,
-            "kubectl version check failed. Please verify your kubectl installation",
-        )
-        .map(|_| ())
-    }
 }
 
 /// Build a deterministic, collision-safe tunnel map key from K8s parameters
@@ -362,6 +375,7 @@ pub fn build_tunnel_key(
         port,
         kubectl: options.kubectl_selection(),
         kubeconfig: options.kubeconfig_selection(),
+        proxy: options.proxy_url().map(str::to_string),
     }
 }
 
@@ -369,16 +383,16 @@ pub fn build_tunnel_key(
 pub fn test_k8s_connection(
     context: &str,
     namespace: &str,
-    options: &K8sCommandOptions,
+    kubectl: &dyn Kubectl,
 ) -> Result<String, String> {
     eprintln!(
         "[K8s Test] Testing connection: context={}, namespace={}",
         context, namespace
     );
 
-    K8sTunnel::verify_kubectl(options)?;
+    kubectl.verify()?;
 
-    let output = command::run_kubectl(
+    let stdout = kubectl.run(
         &[
             "--context",
             context,
@@ -388,11 +402,10 @@ pub fn test_k8s_connection(
             "-o",
             "name",
         ],
-        options,
         "K8s connection test failed",
     )?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stdout = stdout.trim().to_string();
     eprintln!("[K8s Test] Connection successful: {}", stdout);
     Ok(format!(
         "Kubernetes connection to context '{}' namespace '{}' verified successfully!",
@@ -401,31 +414,25 @@ pub fn test_k8s_connection(
 }
 
 /// List available kubectl contexts from kubeconfig.
-pub fn get_k8s_contexts(options: &K8sCommandOptions) -> Result<Vec<String>, String> {
-    let output = command::run_kubectl(
+pub fn get_k8s_contexts(kubectl: &dyn Kubectl) -> Result<Vec<String>, String> {
+    let output = kubectl.run(
         &["config", "get-contexts", "-o", "name"],
-        options,
         "Failed to list K8s contexts",
     )?;
 
-    let contexts = parse_lines(&String::from_utf8_lossy(&output.stdout));
+    let contexts = parse_lines(&output);
     eprintln!("[K8s Discovery] Found {} contexts", contexts.len());
     Ok(contexts)
 }
 
 /// List namespaces in a given kubectl context.
-pub fn get_k8s_namespaces(
-    context: &str,
-    options: &K8sCommandOptions,
-) -> Result<Vec<String>, String> {
-    let output = command::run_kubectl(
+pub fn get_k8s_namespaces(context: &str, kubectl: &dyn Kubectl) -> Result<Vec<String>, String> {
+    let output = kubectl.run(
         &["--context", context, "get", "namespaces", "-o", "name"],
-        options,
         &format!("Failed to list namespaces in context '{}'", context),
     )?;
 
-    let namespaces =
-        parse_lines_with_prefix(&String::from_utf8_lossy(&output.stdout), "namespace/");
+    let namespaces = parse_lines_with_prefix(&output, "namespace/");
     eprintln!(
         "[K8s Discovery] Found {} namespaces in context '{}'",
         namespaces.len(),
@@ -443,7 +450,7 @@ pub fn get_k8s_resources(
     context: &str,
     namespace: &str,
     resource_type: &str,
-    options: &K8sCommandOptions,
+    kubectl: &dyn Kubectl,
 ) -> Result<Vec<String>, String> {
     if !RESOURCE_TYPES.contains(&resource_type) {
         return Err(format!(
@@ -460,7 +467,7 @@ pub fn get_k8s_resources(
     let resources = if resource_type == "replicaset" {
         // A Deployment keeps its old ReplicaSets with 0 replicas; they have no
         // pod to forward to, so only ReplicaSets with replicas are listed.
-        let output = command::run_kubectl(
+        let output = kubectl.run(
             &[
                 "--context",
                 context,
@@ -472,12 +479,11 @@ pub fn get_k8s_resources(
                 "-o",
                 "custom-columns=NAME:.metadata.name,REPLICAS:.status.replicas",
             ],
-            options,
             &error_context,
         )?;
-        parse_active_replica_sets(&String::from_utf8_lossy(&output.stdout))
+        parse_active_replica_sets(&output)
     } else {
-        let output = command::run_kubectl(
+        let output = kubectl.run(
             &[
                 "--context",
                 context,
@@ -488,10 +494,9 @@ pub fn get_k8s_resources(
                 "-o",
                 "name",
             ],
-            options,
             &error_context,
         )?;
-        parse_resource_names(&String::from_utf8_lossy(&output.stdout))
+        parse_resource_names(&output)
     };
     eprintln!(
         "[K8s Discovery] Found {} {} in context '{}' namespace '{}'",
@@ -509,7 +514,7 @@ pub fn get_k8s_resource_ports(
     namespace: &str,
     resource_type: &str,
     resource_name: &str,
-    options: &K8sCommandOptions,
+    kubectl: &dyn Kubectl,
 ) -> Result<Vec<u16>, String> {
     if resource_type != "service" {
         return Err(format!(
@@ -518,7 +523,7 @@ pub fn get_k8s_resource_ports(
         ));
     }
 
-    let output = command::run_kubectl(
+    let output = kubectl.run(
         &[
             "--context",
             context,
@@ -530,16 +535,13 @@ pub fn get_k8s_resource_ports(
             "-o",
             "jsonpath={.spec.ports[*].port}",
         ],
-        options,
         &format!(
             "Failed to list ports for {} '{}' in context '{}' namespace '{}'",
             resource_type, resource_name, context, namespace
         ),
     )?;
 
-    Ok(parse_resource_ports(&String::from_utf8_lossy(
-        &output.stdout,
-    )))
+    Ok(parse_resource_ports(&&output))
 }
 
 /// Parse newline-separated output into a list of trimmed, non-empty strings.

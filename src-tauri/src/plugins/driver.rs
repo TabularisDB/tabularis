@@ -3184,6 +3184,7 @@ mod tests {
             docker_compose_service: None,
             docker_network: None,
             docker_relay: None,
+            k8s_ssh_mode: None,
             unix_socket_path: None,
             save_in_keychain: None,
             credential_profile_id: None,

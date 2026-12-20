@@ -237,6 +237,7 @@ export interface ConnectionParameters {
     k8s_port?: number;
     k8s_kubectl_path?: string;
     k8s_kubeconfig_path?: string;
+    k8s_ssh_mode?: K8sSshMode;
     startup_script?: string;
     extra?: Record<string, string>;
     connection_id?: string;
@@ -315,14 +316,25 @@ export interface K8sConnectionInput {
     kubeconfig_path?: string;
 }
 
+/** Where kubectl runs for a Kubernetes route that goes through SSH. */
+export type K8sSshMode = 'remote' | 'proxy';
+
+/** Kubernetes discovery through an SSH login: kubectl on the SSH host, or here through its SOCKS5 proxy. */
+export interface K8sSshRoute {
+    mode: K8sSshMode;
+    ssh: SshTestRequest;
+}
+
 export interface K8sCommandOptions {
     kubectl_path?: string;
     kubeconfig_path?: string;
+    ssh?: K8sSshRoute;
 }
 
 export interface K8sCommandRequest {
     kubectlPath?: string;
     kubeconfigPath?: string;
+    ssh?: K8sSshRoute;
 }
 
 export interface SaveConnectionRequest {

@@ -186,23 +186,32 @@ mod address {
 
     #[test]
     fn a_recreated_container_replaces_the_address() {
-        let target = container("db");
+        let target = WatchTarget::Docker(container("db"));
         let address = DockerAddress::new();
         address.feed(&target, r#"ok true net="172.18.0.3""#);
-        assert_eq!(address.current(), Some(Ok("172.18.0.3".to_string())));
+        assert_eq!(
+            address.current(),
+            Some(Ok(("172.18.0.3".to_string(), 5432)))
+        );
 
         // The watcher reports again on the new container's `start` event.
         address.feed(&target, r#"ok true net="172.18.0.9""#);
-        assert_eq!(address.current(), Some(Ok("172.18.0.9".to_string())));
+        assert_eq!(
+            address.current(),
+            Some(Ok(("172.18.0.9".to_string(), 5432)))
+        );
     }
 
     #[test]
     fn banners_do_not_clear_the_address() {
-        let target = container("db");
+        let target = WatchTarget::Docker(container("db"));
         let address = DockerAddress::new();
         address.feed(&target, r#"ok true net="172.18.0.3""#);
         address.feed(&target, "Last login: today");
-        assert_eq!(address.current(), Some(Ok("172.18.0.3".to_string())));
+        assert_eq!(
+            address.current(),
+            Some(Ok(("172.18.0.3".to_string(), 5432)))
+        );
     }
 
     #[test]
@@ -211,7 +220,10 @@ mod address {
         let feeder = address.clone();
         let handle = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));
-            feeder.feed(&container("db"), "err docker was not found on the SSH host");
+            feeder.feed(
+                &WatchTarget::Docker(container("db")),
+                "err docker was not found on the SSH host",
+            );
         });
         let result = address.wait_first(Duration::from_secs(5));
         handle.join().unwrap();

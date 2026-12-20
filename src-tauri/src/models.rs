@@ -385,6 +385,11 @@ pub struct ConnectionParams {
     pub k8s_kubectl_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_kubeconfig_path: Option<String>,
+    /// Reach the cluster through the connection's SSH login: `remote` runs
+    /// kubectl on the SSH host, `proxy` runs it here through a SOCKS5
+    /// tunnel. See [`crate::application::tunnels::K8sSshMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k8s_ssh_mode: Option<String>,
     // AWS SSM port forwarding (mutually exclusive with SSH and Kubernetes).
     // Forwards to `host`:`port` the same way the SSH tunnel does; a loopback
     // host means the managed node itself.

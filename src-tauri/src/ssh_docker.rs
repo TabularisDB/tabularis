@@ -327,10 +327,57 @@ fn container_ports(ports: &str) -> Vec<u16> {
     found
 }
 
-/// The container address a tunnel currently forwards to, fed by the watcher.
+/// A target whose address is looked up on the SSH host by a watcher script
+/// and followed while the tunnel runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WatchTarget {
+    Docker(DockerTarget),
+    /// `kubectl port-forward` on the SSH host (see [`crate::ssh_k8s`]).
+    Kubernetes(crate::ssh_k8s::K8sRemoteTarget),
+}
+
+impl WatchTarget {
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Docker(t) => t.validate(),
+            Self::Kubernetes(t) => t.validate(),
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Docker(t) => format!("{}:{}", t.describe(), t.port),
+            Self::Kubernetes(t) => t.describe(),
+        }
+    }
+
+    pub fn cache_key(&self) -> String {
+        match self {
+            Self::Docker(t) => format!("docker->{}", t.cache_key()),
+            Self::Kubernetes(t) => format!("k8s->{}", t.cache_key()),
+        }
+    }
+
+    pub fn watch_script(&self) -> Result<String, String> {
+        match self {
+            Self::Docker(t) => t.watch_script(),
+            Self::Kubernetes(t) => t.watch_script(),
+        }
+    }
+
+    /// The `host:port` a script line reports, as [`DockerTarget::parse_report`].
+    pub fn parse_report(&self, line: &str) -> Option<Result<(String, u16), String>> {
+        match self {
+            Self::Docker(t) => t.parse_report(line).map(|r| r.map(|ip| (ip, t.port))),
+            Self::Kubernetes(t) => t.parse_report(line),
+        }
+    }
+}
+
+/// The address a tunnel currently forwards to, fed by the watcher.
 #[derive(Default)]
 pub struct DockerAddress {
-    state: Mutex<Option<Result<String, String>>>,
+    state: Mutex<Option<Result<(String, u16), String>>>,
     changed: Condvar,
 }
 
@@ -340,13 +387,15 @@ impl DockerAddress {
     }
 
     /// Applies one line of watcher output.
-    pub fn feed(&self, target: &DockerTarget, line: &str) {
+    pub fn feed(&self, target: &WatchTarget, line: &str) {
         let Some(report) = target.parse_report(line) else {
             return;
         };
         match &report {
-            Ok(ip) => log::info!("[SSH Docker] {} is at {}", target.describe(), ip),
-            Err(e) => log::warn!("[SSH Docker] {}", e),
+            Ok((host, port)) => {
+                log::info!("[SSH Watch] {} is at {}:{}", target.describe(), host, port)
+            }
+            Err(e) => log::warn!("[SSH Watch] {}", e),
         }
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         *state = Some(report);
@@ -354,13 +403,13 @@ impl DockerAddress {
     }
 
     /// The latest report, if the watcher sent one yet.
-    pub fn current(&self) -> Option<Result<String, String>> {
+    pub fn current(&self) -> Option<Result<(String, u16), String>> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Blocks until the watcher's first report, so opening the tunnel fails
-    /// with Docker's own error (not found, permission denied, ...).
-    pub fn wait_first(&self, timeout: Duration) -> Result<String, String> {
+    /// with the remote tool's own error (not found, permission denied, ...).
+    pub fn wait_first(&self, timeout: Duration) -> Result<(String, u16), String> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let (state, _) = self
             .changed
@@ -368,7 +417,7 @@ impl DockerAddress {
             .unwrap_or_else(|e| e.into_inner());
         state.clone().unwrap_or_else(|| {
             Err(format!(
-                "Timed out after {}s waiting for the Docker container address",
+                "Timed out after {}s waiting for the target address",
                 timeout.as_secs()
             ))
         })

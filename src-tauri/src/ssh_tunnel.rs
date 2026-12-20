@@ -89,10 +89,10 @@ pub enum ForwardTarget {
     /// Like `ssh -D`: the local port is a SOCKS5 proxy and each connection
     /// names its own destination, resolved on the SSH server side.
     Socks5,
-    /// A Docker container on the SSH host. Its address is looked up on the
-    /// SSH host and followed while the tunnel runs, so every connection goes
-    /// to the container's current IP (see [`crate::ssh_docker`]).
-    DockerContainer(crate::ssh_docker::DockerTarget),
+    /// A Docker container or a `kubectl port-forward` on the SSH host. Its
+    /// address is looked up there and followed while the tunnel runs, so
+    /// every connection goes to the current one (see [`crate::ssh_docker`]).
+    Watched(crate::ssh_docker::WatchTarget),
 }
 
 impl ForwardTarget {
@@ -101,7 +101,7 @@ impl ForwardTarget {
             Self::Fixed { host, port } => format!("{}:{}", host, port),
             Self::UnixSocket { path } => path.clone(),
             Self::Socks5 => "socks5".to_string(),
-            Self::DockerContainer(target) => format!("{}:{}", target.describe(), target.port),
+            Self::Watched(target) => target.describe(),
         }
     }
 }
@@ -249,8 +249,8 @@ impl SshTunnel {
         tcp_host: Option<&str>,
         tcp_port: Option<u16>,
     ) -> Result<Self, String> {
-        if let ForwardTarget::DockerContainer(docker) = &target {
-            docker.validate()?;
+        if let ForwardTarget::Watched(watched) = &target {
+            watched.validate()?;
         }
         // Variables in the key path resolve at use time so the saved profile
         // stays portable; askpass matches its prompt against the same expansion.
@@ -355,7 +355,7 @@ impl SshTunnel {
         // `-D` forward on a second port; the tunnel's own listener on
         // `local_port` dials the container's current address through it.
         let docker = match target {
-            ForwardTarget::DockerContainer(docker) => Some(docker.clone()),
+            ForwardTarget::Watched(watched) => Some(watched.clone()),
             _ => None,
         };
         let docker_address = docker
@@ -471,7 +471,7 @@ impl SshTunnel {
                 if let Ok(mut c) = child_arc.lock() {
                     let _ = c.kill();
                 }
-                return Err(format!("Failed to start the Docker watcher: {}", e));
+                return Err(format!("Failed to start the remote watcher: {}", e));
             }
         }
 
@@ -576,17 +576,11 @@ impl SshTunnel {
             return Err("Timed out waiting for SSH tunnel to establish connection.".to_string());
         }
 
-        if let (Some(docker), Some(address)) = (docker, docker_address) {
+        if let Some(address) = docker_address {
             let started = address
                 .wait_first(Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS))
                 .and_then(|_| {
-                    spawn_docker_listener(
-                        local_port,
-                        ssh_forward_port,
-                        docker,
-                        address,
-                        child_arc.clone(),
-                    )
+                    spawn_docker_listener(local_port, ssh_forward_port, address, child_arc.clone())
                 });
             if let Err(e) = started {
                 if let Ok(mut c) = child_arc.lock() {
@@ -647,7 +641,7 @@ impl SshTunnel {
         let socks5_credentials =
             (target == ForwardTarget::Socks5).then(crate::ssh_socks5::Credentials::generate);
         let listener_credentials = socks5_credentials.clone().map(Arc::new);
-        let docker_address = matches!(target, ForwardTarget::DockerContainer(_))
+        let docker_address = matches!(target, ForwardTarget::Watched(_))
             .then(|| Arc::new(crate::ssh_docker::DockerAddress::new()));
         let running_watcher = running.clone();
 
@@ -715,15 +709,14 @@ impl SshTunnel {
                 // hold up the others sharing the tunnel.
                 let handle = Arc::new(handle);
 
-                if let (ForwardTarget::DockerContainer(docker), Some(address)) =
-                    (&target, &docker_address)
+                if let (ForwardTarget::Watched(docker), Some(address)) = (&target, &docker_address)
                 {
                     start_docker_watcher(&handle, docker, address.clone(), running_watcher).await?;
                     let address = address.clone();
                     let timeout = Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS);
                     tokio::task::spawn_blocking(move || address.wait_first(timeout))
                         .await
-                        .map_err(|e| format!("Docker watcher failed: {}", e))??;
+                        .map_err(|e| format!("Remote watcher failed: {}", e))??;
                 }
 
                 eprintln!("[SSH Tunnel] Tunnel is ready, sending success signal");
@@ -781,20 +774,21 @@ impl SshTunnel {
                                     handle.channel_open_direct_streamlocal(path.as_str()).await;
                                 (res, path)
                             }
-                            (ForwardTarget::DockerContainer(docker), _) => {
-                                let ip = match docker_address.as_ref().and_then(|a| a.current()) {
-                                    Some(Ok(ip)) => ip,
-                                    Some(Err(e)) => {
-                                        eprintln!("[SSH Tunnel Error] {}", e);
-                                        return;
-                                    }
-                                    None => return,
-                                };
-                                let desc = format!("{}:{}", ip, docker.port);
+                            (ForwardTarget::Watched(_), _) => {
+                                let (ip, port) =
+                                    match docker_address.as_ref().and_then(|a| a.current()) {
+                                        Some(Ok(address)) => address,
+                                        Some(Err(e)) => {
+                                            eprintln!("[SSH Tunnel Error] {}", e);
+                                            return;
+                                        }
+                                        None => return,
+                                    };
+                                let desc = format!("{}:{}", ip, port);
                                 let res = handle
                                     .channel_open_direct_tcpip(
                                         ip.as_str(),
-                                        u32::from(docker.port),
+                                        u32::from(port),
                                         "127.0.0.1",
                                         0,
                                     )
@@ -958,12 +952,12 @@ impl SshTunnel {
 /// marked dead so the next connection opens a fresh one.
 async fn start_docker_watcher(
     handle: &client::Handle<RusshClientHandler>,
-    target: &crate::ssh_docker::DockerTarget,
+    target: &crate::ssh_docker::WatchTarget,
     address: Arc<crate::ssh_docker::DockerAddress>,
     running: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let script = target.watch_script()?;
-    let failed = |e: russh::Error| format!("Failed to start the Docker watcher: {}", e);
+    let failed = |e: russh::Error| format!("Failed to start the remote watcher: {}", e);
     let mut channel = handle.channel_open_session().await.map_err(failed)?;
     channel.exec(true, "sh -s").await.map_err(failed)?;
     channel.data(script.as_bytes()).await.map_err(failed)?;
@@ -996,7 +990,6 @@ async fn start_docker_watcher(
 fn spawn_docker_listener(
     local_port: u16,
     socks_port: u16,
-    target: crate::ssh_docker::DockerTarget,
     address: Arc<crate::ssh_docker::DockerAddress>,
     child: Arc<Mutex<Child>>,
 ) -> Result<(), String> {
@@ -1026,10 +1019,9 @@ fn spawn_docker_listener(
                     continue;
                 };
                 let address = address.clone();
-                let port = target.port;
                 tokio::spawn(async move {
-                    let ip = match address.current() {
-                        Some(Ok(ip)) => ip,
+                    let (ip, port) = match address.current() {
+                        Some(Ok(address)) => address,
                         Some(Err(e)) => {
                             eprintln!("[SSH Tunnel Error] {}", e);
                             return;
@@ -1049,7 +1041,7 @@ fn spawn_docker_listener(
                             }
                         }
                         Err(e) => eprintln!(
-                            "[SSH Tunnel Error] Failed to reach container at {}:{}: {}",
+                            "[SSH Tunnel Error] Failed to reach the target at {}:{}: {}",
                             ip, port, e
                         ),
                     }
@@ -1754,7 +1746,7 @@ pub fn forward_args(target: &ForwardTarget, local_port: u16) -> [String; 2] {
         ],
         // The tunnel's own listener sits in front of this dynamic forward
         // and picks the container's current address per connection.
-        ForwardTarget::Socks5 | ForwardTarget::DockerContainer(_) => {
+        ForwardTarget::Socks5 | ForwardTarget::Watched(_) => {
             ["-D".to_string(), format!("127.0.0.1:{}", local_port)]
         }
     }
@@ -1784,8 +1776,8 @@ pub fn build_tunnel_key(
             format!("{}@{}:{}:socket->{}", ssh_user, ssh_host, ssh_port, path)
         }
         ForwardTarget::Socks5 => build_socks5_tunnel_key(ssh_user, ssh_host, ssh_port),
-        ForwardTarget::DockerContainer(target) => format!(
-            "{}@{}:{}:docker->{}",
+        ForwardTarget::Watched(target) => format!(
+            "{}@{}:{}:{}",
             ssh_user,
             ssh_host,
             ssh_port,

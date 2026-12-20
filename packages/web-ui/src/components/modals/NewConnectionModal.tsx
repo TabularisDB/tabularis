@@ -62,6 +62,7 @@ import {
     testSshConnection,
     listDockerContainers,
     formatJumpChainLabel,
+    sshProfileRequest,
     type DockerContainerInfo,
     type SshConnection,
 } from '@/utils/ssh';
@@ -74,6 +75,7 @@ import {
     type K8sCommandOptions,
     type K8sConnection,
 } from '@/utils/k8s';
+import type {K8sSshMode, K8sSshRoute} from '@/api/contract';
 import {isK8sResourceType, K8S_RESOURCE_TYPES} from '@/utils/k8sResourceTypes';
 import {resolveSsmDocument, testSsmConnection} from '@/utils/ssm';
 import {useK8sPathOverrides} from '@/hooks/useK8sPathOverrides';
@@ -226,6 +228,7 @@ interface ConnectionParams {
     k8s_port?: number;
     k8s_kubectl_path?: string;
     k8s_kubeconfig_path?: string;
+    k8s_ssh_mode?: K8sSshMode;
     // AWS SSM - forwards to host/port through the managed node
     ssm_enabled?: boolean;
     ssm_target?: string;
@@ -277,7 +280,11 @@ type InlineK8sPathCheck =
     {allowed: true; options?: K8sCommandOptions} | {allowed: false; reason: 'invalid' | 'applied'};
 
 function hasK8sCommandOverrides(options: K8sCommandOptions): boolean {
-    return options.kubectl_path !== undefined || options.kubeconfig_path !== undefined;
+    return (
+        options.kubectl_path !== undefined ||
+        options.kubeconfig_path !== undefined ||
+        options.ssh !== undefined
+    );
 }
 
 const FieldInput = ({
@@ -988,11 +995,32 @@ export const NewConnectionModal = ({
             isOpen && formData.k8s_enabled === true && k8sMode === 'inline';
     }, [formData.k8s_enabled, isOpen, k8sMode]);
 
+    // Kubernetes through SSH uses a saved SSH profile for discovery and the tunnel.
+    const k8sSshProfile = formData.k8s_ssh_mode
+        ? sshConnections.find((conn) => conn.id === formData.ssh_connection_id)
+        : undefined;
+    const k8sSshRoute = useMemo<K8sSshRoute | undefined>(
+        () =>
+            formData.k8s_ssh_mode && k8sSshProfile
+                ? {mode: formData.k8s_ssh_mode, ssh: sshProfileRequest(k8sSshProfile)}
+                : undefined,
+        [formData.k8s_ssh_mode, k8sSshProfile],
+    );
+    const k8sSshRouteRef = useRef(k8sSshRoute);
+    useEffect(() => {
+        k8sSshRouteRef.current = k8sSshRoute;
+    }, [k8sSshRoute]);
+    const withK8sRoute = useCallback(
+        (options: K8sCommandOptions): K8sCommandOptions =>
+            k8sSshRouteRef.current ? {...options, ssh: k8sSshRouteRef.current} : options,
+        [],
+    );
+
     const loadK8sContextsList = useCallback(
         async (options: K8sCommandOptions) => {
             const result = await runK8sAsync('new-k8s-contexts', () =>
-                hasK8sCommandOverrides(options)
-                    ? getK8sContexts(options, client)
+                hasK8sCommandOverrides(withK8sRoute(options))
+                    ? getK8sContexts(withK8sRoute(options), client)
                     : getK8sContexts(undefined, client),
             );
             if (result.status === 'success') {
@@ -1003,14 +1031,14 @@ export const NewConnectionModal = ({
                 setK8sDiscoveryError('contexts', toErrorMessage(result.error));
             }
         },
-        [client, runK8sAsync, setK8sDiscoveryError],
+        [client, runK8sAsync, setK8sDiscoveryError, withK8sRoute],
     );
 
     const loadK8sNamespacesList = useCallback(
         async (context: string, options: K8sCommandOptions) => {
             const result = await runK8sAsync('new-k8s-namespaces', () =>
-                hasK8sCommandOverrides(options)
-                    ? getK8sNamespaces(context, options, client)
+                hasK8sCommandOverrides(withK8sRoute(options))
+                    ? getK8sNamespaces(context, withK8sRoute(options), client)
                     : getK8sNamespaces(context, undefined, client),
             );
             if (result.status === 'success') {
@@ -1021,7 +1049,7 @@ export const NewConnectionModal = ({
                 setK8sDiscoveryError('namespaces', toErrorMessage(result.error));
             }
         },
-        [client, runK8sAsync, setK8sDiscoveryError],
+        [client, runK8sAsync, setK8sDiscoveryError, withK8sRoute],
     );
 
     const loadK8sResourcesList = useCallback(
@@ -1032,8 +1060,14 @@ export const NewConnectionModal = ({
             options: K8sCommandOptions,
         ) => {
             const result = await runK8sAsync('new-k8s-resources', () =>
-                hasK8sCommandOverrides(options)
-                    ? getK8sResources(context, namespace, resourceType, options, client)
+                hasK8sCommandOverrides(withK8sRoute(options))
+                    ? getK8sResources(
+                          context,
+                          namespace,
+                          resourceType,
+                          withK8sRoute(options),
+                          client,
+                      )
                     : getK8sResources(context, namespace, resourceType, undefined, client),
             );
             if (result.status === 'success') {
@@ -1044,7 +1078,7 @@ export const NewConnectionModal = ({
                 setK8sDiscoveryError('resources', toErrorMessage(result.error));
             }
         },
-        [client, runK8sAsync, setK8sDiscoveryError],
+        [client, runK8sAsync, setK8sDiscoveryError, withK8sRoute],
     );
 
     const loadK8sResourcePorts = useCallback(
@@ -1056,13 +1090,13 @@ export const NewConnectionModal = ({
             options: K8sCommandOptions,
         ) => {
             const result = await runK8sAsync('new-k8s-ports', () =>
-                hasK8sCommandOverrides(options)
+                hasK8sCommandOverrides(withK8sRoute(options))
                     ? getK8sResourcePorts(
                           context,
                           namespace,
                           resourceType,
                           resourceName,
-                          options,
+                          withK8sRoute(options),
                           client,
                       )
                     : getK8sResourcePorts(
@@ -1088,7 +1122,7 @@ export const NewConnectionModal = ({
                 );
             }
         },
-        [client, runK8sAsync],
+        [client, runK8sAsync, withK8sRoute],
     );
 
     const handleInlinePathsApplied = useCallback(
@@ -1819,6 +1853,51 @@ export const NewConnectionModal = ({
             resetK8sPathOverrides,
         ],
     );
+
+    // A new kubectl location or SSH profile invalidates the picked workload.
+    const changeK8sSshRoute = useCallback(
+        (patch: {k8s_ssh_mode?: K8sSshMode; ssh_connection_id?: string}) => {
+            invalidateK8sDiscovery();
+            invalidateInlineK8sTest();
+            setK8sContexts([]);
+            setK8sNamespaces([]);
+            setK8sResources([]);
+            setK8sAutoPort(null);
+            setK8sDiscoveryErrors({contexts: null, namespaces: null, resources: null});
+            setK8sSelectionError(null);
+            // Path overrides are validated on this machine; on the SSH host
+            // kubectl and its kubeconfig use that host's defaults.
+            const remote =
+                ('k8s_ssh_mode' in patch ? patch.k8s_ssh_mode : formData.k8s_ssh_mode) === 'remote';
+            if (remote) resetK8sPathOverrides();
+            setFormData((previous) => ({
+                ...previous,
+                ...patch,
+                k8s_context: undefined,
+                k8s_namespace: undefined,
+                k8s_resource_type: undefined,
+                k8s_resource_name: undefined,
+                k8s_port: undefined,
+                ...(remote ? {k8s_kubectl_path: undefined, k8s_kubeconfig_path: undefined} : {}),
+            }));
+        },
+        [
+            formData.k8s_ssh_mode,
+            invalidateInlineK8sTest,
+            invalidateK8sDiscovery,
+            resetK8sPathOverrides,
+        ],
+    );
+
+    const k8sRouteKey = `${formData.k8s_ssh_mode ?? ''}|${k8sSshProfile?.id ?? ''}`;
+    const previousK8sRouteKey = useRef(k8sRouteKey);
+    useEffect(() => {
+        if (previousK8sRouteKey.current === k8sRouteKey) return;
+        previousK8sRouteKey.current = k8sRouteKey;
+        if (inlineK8sActiveRef.current && (!formData.k8s_ssh_mode || k8sSshProfile)) {
+            void loadK8sContextsList(appliedK8sOptions);
+        }
+    }, [appliedK8sOptions, formData.k8s_ssh_mode, k8sRouteKey, k8sSshProfile, loadK8sContextsList]);
 
     const handleK8sEnabledChange = useCallback(
         (enabled: boolean) => {
@@ -5026,6 +5105,64 @@ export const NewConnectionModal = ({
         <div className="space-y-4">
             {formData.k8s_enabled && (
                 <div className="space-y-4">
+                    <fieldset className="space-y-1.5">
+                        <legend className="text-[10px] uppercase font-semibold tracking-wider text-muted mb-1">
+                            {t('newConnection.k8sKubectlOn')}
+                        </legend>
+                        {(['local', 'remote', 'proxy'] as const).map((place) => (
+                            <label
+                                key={place}
+                                className="flex items-start gap-2 cursor-pointer select-none text-xs text-secondary"
+                            >
+                                <input
+                                    type="radio"
+                                    name="k8s-ssh-mode"
+                                    value={place}
+                                    checked={(formData.k8s_ssh_mode ?? 'local') === place}
+                                    onChange={() =>
+                                        changeK8sSshRoute({
+                                            k8s_ssh_mode: place === 'local' ? undefined : place,
+                                        })
+                                    }
+                                    className="accent-accent-primary w-3.5 h-3.5 mt-0.5"
+                                />
+                                {place === 'local'
+                                    ? t('newConnection.k8sKubectlLocal')
+                                    : place === 'remote'
+                                      ? t('newConnection.k8sKubectlRemote')
+                                      : t('newConnection.k8sKubectlProxy')}
+                            </label>
+                        ))}
+                    </fieldset>
+                    {formData.k8s_ssh_mode && (
+                        <div className="flex flex-col gap-1">
+                            <label className="text-[10px] uppercase font-semibold tracking-wider text-muted">
+                                {t('newConnection.selectSshConnection')}
+                            </label>
+                            <Select
+                                value={formData.ssh_connection_id || null}
+                                options={sshConnections.map((conn) => conn.id)}
+                                labels={Object.fromEntries(
+                                    sshConnections.map((conn) => [
+                                        conn.id,
+                                        `${conn.name} (${conn.user}@${conn.host}:${conn.port})`,
+                                    ]),
+                                )}
+                                onChange={(val) => changeK8sSshRoute({ssh_connection_id: val})}
+                                placeholder={
+                                    sshConnections.length === 0
+                                        ? t('newConnection.noSshConnections')
+                                        : '-- ' + t('newConnection.selectSshConnection') + ' --'
+                                }
+                                searchable={false}
+                            />
+                            <p className="text-xs text-muted">
+                                {formData.k8s_ssh_mode === 'remote'
+                                    ? t('newConnection.k8sKubectlRemoteHint')
+                                    : t('newConnection.k8sKubectlProxyHint')}
+                            </p>
+                        </div>
+                    )}
                     {/* Mode tabs */}
                     <div className="flex rounded-md border border-strong overflow-hidden w-fit">
                         {(['existing', 'inline'] as const).map((mode) => (
@@ -5102,7 +5239,9 @@ export const NewConnectionModal = ({
                     {/* Inline K8s fields */}
                     {k8sMode === 'inline' && (
                         <div className="space-y-3">
-                            <K8sAdvancedSettings pathOverrides={pathOverrides} />
+                            {formData.k8s_ssh_mode !== 'remote' && (
+                                <K8sAdvancedSettings pathOverrides={pathOverrides} />
+                            )}
                             {k8sPathActionError && (
                                 <p role="alert" className="text-xs text-accent-error">
                                     {k8sPathActionError}

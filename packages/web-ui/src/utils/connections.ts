@@ -102,6 +102,8 @@ export interface ConnectionParams {
     k8s_resource_type?: string;
     k8s_resource_name?: string;
     k8s_port?: number;
+    /** kubectl on the SSH host (`remote`) or here through its SOCKS5 proxy (`proxy`). */
+    k8s_ssh_mode?: 'remote' | 'proxy';
     // AWS SSM
     ssm_enabled?: boolean;
     ssm_target?: string;

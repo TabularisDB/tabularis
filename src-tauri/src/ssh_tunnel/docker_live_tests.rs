@@ -11,7 +11,7 @@
 //! `target/`, and both backends record it in `~/.ssh/known_hosts`.
 
 use super::*;
-use crate::ssh_docker::DockerTarget;
+use crate::ssh_docker::{DockerTarget, WatchTarget};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
@@ -309,7 +309,7 @@ fn docker_live_russh_tunnel_follows_recreated_container() {
         None,
         Some(&key),
         None,
-        ForwardTarget::DockerContainer(fixture.target()),
+        ForwardTarget::Watched(WatchTarget::Docker(fixture.target())),
         free_local_port().unwrap(),
         "127.0.0.1",
         fixture.ssh_port,
@@ -342,7 +342,7 @@ fn docker_live_missing_container_fails_to_open() {
         Some(&key),
         None,
         false,
-        ForwardTarget::DockerContainer(target),
+        ForwardTarget::Watched(WatchTarget::Docker(target)),
         None,
         None,
         None,

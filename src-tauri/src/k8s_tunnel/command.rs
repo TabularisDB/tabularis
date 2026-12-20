@@ -24,6 +24,11 @@ pub(super) enum KubeconfigSelection {
 pub struct K8sCommandOptions {
     kubectl_path: Option<PathBuf>,
     kubeconfig_path: Option<PathBuf>,
+    /// `socks5://` URL kubectl reaches the cluster API through.
+    proxy_url: Option<String>,
+    /// The paths as entered, for kubectl on an SSH host: `~` there is not
+    /// this machine's home.
+    entered: (Option<String>, Option<String>),
 }
 
 impl K8sCommandOptions {
@@ -31,7 +36,27 @@ impl K8sCommandOptions {
         Self {
             kubectl_path: normalized_path_option(kubectl_path.as_deref()),
             kubeconfig_path: normalized_path_option(kubeconfig_path.as_deref()),
+            proxy_url: None,
+            entered: (
+                kubectl_path.filter(|p| !p.trim().is_empty()),
+                kubeconfig_path.filter(|p| !p.trim().is_empty()),
+            ),
         }
+    }
+
+    /// kubectl and kubeconfig paths as entered.
+    pub fn entered_paths(&self) -> &(Option<String>, Option<String>) {
+        &self.entered
+    }
+
+    /// The same kubectl, talking to the cluster API through `proxy_url`.
+    pub fn with_proxy(mut self, proxy_url: String) -> Self {
+        self.proxy_url = Some(proxy_url);
+        self
+    }
+
+    pub(super) fn proxy_url(&self) -> Option<&str> {
+        self.proxy_url.as_deref()
     }
 
     pub(super) fn kubectl_program(&self) -> &OsStr {
@@ -87,6 +112,13 @@ pub(super) fn kubectl_command(options: &K8sCommandOptions) -> Command {
     let mut command = Command::new(options.kubectl_program());
     if let Some(kubeconfig_path) = options.explicit_kubeconfig_path() {
         command.env("KUBECONFIG", kubeconfig_path);
+    }
+    if let Some(proxy) = options.proxy_url() {
+        // An inherited NO_PROXY could exempt the API host from the tunnel.
+        command
+            .env("HTTPS_PROXY", proxy)
+            .env("HTTP_PROXY", proxy)
+            .env("NO_PROXY", "");
     }
     command
 }

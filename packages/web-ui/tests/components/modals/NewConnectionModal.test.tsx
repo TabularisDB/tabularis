@@ -359,6 +359,7 @@ vi.mock('@/utils/ssh', () => ({
     testSshConnection: (ssh: unknown, options: unknown) => sshMocks.testSshConnection(ssh, options),
     listDockerContainers: (ssh: unknown, options: unknown) =>
         sshMocks.listDockerContainers(ssh, options),
+    sshProfileRequest: (ssh: {id: string}) => ({...ssh, connection_id: ssh.id}),
 }));
 
 vi.mock('@/utils/credentialProfiles', () => ({
@@ -1094,6 +1095,52 @@ describe('NewConnectionModal K8s port defaults', () => {
                 'db',
                 'service',
                 'mysql-svc',
+            );
+        });
+    });
+
+    it('runs kubectl on the SSH host of a saved SSH profile', async () => {
+        sshMocks.loadSshConnections.mockResolvedValue([
+            {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+        ]);
+        await openInlineK8s();
+        k8sMocks.getK8sContexts.mockClear();
+
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.k8sKubectlRemote'}));
+        expect(screen.queryByText('k8sConnections.advancedSettings')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('-- newConnection.selectSshConnection --'), {
+            target: {value: 'bastion'},
+        });
+
+        await waitFor(() => {
+            expect(k8sMocks.getK8sContexts).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    ssh: {
+                        mode: 'remote',
+                        ssh: expect.objectContaining({connection_id: 'bastion'}),
+                    },
+                }),
+            );
+        });
+        await chooseServiceResource();
+        expect(k8sMocks.getK8sNamespaces).toHaveBeenLastCalledWith(
+            'ctx',
+            expect.objectContaining({ssh: expect.objectContaining({mode: 'remote'})}),
+        );
+        fillSaveFields();
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'save_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        k8s_enabled: true,
+                        k8s_ssh_mode: 'remote',
+                        ssh_enabled: false,
+                        ssh_connection_id: 'bastion',
+                    }),
+                }),
             );
         });
     });

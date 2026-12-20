@@ -65,6 +65,7 @@ pub(super) fn authorize(
         || params.k8s_port.is_some()
         || params.k8s_kubectl_path.is_some()
         || params.k8s_kubeconfig_path.is_some()
+        || params.k8s_ssh_mode.is_some()
         || params.ssm_enabled == Some(true)
         || params.ssm_target.is_some()
         || params.ssm_profile.is_some()
