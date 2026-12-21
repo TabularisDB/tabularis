@@ -81,6 +81,7 @@ async fn managed_only_denies_every_connection_management_command_with_the_stable
         "save_ssh_connection",
         "update_k8s_connection",
         "test_ssh_connection",
+        "list_docker_containers",
         "create_credential_profile",
         "update_credential_profile",
         "delete_credential_profile",

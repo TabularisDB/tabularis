@@ -3,7 +3,7 @@ use crate::models::{
     SshJumpHop, SshTestParams,
 };
 use crate::runtime::RuntimeContext;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -162,6 +162,10 @@ pub enum TunnelCommand {
     TestSshConnection {
         ssh: SshTestParams,
     },
+    /// Without `ssh`, the containers on this machine.
+    ListDockerContainers {
+        ssh: Option<SshTestParams>,
+    },
     RespondSshAskpass {
         id: u64,
         response: Option<String>,
@@ -181,19 +185,23 @@ pub enum TunnelCommand {
         context: String,
         namespace: String,
         options: crate::k8s_tunnel::K8sCommandOptions,
+        ssh: Option<K8sSshRoute>,
     },
     GetK8sContexts {
         options: crate::k8s_tunnel::K8sCommandOptions,
+        ssh: Option<K8sSshRoute>,
     },
     GetK8sNamespaces {
         context: String,
         options: crate::k8s_tunnel::K8sCommandOptions,
+        ssh: Option<K8sSshRoute>,
     },
     GetK8sResources {
         context: String,
         namespace: String,
         resource_type: String,
         options: crate::k8s_tunnel::K8sCommandOptions,
+        ssh: Option<K8sSshRoute>,
     },
     GetK8sResourcePorts {
         context: String,
@@ -201,6 +209,7 @@ pub enum TunnelCommand {
         resource_type: String,
         resource_name: String,
         options: crate::k8s_tunnel::K8sCommandOptions,
+        ssh: Option<K8sSshRoute>,
     },
     ValidateK8sPath {
         path: String,
@@ -235,6 +244,9 @@ pub async fn execute(
         TunnelCommand::TestSshConnection { ssh } => {
             json(test_ssh_connection(runtime, ssh, session_id).await?)
         }
+        TunnelCommand::ListDockerContainers { ssh } => {
+            json(list_docker_containers(runtime, ssh, session_id).await?)
+        }
         TunnelCommand::RespondSshAskpass { id, response } => {
             crate::askpass::respond_for_session(session_id, id, response)?;
             Ok(Value::Null)
@@ -252,26 +264,42 @@ pub async fn execute(
             context,
             namespace,
             options,
+            ssh,
         } => json(
-            run_blocking(move || {
-                crate::k8s_tunnel::test_k8s_connection(&context, &namespace, &options)
+            with_kubectl(runtime, session_id, options, ssh, move |kubectl| {
+                crate::k8s_tunnel::test_k8s_connection(&context, &namespace, kubectl)
             })
             .await?,
         ),
-        TunnelCommand::GetK8sContexts { options } => {
-            json(run_blocking(move || crate::k8s_tunnel::get_k8s_contexts(&options)).await?)
+        TunnelCommand::GetK8sContexts { options, ssh } => {
+            // The kubeconfig, and so its contexts, is local in proxy mode.
+            let ssh = ssh.filter(|route| route.mode == K8sSshMode::Remote);
+            json(
+                with_kubectl(runtime, session_id, options, ssh, |kubectl| {
+                    crate::k8s_tunnel::get_k8s_contexts(kubectl)
+                })
+                .await?,
+            )
         }
-        TunnelCommand::GetK8sNamespaces { context, options } => json(
-            run_blocking(move || crate::k8s_tunnel::get_k8s_namespaces(&context, &options)).await?,
+        TunnelCommand::GetK8sNamespaces {
+            context,
+            options,
+            ssh,
+        } => json(
+            with_kubectl(runtime, session_id, options, ssh, move |kubectl| {
+                crate::k8s_tunnel::get_k8s_namespaces(&context, kubectl)
+            })
+            .await?,
         ),
         TunnelCommand::GetK8sResources {
             context,
             namespace,
             resource_type,
             options,
+            ssh,
         } => json(
-            run_blocking(move || {
-                crate::k8s_tunnel::get_k8s_resources(&context, &namespace, &resource_type, &options)
+            with_kubectl(runtime, session_id, options, ssh, move |kubectl| {
+                crate::k8s_tunnel::get_k8s_resources(&context, &namespace, &resource_type, kubectl)
             })
             .await?,
         ),
@@ -281,14 +309,15 @@ pub async fn execute(
             resource_type,
             resource_name,
             options,
+            ssh,
         } => json(
-            run_blocking(move || {
+            with_kubectl(runtime, session_id, options, ssh, move |kubectl| {
                 crate::k8s_tunnel::get_k8s_resource_ports(
                     &context,
                     &namespace,
                     &resource_type,
                     &resource_name,
-                    &options,
+                    kubectl,
                 )
             })
             .await?,
@@ -493,6 +522,201 @@ pub async fn test_ssh_connection(
     session_id: Option<Uuid>,
 ) -> Result<String, String> {
     restore_ssh_test_secrets(runtime, &mut ssh)?;
+    emit_progress(
+        runtime,
+        session_id,
+        ssh.progress_id.as_deref(),
+        "sshTunnel",
+        "start",
+        Some(format!("{}@{}:{}", ssh.user, ssh.host, ssh.port)),
+    );
+    let progress_id = ssh.progress_id.clone();
+    let result = with_ssh_login(runtime, ssh, session_id, |login| {
+        crate::ssh_tunnel::test_ssh_connection_with_askpass(
+            &login.ssh.host,
+            login.ssh.port,
+            &login.ssh.user,
+            login.ssh.password.as_deref(),
+            login.ssh.key_file.as_deref(),
+            login.ssh.key_passphrase.as_deref(),
+            login.allow_prompt,
+            login.askpass,
+            login.tcp_host.as_deref(),
+            login.tcp_port,
+        )
+    })
+    .await;
+
+    match &result {
+        Ok(_) => emit_progress(
+            runtime,
+            session_id,
+            progress_id.as_deref(),
+            "sshTunnel",
+            "ok",
+            None,
+        ),
+        Err(error) => emit_progress(
+            runtime,
+            session_id,
+            progress_id.as_deref(),
+            "sshTunnel",
+            "error",
+            Some(error.clone()),
+        ),
+    }
+    result
+}
+
+/// The running Docker containers on an SSH host, or on this machine without
+/// `ssh`, for picking a container target. Logs in exactly like
+/// [`test_ssh_connection`].
+pub async fn list_docker_containers(
+    runtime: &RuntimeContext,
+    ssh: Option<SshTestParams>,
+    session_id: Option<Uuid>,
+) -> Result<Vec<crate::ssh_docker::DockerContainerInfo>, String> {
+    let Some(mut ssh) = ssh else {
+        return tokio::task::spawn_blocking(crate::docker_relay::list_containers)
+            .await
+            .map_err(|e| e.to_string())?;
+    };
+    restore_ssh_test_secrets(runtime, &mut ssh)?;
+    let output = with_ssh_login(runtime, ssh, session_id, |login| {
+        crate::ssh_tunnel::run_ssh_command_with_askpass(
+            &login.ssh.host,
+            login.ssh.port,
+            &login.ssh.user,
+            login.ssh.password.as_deref(),
+            login.ssh.key_file.as_deref(),
+            login.ssh.key_passphrase.as_deref(),
+            login.allow_prompt,
+            login.askpass,
+            login.tcp_host.as_deref(),
+            login.tcp_port,
+            crate::ssh_docker::LIST_CONTAINERS_COMMAND,
+        )
+    })
+    .await?;
+    Ok(crate::ssh_docker::parse_container_list(&output))
+}
+
+/// Kubernetes discovery through a connection's SSH login.
+#[derive(Debug, Clone, Deserialize)]
+pub struct K8sSshRoute {
+    pub mode: K8sSshMode,
+    pub ssh: SshTestParams,
+}
+
+/// Runs `run` against kubectl here, on the SSH host, or here through a
+/// SOCKS5 tunnel to the SSH host, as `route` says.
+async fn with_kubectl<T: Send + 'static>(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    options: crate::k8s_tunnel::K8sCommandOptions,
+    route: Option<K8sSshRoute>,
+    run: impl FnOnce(&dyn crate::k8s_tunnel::Kubectl) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let Some(K8sSshRoute { mode, mut ssh }) = route else {
+        return run_blocking(move || run(&options)).await;
+    };
+    restore_ssh_test_secrets(runtime, &mut ssh)?;
+    with_ssh_login(runtime, ssh, session_id, move |login| match mode {
+        K8sSshMode::Remote => run(&RemoteKubectl {
+            paths: options.entered_paths().clone(),
+            askpass: Mutex::new(login.askpass),
+            ssh: login.ssh,
+            allow_prompt: login.allow_prompt,
+            tcp_host: login.tcp_host,
+            tcp_port: login.tcp_port,
+        }),
+        K8sSshMode::Proxy => {
+            let tunnel = crate::ssh_tunnel::SshTunnel::new_with_target(
+                &login.ssh.host,
+                login.ssh.port,
+                &login.ssh.user,
+                login.ssh.password.as_deref(),
+                login.ssh.key_file.as_deref(),
+                login.ssh.key_passphrase.as_deref(),
+                login.allow_prompt,
+                crate::ssh_tunnel::ForwardTarget::Socks5,
+                login.askpass,
+                login.tcp_host.as_deref(),
+                login.tcp_port,
+            )?;
+            let credentials = tunnel
+                .socks5_credentials
+                .as_ref()
+                .map(|c| (c.username.as_str(), c.password.as_str()));
+            let url = socks5_proxy_url(tunnel.local_port, credentials);
+            let result = run(&options.with_proxy(url));
+            tunnel.stop();
+            result
+        }
+    })
+    .await
+}
+
+/// kubectl on the SSH host, one SSH login per command.
+struct RemoteKubectl {
+    paths: (Option<String>, Option<String>),
+    /// The askpass bridge serves the first login only.
+    askpass: Mutex<Option<crate::askpass::AskpassServer>>,
+    ssh: SshTestParams,
+    allow_prompt: bool,
+    tcp_host: Option<String>,
+    tcp_port: Option<u16>,
+}
+
+impl crate::k8s_tunnel::Kubectl for RemoteKubectl {
+    fn run(&self, args: &[&str], failure_context: &str) -> Result<String, String> {
+        let line = crate::ssh_k8s::kubectl_line(&self.paths.0, &self.paths.1, args);
+        let askpass = self
+            .askpass
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        crate::ssh_tunnel::run_ssh_command_with_askpass(
+            &self.ssh.host,
+            self.ssh.port,
+            &self.ssh.user,
+            self.ssh.password.as_deref(),
+            self.ssh.key_file.as_deref(),
+            self.ssh.key_passphrase.as_deref(),
+            self.allow_prompt,
+            askpass,
+            self.tcp_host.as_deref(),
+            self.tcp_port,
+            &line,
+        )
+        .map_err(|e| format!("{failure_context}: {e}"))
+    }
+
+    /// A missing kubectl fails the command itself; checking first would cost
+    /// a second SSH login.
+    fn verify(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// One SSH login for a test or a one-off command: the form's settings plus
+/// the askpass bridge and, behind jump hosts, the local forward to dial.
+struct SshLogin {
+    ssh: SshTestParams,
+    allow_prompt: bool,
+    askpass: Option<crate::askpass::AskpassServer>,
+    tcp_host: Option<String>,
+    tcp_port: Option<u16>,
+}
+
+/// Opens any jump-host chain and the askpass bridge for `ssh`, runs `login`
+/// on a blocking thread, then closes the chain.
+async fn with_ssh_login<T: Send + 'static>(
+    runtime: &RuntimeContext,
+    mut ssh: SshTestParams,
+    session_id: Option<Uuid>,
+    login: impl FnOnce(SshLogin) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     ssh.jump_host_id = normalize_optional_id(ssh.jump_host_id);
     let jump_hops = if ssh.jump_host_id.is_some() {
         let all_ssh = get_ssh_connections(runtime, true)?;
@@ -504,15 +728,6 @@ pub async fn test_ssh_connection(
     } else {
         Vec::new()
     };
-
-    emit_progress(
-        runtime,
-        session_id,
-        ssh.progress_id.as_deref(),
-        "sshTunnel",
-        "start",
-        Some(format!("{}@{}:{}", ssh.user, ssh.host, ssh.port)),
-    );
 
     let allow_prompt = ssh.allow_passphrase_prompt.unwrap_or(false);
     let askpass = if allow_prompt || ssh.password.is_some() || ssh.key_passphrase.is_some() {
@@ -535,7 +750,7 @@ pub async fn test_ssh_connection(
         None
     };
     let events = runtime.events.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let ((tcp_host, tcp_port), ephemeral_hops) = if !jump_hops.is_empty() {
             let hop_askpass = |hop: &SshJumpHop| scoped_hop_askpass(&events, hop, session_id);
             let ((host, port), hops) =
@@ -544,45 +759,20 @@ pub async fn test_ssh_connection(
         } else {
             ((None, None), Vec::new())
         };
-        let test_result = crate::ssh_tunnel::test_ssh_connection_with_askpass(
-            &ssh.host,
-            ssh.port,
-            &ssh.user,
-            ssh.password.as_deref(),
-            ssh.key_file.as_deref(),
-            ssh.key_passphrase.as_deref(),
+        let result = login(SshLogin {
+            ssh,
             allow_prompt,
             askpass,
-            tcp_host.as_deref(),
+            tcp_host,
             tcp_port,
-        );
+        });
         for tunnel in ephemeral_hops.into_iter().rev() {
             tunnel.stop();
         }
-        test_result
+        result
     })
     .await
-    .map_err(|error| error.to_string())?;
-
-    match &result {
-        Ok(_) => emit_progress(
-            runtime,
-            session_id,
-            ssh.progress_id.as_deref(),
-            "sshTunnel",
-            "ok",
-            None,
-        ),
-        Err(error) => emit_progress(
-            runtime,
-            session_id,
-            ssh.progress_id.as_deref(),
-            "sshTunnel",
-            "error",
-            Some(error.clone()),
-        ),
-    }
-    result
+    .map_err(|error| error.to_string())?
 }
 
 fn restore_ssh_test_secrets(
@@ -721,7 +911,7 @@ pub fn expand_connection_params(
     params: &ConnectionParams,
 ) -> Result<ConnectionParams, String> {
     let mut expanded = params.clone();
-    if expanded.ssh_enabled.unwrap_or(false) {
+    if uses_ssh_login(&expanded) {
         if let Some(id) = expanded.ssh_connection_id.as_deref() {
             let all_ssh = get_ssh_connections(runtime, true)?;
             let mut ssh = all_ssh
@@ -879,13 +1069,31 @@ fn resolve_connection_transport_with_hops(
 
     // K8s results are already on localhost; do not re-proxy.
     if params.k8s_enabled.unwrap_or(false) {
-        return resolve_k8s_params(params);
+        return match k8s_ssh_mode(params)? {
+            None => resolve_k8s_params(params),
+            // The SSH tunnel's target is the port-forward on the SSH host.
+            Some(K8sSshMode::Remote) => {
+                let mut resolved =
+                    resolve_ssh_params_with_hops(params, askpass_server, hop_askpass)?;
+                resolved.k8s_enabled = Some(false);
+                Ok(resolved)
+            }
+            // The SSH tunnel is a SOCKS5 proxy for the local kubectl.
+            Some(K8sSshMode::Proxy) => {
+                let via = resolve_ssh_params_with_hops(params, askpass_server, hop_askpass)?;
+                let options = k8s_command_options(params).with_proxy(socks5_url(&via)?);
+                resolve_k8s_params_with(params, options)
+            }
+        };
     }
     if params.ssm_enabled.unwrap_or(false) {
         return resolve_ssm_params(params);
     }
     if params.ssh_enabled.unwrap_or(false) {
         return resolve_ssh_params_with_hops(params, askpass_server, hop_askpass);
+    }
+    if let Some(target) = docker_target(params) {
+        return resolve_local_docker_params(params, &target);
     }
 
     // A local Unix socket is a file on this machine: there is no host:port to
@@ -923,10 +1131,119 @@ fn is_loopback_host(host: &str) -> bool {
     h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "[::1]"
 }
 
-/// The SSH forward target for a connection: a dynamic SOCKS5 proxy for
-/// drivers with the `socks5_proxy` capability, a remote Unix socket path when
-/// one is configured, or the database host:port otherwise.
+/// The SSH forward target for a connection: a Docker container on the SSH
+/// host when one is configured, a dynamic SOCKS5 proxy for drivers with the
+/// `socks5_proxy` capability, a remote Unix socket path when one is
+/// configured, or the database host:port otherwise.
+/// The Docker container the connection targets, if any. The port is the
+/// one inside the container.
+fn docker_target(params: &ConnectionParams) -> Option<crate::ssh_docker::DockerTarget> {
+    crate::ssh_docker::DockerTarget::is_configured(
+        &params.docker_container,
+        &params.docker_compose_service,
+    )
+    .then(|| crate::ssh_docker::DockerTarget {
+        container: params.docker_container.clone(),
+        compose_project: params.docker_compose_project.clone(),
+        compose_service: params.docker_compose_service.clone(),
+        network: params.docker_network.clone(),
+        port: params.port.unwrap_or(DEFAULT_REMOTE_PORT),
+    })
+}
+
+/// A container on this machine, reached through a local Docker relay.
+fn resolve_local_docker_params(
+    params: &ConnectionParams,
+    target: &crate::ssh_docker::DockerTarget,
+) -> Result<ConnectionParams, String> {
+    let mode = crate::docker_relay::RelayMode::parse(params.docker_relay.as_deref())?;
+    let local_port =
+        crate::docker_relay::ensure_relay(target, mode, params.connection_id.as_deref())?;
+    let mut resolved = params.clone();
+    resolved.host = Some("127.0.0.1".to_string());
+    resolved.port = Some(local_port);
+    resolved.unix_socket_path = None;
+    Ok(resolved)
+}
+
+/// How a Kubernetes connection uses the connection's SSH login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum K8sSshMode {
+    /// kubectl and its kubeconfig are on the SSH host.
+    Remote,
+    /// kubectl runs here and reaches the cluster API through a SOCKS5 tunnel.
+    Proxy,
+}
+
+/// The SSH mode of an enabled Kubernetes tunnel, if it goes through SSH.
+fn k8s_ssh_mode(params: &ConnectionParams) -> Result<Option<K8sSshMode>, String> {
+    if !params.k8s_enabled.unwrap_or(false) {
+        return Ok(None);
+    }
+    match params.k8s_ssh_mode.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some("remote") => Ok(Some(K8sSshMode::Remote)),
+        Some("proxy") => Ok(Some(K8sSshMode::Proxy)),
+        Some(other) => Err(format!("Unknown Kubernetes SSH mode '{other}'")),
+    }
+}
+
+/// Whether the connection logs in over SSH: its own SSH tunnel, or a
+/// Kubernetes tunnel that goes through the SSH host.
+pub(crate) fn uses_ssh_login(params: &ConnectionParams) -> bool {
+    params.ssh_enabled.unwrap_or(false) || matches!(k8s_ssh_mode(params), Ok(Some(_)))
+}
+
+fn k8s_command_options(params: &ConnectionParams) -> crate::k8s_tunnel::K8sCommandOptions {
+    crate::k8s_tunnel::K8sCommandOptions::new(
+        params.k8s_kubectl_path.clone(),
+        params.k8s_kubeconfig_path.clone(),
+    )
+}
+
+/// The `socks5://` URL of the SOCKS5 tunnel `via` points at.
+fn socks5_url(via: &ConnectionParams) -> Result<String, String> {
+    let port = via
+        .socks5_proxy_port
+        .ok_or("The SSH tunnel did not open a SOCKS5 proxy")?;
+    let credentials = via
+        .socks5_proxy_username
+        .as_deref()
+        .zip(via.socks5_proxy_password.as_deref());
+    Ok(socks5_proxy_url(port, credentials))
+}
+
+fn socks5_proxy_url(port: u16, credentials: Option<(&str, &str)>) -> String {
+    match credentials {
+        Some((user, password)) => format!("socks5://{user}:{password}@127.0.0.1:{port}"),
+        None => format!("socks5://127.0.0.1:{port}"),
+    }
+}
+
 pub(crate) fn ssh_forward_target(params: &ConnectionParams) -> crate::ssh_tunnel::ForwardTarget {
+    match k8s_ssh_mode(params) {
+        Ok(Some(K8sSshMode::Remote)) => {
+            return crate::ssh_tunnel::ForwardTarget::Watched(
+                crate::ssh_docker::WatchTarget::Kubernetes(crate::ssh_k8s::K8sRemoteTarget {
+                    context: params.k8s_context.clone().unwrap_or_default(),
+                    namespace: params.k8s_namespace.clone().unwrap_or_default(),
+                    resource_type: params.k8s_resource_type.clone().unwrap_or_default(),
+                    resource_name: params.k8s_resource_name.clone().unwrap_or_default(),
+                    port: params.k8s_port.unwrap_or(0),
+                    kubectl_path: params.k8s_kubectl_path.clone(),
+                    kubeconfig_path: params.k8s_kubeconfig_path.clone(),
+                }),
+            );
+        }
+        Ok(Some(K8sSshMode::Proxy)) => return crate::ssh_tunnel::ForwardTarget::Socks5,
+        _ => {}
+    }
+    if let Some(target) = docker_target(params) {
+        return crate::ssh_tunnel::ForwardTarget::Watched(crate::ssh_docker::WatchTarget::Docker(
+            target,
+        ));
+    }
     if crate::drivers::registry::is_socks5_proxy_driver(&params.driver) {
         return crate::ssh_tunnel::ForwardTarget::Socks5;
     }
@@ -1487,7 +1804,7 @@ pub struct TunnelLease {
 
 /// The cached SSH tunnel that expanded `params` would use right now, if any.
 pub(crate) fn ssh_tunnel_lease(params: &ConnectionParams) -> Option<TunnelLease> {
-    if !params.ssh_enabled.unwrap_or(false) || ensure_single_tunnel(params).is_err() {
+    if !uses_ssh_login(params) || ensure_single_tunnel(params).is_err() {
         return None;
     }
     let (_, _, key) = ssh_tunnel_route(params).ok()?;
@@ -1674,7 +1991,8 @@ pub(crate) fn point_at_tunnel(
             resolved.socks5_proxy_username = credentials.map(|c| c.username.clone());
             resolved.socks5_proxy_password = credentials.map(|c| c.password.clone());
         }
-        crate::ssh_tunnel::ForwardTarget::Fixed { .. } => {
+        crate::ssh_tunnel::ForwardTarget::Fixed { .. }
+        | crate::ssh_tunnel::ForwardTarget::Watched(_) => {
             resolved.host = Some("127.0.0.1".to_string());
             resolved.port = Some(tunnel.local_port);
             // The tunnel owns the route: a leftover local socket path would make the
@@ -1839,6 +2157,13 @@ fn scoped_askpass(
 }
 
 pub(crate) fn resolve_k8s_params(params: &ConnectionParams) -> Result<ConnectionParams, String> {
+    resolve_k8s_params_with(params, k8s_command_options(params))
+}
+
+fn resolve_k8s_params_with(
+    params: &ConnectionParams,
+    options: crate::k8s_tunnel::K8sCommandOptions,
+) -> Result<ConnectionParams, String> {
     let context = params.k8s_context.as_deref().ok_or("Missing K8s context")?;
     let namespace = params
         .k8s_namespace
@@ -1853,10 +2178,6 @@ pub(crate) fn resolve_k8s_params(params: &ConnectionParams) -> Result<Connection
         .as_deref()
         .ok_or("Missing K8s resource name")?;
     let port = params.k8s_port.ok_or("Missing K8s port")?;
-    let options = crate::k8s_tunnel::K8sCommandOptions::new(
-        params.k8s_kubectl_path.clone(),
-        params.k8s_kubeconfig_path.clone(),
-    );
     let key = crate::k8s_tunnel::build_tunnel_key(
         context,
         namespace,
