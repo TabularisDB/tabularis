@@ -2571,6 +2571,16 @@ async fn test_connection(
         resolved.password = Some(String::new());
     }
     driver.test_connection(&resolved).await.map_err(|error| {
+        // Through an SSH tunnel the client only sees its socket close; the
+        // tunnel knows why. A SOCKS5 tunnel reports it to the client itself.
+        let error = match resolved
+            .port
+            .filter(|_| tunnel_step.is_some() && resolved.socks5_proxy_port.is_none())
+            .and_then(crate::ssh_tunnel::take_forward_error)
+        {
+            Some(reason) => format!("{reason}\n{error}"),
+            None => error,
+        };
         emit_test_failure(
             runtime,
             session_id,

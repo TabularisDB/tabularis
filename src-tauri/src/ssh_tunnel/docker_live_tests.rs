@@ -327,6 +327,71 @@ fn docker_live_russh_tunnel_follows_recreated_container() {
     assert!(tunnel.is_alive());
 }
 
+/// Connects once and waits for the tunnel to record why it dropped the
+/// connection, as the connection test reads it after the driver fails.
+fn wait_for_forward_error(port: u16) -> String {
+    let _ = read_tag(port);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(error) = take_forward_error(port) {
+            return error;
+        }
+        assert!(Instant::now() < deadline, "no forward error recorded");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+#[ignore = "needs Docker and sshd"]
+fn docker_live_wrong_container_port_reports_why_on_both_backends() {
+    let fixture = Fixture::start();
+    let key = fixture.key.display().to_string();
+    // The container only listens on 5432.
+    let mut target = fixture.target();
+    target.port = 3306;
+    let tunnel = SshTunnel::new_russh(
+        "127.0.0.1",
+        fixture.ssh_port,
+        &fixture.user,
+        None,
+        Some(&key),
+        None,
+        ForwardTarget::Watched(WatchTarget::Docker(target)),
+        free_local_port().unwrap(),
+        "127.0.0.1",
+        fixture.ssh_port,
+    )
+    .unwrap();
+    let _stop = StopOnDrop({
+        let tunnel = tunnel.clone();
+        move || tunnel.stop()
+    });
+    let error = wait_for_forward_error(tunnel.local_port);
+    assert!(error.contains("could not connect to"), "{error}");
+    assert!(error.contains(":3306"), "{error}");
+
+    let params = crate::models::ConnectionParams {
+        driver: "mysql".to_string(),
+        port: Some(3306),
+        ssh_enabled: Some(true),
+        ssh_host: Some("127.0.0.1".to_string()),
+        ssh_port: Some(fixture.ssh_port),
+        ssh_user: Some(fixture.user.clone()),
+        ssh_key_file: Some(key.clone()),
+        docker_container: Some(fixture.container.clone()),
+        ..Default::default()
+    };
+    let resolved =
+        crate::application::tunnels::resolve_expanded_connection_params(&params, None).unwrap();
+    let lease = crate::application::tunnels::ssh_tunnel_lease(&params).unwrap();
+    let _stop_system = StopOnDrop(move || {
+        crate::application::tunnels::discard_ssh_tunnel(&lease);
+    });
+    let error = wait_for_forward_error(resolved.port.unwrap());
+    assert!(error.contains("could not connect to"), "{error}");
+    assert!(error.contains(":3306"), "{error}");
+}
+
 #[test]
 #[ignore = "needs Docker and sshd"]
 fn docker_live_missing_container_fails_to_open() {

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use russh::client;
 use russh_keys::key;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -123,6 +123,33 @@ pub struct SshTunnel {
 }
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// The latest failure to reach the target through each tunnel, keyed by its
+/// local port. The database client only sees its socket close, so its error
+/// says nothing about why; the connection test adds this reason to it.
+static FORWARD_ERRORS: Mutex<BTreeMap<u16, String>> = Mutex::new(BTreeMap::new());
+
+/// Records why the tunnel on `local_port` could not reach its target, or
+/// clears the record when `error` is `None`.
+fn note_forward_error(local_port: u16, error: Option<String>) {
+    let mut errors = FORWARD_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+    match error {
+        Some(error) => errors.insert(local_port, error),
+        None => errors.remove(&local_port),
+    };
+}
+
+/// Takes the latest forward failure recorded for the tunnel on `local_port`.
+pub fn take_forward_error(local_port: u16) -> Option<String> {
+    FORWARD_ERRORS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&local_port)
+}
+
+fn unreachable_target(target: &str, error: impl std::fmt::Display) -> String {
+    format!("The SSH host could not connect to {}: {}", target, error)
+}
 
 fn next_generation() -> u64 {
     NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
@@ -273,6 +300,8 @@ impl SshTunnel {
 
         let local_port = free_local_port()?;
         eprintln!("[SSH Tunnel] Assigned Local Port: {}", local_port);
+        // A port can be reused: drop a failure left by an earlier tunnel on it.
+        note_forward_error(local_port, None);
 
         if use_system_ssh {
             match Self::new_system_ssh(
@@ -506,12 +535,20 @@ impl SshTunnel {
 
         if let Some(stderr) = stderr {
             let log = stderr_log.clone();
+            let target_desc = target.log_description();
             thread::spawn(move || {
                 let reader = BufReader::new(stderr);
                 for line in reader.lines() {
                     if let Ok(l) = line {
                         #[cfg(debug_assertions)]
                         eprintln!("[SSH System Err] {}", l);
+                        // OpenSSH: "channel 2: open failed: connect failed: Connection refused".
+                        if let Some((_, reason)) = l.split_once("open failed: ") {
+                            note_forward_error(
+                                local_port,
+                                Some(unreachable_target(&target_desc, reason)),
+                            );
+                        }
 
                         if let Ok(mut g) = log.lock() {
                             g.push(l);
@@ -774,17 +811,18 @@ impl SshTunnel {
                                     handle.channel_open_direct_streamlocal(path.as_str()).await;
                                 (res, path)
                             }
-                            (ForwardTarget::Watched(_), _) => {
+                            (ForwardTarget::Watched(watch), _) => {
                                 let (ip, port) =
                                     match docker_address.as_ref().and_then(|a| a.current()) {
                                         Some(Ok(address)) => address,
                                         Some(Err(e)) => {
                                             eprintln!("[SSH Tunnel Error] {}", e);
+                                            note_forward_error(local_port, Some(e));
                                             return;
                                         }
                                         None => return,
                                     };
-                                let desc = format!("{}:{}", ip, port);
+                                let desc = format!("{} ({}:{})", watch.describe(), ip, port);
                                 let res = handle
                                     .channel_open_direct_tcpip(
                                         ip.as_str(),
@@ -838,11 +876,18 @@ impl SshTunnel {
                         };
 
                         let channel = match channel_result {
-                            Ok(c) => c,
+                            Ok(c) => {
+                                note_forward_error(local_port, None);
+                                c
+                            }
                             Err(e) => {
                                 eprintln!(
                                     "[SSH Tunnel Error] Failed to open SSH channel to {}: {}",
                                     target_desc, e
+                                );
+                                note_forward_error(
+                                    local_port,
+                                    Some(unreachable_target(&target_desc, e)),
                                 );
                                 if socks5 {
                                     let _ = crate::ssh_socks5::send_reply(
@@ -1024,6 +1069,7 @@ fn spawn_docker_listener(
                         Some(Ok(address)) => address,
                         Some(Err(e)) => {
                             eprintln!("[SSH Tunnel Error] {}", e);
+                            note_forward_error(local_port, Some(e));
                             return;
                         }
                         None => return,
@@ -1036,14 +1082,19 @@ fn spawn_docker_listener(
                     };
                     match upstream.await {
                         Ok(mut upstream) => {
+                            note_forward_error(local_port, None);
                             if let Err(e) = copy_bidirectional(&mut stream, &mut upstream).await {
                                 eprintln!("[SSH Tunnel Error] Forwarding failed: {}", e);
                             }
                         }
-                        Err(e) => eprintln!(
-                            "[SSH Tunnel Error] Failed to reach the target at {}:{}: {}",
-                            ip, port, e
-                        ),
+                        Err(e) => {
+                            eprintln!(
+                                "[SSH Tunnel Error] Failed to reach the target at {}:{}: {}",
+                                ip, port, e
+                            );
+                            let target = format!("{}:{}", ip, port);
+                            note_forward_error(local_port, Some(unreachable_target(&target, e)));
+                        }
                     }
                 });
             }
