@@ -44,11 +44,12 @@ describe('RowRangeLabel', () => {
     });
 
     it('formats a last partial page of 5,000 rows', () => {
+        const n = (v: number) => v.toLocaleString();
         expect(text(pg({page: 50, page_size: 100, total_rows: 5000, has_more: false}), 100)).toBe(
-            'editor.rowsRangeOf|{"from":"4,901","to":"5,000","total":"5,000"}',
+            `editor.rowsRangeOf|${JSON.stringify({from: n(4901), to: n(5000), total: n(5000)})}`,
         );
         expect(text(pg({page: 1, page_size: 5000, total_rows: 5000, has_more: false}), 5000)).toBe(
-            'editor.rowsRangeOf|{"from":"1","to":"5,000","total":"5,000"}',
+            `editor.rowsRangeOf|${JSON.stringify({from: n(1), to: n(5000), total: n(5000)})}`,
         );
     });
 });
