@@ -18,6 +18,10 @@ use tokio::runtime::Runtime;
 
 // Constants for timeouts and configuration
 const SSH_TUNNEL_TIMEOUT_SECS: u64 = 10;
+/// How long a Docker or Kubernetes watcher gets for its first report. Longer
+/// than `kubectl port-forward --pod-running-timeout`, so kubectl's own error
+/// arrives before this times out.
+const WATCH_FIRST_REPORT_SECS: u64 = 15;
 const SSH_AUTH_TIMEOUT_SECS: u64 = 30;
 const SSH_ACCEPT_POLL_MS: u64 = 200;
 const SSH_CONNECT_RETRY_MS: u64 = 100;
@@ -615,7 +619,7 @@ impl SshTunnel {
 
         if let Some(address) = docker_address {
             let started = address
-                .wait_first(Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS))
+                .wait_first(Duration::from_secs(WATCH_FIRST_REPORT_SECS))
                 .and_then(|_| {
                     spawn_docker_listener(local_port, ssh_forward_port, address, child_arc.clone())
                 });
@@ -683,6 +687,10 @@ impl SshTunnel {
         let running_watcher = running.clone();
 
         let (ready_tx, ready_rx) = mpsc::channel();
+        let ready_timeout = Duration::from_secs(match docker_address {
+            Some(_) => SSH_TUNNEL_TIMEOUT_SECS + WATCH_FIRST_REPORT_SECS,
+            None => SSH_TUNNEL_TIMEOUT_SECS,
+        });
 
         thread::spawn(move || {
             let runtime = match Runtime::new() {
@@ -750,14 +758,19 @@ impl SshTunnel {
                 {
                     start_docker_watcher(&handle, docker, address.clone(), running_watcher).await?;
                     let address = address.clone();
-                    let timeout = Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS);
+                    let timeout = Duration::from_secs(WATCH_FIRST_REPORT_SECS);
                     tokio::task::spawn_blocking(move || address.wait_first(timeout))
                         .await
                         .map_err(|e| format!("Remote watcher failed: {}", e))??;
                 }
 
                 eprintln!("[SSH Tunnel] Tunnel is ready, sending success signal");
-                let _ = ready_tx_inner.send(Ok(()));
+                if ready_tx_inner.send(Ok(())).is_err() {
+                    // The caller timed out and returned: nobody owns this
+                    // tunnel, so close the session instead of forwarding.
+                    eprintln!("[SSH Tunnel] Caller gave up waiting, closing the tunnel");
+                    return Ok(());
+                }
 
                 eprintln!("[SSH Tunnel] Starting tunnel forwarding loop");
                 while running_clone.load(Ordering::Relaxed) {
@@ -931,7 +944,7 @@ impl SshTunnel {
             }
         });
 
-        match ready_rx.recv_timeout(Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS)) {
+        match ready_rx.recv_timeout(ready_timeout) {
             Ok(Ok(())) => Ok(Self {
                 local_port,
                 socks5_credentials,
@@ -940,10 +953,14 @@ impl SshTunnel {
                 backend: TunnelBackend::Russh(running),
             }),
             Ok(Err(err)) => Err(err),
-            Err(_) => Err(format!(
-                "Timed out waiting for Russh tunnel to initialize ({}s)",
-                SSH_TUNNEL_TIMEOUT_SECS
-            )),
+            Err(_) => {
+                // Stops a watcher that is still starting up.
+                running.store(false, Ordering::Relaxed);
+                Err(format!(
+                    "Timed out waiting for Russh tunnel to initialize ({}s)",
+                    ready_timeout.as_secs()
+                ))
+            }
         }
     }
 

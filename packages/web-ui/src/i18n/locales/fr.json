@@ -1813,6 +1813,7 @@
     "k8sKubectlProxy": "Sur cette machine, via l'hôte SSH",
     "k8sKubectlRemoteHint": "kubectl et son kubeconfig sur l'hôte SSH atteignent le cluster ; Tabularis y lance le port-forward.",
     "k8sKubectlProxyHint": "Votre kubectl local atteint l'API du cluster via un proxy SOCKS5 sur l'hôte SSH.",
+    "k8sSshProfileRequired": "Sélectionnez le profil SSH par lequel joindre le cluster.",
     "dockerSelectorConflict": "Indiquez soit un nom de conteneur, soit un service Compose, pas les deux.",
     "dockerDetect": "Détecter les conteneurs",
     "dockerDetected": "Conteneurs en cours d'exécution sur l'hôte SSH",

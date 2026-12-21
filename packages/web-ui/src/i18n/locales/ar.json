@@ -1850,6 +1850,7 @@
     "k8sKubectlProxy": "على هذا الجهاز، عبر مضيف SSH",
     "k8sKubectlRemoteHint": "يصل kubectl وملف kubeconfig على مضيف SSH إلى العنقود؛ ويشغّل Tabularis عملية port-forward هناك.",
     "k8sKubectlProxyHint": "يصل kubectl على هذا الجهاز إلى واجهة API للعنقود عبر وكيل SOCKS5 على مضيف SSH.",
+    "k8sSshProfileRequired": "اختر ملف SSH الذي يتم الوصول إلى العنقود من خلاله.",
     "dockerSelectorConflict": "حدّد اسم حاوية أو خدمة Compose، وليس كليهما.",
     "dockerDetect": "اكتشاف الحاويات",
     "dockerDetected": "الحاويات العاملة على مضيف SSH",

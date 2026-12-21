@@ -1803,6 +1803,7 @@
     "k8sKubectlProxy": "Di komputer ini, melalui host SSH",
     "k8sKubectlRemoteHint": "kubectl dan kubeconfig-nya di host SSH menjangkau kluster; Tabularis menjalankan port-forward di sana.",
     "k8sKubectlProxyHint": "kubectl di komputer ini menjangkau API kluster melalui proxy SOCKS5 di host SSH.",
+    "k8sSshProfileRequired": "Pilih profil SSH untuk menjangkau klaster.",
     "dockerSelectorConflict": "Isi nama kontainer atau layanan Compose, jangan keduanya.",
     "dockerDetect": "Deteksi kontainer",
     "dockerDetected": "Kontainer yang berjalan di host SSH",

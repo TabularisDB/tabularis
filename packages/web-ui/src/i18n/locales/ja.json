@@ -1755,6 +1755,7 @@
     "k8sKubectlProxy": "このマシン（SSH ホスト経由）",
     "k8sKubectlRemoteHint": "SSH ホスト上の kubectl と kubeconfig がクラスターに接続し、Tabularis はそこで port-forward を実行します。",
     "k8sKubectlProxyHint": "このマシンの kubectl が SSH ホスト上の SOCKS5 プロキシ経由でクラスター API に接続します。",
+    "k8sSshProfileRequired": "クラスターへの接続に使う SSH プロファイルを選択してください。",
     "dockerSelectorConflict": "コンテナ名か Compose サービスのどちらか一方を指定してください。",
     "dockerDetect": "コンテナを検出",
     "dockerDetected": "SSH ホストで実行中のコンテナ",

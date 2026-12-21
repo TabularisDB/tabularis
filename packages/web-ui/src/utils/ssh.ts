@@ -122,10 +122,6 @@ export async function testSshConnection(
     );
 }
 
-/**
- * List the running Docker containers on an SSH host, logging in the same way
- * as {@link testSshConnection}.
- */
 /** The test request for a saved SSH profile; the backend restores its secrets by id. */
 export function sshProfileRequest(ssh: SshConnection): SshTestRequest {
     return {...normalizeSshParams(ssh), connection_id: ssh.id};

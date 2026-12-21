@@ -585,11 +585,11 @@ export const NewConnectionModal = ({
     const [sshTabError, setSshTabError] = useState(false);
     // null follows the form: open while a Docker target is set.
     const [isDockerSectionOpen, setIsDockerSectionOpen] = useState<boolean | null>(null);
-    const [dockerDetect, setDockerDetect] = useState<
+    const [dockerDetectState, setDockerDetect] = useState<
         | {status: 'idle'}
-        | {status: 'loading'}
-        | {status: 'done'; containers: DockerContainerInfo[]}
-        | {status: 'error'; message: string}
+        | {status: 'loading'; source: string}
+        | {status: 'done'; source: string; containers: DockerContainerInfo[]}
+        | {status: 'error'; source: string; message: string}
     >({status: 'idle'});
     const dockerDetectSequenceRef = useRef(0);
     const [dockerFilter, setDockerFilter] = useState('');
@@ -779,8 +779,20 @@ export const NewConnectionModal = ({
         formData.docker_network?.trim()
     );
     // The tunnel resolves a Docker target itself, so the host field is unused.
+    // Only a container or a service makes one (a project or network narrows it).
+    const dockerTargetResolves = !!(
+        formData.docker_container?.trim() || formData.docker_compose_service?.trim()
+    );
     const needsHost =
-        !usesSocket && !(dockerTargetSet && !formData.k8s_enabled && !formData.ssm_enabled);
+        !usesSocket && !(dockerTargetResolves && !formData.k8s_enabled && !formData.ssm_enabled);
+    // Detected containers belong to the login they were listed with.
+    const dockerDetectSource = formData.ssh_enabled
+        ? `${sshMode}|${formData.ssh_connection_id ?? ''}|${formData.ssh_user ?? ''}@${formData.ssh_host ?? ''}:${formData.ssh_port ?? ''}`
+        : 'local';
+    const dockerDetect =
+        dockerDetectState.status !== 'idle' && dockerDetectState.source !== dockerDetectSource
+            ? ({status: 'idle'} as const)
+            : dockerDetectState;
     const socketPathIssue = unixSocketPathIssue(formData.unix_socket_path ?? '');
     const socketPathPlaceholder = isPostgresDialect
         ? '/var/run/postgresql/.s.PGSQL.5432'
@@ -1361,7 +1373,9 @@ export const NewConnectionModal = ({
         }
 
         let errorKey: string | null = null;
-        if (!formData.k8s_context) {
+        if (formData.k8s_ssh_mode && !k8sSshProfile) {
+            errorKey = 'newConnection.k8sSshProfileRequired';
+        } else if (!formData.k8s_context) {
             errorKey = 'k8sConnections.errors.contextRequired';
         } else if (!formData.k8s_namespace) {
             errorKey = 'k8sConnections.errors.namespaceRequired';
@@ -1393,7 +1407,9 @@ export const NewConnectionModal = ({
         formData.k8s_namespace,
         formData.k8s_resource_name,
         formData.k8s_resource_type,
+        formData.k8s_ssh_mode,
         k8sMode,
+        k8sSshProfile,
         t,
     ]);
 
@@ -1517,7 +1533,8 @@ export const NewConnectionModal = ({
             if (!login) return;
         }
         const sequence = ++dockerDetectSequenceRef.current;
-        setDockerDetect({status: 'loading'});
+        const source = dockerDetectSource;
+        setDockerDetect({status: 'loading', source});
         try {
             const containers = await listDockerContainers(
                 login?.ssh ?? null,
@@ -1525,10 +1542,10 @@ export const NewConnectionModal = ({
                 client,
             );
             if (dockerDetectSequenceRef.current !== sequence) return;
-            setDockerDetect({status: 'done', containers});
+            setDockerDetect({status: 'done', source, containers});
         } catch (err) {
             if (dockerDetectSequenceRef.current !== sequence) return;
-            setDockerDetect({status: 'error', message: toErrorMessage(err)});
+            setDockerDetect({status: 'error', source, message: toErrorMessage(err)});
         }
     };
 
@@ -1867,12 +1884,28 @@ export const NewConnectionModal = ({
             setK8sSelectionError(null);
             // Path overrides are validated on this machine; on the SSH host
             // kubectl and its kubeconfig use that host's defaults.
-            const remote =
-                ('k8s_ssh_mode' in patch ? patch.k8s_ssh_mode : formData.k8s_ssh_mode) === 'remote';
+            const mode = 'k8s_ssh_mode' in patch ? patch.k8s_ssh_mode : formData.k8s_ssh_mode;
+            const remote = mode === 'remote';
             if (remote) resetK8sPathOverrides();
+            // The cluster is reached through a saved SSH profile only, so put the
+            // SSH route on that profile too and drop any inline login it held:
+            // the backend would otherwise dial with those hidden values.
+            if (mode) {
+                setSshMode('existing');
+                setSshPasswordDirty(false);
+            }
             setFormData((previous) => ({
                 ...previous,
                 ...patch,
+                ...(mode
+                    ? {
+                          ssh_host: undefined,
+                          ssh_user: undefined,
+                          ssh_password: undefined,
+                          ssh_key_file: undefined,
+                          ssh_key_passphrase: undefined,
+                      }
+                    : {}),
                 k8s_context: undefined,
                 k8s_namespace: undefined,
                 k8s_resource_type: undefined,

@@ -1145,6 +1145,60 @@ describe('NewConnectionModal K8s port defaults', () => {
         });
     });
 
+    it('needs an SSH profile to reach the cluster through', async () => {
+        await openInlineK8s();
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.k8sKubectlRemote'}));
+        fillSaveFields();
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        expect(await screen.findByText('newConnection.k8sSshProfileRequired')).toBeInTheDocument();
+        expect(invoke).not.toHaveBeenCalledWith('save_connection', expect.anything());
+    });
+
+    it('drops an inline SSH login once the cluster goes through an SSH profile', async () => {
+        sshMocks.loadSshConnections.mockResolvedValue([
+            {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'old-host',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'Kubernetes'}));
+        fireEvent.click(screen.getByText('newConnection.createInlineK8s'));
+        await screen.findByRole('option', {name: 'ctx'});
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.k8sKubectlRemote'}));
+        fireEvent.change(screen.getByLabelText('-- newConnection.selectSshConnection --'), {
+            target: {value: 'bastion'},
+        });
+        // Contexts reload through the profile once it is picked.
+        await screen.findByLabelText('newConnection.chooseContext');
+        await chooseServiceResource();
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            const saved = vi
+                .mocked(invoke)
+                .mock.calls.find(([command]) =>
+                    ['save_connection', 'update_connection'].includes(command as string),
+                );
+            expect(saved?.[1]).toEqual(
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        k8s_ssh_mode: 'remote',
+                        ssh_connection_id: 'bastion',
+                        ssh_host: undefined,
+                        ssh_user: undefined,
+                    }),
+                }),
+            );
+        });
+    });
+
     it('clearing a manual K8s port re-enables single-port auto-prefill', async () => {
         await openInlineK8s();
 
@@ -2724,6 +2778,38 @@ describe('NewConnectionModal keychain default', () => {
 
         fireEvent.click(await screen.findByText('SSH'));
         expect(await screen.findByDisplayValue('app-db-1')).toBeInTheDocument();
+    });
+
+    it('drops detected containers once the SSH login changes', async () => {
+        sshMocks.listDockerContainers.mockResolvedValue([
+            {
+                name: 'cache',
+                image: 'redis:7',
+                compose_project: null,
+                compose_service: null,
+                ports: [6379],
+                networks: ['bridge'],
+            },
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+            }),
+        );
+        fireEvent.click(await screen.findByText('SSH'));
+        fireEvent.click(await screen.findByRole('button', {name: /newConnection.docker$/}));
+        fireEvent.click(screen.getByRole('button', {name: /newConnection.dockerDetect/}));
+        await screen.findByRole('list', {name: 'newConnection.dockerDetected'});
+
+        fireEvent.change(screen.getByDisplayValue('bastion'), {target: {value: 'other-host'}});
+
+        expect(
+            screen.queryByRole('list', {name: 'newConnection.dockerDetected'}),
+        ).not.toBeInTheDocument();
     });
 
     it('detects containers and fills a Compose selection', async () => {

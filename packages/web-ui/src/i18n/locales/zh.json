@@ -1717,6 +1717,7 @@
     "k8sKubectlProxy": "本机，经由 SSH 主机",
     "k8sKubectlRemoteHint": "SSH 主机上的 kubectl 及其 kubeconfig 连接集群；Tabularis 在那里运行 port-forward。",
     "k8sKubectlProxyHint": "本机的 kubectl 通过 SSH 主机上的 SOCKS5 代理访问集群 API。",
+    "k8sSshProfileRequired": "请选择用于访问集群的 SSH 配置。",
     "dockerSelectorConflict": "请填写容器名称或 Compose 服务，不要同时填写。",
     "dockerDetect": "检测容器",
     "dockerDetected": "SSH 主机上正在运行的容器",

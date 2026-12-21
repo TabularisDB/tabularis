@@ -308,3 +308,66 @@ mod container_list {
         assert!(parse_container_list("").is_empty());
     }
 }
+
+/// When `docker events` ends (the daemon restarted), the script must end the
+/// whole session: the backgrounded heartbeat would otherwise hold the channel
+/// open and keep a tunnel that can no longer follow the container.
+#[cfg(unix)]
+#[test]
+fn script_ends_the_session_when_docker_events_stops() {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let docker = dir.path().join("docker");
+    // `inspect` answers, `events` exits at once like a stopped daemon.
+    std::fs::write(
+        &docker,
+        "#!/bin/sh\n[ \"$1\" = inspect ] && echo 'true net=\"10.0.0.2\"'\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+
+    let mut child = Command::new("sh")
+        .arg("-s")
+        .env("PATH", path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        // The script's `kill 0` must only reach its own process group.
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let script = container("db").watch_script().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+
+    // The channel closes only once every process holding stdout is gone.
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = stdout.read_to_string(&mut out);
+        let _ = tx.send(out);
+    });
+    let out = rx.recv_timeout(Duration::from_secs(5));
+    // Leaves nothing behind whatever the outcome: `-pid` is the script's group.
+    let _ = Command::new("kill")
+        .args(["--", &format!("-{}", child.id())])
+        .output();
+    let _ = child.wait();
+    let out = out.expect("the watch script kept the session open after docker events stopped");
+    assert!(out.contains("ok true net=\"10.0.0.2\""), "{out}");
+    assert!(out.contains("err docker events stopped"), "{out}");
+}

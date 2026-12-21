@@ -1771,6 +1771,7 @@
     "k8sKubectlProxy": "Sa computer na ito, sa pamamagitan ng SSH host",
     "k8sKubectlRemoteHint": "Ang kubectl at kubeconfig nito sa SSH host ang umaabot sa cluster; doon pinapatakbo ng Tabularis ang port-forward.",
     "k8sKubectlProxyHint": "Ang kubectl mo rito ay umaabot sa cluster API sa pamamagitan ng SOCKS5 proxy sa SSH host.",
+    "k8sSshProfileRequired": "Piliin ang SSH profile na gagamitin para maabot ang cluster.",
     "dockerSelectorConflict": "Maglagay ng pangalan ng container o ng Compose service, hindi pareho.",
     "dockerDetect": "Hanapin ang mga container",
     "dockerDetected": "Mga tumatakbong container sa SSH host",

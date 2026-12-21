@@ -229,6 +229,9 @@ report() {
 report
 docker events --filter type=container --filter event=start __EVENTS__ --format '{{.Action}}' | while read -r _; do report; done
 echo "err docker events stopped on the SSH host"
+# End the session (the heartbeat holds it open), so the tunnel counts as dead
+# and the next connection opens a fresh one.
+kill 0
 "#;
 
 /// Lists the running containers on the SSH host, one JSON object per line.

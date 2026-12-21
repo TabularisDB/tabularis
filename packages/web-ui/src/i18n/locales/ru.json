@@ -1747,6 +1747,7 @@
     "k8sKubectlProxy": "На этом компьютере, через SSH-хост",
     "k8sKubectlRemoteHint": "kubectl и его kubeconfig на SSH-хосте имеют доступ к кластеру; Tabularis запускает там port-forward.",
     "k8sKubectlProxyHint": "Локальный kubectl обращается к API кластера через SOCKS5-прокси на SSH-хосте.",
+    "k8sSshProfileRequired": "Выберите SSH-профиль, через который будет доступен кластер.",
     "dockerSelectorConflict": "Укажите либо имя контейнера, либо сервис Compose, но не оба.",
     "dockerDetect": "Найти контейнеры",
     "dockerDetected": "Запущенные контейнеры на SSH-хосте",

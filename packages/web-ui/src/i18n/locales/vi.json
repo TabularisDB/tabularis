@@ -1801,6 +1801,7 @@
     "k8sKubectlProxy": "Trên máy này, qua máy chủ SSH",
     "k8sKubectlRemoteHint": "kubectl và kubeconfig trên máy chủ SSH kết nối tới cụm; Tabularis chạy port-forward ở đó.",
     "k8sKubectlProxyHint": "kubectl trên máy này kết nối tới API của cụm qua proxy SOCKS5 trên máy chủ SSH.",
+    "k8sSshProfileRequired": "Chọn hồ sơ SSH để kết nối tới cụm.",
     "dockerSelectorConflict": "Nhập tên container hoặc dịch vụ Compose, không nhập cả hai.",
     "dockerDetect": "Phát hiện container",
     "dockerDetected": "Các container đang chạy trên máy SSH",
