@@ -2065,7 +2065,9 @@ export const DataGrid = React.memo(function DataGrid({
 
             const doubleClickAction = settings.cellDoubleClickAction ?? 'inline';
 
-            if (doubleClickAction === 'sidebar') {
+            // A join result has no row editor, so a sidebar-only preference
+            // would leave its cells with no way to edit: they edit inline.
+            if (doubleClickAction === 'sidebar' && !joinEdit) {
                 openInSidebar(rowIndex, colName);
             } else if (doubleClickAction === 'both') {
                 setEditingCell({rowIndex, colIndex, value: editValue, openReason});
@@ -2151,6 +2153,13 @@ export const DataGrid = React.memo(function DataGrid({
 
         try {
             const {rowIndex, colIndex, value} = editingCell;
+
+            // An editor that didn't pass the double-click guard (opened by Tab)
+            // must not stage a value the save would drop.
+            if (joinEdit?.isCellLocked(rowIndex, columns[colIndex])) {
+                closeEditor();
+                return;
+            }
 
             // Safety check: ensure mergedRows has data
             if (!mergedRows || rowIndex >= mergedRows.length) {
@@ -2242,6 +2251,7 @@ export const DataGrid = React.memo(function DataGrid({
     }, [
         tableName,
         canEditRows,
+        joinEdit,
         mergedRows,
         columns,
         onPendingInsertionChange,
@@ -2309,19 +2319,21 @@ export const DataGrid = React.memo(function DataGrid({
                 const totalRows = mergedRows.length;
 
                 // Calculate next position, skipping hidden columns (#1299)
+                // and, in a join result, the cells that are locked.
                 let nextRowIndex = rowIndex;
-                const position = toViewColumn(colIndex, visibleColIndices) + 1;
-                let nextColIndex = visibleColIndices[position];
-
-                // If we're at the last column, move to next row
-                if (position >= visibleColIndices.length) {
-                    nextColIndex = visibleColIndices[0];
-                    nextRowIndex = rowIndex + 1;
-
-                    // If we're at the last row, wrap to first row
-                    if (nextRowIndex >= totalRows) {
-                        nextRowIndex = 0;
+                let position = toViewColumn(colIndex, visibleColIndices);
+                let nextColIndex = colIndex;
+                const maxSteps = Math.max(1, totalRows * visibleColIndices.length);
+                for (let step = 0; step < maxSteps; step++) {
+                    position += 1;
+                    // If we're at the last column, move to next row
+                    if (position >= visibleColIndices.length) {
+                        position = 0;
+                        // At the last row, wrap to the first row
+                        nextRowIndex = nextRowIndex + 1 >= totalRows ? 0 : nextRowIndex + 1;
                     }
+                    nextColIndex = visibleColIndices[position];
+                    if (!joinEdit?.isCellLocked(nextRowIndex, columns[nextColIndex])) break;
                 }
 
                 // Get the value of the next cell
@@ -2340,7 +2352,7 @@ export const DataGrid = React.memo(function DataGrid({
                 }
             }
         },
-        [handleEditCommit, commitTypedEdit, mergedRows, visibleColIndices],
+        [handleEditCommit, commitTypedEdit, mergedRows, visibleColIndices, joinEdit, columns],
     );
 
     // Commit a specific value in a single event, bypassing the editingCellRef
@@ -3220,11 +3232,19 @@ export const DataGrid = React.memo(function DataGrid({
             contextMenu.mergedRow?.tempId,
             !!readonlyProp ||
                 !canEditRecordField(contextMenu.colName) ||
+                (joinEdit?.isCellLocked(contextMenu.rowIndex, contextMenu.colName) ?? false) ||
                 (contextMenu.compact === true &&
                     (!contextMenu.mergedRow || !canEditRecord(contextMenu.mergedRow))),
         );
         setContextMenu(null);
-    }, [contextMenu, openJsonViewerWindow, readonlyProp, canEditRecordField, canEditRecord]);
+    }, [
+        contextMenu,
+        openJsonViewerWindow,
+        readonlyProp,
+        canEditRecordField,
+        canEditRecord,
+        joinEdit,
+    ]);
 
     // Unified handler for setting cell values from context menu actions
     const setCellValue = useCallback(

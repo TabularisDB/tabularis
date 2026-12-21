@@ -1,6 +1,6 @@
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import type {ComponentProps} from 'react';
-import {describe, expect, it, vi} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {DataGrid} from '@/components/ui/DataGrid';
 import type {JoinEditGridBinding} from '@/utils/columnEditability';
 
@@ -8,6 +8,11 @@ import type {JoinEditGridBinding} from '@/utils/columnEditability';
 // header with the reason as the tooltip, in both layouts, and the editable
 // columns of several tables are edited in one grid. The mocks follow
 // DataGrid.duplicateKeys.test.tsx.
+
+const mocks = vi.hoisted(() => ({
+    settings: {} as Record<string, unknown>,
+    openJson: vi.fn(),
+}));
 
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
@@ -18,7 +23,7 @@ vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: vi.fn()})}));
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call: vi.fn()})}));
 vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => ({})}));
 vi.mock('@/platform/secondaryWindowSessions', () => ({
-    getJsonViewerSessionHost: () => ({open: vi.fn()}),
+    getJsonViewerSessionHost: () => ({open: mocks.openJson}),
 }));
 vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: vi.fn()})}));
 vi.mock('react-i18next', () => ({
@@ -28,7 +33,7 @@ vi.mock('react-i18next', () => ({
     }),
     initReactI18next: {type: '3rdParty', init: vi.fn()},
 }));
-vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: mocks.settings})}));
 vi.mock('@/hooks/useRightSidebar', () => ({
     useRightSidebar: () => ({
         isOpen: false,
@@ -270,5 +275,64 @@ describe('DataGrid join result (#690)', () => {
         expect(
             screen.getByText((text) => text.startsWith('dataGrid.copyAsSqlUpdateUnavailable')),
         ).toBeInTheDocument();
+    });
+
+    describe('paths that skip the double-click guard', () => {
+        beforeEach(() => {
+            mocks.settings = {};
+            mocks.openJson.mockClear();
+        });
+
+        it('edits inline when the double-click preference is the sidebar, which a join result has none of', () => {
+            mocks.settings = {cellDoubleClickAction: 'sidebar'};
+            const {cell} = renderJoinGrid({onPendingChange: vi.fn()});
+
+            fireEvent.doubleClick(cell(0, 3));
+
+            expect(document.querySelector('textarea')).not.toBeNull();
+        });
+
+        it('skips a locked cell when Tab moves to the next one', async () => {
+            const {cell} = renderJoinGrid({onPendingChange: vi.fn()});
+
+            fireEvent.doubleClick(cell(0, 1));
+            fireEvent.keyDown(document.querySelector('textarea')!, {key: 'Tab'});
+
+            // `id (2)` is locked: the editor lands on `name`.
+            await waitFor(() => expect(cell(0, 3).querySelector('textarea')).not.toBeNull());
+            expect(cell(0, 2).querySelector('textarea')).toBeNull();
+        });
+
+        it('skips the locked cells of the next row, including a table with no row there', async () => {
+            const {cell} = renderJoinGrid({onPendingChange: vi.fn()});
+
+            fireEvent.doubleClick(cell(0, 3));
+            fireEvent.keyDown(document.querySelector('textarea')!, {key: 'Tab'});
+
+            // Row 1 starts with the locked `id`, so the editor lands on `total`.
+            await waitFor(() => expect(cell(1, 1).querySelector('textarea')).not.toBeNull());
+            expect(cell(1, 0).querySelector('textarea')).toBeNull();
+        });
+
+        it('opens the JSON editor read-only on a cell whose table has no row', () => {
+            const json = METADATA.map((m) => (m.name === 'name' ? {...m, data_type: 'json'} : m));
+            const {cell} = renderJoinGrid({onPendingChange: vi.fn(), columnMetadata: json});
+
+            fireEvent.contextMenu(cell(1, 3));
+            fireEvent.click(screen.getByText('contextMenu.openJsonEditor'));
+
+            expect(mocks.openJson).toHaveBeenCalledOnce();
+            expect(mocks.openJson.mock.calls[0][0]).toMatchObject({readOnly: true});
+        });
+
+        it('opens the JSON editor writable where the row exists', () => {
+            const json = METADATA.map((m) => (m.name === 'name' ? {...m, data_type: 'json'} : m));
+            const {cell} = renderJoinGrid({onPendingChange: vi.fn(), columnMetadata: json});
+
+            fireEvent.contextMenu(cell(0, 3));
+            fireEvent.click(screen.getByText('contextMenu.openJsonEditor'));
+
+            expect(mocks.openJson.mock.calls[0][0]).toMatchObject({readOnly: false});
+        });
     });
 });
