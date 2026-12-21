@@ -221,6 +221,12 @@ export interface ConnectionParameters {
     ssh_key_file?: string;
     ssh_key_passphrase?: string;
     ssh_allow_passphrase_prompt?: boolean;
+    /** Docker container on the SSH host to forward to instead of host:port. */
+    docker_container?: string;
+    docker_compose_project?: string;
+    docker_compose_service?: string;
+    docker_network?: string;
+    docker_relay?: 'exec' | 'run';
     save_in_keychain?: boolean;
     k8s_enabled?: boolean;
     k8s_connection_id?: string;
@@ -231,6 +237,7 @@ export interface ConnectionParameters {
     k8s_port?: number;
     k8s_kubectl_path?: string;
     k8s_kubeconfig_path?: string;
+    k8s_ssh_mode?: K8sSshMode;
     startup_script?: string;
     extra?: Record<string, string>;
     connection_id?: string;
@@ -269,6 +276,17 @@ export interface CredentialProfile {
     username: string;
 }
 
+/** A running container on an SSH host, offered as a Docker tunnel target. */
+export interface DockerContainerInfo {
+    name: string;
+    image: string;
+    compose_project: string | null;
+    compose_service: string | null;
+    /** TCP ports the container exposes, as seen inside the container. */
+    ports: number[];
+    networks: string[];
+}
+
 export interface SshTestRequest extends Partial<SshConnection> {
     connection_id?: string;
     db_connection_id?: string;
@@ -298,14 +316,25 @@ export interface K8sConnectionInput {
     kubeconfig_path?: string;
 }
 
+/** Where kubectl runs for a Kubernetes route that goes through SSH. */
+export type K8sSshMode = 'remote' | 'proxy';
+
+/** Kubernetes discovery through an SSH login: kubectl on the SSH host, or here through its SOCKS5 proxy. */
+export interface K8sSshRoute {
+    mode: K8sSshMode;
+    ssh: SshTestRequest;
+}
+
 export interface K8sCommandOptions {
     kubectl_path?: string;
     kubeconfig_path?: string;
+    ssh?: K8sSshRoute;
 }
 
 export interface K8sCommandRequest {
     kubectlPath?: string;
     kubeconfigPath?: string;
+    ssh?: K8sSshRoute;
 }
 
 export interface SaveConnectionRequest {
@@ -1240,6 +1269,11 @@ export interface CommandMap {
     >;
     delete_ssh_connection: CommandDefinition<{id: string}, void, 'local-admin'>;
     test_ssh_connection: CommandDefinition<{ssh: SshTestRequest}, string, 'local-admin'>;
+    list_docker_containers: CommandDefinition<
+        {ssh?: SshTestRequest},
+        DockerContainerInfo[],
+        'local-admin'
+    >;
     respond_ssh_askpass: CommandDefinition<
         {id: number; response: string | null},
         void,

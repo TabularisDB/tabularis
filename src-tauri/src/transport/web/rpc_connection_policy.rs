@@ -50,6 +50,13 @@ pub(super) fn authorize(
         || params.ssh_key_file.is_some()
         || params.ssh_key_passphrase.is_some()
         || params.ssh_allow_passphrase_prompt == Some(true)
+        // A Docker target runs the Docker CLI, on the SSH host or on this
+        // server, which reaching a host:port or socket does not.
+        || params.docker_container.is_some()
+        || params.docker_compose_project.is_some()
+        || params.docker_compose_service.is_some()
+        || params.docker_network.is_some()
+        || params.docker_relay.is_some()
         || (params.k8s_enabled == Some(true) && params.k8s_connection_id.is_none())
         || params.k8s_context.is_some()
         || params.k8s_namespace.is_some()
@@ -58,6 +65,7 @@ pub(super) fn authorize(
         || params.k8s_port.is_some()
         || params.k8s_kubectl_path.is_some()
         || params.k8s_kubeconfig_path.is_some()
+        || params.k8s_ssh_mode.is_some()
         || params.ssm_enabled == Some(true)
         || params.ssm_target.is_some()
         || params.ssm_profile.is_some()

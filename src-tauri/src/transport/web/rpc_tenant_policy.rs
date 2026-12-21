@@ -427,6 +427,7 @@ fn tunnel_access(cmd: TunnelRpcCommand) -> TenantAccess {
         | TunnelRpcCommand::UpdateSshConnection
         | TunnelRpcCommand::DeleteSshConnection
         | TunnelRpcCommand::TestSshConnection
+        | TunnelRpcCommand::ListDockerContainers
         | TunnelRpcCommand::RespondSshAskpass
         | TunnelRpcCommand::GetK8sConnections
         | TunnelRpcCommand::SaveK8sConnection

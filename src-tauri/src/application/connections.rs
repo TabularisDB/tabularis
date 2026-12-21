@@ -1814,6 +1814,8 @@ fn clean_up_deleted_connection(
         );
     }
     crate::credential_cache::invalidate_all_for_connection(&state.credential_cache, id);
+    // A later disconnect cannot find the deleted connection to do this.
+    crate::docker_relay::release_relays(id);
     if let Err(error) = crate::connection_appearance::cascade_delete_if_image(
         runtime.paths.data_dir(),
         removed.and_then(|connection| connection.appearance.as_ref()),
@@ -2330,6 +2332,7 @@ pub async fn disconnect_connection(
         let saved = find_connection(&load_file(runtime)?, connection_id)?;
         crate::pool_manager::close_pools_for_connection_id(&saved.params.driver, connection_id)
             .await;
+        crate::docker_relay::release_relays(connection_id);
     }
     emit_active_connections(runtime, state, session_id).await;
     Ok(())
@@ -2570,7 +2573,22 @@ async fn test_connection(
     {
         resolved.password = Some(String::new());
     }
+    // A reused tunnel may hold the failure of an earlier attempt; only one
+    // recorded during this probe explains its error.
+    if let Some(port) = resolved.port.filter(|_| tunnel_step.is_some()) {
+        crate::ssh_tunnel::take_forward_error(port);
+    }
     driver.test_connection(&resolved).await.map_err(|error| {
+        // Through an SSH tunnel the client only sees its socket close; the
+        // tunnel knows why. A SOCKS5 tunnel reports it to the client itself.
+        let error = match resolved
+            .port
+            .filter(|_| tunnel_step.is_some() && resolved.socks5_proxy_port.is_none())
+            .and_then(crate::ssh_tunnel::take_forward_error)
+        {
+            Some(reason) => format!("{reason}\n{error}"),
+            None => error,
+        };
         emit_test_failure(
             runtime,
             session_id,
