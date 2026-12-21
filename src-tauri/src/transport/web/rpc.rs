@@ -501,6 +501,7 @@ enum TunnelRpcCommand {
     UpdateSshConnection,
     DeleteSshConnection,
     TestSshConnection,
+    ListDockerContainers,
     RespondSshAskpass,
     GetK8sConnections,
     SaveK8sConnection,
@@ -1385,6 +1386,8 @@ struct UpdateRecordRequest {
     pk_map: std::collections::HashMap<String, Value>,
     col_name: String,
     new_val: Value,
+    #[serde(default)]
+    expected_values: Option<std::collections::HashMap<String, Value>>,
     schema: Option<String>,
     database: Option<String>,
 }
@@ -1588,6 +1591,13 @@ struct TestSshRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ListDockerContainersRequest {
+    #[serde(default)]
+    ssh: Option<SshTestParams>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AskpassResponseRequest {
     id: u64,
     response: Option<String>,
@@ -1611,6 +1621,8 @@ struct UpdateK8sRequest {
 struct K8sOptionsRequest {
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1620,6 +1632,8 @@ struct TestK8sRequest {
     namespace: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1628,6 +1642,8 @@ struct K8sContextRequest {
     context: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1638,6 +1654,8 @@ struct K8sResourcesRequest {
     resource_type: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1649,6 +1667,8 @@ struct K8sPortsRequest {
     resource_name: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3168,6 +3188,7 @@ impl TunnelRpcCommand {
             "update_ssh_connection" => Self::UpdateSshConnection,
             "delete_ssh_connection" => Self::DeleteSshConnection,
             "test_ssh_connection" => Self::TestSshConnection,
+            "list_docker_containers" => Self::ListDockerContainers,
             "respond_ssh_askpass" => Self::RespondSshAskpass,
             "get_k8s_connections" => Self::GetK8sConnections,
             "save_k8s_connection" => Self::SaveK8sConnection,
@@ -4241,6 +4262,7 @@ fn decode_record_command(command: RecordRpcCommand, body: &[u8]) -> Result<Recor
                 pk_map: request.pk_map,
                 col_name: request.col_name,
                 new_val: request.new_val,
+                expected_values: request.expected_values,
                 schema: request.schema,
                 database: request.database,
             }
@@ -4885,6 +4907,10 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
             let request: TestSshRequest = decode_payload(body)?;
             TunnelCommand::TestSshConnection { ssh: request.ssh }
         }
+        TunnelRpcCommand::ListDockerContainers => {
+            let request: ListDockerContainersRequest = decode_payload(body)?;
+            TunnelCommand::ListDockerContainers { ssh: request.ssh }
+        }
         TunnelRpcCommand::RespondSshAskpass => {
             let request: AskpassResponseRequest = decode_payload(body)?;
             TunnelCommand::RespondSshAskpass {
@@ -4917,12 +4943,14 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
                 context: request.context,
                 namespace: request.namespace,
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::GetK8sContexts => {
             let request: K8sOptionsRequest = decode_optional_payload(body)?;
             TunnelCommand::GetK8sContexts {
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::GetK8sNamespaces => {
@@ -4930,6 +4958,7 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
             TunnelCommand::GetK8sNamespaces {
                 context: request.context,
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::GetK8sResources => {
@@ -4939,6 +4968,7 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
                 namespace: request.namespace,
                 resource_type: request.resource_type,
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::GetK8sResourcePorts => {
@@ -4949,6 +4979,7 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
                 resource_type: request.resource_type,
                 resource_name: request.resource_name,
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::ValidateK8sPath => {
