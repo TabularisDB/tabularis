@@ -725,6 +725,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // selection and content change.
     const [runContext, setRunContext] = useState<RunContext>({
         hasSelection: false,
+        hasSingleSelection: false,
         statementCount: 0,
     });
     // The label only distinguishes ≤1 from >1 statements, so bail out of count
@@ -733,6 +734,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleRunContextChange = useCallback((context: RunContext) => {
         setRunContext((previous) =>
             previous.hasSelection === context.hasSelection &&
+            previous.hasSingleSelection === context.hasSingleSelection &&
             previous.statementCount > 1 === context.statementCount > 1
                 ? previous
                 : context,
@@ -7512,7 +7514,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 ? editSelectionWithAi
                                                 : undefined
                                         }
-                                        hasSelection={runContext.hasSelection}
+                                        hasSelection={runContext.hasSingleSelection}
                                         disableAll={!activeConnectionId}
                                         disableExplain={!tab.query?.trim()}
                                     />

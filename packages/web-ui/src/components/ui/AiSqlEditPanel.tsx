@@ -40,7 +40,8 @@ interface Revision {
 }
 
 function SqlBlock({sql}: {sql: string}) {
-    const html = useColorizedSql(sql);
+    // Monaco renders spaces as non-breaking. The pre already preserves indentation.
+    const html = useColorizedSql(sql)?.replaceAll('\u00a0', ' ');
     return (
         <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] bg-base p-3 font-mono text-xs leading-5 text-primary">
             {html ? <code dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(html)}} /> : sql}
@@ -227,10 +228,12 @@ export function AiSqlEditPanel({
                             {revision.instruction}
                         </p>
                         <div className="overflow-hidden rounded-lg border border-default">
-                            <div className="flex items-center gap-2 border-b border-default px-3 py-2 text-xs font-medium text-secondary">
-                                <Sparkles size={14} className="shrink-0 text-accent" />
-                                <span className="shrink-0">{t('ai.suggestion')}</span>
-                                <span className="ml-auto truncate" title={revision.source}>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-default px-3 py-2 text-xs font-medium text-secondary">
+                                <span className="flex items-center gap-2">
+                                    <Sparkles size={14} className="shrink-0 text-accent" />
+                                    {t('ai.suggestion')}
+                                </span>
+                                <span className="ml-auto min-w-0 text-right [overflow-wrap:anywhere]">
                                     {revision.source}
                                 </span>
                             </div>
@@ -313,7 +316,7 @@ export function AiSqlEditPanel({
                         rows={1}
                         readOnly={pending || stale}
                         aria-label={latest ? t('ai.refinePrompt') : t('ai.editPrompt')}
-                        aria-keyshortcuts="Enter"
+                        aria-keyshortcuts="Shift+Enter"
                         placeholder={latest ? t('ai.refinePrompt') : t('ai.editPrompt')}
                         value={prompt}
                         onChange={(event) => setPrompt(event.target.value)}

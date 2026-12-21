@@ -8,6 +8,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+const MAX_PENDING_PER_SESSION: usize = 128;
+const EARLY_CANCEL_TTL: Duration = Duration::from_secs(60);
+
 type Key = (std::path::PathBuf, Option<Uuid>, String);
 struct Pending {
     handle: Option<AbortHandle>,
@@ -44,13 +47,11 @@ impl Requests {
         key: Key,
     ) -> Result<(Guard<'_>, futures::future::AbortRegistration), String> {
         let mut requests = self.0.lock().map_err(|e| e.to_string())?;
-        requests.retain(|_, value| {
-            value.handle.is_some() || value.created.elapsed() < Duration::from_secs(60)
-        });
+        let count = prune_and_count(&mut requests, &key);
         if requests.contains_key(&key) {
             return Err("AI request was cancelled or already started".into());
         }
-        if requests.len() >= 128 {
+        if count >= MAX_PENDING_PER_SESSION {
             return Err("Too many pending AI requests".into());
         }
         let (handle, registration) = AbortHandle::new_pair();
@@ -72,14 +73,12 @@ impl Requests {
 
     fn cancel(&self, key: Key) -> Result<(), String> {
         let mut requests = self.0.lock().map_err(|e| e.to_string())?;
-        requests.retain(|_, value| {
-            value.handle.is_some() || value.created.elapsed() < Duration::from_secs(60)
-        });
+        let count = prune_and_count(&mut requests, &key);
         if let Some(pending) = requests.get(&key) {
             if let Some(handle) = &pending.handle {
                 handle.abort();
             }
-        } else if requests.len() < 128 {
+        } else if count < MAX_PENDING_PER_SESSION {
             // A cancel RPC can arrive before its generation RPC on another transport task.
             requests.insert(
                 key,
@@ -91,6 +90,23 @@ impl Requests {
         }
         Ok(())
     }
+}
+
+// Expire early cancellations even for disconnected sessions, but only charge
+// live entries to the runtime and session that own them.
+fn prune_and_count(requests: &mut HashMap<Key, Pending>, (runtime, owner, _): &Key) -> usize {
+    let now = Instant::now();
+    let mut count = 0;
+    requests.retain(|(dir, session, _), pending| {
+        if pending.handle.is_none() && now.duration_since(pending.created) >= EARLY_CANCEL_TTL {
+            return false;
+        }
+        if dir == runtime && session == owner {
+            count += 1;
+        }
+        true
+    });
+    count
 }
 
 struct Guard<'a> {

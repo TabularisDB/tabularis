@@ -52,3 +52,45 @@ fn early_cancel_duplicate_requests_and_capacity_are_safe() {
         .register(("/config".into(), None, "overflow".into()))
         .is_err());
 }
+
+#[test]
+fn pending_limit_is_scoped_to_the_runtime_and_session() {
+    let requests = Requests::default();
+    let owner = Some(Uuid::new_v4());
+    for n in 0..MAX_PENDING_PER_SESSION {
+        requests
+            .cancel(("/config".into(), owner, format!("cancel-{n}")))
+            .unwrap();
+    }
+    assert!(requests
+        .register(("/config".into(), owner, "overflow".into()))
+        .is_err());
+
+    let other = Some(Uuid::new_v4());
+    let early = ("/config".into(), other, "early".into());
+    requests.cancel(early.clone()).unwrap();
+    let (_guard, _) = requests
+        .register(("/config".into(), other, "cancel-0".into()))
+        .unwrap();
+    assert!(requests.register(early).is_err());
+    let (_other_runtime, _) = requests
+        .register(("/other".into(), owner, "cancel-0".into()))
+        .unwrap();
+}
+
+#[test]
+fn pruning_expires_only_early_cancellations_across_sessions() {
+    let requests = Requests::default();
+    let active = ("/config".into(), None, "running".into());
+    let (_guard, _) = requests.register(active.clone()).unwrap();
+    let expired = ("/config".into(), Some(Uuid::new_v4()), "early".into());
+    requests.cancel(expired.clone()).unwrap();
+
+    let mut pending = requests.0.lock().unwrap();
+    for entry in pending.values_mut() {
+        entry.created -= EARLY_CANCEL_TTL;
+    }
+    assert_eq!(prune_and_count(&mut pending, &active), 1);
+    assert!(pending.contains_key(&active));
+    assert!(!pending.contains_key(&expired));
+}

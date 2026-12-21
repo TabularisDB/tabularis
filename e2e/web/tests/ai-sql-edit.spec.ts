@@ -23,9 +23,10 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
     });
     const prompts: Array<{provider: string; model: string; prompt: string}> = [];
     let executions = 0;
+    const providerName = 'Ollama for the analytics team';
     const providers = ['ollama', 'second', 'unconfigured'].map((id) => ({
         id,
-        name: id === 'ollama' ? 'Ollama' : id,
+        name: id === 'ollama' ? providerName : id,
         settings: [],
         ai_assistant: {authentication: id === 'ollama' ? 'none' : 'api-key', default_models: []},
     }));
@@ -93,11 +94,27 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         await expect(dropdown).toBeFocused();
         await page.evaluate(() => window.__e2e_editor.focus());
         await page.keyboard.press('Shift+End');
+        // Adding a second caret leaves the primary selection intact.
+        await page.evaluate(() =>
+            window.__e2e_editor.trigger('e2e', 'createCursor', {
+                position: {lineNumber: 2, column: 1},
+            }),
+        );
         await dropdown.press('Enter');
+        await expect(edit).toBeDisabled();
+        await page.keyboard.press('Escape');
+        await page.evaluate(() =>
+            window.__e2e_editor.trigger('e2e', 'removeSecondaryCursors', undefined),
+        );
+        await dropdown.press('Enter');
+        await expect(edit).toBeEnabled();
         await edit.press('Enter');
         const panel = page.getByRole('complementary', {name: 'Edit selection with AI'});
         const input = panel.getByRole('textbox');
         await expect(input).toBeFocused();
+        await expect(input).toHaveAttribute('aria-keyshortcuts', 'Shift+Enter');
+        await input.press('Shift+Enter');
+        await expect(input).toHaveValue('\n');
         await input.fill('Select two instead');
         await panel.getByRole('button', {name: 'Send request'}).click();
         await expect.poll(() => firstRequestId).toBeTruthy();
@@ -111,6 +128,11 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         await expect(input).toHaveValue('Select two instead');
         await input.press('Enter');
         await expect(panel.getByText('SELECT 2;', {exact: true})).toBeVisible();
+        const log = panel.getByRole('log');
+        await expect(log.locator('code').last()).toHaveJSProperty('textContent', 'SELECT 2;');
+        const source = log.getByText(`${providerName} · edit-fixture`, {exact: true});
+        await expect(source).toBeVisible();
+        expect(await source.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await expect(panel.getByText('SELECT 42;', {exact: true})).toHaveCount(0);
         expect(prompts[0]).toMatchObject({provider: 'ollama', model: 'edit-fixture'});
         await input.fill('Alias it as result');

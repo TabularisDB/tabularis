@@ -1007,16 +1007,19 @@ const SqlEditorInternal = ({
             // Only fires the callback when the answer actually changes — cursor
             // selection events arrive on every keystroke and arrow key.
             const notifyRunContext = (hasSelection: boolean, statementCount: number) => {
+                const hasSingleSelection = hasSelection && editor.getSelections()?.length === 1;
                 const previous = lastRunContextRef.current;
                 if (
                     previous &&
                     previous.hasSelection === hasSelection &&
+                    previous.hasSingleSelection === hasSingleSelection &&
                     previous.statementCount === statementCount
                 ) {
                     return;
                 }
-                lastRunContextRef.current = {hasSelection, statementCount};
-                onRunContextChangeRef.current?.({hasSelection, statementCount});
+                const context = {hasSelection, hasSingleSelection, statementCount};
+                lastRunContextRef.current = context;
+                onRunContextChangeRef.current?.(context);
             };
 
             const updateCursorStatementHighlight = () => {
