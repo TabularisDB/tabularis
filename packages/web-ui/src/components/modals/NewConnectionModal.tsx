@@ -2087,8 +2087,14 @@ export const NewConnectionModal = ({
                 const savedDefaultDatabase = hasDatabaseInput
                     ? (params.default_database ?? '')
                     : undefined;
+                // The form edits one tunnel. An older connection can have several
+                // enabled: keep the one the route selector shows (SSH, then
+                // Kubernetes, then SSM), so no hidden one is validated or saved.
                 const formParams = {
                     ...paramsForForm,
+                    k8s_enabled: params.ssh_enabled ? false : params.k8s_enabled,
+                    ssm_enabled:
+                        params.ssh_enabled || params.k8s_enabled ? false : params.ssm_enabled,
                     ...(promptForPassword ? {save_in_keychain: true} : {}),
                     default_database: undefined,
                     ...(savedDefaultDatabase !== undefined ? {database: savedDefaultDatabase} : {}),
@@ -2110,7 +2116,7 @@ export const NewConnectionModal = ({
                     setFormData({...formParams});
                 }
 
-                if (params.k8s_enabled && isInlineK8s) {
+                if (formParams.k8s_enabled && isInlineK8s) {
                     void loadK8sContextsList(pathOptions);
                     if (params.k8s_context) {
                         void loadK8sNamespacesList(params.k8s_context, pathOptions);

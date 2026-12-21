@@ -873,6 +873,35 @@ describe('NewConnectionModal layout', () => {
         });
     });
 
+    it('keeps only the shown tunnel of an older connection with several enabled', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                ssm_enabled: true,
+            }),
+        );
+        expect(await screen.findByRole('radio', {name: 'SSH'})).toBeChecked();
+        // The hidden SSM tunnel has no target; it must not block the save.
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        ssh_enabled: true,
+                        k8s_enabled: false,
+                        ssm_enabled: false,
+                    }),
+                }),
+            );
+        });
+    });
+
     it.each(['postgresql', 'surrealdb', 'redis'])(
         'offers the tunnel routes on the General tab for the %s network plugin',
         async (driver) => {
