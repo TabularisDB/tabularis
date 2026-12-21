@@ -894,4 +894,39 @@ describe('removeJoinCellCopies', () => {
         expect(removeJoinCellCopies(model, pending, cells)).toEqual(pending);
         expect(pending.a.changes).toEqual({name: 'Anna', total: '99'});
     });
+
+    it('clears every selected value of a cell a self-join shows under two aliases', () => {
+        const employees: SourceTableMetadata = {
+            columns: [col('id', {is_pk: true}), col('name')],
+        };
+        const selfModel = buildJoinEditModel(
+            joinInput({
+                columns: ['id', 'name', 'id', 'name'],
+                sources: [
+                    src('employees', 'id', {table_alias: 'e'}),
+                    src('employees', 'name', {table_alias: 'e'}),
+                    src('employees', 'id', {table_alias: 'm'}),
+                    src('employees', 'name', {table_alias: 'm'}),
+                ],
+                tables: tables([[src('employees', 'id'), employees]]),
+                sql: 'SELECT e.id, e.name, m.id, m.name FROM employees e CROSS JOIN employees m',
+            }),
+        )!;
+        const at = (e: number, m: number, changes: Record<string, unknown>) => ({
+            pkOriginalValue: {id: e, 'id (2)': m},
+            changes,
+        });
+        // Employee 1 is `e` on rows (1,1) and (1,2) and `m` on (1,1) and (2,1).
+        const pendingSelf = {
+            r11: at(1, 1, {name: 'Ann', 'name (2)': 'Bo'}),
+            r12: at(1, 2, {name: 'Ann'}),
+            r21: at(2, 1, {'name (2)': 'Bo'}),
+        };
+        const cells = joinWriteCells(selfModel, [
+            {pkVal: pendingSelf.r11.pkOriginalValue, colName: 'name', newVal: 'Ann'},
+            {pkVal: pendingSelf.r11.pkOriginalValue, colName: 'name (2)', newVal: 'Bo'},
+        ]);
+
+        expect(removeJoinCellCopies(selfModel, pendingSelf, cells)).toEqual({});
+    });
 });

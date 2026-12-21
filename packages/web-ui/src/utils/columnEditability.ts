@@ -620,15 +620,21 @@ export function planJoinUpdates(
     return [...updates.values()];
 }
 
-/** The cells the staged changes write (physical cell to value); the ones the save would drop are left out. */
+/**
+ * The cells the staged changes write (physical cell to its values; a table
+ * shown under two aliases can hold two different staged values); the ones the
+ * save would drop are left out.
+ */
 export function joinWriteCells(
     model: JoinEditModel,
     changes: readonly JoinStagedChange[],
-): Map<string, unknown> {
-    const cells = new Map<string, unknown>();
+): Map<string, unknown[]> {
+    const cells = new Map<string, unknown[]>();
     for (const change of changes) {
         const update = resolveJoinChange(model, change);
-        if (update) cells.set(joinWriteKey(update), update.newVal);
+        if (!update) continue;
+        const key = joinWriteKey(update);
+        cells.set(key, [...(cells.get(key) ?? []), update.newVal]);
     }
     return cells;
 }
@@ -644,7 +650,7 @@ export function removeJoinCellCopies<
 >(
     model: JoinEditModel,
     pending: Readonly<Record<string, T>>,
-    cells: ReadonlyMap<string, unknown>,
+    cells: ReadonlyMap<string, readonly unknown[]>,
 ): Record<string, T> {
     const next: Record<string, T> = {};
     for (const [rowKey, entry] of Object.entries(pending)) {
@@ -657,7 +663,7 @@ export function removeJoinCellCopies<
                 });
                 if (!update) return true;
                 const key = joinWriteKey(update);
-                return !(cells.has(key) && sameStagedValue(cells.get(key), newVal));
+                return !cells.get(key)?.some((value) => sameStagedValue(value, newVal));
             }),
         );
         if (Object.keys(changes).length > 0) next[rowKey] = {...entry, changes};
