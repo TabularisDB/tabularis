@@ -2042,6 +2042,7 @@
       "noOrigin": "Colonne calculée ou expression : elle n'est stockée dans aucune table",
       "setOperation": "Les résultats de UNION, INTERSECT et EXCEPT ne peuvent pas être rattachés à des lignes de table",
       "derivedTable": "Provient d'une CTE ou d'une sous-requête dans FROM, non modifiable",
+      "grouped": "Provient d'une requête groupée ou agrégée (GROUP BY, HAVING, DISTINCT, COUNT…) : une ligne représente plusieurs lignes de la table",
       "view": "Provient de la vue \"{{table}}\" ; les vues sont en lecture seule",
       "otherSchema": "\"{{table}}\" est en dehors du schéma dans lequel cette requête s'exécute",
       "metadataUnavailable": "Impossible de lire la structure de \"{{table}}\"",

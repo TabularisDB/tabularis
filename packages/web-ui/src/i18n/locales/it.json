@@ -2040,6 +2040,7 @@
       "noOrigin": "Colonna calcolata o espressione: non è memorizzata in una tabella",
       "setOperation": "I risultati di UNION, INTERSECT ed EXCEPT non possono essere ricondotti a righe di una tabella",
       "derivedTable": "Proviene da una CTE o da una sottoquery in FROM, che non può essere modificata",
+      "grouped": "Proviene da una query raggruppata o aggregata (GROUP BY, HAVING, DISTINCT, COUNT…): una riga rappresenta più righe della tabella",
       "view": "Proviene dalla vista \"{{table}}\" e le viste sono in sola lettura",
       "otherSchema": "\"{{table}}\" è fuori dallo schema in cui viene eseguita questa query",
       "metadataUnavailable": "Impossibile leggere la struttura di \"{{table}}\"",

@@ -4,9 +4,11 @@ import type {ColumnSource} from '@/types/plugins';
 import {
     buildJoinEditModel,
     collectSourceTables,
+    countTableInstances,
     countTableReferences,
     getSourceTableKey,
     hasDerivedTable,
+    hasGrouping,
     hasSetOperation,
     isSelectStatement,
     uniqueColumnLabels,
@@ -477,8 +479,8 @@ describe('buildJoinEditModel', () => {
         const model = buildJoinEditModel(
             joinInput({
                 columns: ['ID', 'Total'],
-                sources: [src('Orders', 'ID'), src('Orders', 'TOTAL')],
-                sql: 'SELECT ID, Total FROM Orders o JOIN customers c ON 1',
+                sources: [src('orders', 'ID'), src('orders', 'TOTAL')],
+                sql: 'SELECT ID, Total FROM orders o JOIN customers c ON 1',
             }),
         )!;
 
@@ -501,5 +503,120 @@ describe('buildJoinEditModel', () => {
 
         expect(model.hasEditable).toBe(true);
         expect(model.columnStates[1].editable).toBe(true);
+    });
+});
+
+describe('grouped results', () => {
+    it('recognises GROUP BY, HAVING, DISTINCT and aggregates, but not words in strings', () => {
+        expect(hasGrouping('SELECT a FROM t GROUP BY a')).toBe(true);
+        expect(hasGrouping('SELECT a FROM t\nGROUP  BY a HAVING 1')).toBe(true);
+        expect(hasGrouping('SELECT DISTINCT a FROM t')).toBe(true);
+        expect(hasGrouping('SELECT a, COUNT(*) FROM t')).toBe(true);
+        expect(hasGrouping('SELECT max (a) FROM t')).toBe(true);
+        expect(hasGrouping('SELECT GROUP_CONCAT(a) FROM t')).toBe(true);
+        expect(hasGrouping("SELECT 'group by', a FROM t")).toBe(false);
+        expect(hasGrouping('SELECT a AS "count" FROM t -- group by')).toBe(false);
+        expect(hasGrouping('SELECT a, b FROM t JOIN u ON 1')).toBe(false);
+    });
+
+    it('locks every column of a GROUP BY result, even a plain one with its primary key', () => {
+        const model = buildJoinEditModel(
+            joinInput({
+                columns: ['id', 'total', 'name'],
+                sources: [
+                    src('orders', 'id', {table_alias: 'o'}),
+                    src('orders', 'total', {table_alias: 'o'}),
+                    src('customers', 'name', {table_alias: 'c'}),
+                ],
+                sql: 'SELECT o.id, o.total, c.name FROM orders o JOIN customers c ON 1 GROUP BY c.name',
+            }),
+        )!;
+
+        expect(model.hasEditable).toBe(false);
+        expect(model.columnStates.map((s) => s.reason)).toEqual(['grouped', 'grouped', 'grouped']);
+    });
+
+    it('counts the table instances of a result', () => {
+        expect(countTableInstances(undefined)).toBe(0);
+        expect(countTableInstances([null, src('orders', 'id'), src('orders', 'total')])).toBe(1);
+        expect(
+            countTableInstances([
+                src('orders', 'id', {table_alias: 'a'}),
+                src('orders', 'id', {table_alias: 'b'}),
+            ]),
+        ).toBe(2);
+        expect(countTableInstances([src('orders', 'id'), src('customers', 'id')])).toBe(2);
+    });
+});
+
+describe('plugins that report no alias or no schema', () => {
+    const plain = (overrides: Partial<JoinEditInput>) =>
+        joinInput({
+            columns: ['id', 'total'],
+            sources: [
+                {schema: 'shop', table: 'orders', column: 'id'},
+                {schema: 'shop', table: 'orders', column: 'total'},
+            ],
+            ...overrides,
+        });
+
+    it('finds a PostgreSQL JOIN ONLY and three-part names as self-joins', () => {
+        expect(
+            countTableReferences('SELECT 1 FROM orders a JOIN ONLY orders b ON 1', 'orders'),
+        ).toBe(2);
+        expect(countTableReferences('SELECT 1 FROM ONLY orders', 'orders')).toBe(1);
+        expect(
+            countTableReferences('SELECT 1 FROM db.dbo.orders a JOIN orders b ON 1', 'orders'),
+        ).toBe(2);
+        expect(
+            countTableReferences('SELECT 1 FROM [db].[dbo].[orders] a, [orders] b', 'orders'),
+        ).toBe(2);
+        expect(countTableReferences('SELECT orders.id FROM orders', 'orders')).toBe(1);
+    });
+
+    it('locks a self-join through JOIN ONLY instead of editing the wrong row', () => {
+        const model = buildJoinEditModel(
+            plain({
+                sql: 'SELECT b.id, a.total FROM orders a JOIN ONLY orders b ON b.parent_id = a.id',
+            }),
+        )!;
+
+        expect(model.hasEditable).toBe(false);
+        expect(model.columnStates[1].reason).toBe('ambiguous-table');
+    });
+
+    it('locks a source without a schema when the driver has a schema scope', () => {
+        const model = buildJoinEditModel(
+            plain({
+                sources: [
+                    {table: 'orders', column: 'id'},
+                    {table: 'orders', column: 'total'},
+                ],
+                tables: new Map([[getSourceTableKey({table: 'orders'}), orders]]),
+                sql: 'SELECT id, total FROM archive.orders JOIN customers ON 1',
+            }),
+        )!;
+
+        expect(model.hasEditable).toBe(false);
+        expect(model.columnStates[1].reason).toBe('other-schema');
+        expect(
+            collectSourceTables([{table: 'orders', column: 'id'}], {
+                viewNames: new Set(),
+                contextSchemas: ['public'],
+            }),
+        ).toEqual([]);
+    });
+
+    it('keeps tables that differ only in case apart', () => {
+        expect(getSourceTableKey({schema: 'shop', table: 'Orders'})).not.toBe(
+            getSourceTableKey({schema: 'shop', table: 'orders'}),
+        );
+        expect(getSourceTableKey({schema: 'SHOP', table: 'orders'})).toBe(
+            getSourceTableKey({schema: 'shop', table: 'orders'}),
+        );
+    });
+
+    it('sees LATERAL after a comma as a derived table', () => {
+        expect(hasDerivedTable('SELECT * FROM orders o, LATERAL (SELECT 1) x')).toBe(true);
     });
 });

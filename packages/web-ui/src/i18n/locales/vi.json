@@ -2023,6 +2023,7 @@
       "noOrigin": "Cột tính toán hoặc biểu thức: không được lưu trong bảng nào",
       "setOperation": "Kết quả của UNION, INTERSECT và EXCEPT không thể truy ngược về các dòng của bảng",
       "derivedTable": "Đến từ CTE hoặc truy vấn con trong FROM, không thể chỉnh sửa",
+      "grouped": "Đến từ truy vấn đã nhóm hoặc tổng hợp (GROUP BY, HAVING, DISTINCT, COUNT…): một dòng đại diện cho nhiều dòng của bảng",
       "view": "Đến từ view \"{{table}}\", và view chỉ đọc",
       "otherSchema": "\"{{table}}\" nằm ngoài schema mà truy vấn này đang chạy",
       "metadataUnavailable": "Không đọc được cấu trúc của \"{{table}}\"",

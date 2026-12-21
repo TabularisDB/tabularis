@@ -1973,6 +1973,7 @@
       "noOrigin": "Berechnete Spalte oder Ausdruck: wird in keiner Tabelle gespeichert",
       "setOperation": "Ergebnisse von UNION, INTERSECT und EXCEPT lassen sich nicht auf Tabellenzeilen zurückführen",
       "derivedTable": "Stammt aus einer CTE oder einer Unterabfrage in FROM und kann nicht bearbeitet werden",
+      "grouped": "Stammt aus einer gruppierten oder aggregierten Abfrage (GROUP BY, HAVING, DISTINCT, COUNT…): eine Zeile steht für mehrere Tabellenzeilen",
       "view": "Stammt aus der Ansicht \"{{table}}\"; Ansichten sind schreibgeschützt",
       "otherSchema": "\"{{table}}\" liegt außerhalb des Schemas, in dem diese Abfrage läuft",
       "metadataUnavailable": "Die Struktur von \"{{table}}\" konnte nicht gelesen werden",

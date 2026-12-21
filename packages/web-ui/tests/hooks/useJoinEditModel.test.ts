@@ -244,4 +244,62 @@ describe('useJoinEditModel', () => {
         expect(hook.current).not.toBeNull();
         expect(call).toHaveBeenCalledTimes(2);
     });
+
+    it('does not read the tables again for a new response of the same query', async () => {
+        const {call, client} = makeClient();
+        const {result: hook, rerender} = renderHook(
+            ({res}: {res: QueryResult}) =>
+                useJoinEditModel({
+                    client,
+                    connectionId: 'c1',
+                    enabled: true,
+                    result: res,
+                    sql: SQL,
+                    viewNames: NO_VIEWS,
+                    contextSchemas: SCOPE,
+                }),
+            {initialProps: {res: result()}},
+        );
+        await waitFor(() => expect(hook.current).not.toBeNull());
+        expect(call).toHaveBeenCalledTimes(2);
+
+        // A page change or re-run: a new object with new origin arrays. The
+        // lock icons must not disappear while it renders.
+        rerender({res: result()});
+
+        expect(hook.current).not.toBeNull();
+        expect(hook.current!.columnStates[1].editable).toBe(true);
+        expect(call).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads only the table that is new to a following query', async () => {
+        const {call, client} = makeClient();
+        const {result: hook, rerender} = renderHook(
+            ({res}: {res: QueryResult}) =>
+                useJoinEditModel({
+                    client,
+                    connectionId: 'c1',
+                    enabled: true,
+                    result: res,
+                    sql: SQL,
+                    viewNames: NO_VIEWS,
+                    contextSchemas: SCOPE,
+                }),
+            {
+                initialProps: {
+                    res: {
+                        ...result(),
+                        columns: ['id', 'total'],
+                        column_sources: result().column_sources!.slice(0, 2),
+                    } as QueryResult,
+                },
+            },
+        );
+        await waitFor(() => expect(hook.current).not.toBeNull());
+        expect(call).toHaveBeenCalledTimes(1);
+
+        rerender({res: result()});
+        await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(hook.current!.columnStates[3].editable).toBe(true));
+    });
 });

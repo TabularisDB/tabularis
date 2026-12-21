@@ -2083,6 +2083,7 @@
       "noOrigin": "عمود محسوب أو تعبير: غير مخزَّن في أي جدول",
       "setOperation": "لا يمكن ربط نتائج UNION وINTERSECT وEXCEPT بصفوف الجداول",
       "derivedTable": "مصدره CTE أو استعلام فرعي في FROM ولا يمكن تعديله",
+      "grouped": "ناتج عن استعلام مجمّع أو تجميعي (GROUP BY وHAVING وDISTINCT وCOUNT…): يمثل الصف الواحد عدة صفوف من الجدول",
       "view": "مصدره العرض \"{{table}}\"، والعروض للقراءة فقط",
       "otherSchema": "\"{{table}}\" خارج المخطط الذي يعمل فيه هذا الاستعلام",
       "metadataUnavailable": "تعذّرت قراءة بنية \"{{table}}\"",

@@ -2026,6 +2026,7 @@
       "noOrigin": "Kolom hasil hitung atau ekspresi: tidak disimpan di tabel mana pun",
       "setOperation": "Hasil UNION, INTERSECT, dan EXCEPT tidak bisa dilacak ke baris tabel",
       "derivedTable": "Berasal dari CTE atau subkueri di FROM, yang tidak dapat diedit",
+      "grouped": "Berasal dari kueri yang dikelompokkan atau diagregasi (GROUP BY, HAVING, DISTINCT, COUNT…): satu baris mewakili beberapa baris tabel",
       "view": "Berasal dari view \"{{table}}\", dan view bersifat hanya-baca",
       "otherSchema": "\"{{table}}\" berada di luar skema tempat kueri ini berjalan",
       "metadataUnavailable": "Struktur \"{{table}}\" tidak dapat dibaca",

@@ -1918,6 +1918,7 @@
       "noOrigin": "계산 열 또는 식: 테이블에 저장되지 않습니다",
       "setOperation": "UNION, INTERSECT, EXCEPT 결과는 테이블 행으로 추적할 수 없습니다",
       "derivedTable": "CTE 또는 FROM의 서브쿼리에서 온 값이라 편집할 수 없습니다",
+      "grouped": "그룹화되거나 집계된 쿼리(GROUP BY, HAVING, DISTINCT, COUNT 등)의 결과입니다. 한 행이 테이블의 여러 행을 나타냅니다",
       "view": "뷰 \"{{table}}\"에서 온 값입니다. 뷰는 읽기 전용입니다",
       "otherSchema": "\"{{table}}\"은(는) 이 쿼리가 실행되는 스키마 밖에 있습니다",
       "metadataUnavailable": "\"{{table}}\"의 구조를 읽을 수 없습니다",

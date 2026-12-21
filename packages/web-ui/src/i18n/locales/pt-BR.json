@@ -2021,6 +2021,7 @@
       "noOrigin": "Coluna calculada ou expressão: não é armazenada em nenhuma tabela",
       "setOperation": "Resultados de UNION, INTERSECT e EXCEPT não podem ser associados a linhas de uma tabela",
       "derivedTable": "Vem de uma CTE ou de uma subconsulta em FROM, que não pode ser editada",
+      "grouped": "Vem de uma consulta agrupada ou agregada (GROUP BY, HAVING, DISTINCT, COUNT…): uma linha representa várias linhas da tabela",
       "view": "Vem da view \"{{table}}\", e views são somente leitura",
       "otherSchema": "\"{{table}}\" está fora do schema em que esta consulta é executada",
       "metadataUnavailable": "Não foi possível ler a estrutura de \"{{table}}\"",

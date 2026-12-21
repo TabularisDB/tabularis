@@ -2040,6 +2040,7 @@
       "noOrigin": "Computed column or expression: it isn't stored in a table",
       "setOperation": "UNION, INTERSECT and EXCEPT results can't be traced back to table rows",
       "derivedTable": "Comes from a CTE or a subquery in FROM, which can't be edited",
+      "grouped": "Comes from a grouped or aggregated query (GROUP BY, HAVING, DISTINCT, COUNT…): a row stands for several table rows",
       "view": "Comes from the view \"{{table}}\", and views are read-only",
       "otherSchema": "\"{{table}}\" is outside the schema this query runs in",
       "metadataUnavailable": "Couldn't read the structure of \"{{table}}\"",

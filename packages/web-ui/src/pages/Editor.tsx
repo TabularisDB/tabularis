@@ -36,7 +36,7 @@ import {
     type ResultExportFormat,
 } from '@/utils/resultExport';
 import {serializePkKey, buildPkMap, updateSortClause} from '@/utils/dataGrid';
-import {COLUMN_LOCK_MESSAGE_KEYS} from '@/utils/columnEditability';
+import {COLUMN_LOCK_MESSAGE_KEYS, countTableInstances} from '@/utils/columnEditability';
 import {useJoinEditModel} from '@/hooks/useJoinEditModel';
 import {
     createGridHistory,
@@ -1496,7 +1496,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         !activeTab.activeTable &&
         !driverReadonly &&
         !activeTab.materialized &&
-        !!activeTab.result?.column_sources;
+        // Only a result that really spans several table instances: a single
+        // table the existing path leaves alone (aggregates, GROUP BY, ...)
+        // stays as it is.
+        countTableInstances(activeTab.result?.column_sources) > 1;
     // Only a result the model applies to needs the view names.
     const viewNames = useMemo(
         () =>

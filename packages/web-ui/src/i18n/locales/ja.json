@@ -1982,6 +1982,7 @@
       "noOrigin": "計算列または式: テーブルには保存されていません",
       "setOperation": "UNION、INTERSECT、EXCEPT の結果はテーブルの行に対応付けられません",
       "derivedTable": "CTE または FROM 内のサブクエリ由来のため編集できません",
+      "grouped": "グループ化または集計されたクエリ(GROUP BY、HAVING、DISTINCT、COUNT など)の結果です。1 行が複数のテーブル行を表します",
       "view": "ビュー「{{table}}」由来です。ビューは読み取り専用です",
       "otherSchema": "「{{table}}」はこのクエリが実行されるスキーマの外にあります",
       "metadataUnavailable": "「{{table}}」の構造を読み取れませんでした",

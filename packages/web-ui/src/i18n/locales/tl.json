@@ -1999,6 +1999,7 @@
       "noOrigin": "Computed na column o expression: hindi ito naka-store sa isang table",
       "setOperation": "Ang mga resulta ng UNION, INTERSECT at EXCEPT ay hindi maiuugnay sa mga row ng table",
       "derivedTable": "Galing sa CTE o subquery sa FROM, na hindi maaaring i-edit",
+      "grouped": "Galing sa grouped o aggregated na query (GROUP BY, HAVING, DISTINCT, COUNT…): ang isang row ay kumakatawan sa ilang row ng table",
       "view": "Galing sa view na \"{{table}}\", at read-only ang mga view",
       "otherSchema": "Ang \"{{table}}\" ay nasa labas ng schema kung saan tumatakbo ang query na ito",
       "metadataUnavailable": "Hindi nabasa ang istruktura ng \"{{table}}\"",

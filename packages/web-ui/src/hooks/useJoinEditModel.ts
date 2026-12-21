@@ -7,6 +7,7 @@ import {
     getSourceTableKey,
     type JoinEditModel,
     type SourceTableMetadata,
+    type SourceTableRef,
 } from '@/utils/columnEditability';
 
 interface UseJoinEditModelOptions {
@@ -30,11 +31,10 @@ interface UseJoinEditModelOptions {
 }
 
 interface LoadedTables {
-    /** The origins the tables were loaded for; a re-run result carries a new array. */
-    sources: NonNullable<QueryResult['column_sources']>;
     /** The scope they were read in: another scope's tables are not used. */
     scopeKey: string;
-    tables: ReadonlyMap<string, SourceTableMetadata>;
+    /** Structures by `getSourceTableKey`; null for a table that couldn't be read. */
+    tables: ReadonlyMap<string, SourceTableMetadata | null>;
 }
 
 /**
@@ -43,6 +43,10 @@ interface LoadedTables {
  * existing `get_columns` RPC and resolves what can be edited. Returns null
  * while loading, and when the driver reports no origins (a plugin that
  * doesn't send `column_sources`), which leaves the grid read-only as before.
+ *
+ * Structures are kept by table and scope, so a page change, a re-run or an
+ * auto-refresh of the same query doesn't read them again and the lock icons
+ * stay put. They are read again when the scope or the connection changes.
  */
 export function useJoinEditModel({
     client,
@@ -58,16 +62,27 @@ export function useJoinEditModel({
     const [loaded, setLoaded] = useState<LoadedTables | null>(null);
 
     const sources = enabled ? result?.column_sources : undefined;
-    const contextKey = contextSchemas.join('\u0000');
-    const scopeKey = [contextKey, schema ?? '', database ?? ''].join('\u0001');
+    const scopeKey = [
+        connectionId ?? '',
+        contextSchemas.join('\u0000'),
+        schema ?? '',
+        database ?? '',
+    ].join('\u0001');
+
+    const tablesToLoad = useMemo(
+        () => (sources ? collectSourceTables(sources, {viewNames, contextSchemas}) : []),
+        [sources, viewNames, contextSchemas],
+    );
 
     useEffect(() => {
-        if (!enabled || !sources || !connectionId) return;
-        const tablesToLoad = collectSourceTables(sources, {viewNames, contextSchemas});
+        if (!enabled || !connectionId) return;
+        const known = loaded?.scopeKey === scopeKey ? loaded.tables : undefined;
+        const missing = tablesToLoad.filter((ref) => !known?.has(getSourceTableKey(ref)));
+        if (missing.length === 0) return;
         let cancelled = false;
         void (async () => {
             const entries = await Promise.all(
-                tablesToLoad.map(async (ref) => {
+                missing.map(async (ref: SourceTableRef) => {
                     // The structure is stored under the origin's schema, so it
                     // is read there too, not in a table of the same name in
                     // the tab's schema.
@@ -83,43 +98,37 @@ export function useJoinEditModel({
                     } catch (error) {
                         // The table stays read-only; the query itself succeeded.
                         console.warn(`Failed to read the structure of ${ref.table}:`, error);
-                        return null;
+                        return [getSourceTableKey(ref), null] as const;
                     }
                 }),
             );
             if (cancelled) return;
-            setLoaded({
-                sources,
+            setLoaded((previous) => ({
                 scopeKey,
-                tables: new Map(entries.filter((entry) => entry !== null)),
-            });
+                tables: new Map([
+                    ...(previous?.scopeKey === scopeKey ? previous.tables : []),
+                    ...entries,
+                ]),
+            }));
         })();
         return () => {
             cancelled = true;
         };
-        // `contextSchemas` is tracked through `contextKey`, so a new array with
-        // the same names doesn't reload the tables.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [client, connectionId, enabled, sources, viewNames, contextKey, schema, database]);
+    }, [client, connectionId, enabled, tablesToLoad, loaded, scopeKey, schema, database]);
 
     return useMemo(() => {
-        if (
-            !enabled ||
-            !result ||
-            !loaded ||
-            loaded.sources !== result.column_sources ||
-            loaded.scopeKey !== scopeKey
-        ) {
-            return null;
-        }
+        if (!enabled || !result || !loaded || loaded.scopeKey !== scopeKey) return null;
+        // Wait until every table has been read (or has failed).
+        if (tablesToLoad.some((ref) => !loaded.tables.has(getSourceTableKey(ref)))) return null;
+        const tables = new Map<string, SourceTableMetadata>();
+        for (const [key, meta] of loaded.tables) if (meta) tables.set(key, meta);
         return buildJoinEditModel({
             columns: result.columns,
             sources: result.column_sources,
             sql,
-            tables: loaded.tables,
+            tables,
             viewNames,
             contextSchemas,
         });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [enabled, result, loaded, sql, viewNames, contextKey, scopeKey]);
+    }, [enabled, result, loaded, scopeKey, tablesToLoad, sql, viewNames, contextSchemas]);
 }

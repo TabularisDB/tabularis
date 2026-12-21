@@ -2052,6 +2052,7 @@
       "noOrigin": "計算欄位或運算式：不會儲存在任何資料表中",
       "setOperation": "UNION、INTERSECT 和 EXCEPT 的結果無法對應到資料表中的列",
       "derivedTable": "來自 CTE 或 FROM 中的子查詢，無法編輯",
+      "grouped": "來自分組或彙總查詢(GROUP BY、HAVING、DISTINCT、COUNT 等):一列對應資料表中的多列",
       "view": "來自檢視表「{{table}}」，檢視表為唯讀",
       "otherSchema": "「{{table}}」不在此查詢執行的 schema 內",
       "metadataUnavailable": "無法讀取「{{table}}」的結構",

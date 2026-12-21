@@ -2068,6 +2068,7 @@
       "noOrigin": "Columna calculada o expresión: no se guarda en ninguna tabla",
       "setOperation": "Los resultados de UNION, INTERSECT y EXCEPT no se pueden asociar a filas de una tabla",
       "derivedTable": "Viene de una CTE o de una subconsulta en FROM, que no se puede editar",
+      "grouped": "Proviene de una consulta agrupada o agregada (GROUP BY, HAVING, DISTINCT, COUNT…): una fila representa varias filas de la tabla",
       "view": "Viene de la vista \"{{table}}\" y las vistas son de solo lectura",
       "otherSchema": "\"{{table}}\" está fuera del esquema en el que se ejecuta esta consulta",
       "metadataUnavailable": "No se pudo leer la estructura de \"{{table}}\"",

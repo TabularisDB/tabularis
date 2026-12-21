@@ -23,6 +23,8 @@ export type ColumnLockReason =
     | 'set-operation'
     /** A CTE or derived table (a subquery in FROM or JOIN). */
     | 'derived-table'
+    /** GROUP BY, HAVING, DISTINCT or an aggregate: a row stands for several. */
+    | 'grouped'
     | 'view'
     | 'other-schema'
     | 'metadata-unavailable'
@@ -41,6 +43,7 @@ export const COLUMN_LOCK_MESSAGE_KEYS: Record<ColumnLockReason, string> = {
     'no-origin': 'dataGrid.columnLocked.noOrigin',
     'set-operation': 'dataGrid.columnLocked.setOperation',
     'derived-table': 'dataGrid.columnLocked.derivedTable',
+    grouped: 'dataGrid.columnLocked.grouped',
     view: 'dataGrid.columnLocked.view',
     'other-schema': 'dataGrid.columnLocked.otherSchema',
     'metadata-unavailable': 'dataGrid.columnLocked.metadataUnavailable',
@@ -120,8 +123,13 @@ export interface JoinEditInput {
 
 const KEY_SEPARATOR = '\u0000';
 
+/**
+ * The table name keeps its case: MySQL with `lower_case_table_names=0` treats
+ * `Orders` and `orders` as two tables. The driver reports the name the table
+ * has, so the same table always produces the same key.
+ */
 export function getSourceTableKey(source: SourceTableRef): string {
-    return `${(source.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${source.table.toLowerCase()}`;
+    return `${(source.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${source.table}`;
 }
 
 function getTargetId(source: ColumnSource): string {
@@ -209,8 +217,32 @@ export function hasDerivedTable(sql: string): boolean {
         (stripped) =>
             /^[\s(]*WITH\b/i.test(stripped) ||
             /\b(?:FROM|JOIN)\s+(?:LATERAL\s*)?\(/i.test(stripped) ||
-            /\bFROM\b[\s\S]*?,\s*\(\s*(?:SELECT|WITH|VALUES)\b/i.test(stripped),
+            /\bFROM\b[\s\S]*?,\s*(?:LATERAL\s*)?\(\s*(?:SELECT|WITH|VALUES)\b/i.test(stripped),
     );
+}
+
+/**
+ * GROUP BY, HAVING, DISTINCT or an aggregate function. Each row of such a
+ * result stands for several table rows, and MySQL without
+ * `ONLY_FULL_GROUP_BY` returns plain columns from any one of them, so a
+ * column can't be traced back to the row it would be written to. The check is
+ * conservative: a false positive only keeps the result read-only.
+ */
+export function hasGrouping(sql: string): boolean {
+    return noiseFreeReadings(sql, {blankQuotedNames: true}).some(
+        (code) =>
+            /\b(?:GROUP\s+BY|HAVING|DISTINCT|WITH\s+ROLLUP|GROUPING\s+SETS)\b/i.test(code) ||
+            /\b(?:COUNT|SUM|AVG|MIN|MAX|TOTAL|GROUP_CONCAT|STRING_AGG|ARRAY_AGG|JSON_AGG|JSONB_AGG|JSON_ARRAYAGG|JSON_OBJECTAGG|BIT_AND|BIT_OR|BIT_XOR|BOOL_AND|BOOL_OR|EVERY|STD|STDDEV\w*|VAR_POP|VAR_SAMP|VARIANCE|ANY_VALUE|LISTAGG|XMLAGG)\s*\(/i.test(
+                code,
+            ),
+    );
+}
+
+/** The number of table instances (table and alias) the result's columns come from. */
+export function countTableInstances(sources: readonly (ColumnSource | null)[] | undefined): number {
+    const ids = new Set<string>();
+    for (const source of sources ?? []) if (source) ids.add(getTargetId(source));
+    return ids.size;
 }
 
 function escapeRegExp(text: string): string {
@@ -218,14 +250,17 @@ function escapeRegExp(text: string): string {
 }
 
 /**
- * How many times the statement lists `table` after FROM, JOIN or a comma.
- * Used when the driver doesn't report table aliases (PostgreSQL, SQLite): a
- * table listed twice is a self-join whose columns can't be told apart.
+ * How many times the statement lists `table` after FROM, JOIN or a comma,
+ * with or without a schema or database qualifier (up to two parts, as in
+ * `db.dbo.orders`) and `ONLY` (PostgreSQL). Used when the driver doesn't
+ * report table aliases (PostgreSQL, SQLite): a table listed twice is a
+ * self-join whose columns can't be told apart.
  */
 export function countTableReferences(sql: string, table: string): number {
     const name = escapeRegExp(table);
+    const qualifier = `(?:[\`"\\[]?[\\w$]+[\`"\\]]?\\s*\\.\\s*){0,2}`;
     const pattern = new RegExp(
-        `(?:\\bFROM|\\bJOIN|,)\\s*(?:[\`"\\[]?[\\w$]+[\`"\\]]?\\s*\\.\\s*)?[\`"\\[]?${name}[\`"\\]]?(?![\\w$.\`"(\\]])`,
+        `(?:\\bFROM|\\bJOIN|,)\\s*(?:ONLY\\s+)?${qualifier}[\`"\\[]?${name}[\`"\\]]?(?![\\w$.\`"(\\]])`,
         'gi',
     );
     return Math.max(
@@ -249,7 +284,10 @@ export function collectSourceTables(
 }
 
 function isInContextSchema(source: ColumnSource, contextSchemas: readonly string[]): boolean {
-    if (!source.schema || contextSchemas.length === 0) return true;
+    if (contextSchemas.length === 0) return true;
+    // A source that names no schema can't be told apart from a table of
+    // the same name in another one, so it is only trusted without a scope.
+    if (!source.schema) return false;
     const schema = source.schema.toLowerCase();
     return contextSchemas.some((candidate) => candidate.toLowerCase() === schema);
 }
@@ -280,7 +318,9 @@ export function buildJoinEditModel(input: JoinEditInput): JoinEditModel | null {
         ? 'set-operation'
         : hasDerivedTable(sql)
           ? 'derived-table'
-          : null;
+          : hasGrouping(sql)
+            ? 'grouped'
+            : null;
 
     // Table instances: one per table and alias.
     const aliasesByTable = new Map<string, Set<string>>();
