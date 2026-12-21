@@ -339,6 +339,22 @@ describe('DataGrid join result (#690)', () => {
             expect(mocks.openJson.mock.calls[0][0]).toMatchObject({readOnly: false});
         });
 
+        it('seeds the editor Tab opens with the pending value, not the raw one', async () => {
+            const pending = {
+                [serializePkKey({id: 1, 'id (2)': 7})]: {
+                    pkOriginalValue: {id: 1, 'id (2)': 7},
+                    changes: {name: 'Beth'},
+                },
+            };
+            const {cell} = renderJoinGrid({onPendingChange: vi.fn(), pendingChanges: pending});
+
+            fireEvent.doubleClick(cell(0, 1));
+            fireEvent.keyDown(document.querySelector('textarea')!, {key: 'Tab'});
+
+            await waitFor(() => expect(cell(0, 3).querySelector('textarea')).not.toBeNull());
+            expect(cell(0, 3).querySelector('textarea')).toHaveValue('Beth');
+        });
+
         describe('a locked cell with a JSON value', () => {
             const jsonRows = [
                 [1, '10.50', 7, {a: 1}],

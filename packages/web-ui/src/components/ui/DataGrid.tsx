@@ -2132,6 +2132,9 @@ export const DataGrid = React.memo(function DataGrid({
         [closeEditor],
     );
 
+    // The latest `editableCellValue`, for a handler that runs after a commit.
+    const editableCellValueRef = useRef<((row: MergedRow, col: number) => unknown) | null>(null);
+
     const handleEditCommit = useCallback(async () => {
         // Prevent multiple concurrent commits (e.g., from rapid blur events)
         if (isCommittingRef.current) return;
@@ -2339,10 +2342,15 @@ export const DataGrid = React.memo(function DataGrid({
                 // Get the value of the next cell
                 const nextRow = mergedRows[nextRowIndex];
                 if (nextRow) {
-                    const nextValue = nextRow.rowData[nextColIndex];
-
                     // Set editing on the next cell
                     setTimeout(() => {
+                        // As the grid shows it, pending edits included: an editor
+                        // seeded with the raw value would, committed unchanged,
+                        // roll the staged value back (on every copy of a join row).
+                        // Read after the commit above has been applied.
+                        const nextValue =
+                            editableCellValueRef.current?.(nextRow, nextColIndex) ??
+                            nextRow.rowData[nextColIndex];
                         setEditingCell({
                             rowIndex: nextRowIndex,
                             colIndex: nextColIndex,
@@ -4274,6 +4282,10 @@ export const DataGrid = React.memo(function DataGrid({
             pendingChanges,
         ],
     );
+
+    useLayoutEffect(() => {
+        editableCellValueRef.current = editableCellValue;
+    }, [editableCellValue]);
 
     // Find in results (#1298) searches the loaded rows as the grid shows them,
     // pending edits included; NULLs and masked cells never match.
