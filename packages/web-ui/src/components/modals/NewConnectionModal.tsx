@@ -501,12 +501,7 @@ export const NewConnectionModal = ({
 
     // ── tab ──
     const [activeTab, setActiveTab] = useState<
-        | 'general'
-        | 'databases'
-        | 'ssl'
-        | 'advanced'
-        | 'appearance'
-        | 'privacy'
+        'general' | 'databases' | 'ssl' | 'advanced' | 'appearance' | 'privacy'
     >('general');
 
     // ── Tab bar horizontal scroll affordance ──
@@ -4498,10 +4493,8 @@ export const NewConnectionModal = ({
             ...previous,
             ssh_enabled: enabled,
             ssh_port: enabled && !previous.ssh_port ? 22 : previous.ssh_port,
-            k8s_enabled:
-                enabled && previous.k8s_enabled ? false : previous.k8s_enabled,
-            ssm_enabled:
-                enabled && previous.ssm_enabled ? false : previous.ssm_enabled,
+            k8s_enabled: enabled && previous.k8s_enabled ? false : previous.k8s_enabled,
+            ssm_enabled: enabled && previous.ssm_enabled ? false : previous.ssm_enabled,
         }));
         if (enabled && formData.k8s_enabled) {
             invalidateK8sDiscovery();
@@ -4517,7 +4510,6 @@ export const NewConnectionModal = ({
         </p>
     ) : (
         <div className="space-y-4">
-
             {formData.ssh_enabled && (
                 <div className="space-y-4">
                     {/* Mode tabs */}
@@ -4804,7 +4796,6 @@ export const NewConnectionModal = ({
         <p className="text-xs text-muted italic">{t('newConnection.ssmNotAvailable')}</p>
     ) : (
         <div className="space-y-4">
-
             {formData.ssm_enabled && (
                 <div className="space-y-4">
                     {ssmSelectionError && (
@@ -4901,7 +4892,6 @@ export const NewConnectionModal = ({
         </p>
     ) : (
         <div className="space-y-4">
-
             {formData.k8s_enabled && (
                 <div className="space-y-4">
                     {/* Mode tabs */}
@@ -5118,7 +5108,6 @@ export const NewConnectionModal = ({
             )}
         </div>
     );
-
 
     // One exclusive choice: the tunnel flags are mutually exclusive in the
     // saved params, so a radio group replaces the per-tab enable checkboxes.
