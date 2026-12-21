@@ -256,6 +256,26 @@ vi.mock('@/hooks/useDrivers', () => ({
                     connection_string: true,
                 },
             },
+            {
+                // A cloud plugin that needs no host, as Firestore does.
+                id: 'firestore',
+                name: 'Firestore',
+                version: '1.0.0',
+                is_builtin: false,
+                capabilities: {
+                    file_based: false,
+                    folder_based: false,
+                    no_connection_required: true,
+                },
+            },
+            {
+                // A plugin that opens a local folder.
+                id: 'csv-folder',
+                name: 'CSV Folder',
+                version: '1.0.0',
+                is_builtin: false,
+                capabilities: {file_based: false, folder_based: true},
+            },
         ],
         allDrivers: [],
         installedPlugins: [],
@@ -791,6 +811,124 @@ describe('NewConnectionModal layout', () => {
         );
     });
 
+    it('picks the tunnel on the General tab, one route at a time', async () => {
+        renderModal();
+        pickEngineFromCatalogue();
+
+        for (const tab of ['SSH', 'Kubernetes', 'AWS SSM']) {
+            expect(screen.queryByRole('button', {name: tab})).not.toBeInTheDocument();
+        }
+        const direct = screen.getByRole('radio', {name: 'newConnection.connectDirect'});
+        expect(direct).toBeChecked();
+
+        fireEvent.click(screen.getByRole('radio', {name: 'SSH'}));
+        expect(screen.getByText('newConnection.createInlineSsh')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('radio', {name: 'AWS SSM'}));
+        expect(screen.getByRole('radio', {name: 'SSH'})).not.toBeChecked();
+        expect(screen.queryByText('newConnection.createInlineSsh')).not.toBeInTheDocument();
+
+        fireEvent.click(direct);
+        fillSaveFields();
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'save_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        ssh_enabled: false,
+                        k8s_enabled: false,
+                        ssm_enabled: false,
+                    }),
+                }),
+            );
+        });
+    });
+
+    it('turns off every tunnel of an older connection when Direct is chosen', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                k8s_enabled: true,
+                ssm_enabled: true,
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'newConnection.connectDirect'}));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        ssh_enabled: false,
+                        k8s_enabled: false,
+                        ssm_enabled: false,
+                    }),
+                }),
+            );
+        });
+    });
+
+    it('keeps only the shown tunnel of an older connection with several enabled', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                ssm_enabled: true,
+            }),
+        );
+        expect(await screen.findByRole('radio', {name: 'SSH'})).toBeChecked();
+        // The hidden SSM tunnel has no target; it must not block the save.
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        ssh_enabled: true,
+                        k8s_enabled: false,
+                        ssm_enabled: false,
+                    }),
+                }),
+            );
+        });
+    });
+
+    it.each(['postgresql', 'surrealdb', 'redis'])(
+        'offers the tunnel routes on the General tab for the %s network plugin',
+        async (driver) => {
+            vi.mocked(invoke).mockImplementation(async (command) =>
+                ['list_databases', 'list_connection_tags'].includes(String(command)) ? [] : 'ok',
+            );
+            renderModal(createInitialConnection({driver, host: 'db.internal', username: 'u'}));
+
+            fireEvent.click(await screen.findByRole('radio', {name: 'SSH'}));
+            expect(screen.getByText('newConnection.createInlineSsh')).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
+            expect(screen.getByRole('radio', {name: 'SSH'})).not.toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
+        },
+    );
+
+    it.each(['firestore', 'csv-folder', 'sqlite'])(
+        'shows no tunnel routes for the %s driver, which has no network endpoint',
+        async (driver) => {
+            renderModal(createInitialConnection({driver}));
+
+            expect(await screen.findByTestId('modal')).toBeInTheDocument();
+            expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
+            expect(screen.queryByRole('radio', {name: 'SSH'})).not.toBeInTheDocument();
+        },
+    );
+
     it('keeps the dialog shell at a stable viewport-bounded height', () => {
         const {container} = renderModal();
         const shell = container.querySelector('fieldset');
@@ -838,8 +976,7 @@ describe('NewConnectionModal layout', () => {
 async function openInlineK8s() {
     const view = renderModal();
     pickEngineFromCatalogue();
-    fireEvent.click(screen.getByText('Kubernetes'));
-    fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+    fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
     fireEvent.click(screen.getByText('newConnection.createInlineK8s'));
 
     await waitFor(() => {
@@ -861,7 +998,6 @@ function fillSaveFields() {
     fireEvent.change(screen.getByPlaceholderText('newConnection.dbNamePlaceholder'), {
         target: {value: 'database'},
     });
-    fireEvent.click(screen.getByText('Kubernetes'));
 }
 
 async function chooseServiceResource() {
@@ -926,6 +1062,35 @@ describe('NewConnectionModal K8s port defaults', () => {
                         }),
                     }),
                 }),
+            );
+        });
+    });
+
+    it('restores the retained Kubernetes setup of an older SSH connection', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                k8s_enabled: true,
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'Kubernetes'}));
+
+        expect(await screen.findByRole('option', {name: 'db'})).toBeInTheDocument();
+        expect(await screen.findByRole('option', {name: 'mysql-svc'})).toBeInTheDocument();
+        await waitFor(() => {
+            expect(k8sMocks.getK8sResourcePorts).toHaveBeenCalledWith(
+                'ctx',
+                'db',
+                'service',
+                'mysql-svc',
             );
         });
     });
@@ -1031,8 +1196,7 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
         );
         renderModal();
         pickEngineFromCatalogue();
-        fireEvent.click(screen.getByText('Kubernetes'));
-        fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
         fireEvent.click(screen.getByText('newConnection.createInlineK8s'));
 
         await waitFor(() => {
@@ -1175,9 +1339,8 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
         });
         render(<ClosableModalHarness initialConnection={initialConnection} />);
 
-        fireEvent.click(screen.getByText('Kubernetes'));
         await waitFor(() => {
-            expect(screen.getByLabelText('newConnection.useK8s')).toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
         });
         const kubectlInput = openAdvancedSettings();
         fireEvent.change(kubectlInput, {target: {value: '/late/kubectl'}});
@@ -1188,7 +1351,6 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
             validation.resolve();
         });
         fireEvent.click(screen.getByText('reopen'));
-        fireEvent.click(screen.getByText('Kubernetes'));
         const reopenedKubectlInput = openAdvancedSettings();
         expect(reopenedKubectlInput).toHaveValue('');
         expect(k8sMocks.getK8sContexts).not.toHaveBeenCalledWith(
@@ -1240,9 +1402,8 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
                 }),
             );
         });
-        fireEvent.click(screen.getByText('Kubernetes'));
 
-        expect(screen.getByLabelText('newConnection.useK8s')).not.toBeChecked();
+        expect(screen.getByRole('radio', {name: 'Kubernetes'})).not.toBeChecked();
     });
 
     it('suppresses a saved K8s test result after switching connections', async () => {
@@ -1272,8 +1433,7 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
         ]);
         renderModal();
         pickEngineFromCatalogue();
-        fireEvent.click(screen.getByText('Kubernetes'));
-        fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
 
         await waitFor(() => {
             expect(screen.getByRole('option', {name: /Cluster A/})).toBeInTheDocument();
@@ -1349,7 +1509,6 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
                 }),
             );
 
-            fireEvent.click(screen.getByText('Kubernetes'));
             await waitFor(() => {
                 expect(screen.getByRole('option', {name: 'ctx-next'})).toBeInTheDocument();
             });
@@ -1476,7 +1635,7 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
                 expect.objectContaining({kubectl_path: '/opt/kubectl'}),
             );
         });
-        fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.connectDirect'}));
         fillSaveFields();
         fireEvent.click(screen.getByText('newConnection.save'));
 
@@ -1509,8 +1668,7 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
             expect(k8sMocks.loadK8sConnections).toHaveBeenCalledTimes(1);
         });
 
-        fireEvent.click(screen.getByText('Kubernetes'));
-        fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
         const reopenedKubectlInput = openAdvancedSettings();
         expect(reopenedKubectlInput).toHaveValue('/opt/kubectl');
     });
@@ -1580,9 +1738,8 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
             }),
         );
 
-        fireEvent.click(screen.getByText('Kubernetes'));
         await waitFor(() => {
-            expect(screen.getByLabelText('newConnection.useK8s')).toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
         });
         const kubectlInput = openAdvancedSettings();
         expect(kubectlInput).toHaveValue('/opt/kubectl');
@@ -1632,9 +1789,8 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
             }),
         );
 
-        fireEvent.click(screen.getByText('Kubernetes'));
         await waitFor(() => {
-            expect(screen.getByLabelText('newConnection.useK8s')).toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
         });
         fireEvent.click(screen.getByText('newConnection.save'));
         await waitFor(() => {
@@ -3237,6 +3393,7 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(screen.queryByRole('button', {name: 'environment.label'})).not.toBeInTheDocument();
         expect(screen.queryByPlaceholderText('localhost')).not.toBeInTheDocument();
         expect(screen.queryByText('newConnection.connectionString')).not.toBeInTheDocument();
+        expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
         expect(
             screen.queryByRole('button', {name: 'newConnection.general'}),
         ).not.toBeInTheDocument();
@@ -3330,6 +3487,7 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(screen.queryByPlaceholderText('localhost')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'SSL'})).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'SSH'})).not.toBeInTheDocument();
+        expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
         expect(
             screen.queryByRole('button', {name: 'newConnection.testConnection'}),
         ).not.toBeInTheDocument();
