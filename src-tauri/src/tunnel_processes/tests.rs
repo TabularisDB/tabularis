@@ -198,3 +198,32 @@ fn every_child_spawned_alongside_stop_all_is_stopped() {
     }
     assert_eq!(registry.len(), 0);
 }
+
+#[test]
+fn output_within_returns_what_a_quick_command_printed() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "echo out; echo err >&2"]);
+    let output = output_within(&mut command, Duration::from_secs(5)).expect("output");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"out\n");
+    assert_eq!(output.stderr, b"err\n");
+}
+
+#[test]
+fn output_within_kills_a_command_past_its_deadline() {
+    let started = Instant::now();
+    let error =
+        output_within(&mut sleep_command(), Duration::from_millis(200)).expect_err("times out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn output_within_does_not_wait_for_a_left_behind_process_holding_its_output() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "sleep 3 & printf ok"]);
+    let started = Instant::now();
+    let error = output_within(&mut command, Duration::from_millis(500)).expect_err("times out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
