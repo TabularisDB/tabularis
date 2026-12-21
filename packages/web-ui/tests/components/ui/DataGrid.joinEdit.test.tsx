@@ -1,8 +1,9 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import type {ComponentProps} from 'react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {DataGrid} from '@/components/ui/DataGrid';
 import type {JoinEditGridBinding} from '@/utils/columnEditability';
+import {serializePkKey} from '@/utils/dataGrid';
 
 // A JOIN result (#690): a column that can't be edited shows a lock in its
 // header with the reason as the tooltip, in both layouts, and the editable
@@ -33,6 +34,9 @@ vi.mock('react-i18next', () => ({
     }),
     initReactI18next: {type: '3rdParty', init: vi.fn()},
 }));
+// The expansion editors bring a code editor that needs the theme; the lock, not the editor, is under test.
+vi.mock('@/components/ui/CellCodeEditor', () => ({CellCodeEditor: () => null}));
+vi.mock('@/components/ui/CellDiffEditor', () => ({CellDiffEditor: () => null}));
 vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: mocks.settings})}));
 vi.mock('@/hooks/useRightSidebar', () => ({
     useRightSidebar: () => ({
@@ -333,6 +337,36 @@ describe('DataGrid join result (#690)', () => {
             fireEvent.click(screen.getByText('contextMenu.openJsonEditor'));
 
             expect(mocks.openJson.mock.calls[0][0]).toMatchObject({readOnly: false});
+        });
+
+        describe('a locked cell with a JSON value', () => {
+            const jsonRows = [
+                [1, '10.50', 7, {a: 1}],
+                [2, '20.00', null, {b: 2}],
+            ];
+            const json = METADATA.map((m) => (m.name === 'name' ? {...m, data_type: 'json'} : m));
+            const render = () =>
+                renderJoinGrid({onPendingChange: vi.fn(), data: jsonRows, columnMetadata: json});
+
+            it('opens the viewer read-only, and writable where the row exists', () => {
+                const {cell} = render();
+
+                fireEvent.click(within(cell(1, 3)).getByTitle('jsonCell.openViewer'));
+                fireEvent.click(within(cell(0, 3)).getByTitle('jsonCell.openViewer'));
+
+                expect(mocks.openJson.mock.calls[0][0]).toMatchObject({readOnly: true});
+                expect(mocks.openJson.mock.calls[1][0]).toMatchObject({readOnly: false});
+            });
+
+            it('expands to a read-only editor, and a writable one where the row exists', () => {
+                const {cell} = render();
+
+                fireEvent.click(within(cell(1, 3)).getByTitle('jsonCell.expand'));
+                expect(screen.queryByText('jsonViewer.save')).toBeNull();
+
+                fireEvent.click(within(cell(0, 3)).getByTitle('jsonCell.expand'));
+                expect(screen.getByText('jsonViewer.save')).toBeInTheDocument();
+            });
         });
     });
 });
