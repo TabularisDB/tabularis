@@ -41,6 +41,7 @@ import {
     countTableInstances,
     findSiblingRowIdentities,
     isJoinCellLocked,
+    JoinUpdateConflictError,
     joinWriteCells,
     planJoinUpdates,
     removeJoinCellCopies,
@@ -5674,10 +5675,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         } catch (e) {
             console.error('Batch update failed', e);
             updateActiveTab({isLoading: false});
-            showAlert(t('dataGrid.updateFailed') + String(e), {
-                title: t('common.error'),
-                kind: 'error',
-            });
+            showAlert(
+                e instanceof JoinUpdateConflictError
+                    ? t('editor.joinEditsConflict', {table: e.table, column: e.column})
+                    : t('dataGrid.updateFailed') + String(e),
+                {
+                    title: t('common.error'),
+                    kind: 'error',
+                },
+            );
         }
     }, [
         client,

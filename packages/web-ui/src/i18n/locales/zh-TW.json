@@ -2485,6 +2485,7 @@
     "failedCreateRow": "建立新列失敗：",
     "failedProcessInsertions": "處理插入失敗：",
     "joinEditsKept": "部分編輯未儲存，仍保持待處理：其資料表已無法寫入（結構已變更或無法讀取）。",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" 在同一列中被編輯為不同的值（該資料表在結果中出現多次）。請只在一處編輯。",
     "statementNotExplainable": "無法對此類型的語句執行 EXPLAIN。",
     "fieldRequired": "此欄位是必需的",
     "newNotebook": "新建筆記本",

@@ -2511,6 +2511,7 @@
     "failedCreateRow": "Failed to create new row: ",
     "failedProcessInsertions": "Failed to process insertions: ",
     "joinEditsKept": "Some edits were not saved and stay pending: their table can no longer be written (its structure changed or could not be read).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" is edited to different values in the same row (the table appears more than once in the result). Edit it in one place only.",
     "statementNotExplainable": "This statement type can't be explained.",
     "fieldRequired": "This field is required",
     "newNotebook": "New Notebook",

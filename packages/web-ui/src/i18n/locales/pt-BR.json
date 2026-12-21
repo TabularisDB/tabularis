@@ -2492,6 +2492,7 @@
     "failedCreateRow": "Falha ao criar nova linha: ",
     "failedProcessInsertions": "Falha ao processar inserções: ",
     "joinEditsKept": "Algumas edições não foram salvas e continuam pendentes: a tabela delas não pode mais ser gravada (a estrutura mudou ou não pôde ser lida).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" foi editado com valores diferentes na mesma linha (a tabela aparece mais de uma vez no resultado). Edite em um só lugar.",
     "statementNotExplainable": "Este tipo de instrução não pode ser explicado.",
     "fieldRequired": "Este campo é obrigatório",
     "newNotebook": "Novo Notebook",

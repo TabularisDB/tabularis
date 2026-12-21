@@ -560,11 +560,16 @@ function joinWriteKey({target, pkMap, column}: JoinUpdate): string {
 
 /** Two staged values address the same cell of the same table row. */
 export class JoinUpdateConflictError extends Error {
+    readonly table: string;
+    readonly column: string;
+
     constructor(table: string, column: string) {
         super(
             `"${table}"."${column}" is edited to different values in the same row (the table appears more than once in the result). Edit it in one place only.`,
         );
         this.name = 'JoinUpdateConflictError';
+        this.table = table;
+        this.column = column;
     }
 }
 

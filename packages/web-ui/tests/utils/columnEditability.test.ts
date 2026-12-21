@@ -822,6 +822,21 @@ describe('planJoinUpdates', () => {
             ).toThrow(JoinUpdateConflictError);
         });
 
+        it('names the table and column it refuses', () => {
+            const conflict = (() => {
+                try {
+                    planJoinUpdates(selfModel, [
+                        {...asEmployee, newVal: 'Ann'},
+                        {...asManager, newVal: 'Anna'},
+                    ]);
+                } catch (e) {
+                    return e;
+                }
+            })();
+
+            expect(conflict).toMatchObject({table: 'employees', column: 'name'});
+        });
+
         it('keeps different rows apart', () => {
             const updates = planJoinUpdates(selfModel, [
                 {...asEmployee, newVal: 'Ann'},

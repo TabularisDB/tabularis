@@ -2384,6 +2384,7 @@
     "failedCreateRow": "새 행 생성에 실패했습니다: ",
     "failedProcessInsertions": "삽입 처리에 실패했습니다: ",
     "joinEditsKept": "일부 편집이 저장되지 않고 보류 상태로 남았습니다. 해당 테이블에 더 이상 쓸 수 없습니다(구조가 변경되었거나 읽을 수 없습니다).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" 값이 같은 행에서 서로 다르게 편집되었습니다(결과에 이 테이블이 여러 번 나타납니다). 한 곳에서만 편집하세요.",
     "fieldRequired": "이 필드는 필수입니다",
     "newNotebook": "새 노트북",
     "openSqlFile": "SQL 파일 열기…",

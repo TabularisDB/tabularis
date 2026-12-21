@@ -2441,6 +2441,7 @@
     "failedCreateRow": "Erstellen einer neuen Zeile fehlgeschlagen: ",
     "failedProcessInsertions": "Verarbeitung von Einfügungen fehlgeschlagen: ",
     "joinEditsKept": "Einige Änderungen wurden nicht gespeichert und bleiben ausstehend: Ihre Tabelle kann nicht mehr beschrieben werden (die Struktur hat sich geändert oder konnte nicht gelesen werden).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" wurde in derselben Zeile auf unterschiedliche Werte geändert (die Tabelle kommt mehrfach im Ergebnis vor). Ändern Sie es nur an einer Stelle.",
     "fieldRequired": "Dieses Feld ist erforderlich",
     "newNotebook": "Neues Notebook",
     "openSqlFile": "SQL-Datei öffnen…",

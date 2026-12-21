@@ -18,7 +18,11 @@ const mocks = vi.hoisted(() => ({
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
     capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'},
     t: (key: string, options?: Record<string, unknown>) =>
-        key === 'toolbar.autoRefresh.failed' ? String(options?.error) : key,
+        key === 'toolbar.autoRefresh.failed'
+            ? String(options?.error)
+            : key === 'editor.joinEditsConflict'
+              ? `${key}:${options?.table}.${options?.column}`
+              : key,
     notify: vi.fn().mockResolvedValue(undefined),
     writeClipboard: vi.fn().mockResolvedValue(undefined),
     sqlOnChange: new Map<string, (value: string) => void>(),
@@ -264,6 +268,7 @@ const column = (name: string, is_pk = false): TableColumn => ({
 const STRUCTURES: Record<string, TableColumn[]> = {
     orders: [column('id', true), column('total')],
     customers: [column('id', true), column('name')],
+    employees: [column('id', true), column('name')],
 };
 const JOIN_SQL =
     'SELECT o.id, o.total, c.id, c.name FROM orders o JOIN customers c ON c.id = o.customer_id';
@@ -391,6 +396,57 @@ describe('editing a JOIN result in the editor (#690)', () => {
 
         expect(updates().map(([, args]) => args?.table)).toEqual(['orders']);
         expect(mocks.alert).toHaveBeenCalledWith('editor.joinEditsKept', expect.anything());
+    });
+
+    it('tells a self-join edit to two values apart without the error class name', async () => {
+        // The same employee row under the aliases e and m, edited to two values.
+        const selfJoinResult: QueryResult = {
+            columns: ['id', 'name', 'id', 'name'],
+            rows: [[1, 'Ann', 1, 'Ann']],
+            affected_rows: 0,
+            column_sources: [
+                {schema: 'public', table: 'employees', column: 'id', table_alias: 'e'},
+                {schema: 'public', table: 'employees', column: 'name', table_alias: 'e'},
+                {schema: 'public', table: 'employees', column: 'id', table_alias: 'm'},
+                {schema: 'public', table: 'employees', column: 'name', table_alias: 'm'},
+            ],
+        };
+        const selfIdentity = {id: 1, 'id (2)': 1};
+        mockBackend();
+        render(
+            <Harness
+                initialTabs={[
+                    {
+                        ...joinTab(false),
+                        query: 'SELECT e.id, e.name, m.id, m.name FROM employees e JOIN employees m ON m.id = e.manager_id',
+                        result: selfJoinResult,
+                        pendingChanges: {
+                            [serializePkKey(selfIdentity)]: {
+                                pkOriginalValue: selfIdentity,
+                                changes: {name: 'Ann B', 'name (2)': 'Anna'},
+                            },
+                        },
+                    },
+                ]}
+            />,
+        );
+        await waitFor(() => expect(screen.getByLabelText('editor.submitChanges')).toBeEnabled());
+
+        await waitFor(() => {
+            fireEvent.click(screen.getByLabelText('editor.submitChanges'));
+            expect(mocks.alert).toHaveBeenCalled();
+        });
+
+        expect(mocks.alert).toHaveBeenCalledWith(
+            'editor.joinEditsConflict:employees.name',
+            expect.objectContaining({kind: 'error'}),
+        );
+        expect(updates()).toHaveLength(0);
+        // Nothing was written, so both edits stay pending.
+        expect(tab().pendingChanges?.[serializePkKey(selfIdentity)]?.changes).toEqual({
+            name: 'Ann B',
+            'name (2)': 'Anna',
+        });
     });
 
     describe('one customer shown on two orders', () => {
