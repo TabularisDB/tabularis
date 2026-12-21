@@ -1066,6 +1066,35 @@ describe('NewConnectionModal K8s port defaults', () => {
         });
     });
 
+    it('restores the retained Kubernetes setup of an older SSH connection', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                k8s_enabled: true,
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'Kubernetes'}));
+
+        expect(await screen.findByRole('option', {name: 'db'})).toBeInTheDocument();
+        expect(await screen.findByRole('option', {name: 'mysql-svc'})).toBeInTheDocument();
+        await waitFor(() => {
+            expect(k8sMocks.getK8sResourcePorts).toHaveBeenCalledWith(
+                'ctx',
+                'db',
+                'service',
+                'mysql-svc',
+            );
+        });
+    });
+
     it('clearing a manual K8s port re-enables single-port auto-prefill', async () => {
         await openInlineK8s();
 

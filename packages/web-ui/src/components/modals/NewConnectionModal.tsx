@@ -2116,7 +2116,7 @@ export const NewConnectionModal = ({
                     setFormData({...formParams});
                 }
 
-                if (formParams.k8s_enabled && isInlineK8s) {
+                if (params.k8s_enabled && isInlineK8s) {
                     void loadK8sContextsList(pathOptions);
                     if (params.k8s_context) {
                         void loadK8sNamespacesList(params.k8s_context, pathOptions);
@@ -2153,7 +2153,14 @@ export const NewConnectionModal = ({
                 const editHasExplicitSelection =
                     Array.isArray(db) || (typeof db === 'string' && db.trim() !== '');
                 if (editIsMultiDb && editHasExplicitSelection) {
-                    void loadDatabases(params, isCurrentInit);
+                    void loadDatabases(
+                        {
+                            ...params,
+                            k8s_enabled: formParams.k8s_enabled,
+                            ssm_enabled: formParams.ssm_enabled,
+                        },
+                        isCurrentInit,
+                    );
                 }
                 if (params.credential_profile_id) {
                     setFormData((previous) => ({
