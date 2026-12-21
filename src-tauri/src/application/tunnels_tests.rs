@@ -206,6 +206,7 @@ fn ssh_tests_restore_inline_plaintext_secrets_from_saved_database_connections() 
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }],
         ..crate::models::ConnectionsFile::default()
     };
@@ -1196,7 +1197,7 @@ fn padded_stored_jump_host_ids_still_block_delete_and_validate_descendants() {
         .find(|c| c.id == child.id)
         .unwrap()
         .jump_host_id = Some(format!("  {}  ", root.id));
-    save_json(&path, &stored).unwrap();
+    crate::persistence::write_ssh_connections_file(&path, &stored).unwrap();
 
     let err = delete_ssh_connection(&runtime, &root.id).unwrap_err();
     assert!(err.contains("Child"), "expected delete block, got: {err}");
@@ -1225,6 +1226,7 @@ fn update_ssh_connection_ignores_unrelated_broken_jump_host() {
     let path = ssh_path(&runtime);
     let mut stored: Vec<SshConnection> = load_json(&path).unwrap();
     stored.push(SshConnection {
+        managed_by: None,
         id: "corrupt-profile".to_string(),
         name: "Corrupt".to_string(),
         host: "corrupt.internal".to_string(),
@@ -1238,7 +1240,7 @@ fn update_ssh_connection_ignores_unrelated_broken_jump_host() {
         save_in_keychain: Some(false),
         jump_host_id: Some("missing-jump-id".to_string()),
     });
-    save_json(&path, &stored).unwrap();
+    crate::persistence::write_ssh_connections_file(&path, &stored).unwrap();
 
     let mut update_b = ssh_input();
     update_b.jump_host_id = Some(a.id.clone());

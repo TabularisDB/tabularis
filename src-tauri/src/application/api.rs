@@ -305,6 +305,12 @@ pub trait ApplicationApi: Send + Sync {
         context: ApplicationRequestContext,
         command: ui_state::UiStateCommand,
     ) -> Result<Value, ApplicationError>;
+
+    async fn execute_team_share_command(
+        &self,
+        context: ApplicationRequestContext,
+        command: crate::team_share::TeamShareCommand,
+    ) -> Result<Value, ApplicationError>;
 }
 
 pub struct RuntimeApplicationApi {
@@ -804,5 +810,21 @@ impl ApplicationApi for RuntimeApplicationApi {
         ui_state::execute(&self.runtime, command)
             .await
             .map_err(ApplicationError::new)
+    }
+
+    async fn execute_team_share_command(
+        &self,
+        _context: ApplicationRequestContext,
+        command: crate::team_share::TeamShareCommand,
+    ) -> Result<Value, ApplicationError> {
+        let runtime = self.runtime.clone();
+        let state = self.state.clone();
+        // May wait on a slow shared folder or derive the master key.
+        tokio::task::spawn_blocking(move || {
+            crate::team_share::execute(&runtime, &state.credential_cache, command)
+        })
+        .await
+        .map_err(|error| ApplicationError::new(error.to_string()))?
+        .map_err(ApplicationError::new)
     }
 }

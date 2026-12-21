@@ -374,6 +374,27 @@ pub async fn export_payload(
         connection
             .params
             .normalize_saved_mcp_read_only_transaction();
+        if let Some(managed_by) = connection.managed_by.clone() {
+            // Which source owns a record is this machine's bookkeeping: an
+            // export restored elsewhere yields ordinary local connections. The
+            // credentials come from the source, when it can give them; like a
+            // missing keychain entry, a locked one does not abort the export.
+            if include_secrets {
+                if crate::managed::is_available(&managed_by) {
+                    crate::managed::resolve_connection_secrets(runtime, connection)?;
+                } else {
+                    log::warn!(
+                        "Export: connection {} is managed by {managed_by}, which is locked; exported without credentials",
+                        connection.id
+                    );
+                }
+            }
+            connection.managed_by = None;
+            if !include_secrets {
+                crate::managed::strip_connection_secrets(&mut connection.params);
+            }
+            continue;
+        }
         if include_secrets {
             // A missing keychain entry must not abort the whole export (or a
             // scheduled backup): the connection is exported without that value.
@@ -407,6 +428,13 @@ pub async fn export_payload(
             connection.params.ssh_key_passphrase = None;
             connection.plugin_secret_keys.clear();
         }
+    }
+
+    for profile in &mut ssh_connections {
+        profile.managed_by = None;
+    }
+    for profile in &mut k8s_connections {
+        profile.managed_by = None;
     }
 
     Ok(ExportPayload {
@@ -640,6 +668,27 @@ fn apply_export_payload_locked(
 
     let mut stale_connection_db_deletes = Vec::new();
     let mut incoming = payload.connections;
+    // An imported record is always local. One that collides with a managed
+    // record here is that same record exported earlier: its source keeps
+    // owning it, rather than an import quietly turning it into a local copy
+    // the source would then lose track of.
+    incoming.retain(|connection| {
+        !current
+            .connections
+            .iter()
+            .any(|existing| existing.id == connection.id && existing.is_managed())
+    });
+    for connection in &mut incoming {
+        connection.managed_by = None;
+    }
+    payload.ssh_connections.retain(|profile| {
+        !current_ssh
+            .iter()
+            .any(|existing| existing.id == profile.id && existing.is_managed())
+    });
+    for profile in &mut payload.ssh_connections {
+        profile.managed_by = None;
+    }
     remap_tags(&mut current.connections, &mut incoming, &tag_remap);
 
     // Profiles are merged above, still only in memory. Reject a dangling link
@@ -792,20 +841,26 @@ fn apply_export_payload_locked(
         return Err(error);
     }
     if imports_ssh {
-        save_json(&ssh_path(runtime), &current_ssh)?;
+        crate::persistence::write_ssh_connections_file(&ssh_path(runtime), &current_ssh)?;
     }
-    let mut current_k8s: Vec<K8sConnection> = load_json(&k8s_path(runtime))?;
-    for connection in payload.k8s_connections {
-        if let Some(existing) = current_k8s
-            .iter_mut()
-            .find(|existing| existing.id == connection.id)
-        {
-            *existing = connection;
-        } else {
-            current_k8s.push(connection);
+    crate::application::tunnels::with_k8s_profiles_exclusive(|| {
+        let mut current_k8s: Vec<K8sConnection> = load_json(&k8s_path(runtime))?;
+        for mut connection in payload.k8s_connections {
+            connection.managed_by = None;
+            if let Some(existing) = current_k8s
+                .iter_mut()
+                .find(|existing| existing.id == connection.id)
+            {
+                if existing.is_managed() {
+                    continue;
+                }
+                *existing = connection;
+            } else {
+                current_k8s.push(connection);
+            }
         }
-    }
-    save_json(&k8s_path(runtime), &current_k8s)?;
+        crate::persistence::write_k8s_connections_file(&k8s_path(runtime), &current_k8s)
+    })?;
     connection_cache.invalidate();
     Ok(())
 }
@@ -1181,16 +1236,6 @@ fn load_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, Stri
     }
     serde_json::from_str(&fs::read_to_string(path).map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())
-}
-
-fn save_json(path: &Path, values: &[impl Serialize]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    crate::persistence::write_private_file(
-        path,
-        serde_json::to_string_pretty(values).map_err(|error| error.to_string())?,
-    )
 }
 
 fn json(value: impl Serialize) -> Result<Value, String> {

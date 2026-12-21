@@ -27,6 +27,7 @@ fn sample_connection(id: &str, name: &str) -> SavedConnection {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }
 }
 

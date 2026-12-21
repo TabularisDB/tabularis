@@ -5643,6 +5643,16 @@
       }
     }
   }
+  .hover\:border-accent-secondary\/50 {
+    &:hover {
+      @media (hover: hover) {
+        border-color: var(--color-accent-secondary);
+        @supports (color: color-mix(in lab, red, red)) {
+          border-color: color-mix(in oklab, var(--color-accent-secondary) 50%, transparent);
+        }
+      }
+    }
+  }
   .hover\:border-accent-secondary\/70 {
     &:hover {
       @media (hover: hover) {

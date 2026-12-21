@@ -69,6 +69,7 @@ import {
     ArrowLeft,
     ArrowRight,
     Paintbrush,
+    Lock,
 } from 'lucide-react';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getJsonViewerSessionHost} from '@/platform/secondaryWindowSessions';
@@ -273,6 +274,12 @@ interface DataGridProps {
     columns: string[];
     data: unknown[][];
     tableName?: string | null;
+    /**
+     * Why each column of a result that spans several tables (a JOIN) can't be
+     * edited, by column name: shown as a lock icon in the header with the
+     * reason as its tooltip. Columns without an entry show no lock.
+     */
+    columnLocks?: ReadonlyMap<string, string>;
     pkColumns?: string[] | null;
     /** True when pkColumns is a value-based fallback, not a primary key. */
     isKeyless?: boolean;
@@ -498,6 +505,7 @@ export const DataGrid = React.memo(function DataGrid({
     columns,
     data,
     tableName,
+    columnLocks,
     pkColumns,
     isKeyless,
     autoIncrementColumns,
@@ -5571,9 +5579,20 @@ export const DataGrid = React.memo(function DataGrid({
         return tableColumns.map((_, colIndex) => {
             const header = headers[colIndex];
             if (!header) return null;
+            const lockReason = columnLocks?.get(columns[colIndex]);
             return (
                 <div className="flex items-center gap-1">
                     {flexRender(header.column.columnDef.header, header.getContext())}
+                    {lockReason && (
+                        <span
+                            role="img"
+                            title={lockReason}
+                            aria-label={lockReason}
+                            className="shrink-0 text-muted"
+                        >
+                            <Lock size={12} />
+                        </span>
+                    )}
                     {maskedColIndices.has(colIndex) && (
                         <button
                             type="button"
@@ -5599,7 +5618,16 @@ export const DataGrid = React.memo(function DataGrid({
                 </div>
             );
         });
-    }, [table, tableColumns, maskedColIndices, revealedColIndices, toggleRevealColumn, t]);
+    }, [
+        table,
+        tableColumns,
+        columns,
+        columnLocks,
+        maskedColIndices,
+        revealedColIndices,
+        toggleRevealColumn,
+        t,
+    ]);
 
     // Transposed layout (#561): per-record state for the record columns in the
     // horizontal virtual window, shared by every field row. getVirtualItems()

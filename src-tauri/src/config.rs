@@ -353,6 +353,14 @@ pub struct AppConfig {
     /// already reported. Prevents re-prompting for a gap already filed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_capability_gaps: Option<HashMap<String, Vec<String>>>,
+    // ----- Team share -----
+    /// Path of the shared vault file this machine is joined to (see
+    /// [`crate::team_share`]). `None` means the feature is off. The master
+    /// password is deliberately *not* stored anywhere: it is asked again on
+    /// every launch. Only the team share commands set it, after checking the
+    /// password, so `save_config` does not merge it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_share_path: Option<String>,
     /// Per built-in driver id → migration mode. Defaults to `opt-in` when
     /// unset; flipping an entry to `forced` is a separate, later decision
     /// gated on adoption signal — never enabled by this field's existence.

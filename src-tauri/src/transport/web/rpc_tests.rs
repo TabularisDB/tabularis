@@ -588,6 +588,15 @@ impl ApplicationApi for FixtureApplication {
         self.record(context).await;
         Ok(Value::String(format!("{command:?}")))
     }
+
+    async fn execute_team_share_command(
+        &self,
+        context: ApplicationRequestContext,
+        command: crate::team_share::TeamShareCommand,
+    ) -> Result<Value, ApplicationError> {
+        self.record(context).await;
+        Ok(Value::String(format!("{command:?}")))
+    }
 }
 
 pub(super) fn json_headers() -> HeaderMap {
@@ -2503,6 +2512,13 @@ fn registers_merged_host_commands_with_explicit_authorization() {
         ("set_storage_location", AuthorizationLevel::LocalAdmin),
         ("reset_storage_location", AuthorizationLevel::LocalAdmin),
         ("get_app_data_dir", AuthorizationLevel::LocalAdmin),
+        ("get_team_share_status", AuthorizationLevel::LocalAdmin),
+        ("setup_team_share", AuthorizationLevel::LocalAdmin),
+        ("unlock_team_share", AuthorizationLevel::LocalAdmin),
+        ("lock_team_share", AuthorizationLevel::LocalAdmin),
+        ("sync_team_share", AuthorizationLevel::LocalAdmin),
+        ("disable_team_share", AuthorizationLevel::LocalAdmin),
+        ("set_connections_shared", AuthorizationLevel::LocalAdmin),
         ("read_sql_file", AuthorizationLevel::LocalAdmin),
         ("write_sql_file", AuthorizationLevel::LocalAdmin),
         ("get_connection_metadata", AuthorizationLevel::Database),
@@ -2679,7 +2695,12 @@ async fn keeps_host_commands_behind_their_authorization_level() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    for command in ["import_theme", "set_proxy_password", "set_storage_location"] {
+    for command in [
+        "import_theme",
+        "set_proxy_password",
+        "set_storage_location",
+        "set_connections_shared",
+    ] {
         let response = dispatch_json(
             &dispatcher,
             command,
@@ -2767,6 +2788,10 @@ async fn confines_server_paths_for_sql_files_theme_archives_and_storage() {
         (
             "inspect_storage_location",
             serde_json::json!({"path": "relative/folder"}),
+        ),
+        (
+            "setup_team_share",
+            serde_json::json!({"path": outside.path().to_string_lossy(), "masterPassword": "pw"}),
         ),
     ] {
         let response = dispatch_json(

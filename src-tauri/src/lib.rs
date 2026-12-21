@@ -76,6 +76,7 @@ pub mod keychain_utils;
 pub mod keychain_utils_tests;
 pub mod log_commands;
 pub mod logger;
+pub mod managed;
 pub mod mcp;
 pub mod models;
 #[cfg(test)]

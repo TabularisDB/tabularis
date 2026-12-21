@@ -400,6 +400,7 @@ mod tests {
                     tag_ids: None,
                     environment: None,
                     managed: false,
+                    managed_by: None,
                 },
                 SavedConnection {
                     id: "conn-b".to_string(),
@@ -413,6 +414,7 @@ mod tests {
                     tag_ids: None,
                     environment: None,
                     managed: false,
+                    managed_by: None,
                 },
             ],
             ..Default::default()
@@ -464,6 +466,7 @@ mod tests {
                 tag_ids: None,
                 environment: None,
                 managed: false,
+                managed_by: None,
             }],
             ssh_connections: vec![],
             k8s_connections: vec![],

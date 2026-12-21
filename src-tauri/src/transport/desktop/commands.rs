@@ -552,8 +552,9 @@ fn lookup_saved_connection<R: Runtime>(
         }
         crate::connection_cache::CacheLookup::Cold => {
             let path = get_config_path(app)?;
+            let generation = persistence::file_generation(&path);
             let conn_file = persistence::load_connections_file(&path).unwrap_or_default();
-            conn_cache.populate(&conn_file.connections);
+            conn_cache.populate_from(&conn_file.connections, &path, generation);
             conn_file
                 .connections
                 .into_iter()
@@ -578,6 +579,17 @@ pub fn find_connection_metadata_by_id<R: Runtime>(
     id: &str,
 ) -> Result<SavedConnection, String> {
     let mut conn = lookup_saved_connection(app, id)?;
+
+    // A managed connection gets its credentials from its source, never from
+    // the keychain. While the source is unavailable (a locked team share) this
+    // fails on purpose: falling back to anything else would defeat it.
+    if conn.is_managed() {
+        crate::managed::resolve_connection_secrets(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &mut conn,
+        )?;
+        return Ok(conn);
+    }
 
     let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
     restore_runtime_connection_uri(&cache, &conn.id, &mut conn.params)?;
@@ -1030,6 +1042,7 @@ async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
                             allow_passphrase_prompt: None,
                             save_in_keychain: conn.params.save_in_keychain,
                             jump_host_id: None,
+                            managed_by: None,
                         };
 
                         ssh_connections.push(new_ssh_conn);
@@ -1052,9 +1065,11 @@ async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
             migrated_connections.push(conn);
         }
 
-        // Save migrated SSH connections
-        let ssh_json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
-        persistence::write_private_file(&ssh_path, ssh_json)?;
+        // Save migrated SSH connections through the managed-aware writer, so a
+        // shared profile already in the file keeps its secrets out of it.
+        crate::application::tunnels::with_ssh_profiles_exclusive(|| {
+            persistence::write_ssh_connections_file(&ssh_path, &ssh_connections)
+        })?;
 
         // Save migrated connections using new format (preserving groups)
         conn_file.connections = migrated_connections;
