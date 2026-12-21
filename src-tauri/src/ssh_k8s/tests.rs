@@ -108,15 +108,65 @@ fn cache_key_does_not_merge_paths_containing_the_separator() {
 
 /// kubectl reports a missing resource or an unreachable API server without
 /// the `error:` prefix; those must still reach the tunnel as the cause.
+/// The first `count` reports of the watch script, run with `kubectl_body` as
+/// a stub kubectl.
 #[cfg(unix)]
-#[test]
-fn script_reports_kubectl_server_errors() {
+fn watch_reports(kubectl_body: &str, count: usize) -> Vec<String> {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = dir.path().join("kubectl");
+    std::fs::write(&kubectl, format!("#!/bin/sh\n{kubectl_body}")).unwrap();
+    std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+
+    let mut child = Command::new("sh")
+        .arg("-s")
+        .env("PATH", path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        // The script's `kill 0` must only reach its own process group.
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let script = target().watch_script().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if (line.starts_with("err") || line.starts_with("ok")) && tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let reports: Vec<String> = (0..count)
+        .map_while(|_| rx.recv_timeout(Duration::from_secs(5)).ok())
+        .collect();
+    let _ = Command::new("kill")
+        .args(["--", &format!("-{}", child.id())])
+        .output();
+    let _ = child.wait();
+    reports
+}
+
+#[cfg(unix)]
+#[test]
+fn script_reports_kubectl_server_errors() {
     for (output, expected) in [
         (
             "Error from server (NotFound): services \"postgres\" not found",
@@ -127,53 +177,29 @@ fn script_reports_kubectl_server_errors() {
             "err Unable to connect to the server",
         ),
     ] {
-        let dir = tempfile::tempdir().unwrap();
-        let kubectl = dir.path().join("kubectl");
-        std::fs::write(
-            &kubectl,
-            format!("#!/bin/sh\necho '{output}' >&2\nexit 1\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!(
-            "{}:{}",
-            dir.path().display(),
-            std::env::var("PATH").unwrap()
+        let reports = watch_reports(&format!("echo '{output}' >&2\nexit 1\n"), 1);
+        assert!(
+            reports
+                .first()
+                .is_some_and(|line| line.starts_with(expected)),
+            "{reports:?}"
         );
-
-        let mut child = Command::new("sh")
-            .arg("-s")
-            .env("PATH", path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            // The script's `kill 0` must only reach its own process group.
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let script = target().watch_script().unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(script.as_bytes())
-            .unwrap();
-
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if line.starts_with("err") || line.starts_with("ok") {
-                    let _ = tx.send(line);
-                    return;
-                }
-            }
-        });
-        let line = rx.recv_timeout(Duration::from_secs(5));
-        let _ = Command::new("kill")
-            .args(["--", &format!("-{}", child.id())])
-            .output();
-        let _ = child.wait();
-        let line = line.expect("the script reported nothing");
-        assert!(line.starts_with(expected), "{line}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn script_withdraws_the_port_when_kubectl_exits() {
+    let reports = watch_reports(
+        "echo 'Forwarding from 127.0.0.1:41234 -> 5432'\nexit 0\n",
+        2,
+    );
+    assert_eq!(
+        reports.first().map(String::as_str),
+        Some("ok 127.0.0.1:41234")
+    );
+    assert!(
+        reports.get(1).is_some_and(|line| line.starts_with("err ")),
+        "{reports:?}"
+    );
 }

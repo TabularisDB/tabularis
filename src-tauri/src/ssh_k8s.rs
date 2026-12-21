@@ -171,6 +171,8 @@ while :; do
       "Error from server"*|"Unable to connect to the server"*) echo "err $line" ;;
     esac
   done
+  # Until kubectl forwards again, its old port may be gone or reused.
+  echo "err kubectl port-forward stopped on the SSH host; restarting"
   sleep 2
 done
 "#;

@@ -1814,6 +1814,8 @@ fn clean_up_deleted_connection(
         );
     }
     crate::credential_cache::invalidate_all_for_connection(&state.credential_cache, id);
+    // A later disconnect cannot find the deleted connection to do this.
+    crate::docker_relay::release_relays(id);
     if let Err(error) = crate::connection_appearance::cascade_delete_if_image(
         runtime.paths.data_dir(),
         removed.and_then(|connection| connection.appearance.as_ref()),

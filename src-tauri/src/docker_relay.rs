@@ -463,10 +463,16 @@ pub fn stop_all_relays() {
 /// left behind when one crashed or Docker was busy during its shutdown.
 fn remove_orphaned_sidecars() {
     let host = sysinfo::System::host_name().unwrap_or_default();
-    let mut system = sysinfo::System::new();
-    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let system = OnceLock::new();
     remove_sidecars(|owner| {
         orphaned_owner(owner, &host, |pid| {
+            // Taken after the listing, so a helper listed there belongs to a
+            // process that already existed when it is checked.
+            let system = system.get_or_init(|| {
+                let mut system = sysinfo::System::new();
+                system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                system
+            });
             system.process(sysinfo::Pid::from_u32(pid)).is_some()
         })
     });
