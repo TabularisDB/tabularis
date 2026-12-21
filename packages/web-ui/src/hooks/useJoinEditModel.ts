@@ -117,11 +117,12 @@ export function useJoinEditModel({
     }, [client, connectionId, enabled, tablesToLoad, loaded, scopeKey, schema, database]);
 
     return useMemo(() => {
-        if (!enabled || !result || !loaded || loaded.scopeKey !== scopeKey) return null;
+        if (!enabled || !result) return null;
+        const known = loaded?.scopeKey === scopeKey ? loaded.tables : undefined;
         // Wait until every table has been read (or has failed).
-        if (tablesToLoad.some((ref) => !loaded.tables.has(getSourceTableKey(ref)))) return null;
+        if (tablesToLoad.some((ref) => !known?.has(getSourceTableKey(ref)))) return null;
         const tables = new Map<string, SourceTableMetadata>();
-        for (const [key, meta] of loaded.tables) if (meta) tables.set(key, meta);
+        for (const [key, meta] of known ?? []) if (meta) tables.set(key, meta);
         return buildJoinEditModel({
             columns: result.columns,
             sources: result.column_sources,

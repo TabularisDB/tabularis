@@ -127,7 +127,7 @@ describe('useJoinEditModel', () => {
                     result: res,
                     sql: SQL,
                     viewNames: NO_VIEWS,
-                    contextSchemas: [scope],
+                    contextSchemas: [],
                     schema: scope,
                 }),
             {initialProps: {scope: 'shop', api: client}},
