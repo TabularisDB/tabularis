@@ -634,7 +634,9 @@ export function joinWriteCells(
         const update = resolveJoinChange(model, change);
         if (!update) continue;
         const key = joinWriteKey(update);
-        cells.set(key, [...(cells.get(key) ?? []), update.newVal]);
+        const values = cells.get(key);
+        if (values) values.push(update.newVal);
+        else cells.set(key, [update.newVal]);
     }
     return cells;
 }
