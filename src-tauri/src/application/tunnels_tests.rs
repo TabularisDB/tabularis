@@ -482,6 +482,64 @@ fn forward_destination_defaults_to_tcp() {
     );
 }
 
+#[tokio::test]
+async fn tcp_forward_targets_use_manifest_defaults_and_preserve_explicit_ports() {
+    let _guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let id = "__test_tunnel_default_port__";
+    for (declared, expected) in [
+        (Some(5432), 5432),
+        (Some(3306), 3306),
+        (Some(15432), 15432),
+        (None, 3306),
+    ] {
+        let mut manifest = crate::plugins::driver::test_manifest();
+        manifest.id = id.to_string();
+        manifest.default_port = declared;
+        let driver = crate::plugins::driver::test_driver_with_manifest(manifest, |_| {
+            Ok(serde_json::Value::Null)
+        });
+        crate::drivers::registry::register_driver(driver).await;
+
+        let mut params = base_params();
+        params.driver = id.to_string();
+        params.port = None;
+        assert_eq!(remote_port(&params), expected);
+        assert_eq!(
+            ssh_forward_target(&params),
+            crate::ssh_tunnel::ForwardTarget::Fixed {
+                host: "localhost".to_string(),
+                port: expected,
+            }
+        );
+
+        for explicit in [25432, u16::MAX] {
+            params.port = Some(explicit);
+            assert_eq!(remote_port(&params), explicit);
+            assert_eq!(
+                ssh_forward_target(&params),
+                crate::ssh_tunnel::ForwardTarget::Fixed {
+                    host: "localhost".to_string(),
+                    port: explicit,
+                }
+            );
+        }
+
+        // Local/direct transport leaves an omitted port for the driver to resolve.
+        params.port = None;
+        params.ssh_enabled = Some(false);
+        params.proxy = Some(crate::proxy::ProxyOverride {
+            mode: crate::proxy::ProxyMode::Disabled,
+            ..Default::default()
+        });
+        let direct = resolve_connection_transport(&params, None).unwrap();
+        assert_eq!(direct.port, None);
+        assert_eq!(direct.host, params.host);
+    }
+
+    crate::drivers::registry::unregister_driver(id).await;
+    assert_eq!(remote_port(&ConnectionParams::default()), 3306);
+}
+
 #[test]
 fn a_uri_without_the_capability_keeps_the_fixed_forward() {
     let driver = "__test_uri_without_socks5_driver__";

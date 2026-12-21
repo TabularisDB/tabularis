@@ -16,7 +16,7 @@ const SSH_SECRET_SUFFIX: &str = "ssh";
 const SSH_PASSPHRASE_SUFFIX: &str = "ssh_passphrase";
 const WEB_ASKPASS_TIMEOUT: Duration = Duration::from_secs(120);
 const DESKTOP_ASKPASS_TIMEOUT: Duration = Duration::from_secs(300);
-/// Fallback remote port when a connection omits one (MySQL's default).
+/// Legacy fallback when neither a connection nor its driver declares a port.
 const DEFAULT_REMOTE_PORT: u16 = 3306;
 pub const MAX_SSH_JUMP_HOPS: usize = 5;
 
@@ -902,7 +902,7 @@ fn resolve_connection_transport_with_hops(
         params.proxy.as_ref(),
     ) {
         let host = resolved.host.as_deref().unwrap_or("localhost").to_string();
-        let port = resolved.port.unwrap_or(DEFAULT_REMOTE_PORT);
+        let port = remote_port(&resolved);
         if !is_loopback_host(&host) {
             let fwd_port = crate::proxy::ensure_forward(&proxy, &host, port)?;
             log::info!(
@@ -923,6 +923,16 @@ fn is_loopback_host(host: &str) -> bool {
     h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "[::1]"
 }
 
+/// An explicit connection port wins over the registered driver's manifest.
+/// Only forwarding paths use this fallback; direct connections keep `None`
+/// so the driver remains responsible for its own defaults.
+fn remote_port(params: &ConnectionParams) -> u16 {
+    params
+        .port
+        .or_else(|| crate::drivers::registry::default_port(&params.driver))
+        .unwrap_or(DEFAULT_REMOTE_PORT)
+}
+
 /// The SSH forward target for a connection: a dynamic SOCKS5 proxy for
 /// drivers with the `socks5_proxy` capability, a remote Unix socket path when
 /// one is configured, or the database host:port otherwise.
@@ -936,7 +946,7 @@ pub(crate) fn ssh_forward_target(params: &ConnectionParams) -> crate::ssh_tunnel
         },
         None => crate::ssh_tunnel::ForwardTarget::Fixed {
             host: params.host.as_deref().unwrap_or("localhost").to_string(),
-            port: params.port.unwrap_or(DEFAULT_REMOTE_PORT),
+            port: remote_port(params),
         },
     }
 }
@@ -1722,7 +1732,7 @@ pub(crate) fn resolve_ssm_params(params: &ConnectionParams) -> Result<Connection
     let profile = params.ssm_profile.as_deref();
     let region = params.ssm_region.as_deref();
     let remote_host = params.host.as_deref().unwrap_or("localhost");
-    let remote_port = params.port.unwrap_or(DEFAULT_REMOTE_PORT);
+    let remote_port = remote_port(params);
 
     let map_key =
         crate::ssm_tunnel::build_tunnel_key(target, profile, region, remote_host, remote_port);
