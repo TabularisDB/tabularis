@@ -15,6 +15,28 @@ static REGISTRY: Lazy<Registry> = Lazy::new(|| Arc::new(RwLock::new(HashMap::new
 static MANIFEST_REGISTRY: Lazy<ManifestRegistry> =
     Lazy::new(|| Arc::new(RwLock::new(HashMap::new())));
 
+/// Manifest defaults needed by synchronous tunnel resolution. Never block on
+/// the async driver registry from a Tokio runtime to resolve a remote port.
+static DRIVER_DEFAULT_PORTS: Lazy<std::sync::RwLock<HashMap<String, u16>>> =
+    Lazy::new(|| std::sync::RwLock::new(HashMap::new()));
+
+pub fn default_port(id: &str) -> Option<u16> {
+    DRIVER_DEFAULT_PORTS.read().ok()?.get(id).copied()
+}
+
+fn set_driver_default_port(id: &str, port: Option<u16>) {
+    if let Ok(mut ports) = DRIVER_DEFAULT_PORTS.write() {
+        match port {
+            Some(port) => {
+                ports.insert(id.to_string(), port);
+            }
+            None => {
+                ports.remove(id);
+            }
+        }
+    }
+}
+
 /// Ids of registered drivers whose `database` field is a local file or folder
 /// path (`file_based` / `folder_based`). Kept behind a synchronous lock so
 /// non-async code such as `resolve_connection_params` can query it.
@@ -75,6 +97,7 @@ pub async fn register_driver(driver: impl DatabaseDriver + 'static) {
     let mut reg = REGISTRY.write().await;
     set_local_path_driver(&id, is_local);
     set_socks5_proxy_driver(&id, uses_socks5_proxy);
+    set_driver_default_port(&id, driver.manifest().default_port);
     reg.insert(id, Arc::new(driver));
 }
 
@@ -126,6 +149,7 @@ pub async fn unregister_driver(id: &str) -> bool {
         let mut reg = REGISTRY.write().await;
         set_local_path_driver(id, false);
         set_socks5_proxy_driver(id, false);
+        set_driver_default_port(id, None);
         reg.remove(id)
     };
     if let Some(d) = driver {

@@ -24,6 +24,63 @@ fn fake_manifest(id: &str) -> PluginManifest {
     }
 }
 
+#[tokio::test]
+async fn default_port_tracks_driver_registration_replacement_and_removal() {
+    let _guard = REGISTRY_TEST_LOCK.lock().await;
+    let id = "__test_driver_default_port__";
+    assert_eq!(default_port(id), None);
+
+    for port in [Some(5432), Some(15432), None, Some(u16::MAX)] {
+        let mut manifest = fake_manifest(id);
+        manifest.default_port = port;
+        let driver = crate::plugins::driver::test_driver_with_manifest(manifest, |_| {
+            Ok(serde_json::Value::Null)
+        });
+        register_driver(driver).await;
+        assert_eq!(default_port(id), port);
+    }
+
+    assert!(unregister_driver(id).await);
+    assert_eq!(default_port(id), None);
+}
+
+#[tokio::test]
+async fn ui_only_manifests_do_not_supply_database_ports() {
+    let _guard = REGISTRY_TEST_LOCK.lock().await;
+    let id = "__test_ui_manifest_default_port__";
+    let mut manifest = fake_manifest(id);
+    manifest.default_port = Some(12345);
+    register_manifest(manifest).await;
+
+    assert_eq!(default_port(id), None);
+    unregister_manifest(id).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn overlapping_unregister_and_register_preserve_the_replacement_default_port() {
+    let _guard = REGISTRY_TEST_LOCK.lock().await;
+    let id = "__test_reregister_default_port__";
+    let driver = |port| {
+        let mut manifest = fake_manifest(id);
+        manifest.default_port = Some(port);
+        crate::plugins::driver::test_driver_with_manifest(manifest, |_| Ok(serde_json::Value::Null))
+    };
+    register_driver(driver(5432)).await;
+
+    let held = REGISTRY.write().await;
+    let mut unregister = Box::pin(unregister_driver(id));
+    let mut register = Box::pin(register_driver(driver(15432)));
+    assert!(futures::poll!(&mut unregister).is_pending());
+    assert!(futures::poll!(&mut register).is_pending());
+    drop(held);
+    assert!(unregister.await);
+    register.await;
+
+    assert_eq!(default_port(id), Some(15432));
+    unregister_driver(id).await;
+    assert_eq!(default_port(id), None);
+}
+
 /// Uses a UI-only manifest, which needs no `DatabaseDriver` implementation,
 /// to exercise `is_registered` without spinning up a fake driver process.
 #[tokio::test]

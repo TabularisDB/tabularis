@@ -819,6 +819,69 @@ describe('NewConnectionModal layout', () => {
         expect(screen.getByText('GCP Project ID')).toBeInTheDocument();
     });
 
+    it.each([
+        ['mysql', '15432'],
+        ['postgresql', '5432'],
+        ['redis', '6379'],
+        ['surrealdb', '8000'],
+    ])('uses the %s manifest default as the port placeholder', async (driver, placeholder) => {
+        vi.mocked(invoke).mockImplementation(async (command) =>
+            command === 'list_databases' ? [] : 'ok',
+        );
+        await act(async () => {
+            renderModal(createInitialConnection({driver, port: undefined}));
+        });
+
+        expect(screen.getByPlaceholderText(placeholder)).toHaveAttribute('type', 'number');
+    });
+
+    it('preserves a plugin port placeholder override and the explicitly entered port', async () => {
+        driverState.connectionFields = {port: {placeholder: 'Custom service port'}};
+        await act(async () => {
+            renderModal(createInitialConnection({port: 25432}));
+        });
+
+        expect(screen.getByPlaceholderText('Custom service port')).toHaveValue(25432);
+    });
+
+    it('does not invent a port placeholder when the manifest has no default', async () => {
+        driverState.defaultPort = null;
+        await act(async () => {
+            renderModal(createInitialConnection({port: undefined}));
+        });
+
+        expect(screen.queryByPlaceholderText('3306')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('5432')).not.toBeInTheDocument();
+    });
+
+    it('keeps the PostgreSQL placeholder when a cleared port is sent to connection testing', async () => {
+        await act(async () => {
+            renderModal(
+                createInitialConnection({
+                    driver: 'postgresql',
+                    host: 'database.example',
+                    username: 'app',
+                    port: 5432,
+                }),
+            );
+        });
+        const port = screen.getByPlaceholderText('5432');
+        fireEvent.change(port, {target: {value: ''}});
+        expect(port).toHaveValue(null);
+        fireEvent.click(screen.getByText('newConnection.testConnection'));
+
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith(
+                'test_connection',
+                expect.objectContaining({
+                    request: expect.objectContaining({
+                        params: expect.objectContaining({driver: 'postgresql', port: undefined}),
+                    }),
+                }),
+            ),
+        );
+    });
+
     it('does not require a database name the plugin hides', async () => {
         driverState.connectionFields = {database: {hidden: true}};
         vi.mocked(invoke).mockResolvedValue('ok');
@@ -2508,7 +2571,7 @@ describe('NewConnectionModal driver default username', () => {
     }
 
     function portInput() {
-        return screen.getByPlaceholderText('3306');
+        return screen.getByRole('spinbutton', {name: 'newConnection.port'});
     }
 
     it("pre-fills a new connection with the driver's default username and port", () => {

@@ -3358,7 +3358,7 @@ export const NewConnectionModal = ({
                                         type="number"
                                         placeholder={
                                             portField?.placeholder ??
-                                            (driver === 'mysql' ? '3306' : '5432')
+                                            activeDriver?.default_port?.toString()
                                         }
                                     />
                                 )}
