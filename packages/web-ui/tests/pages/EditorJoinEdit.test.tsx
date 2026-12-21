@@ -369,4 +369,27 @@ describe('editing a JOIN result in the editor (#690)', () => {
         );
         expect(tab().pendingChanges).toBeUndefined();
     });
+
+    it('keeps the edits of a table it can no longer write instead of dropping them', async () => {
+        // The structure of `customers` can't be read: its columns are locked.
+        mockBackend('customers');
+        render(<Harness initialTabs={[joinTab(true)]} />);
+        await waitFor(() =>
+            expect(screen.getByLabelText('editor.submitChanges')).toBeInTheDocument(),
+        );
+        fireEvent.click(screen.getByText('editor.applyToAll'));
+        // Submit does nothing until the structures are read (or failed): click until it writes.
+        await waitFor(() => {
+            fireEvent.click(screen.getByLabelText('editor.submitChanges'));
+            expect(updates()).toHaveLength(1);
+        });
+        await waitFor(() =>
+            expect(tab().pendingChanges?.[serializePkKey(identity)]?.changes).toEqual({
+                name: 'Anna',
+            }),
+        );
+
+        expect(updates().map(([, args]) => args?.table)).toEqual(['orders']);
+        expect(mocks.alert).toHaveBeenCalledWith('editor.joinEditsKept', expect.anything());
+    });
 });

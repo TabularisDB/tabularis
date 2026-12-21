@@ -2563,6 +2563,7 @@
     "paramValuePlaceholder": "القيمة (مثل 'text' أو 123)",
     "failedCreateRow": "تعذّر إنشاء صف جديد: ",
     "failedProcessInsertions": "تعذّرت معالجة الإدراجات: ",
+    "joinEditsKept": "لم يتم حفظ بعض التعديلات وبقيت معلّقة: لم يعد بالإمكان الكتابة في جدولها (تغيّرت بنيته أو تعذّرت قراءتها).",
     "statementNotExplainable": "لا يمكن عرض خطة التنفيذ لهذا النوع من العبارات.",
     "fieldRequired": "هذا الحقل مطلوب",
     "newNotebook": "دفتر جديد",

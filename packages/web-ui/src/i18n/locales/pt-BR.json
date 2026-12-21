@@ -2491,6 +2491,7 @@
     "paramValuePlaceholder": "Valor (ex.: 'texto' ou 123)",
     "failedCreateRow": "Falha ao criar nova linha: ",
     "failedProcessInsertions": "Falha ao processar inserções: ",
+    "joinEditsKept": "Algumas edições não foram salvas e continuam pendentes: a tabela delas não pode mais ser gravada (a estrutura mudou ou não pôde ser lida).",
     "statementNotExplainable": "Este tipo de instrução não pode ser explicado.",
     "fieldRequired": "Este campo é obrigatório",
     "newNotebook": "Novo Notebook",

@@ -2465,6 +2465,7 @@
     "paramValuePlaceholder": "Value (hal. 'text' o 123)",
     "failedCreateRow": "Nabigong gumawa ng bagong row: ",
     "failedProcessInsertions": "Nabigong iproseso ang mga insertion: ",
+    "joinEditsKept": "May mga pag-edit na hindi na-save at nananatiling nakabinbin: hindi na maisulat ang kanilang table (nagbago ang istruktura o hindi ito nabasa).",
     "fieldRequired": "Kailangan ang field na ito",
     "newNotebook": "Bagong Notebook",
     "openSqlFile": "Buksan ang SQL File…",

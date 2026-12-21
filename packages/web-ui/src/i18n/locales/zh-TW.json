@@ -2484,6 +2484,7 @@
     "paramValuePlaceholder": "值（例如 'text' 或 123）",
     "failedCreateRow": "建立新列失敗：",
     "failedProcessInsertions": "處理插入失敗：",
+    "joinEditsKept": "部分編輯未儲存，仍保持待處理：其資料表已無法寫入（結構已變更或無法讀取）。",
     "statementNotExplainable": "無法對此類型的語句執行 EXPLAIN。",
     "fieldRequired": "此欄位是必需的",
     "newNotebook": "新建筆記本",

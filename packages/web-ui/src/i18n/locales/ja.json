@@ -2445,6 +2445,7 @@
     "paramValuePlaceholder": "値 (例: 'text' や 123)",
     "failedCreateRow": "新規行の作成に失敗しました: ",
     "failedProcessInsertions": "挿入の処理に失敗しました: ",
+    "joinEditsKept": "保存されなかった編集があり、保留のままです。対象のテーブルにはもう書き込めません（構造が変更されたか、読み取れませんでした）。",
     "fieldRequired": "この項目は必須です",
     "newNotebook": "新規ノートブック",
     "openSqlFile": "SQLファイルを開く…",

@@ -2474,6 +2474,7 @@
     "paramValuePlaceholder": "Nilai (mis. 'teks' atau 123)",
     "failedCreateRow": "Gagal membuat baris baru: ",
     "failedProcessInsertions": "Gagal memproses penyisipan: ",
+    "joinEditsKept": "Beberapa perubahan tidak disimpan dan tetap tertunda: tabelnya tidak bisa lagi ditulis (strukturnya berubah atau tidak bisa dibaca).",
     "statementNotExplainable": "Tipe pernyataan ini tidak dapat dijelaskan.",
     "fieldRequired": "Kolom ini wajib diisi",
     "newNotebook": "Notebook Baru",

@@ -2408,6 +2408,7 @@
     "paramValuePlaceholder": "值（例如 'text' 或 123）",
     "failedCreateRow": "创建新行失败：",
     "failedProcessInsertions": "处理插入失败：",
+    "joinEditsKept": "部分编辑未保存，仍保持待处理：其数据表已无法写入（结构已变更或无法读取）。",
     "fieldRequired": "此字段是必需的",
     "newNotebook": "新建笔记本",
     "openSqlFile": "打开 SQL 文件…",

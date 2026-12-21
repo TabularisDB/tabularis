@@ -2475,6 +2475,7 @@
     "paramValuePlaceholder": "Giá trị (ví dụ 'text' hoặc 123)",
     "failedCreateRow": "Không tạo được dòng mới: ",
     "failedProcessInsertions": "Không xử lý được các dòng thêm mới: ",
+    "joinEditsKept": "Một số chỉnh sửa chưa được lưu và vẫn đang chờ: không còn ghi được vào bảng của chúng (cấu trúc đã thay đổi hoặc không đọc được).",
     "statementNotExplainable": "Không thể EXPLAIN loại câu lệnh này.",
     "fieldRequired": "Trường này là bắt buộc",
     "newNotebook": "Notebook mới",

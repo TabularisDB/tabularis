@@ -42,6 +42,7 @@ import {
     findSiblingRowIdentities,
     isJoinCellLocked,
     planJoinUpdates,
+    resolveJoinChange,
     type JoinEditGridBinding,
     type JoinEditModel,
 } from '@/utils/columnEditability';
@@ -5605,13 +5606,33 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             await Promise.all(promises);
 
+            // A join save drops what its model can't write (a table whose
+            // structure could not be read again, a row with no key): that
+            // stays pending instead of vanishing with the refresh.
+            const written = joinEdit
+                ? updates.filter((u) => resolveJoinChange(joinEdit, u))
+                : updates;
+            const keptCount = updates.length - written.length;
+
             // Remove processed changes from state
             const newPendingChanges = {...(pendingChanges || {})};
             const newPendingDeletions = {...(pendingDeletions || {})};
             const newPendingInsertions = {...(pendingInsertions || {})};
 
             // Partial cleanup - remove only processed changes
-            updates.forEach((u) => delete newPendingChanges[serializePkKey(u.pkVal)]);
+            if (joinEdit) {
+                // Per column: a row's other columns may still be waiting.
+                for (const u of written) {
+                    const key = serializePkKey(u.pkVal);
+                    const entry = newPendingChanges[key];
+                    if (!entry) continue;
+                    const changes = {...entry.changes};
+                    delete changes[u.colName];
+                    newPendingChanges[key] = {...entry, changes};
+                }
+            } else {
+                updates.forEach((u) => delete newPendingChanges[serializePkKey(u.pkVal)]);
+            }
             deletions.forEach(
                 (d) => delete newPendingDeletions[serializePkKey(d as Record<string, unknown>)],
             );
@@ -5638,6 +5659,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // them together and fail as a single prepared statement. The tab id
             // keeps the refresh on the tab that submitted, even if the user
             // switched tabs while the writes ran.
+            if (keptCount > 0) {
+                showAlert(t('editor.joinEditsKept'), {
+                    title: t('common.error'),
+                    kind: 'warning',
+                });
+            }
             runQuery(undefined, activeTab.page, activeTab.id, {
                 preservePendingChanges: {
                     pendingChanges: remainingChanges,
