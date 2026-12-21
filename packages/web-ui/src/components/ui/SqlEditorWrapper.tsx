@@ -23,7 +23,7 @@ import {
     type DialectInput,
     type Statement,
 } from '@/utils/sqlSplitter';
-import {formatSql} from '@/utils/sqlFormat';
+import {formatSqlWithStyle, loadSqlFormatStylePrefs} from '@/utils/sqlFormatStyles';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -372,6 +372,8 @@ const SqlEditorInternal = ({
     useMonacoVimMode(mountedEditor, vimStatusNode, vimEnabled, isRunShortcut);
 
     // Read from the zoom shortcuts, so they always step from the saved size.
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
     const editorFontSizeRef = useRef(settings.editorFontSize);
     editorFontSizeRef.current = settings.editorFontSize;
     const updateSettingRef = useRef(updateSetting);
@@ -752,20 +754,26 @@ const SqlEditorInternal = ({
                 const selection = ed.getSelection();
                 const hasSelection = selection && !selection.isEmpty();
                 const sqlDialect = dialectRef.current;
-                const formatOptions = {
-                    keywordCase: settings.formatterKeywordCase ?? ('upper' as const),
-                    indentStyle: settings.formatterIndentStyle ?? ('standard' as const),
-                    tabWidth: settings.formatterTabWidth ?? 2,
-                    useTabs: settings.formatterUseTabs ?? false,
-                    functionCase: settings.formatterFunctionCase ?? ('preserve' as const),
-                    linesBetweenQueries: settings.formatterLinesBetweenQueries ?? 1,
-                    denseOperators: settings.formatterDenseOperators ?? false,
+                const currentSettings = settingsRef.current;
+                const stylePrefs = loadSqlFormatStylePrefs();
+                const styleConfig = {
+                    preset: stylePrefs.preset,
+                    overrides: {
+                        keywordCase: currentSettings.formatterKeywordCase,
+                        indentStyle: currentSettings.formatterIndentStyle,
+                        tabWidth: currentSettings.formatterTabWidth,
+                        useTabs: currentSettings.formatterUseTabs,
+                        functionCase: currentSettings.formatterFunctionCase,
+                        linesBetweenQueries: currentSettings.formatterLinesBetweenQueries,
+                        denseOperators: currentSettings.formatterDenseOperators,
+                    },
+                    postActions: stylePrefs.postActions,
                 };
 
                 if (hasSelection) {
                     // Format only the selected text
                     const selectedText = model.getValueInRange(selection);
-                    const formatted = formatSql(selectedText, sqlDialect, formatOptions);
+                    const formatted = formatSqlWithStyle(selectedText, sqlDialect, styleConfig);
                     if (formatted !== selectedText) {
                         ed.executeEdits('formatSql', [
                             {
@@ -779,7 +787,7 @@ const SqlEditorInternal = ({
                 } else {
                     // Format the entire document
                     const fullText = model.getValue();
-                    const formatted = formatSql(fullText, sqlDialect, formatOptions);
+                    const formatted = formatSqlWithStyle(fullText, sqlDialect, styleConfig);
                     if (formatted !== fullText) {
                         const fullRange = model.getFullModelRange();
                         const position = ed.getPosition();

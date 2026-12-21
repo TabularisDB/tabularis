@@ -1,7 +1,7 @@
-import {useState} from 'react';
+import {useRef, useState, type ChangeEvent} from 'react';
 import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
-import {Monitor, Code2} from 'lucide-react';
+import {Monitor, Code2, Download, Upload} from 'lucide-react';
 import clsx from 'clsx';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {INTERFACE_SCALE_OPTIONS, normalizeInterfaceScale} from '@/utils/interfaceScale';
@@ -14,6 +14,19 @@ import {
 import {useTheme} from '@/hooks/useTheme';
 import {resolveTabLayout} from '@/utils/tabLayout';
 import {DEFAULT_RESULT_FONT_FAMILY, RESULT_FONT_INHERIT, getFontCSS} from '@/utils/settings';
+import {
+    exportSqlFormatStyleJson,
+    formatSqlWithStyle,
+    importSqlFormatStyleJson,
+    isSqlFormatPresetId,
+    loadSqlFormatStylePrefs,
+    resolveSqlFormatPreset,
+    saveSqlFormatStylePrefs,
+    SQL_FORMAT_PRESET_IDS,
+    SQL_FORMAT_PREVIEW_SAMPLE,
+    type SqlFormatPostActions,
+    type SqlFormatPresetId,
+} from '@/utils/sqlFormatStyles';
 import {
     SettingSection,
     SettingRow,
@@ -36,6 +49,121 @@ export function AppearanceTab() {
     // Font size is applied app-wide on release; while dragging we only preview it,
     // so the layout (and the slider under the cursor) stays put.
     const [fontSizeDraft, setFontSizeDraft] = useState<number | null>(null);
+    const [formatStylePrefs, setFormatStylePrefs] = useState(() => loadSqlFormatStylePrefs());
+    const [formatStyleMessage, setFormatStyleMessage] = useState<{
+        kind: 'success' | 'error';
+        text: string;
+    } | null>(null);
+    const formatImportInputRef = useRef<HTMLInputElement | null>(null);
+
+    const currentFormatterOptions = {
+        keywordCase: settings.formatterKeywordCase,
+        functionCase: settings.formatterFunctionCase,
+        indentStyle: settings.formatterIndentStyle,
+        tabWidth: settings.formatterTabWidth,
+        useTabs: settings.formatterUseTabs,
+        linesBetweenQueries: settings.formatterLinesBetweenQueries,
+        denseOperators: settings.formatterDenseOperators,
+    };
+
+    const formatPreview = formatSqlWithStyle(SQL_FORMAT_PREVIEW_SAMPLE, 'postgres', {
+        preset: formatStylePrefs.preset,
+        overrides: currentFormatterOptions,
+        postActions: formatStylePrefs.postActions,
+    });
+
+    const handleSelectFormatPreset = (value: string) => {
+        if (!isSqlFormatPresetId(value)) return;
+        const nextPreset: SqlFormatPresetId = value;
+        const presetOptions = resolveSqlFormatPreset(nextPreset);
+        const nextPrefs = {...formatStylePrefs, preset: nextPreset};
+        setFormatStylePrefs(nextPrefs);
+        saveSqlFormatStylePrefs(nextPrefs);
+        setFormatStyleMessage(null);
+        void updateSetting('formatterKeywordCase', presetOptions.keywordCase);
+        void updateSetting('formatterFunctionCase', presetOptions.functionCase);
+        void updateSetting('formatterIndentStyle', presetOptions.indentStyle);
+        void updateSetting('formatterTabWidth', presetOptions.tabWidth);
+        void updateSetting('formatterUseTabs', presetOptions.useTabs);
+        void updateSetting('formatterLinesBetweenQueries', presetOptions.linesBetweenQueries);
+        void updateSetting('formatterDenseOperators', presetOptions.denseOperators);
+    };
+
+    const handleTogglePostAction = (key: keyof SqlFormatPostActions, checked: boolean) => {
+        const nextPrefs = {
+            ...formatStylePrefs,
+            postActions: {
+                ...formatStylePrefs.postActions,
+                [key]: checked,
+            },
+        };
+        setFormatStylePrefs(nextPrefs);
+        saveSqlFormatStylePrefs(nextPrefs);
+        setFormatStyleMessage(null);
+    };
+
+    const handleExportFormatStyle = () => {
+        const json = exportSqlFormatStyleJson({
+            preset: formatStylePrefs.preset,
+            options: currentFormatterOptions,
+            postActions: formatStylePrefs.postActions,
+        });
+        const blob = new Blob([json], {type: 'application/json'});
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'tabularis-sql-format-style.json';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+    };
+
+    const handleImportFormatStyleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        let text: string;
+        try {
+            text = await file.text();
+        } catch (error) {
+            setFormatStyleMessage({
+                kind: 'error',
+                text: t('settings.formatter_styleImportError', {
+                    error: error instanceof Error ? error.message : String(error),
+                }),
+            });
+            return;
+        }
+        const result = importSqlFormatStyleJson(text);
+        if (!result.ok) {
+            setFormatStyleMessage({
+                kind: 'error',
+                text: t('settings.formatter_styleImportError', {error: result.error}),
+            });
+            return;
+        }
+        const nextPrefs = {
+            preset: result.style.preset,
+            postActions: result.style.postActions,
+        };
+        setFormatStylePrefs(nextPrefs);
+        saveSqlFormatStylePrefs(nextPrefs);
+        void updateSetting('formatterKeywordCase', result.style.options.keywordCase);
+        void updateSetting('formatterFunctionCase', result.style.options.functionCase);
+        void updateSetting('formatterIndentStyle', result.style.options.indentStyle);
+        void updateSetting('formatterTabWidth', result.style.options.tabWidth);
+        void updateSetting('formatterUseTabs', result.style.options.useTabs);
+        void updateSetting(
+            'formatterLinesBetweenQueries',
+            result.style.options.linesBetweenQueries,
+        );
+        void updateSetting('formatterDenseOperators', result.style.options.denseOperators);
+        setFormatStyleMessage({
+            kind: 'success',
+            text: t('settings.formatter_styleImported'),
+        });
+    };
 
     return (
         <div>
@@ -463,6 +591,25 @@ export function AppearanceTab() {
 
                     <SettingSection title={t('settings.formatter_title')}>
                         <SettingRow
+                            label={t('settings.formatter_preset')}
+                            description={t('settings.formatter_presetDesc')}
+                        >
+                            <Select
+                                ariaLabel={t('settings.formatter_preset')}
+                                variant="form"
+                                className="min-w-[12rem]"
+                                value={formatStylePrefs.preset}
+                                options={[...SQL_FORMAT_PRESET_IDS]}
+                                labels={{
+                                    'tabularis-default': t('settings.formatter_presetDefault'),
+                                    compact: t('settings.formatter_presetCompact'),
+                                    verbose: t('settings.formatter_presetVerbose'),
+                                }}
+                                onChange={handleSelectFormatPreset}
+                            />
+                        </SettingRow>
+
+                        <SettingRow
                             label={t('settings.formatter_keywordCase')}
                             description={t('settings.formatter_keywordCaseDesc')}
                         >
@@ -553,6 +700,102 @@ export function AppearanceTab() {
                                 onChange={(v) => updateSetting('formatterDenseOperators', v)}
                             />
                         </SettingRow>
+
+                        <div className="pt-3 mt-2 border-t border-default">
+                            <p className="text-sm text-primary">
+                                {t('settings.formatter_postActions')}
+                            </p>
+                            <p className="text-xs text-muted mt-0.5 mb-2">
+                                {t('settings.formatter_postActionsDesc')}
+                            </p>
+                            <SettingRow
+                                label={t('settings.formatter_insertSemicolons')}
+                                description={t('settings.formatter_insertSemicolonsDesc')}
+                            >
+                                <SettingToggle
+                                    checked={formatStylePrefs.postActions.insertSemicolons}
+                                    onChange={(v) => handleTogglePostAction('insertSemicolons', v)}
+                                />
+                            </SettingRow>
+                            <SettingRow
+                                label={t('settings.formatter_qualifyIdentifiers')}
+                                description={t('settings.formatter_qualifyIdentifiersDesc')}
+                            >
+                                <SettingToggle
+                                    checked={formatStylePrefs.postActions.qualifyIdentifiers}
+                                    onChange={(v) =>
+                                        handleTogglePostAction('qualifyIdentifiers', v)
+                                    }
+                                />
+                            </SettingRow>
+                            <SettingRow
+                                label={t('settings.formatter_expandStar')}
+                                description={t('settings.formatter_expandStarDesc')}
+                            >
+                                <SettingToggle
+                                    checked={formatStylePrefs.postActions.expandStar}
+                                    onChange={(v) => handleTogglePostAction('expandStar', v)}
+                                />
+                            </SettingRow>
+                        </div>
+
+                        <div className="bg-base border border-default rounded-lg p-4 mt-3">
+                            <p className="text-xs text-muted mb-2">
+                                {t('settings.formatter_preview')}:
+                            </p>
+                            <pre
+                                data-testid="sql-format-preview"
+                                className="text-xs font-mono text-primary overflow-x-auto whitespace-pre"
+                            >
+                                {formatPreview}
+                            </pre>
+                        </div>
+
+                        <SettingRow
+                            label={t('settings.formatter_styleShare')}
+                            description={t('settings.formatter_styleShareDesc')}
+                        >
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={handleExportFormatStyle}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-base border border-default text-primary hover:border-strong transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                >
+                                    <Download size={14} aria-hidden="true" />
+                                    {t('settings.formatter_exportStyle')}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => formatImportInputRef.current?.click()}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-base border border-default text-primary hover:border-strong transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                >
+                                    <Upload size={14} aria-hidden="true" />
+                                    {t('settings.formatter_importStyle')}
+                                </button>
+                                <input
+                                    ref={formatImportInputRef}
+                                    type="file"
+                                    accept=".json,application/json"
+                                    className="hidden"
+                                    aria-label={t('settings.formatter_importStyle')}
+                                    onChange={(event) => void handleImportFormatStyleFile(event)}
+                                />
+                            </div>
+                        </SettingRow>
+
+                        {formatStyleMessage && (
+                            <p
+                                role={formatStyleMessage.kind === 'error' ? 'alert' : 'status'}
+                                className={clsx(
+                                    'text-xs mt-1',
+                                    formatStyleMessage.kind === 'error'
+                                        ? 'text-accent-error'
+                                        : 'text-accent-success',
+                                )}
+                            >
+                                {formatStyleMessage.text}
+                            </p>
+                        )}
                     </SettingSection>
                 </>
             )}

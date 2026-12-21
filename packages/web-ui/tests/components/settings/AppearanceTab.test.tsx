@@ -77,6 +77,7 @@ import {AppearanceTab} from '@/components/settings/AppearanceTab';
 describe('AppearanceTab theme mode', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        localStorage.clear();
         themeSettings = {...themeSettings, followSystemTheme: false};
         loading = false;
         appearanceSettings = {};
@@ -318,5 +319,54 @@ describe('AppearanceTab theme mode', () => {
         expect(updateSettings).toHaveBeenCalledWith({
             lightThemeId: 'tabularis-light',
         });
+    });
+
+    it('renders SQL format style preset Select, live preview, and off-by-default post-actions', async () => {
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+
+        expect(screen.getByTestId('sql-format-preview')).toBeInTheDocument();
+        expect(
+            screen.getByRole('checkbox', {name: 'settings.formatter_insertSemicolons'}),
+        ).not.toBeChecked();
+        expect(
+            screen.getByRole('checkbox', {name: 'settings.formatter_qualifyIdentifiers'}),
+        ).not.toBeChecked();
+        expect(
+            screen.getByRole('checkbox', {name: 'settings.formatter_expandStar'}),
+        ).not.toBeChecked();
+
+        const presetTrigger = screen.getByRole('button', {name: 'settings.formatter_preset'});
+        await user.click(presetTrigger);
+        await user.click(screen.getByRole('option', {name: 'settings.formatter_presetCompact'}));
+
+        expect(updateSetting).toHaveBeenCalledWith('formatterDenseOperators', true);
+        expect(updateSetting).toHaveBeenCalledWith('formatterKeywordCase', 'lower');
+        expect(screen.getByTestId('sql-format-preview').textContent).toContain('select');
+    });
+
+    it('toggles post-format semicolons and updates the live preview', async () => {
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+
+        expect(screen.getByTestId('sql-format-preview').textContent?.trimEnd().endsWith(';')).toBe(
+            false,
+        );
+        const toggle = screen.getByRole('checkbox', {name: 'settings.formatter_insertSemicolons'});
+        await user.click(toggle);
+        expect(toggle).toBeChecked();
+        expect(screen.getByTestId('sql-format-preview').textContent?.trimEnd().endsWith(';')).toBe(
+            true,
+        );
     });
 });
