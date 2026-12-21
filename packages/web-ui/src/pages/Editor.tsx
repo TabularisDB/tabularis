@@ -145,7 +145,8 @@ import {buildFixQueryPrompt} from '@/utils/aiFixPrompt';
 import {PageIndicator} from '@/components/ui/PageIndicator';
 import {PageSizeSelector} from '@/components/ui/PageSizeSelector';
 import {LazyResultChart} from '@/components/ui/LazyResultChart';
-import {loadedRowRange, totalPageCount} from '@/utils/pagination';
+import {totalPageCount} from '@/utils/pagination';
+import {RowRangeLabel} from '@/components/ui/RowRangeLabel';
 import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchSnapshot';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {LazyResultMap} from '@/components/ui/LazyResultMap';
@@ -7877,30 +7878,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     <div className="@container min-w-0 p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
                                         <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                                             <span className="truncate whitespace-nowrap">
-                                                {(() => {
-                                                    const pg = activeTab.result.pagination;
-                                                    const range = pg
-                                                        ? loadedRowRange(
-                                                              pg.page,
-                                                              pg.page_size,
-                                                              activeTab.result.rows.length,
-                                                          )
-                                                        : null;
-                                                    if (!range) {
-                                                        return t('editor.rowsRetrieved', {
-                                                            count: activeTab.result.rows.length,
-                                                        });
-                                                    }
-                                                    const from = range.from.toLocaleString();
-                                                    const to = range.to.toLocaleString();
-                                                    return pg!.total_rows === null
-                                                        ? t('editor.rowsRange', {from, to})
-                                                        : t('editor.rowsRangeOf', {
-                                                              from,
-                                                              to,
-                                                              total: pg!.total_rows.toLocaleString(),
-                                                          });
-                                                })()}
+                                                <RowRangeLabel
+                                                    pagination={activeTab.result.pagination}
+                                                    rowCount={activeTab.result.rows.length}
+                                                />
                                                 {activeTab.result.columns.length > 0 && (
                                                     <span className="hidden @[400px]:inline text-muted">
                                                         {' · '}
