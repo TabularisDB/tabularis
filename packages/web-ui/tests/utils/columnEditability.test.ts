@@ -6,11 +6,14 @@ import {
     collectSourceTables,
     countTableInstances,
     countTableReferences,
+    findSiblingRowIdentities,
     getSourceTableKey,
     hasDerivedTable,
     hasGrouping,
     hasSetOperation,
+    isJoinCellLocked,
     isSelectStatement,
+    planJoinUpdates,
     uniqueColumnLabels,
     type JoinEditInput,
     type SourceTableMetadata,
@@ -618,5 +621,125 @@ describe('plugins that report no alias or no schema', () => {
 
     it('sees LATERAL after a comma as a derived table', () => {
         expect(hasDerivedTable('SELECT * FROM orders o, LATERAL (SELECT 1) x')).toBe(true);
+    });
+});
+
+describe('isJoinCellLocked', () => {
+    // A LEFT JOIN: the second row has no customer.
+    const model = buildJoinEditModel(joinInput())!;
+    const rows: unknown[][] = [
+        [1, 10, 7, 'Ann'],
+        [2, 20, null, null],
+    ];
+
+    it('locks locked columns in every row', () => {
+        expect(isJoinCellLocked(model, rows[0], 0)).toBe(true);
+        expect(isJoinCellLocked(model, rows[0], 2)).toBe(true);
+    });
+
+    it('opens editable columns', () => {
+        expect(isJoinCellLocked(model, rows[0], 1)).toBe(false);
+        expect(isJoinCellLocked(model, rows[0], 3)).toBe(false);
+    });
+
+    it('locks the cells of a table that has no row, and only those', () => {
+        expect(isJoinCellLocked(model, rows[1], 3)).toBe(true);
+        expect(isJoinCellLocked(model, rows[1], 1)).toBe(false);
+    });
+});
+
+describe('findSiblingRowIdentities', () => {
+    // Three orders of one customer, and a second customer: a 1:N join.
+    const model = buildJoinEditModel(joinInput())!;
+    const rows: unknown[][] = [
+        [1, 10, 7, 'Ann'],
+        [2, 20, 7, 'Ann'],
+        [3, 30, 7, 'Ann'],
+        [4, 40, 8, 'Bob'],
+    ];
+    const identityOf = (row: unknown[]) => ({id: row[0], 'id (2)': row[2]});
+
+    it('finds the other rows that show the same parent row', () => {
+        const siblings = findSiblingRowIdentities(model, rows, identityOf(rows[0]), 'name');
+
+        expect(siblings).toEqual([identityOf(rows[1]), identityOf(rows[2])]);
+    });
+
+    it('finds nothing for a column of the child table', () => {
+        expect(findSiblingRowIdentities(model, rows, identityOf(rows[0]), 'total')).toEqual([]);
+    });
+
+    it('finds nothing for a row that is shown once', () => {
+        expect(findSiblingRowIdentities(model, rows, identityOf(rows[3]), 'name')).toEqual([]);
+    });
+
+    it('finds nothing for a locked column', () => {
+        expect(findSiblingRowIdentities(model, rows, identityOf(rows[0]), 'id')).toEqual([]);
+    });
+
+    it('needs no siblings when only the parent table is editable', () => {
+        const parentOnly = buildJoinEditModel(
+            joinInput({
+                columns: ['total', 'id', 'name'],
+                sources: [
+                    src('orders', 'total', {table_alias: 'o'}),
+                    src('customers', 'id', {table_alias: 'c'}),
+                    src('customers', 'name', {table_alias: 'c'}),
+                ],
+            }),
+        )!;
+        const parentRows: unknown[][] = [
+            [10, 7, 'Ann'],
+            [20, 7, 'Ann'],
+        ];
+
+        // The identity is the customer's key alone, so both rows share it.
+        expect(parentOnly.pkLabels).toEqual(['id']);
+        expect(findSiblingRowIdentities(parentOnly, parentRows, {id: 7}, 'name')).toEqual([]);
+    });
+});
+
+describe('planJoinUpdates', () => {
+    const model = buildJoinEditModel(joinInput())!;
+
+    it('writes each change to the table it came from', () => {
+        const updates = planJoinUpdates(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'total', newVal: 99},
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+        ]);
+
+        expect(updates.map((u) => [u.target.table, u.pkMap, u.column, u.newVal])).toEqual([
+            ['orders', {id: 1}, 'total', 99],
+            ['customers', {id: 7}, 'name', 'Anna'],
+        ]);
+    });
+
+    it('writes a parent row once, however many result rows show it', () => {
+        const updates = planJoinUpdates(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+            {pkVal: {id: 2, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+            {pkVal: {id: 3, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+        ]);
+
+        expect(updates).toHaveLength(1);
+        expect(updates[0]).toMatchObject({column: 'name', pkMap: {id: 7}, newVal: 'Anna'});
+    });
+
+    it('skips locked columns, unknown labels and rows without a key', () => {
+        expect(
+            planJoinUpdates(model, [
+                {pkVal: {id: 1, 'id (2)': 7}, colName: 'id', newVal: 5},
+                {pkVal: {id: 1, 'id (2)': 7}, colName: 'nope', newVal: 5},
+                {pkVal: {id: 1, 'id (2)': null}, colName: 'name', newVal: 'x'},
+            ]),
+        ).toEqual([]);
+    });
+
+    it('keeps a change to NULL', () => {
+        const updates = planJoinUpdates(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'total', newVal: null},
+        ]);
+
+        expect(updates[0].newVal).toBeNull();
     });
 });

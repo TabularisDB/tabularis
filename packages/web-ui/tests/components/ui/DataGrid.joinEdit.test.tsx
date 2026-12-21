@@ -1,11 +1,13 @@
-import {render} from '@testing-library/react';
+import {fireEvent, render, screen} from '@testing-library/react';
 import type {ComponentProps} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {DataGrid} from '@/components/ui/DataGrid';
+import type {JoinEditGridBinding} from '@/utils/columnEditability';
 
-// The lock icons of a JOIN result (#690): a column that can't be edited shows
-// a lock in its header with the reason as the tooltip, in both layouts. The
-// mocks follow DataGrid.duplicateKeys.test.tsx.
+// A JOIN result (#690): a column that can't be edited shows a lock in its
+// header with the reason as the tooltip, in both layouts, and the editable
+// columns of several tables are edited in one grid. The mocks follow
+// DataGrid.duplicateKeys.test.tsx.
 
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
@@ -82,23 +84,57 @@ const LOCKS = new Map([
     ['id (2)', 'Primary key of "customers"'],
 ]);
 
+const metadata = (name: string, extra: Record<string, unknown> = {}) => ({
+    name,
+    data_type: 'varchar(50)',
+    is_pk: false,
+    is_nullable: true,
+    is_auto_increment: false,
+    ...extra,
+});
+const METADATA = [
+    metadata('id', {data_type: 'integer', is_pk: true, is_generated: true}),
+    metadata('total'),
+    metadata('id (2)', {data_type: 'integer', is_pk: true, is_generated: true}),
+    metadata('name'),
+];
+
+// The primary keys are locked; a cell of `customers` is locked in a row with no customer.
+const JOIN_EDIT: JoinEditGridBinding = {
+    isCellLocked: (rowIndex, columnLabel) =>
+        columnLabel === 'id' ||
+        columnLabel === 'id (2)' ||
+        (columnLabel === 'name' && ROWS[rowIndex][2] === null),
+};
+
 function renderJoinGrid(props: Partial<ComponentProps<typeof DataGrid>> = {}) {
     const view = render(
         <DataGrid
             columns={COLUMNS}
             data={ROWS}
             columnLocks={LOCKS}
+            joinEdit={JOIN_EDIT}
+            pkColumns={['id', 'id (2)']}
+            isKeyless={false}
+            columnMetadata={METADATA}
             selectedRows={new Set()}
             onSelectionChange={vi.fn()}
             {...props}
         />,
     );
+    const grid = view.container.querySelector<HTMLElement>('div[tabindex="0"]')!;
+    const cell = (rowIndex: number, colIndex: number) =>
+        view.container.querySelector<HTMLElement>(
+            `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
+        )!;
     const header = (colIndex: number) =>
         view.container.querySelector<HTMLElement>(`th[data-col-index="${colIndex}"]`)!;
-    return {...view, header};
+    const bulkEditor = () =>
+        view.container.querySelector<HTMLInputElement>('input[data-bulk-edit]');
+    return {...view, grid, cell, header, bulkEditor};
 }
 
-describe('DataGrid column locks of a join result (#690)', () => {
+describe('DataGrid join result (#690)', () => {
     it('shows a lock icon with the reason on locked columns only', () => {
         const {header} = renderJoinGrid();
 
@@ -128,8 +164,111 @@ describe('DataGrid column locks of a join result (#690)', () => {
     });
 
     it('shows no lock without column locks', () => {
-        const {container} = renderJoinGrid({columnLocks: undefined});
+        const {container} = renderJoinGrid({columnLocks: undefined, joinEdit: undefined});
 
         expect(container.querySelector('[role="img"]')).toBeNull();
+    });
+
+    it('opens the editor on an editable cell', () => {
+        const {cell} = renderJoinGrid({onPendingChange: vi.fn()});
+
+        fireEvent.doubleClick(cell(0, 3));
+
+        expect(document.querySelector('textarea')).not.toBeNull();
+    });
+
+    it('does not open the editor on a locked column', () => {
+        const {cell} = renderJoinGrid({onPendingChange: vi.fn()});
+
+        fireEvent.doubleClick(cell(0, 0));
+        fireEvent.doubleClick(cell(0, 2));
+
+        expect(document.querySelector('textarea')).toBeNull();
+    });
+
+    it('does not open the editor on the cell of a table with no row (LEFT JOIN)', () => {
+        const {cell} = renderJoinGrid({onPendingChange: vi.fn()});
+
+        fireEvent.doubleClick(cell(1, 3));
+        expect(document.querySelector('textarea')).toBeNull();
+
+        // The same column is editable where the customer exists.
+        fireEvent.doubleClick(cell(0, 3));
+        expect(document.querySelector('textarea')).not.toBeNull();
+    });
+
+    it('stages a typed value under the row identity of every editable table', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderJoinGrid({onPendingChange});
+
+        fireEvent.click(cell(0, 3));
+        fireEvent.keyDown(grid, {key: 'X'});
+        fireEvent.keyDown(bulkEditor()!, {key: 'Enter'});
+
+        expect(onPendingChange).toHaveBeenCalledTimes(1);
+        expect(onPendingChange).toHaveBeenCalledWith({id: 1, 'id (2)': 7}, 'name', 'X');
+    });
+
+    it('stages nothing for a locked column', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderJoinGrid({onPendingChange});
+
+        fireEvent.click(cell(0, 0));
+        fireEvent.keyDown(grid, {key: 'X'});
+
+        expect(bulkEditor()).toBeNull();
+        expect(onPendingChange).not.toHaveBeenCalled();
+    });
+
+    it('stages nothing for the cell of a table with no row', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderJoinGrid({onPendingChange});
+
+        fireEvent.click(cell(1, 3));
+        fireEvent.keyDown(grid, {key: 'X'});
+        const editor = bulkEditor();
+        if (editor) fireEvent.keyDown(editor, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+    });
+
+    it('offers no row insert, duplicate or delete on a join result', () => {
+        const {cell} = renderJoinGrid({
+            onPendingChange: vi.fn(),
+            onMarkForDeletion: vi.fn(),
+            onDuplicateRow: vi.fn(),
+        });
+
+        fireEvent.contextMenu(cell(0, 1));
+
+        expect(screen.queryByText('dataGrid.deleteRow')).toBeNull();
+        expect(screen.queryByText('dataGrid.duplicateRow')).toBeNull();
+        expect(screen.queryByText('contextMenu.openSidebar')).toBeNull();
+        expect(screen.getByText('dataGrid.revertSelected')).toBeInTheDocument();
+    });
+
+    it('offers value shortcuts on an editable cell but not on a locked one', () => {
+        const {cell} = renderJoinGrid({
+            onPendingChange: vi.fn(),
+            nullableColumns: ['total', 'name'],
+        });
+
+        fireEvent.contextMenu(cell(0, 3));
+        expect(screen.getByText('dataGrid.setNull')).toBeInTheDocument();
+        fireEvent.keyDown(document, {key: 'Escape'});
+        fireEvent.contextMenu(cell(1, 3));
+
+        expect(screen.queryByText('dataGrid.setNull')).toBeNull();
+    });
+
+    it('does not offer SQL UPDATE for a join result', () => {
+        const {cell} = renderJoinGrid({onPendingChange: vi.fn()});
+
+        fireEvent.contextMenu(cell(0, 1));
+
+        expect(screen.queryByText('dataGrid.copyAsSqlUpdate')).toBeNull();
+        expect(
+            screen.getByText((text) => text.startsWith('dataGrid.copyAsSqlUpdateUnavailable')),
+        ).toBeInTheDocument();
     });
 });

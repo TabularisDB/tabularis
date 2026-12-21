@@ -1,4 +1,4 @@
-import {renderHook, waitFor} from '@testing-library/react';
+import {act, renderHook, waitFor} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import type {TabularisClient} from '@/api/client';
 import {useJoinEditModel} from '@/hooks/useJoinEditModel';
@@ -35,11 +35,28 @@ const NO_VIEWS = new Set<string>();
 const SCOPE = ['shop'];
 
 function makeClient(failFor?: string) {
+    let failing = failFor;
+    const handlers: Array<(payload: {connectionId: string}) => void> = [];
     const call = vi.fn(async (_command: string, params: {tableName: string}) => {
-        if (params.tableName === failFor) throw new Error('boom');
+        if (params.tableName === failing) throw new Error('boom');
         return STRUCTURES[params.tableName];
     });
-    return {call, client: {call} as unknown as TabularisClient};
+    const subscribe = vi.fn(
+        async (_event: string, handler: (p: {connectionId: string}) => void) => {
+            handlers.push(handler);
+            return () => {};
+        },
+    );
+    return {
+        call,
+        client: {call, subscribe} as unknown as TabularisClient,
+        /** The next reads succeed. */
+        recover: () => {
+            failing = undefined;
+        },
+        emitSchemaChanged: (connectionId: string) =>
+            act(() => handlers.forEach((handler) => handler({connectionId}))),
+    };
 }
 
 describe('useJoinEditModel', () => {
@@ -117,7 +134,10 @@ describe('useJoinEditModel', () => {
                 table_alias: source!.table_alias,
             })),
         };
-        const pending = {call: vi.fn(() => new Promise(() => {}))} as unknown as TabularisClient;
+        const pending = {
+            call: vi.fn(() => new Promise(() => {})),
+            subscribe: client.subscribe,
+        } as unknown as TabularisClient;
         const {result: hook, rerender} = renderHook(
             ({scope, api}: {scope: string; api: TabularisClient}) =>
                 useJoinEditModel({
@@ -301,5 +321,62 @@ describe('useJoinEditModel', () => {
         rerender({res: result()});
         await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
         await waitFor(() => expect(hook.current!.columnStates[3].editable).toBe(true));
+    });
+
+    it('reads a table again on the next response after a failed read', async () => {
+        const {call, client, recover} = makeClient('customers');
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const {result: hook, rerender} = renderHook(
+            ({res}: {res: QueryResult}) =>
+                useJoinEditModel({
+                    client,
+                    connectionId: 'c1',
+                    enabled: true,
+                    result: res,
+                    sql: SQL,
+                    viewNames: NO_VIEWS,
+                    contextSchemas: SCOPE,
+                }),
+            {initialProps: {res: result()}},
+        );
+        await waitFor(() => expect(hook.current).not.toBeNull());
+        expect(hook.current!.columnStates[3].reason).toBe('metadata-unavailable');
+        // The same response is not retried in a loop.
+        expect(call).toHaveBeenCalledTimes(2);
+
+        recover();
+        rerender({res: result()});
+
+        await waitFor(() => expect(hook.current!.columnStates[3].editable).toBe(true));
+        // Only the failed table was read again.
+        expect(call).toHaveBeenCalledTimes(3);
+        warn.mockRestore();
+    });
+
+    it('drops the structures when the connection reports a schema change', async () => {
+        const {call, client, emitSchemaChanged} = makeClient();
+        const res = result();
+        const {result: hook} = renderHook(() =>
+            useJoinEditModel({
+                client,
+                connectionId: 'c1',
+                enabled: true,
+                result: res,
+                sql: SQL,
+                viewNames: NO_VIEWS,
+                contextSchemas: SCOPE,
+            }),
+        );
+        await waitFor(() => expect(hook.current).not.toBeNull());
+        expect(call).toHaveBeenCalledTimes(2);
+
+        // Another connection's DDL changes nothing here.
+        emitSchemaChanged('other');
+        expect(hook.current).not.toBeNull();
+        expect(call).toHaveBeenCalledTimes(2);
+
+        emitSchemaChanged('c1');
+        await waitFor(() => expect(call).toHaveBeenCalledTimes(4));
+        await waitFor(() => expect(hook.current).not.toBeNull());
     });
 });

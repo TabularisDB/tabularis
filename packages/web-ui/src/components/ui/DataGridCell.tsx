@@ -182,10 +182,11 @@ export function DataGridCell({
     const booleanValue = isBooleanCell ? parseBooleanValue(displayValue) : undefined;
     const booleanDisabled = !!(
         readonlyProp ||
-        !ctx.tableName ||
+        !(ctx.tableName || ctx.joinEdit) ||
         isPendingDelete ||
         (!isInsertion && !pkColumns?.length) ||
-        ctx.generatedColumns?.has(colName.toLowerCase())
+        ctx.generatedColumns?.has(colName.toLowerCase()) ||
+        ctx.joinEdit?.isCellLocked(rowIndex, colName)
     );
     const rawCellValue = cellValue;
     const isJsonCell = isJsonCellTarget(colTypeForCell, rawCellValue) && !isPendingDelete;

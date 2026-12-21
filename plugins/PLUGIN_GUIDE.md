@@ -1703,7 +1703,16 @@ Execute a SQL query and return results.
 | `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
 | `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
 
-If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
+If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins; the host decides what is editable. For a result that is not the plain rows of one table (a join, for example) it:
+
+- fetches the structure of each reported table with `get_columns`, and keeps a column read-only unless it is a real, non-generated column of that table;
+- edits a column only when the table's full primary key is also in the result; primary keys themselves stay read-only;
+- keeps views, CTEs and derived tables, `UNION`/`INTERSECT`/`EXCEPT` results, and tables outside the query's schema read-only (MySQL reports a CTE as its base table with the CTE name as `table_alias`, so the host checks the statement as well);
+- treats a table that appears twice in the query as ambiguous, and keeps its columns read-only, unless the driver reports `table_alias` for it;
+- keeps a cell read-only in a row where its table's primary key is `NULL` (a `LEFT JOIN` without a match);
+- writes through the normal `update_record` RPC, one call per table row and column, and never inserts or deletes rows in such a result.
+
+Locked columns show a lock icon in the result header with the reason. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 

@@ -1,5 +1,6 @@
 import type {TableColumn} from '@/types/editor';
 import type {ColumnSource} from '@/types/plugins';
+import {buildPkMap, serializePkKey} from './dataGrid';
 
 /**
  * Per-column editability of a result that spans several tables (a JOIN) or
@@ -119,6 +120,16 @@ export interface JoinEditInput {
      * empty list means the driver has no such scope.
      */
     contextSchemas: readonly string[];
+}
+
+/**
+ * What the data grid needs to edit a join result: a per-cell check. The lock
+ * reasons go to the grid separately (`columnLocks`). Columns are addressed by
+ * grid label, because the grid reorders and hides columns by name.
+ */
+export interface JoinEditGridBinding {
+    /** True when the cell can't be edited. `rowIndex` indexes the result rows. */
+    isCellLocked: (rowIndex: number, columnLabel: string) => boolean;
 }
 
 const KEY_SEPARATOR = '\u0000';
@@ -460,4 +471,106 @@ export function buildJoinEditModel(input: JoinEditInput): JoinEditModel | null {
         hasEditable: targets.size > 0,
         columnMetadata,
     };
+}
+
+/**
+ * True when the cell can't be edited in this row: its column is locked, or
+ * its table has no row here (a LEFT JOIN that found no match leaves the
+ * primary key NULL).
+ */
+export function isJoinCellLocked(
+    model: JoinEditModel,
+    row: readonly unknown[],
+    columnIndex: number,
+): boolean {
+    const state = model.columnStates[columnIndex];
+    if (!state?.editable) return true;
+    const target = model.targets.find((t) => t.id === state.targetId);
+    if (!target) return true;
+    return target.pkIndices.some((i) => row[i] === null || row[i] === undefined);
+}
+
+/**
+ * The other result rows that show the same row of the table `columnLabel`
+ * belongs to (a 1:N join repeats the parent row), as the grid's row identity.
+ * An edit staged on one of them is staged on all of them, so every copy shows
+ * the pending value and one UPDATE covers them.
+ */
+export function findSiblingRowIdentities(
+    model: JoinEditModel,
+    rows: readonly (readonly unknown[])[],
+    rowIdentity: Record<string, unknown>,
+    columnLabel: string,
+): Record<string, unknown>[] {
+    const columnIndex = model.gridColumns.indexOf(columnLabel);
+    const state = model.columnStates[columnIndex];
+    const target = model.targets.find((t) => t.id === state?.targetId);
+    if (!target) return [];
+
+    const targetKey = serializePkKey(
+        Object.fromEntries(target.pkLabels.map((label) => [label, rowIdentity[label]])),
+    );
+    const identityIndices = model.pkLabels.map((label) => model.gridColumns.indexOf(label));
+    const ownKey = serializePkKey(rowIdentity);
+
+    const siblings = new Map<string, Record<string, unknown>>();
+    for (const row of rows) {
+        const rowTargetKey = serializePkKey(
+            Object.fromEntries(
+                target.pkLabels.map((label, i) => [label, row[target.pkIndices[i]]]),
+            ),
+        );
+        if (rowTargetKey !== targetKey) continue;
+        const identity = buildPkMap(model.pkLabels, row as unknown[], identityIndices);
+        const key = serializePkKey(identity);
+        if (key !== ownKey) siblings.set(key, identity);
+    }
+    return [...siblings.values()];
+}
+
+export interface JoinStagedChange {
+    /** The row identity the grid staged the change under (grid labels). */
+    pkVal: Record<string, unknown>;
+    /** The grid label of the edited column. */
+    colName: string;
+    newVal: unknown;
+}
+
+export interface JoinUpdate {
+    target: JoinEditTarget;
+    pkMap: Record<string, unknown>;
+    column: string;
+    newVal: unknown;
+}
+
+/**
+ * Turns the staged cell changes into UPDATEs, one per table row and column.
+ * Changes that address the same table row (the copies a 1:N join shows) are
+ * written once.
+ */
+export function planJoinUpdates(
+    model: JoinEditModel,
+    changes: readonly JoinStagedChange[],
+): JoinUpdate[] {
+    const updates = new Map<string, JoinUpdate>();
+    for (const change of changes) {
+        const index = model.gridColumns.indexOf(change.colName);
+        const state = model.columnStates[index];
+        if (!state?.editable || !state.sourceColumn) continue;
+        const target = model.targets.find((t) => t.id === state.targetId);
+        if (!target) continue;
+
+        const pkMap: Record<string, unknown> = {};
+        let complete = true;
+        target.pkColumns.forEach((pkColumn, i) => {
+            const value = change.pkVal[target.pkLabels[i]];
+            if (value === null || value === undefined) complete = false;
+            pkMap[pkColumn] = value;
+        });
+        if (!complete) continue;
+
+        const key = `${target.id}${KEY_SEPARATOR}${serializePkKey(pkMap)}${KEY_SEPARATOR}${state.sourceColumn}`;
+        updates.set(key, {target, pkMap, column: state.sourceColumn, newVal: change.newVal});
+    }
+    return [...updates.values()];
 }
