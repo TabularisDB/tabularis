@@ -2067,6 +2067,7 @@
     "selectColumn": "Pilih Kolom",
     "deselectColumn": "Batalkan Pilihan Kolom",
     "freezeThroughColumn": "Bekukan sampai kolom ini",
+    "showAsDateTime": "Tampilkan sebagai tanggal/waktu",
     "unfreezeColumns": "Lepas pembekuan kolom",
     "freezeThroughRow": "Bekukan sampai baris ini",
     "unfreezeRows": "Lepas pembekuan baris",

@@ -9,6 +9,7 @@ import {forgetHiddenColumns} from '@/hooks/useHiddenColumns';
 import {forgetColumnOrders} from '@/hooks/useColumnOrder';
 import {forgetPinnedResults, forgetPinnedResultsOutside} from '@/hooks/usePinnedResult';
 import {forgetSqlBookmarks} from '@/utils/sqlEditorBookmarks';
+import {forgetDateTimeColumns} from '@/hooks/useDateTimeColumns';
 import {
     generateTabId,
     loadEditorPreferences,
@@ -184,6 +185,8 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         if (!activeConnectionId) return;
         forgetResultChartStates(closed.map((tab) => tab.id));
         forgetHiddenColumns(closed.map((tab) => tab.id));
+        forgetDateTimeColumns(closed.map((tab) => tab.id));
+        forgetDateTimeColumns(closed.map((tab) => tab.id));
         for (const tab of closed) {
             void client
                 .call('release_query_session', {

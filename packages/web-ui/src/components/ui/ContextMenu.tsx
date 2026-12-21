@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo} from 'react';
-import {ChevronRight} from 'lucide-react';
+import {Check, ChevronRight} from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {
     calculateContextMenuPosition,
@@ -26,6 +26,8 @@ export interface ContextMenuItem {
     indent?: number;
     /** When set, the item opens a flyout submenu to the side on hover. */
     submenu?: ContextMenuItem[];
+    /** Makes the item a toggle: pressed and with a check mark when true. */
+    checked?: boolean;
 }
 
 interface ContextMenuProps {
@@ -103,6 +105,7 @@ const MenuRow = ({
                 }
             }}
             disabled={item.disabled}
+            aria-pressed={item.checked}
             className={`
         w-full text-left pr-3 py-2 text-sm flex items-center gap-2
         ${depth === 0 ? 'pl-3' : 'pl-0'}
@@ -143,6 +146,7 @@ const MenuRow = ({
                 )
             )}
             <span className="truncate">{item.label}</span>
+            {item.checked && <Check size={14} className="ml-auto shrink-0 text-accent" />}
         </button>
     );
 };

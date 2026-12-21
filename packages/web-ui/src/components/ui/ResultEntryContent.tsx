@@ -13,6 +13,7 @@ import {HiddenColumnsIndicator} from './HiddenColumnsIndicator';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {useColumnOrder} from '@/hooks/useColumnOrder';
+import {useDateTimeColumns} from '@/hooks/useDateTimeColumns';
 import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {getStackedGridHeight} from '@/utils/multiResult';
@@ -60,6 +61,7 @@ export function ResultEntryContent({
     // Shared by id with the stacked view's header, which shows the indicator there.
     const hiddenColumns = useHiddenColumns(entry.id, entry.result?.columns ?? []);
     const columnOrder = useColumnOrder(entry.id, entry.result?.columns ?? []);
+    const dateTimeColumns = useDateTimeColumns(entry.id, entry.result?.columns ?? []);
 
     if (entry.isLoading) {
         if (compact) {
@@ -172,6 +174,8 @@ export function ResultEntryContent({
                     onHiddenColumnsChange={hiddenColumns.setHidden}
                     columnOrder={columnOrder.order}
                     onColumnOrderChange={columnOrder.setOrder}
+                    dateTimeColumns={dateTimeColumns.dateTime}
+                    onDateTimeColumnsChange={dateTimeColumns.setDateTime}
                 />
             </div>
         );
@@ -288,6 +292,8 @@ export function ResultEntryContent({
                         onHiddenColumnsChange={hiddenColumns.setHidden}
                         columnOrder={columnOrder.order}
                         onColumnOrderChange={columnOrder.setOrder}
+                        dateTimeColumns={dateTimeColumns.dateTime}
+                        onDateTimeColumnsChange={dateTimeColumns.setDateTime}
                     />
                 </div>
             )}
