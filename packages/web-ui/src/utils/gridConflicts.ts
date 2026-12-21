@@ -277,6 +277,14 @@ export function mergeConflictOriginals(
     return next;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasOwn(obj: object, key: string): boolean {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 /**
  * Builds sequential optimistic `update_record` steps for one row, threading
  * already-written comparable values across multi-column edits in that row.
@@ -287,9 +295,10 @@ export function planOptimisticRowUpdates(
     changes: Record<string, unknown>,
     columnsMeta?: readonly TableColumn[] | null,
 ): OptimisticUpdateStep[] {
+    const hasPkRecord = isPlainRecord(pkVal);
     const currentExpected: Record<string, unknown> = {};
     for (const colName of Object.keys(changes)) {
-        if (colName in pkVal) continue;
+        if (hasPkRecord && hasOwn(pkVal, colName)) continue;
         const origVal = originalValues[colName];
         const colMeta = findColumnMeta(columnsMeta, colName);
         if (isOptimisticComparableValue(origVal, colMeta)) {
@@ -306,7 +315,7 @@ export function planOptimisticRowUpdates(
         const expectedValues =
             Object.keys(currentExpected).length > 0 ? {...currentExpected} : undefined;
         const step: OptimisticUpdateStep = {colName, newVal, expectedValues};
-        if (colName in currentExpected) {
+        if (hasOwn(currentExpected, colName)) {
             const colMeta = findColumnMeta(columnsMeta, colName);
             if (isOpaque(newVal) || !isOptimisticComparableValue(newVal, colMeta)) {
                 delete currentExpected[colName];
@@ -345,6 +354,7 @@ export function buildSelectRowByPkSql(
     driver?: string | DriverCapabilities | null,
     schema?: string | null,
 ): string | null {
+    if (!isPlainRecord(pkMap)) return null;
     const entries = Object.entries(pkMap).sort(([a], [b]) => a.localeCompare(b));
     if (entries.length === 0) return null;
 

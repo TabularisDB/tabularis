@@ -1869,9 +1869,7 @@
     "defaultDatabase": "預設資料庫",
     "defaultDatabaseHint": "新查詢標籤頁使用此資料庫。如果將其從選擇中移除，下一個已選資料庫將成為預設資料庫。",
     "selectDatabasesHint": "選擇要包含在此連線中的資料庫。",
-    "loadDatabasesHint": "點選“載入資料庫”以取得可用的資料庫。",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service"
+    "loadDatabasesHint": "點選“載入資料庫”以取得可用的資料庫。"
   },
   "sshConnections": {
     "title": "SSH 連線",
@@ -2751,8 +2749,7 @@
       "empty": "沒有列符合此陳述式。",
       "runStatement": "執行陳述式",
       "close": "關閉",
-      "notAvailable": "預覽適用於針對單一資料表的一條 PostgreSQL UPDATE 或 DELETE。",
-      "truncated": "正在顯示前 {{limit}} 列；還有更多符合的列。"
+      "notAvailable": "預覽適用於針對單一資料表的一條 PostgreSQL UPDATE 或 DELETE。"
     },
     "notebook": {
       "addSqlCell": "新增 SQL 儲存格",

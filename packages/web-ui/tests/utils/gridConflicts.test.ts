@@ -477,4 +477,32 @@ describe('gridConflicts', () => {
             expect(originals).toBeUndefined();
         });
     });
+
+    describe('non-record primary key and prototype-named columns', () => {
+        it('does not throw when pkVal is a scalar value', () => {
+            const steps = planOptimisticRowUpdates(
+                'North' as unknown as Record<string, unknown>,
+                {revenue: 100},
+                {revenue: 150},
+            );
+            expect(steps).toEqual([
+                {colName: 'revenue', newVal: 150, expectedValues: {revenue: 100}},
+            ]);
+            expect(
+                buildSelectRowByPkSql(
+                    'sales',
+                    'North' as unknown as Record<string, unknown>,
+                    'postgres',
+                    'public',
+                ),
+            ).toBeNull();
+        });
+
+        it('uses own-property checks so prototype-named columns keep expected values', () => {
+            const steps = planOptimisticRowUpdates({id: 1}, {toString: 'old'}, {toString: 'new'});
+            expect(steps).toEqual([
+                {colName: 'toString', newVal: 'new', expectedValues: {toString: 'old'}},
+            ]);
+        });
+    });
 });
