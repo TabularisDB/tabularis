@@ -1972,6 +1972,44 @@ export const NewConnectionModal = ({
         }
     }, [appliedK8sOptions, formData.k8s_ssh_mode, k8sRouteKey, k8sSshProfile, loadK8sContextsList]);
 
+    // Editing the profile (Manage) can point it at another host: what was
+    // discovered and picked there belongs to the old one.
+    const k8sSshDestination =
+        formData.k8s_ssh_mode && k8sSshProfile
+            ? `${k8sSshProfile.id}|${k8sSshProfile.user}@${k8sSshProfile.host}:${k8sSshProfile.port}`
+            : '';
+    const previousK8sSshDestination = useRef(k8sSshDestination);
+    useEffect(() => {
+        const previous = previousK8sSshDestination.current;
+        previousK8sSshDestination.current = k8sSshDestination;
+        if (!previous || !k8sSshDestination || previous === k8sSshDestination) return;
+        if (previous.split('|')[0] !== k8sSshDestination.split('|')[0]) return;
+        invalidateK8sDiscovery();
+        invalidateInlineK8sTest();
+        setK8sContexts([]);
+        setK8sNamespaces([]);
+        setK8sResources([]);
+        setK8sAutoPort(null);
+        setK8sDiscoveryErrors({contexts: null, namespaces: null, resources: null});
+        setFormData((current) => ({
+            ...current,
+            k8s_context: undefined,
+            k8s_namespace: undefined,
+            k8s_resource_type: undefined,
+            k8s_resource_name: undefined,
+            k8s_port: undefined,
+        }));
+        if (inlineK8sActiveRef.current) {
+            void loadK8sContextsList(appliedK8sOptions);
+        }
+    }, [
+        appliedK8sOptions,
+        invalidateInlineK8sTest,
+        invalidateK8sDiscovery,
+        k8sSshDestination,
+        loadK8sContextsList,
+    ]);
+
     const handleK8sEnabledChange = useCallback(
         (enabled: boolean) => {
             setK8sSelectionError(null);

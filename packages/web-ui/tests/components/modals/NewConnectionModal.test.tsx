@@ -360,6 +360,7 @@ vi.mock('@/utils/ssh', () => ({
     listDockerContainers: (ssh: unknown, options: unknown) =>
         sshMocks.listDockerContainers(ssh, options),
     sshProfileRequest: (ssh: {id: string}) => ({...ssh, connection_id: ssh.id}),
+    formatJumpChainLabel: () => null,
 }));
 
 vi.mock('@/utils/credentialProfiles', () => ({
@@ -423,7 +424,12 @@ vi.mock('@/utils/k8s', () => ({
 }));
 
 vi.mock('@/components/modals/SshConnectionsModal', () => ({
-    SshConnectionsModal: () => null,
+    SshConnectionsModal: ({isOpen, onClose}: {isOpen: boolean; onClose: () => void}) =>
+        isOpen ? (
+            <button type="button" onClick={onClose}>
+                close-ssh-manager
+            </button>
+        ) : null,
 }));
 
 vi.mock('@/components/modals/K8sConnectionsModal', () => ({
@@ -1266,6 +1272,41 @@ describe('NewConnectionModal K8s port defaults', () => {
 
         expect(k8sMocks.getK8sContexts).not.toHaveBeenCalledWith(
             expect.objectContaining({ssh: expect.anything()}),
+        );
+    });
+
+    it('drops the cluster picked through an SSH profile once Manage points it elsewhere', async () => {
+        const bastion = {id: 'bastion', name: 'Bastion', port: 22, user: 'ops'};
+        sshMocks.loadSshConnections.mockResolvedValue([{...bastion, host: 'b.example'}]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                k8s_enabled: true,
+                k8s_ssh_mode: 'remote',
+                ssh_connection_id: 'bastion',
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        await waitFor(() => expect(k8sMocks.getK8sContexts).toHaveBeenCalled());
+
+        fireEvent.click(screen.getByRole('radio', {name: 'SSH'}));
+        fireEvent.click(screen.getByText('newConnection.manageSshConnections'));
+        sshMocks.loadSshConnections.mockResolvedValue([{...bastion, host: 'c.example'}]);
+        await act(async () => {
+            fireEvent.click(screen.getByText('close-ssh-manager'));
+        });
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await act(async () => {});
+        expect(invoke).not.toHaveBeenCalledWith(
+            'update_connection',
+            expect.objectContaining({
+                params: expect.objectContaining({k8s_context: 'ctx'}),
+            }),
         );
     });
 

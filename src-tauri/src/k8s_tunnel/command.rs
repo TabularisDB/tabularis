@@ -151,19 +151,51 @@ pub(super) fn ensure_proxy_route(options: &K8sCommandOptions, args: &[&str]) -> 
         "--context",
         context,
         "-o",
-        "jsonpath={.clusters[0].cluster.proxy-url}",
+        "jsonpath={.clusters[0].cluster.proxy-url}{\"\\n\"}{.clusters[0].cluster.server}",
     ]);
     let output = crate::tunnel_processes::output_within(&mut command, KUBECTL_TIMEOUT)
         .map_err(|error| kubectl_spawn_error(options, &error))?;
     // An unknown context fails here too; the command itself reports that.
-    let proxy_url = String::from_utf8_lossy(&output.stdout);
-    match proxy_url.trim() {
-        "" => Ok(()),
-        url => Err(format!(
-            "The kubeconfig sets proxy-url {url} for context '{context}', which kubectl uses \
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut lines = stdout.lines().map(str::trim);
+    let (proxy_url, server) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
+    if !proxy_url.is_empty() {
+        return Err(format!(
+            "The kubeconfig sets proxy-url {proxy_url} for context '{context}', which kubectl uses \
              instead of the SSH host. Remove it, or run kubectl on the SSH host."
-        )),
+        ));
     }
+    // Go never proxies loopback addresses, so such an API would be this
+    // machine's, not one reached through the SSH host.
+    if is_loopback_server(server) {
+        return Err(format!(
+            "Context '{context}' points at {server}, which kubectl never sends through the SSH \
+             host. Run kubectl on the SSH host instead."
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the API server URL `server` names a loopback host.
+pub(super) fn is_loopback_server(server: &str) -> bool {
+    let authority = server
+        .split_once("://")
+        .map_or(server, |(_, rest)| rest)
+        .split(['/', '?'])
+        .next()
+        .unwrap_or("");
+    let host = match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or(""),
+        None => authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host),
+    };
+    let host = host.to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 pub(super) fn run_kubectl(
