@@ -41,7 +41,9 @@ import {
     countTableInstances,
     findSiblingRowIdentities,
     isJoinCellLocked,
+    joinWriteCells,
     planJoinUpdates,
+    removeJoinCellCopies,
     resolveJoinChange,
     type JoinEditGridBinding,
     type JoinEditModel,
@@ -5613,21 +5615,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const keptCount = updates.length - written.length;
 
             // Remove processed changes from state
-            const newPendingChanges = {...(pendingChanges || {})};
+            let newPendingChanges = {...(pendingChanges || {})};
             const newPendingDeletions = {...(pendingDeletions || {})};
             const newPendingInsertions = {...(pendingInsertions || {})};
 
             // Partial cleanup - remove only processed changes
             if (joinEdit) {
-                // Per column: a row's other columns may still be waiting.
-                for (const u of written) {
-                    const key = serializePkKey(u.pkVal);
-                    const entry = newPendingChanges[key];
-                    if (!entry) continue;
-                    const changes = {...entry.changes};
-                    delete changes[u.colName];
-                    newPendingChanges[key] = {...entry, changes};
-                }
+                // Per written cell, on every result row that shows its table
+                // row (also the ones outside the selection); what is still
+                // waiting, in the same rows too, stays.
+                newPendingChanges = removeJoinCellCopies(
+                    joinEdit,
+                    newPendingChanges,
+                    joinWriteCells(joinEdit, written),
+                );
             } else {
                 updates.forEach((u) => delete newPendingChanges[serializePkKey(u.pkVal)]);
             }
@@ -5958,11 +5959,33 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const newPendingDeletions = {...(pendingDeletions || {})};
         const newPendingInsertions = {...(pendingInsertions || {})};
 
+        // A join stages an edit on every result row that shows its table row:
+        // rolling it back on one has to roll it back on all of them.
+        const rolledBackCells = joinEdit
+            ? joinWriteCells(
+                  joinEdit,
+                  [...selectedPkSet].flatMap((pk) => {
+                      const entry = newPendingChanges[pk];
+                      return entry
+                          ? Object.entries(entry.changes).map(([colName, newVal]) => ({
+                                pkVal: entry.pkOriginalValue as Record<string, unknown>,
+                                colName,
+                                newVal,
+                            }))
+                          : [];
+                  }),
+              )
+            : null;
+
         // Rollback changes and deletions (for existing rows)
         selectedPkSet.forEach((pk) => {
             delete newPendingChanges[pk];
             delete newPendingDeletions[pk];
         });
+        const rolledBackPending =
+            joinEdit && rolledBackCells
+                ? removeJoinCellCopies(joinEdit, newPendingChanges, rolledBackCells)
+                : newPendingChanges;
 
         // Rollback insertions (for new rows)
         // Insertion rows are displayed AFTER existing rows, so their displayIndex = existingRowCount + insertionIndex
@@ -5977,7 +6000,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         }
 
         const nextPendingChanges =
-            Object.keys(newPendingChanges).length > 0 ? newPendingChanges : undefined;
+            Object.keys(rolledBackPending).length > 0 ? rolledBackPending : undefined;
         const nextPendingDeletions =
             Object.keys(newPendingDeletions).length > 0 ? newPendingDeletions : undefined;
         const nextPendingInsertions =
@@ -6007,7 +6030,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingInsertions: nextPendingInsertions,
             gridHistory: nextGridHistory,
         });
-    }, [activeTab, updateActiveTab, applyToAll, rowIdentity, gridColumnNames]);
+    }, [activeTab, updateActiveTab, applyToAll, rowIdentity, gridColumnNames, joinEdit]);
 
     const applyPendingLocation = useCallback(
         (

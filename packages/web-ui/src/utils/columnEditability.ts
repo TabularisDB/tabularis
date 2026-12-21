@@ -553,6 +553,11 @@ function sameStagedValue(a: unknown, b: unknown): boolean {
     }
 }
 
+/** The table row and column an UPDATE writes: the physical cell, not the alias that shows it. */
+function joinWriteKey({target, pkMap, column}: JoinUpdate): string {
+    return `${(target.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${target.table}${KEY_SEPARATOR}${serializePkKey(pkMap)}${KEY_SEPARATOR}${column}`;
+}
+
 /** Two staged values address the same cell of the same table row. */
 export class JoinUpdateConflictError extends Error {
     constructor(table: string, column: string) {
@@ -605,14 +610,57 @@ export function planJoinUpdates(
     for (const change of changes) {
         const update = resolveJoinChange(model, change);
         if (!update) continue;
-        const {target} = update;
-        // The physical row, not the alias that shows it.
-        const key = `${(target.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${target.table}${KEY_SEPARATOR}${serializePkKey(update.pkMap)}${KEY_SEPARATOR}${update.column}`;
+        const key = joinWriteKey(update);
         const previous = updates.get(key);
         if (previous && !sameStagedValue(previous.newVal, update.newVal)) {
-            throw new JoinUpdateConflictError(target.table, update.column);
+            throw new JoinUpdateConflictError(update.target.table, update.column);
         }
         updates.set(key, update);
     }
     return [...updates.values()];
+}
+
+/** The cells the staged changes write (physical cell to value); the ones the save would drop are left out. */
+export function joinWriteCells(
+    model: JoinEditModel,
+    changes: readonly JoinStagedChange[],
+): Map<string, unknown> {
+    const cells = new Map<string, unknown>();
+    for (const change of changes) {
+        const update = resolveJoinChange(model, change);
+        if (update) cells.set(joinWriteKey(update), update.newVal);
+    }
+    return cells;
+}
+
+/**
+ * `pending` without the staged changes that write one of `cells` with the same
+ * value. A 1:N join stages one edit on every result row that shows the table
+ * row, so clearing one of them (saved, or rolled back) has to clear all of
+ * them. Other edits, also on those rows, stay.
+ */
+export function removeJoinCellCopies<
+    T extends {pkOriginalValue: unknown; changes: Record<string, unknown>},
+>(
+    model: JoinEditModel,
+    pending: Readonly<Record<string, T>>,
+    cells: ReadonlyMap<string, unknown>,
+): Record<string, T> {
+    const next: Record<string, T> = {};
+    for (const [rowKey, entry] of Object.entries(pending)) {
+        const changes = Object.fromEntries(
+            Object.entries(entry.changes).filter(([colName, newVal]) => {
+                const update = resolveJoinChange(model, {
+                    pkVal: entry.pkOriginalValue as Record<string, unknown>,
+                    colName,
+                    newVal,
+                });
+                if (!update) return true;
+                const key = joinWriteKey(update);
+                return !(cells.has(key) && sameStagedValue(cells.get(key), newVal));
+            }),
+        );
+        if (Object.keys(changes).length > 0) next[rowKey] = {...entry, changes};
+    }
+    return next;
 }

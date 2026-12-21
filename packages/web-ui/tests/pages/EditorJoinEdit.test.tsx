@@ -392,4 +392,57 @@ describe('editing a JOIN result in the editor (#690)', () => {
         expect(updates().map(([, args]) => args?.table)).toEqual(['orders']);
         expect(mocks.alert).toHaveBeenCalledWith('editor.joinEditsKept', expect.anything());
     });
+
+    describe('one customer shown on two orders', () => {
+        // Orders 1 and 2 belong to customer 7: the name edit is staged on both rows.
+        const twoOrders = (): Tab => {
+            const identities = [
+                {id: 1, 'id (2)': 7},
+                {id: 2, 'id (2)': 7},
+            ];
+            return {
+                ...joinTab(false),
+                result: {
+                    ...joinResult,
+                    rows: [
+                        [1, '10', 7, 'Ann'],
+                        [2, '20', 7, 'Ann'],
+                    ],
+                },
+                selectedRows: [0],
+                pendingChanges: Object.fromEntries(
+                    identities.map((id) => [
+                        serializePkKey(id),
+                        {pkOriginalValue: id, changes: {name: 'Anna'}},
+                    ]),
+                ),
+            };
+        };
+
+        it('rolls the edit back on both rows when one of them is selected', async () => {
+            mockBackend();
+            render(<Harness initialTabs={[twoOrders()]} />);
+            await waitFor(() =>
+                expect(screen.getByLabelText('editor.rollbackChanges')).toBeEnabled(),
+            );
+
+            fireEvent.click(screen.getByLabelText('editor.rollbackChanges'));
+
+            expect(tab().pendingChanges).toBeUndefined();
+        });
+
+        it('clears the copy on the other row once the selected one is saved', async () => {
+            mockBackend();
+            render(<Harness initialTabs={[twoOrders()]} />);
+            await waitFor(() =>
+                expect(screen.getByLabelText('editor.submitChanges')).toBeEnabled(),
+            );
+
+            fireEvent.click(screen.getByLabelText('editor.submitChanges'));
+            await waitFor(() => expect(updates()).toHaveLength(1));
+
+            expect(updates()[0][1]).toMatchObject({table: 'customers', pkMap: {id: 7}});
+            await waitFor(() => expect(tab().pendingChanges).toBeUndefined());
+        });
+    });
 });

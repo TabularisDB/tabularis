@@ -14,6 +14,8 @@ import {
     isJoinCellLocked,
     isSelectStatement,
     JoinUpdateConflictError,
+    joinWriteCells,
+    removeJoinCellCopies,
     planJoinUpdates,
     resolveJoinChange,
     uniqueColumnLabels,
@@ -855,5 +857,41 @@ describe('resolveJoinChange', () => {
                 newVal: 'x',
             }),
         ).toBeNull();
+    });
+});
+
+describe('removeJoinCellCopies', () => {
+    const model = buildJoinEditModel(joinInput())!;
+    const entry = (id: number, changes: Record<string, unknown>) => ({
+        pkOriginalValue: {id, 'id (2)': 7},
+        changes,
+    });
+    // Orders 1 and 2 belong to customer 7: the name edit is staged on both rows.
+    const pending = {
+        a: entry(1, {name: 'Anna', total: '99'}),
+        b: entry(2, {name: 'Anna'}),
+        c: entry(3, {name: 'Bo'}),
+    };
+
+    it('clears a table row cell on every result row that shows it', () => {
+        const cells = joinWriteCells(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'name', newVal: 'Anna'},
+        ]);
+
+        const next = removeJoinCellCopies(model, pending, cells);
+
+        // The copy on order 2 goes; order 1 keeps the edit nobody wrote (`total`)
+        // and order 3 keeps a different value for the same cell.
+        expect(next).toEqual({a: entry(1, {total: '99'}), c: entry(3, {name: 'Bo'})});
+    });
+
+    it('leaves the input alone and ignores changes the save would drop', () => {
+        const cells = joinWriteCells(model, [
+            {pkVal: {id: 1, 'id (2)': 7}, colName: 'id', newVal: 5},
+        ]);
+
+        expect(cells.size).toBe(0);
+        expect(removeJoinCellCopies(model, pending, cells)).toEqual(pending);
+        expect(pending.a.changes).toEqual({name: 'Anna', total: '99'});
     });
 });
