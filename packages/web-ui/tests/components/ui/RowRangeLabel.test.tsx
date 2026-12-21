@@ -43,11 +43,15 @@ describe('RowRangeLabel', () => {
         );
     });
 
-    it('formats a last partial page of 5,000 rows', () => {
+    it('ends a last partial page at the loaded rows, not the page size', () => {
         const n = (v: number) => v.toLocaleString();
-        expect(text(pg({page: 50, page_size: 100, total_rows: 5000, has_more: false}), 100)).toBe(
-            `editor.rowsRangeOf|${JSON.stringify({from: n(4901), to: n(5000), total: n(5000)})}`,
+        expect(text(pg({page: 50, page_size: 100, total_rows: 4950, has_more: false}), 50)).toBe(
+            `editor.rowsRangeOf|${JSON.stringify({from: n(4901), to: n(4950), total: n(4950)})}`,
         );
+    });
+
+    it('formats a full page of 5,000 rows', () => {
+        const n = (v: number) => v.toLocaleString();
         expect(text(pg({page: 1, page_size: 5000, total_rows: 5000, has_more: false}), 5000)).toBe(
             `editor.rowsRangeOf|${JSON.stringify({from: n(1), to: n(5000), total: n(5000)})}`,
         );
