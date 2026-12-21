@@ -130,6 +130,49 @@ fn only_sidecars_of_dead_processes_on_this_host_are_orphaned() {
     assert!(!orphaned_owner("11", "box", alive));
 }
 
+/// A cached relay without a listener, for the cache rules.
+fn cache(key: &str, owners: &[&str]) -> Arc<AtomicBool> {
+    let stopped = Arc::new(AtomicBool::new(false));
+    relays().lock().unwrap().insert(
+        key.to_string(),
+        CachedRelay {
+            relay: DockerRelay {
+                local_port: 1,
+                stopped: Arc::clone(&stopped),
+            },
+            owners: owners.iter().map(|o| o.to_string()).collect(),
+        },
+    );
+    stopped
+}
+
+#[test]
+fn a_conflicting_target_does_not_reuse_a_cached_relay() {
+    let target = named("tbx-conflict-db");
+    cache(&format!("{}|Exec", target.cache_key()), &[]);
+    let conflicting = DockerTarget {
+        compose_service: Some("other".into()),
+        ..target
+    };
+    let error = ensure_relay(&conflicting, RelayMode::Exec, None).expect_err("conflict");
+    assert!(error.contains("not both"), "{error}");
+}
+
+#[test]
+fn disconnecting_retires_only_relays_it_was_the_last_user_of() {
+    let shared = cache("tbx-release-shared", &["tbx-a", "tbx-b"]);
+    let own = cache("tbx-release-own", &["tbx-a"]);
+    let test_only = cache("tbx-release-test", &[]);
+    release_relays("tbx-a");
+    assert!(!shared.load(Ordering::SeqCst));
+    assert!(own.load(Ordering::SeqCst));
+    assert!(!test_only.load(Ordering::SeqCst));
+    let relays = relays().lock().unwrap();
+    assert!(relays.contains_key("tbx-release-shared"));
+    assert!(!relays.contains_key("tbx-release-own"));
+    assert!(relays.contains_key("tbx-release-test"));
+}
+
 #[test]
 fn first_container_id_skips_blank_lines() {
     assert_eq!(first_container_id("\n  \nabc\ndef\n"), Some("abc".into()));

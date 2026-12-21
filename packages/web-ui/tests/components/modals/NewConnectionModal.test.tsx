@@ -1241,6 +1241,34 @@ describe('NewConnectionModal K8s port defaults', () => {
         expect(k8sMocks.getK8sContexts).not.toHaveBeenCalledWith(undefined);
     });
 
+    it('drops the saved SSH route discovery once kubectl is switched to this machine', async () => {
+        let resolveProfiles: (value: unknown[]) => void = () => {};
+        sshMocks.loadSshConnections.mockReturnValue(
+            new Promise((resolve) => {
+                resolveProfiles = resolve;
+            }),
+        );
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                k8s_enabled: true,
+                k8s_ssh_mode: 'remote',
+                ssh_connection_id: 'bastion',
+                k8s_context: 'ctx',
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'newConnection.k8sKubectlLocal'}));
+        await act(async () => {
+            resolveProfiles([
+                {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+            ]);
+        });
+
+        expect(k8sMocks.getK8sContexts).not.toHaveBeenCalledWith(
+            expect.objectContaining({ssh: expect.anything()}),
+        );
+    });
+
     it('offers kubectl over SSH only to local administrators', async () => {
         localAdmin.mockReturnValue(false);
         try {

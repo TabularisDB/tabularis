@@ -381,6 +381,9 @@ pub fn ensure_relay(
     mode: RelayMode,
     owner: Option<&str>,
 ) -> Result<u16, String> {
+    // The cache key ignores a Compose service next to a container, so a
+    // conflicting target must not reuse a relay.
+    target.validate()?;
     static SWEEP: Once = Once::new();
     SWEEP.call_once(|| {
         std::thread::spawn(remove_orphaned_sidecars);
@@ -422,20 +425,20 @@ pub fn ensure_relay(
     Ok(port)
 }
 
-/// The saved connection `owner` disconnected: stops the relays no other
-/// connection uses, including those left by connection tests, so the local
-/// port does not stay open into the container.
+/// The saved connection `owner` disconnected: stops the relays it was the
+/// last user of, so the local port does not stay open into the container.
+// ponytail: a relay only ever used by connection tests has no owner and
+// lives until shutdown; add per-operation leases if that matters.
 pub fn release_relays(owner: &str) {
     relays()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .retain(|_, cached| {
-            cached.owners.remove(owner);
-            let keep = !cached.owners.is_empty();
-            if !keep {
+            let retire = cached.owners.remove(owner) && cached.owners.is_empty();
+            if retire {
                 cached.relay.stop();
             }
-            keep
+            !retire
         });
 }
 

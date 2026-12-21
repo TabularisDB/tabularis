@@ -217,3 +217,13 @@ fn output_within_kills_a_command_past_its_deadline() {
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(5));
 }
+
+#[test]
+fn output_within_does_not_wait_for_a_left_behind_process_holding_its_output() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "sleep 3 & printf ok"]);
+    let started = Instant::now();
+    let error = output_within(&mut command, Duration::from_millis(500)).expect_err("times out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

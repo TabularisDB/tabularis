@@ -1003,7 +1003,10 @@ export const NewConnectionModal = ({
         );
     }, []);
 
+    // Bumped on every route edit, so discovery started before one is dropped.
+    const k8sDiscoveryGenerationRef = useRef(0);
     const invalidateK8sDiscovery = useCallback(() => {
+        k8sDiscoveryGenerationRef.current += 1;
         invalidateK8sAsync('new-k8s-contexts');
         invalidateK8sAsync('new-k8s-namespaces');
         invalidateK8sAsync('new-k8s-resources');
@@ -2353,21 +2356,27 @@ export const NewConnectionModal = ({
                 // hand the saved one to the first discovery calls.
                 let discoveryOptions: K8sCommandOptions | null = pathOptions;
                 if (params.k8s_enabled && isInlineK8s && params.k8s_ssh_mode) {
+                    const generation = k8sDiscoveryGenerationRef.current;
                     const profiles = await loadSshConnections(client);
                     if (!isCurrentInit()) return;
+                    // The user changed the route while the profiles loaded.
+                    if (generation !== k8sDiscoveryGenerationRef.current) {
+                        discoveryOptions = null;
+                    }
                     const profile = profiles.find((conn) => conn.id === params.ssh_connection_id);
-                    discoveryOptions = profile
-                        ? {
-                              ...pathOptions,
-                              ssh: {
-                                  mode: params.k8s_ssh_mode,
-                                  ssh: sshProfileRequest({
-                                      ...profile,
-                                      user: params.ssh_user?.trim() || profile.user,
-                                  }),
-                              },
-                          }
-                        : null;
+                    discoveryOptions =
+                        profile && discoveryOptions
+                            ? {
+                                  ...pathOptions,
+                                  ssh: {
+                                      mode: params.k8s_ssh_mode,
+                                      ssh: sshProfileRequest({
+                                          ...profile,
+                                          user: params.ssh_user?.trim() || profile.user,
+                                      }),
+                                  },
+                              }
+                            : null;
                 }
                 if (params.k8s_enabled && isInlineK8s && discoveryOptions) {
                     const pathOptions = discoveryOptions;
