@@ -191,11 +191,12 @@ pub(super) fn is_loopback_server(server: &str) -> bool {
             .map_or(authority, |(host, _)| host),
     };
     let host = host.to_ascii_lowercase();
+    // The same rule as Go's proxy exclusion: exact `localhost` and loopback
+    // IPs, IPv4-mapped ones included.
     host == "localhost"
-        || host.ends_with(".localhost")
         || host
             .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
+            .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
 pub(super) fn run_kubectl(

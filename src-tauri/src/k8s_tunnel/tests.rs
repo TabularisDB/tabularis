@@ -298,13 +298,14 @@ mod command_construction_tests {
             "https://127.0.0.1:6443",
             "https://localhost:6443/",
             "https://[::1]:6443",
-            "https://api.localhost",
             "http://127.0.0.2",
+            "https://[::ffff:127.0.0.1]:6443",
         ] {
             assert!(is_loopback_server(server), "{server}");
         }
         for server in [
             "https://10.0.0.1:6443",
+            "https://api.localhost",
             "https://k8s.example.com",
             "",
             "https://[fd00::1]:443",

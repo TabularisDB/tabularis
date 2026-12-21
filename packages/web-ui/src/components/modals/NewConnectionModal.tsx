@@ -1972,11 +1972,11 @@ export const NewConnectionModal = ({
         }
     }, [appliedK8sOptions, formData.k8s_ssh_mode, k8sRouteKey, k8sSshProfile, loadK8sContextsList]);
 
-    // Editing the profile (Manage) can point it at another host: what was
-    // discovered and picked there belongs to the old one.
+    // Editing the profile (Manage) or the user override can point the login
+    // elsewhere: what was discovered and picked there belongs to the old one.
     const k8sSshDestination =
         formData.k8s_ssh_mode && k8sSshProfile
-            ? `${k8sSshProfile.id}|${k8sSshProfile.user}@${k8sSshProfile.host}:${k8sSshProfile.port}`
+            ? `${k8sSshProfile.id}|${formData.ssh_user?.trim() || k8sSshProfile.user}@${k8sSshProfile.host}:${k8sSshProfile.port}`
             : '';
     const previousK8sSshDestination = useRef(k8sSshDestination);
     useEffect(() => {

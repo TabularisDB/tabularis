@@ -1310,6 +1310,38 @@ describe('NewConnectionModal K8s port defaults', () => {
         );
     });
 
+    it('drops the cluster picked through an SSH profile once its user override changes', async () => {
+        sshMocks.loadSshConnections.mockResolvedValue([
+            {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                k8s_enabled: true,
+                k8s_ssh_mode: 'remote',
+                ssh_connection_id: 'bastion',
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        await waitFor(() => expect(k8sMocks.getK8sContexts).toHaveBeenCalled());
+
+        fireEvent.click(screen.getByRole('radio', {name: 'SSH'}));
+        fireEvent.change(await screen.findByPlaceholderText('ops'), {target: {value: 'admin'}});
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await act(async () => {});
+        expect(invoke).not.toHaveBeenCalledWith(
+            'update_connection',
+            expect.objectContaining({
+                params: expect.objectContaining({k8s_context: 'ctx'}),
+            }),
+        );
+    });
+
     it('offers kubectl over SSH only to local administrators', async () => {
         localAdmin.mockReturnValue(false);
         try {
