@@ -71,8 +71,40 @@ export function buildSqlEditPrompt(sql: string, instruction: string, dialect: st
     ].join('\n');
 }
 
+// A fence line: three or more backticks or tildes, then an optional language tag.
+const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})[ \t]*([\w+#.-]*)[ \t]*\r?$/gm;
+// A fenced block on one line, for example "```sql SELECT 1```".
+const ONE_LINE_FENCE = /^```(?:sql[ \t]+)?[ \t]*([^\r\n]*?)[ \t]*```$/i;
+
+/**
+ * Returns the SQL of a model reply.
+ *
+ * Models often put the SQL in a Markdown fence, with a dialect tag or with
+ * prose around it. The text in the fenced blocks is the SQL. Text outside the
+ * blocks is prose and is not returned. A reply with no fence is returned as it is.
+ */
 export function sqlEditResponse(response: string): string {
     const text = response.trim();
-    const fenced = /^```(?:sql)?[ \t]*\r?\n([\s\S]*?)```$/i.exec(text);
-    return (fenced?.[1] ?? text).trim();
+    const oneLine = ONE_LINE_FENCE.exec(text);
+    if (oneLine) return oneLine[1];
+
+    const blocks: string[] = [];
+    let open: {marker: string; end: number} | null = null;
+    for (const line of text.matchAll(FENCE_LINE)) {
+        const [raw, marker, tag] = line;
+        const start = line.index;
+        if (!open) {
+            open = {marker, end: start + raw.length};
+        } else if (marker[0] === open.marker[0] && marker.length >= open.marker.length && !tag) {
+            blocks.push(text.slice(open.end, start));
+            open = null;
+        }
+    }
+    // The reply stopped before the closing fence.
+    if (open) blocks.push(text.slice(open.end));
+    if (!blocks.length) return text;
+    return blocks
+        .map((block) => block.trim())
+        .filter(Boolean)
+        .join('\n\n');
 }
