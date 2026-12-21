@@ -379,4 +379,33 @@ describe('useJoinEditModel', () => {
         await waitFor(() => expect(call).toHaveBeenCalledTimes(4));
         await waitFor(() => expect(hook.current).not.toBeNull());
     });
+
+    it('reads the structures again when editing resumes after a disabled interval', async () => {
+        // While disabled (another tab is active) no schema-changed event is
+        // heard, so what was read before could be stale on return.
+        const {call, client} = makeClient();
+        const res = result();
+        const {result: hook, rerender} = renderHook(
+            ({enabled}) =>
+                useJoinEditModel({
+                    client,
+                    connectionId: 'c1',
+                    enabled,
+                    result: res,
+                    sql: SQL,
+                    viewNames: NO_VIEWS,
+                    contextSchemas: SCOPE,
+                }),
+            {initialProps: {enabled: true}},
+        );
+        await waitFor(() => expect(hook.current).not.toBeNull());
+        expect(call).toHaveBeenCalledTimes(2);
+
+        rerender({enabled: false});
+        expect(hook.current).toBeNull();
+        rerender({enabled: true});
+
+        await waitFor(() => expect(call).toHaveBeenCalledTimes(4));
+        await waitFor(() => expect(hook.current).not.toBeNull());
+    });
 });

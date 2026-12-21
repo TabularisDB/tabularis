@@ -78,6 +78,17 @@ export function useJoinEditModel({
     // discarded.
     const [schemaVersion, setSchemaVersion] = useState(0);
 
+    // While editing is disabled the schema subscription below is off, so a DDL
+    // change in that interval would go unheard. Going disabled starts a new
+    // epoch, part of the scope key: what was read before is not used and is
+    // read again when editing resumes.
+    const [epoch, setEpoch] = useState(0);
+    const [wasEnabled, setWasEnabled] = useState(enabled);
+    if (wasEnabled !== enabled) {
+        setWasEnabled(enabled);
+        if (!enabled) setEpoch((e) => e + 1);
+    }
+
     useEffect(() => {
         if (!enabled || !connectionId) return;
         const unlisten = client
@@ -97,6 +108,7 @@ export function useJoinEditModel({
         schema ?? '',
         database ?? '',
         String(schemaVersion),
+        String(epoch),
     ].join('\u0001');
 
     const tablesToLoad = useMemo(
