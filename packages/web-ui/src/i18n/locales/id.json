@@ -2727,6 +2727,12 @@
       "runAll": "Jalankan Semua",
       "runAllTooltip": "Jalankan semua sel SQL yang aktif sesuai urutan dependensi",
       "runCell": "Jalankan Sel",
+      "connection": {
+        "label": "Koneksi sel",
+        "notebook": "Koneksi notebook",
+        "closed": "{{name}} (tidak terbuka)",
+        "missing": "Koneksi tidak ada"
+      },
       "execution": {
         "runAffected": "Jalankan sel yang terpengaruh",
         "runAbove": "Jalankan sel di atas (tanpa sel ini)",
@@ -2745,6 +2751,8 @@
         "unsupported": "{{cell}}: {{reference}} tidak dapat digunakan: driver koneksi ini tidak mendeklarasikan dialek SQL, sehingga hasil sel tidak dapat ditambahkan ke kuerinya.",
         "outsideRange": "{{cell}} membutuhkan {{prerequisite}}, yang berada di luar sel yang dijalankan dan belum punya hasil terbaru. Jalankan {{prerequisite}} dulu, atau gunakan Jalankan Semua.",
         "guardDenied": "Kueri tidak disetujui.",
+        "connectionMissing": "Koneksi sel ini sudah tidak ada. Pilih koneksi lain untuk sel ini.",
+        "connectionClosed": "Buka koneksi {{name}} untuk menjalankan sel ini.",
         "unconfirmedWrite": "Hasil penulisan tidak dapat dikonfirmasi. Periksa database sebelum menjalankan sel ini lagi.",
         "blockedBy": "diblokir oleh",
         "changed": "dilewati karena diedit, dinonaktifkan, atau dihapus."
@@ -2981,6 +2989,7 @@
           "renameCell": "Nama sel {{n}} diganti",
           "aliasCell": "Alias diubah (sel {{n}})",
           "schemaCell": "Database diganti (sel {{n}})",
+          "connectionCell": "Koneksi diganti (sel {{n}})",
           "chartCell": "Grafik diubah (sel {{n}})",
           "kpiCell": "KPI diubah (sel {{n}})",
           "rowCountCheckCell": "Cek jumlah baris diubah (sel {{n}})",

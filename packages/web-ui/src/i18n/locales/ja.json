@@ -2697,6 +2697,12 @@
       "runAll": "すべて実行",
       "runAllTooltip": "有効な SQL セルを依存関係に従って実行",
       "runCell": "セルを実行",
+      "connection": {
+        "label": "セルの接続",
+        "notebook": "ノートブックの接続",
+        "closed": "{{name}}（未接続）",
+        "missing": "存在しない接続"
+      },
       "execution": {
         "runAffected": "影響を受けるセルを実行",
         "runAbove": "上のセルを実行 (このセルを除く)",
@@ -2715,6 +2721,8 @@
         "unsupported": "{{cell}}: {{reference}} は使えません: この接続のドライバーは SQL 方言を宣言していないため、セルの結果をクエリに追加できません。",
         "outsideRange": "{{cell}} には {{prerequisite}} が必要ですが、実行範囲の外にあり、最新の結果がありません。先に {{prerequisite}} を実行するか、すべて実行を使ってください。",
         "guardDenied": "クエリは承認されませんでした。",
+        "connectionMissing": "このセルの接続は存在しません。セルに別の接続を選択してください。",
+        "connectionClosed": "このセルを実行するには、接続 {{name}} を開いてください。",
         "unconfirmedWrite": "書き込みの結果を確認できませんでした。このセルを再実行する前にデータベースを確認してください。",
         "blockedBy": "をブロックした前提セル:",
         "changed": "は編集、無効化、または削除されたためスキップされました。"
@@ -2951,6 +2959,7 @@
           "renameCell": "セル {{n}} の名前を変更",
           "aliasCell": "エイリアスを変更 (セル {{n}})",
           "schemaCell": "データベースを変更（セル {{n}}）",
+          "connectionCell": "接続を変更（セル {{n}}）",
           "chartCell": "チャートを変更（セル {{n}}）",
           "kpiCell": "KPI を変更（セル {{n}}）",
           "rowCountCheckCell": "行数チェックを変更 (セル {{n}})",

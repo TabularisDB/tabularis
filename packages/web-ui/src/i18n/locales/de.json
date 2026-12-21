@@ -2692,6 +2692,12 @@
       "runAll": "Alle ausführen",
       "runAllTooltip": "Alle aktiven SQL-Zellen in Abhängigkeitsreihenfolge ausführen",
       "runCell": "Zelle ausführen",
+      "connection": {
+        "label": "Zellenverbindung",
+        "notebook": "Notebook-Verbindung",
+        "closed": "{{name}} (nicht geöffnet)",
+        "missing": "Fehlende Verbindung"
+      },
       "execution": {
         "runAffected": "Betroffene Zellen ausführen",
         "runAbove": "Zellen darüber ausführen (ohne diese Zelle)",
@@ -2710,6 +2716,8 @@
         "unsupported": "{{cell}}: {{reference}} kann nicht verwendet werden: Der Treiber dieser Verbindung gibt keinen SQL-Dialekt an, daher kann kein Zellergebnis in seine Abfrage eingefügt werden.",
         "outsideRange": "{{cell}} benötigt {{prerequisite}}, die außerhalb der ausgeführten Zellen liegt und kein aktuelles Ergebnis hat. Führe zuerst {{prerequisite}} aus oder nutze „Alle ausführen“.",
         "guardDenied": "Die Abfrage wurde nicht freigegeben.",
+        "connectionMissing": "Die Verbindung dieser Zelle existiert nicht mehr. Wähle eine andere Verbindung für die Zelle.",
+        "connectionClosed": "Öffne die Verbindung {{name}}, um diese Zelle auszuführen.",
         "unconfirmedWrite": "Das Ergebnis des Schreibvorgangs ist unklar. Prüfe die Datenbank, bevor du diese Zelle erneut ausführst.",
         "blockedBy": "wurde blockiert durch",
         "changed": "wurde übersprungen, weil sie bearbeitet, deaktiviert oder entfernt wurde."
@@ -2946,6 +2954,7 @@
           "renameCell": "Zelle {{n}} umbenannt",
           "aliasCell": "Alias geändert (Zelle {{n}})",
           "schemaCell": "Datenbank geändert (Zelle {{n}})",
+          "connectionCell": "Verbindung geändert (Zelle {{n}})",
           "chartCell": "Diagramm geändert (Zelle {{n}})",
           "kpiCell": "KPI geändert (Zelle {{n}})",
           "rowCountCheckCell": "Zeilenanzahl-Prüfung geändert (Zelle {{n}})",

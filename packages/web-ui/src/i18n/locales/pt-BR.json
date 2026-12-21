@@ -2744,6 +2744,12 @@
       "runAll": "Executar Tudo",
       "runAllTooltip": "Executar todas as células SQL ativadas em ordem de dependência",
       "runCell": "Executar Célula",
+      "connection": {
+        "label": "Conexão da célula",
+        "notebook": "Conexão do notebook",
+        "closed": "{{name}} (não aberta)",
+        "missing": "Conexão inexistente"
+      },
       "execution": {
         "runAffected": "Executar células afetadas",
         "runAbove": "Executar células acima (exceto esta)",
@@ -2762,6 +2768,8 @@
         "unsupported": "{{cell}}: {{reference}} não pode ser usado: o driver desta conexão não declara um dialeto SQL, então o resultado de uma célula não pode ser adicionado à consulta.",
         "outsideRange": "{{cell}} precisa de {{prerequisite}}, que está fora das células em execução e não tem um resultado atual. Execute {{prerequisite}} primeiro ou use Executar Tudo.",
         "guardDenied": "A consulta não foi aprovada.",
+        "connectionMissing": "A conexão desta célula não existe mais. Escolha outra conexão para a célula.",
+        "connectionClosed": "Abra a conexão {{name}} para executar esta célula.",
         "unconfirmedWrite": "Não foi possível confirmar o resultado da gravação. Verifique o banco de dados antes de executar esta célula novamente.",
         "blockedBy": "foi bloqueada por",
         "changed": "foi ignorada porque foi editada, desativada ou removida."
@@ -2999,6 +3007,7 @@
           "renameCell": "Célula {{n}} renomeada",
           "aliasCell": "Alias alterado (célula {{n}})",
           "schemaCell": "Banco de dados alterado (célula {{n}})",
+          "connectionCell": "Conexão alterada (célula {{n}})",
           "chartCell": "Gráfico alterado (célula {{n}})",
           "kpiCell": "KPI alterado (célula {{n}})",
           "rowCountCheckCell": "Verificação de contagem de linhas alterada (célula {{n}})",

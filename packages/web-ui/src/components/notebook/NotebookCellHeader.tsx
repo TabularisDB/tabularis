@@ -27,8 +27,10 @@ import {
 } from 'lucide-react';
 import type {NotebookCellType} from '@/types/notebook';
 import type {AliasChangeCheck} from '@/utils/notebookAlias';
+import type {CellConnectionProblem} from '@/utils/notebookCellConnection';
 import {CellNameAiButton} from './CellNameAiButton';
 import {CellAliasEditor} from './CellAliasEditor';
+import {CellConnectionPicker} from './CellConnectionPicker';
 import {aliasReference} from '@/utils/notebookAlias';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
@@ -60,6 +62,11 @@ interface NotebookCellHeaderProps {
     activeSchema?: string;
     selectedDatabases?: string[];
     onSchemaChange?: (schema: string) => void;
+    /** SQL only: the cell's own connection, absent for the notebook connection. */
+    cellConnectionId?: string;
+    connectionOptions?: ReadonlyArray<{id: string; name: string}>;
+    connectionProblem?: CellConnectionProblem;
+    onConnectionChange?: (connectionId: string) => void;
     dragHandleProps?: {
         onDragStart: (e: React.DragEvent) => void;
         onDragEnd: (e: React.DragEvent) => void;
@@ -159,6 +166,10 @@ export function NotebookCellHeader({
     activeSchema,
     selectedDatabases,
     onSchemaChange,
+    cellConnectionId,
+    connectionOptions,
+    connectionProblem,
+    onConnectionChange,
     dragHandleProps,
     isParallel,
     onToggleParallel,
@@ -371,6 +382,16 @@ export function NotebookCellHeader({
                 {cellContent && (
                     <CellNameAiButton content={cellContent} onNameGenerated={onNameChange} />
                 )}
+                {cellType === 'sql' &&
+                    onConnectionChange &&
+                    (cellConnectionId || !!connectionOptions?.length) && (
+                        <CellConnectionPicker
+                            connectionId={cellConnectionId}
+                            options={connectionOptions ?? []}
+                            problem={connectionProblem}
+                            onChange={onConnectionChange}
+                        />
+                    )}
                 {showDbSelector && (
                     <div className="relative">
                         <button

@@ -155,4 +155,69 @@ describe('useQueryGuards', () => {
         expect(allowed).toBe(true);
         expect(result.current.pending).toBeNull();
     });
+
+    it('checks a target connection instead of its own when one is given', async () => {
+        guardState.connections = [
+            {id: 'dev-id', environment: 'development'},
+            {id: 'prod-id', environment: 'production'},
+        ];
+        const {result} = renderHook(() => useQueryGuards('dev-id'));
+
+        let allowed: boolean | undefined;
+        await act(async () => {
+            allowed = await result.current.guardQuery('DELETE FROM users', undefined, 'prod-id');
+        });
+        // Production replaces the dangerous-query prompt for the target connection.
+        expect(allowed).toBe(true);
+        expect(guardState.guardProduction).toHaveBeenCalledWith('prod-id', 'DELETE FROM users');
+        expect(result.current.pending).toBeNull();
+    });
+
+    it('opens the dangerous-query prompt for a development target of a production owner', async () => {
+        guardState.connections = [
+            {id: 'dev-id', environment: 'development'},
+            {id: 'prod-id', environment: 'production'},
+        ];
+        const {result} = renderHook(() => useQueryGuards('prod-id'));
+
+        let confirmation!: Promise<boolean>;
+        await act(async () => {
+            confirmation = result.current.guardQuery('DROP TABLE users', undefined, 'dev-id');
+            await Promise.resolve();
+        });
+        expect(guardState.guardProduction).toHaveBeenCalledWith('dev-id', 'DROP TABLE users');
+        expect(result.current.pending?.kind).toBe('drop');
+        await act(async () => {
+            result.current.resolve(false);
+            expect(await confirmation).toBe(false);
+        });
+    });
+    it('classifies SQL for a target connection in the dialect of that connection', async () => {
+        guardState.connections = [
+            {id: 'opaque-plugin', environment: 'development', params: {driver: 'opaque-plugin'}},
+            {id: 'mysql-plugin', environment: 'development', params: {driver: 'custom-mysql'}},
+        ];
+        guardState.connectionDataMap = {
+            'opaque-plugin': {capabilities: {}},
+            'mysql-plugin': {capabilities: {sql_dialect: 'mysql'}},
+        };
+        const {result} = renderHook(() => useQueryGuards('opaque-plugin'));
+
+        let confirmation!: Promise<boolean>;
+        await act(async () => {
+            confirmation = result.current.guardQuery(
+                'UPDATE users SET a = 1 # WHERE id = 1',
+                undefined,
+                'mysql-plugin',
+            );
+            await Promise.resolve();
+        });
+
+        // On MySQL, `#` starts a comment: the UPDATE has no WHERE clause.
+        expect(result.current.pending).toMatchObject({kind: 'no-where', count: 1});
+        await act(async () => {
+            result.current.resolve(false);
+            await confirmation;
+        });
+    });
 });

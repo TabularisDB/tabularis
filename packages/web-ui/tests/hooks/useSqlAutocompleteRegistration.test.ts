@@ -180,4 +180,53 @@ describe('useSqlAutocompleteRegistration', () => {
             expect(mockRegisterSqlAutocomplete.mock.calls.length).toBe(callsBefore);
         });
     });
+
+    it('reads an open connection that is not the active one, such as a notebook cell connection', () => {
+        mockUseDatabase.mockReturnValue({
+            activeConnectionId: 'active',
+            tables: [{name: 'ActiveOnly'}],
+            activeDriver: 'postgres',
+            activeSchema: 'public',
+            activeDatabaseName: 'app',
+            activeCapabilities: {...capabilities, schemas: true},
+            schemaDataMap: {},
+            databaseDataMap: {},
+            selectedDatabases: [],
+            connections: [
+                {
+                    id: 'warehouse',
+                    name: 'W',
+                    params: {driver: 'mysql', database: 'dw', read_only: true},
+                },
+            ],
+            connectionDataMap: {
+                warehouse: {
+                    driver: 'mysql',
+                    capabilities,
+                    tables: [{name: 'Facts'}],
+                    activeSchema: null,
+                    databaseName: 'dw',
+                    schemaDataMap: {},
+                    databaseDataMap: {},
+                    nestedDatabaseDataMap: {},
+                    selectedDatabases: [],
+                },
+            },
+        } as unknown as ReturnType<typeof useDatabase>);
+
+        renderHook(() => useSqlAutocompleteRegistration('warehouse', {monaco}), {
+            wrapper: settingsWrapperFor(),
+        });
+
+        expect(mockRegisterSqlAutocomplete).toHaveBeenLastCalledWith(
+            monaco,
+            'warehouse',
+            [{name: 'Facts', schema: 'dw'}],
+            'dw',
+            expect.objectContaining({...capabilities, readonly: true}),
+            expect.any(Object),
+            expect.any(String),
+            'mysql',
+        );
+    });
 });
