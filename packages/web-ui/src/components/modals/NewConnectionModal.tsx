@@ -5487,9 +5487,11 @@ export const NewConnectionModal = ({
                                                     selectedDatabasesState.length === 0 && (
                                                         <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
                                                     )}
-                                                {tab.id === 'general' && sshTabError && (
-                                                    <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
-                                                )}
+                                                {tab.id === 'general' &&
+                                                    sshTabError &&
+                                                    formData.ssh_enabled && (
+                                                        <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-error" />
+                                                    )}
                                             </button>
                                         ))}
                                 </div>
