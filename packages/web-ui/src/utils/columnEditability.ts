@@ -553,9 +553,18 @@ function sameStagedValue(a: unknown, b: unknown): boolean {
     }
 }
 
-/** The table row and column an UPDATE writes: the physical cell, not the alias that shows it. */
-function joinWriteKey({target, pkMap, column}: JoinUpdate): string {
-    return `${(target.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${target.table}${KEY_SEPARATOR}${serializePkKey(pkMap)}${KEY_SEPARATOR}${column}`;
+/** The table row an UPDATE writes: the physical row, not the alias that shows it. */
+export function getJoinRowKey({target, pkMap}: Pick<JoinUpdate, 'target' | 'pkMap'>): string {
+    return `${(target.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${target.table}${KEY_SEPARATOR}${serializePkKey(pkMap)}`;
+}
+
+/** One column of the table row `rowKey` identifies. */
+export function getJoinCellKey(rowKey: string, column: string): string {
+    return `${rowKey}${KEY_SEPARATOR}${column}`;
+}
+
+function joinWriteKey(update: JoinUpdate): string {
+    return getJoinCellKey(getJoinRowKey(update), update.column);
 }
 
 /** Two staged values address the same cell of the same table row. */

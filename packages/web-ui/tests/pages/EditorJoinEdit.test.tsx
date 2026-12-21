@@ -1,6 +1,6 @@
 import {useCallback, useLayoutEffect, useRef, useState, useImperativeHandle, type Ref} from 'react';
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {invoke} from '@tauri-apps/api/core';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
@@ -16,7 +16,17 @@ const mocks = vi.hoisted(() => ({
     alert: vi.fn(),
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
-    capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'},
+    capabilities: {
+        schemas: true,
+        sql_dialect: 'postgresql',
+        identifier_quote: '"',
+        optimistic_concurrency: true,
+    },
+    // The edit handler the grid gets, to stage a cell the way typing does.
+    onPendingChange: undefined as
+        ((pkVal: unknown, colName: string, value: unknown) => void) | undefined,
+    // Set once the grid can edit the JOIN result.
+    joinEdit: undefined as unknown,
     t: (key: string, options?: Record<string, unknown>) =>
         key === 'toolbar.autoRefresh.failed'
             ? String(options?.error)
@@ -179,10 +189,14 @@ vi.mock('@/components/ui/DataGrid', () => ({
         ref,
         data,
         onEditingChange,
+        onPendingChange,
+        joinEdit,
     }: {
         ref: Ref<DataGridCommandTarget>;
         data: unknown[][];
         onEditingChange?: (editing: boolean) => void;
+        onPendingChange?: (pkVal: unknown, colName: string, value: unknown) => void;
+        joinEdit?: unknown;
     }) {
         useImperativeHandle(
             ref,
@@ -195,7 +209,9 @@ vi.mock('@/components/ui/DataGrid', () => ({
         );
         useLayoutEffect(() => {
             onEditingChange?.(false);
-        }, [onEditingChange]);
+            mocks.onPendingChange = onPendingChange;
+            mocks.joinEdit = joinEdit;
+        }, [onEditingChange, onPendingChange, joinEdit]);
         return (
             <div data-testid="grid">
                 <span>{JSON.stringify(data)}</span>
@@ -330,6 +346,7 @@ describe('editing a JOIN result in the editor (#690)', () => {
         mocks.noop.mockClear();
         mocks.alert.mockClear();
         mocks.shortcut = '';
+        mocks.joinEdit = undefined;
         vi.mocked(invoke).mockReset();
     });
 
@@ -499,6 +516,193 @@ describe('editing a JOIN result in the editor (#690)', () => {
 
             expect(updates()[0][1]).toMatchObject({table: 'customers', pkMap: {id: 7}});
             await waitFor(() => expect(tab().pendingChanges).toBeUndefined());
+        });
+    });
+
+    describe('with a row that changed on the server (#1718)', () => {
+        // Orders 1 and 2 belong to customer 7. The server says Ann is now Annie.
+        const rows = [
+            [1, '10', 7, 'Ann'],
+            [2, '20', 7, 'Ann'],
+        ];
+        const first = {id: 1, 'id (2)': 7};
+        const second = {id: 2, 'id (2)': 7};
+        const loaded = (): Tab => ({...joinTab(false), result: {...joinResult, rows}});
+        const serverRows: Record<string, QueryResult> = {
+            orders: {columns: ['id', 'total'], rows: [[1, '10']], affected_rows: 0},
+            customers: {columns: ['id', 'name'], rows: [[7, 'Annie']], affected_rows: 0},
+        };
+        const queries = () =>
+            vi
+                .mocked(invoke)
+                .mock.calls.filter(([command]) => command === 'execute_query')
+                .map(([, args]) => String((args as Record<string, unknown>).query));
+
+        // An UPDATE of a customer that expects the old name matches no row.
+        function mockServer() {
+            vi.mocked(invoke).mockImplementation((command, args) => {
+                const params = args as Record<string, unknown>;
+                if (command === 'get_columns') {
+                    return Promise.resolve(STRUCTURES[params.tableName as string]);
+                }
+                if (command === 'execute_query') {
+                    const table = /^SELECT \* FROM "public"\."(\w+)" WHERE/.exec(
+                        String(params.query),
+                    )?.[1];
+                    if (table) return Promise.resolve(serverRows[table]);
+                    return Promise.resolve({
+                        ...joinResult,
+                        rows: rows.map(([id, total, customer]) => [id, total, customer, 'Annie']),
+                    });
+                }
+                if (command === 'update_record') {
+                    const expected = params.expectedValues as Record<string, unknown> | undefined;
+                    return Promise.resolve(expected?.name === 'Ann' ? 0 : 1);
+                }
+                return Promise.resolve([]);
+            });
+        }
+
+        // Renames the customer on its first row, which stages it on both.
+        async function stageName(initialTab = loaded()) {
+            mockServer();
+            render(<Harness initialTabs={[initialTab]} />);
+            await waitFor(() => expect(mocks.joinEdit).toBeDefined());
+            act(() => mocks.onPendingChange?.(first, 'name', 'Anna'));
+            expect(Object.keys(tab().pendingOriginalValues ?? {})).toHaveLength(2);
+        }
+
+        async function stageAndSubmit() {
+            await stageName();
+            act(() => mocks.onPendingChange?.(first, 'total', '99'));
+            expect(tab().pendingOriginalValues).toEqual({
+                [serializePkKey(first)]: {name: 'Ann', total: '10'},
+                [serializePkKey(second)]: {name: 'Ann'},
+            });
+            fireEvent.click(screen.getByLabelText('editor.submitChanges'));
+            await waitFor(() =>
+                expect(screen.getByText('dataGrid.conflict.title')).toBeInTheDocument(),
+            );
+        }
+        const resolveWith = async (choice: string) => {
+            fireEvent.click(screen.getByText(`dataGrid.conflict.${choice}`));
+            await act(async () => {
+                fireEvent.click(screen.getByText('dataGrid.conflict.applyResolutions'));
+            });
+        };
+
+        afterEach(() => {
+            mocks.capabilities.optimistic_concurrency = true;
+            mocks.capabilities.sql_dialect = 'postgresql';
+        });
+
+        it('saves the other table and shows one conflict for the shared row', async () => {
+            await stageAndSubmit();
+
+            const byTable = Object.fromEntries(
+                updates().map(([, args]) => [(args as Record<string, unknown>).table, args]),
+            );
+            expect(updates()).toHaveLength(2);
+            expect(byTable.orders).toMatchObject({
+                pkMap: {id: 1},
+                colName: 'total',
+                expectedValues: {total: '10'},
+            });
+            expect(byTable.customers).toMatchObject({
+                pkMap: {id: 7},
+                colName: 'name',
+                expectedValues: {name: 'Ann'},
+            });
+            expect(screen.getAllByText('customers: id = 7')).toHaveLength(1);
+            expect(screen.getByText('Annie')).toBeInTheDocument();
+            expect(queries()).toContain(
+                'SELECT * FROM "public"."customers" WHERE "id" = 7 LIMIT 1',
+            );
+            // The order is saved; the name stays pending on both of its rows.
+            expect(tab().pendingChanges).toEqual({
+                [serializePkKey(first)]: {pkOriginalValue: first, changes: {name: 'Anna'}},
+                [serializePkKey(second)]: {pkOriginalValue: second, changes: {name: 'Anna'}},
+            });
+            expect(tab().pendingOriginalValues).toEqual({
+                [serializePkKey(first)]: {name: 'Ann'},
+                [serializePkKey(second)]: {name: 'Ann'},
+            });
+        });
+
+        it('overwrites the row in its own table and clears both copies', async () => {
+            await stageAndSubmit();
+            vi.mocked(invoke).mockClear();
+            await resolveWith('overwriteAll');
+
+            await waitFor(() => expect(tab().pendingChanges).toBeUndefined());
+            expect(updates()).toHaveLength(1);
+            expect(updates()[0][1]).toMatchObject({
+                table: 'customers',
+                pkMap: {id: 7},
+                colName: 'name',
+                newVal: 'Anna',
+            });
+            expect(updates()[0][1]).not.toHaveProperty('expectedValues');
+            expect(tab().pendingOriginalValues).toBeUndefined();
+        });
+
+        it('discards the edit on both copies without writing', async () => {
+            await stageAndSubmit();
+            vi.mocked(invoke).mockClear();
+            await resolveWith('discardAll');
+
+            await waitFor(() => expect(tab().pendingChanges).toBeUndefined());
+            expect(tab().pendingOriginalValues).toBeUndefined();
+            expect(updates()).toHaveLength(0);
+        });
+
+        it('still expects the value the edit started from after Skip and a refresh', async () => {
+            await stageAndSubmit();
+            await resolveWith('skipAll');
+            await waitFor(() => expect(tab().result?.rows[0][3]).toBe('Annie'));
+            vi.mocked(invoke).mockClear();
+
+            await waitFor(() => {
+                fireEvent.click(screen.getByLabelText('editor.submitChanges'));
+                expect(updates()).toHaveLength(1);
+            });
+            expect(updates()[0][1]).toMatchObject({
+                table: 'customers',
+                expectedValues: {name: 'Ann'},
+            });
+        });
+
+        it('forgets the loaded values of both copies when the edit is reverted', async () => {
+            await stageName();
+            act(() => mocks.onPendingChange?.(second, 'name', undefined));
+
+            expect(tab().pendingChanges).toBeUndefined();
+            expect(tab().pendingOriginalValues).toBeUndefined();
+        });
+
+        it('forgets them on the copy outside the selection too on rollback', async () => {
+            await stageName({...loaded(), selectedRows: [0]});
+            fireEvent.click(screen.getByLabelText('editor.rollbackChanges'));
+
+            expect(tab().pendingChanges).toBeUndefined();
+            expect(tab().pendingOriginalValues).toBeUndefined();
+        });
+
+        it('reads the source row first when the driver has no conflict check', async () => {
+            mocks.capabilities.optimistic_concurrency = false;
+            mocks.capabilities.sql_dialect = 'postgres';
+            await stageAndSubmit();
+
+            expect(queries()).toEqual(
+                expect.arrayContaining([
+                    'SELECT * FROM "public"."orders" WHERE "id" = 1 LIMIT 1',
+                    'SELECT * FROM "public"."customers" WHERE "id" = 7 LIMIT 1',
+                ]),
+            );
+            // Only the untouched order is written.
+            expect(updates().map(([, args]) => (args as Record<string, unknown>).table)).toEqual([
+                'orders',
+            ]);
         });
     });
 });

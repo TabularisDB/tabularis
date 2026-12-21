@@ -1711,7 +1711,7 @@ If the field is missing the origin of every column is unknown and the result sta
 - keeps views, CTEs and derived tables, `UNION`/`INTERSECT`/`EXCEPT` results, and tables outside the query's schema read-only (MySQL reports a CTE as its base table with the CTE name as `table_alias`, so the host checks the statement as well);
 - treats a table that appears twice in the query as ambiguous, and keeps its columns read-only, unless the driver reports `table_alias` for it;
 - keeps a cell read-only in a row where its table's primary key is `NULL` (a `LEFT JOIN` without a match);
-- writes through the normal `update_record` RPC, one call per table row and column, and never inserts or deletes rows in such a result.
+- writes through the normal `update_record` RPC, one call per table row and column (with `expected_values` when the driver declares `optimistic_concurrency`, as for a single table), and never inserts or deletes rows in such a result.
 
 Locked columns show a lock icon in the result header with the reason. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 

@@ -42,14 +42,18 @@ import {
     findSiblingRowIdentities,
     isJoinCellLocked,
     JoinUpdateConflictError,
-    type JoinStagedChange,
     joinWriteCells,
-    planJoinUpdates,
     removeJoinCellCopies,
     resolveJoinChange,
     type JoinEditGridBinding,
     type JoinEditModel,
 } from '@/utils/columnEditability';
+import {
+    getJoinRowCells,
+    planJoinTableSaves,
+    type JoinStagedEdit,
+    type TableRowSaves,
+} from '@/utils/joinEditSaves';
 import {useJoinEditModel} from '@/hooks/useJoinEditModel';
 import {
     createGridHistory,
@@ -71,6 +75,8 @@ import {
     buildRowOriginalValues,
     buildSelectRowByPkSql,
     capturePendingOriginalValue,
+    capturePendingOriginalValueCopies,
+    keepPendingOriginalValues,
     mergeConflictOriginals,
     releasePendingOriginalValue,
     saveGridEditsWithConflictHandling,
@@ -78,6 +84,7 @@ import {
     type PendingRowSaveInput,
     type RowConflictResolution,
     type RowEditConflict,
+    type SaveGridEditsBatchResult,
 } from '@/utils/gridConflicts';
 import {
     getTableDataChangeScope,
@@ -562,6 +569,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         schema?: string;
         database?: string;
         isKeyless: boolean;
+        /** Set for a JOIN result, whose conflicts are rows of its source tables. */
+        joinModel?: JoinEditModel;
         savedCount: number;
         conflicts: RowEditConflict[];
         busy: boolean;
@@ -4768,14 +4777,28 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     currentTab.result &&
                     joinState.sources === currentTab.result.column_sources
                 ) {
-                    for (const sibling of findSiblingRowIdentities(
+                    const pkObj = pkVal as Record<string, unknown>;
+                    const siblings = findSiblingRowIdentities(
                         joinState.model,
                         currentTab.result.rows,
-                        pkVal as Record<string, unknown>,
+                        pkObj,
                         colName,
-                    )) {
-                        stage(sibling);
-                    }
+                    );
+                    siblings.forEach(stage);
+                    nextOriginals =
+                        value === undefined
+                            ? keepPendingOriginalValues(nextOriginals, next)
+                            : capturePendingOriginalValueCopies(nextOriginals, {
+                                  rowKeys: [pkObj, ...siblings].map(serializePkKey),
+                                  pkVal: pkObj,
+                                  colName,
+                                  // By grid label: the driver's names can repeat.
+                                  result: {
+                                      columns: joinState.model.gridColumns,
+                                      rows: currentTab.result.rows,
+                                  },
+                                  keyColumns: joinState.model.pkLabels,
+                              });
                 } else {
                     const pkObj = pkVal as Record<string, unknown>;
                     const pkKey = serializePkKey(pkObj);
@@ -5445,8 +5468,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         if (hasPkColumns && pkColumns && pendingChanges) {
             const loadedRowByKey = new Map<string, unknown[]>();
+            const resultColumns = gridColumnNames ?? [];
             if (activeTab.result) {
-                const pkIndices = pkColumns.map((c) => activeTab.result!.columns.indexOf(c));
+                const pkIndices = pkColumns.map((c) => resultColumns.indexOf(c));
                 if (pkIndices.every((i) => i !== -1)) {
                     for (const row of activeTab.result.rows) {
                         const key = serializePkKey(buildPkMap(pkColumns, row, pkIndices));
@@ -5471,11 +5495,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const originalValues = cachedOriginals
                     ? cachedOriginals
                     : loadedRow && activeTab.result
-                      ? buildRowOriginalValues(
-                            activeTab.result.columns,
-                            loadedRow,
-                            Object.keys(changes),
-                        )
+                      ? buildRowOriginalValues(resultColumns, loadedRow, Object.keys(changes))
                       : {};
                 pendingRowUpdates.push({
                     rowKey,
@@ -5582,6 +5602,31 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         updateActiveTab({isLoading: true});
 
         try {
+            const joinEdits: JoinStagedEdit[] = joinEdit
+                ? pendingRowUpdates.flatMap(({pkVal, changes, originalValues}) =>
+                      Object.entries(changes).map(([colName, newVal]) => ({
+                          pkVal,
+                          colName,
+                          newVal,
+                          originalValue: originalValues[colName],
+                      })),
+                  )
+                : [];
+            // A join result shows rows of several tables: they are saved table by
+            // table, and the copies of a row that a 1:N join repeats once. Planned
+            // before anything is written, because it throws on contradicting edits.
+            const tableSaves: TableRowSaves[] = joinEdit
+                ? planJoinTableSaves(joinEdit, joinEdits)
+                : pendingRowUpdates.length > 0
+                  ? [
+                        {
+                            table: activeTable,
+                            columnsMeta: activeTab.columnMetadata,
+                            rows: pendingRowUpdates,
+                        },
+                    ]
+                  : [];
+
             const promises = [];
 
             // Deletions
@@ -5641,32 +5686,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }
             }
 
-            // A join save: one UPDATE per table row and column, so the copies of a
-            // row that a 1:N join repeats are written once.
-            const joinChanges: JoinStagedChange[] = joinEdit
-                ? pendingRowUpdates.flatMap(({pkVal, changes}) =>
-                      Object.entries(changes).map(([colName, newVal]) => ({
-                          pkVal,
-                          colName,
-                          newVal,
-                      })),
-                  )
-                : [];
-            if (joinEdit) {
-                promises.push(
-                    ...planJoinUpdates(joinEdit, joinChanges).map((u) =>
-                        client.call('update_record', {
-                            connectionId: activeConnectionId,
-                            table: u.target.table,
-                            pkMap: u.pkMap,
-                            colName: u.column,
-                            newVal: u.newVal,
-                            ...dataChangeScope,
-                        }),
-                    ),
-                );
-            }
-
             // Insertions
             if (insertions.length > 0) {
                 promises.push(
@@ -5684,10 +5703,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             await Promise.all(promises);
 
             const inspectServerRow = async (
+                table: string,
                 pkVal: Record<string, unknown>,
             ): Promise<InspectedServerRow | null> => {
                 const sql = buildSelectRowByPkSql(
-                    activeTable,
+                    table,
                     pkVal,
                     activeCapabilities ?? activeDriver ?? undefined,
                     dataChangeScope.schema,
@@ -5711,36 +5731,43 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }
             };
 
-            const batchResult =
-                pendingRowUpdates.length > 0 && !joinEdit
-                    ? await saveGridEditsWithConflictHandling({
-                          rows: pendingRowUpdates,
-                          isKeyless,
-                          capabilities: activeCapabilities,
-                          columnsMeta: activeTab.columnMetadata,
-                          runUpdate: (step) =>
-                              client.call('update_record', {
-                                  connectionId: activeConnectionId,
-                                  table: activeTable,
-                                  pkMap: step.pkMap,
-                                  colName: step.colName,
-                                  newVal: step.newVal,
-                                  ...(step.expectedValues
-                                      ? {expectedValues: step.expectedValues}
-                                      : {}),
-                                  ...dataChangeScope,
-                              }),
-                          inspectRow: inspectServerRow,
-                      })
-                    : {savedRowKeys: [], conflicts: [], errors: []};
+            const batchResult: SaveGridEditsBatchResult = {
+                savedRowKeys: [],
+                conflicts: [],
+                errors: [],
+            };
+            for (const {table, columnsMeta, rows} of tableSaves) {
+                const saved = await saveGridEditsWithConflictHandling({
+                    rows,
+                    isKeyless,
+                    capabilities: activeCapabilities,
+                    columnsMeta,
+                    runUpdate: (step) =>
+                        client.call('update_record', {
+                            connectionId: activeConnectionId,
+                            table,
+                            pkMap: step.pkMap,
+                            colName: step.colName,
+                            newVal: step.newVal,
+                            ...(step.expectedValues ? {expectedValues: step.expectedValues} : {}),
+                            ...dataChangeScope,
+                        }),
+                    inspectRow: (pkVal) => inspectServerRow(table, pkVal),
+                });
+                batchResult.savedRowKeys.push(...saved.savedRowKeys);
+                batchResult.conflicts.push(
+                    ...(joinEdit
+                        ? saved.conflicts.map((conflict) => ({...conflict, table}))
+                        : saved.conflicts),
+                );
+                batchResult.errors.push(...saved.errors);
+            }
 
             // A join save drops what its model can't write (a table whose
             // structure could not be read again, a row with no key): that
             // stays pending instead of vanishing with the refresh.
-            const written = joinEdit
-                ? joinChanges.filter((change) => resolveJoinChange(joinEdit, change))
-                : [];
-            const keptCount = joinChanges.length - written.length;
+            const hasKeptEdits =
+                !!joinEdit && joinEdits.some((edit) => !resolveJoinChange(joinEdit, edit));
 
             // Remove processed changes from state; keep conflicting or errored rows pending
             let newPendingChanges = {...(pendingChanges || {})};
@@ -5749,19 +5776,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             let nextOriginals = tabOriginals;
 
             if (joinEdit) {
-                // Per written cell, on every result row that shows its table
-                // row (also the ones outside the selection); what is still
-                // waiting, in the same rows too, stays.
+                // Per saved cell, on every result row that shows its table row
+                // (also the ones outside the selection); what is still waiting,
+                // in the same rows too, stays, with the values it was loaded with.
+                const savedKeys = new Set(batchResult.savedRowKeys);
                 newPendingChanges = removeJoinCellCopies(
                     joinEdit,
                     newPendingChanges,
-                    joinWriteCells(joinEdit, written),
+                    getJoinRowCells(
+                        tableSaves
+                            .flatMap(({rows}) => rows)
+                            .filter(({rowKey}) => savedKeys.has(rowKey)),
+                    ),
                 );
+                const usedOriginals = {...nextOriginals};
+                for (const {rowKey, originalValues} of pendingRowUpdates) {
+                    usedOriginals[rowKey] = {...originalValues, ...usedOriginals[rowKey]};
+                }
+                nextOriginals = keepPendingOriginalValues(usedOriginals, newPendingChanges);
+            } else {
+                batchResult.savedRowKeys.forEach((rowKey) => {
+                    delete newPendingChanges[rowKey];
+                    nextOriginals = releasePendingOriginalValue(nextOriginals, rowKey);
+                });
             }
-            batchResult.savedRowKeys.forEach((rowKey) => {
-                delete newPendingChanges[rowKey];
-                nextOriginals = releasePendingOriginalValue(nextOriginals, rowKey);
-            });
             deletions.forEach((d) => {
                 const key = serializePkKey(d as Record<string, unknown>);
                 delete newPendingDeletions[key];
@@ -5785,22 +5823,28 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const remainingInsertions =
                 Object.keys(newPendingInsertions).length > 0 ? newPendingInsertions : undefined;
 
+            // One alert: a second one would replace the first.
+            const notices: string[] = [];
             if (batchResult.errors.length > 0) {
-                showAlert(
+                notices.push(
                     t('dataGrid.updateFailed') +
                         batchResult.errors.map((err) => err.message).join('; '),
-                    {
-                        title: t('common.error'),
-                        kind: 'error',
-                    },
                 );
+            }
+            if (hasKeptEdits) notices.push(t('editor.joinEditsKept'));
+            if (notices.length > 0) {
+                showAlert(notices.join('\n'), {
+                    title: t('common.error'),
+                    kind: batchResult.errors.length > 0 ? 'error' : 'warning',
+                });
             }
 
             if (batchResult.conflicts.length > 0) {
-                const remainingOriginals = mergeConflictOriginals(
-                    nextOriginals,
-                    batchResult.conflicts,
-                );
+                // A join's conflicts name table rows, not grid rows, and its
+                // originals are already complete.
+                const remainingOriginals = joinEdit
+                    ? nextOriginals
+                    : mergeConflictOriginals(nextOriginals, batchResult.conflicts);
                 updateTab(activeTab.id, {
                     isLoading: false,
                     pendingChanges: remainingChanges,
@@ -5817,6 +5861,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     schema: dataChangeScope.schema,
                     database: dataChangeScope.database,
                     isKeyless,
+                    joinModel: joinEdit ?? undefined,
                     savedCount:
                         batchResult.savedRowKeys.length + deletions.length + insertions.length,
                     conflicts: batchResult.conflicts,
@@ -5833,12 +5878,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // them together and fail as a single prepared statement. The tab id
             // keeps the refresh on the tab that submitted, even if the user
             // switched tabs while the writes ran.
-            if (keptCount > 0) {
-                showAlert(t('editor.joinEditsKept'), {
-                    title: t('common.error'),
-                    kind: 'warning',
-                });
-            }
             runQuery(undefined, activeTab.page, activeTab.id, {
                 preservePendingChanges: {
                     pendingChanges: remainingChanges,
@@ -5875,6 +5914,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         showAlert,
         rowIdentity,
         joinEdit,
+        gridColumnNames,
         guardProductionWrite,
         updateTab,
         activeDriver,
@@ -5905,10 +5945,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     };
                 }
                 let nextOriginals = targetTab.pendingOriginalValues;
-                const nextPending = {...(targetTab.pendingChanges || {})};
-                for (const key of clearedRowKeys) {
-                    delete nextPending[key];
-                    nextOriginals = releasePendingOriginalValue(nextOriginals, key);
+                let nextPending = {...(targetTab.pendingChanges || {})};
+                if (state.joinModel) {
+                    // A conflict is a table row: clear it on every result row.
+                    nextPending = removeJoinCellCopies(
+                        state.joinModel,
+                        nextPending,
+                        getJoinRowCells(
+                            state.conflicts
+                                .filter(({rowKey}) => clearedRowKeys.has(rowKey))
+                                .map(({rowKey, allChanges}) => ({rowKey, changes: allChanges})),
+                        ),
+                    );
+                    nextOriginals = keepPendingOriginalValues(nextOriginals, nextPending);
+                } else {
+                    for (const key of clearedRowKeys) {
+                        delete nextPending[key];
+                        nextOriginals = releasePendingOriginalValue(nextOriginals, key);
+                    }
                 }
                 const remainingChanges =
                     Object.keys(nextPending).length > 0 ? nextPending : undefined;
@@ -5938,7 +5992,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         for (const step of steps) {
                             const affected = await client.call('update_record', {
                                 connectionId: state.connectionId,
-                                table: state.tableName,
+                                table: conflict.table ?? state.tableName,
                                 pkMap: step.pkMap,
                                 colName: step.colName,
                                 newVal: step.newVal,
@@ -6294,6 +6348,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             joinEdit && rolledBackCells
                 ? removeJoinCellCopies(joinEdit, newPendingChanges, rolledBackCells)
                 : newPendingChanges;
+        if (joinEdit) {
+            nextOriginals = keepPendingOriginalValues(nextOriginals, rolledBackPending);
+        }
 
         // Rollback insertions (for new rows)
         // Insertion rows are displayed AFTER existing rows, so their displayIndex = existingRowCount + insertionIndex
