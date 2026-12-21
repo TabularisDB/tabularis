@@ -449,6 +449,63 @@ mod row_modes {
         );
     }
 
+    /// `items` with a nullable `price`, and an import of (org, code, price)
+    /// that leaves out `name`, which is NOT NULL without a default (#1916).
+    async fn import_without_name(
+        mode: RowMode,
+        codes: [&str; 2],
+    ) -> (
+        Result<ClipboardImportResult, String>,
+        Vec<(String, String)>,
+        i64,
+    ) {
+        let (params, _file) = items().await;
+        crate::drivers::sqlite::execute_in_transaction(
+            &params,
+            &["ALTER TABLE items ADD COLUMN price INTEGER".into()],
+        )
+        .await
+        .unwrap();
+        let rows = codes.map(|code| [Some("1"), Some(code), Some("5")]);
+        let mut req = import(mode, rows.to_vec());
+        req.columns[2] = column("price", "INTEGER");
+        let result = run(&params, &req).await;
+        let priced = crate::drivers::sqlite::execute_query(
+            &params,
+            "SELECT COUNT(*) FROM items WHERE price = 5",
+            None,
+            1,
+        )
+        .await
+        .unwrap();
+        let priced = priced.rows[0][0].as_i64().unwrap();
+        (result, table(&params).await, priced)
+    }
+
+    #[tokio::test]
+    async fn existing_rows_are_written_without_a_value_for_a_required_column() {
+        let old = pairs(&[("a", "Old A"), ("c", "Old C")]);
+
+        let (result, rows, priced) = import_without_name(RowMode::Skip, ["a", "c"]).await;
+        assert_eq!(counts(&result.unwrap()), (0, 0, 2));
+        assert_eq!((rows, priced), (old.clone(), 0));
+
+        let (result, rows, priced) = import_without_name(RowMode::Upsert, ["a", "c"]).await;
+        assert_eq!(counts(&result.unwrap()), (0, 2, 0));
+        assert_eq!((rows, priced), (old, 2));
+    }
+
+    #[tokio::test]
+    async fn a_new_row_without_a_required_column_fails_the_whole_batch() {
+        for mode in [RowMode::Skip, RowMode::Upsert] {
+            let (result, rows, priced) = import_without_name(mode, ["a", "b"]).await;
+            let error = result.unwrap_err();
+            assert!(error.contains("NOT NULL"), "{mode:?}: {error}");
+            assert_eq!(rows, pairs(&[("a", "Old A"), ("c", "Old C")]), "{mode:?}");
+            assert_eq!(priced, 0, "{mode:?}");
+        }
+    }
+
     /// The update-then-insert statements that drivers without a native upsert
     /// get, run on SQLite: the same rows come out as with ON CONFLICT.
     #[tokio::test]
