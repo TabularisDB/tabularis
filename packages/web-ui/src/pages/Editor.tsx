@@ -4689,12 +4689,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Functional update: rapid successive calls (e.g. a multi-cell paste)
             // must each see the previous call's result, not a stale snapshot.
             updateTab(tabId, (currentTab) => {
-                const stage = (
-                    pending: NonNullable<Tab['pendingChanges']>,
-                    identity: unknown,
-                ): NonNullable<Tab['pendingChanges']> => {
+                // One private copy for the whole edit: each row it stages (the
+                // siblings of a 1:N join can be many) changes it in place.
+                const next: NonNullable<Tab['pendingChanges']> = {
+                    ...currentTab.pendingChanges,
+                };
+                const stage = (identity: unknown) => {
                     const pkKey = serializePkKey(identity as Record<string, unknown>);
-                    const rowEntry = pending[pkKey] || {
+                    const rowEntry = next[pkKey] || {
                         pkOriginalValue: identity,
                         changes: {},
                     };
@@ -4702,8 +4704,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     // Computed properties preserve column names such as __proto__.
                     const newChanges = {...rowEntry.changes, [colName]: value};
                     if (value === undefined) delete newChanges[colName];
-
-                    const next = {...pending};
 
                     // If no changes left for this row, remove the row entry
                     if (Object.keys(newChanges).length === 0) {
@@ -4714,10 +4714,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             changes: newChanges,
                         };
                     }
-                    return next;
                 };
 
-                let newPending = stage(currentTab.pendingChanges || {}, pkVal);
+                stage(pkVal);
 
                 // A 1:N join shows the same table row on several result rows:
                 // stage the edit on every copy, so they all show the pending
@@ -4734,12 +4733,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         pkVal as Record<string, unknown>,
                         colName,
                     )) {
-                        newPending = stage(newPending, sibling);
+                        stage(sibling);
                     }
                 }
 
-                const nextPendingChanges =
-                    Object.keys(newPending).length === 0 ? undefined : newPending;
+                const nextPendingChanges = Object.keys(next).length === 0 ? undefined : next;
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
