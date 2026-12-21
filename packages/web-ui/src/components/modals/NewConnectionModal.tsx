@@ -785,10 +785,30 @@ export const NewConnectionModal = ({
     );
     const needsHost =
         !usesSocket && !(dockerTargetResolves && !formData.k8s_enabled && !formData.ssm_enabled);
-    // Detected containers belong to the login they were listed with.
+    // Detected containers belong to the login they were listed with, including
+    // a saved profile's host, which Manage can change under the same id.
+    const dockerSshProfile =
+        sshMode === 'existing'
+            ? sshConnections.find((conn) => conn.id === formData.ssh_connection_id)
+            : undefined;
     const dockerDetectSource = formData.ssh_enabled
-        ? `${sshMode}|${formData.ssh_connection_id ?? ''}|${formData.ssh_user ?? ''}@${formData.ssh_host ?? ''}:${formData.ssh_port ?? ''}`
+        ? JSON.stringify([
+              sshMode,
+              formData.ssh_connection_id,
+              dockerSshProfile?.user,
+              dockerSshProfile?.host,
+              dockerSshProfile?.port,
+              formData.ssh_user,
+              formData.ssh_host,
+              formData.ssh_port,
+          ])
         : 'local';
+    // Both selectors set: the backend refuses the target, so Test and Save stop here.
+    const dockerSelectorConflict =
+        !formData.k8s_enabled &&
+        !formData.ssm_enabled &&
+        !!formData.docker_container?.trim() &&
+        !!formData.docker_compose_service?.trim();
     const dockerDetect =
         dockerDetectState.status !== 'idle' && dockerDetectState.source !== dockerDetectSource
             ? ({status: 'idle'} as const)
@@ -1011,12 +1031,19 @@ export const NewConnectionModal = ({
     const k8sSshProfile = formData.k8s_ssh_mode
         ? sshConnections.find((conn) => conn.id === formData.ssh_connection_id)
         : undefined;
+    // Same login as the tunnel: a nonblank user override wins over the profile's.
     const k8sSshRoute = useMemo<K8sSshRoute | undefined>(
         () =>
             formData.k8s_ssh_mode && k8sSshProfile
-                ? {mode: formData.k8s_ssh_mode, ssh: sshProfileRequest(k8sSshProfile)}
+                ? {
+                      mode: formData.k8s_ssh_mode,
+                      ssh: sshProfileRequest({
+                          ...k8sSshProfile,
+                          user: formData.ssh_user?.trim() || k8sSshProfile.user,
+                      }),
+                  }
                 : undefined,
-        [formData.k8s_ssh_mode, k8sSshProfile],
+        [formData.k8s_ssh_mode, formData.ssh_user, k8sSshProfile],
     );
     const k8sSshRouteRef = useRef(k8sSshRoute);
     useEffect(() => {
@@ -1024,7 +1051,9 @@ export const NewConnectionModal = ({
     }, [k8sSshRoute]);
     const withK8sRoute = useCallback(
         (options: K8sCommandOptions): K8sCommandOptions =>
-            k8sSshRouteRef.current ? {...options, ssh: k8sSshRouteRef.current} : options,
+            options.ssh || !k8sSshRouteRef.current
+                ? options
+                : {...options, ssh: k8sSshRouteRef.current},
         [],
     );
 
@@ -1457,6 +1486,14 @@ export const NewConnectionModal = ({
         sshMode,
         t,
     ]);
+
+    // The conflict alert sits in the Docker section; open it so the reason shows.
+    const validateDockerSelection = (): boolean => {
+        if (!dockerSelectorConflict) return true;
+        setActiveTab('general');
+        setIsDockerSectionOpen(true);
+        return false;
+    };
 
     const validateInlineSsmSelection = useCallback((): boolean => {
         if (!formData.ssm_enabled) {
@@ -2312,7 +2349,28 @@ export const NewConnectionModal = ({
                     setFormData({...formParams});
                 }
 
-                if (params.k8s_enabled && isInlineK8s) {
+                // Kubernetes through SSH: the form's route is not set up yet, so
+                // hand the saved one to the first discovery calls.
+                let discoveryOptions: K8sCommandOptions | null = pathOptions;
+                if (params.k8s_enabled && isInlineK8s && params.k8s_ssh_mode) {
+                    const profiles = await loadSshConnections(client);
+                    if (!isCurrentInit()) return;
+                    const profile = profiles.find((conn) => conn.id === params.ssh_connection_id);
+                    discoveryOptions = profile
+                        ? {
+                              ...pathOptions,
+                              ssh: {
+                                  mode: params.k8s_ssh_mode,
+                                  ssh: sshProfileRequest({
+                                      ...profile,
+                                      user: params.ssh_user?.trim() || profile.user,
+                                  }),
+                              },
+                          }
+                        : null;
+                }
+                if (params.k8s_enabled && isInlineK8s && discoveryOptions) {
+                    const pathOptions = discoveryOptions;
                     void loadK8sContextsList(pathOptions);
                     if (params.k8s_context) {
                         void loadK8sNamespacesList(params.k8s_context, pathOptions);
@@ -2532,6 +2590,7 @@ export const NewConnectionModal = ({
             if (!validateInlineK8sSelection()) return false;
             if (!validateInlineSshSelection()) return false;
             if (!validateInlineSsmSelection()) return false;
+            if (!validateDockerSelection()) return false;
 
             const usesK8s = formData.k8s_enabled === true;
             const k8sTestSequence = usesK8s ? ++inlineK8sTestSequenceRef.current : undefined;
@@ -2790,6 +2849,7 @@ export const NewConnectionModal = ({
                 if (!validateInlineK8sSelection()) return;
                 if (!validateInlineSshSelection()) return;
                 if (!validateInlineSsmSelection()) return;
+                if (!validateDockerSelection()) return;
             }
 
             const paramsBase: Partial<ConnectionParams> = hasPluginSetup
@@ -5138,36 +5198,39 @@ export const NewConnectionModal = ({
         <div className="space-y-4">
             {formData.k8s_enabled && (
                 <div className="space-y-4">
-                    <fieldset className="space-y-1.5">
-                        <legend className="text-[10px] uppercase font-semibold tracking-wider text-muted mb-1">
-                            {t('newConnection.k8sKubectlOn')}
-                        </legend>
-                        {(['local', 'remote', 'proxy'] as const).map((place) => (
-                            <label
-                                key={place}
-                                className="flex items-start gap-2 cursor-pointer select-none text-xs text-secondary"
-                            >
-                                <input
-                                    type="radio"
-                                    name="k8s-ssh-mode"
-                                    value={place}
-                                    checked={(formData.k8s_ssh_mode ?? 'local') === place}
-                                    onChange={() =>
-                                        changeK8sSshRoute({
-                                            k8s_ssh_mode: place === 'local' ? undefined : place,
-                                        })
-                                    }
-                                    className="accent-accent-primary w-3.5 h-3.5 mt-0.5"
-                                />
-                                {place === 'local'
-                                    ? t('newConnection.k8sKubectlLocal')
-                                    : place === 'remote'
-                                      ? t('newConnection.k8sKubectlRemote')
-                                      : t('newConnection.k8sKubectlProxy')}
-                            </label>
-                        ))}
-                    </fieldset>
-                    {formData.k8s_ssh_mode && (
+                    {/* Running kubectl over SSH needs local administrator access in the web UI. */}
+                    {localAdmin && (
+                        <fieldset className="space-y-1.5">
+                            <legend className="text-[10px] uppercase font-semibold tracking-wider text-muted mb-1">
+                                {t('newConnection.k8sKubectlOn')}
+                            </legend>
+                            {(['local', 'remote', 'proxy'] as const).map((place) => (
+                                <label
+                                    key={place}
+                                    className="flex items-start gap-2 cursor-pointer select-none text-xs text-secondary"
+                                >
+                                    <input
+                                        type="radio"
+                                        name="k8s-ssh-mode"
+                                        value={place}
+                                        checked={(formData.k8s_ssh_mode ?? 'local') === place}
+                                        onChange={() =>
+                                            changeK8sSshRoute({
+                                                k8s_ssh_mode: place === 'local' ? undefined : place,
+                                            })
+                                        }
+                                        className="accent-accent-primary w-3.5 h-3.5 mt-0.5"
+                                    />
+                                    {place === 'local'
+                                        ? t('newConnection.k8sKubectlLocal')
+                                        : place === 'remote'
+                                          ? t('newConnection.k8sKubectlRemote')
+                                          : t('newConnection.k8sKubectlProxy')}
+                                </label>
+                            ))}
+                        </fieldset>
+                    )}
+                    {localAdmin && formData.k8s_ssh_mode && (
                         <div className="flex flex-col gap-1">
                             <label className="text-[10px] uppercase font-semibold tracking-wider text-muted">
                                 {t('newConnection.selectSshConnection')}
@@ -5517,7 +5580,11 @@ export const NewConnectionModal = ({
                         )}
                     {dockerDetect.status === 'done' && sortedDockerContainers.length > 0 && (
                         <ul
-                            aria-label={t('newConnection.dockerDetected')}
+                            aria-label={
+                                formData.ssh_enabled
+                                    ? t('newConnection.dockerDetected')
+                                    : t('newConnection.dockerDetectedLocal')
+                            }
                             className="max-h-48 overflow-y-auto border border-strong rounded-md divide-y divide-default"
                         >
                             {sortedDockerContainers.map((container) => {
@@ -5623,16 +5690,14 @@ export const NewConnectionModal = ({
                             ))}
                         </fieldset>
                     )}
-                    {!!formData.docker_container?.trim() &&
-                        !!formData.docker_compose_service?.trim() && (
-                            <p
-                                role="alert"
-                                className="text-[10px] text-accent-warning flex items-center gap-1"
-                            >
-                                <AlertCircle size={10} />{' '}
-                                {t('newConnection.dockerSelectorConflict')}
-                            </p>
-                        )}
+                    {dockerSelectorConflict && (
+                        <p
+                            role="alert"
+                            className="text-[10px] text-accent-warning flex items-center gap-1"
+                        >
+                            <AlertCircle size={10} /> {t('newConnection.dockerSelectorConflict')}
+                        </p>
+                    )}
                 </div>
             )}
         </div>
@@ -5675,7 +5740,10 @@ export const NewConnectionModal = ({
                   : connectionRoute === 'ssm'
                     ? ssmTabContent
                     : null}
-            {(connectionRoute === 'direct' || connectionRoute === 'ssh') && dockerSection}
+            {/* A Docker target runs the Docker CLI, which the web UI reserves for local administrators. */}
+            {localAdmin &&
+                (connectionRoute === 'direct' || connectionRoute === 'ssh') &&
+                dockerSection}
         </fieldset>
     ) : null;
     return (

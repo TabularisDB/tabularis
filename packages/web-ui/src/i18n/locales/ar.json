@@ -1854,6 +1854,7 @@
     "dockerSelectorConflict": "حدّد اسم حاوية أو خدمة Compose، وليس كليهما.",
     "dockerDetect": "اكتشاف الحاويات",
     "dockerDetected": "الحاويات العاملة على مضيف SSH",
+    "dockerDetectedLocal": "الحاويات قيد التشغيل على هذا الجهاز",
     "dockerFilter": "تصفية حسب الاسم أو الصورة أو المشروع أو الشبكة",
     "dockerNoMatch": "لا توجد حاوية تطابق عامل التصفية",
     "dockerDetectCount_zero": "عدد الحاويات العاملة: {{count}}",

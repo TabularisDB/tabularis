@@ -1721,6 +1721,7 @@
     "dockerSelectorConflict": "请填写容器名称或 Compose 服务，不要同时填写。",
     "dockerDetect": "检测容器",
     "dockerDetected": "SSH 主机上正在运行的容器",
+    "dockerDetectedLocal": "本机上正在运行的容器",
     "dockerFilter": "按名称、镜像、项目或网络筛选",
     "dockerNoMatch": "没有与筛选条件匹配的容器",
     "dockerDetectCount_other": "{{count}} 个正在运行的容器",

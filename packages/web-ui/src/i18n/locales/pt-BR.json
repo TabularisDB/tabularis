@@ -1796,6 +1796,7 @@
     "dockerSelectorConflict": "Informe um nome de contêiner ou um serviço do Compose, não os dois.",
     "dockerDetect": "Detectar contêineres",
     "dockerDetected": "Contêineres em execução no host SSH",
+    "dockerDetectedLocal": "Contêineres em execução nesta máquina",
     "dockerFilter": "Filtrar por nome, imagem, projeto ou rede",
     "dockerNoMatch": "Nenhum contêiner corresponde ao filtro",
     "dockerDetectCount_one": "{{count}} contêiner em execução",

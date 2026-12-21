@@ -1814,6 +1814,7 @@
     "dockerSelectorConflict": "Indica un nome di container oppure un servizio Compose, non entrambi.",
     "dockerDetect": "Rileva container",
     "dockerDetected": "Container in esecuzione sull'host SSH",
+    "dockerDetectedLocal": "Container in esecuzione su questo computer",
     "dockerFilter": "Filtra per nome, immagine, progetto o rete",
     "dockerNoMatch": "Nessun container corrisponde al filtro",
     "dockerDetectCount_one": "{{count}} container in esecuzione",

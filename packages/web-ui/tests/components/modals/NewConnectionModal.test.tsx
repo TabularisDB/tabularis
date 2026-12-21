@@ -1199,6 +1199,60 @@ describe('NewConnectionModal K8s port defaults', () => {
         });
     });
 
+    it('opens a saved Kubernetes-over-SSH connection with discovery through that login', async () => {
+        sshMocks.loadSshConnections.mockResolvedValue([
+            {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                k8s_enabled: true,
+                k8s_ssh_mode: 'remote',
+                ssh_connection_id: 'bastion',
+                ssh_user: 'override',
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        const route = {
+            ssh: {
+                mode: 'remote',
+                ssh: expect.objectContaining({connection_id: 'bastion', user: 'override'}),
+            },
+        };
+
+        await waitFor(() => {
+            expect(k8sMocks.getK8sNamespaces).toHaveBeenCalledWith(
+                'ctx',
+                expect.objectContaining(route),
+            );
+            expect(k8sMocks.getK8sResources).toHaveBeenCalledWith(
+                'ctx',
+                'db',
+                'service',
+                expect.objectContaining(route),
+            );
+        });
+        // Nothing went to the local kubectl.
+        expect(k8sMocks.getK8sNamespaces).not.toHaveBeenCalledWith('ctx', undefined);
+        expect(k8sMocks.getK8sContexts).toHaveBeenCalledWith(expect.objectContaining(route));
+        expect(k8sMocks.getK8sContexts).not.toHaveBeenCalledWith(undefined);
+    });
+
+    it('offers kubectl over SSH only to local administrators', async () => {
+        localAdmin.mockReturnValue(false);
+        try {
+            await openInlineK8s();
+            expect(
+                screen.queryByRole('radio', {name: 'newConnection.k8sKubectlRemote'}),
+            ).not.toBeInTheDocument();
+        } finally {
+            localAdmin.mockReturnValue(true);
+        }
+    });
+
     it('clearing a manual K8s port re-enables single-port auto-prefill', async () => {
         await openInlineK8s();
 
@@ -2780,6 +2834,39 @@ describe('NewConnectionModal keychain default', () => {
         expect(await screen.findByDisplayValue('app-db-1')).toBeInTheDocument();
     });
 
+    it('offers Docker targets only to local administrators', async () => {
+        localAdmin.mockReturnValue(false);
+        try {
+            renderModal(createInitialConnection({driver: 'mysql', ssh_enabled: true}));
+            fireEvent.click(await screen.findByText('SSH'));
+            expect(
+                screen.queryByRole('button', {name: /newConnection.docker$/}),
+            ).not.toBeInTheDocument();
+        } finally {
+            localAdmin.mockReturnValue(true);
+        }
+    });
+
+    it('does not save a container name and a Compose service together', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                docker_container: 'app-db-1',
+                docker_compose_service: 'db',
+            }),
+        );
+        await screen.findByDisplayValue('app-db-1');
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        expect(await screen.findByText('newConnection.dockerSelectorConflict')).toBeInTheDocument();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(invoke).not.toHaveBeenCalledWith('update_connection', expect.anything());
+    });
+
     it('drops detected containers once the SSH login changes', async () => {
         sshMocks.listDockerContainers.mockResolvedValue([
             {
@@ -2907,7 +2994,7 @@ describe('NewConnectionModal keychain default', () => {
         expect(screen.getByRole('radio', {name: 'newConnection.dockerRelayExec'})).toBeChecked();
 
         fireEvent.click(screen.getByRole('button', {name: /newConnection.dockerDetect/}));
-        const list = await screen.findByRole('list', {name: 'newConnection.dockerDetected'});
+        const list = await screen.findByRole('list', {name: 'newConnection.dockerDetectedLocal'});
         // No SSH login: the containers on this machine.
         expect(sshMocks.listDockerContainers.mock.calls[0][0]).toBeNull();
         fireEvent.click(within(list).getByRole('button'));

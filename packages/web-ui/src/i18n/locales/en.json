@@ -1814,6 +1814,7 @@
     "dockerSelectorConflict": "Set either a container name or a Compose service, not both.",
     "dockerDetect": "Detect containers",
     "dockerDetected": "Running containers on the SSH host",
+    "dockerDetectedLocal": "Running containers on this machine",
     "dockerFilter": "Filter by name, image, project or network",
     "dockerNoMatch": "No container matches the filter",
     "dockerDetectCount_one": "{{count}} running container",

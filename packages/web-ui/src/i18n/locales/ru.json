@@ -1751,6 +1751,7 @@
     "dockerSelectorConflict": "Укажите либо имя контейнера, либо сервис Compose, но не оба.",
     "dockerDetect": "Найти контейнеры",
     "dockerDetected": "Запущенные контейнеры на SSH-хосте",
+    "dockerDetectedLocal": "Запущенные контейнеры на этом компьютере",
     "dockerFilter": "Фильтр по имени, образу, проекту или сети",
     "dockerNoMatch": "Нет контейнеров, подходящих под фильтр",
     "dockerDetectCount_one": "Запущенных контейнеров: {{count}}",

@@ -1759,6 +1759,7 @@
     "dockerSelectorConflict": "コンテナ名か Compose サービスのどちらか一方を指定してください。",
     "dockerDetect": "コンテナを検出",
     "dockerDetected": "SSH ホストで実行中のコンテナ",
+    "dockerDetectedLocal": "このマシンで実行中のコンテナー",
     "dockerFilter": "名前、イメージ、プロジェクト、ネットワークで絞り込み",
     "dockerNoMatch": "フィルターに一致するコンテナーはありません",
     "dockerDetectCount_other": "実行中のコンテナ: {{count}}",

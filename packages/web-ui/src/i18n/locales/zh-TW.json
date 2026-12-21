@@ -1811,6 +1811,7 @@
     "dockerSelectorConflict": "請填寫容器名稱或 Compose 服務，不要同時填寫。",
     "dockerDetect": "偵測容器",
     "dockerDetected": "SSH 主機上正在執行的容器",
+    "dockerDetectedLocal": "本機上正在執行的容器",
     "dockerFilter": "依名稱、映像檔、專案或網路篩選",
     "dockerNoMatch": "沒有符合篩選條件的容器",
     "dockerDetectCount_other": "{{count}} 個正在執行的容器",

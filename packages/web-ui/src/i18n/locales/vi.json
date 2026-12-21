@@ -1805,6 +1805,7 @@
     "dockerSelectorConflict": "Nhập tên container hoặc dịch vụ Compose, không nhập cả hai.",
     "dockerDetect": "Phát hiện container",
     "dockerDetected": "Các container đang chạy trên máy SSH",
+    "dockerDetectedLocal": "Các container đang chạy trên máy này",
     "dockerFilter": "Lọc theo tên, image, dự án hoặc mạng",
     "dockerNoMatch": "Không có container nào khớp với bộ lọc",
     "dockerDetectCount_other": "{{count}} container đang chạy",

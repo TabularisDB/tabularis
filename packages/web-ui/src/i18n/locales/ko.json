@@ -1694,6 +1694,7 @@
     "dockerSelectorConflict": "컨테이너 이름과 Compose 서비스 중 하나만 지정하세요.",
     "dockerDetect": "컨테이너 찾기",
     "dockerDetected": "SSH 호스트에서 실행 중인 컨테이너",
+    "dockerDetectedLocal": "이 컴퓨터에서 실행 중인 컨테이너",
     "dockerFilter": "이름, 이미지, 프로젝트 또는 네트워크로 필터",
     "dockerNoMatch": "필터와 일치하는 컨테이너가 없습니다",
     "dockerDetectCount_other": "실행 중인 컨테이너 {{count}}개",

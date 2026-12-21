@@ -1843,6 +1843,7 @@
     "dockerSelectorConflict": "Indica un nombre de contenedor o un servicio de Compose, no ambos.",
     "dockerDetect": "Detectar contenedores",
     "dockerDetected": "Contenedores en ejecución en el host SSH",
+    "dockerDetectedLocal": "Contenedores en ejecución en este equipo",
     "dockerFilter": "Filtrar por nombre, imagen, proyecto o red",
     "dockerNoMatch": "Ningún contenedor coincide con el filtro",
     "dockerDetectCount_one": "{{count}} contenedor en ejecución",

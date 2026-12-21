@@ -1807,6 +1807,7 @@
     "dockerSelectorConflict": "Isi nama kontainer atau layanan Compose, jangan keduanya.",
     "dockerDetect": "Deteksi kontainer",
     "dockerDetected": "Kontainer yang berjalan di host SSH",
+    "dockerDetectedLocal": "Kontainer yang berjalan di mesin ini",
     "dockerFilter": "Filter berdasarkan nama, image, proyek, atau jaringan",
     "dockerNoMatch": "Tidak ada container yang cocok dengan filter",
     "dockerDetectCount_other": "{{count}} kontainer berjalan",
