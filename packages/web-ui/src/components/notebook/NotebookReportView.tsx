@@ -25,11 +25,21 @@ interface NotebookReportViewProps {
     onDismissRunAllResult: () => void;
     onSwitchToEdit: () => void;
     outdatedCellIds?: ReadonlySet<string>;
+    /** The connection each cell runs on now, to mark output from another connection. */
+    connectionIdFor?: (cell: NotebookCell) => string;
 }
 
-function ReportSqlCell({cell, paramsOutdated}: {cell: NotebookCell; paramsOutdated: boolean}) {
+function ReportSqlCell({
+    cell,
+    paramsOutdated,
+    connectionId,
+}: {
+    cell: NotebookCell;
+    paramsOutdated: boolean;
+    connectionId?: string;
+}) {
     const {t} = useTranslation();
-    const outdated = isCellOutputOutdated(cell, paramsOutdated);
+    const outdated = isCellOutputOutdated(cell, paramsOutdated, connectionId);
     const title = cell.name?.trim();
     const showKpi = !!cell.kpiConfig && (cell.isKpiVisible ?? !!cell.kpiConfig);
     const showChart =
@@ -127,6 +137,7 @@ export function NotebookReportView({
     onDismissRunAllResult,
     onSwitchToEdit,
     outdatedCellIds,
+    connectionIdFor,
 }: NotebookReportViewProps) {
     const {t} = useTranslation();
     const includedCells = cells.filter(isCellIncludedInReport);
@@ -174,6 +185,7 @@ export function NotebookReportView({
                                     key={cell.id}
                                     cell={cell}
                                     paramsOutdated={!!outdatedCellIds?.has(cell.id)}
+                                    connectionId={connectionIdFor?.(cell)}
                                 />
                             ),
                         )}

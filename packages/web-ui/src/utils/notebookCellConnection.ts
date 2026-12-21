@@ -2,6 +2,7 @@ import type {NotebookCell} from '@/types/notebook';
 import type {DriverCapabilities} from '@/types/plugins';
 import type {ConnectionData, SavedConnection} from '@/contexts/DatabaseContext';
 import {effectiveConnectionCapabilities} from './connectionPolicy';
+import {ranOnOtherConnection} from './notebook';
 import {usesMultiDatabaseLayout} from './database';
 import type {NotebookCellTarget} from './notebookExecutionPlan';
 import {
@@ -117,4 +118,20 @@ export function otherConnectionTarget(
                 ? selectedDatabases[0]
                 : null),
     });
+}
+
+/**
+ * The cells as a reference may read them: a SQL cell whose last run used a
+ * connection other than the one it runs on now has no result. A reference to
+ * it is then unresolved, and the user must run the cell again first.
+ */
+export function withoutOutputFromOtherConnections(
+    cells: NotebookCell[],
+    connectionIdFor: (cell: NotebookCell) => string,
+): NotebookCell[] {
+    return cells.map((cell) =>
+        cell.type === 'sql' && cell.result && ranOnOtherConnection(cell, connectionIdFor(cell))
+            ? {...cell, result: null}
+            : cell,
+    );
 }

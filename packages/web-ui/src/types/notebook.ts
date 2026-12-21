@@ -100,6 +100,8 @@ export interface CellExecutionEntry {
     error?: string;
     executionTime: number | null;
     timestamp: number;
+    /** The connection that ran this entry. Absent in entries from older versions. */
+    connectionId?: string;
 }
 
 export interface NotebookCell {

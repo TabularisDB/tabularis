@@ -5,7 +5,9 @@ import {
     cellConnectionId,
     createConnectionTarget,
     otherConnectionTarget,
+    withoutOutputFromOtherConnections,
 } from '@/utils/notebookCellConnection';
+import type {NotebookCell} from '@/types/notebook';
 
 const mysqlCaps = {
     sql_dialect: 'mysql',
@@ -132,6 +134,42 @@ describe('notebookCellConnection', () => {
                 data({activeSchema: 'public', selectedDatabases: ['sales']}),
             );
             expect(target.fallbackSchema).toBe('public');
+        });
+    });
+
+    describe('withoutOutputFromOtherConnections', () => {
+        const result = {columns: ['id'], rows: [[111]], affected_rows: 0};
+        const ran = (connectionId?: string) => [
+            {query: 'SELECT id FROM t', result, executionTime: 1, timestamp: 1, connectionId},
+        ];
+        const sql = (id: string, extra: Partial<NotebookCell> = {}): NotebookCell => ({
+            id,
+            type: 'sql',
+            content: 'SELECT id FROM t',
+            result,
+            ...extra,
+        });
+        const connectionFor = (cell: NotebookCell) => cell.connectionId ?? 'home';
+
+        it('drops the result of a cell that last ran on another connection', () => {
+            const cells = [
+                sql('moved', {connectionId: 'warehouse', history: ran('home')}),
+                sql('same', {connectionId: 'warehouse', history: ran('warehouse')}),
+                sql('old', {history: ran(undefined)}),
+            ];
+            const out = withoutOutputFromOtherConnections(cells, connectionFor);
+            expect(out.map((cell) => cell.result)).toEqual([null, result, result]);
+            // The input stays as it was.
+            expect(cells[0].result).toBe(result);
+            expect(out[1]).toBe(cells[1]);
+        });
+
+        it('keeps markdown cells and cells without a result', () => {
+            const cells: NotebookCell[] = [
+                {id: 'md', type: 'markdown', content: '# x'},
+                sql('none', {result: null, connectionId: 'warehouse', history: ran('home')}),
+            ];
+            expect(withoutOutputFromOtherConnections(cells, connectionFor)).toEqual(cells);
         });
     });
 

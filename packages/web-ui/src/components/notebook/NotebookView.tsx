@@ -70,6 +70,7 @@ import {
     cellConnectionId,
     createConnectionTarget,
     otherConnectionTarget,
+    withoutOutputFromOtherConnections,
 } from '@/utils/notebookCellConnection';
 import {
     createNewParamDraft,
@@ -534,7 +535,11 @@ function NotebookContent({
         // A reference never reads a disabled cell's output, so it is not a current input.
         const ownOutdated = (cell: NotebookCell) =>
             !!cell.isDisabled ||
-            isCellOutputOutdated(cell, outdatedCellIds.has(cell.id)) ||
+            isCellOutputOutdated(
+                cell,
+                outdatedCellIds.has(cell.id),
+                resolveTarget(cell).connectionId,
+            ) ||
             builtFromOtherInputs(cell);
         const upstream = findCellsWithOutdatedInputs(
             all,
@@ -547,7 +552,7 @@ function NotebookContent({
             .filter((cell) => cell.rowCountCheck && builtFromOtherInputs(cell))
             .map((cell) => cell.id);
         return new Set([...outdatedCellIds, ...upstream, ...rebound]);
-    }, [notebookCells, outdatedCellIds, sqlDialect, prepareCheckedSql]);
+    }, [notebookCells, outdatedCellIds, sqlDialect, prepareCheckedSql, resolveTarget]);
     const inputPartialCellIds = useMemo(() => {
         const all = notebookCells ?? [];
         const checked = all.filter((cell) => cell.rowCountCheck).map((cell) => cell.id);
@@ -998,6 +1003,7 @@ function NotebookContent({
                                             response,
                                             error,
                                             executionTime,
+                                            cellConnection,
                                         ),
                                     ),
                                 };
@@ -1473,7 +1479,15 @@ function NotebookContent({
         if (target.problem) return {explainError: describeConnectionProblem(cell)};
         const resolved = resolveParams(cell.content.trim(), params, target.syntax);
         return {
-            explainQuery: resolveQueryVariables(resolved.sql, cells, target.variableOptions),
+            // A source that last ran on another connection has no rows for this plan.
+            explainQuery: resolveQueryVariables(
+                resolved.sql,
+                withoutOutputFromOtherConnections(
+                    cells,
+                    (source) => resolveTarget(source).connectionId,
+                ),
+                target.variableOptions,
+            ),
             explainError:
                 resolved.errors.length > 0 ? describeParamErrors(resolved.errors) : undefined,
         };
@@ -1660,6 +1674,7 @@ function NotebookContent({
                     onDismissRunAllResult={() => setRunAllResult(null)}
                     onSwitchToEdit={() => handleViewModeChange('edit')}
                     outdatedCellIds={outdatedCellIds}
+                    connectionIdFor={(cell) => resolveTarget(cell).connectionId}
                 />
             ) : (
                 <>

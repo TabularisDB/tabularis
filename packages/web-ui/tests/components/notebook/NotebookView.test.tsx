@@ -703,6 +703,7 @@ describe('NotebookView', () => {
                         error: undefined,
                         executionTime: target.executionTime,
                         timestamp: expect.any(Number),
+                        connectionId,
                     },
                     previousEntry,
                 ]);
@@ -3644,6 +3645,47 @@ describe('NotebookView', () => {
             expect(savedCell('use')).toMatchObject({connectionId: warehouse, schema: undefined});
             await click('Use notebook connection use');
             expect(savedCell('use').connectionId).toBeUndefined();
+        });
+
+        it('does not plan with a result from the old connection after a switch', async () => {
+            openWarehouse();
+            const ids = (id: number): QueryResult => ({
+                columns: ['id'],
+                rows: [[id]],
+                affected_rows: 0,
+            });
+            const consume = 'SELECT * FROM {{cell_1}}';
+            const withId = (id: number, quote: string) =>
+                `WITH cell_1 AS (\n  SELECT ${id} AS ${quote}id${quote}\n)\nSELECT * FROM cell_1`;
+            renderNotebook({
+                cells: [sqlCell('source', 'SELECT id FROM t'), sqlCell('use', consume)],
+            });
+            mockInvoke.mockResolvedValueOnce(ids(111));
+            await click('Run source');
+            expect(savedCell('source').result).toEqual(ids(111));
+
+            await click('Use warehouse source');
+            await click('Toggle plan use');
+            // The rows of 111 came from the notebook connection: the plan asks
+            // for a run of the source on Warehouse first.
+            expect(explainFor('use')).toEqual({
+                sql: consume,
+                unresolvedRefs: [{match: '{{cell_1}}', cellIndex: 0}],
+            });
+            expect(JSON.stringify(explainFor('use'))).not.toContain('111');
+
+            mockInvoke.mockClear();
+            mockInvoke.mockResolvedValueOnce(ids(222));
+            await click('Run use');
+            expect(mockInvoke.mock.calls).toEqual([
+                [
+                    'execute_query',
+                    {connectionId: warehouse, query: 'SELECT id FROM t', limit: 37, page: 1},
+                ],
+                requestSql(withId(222, '"')),
+            ]);
+            // Run and the plan agree: both use the rows from Warehouse.
+            expect(explainFor('use')).toEqual({sql: withId(222, '"'), unresolvedRefs: []});
         });
 
         it('registers autocomplete for the connection of the focused cell', () => {

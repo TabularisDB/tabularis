@@ -146,15 +146,32 @@ export function isCellIncludedInReport(cell: Pick<NotebookCell, 'includeInReport
 }
 
 /**
- * Whether a cell's displayed output is outdated relative to its current SQL
- * or notebook parameters. Returns false while loading or when there is no output.
+ * Whether the last run of a cell used a connection other than `connectionId`,
+ * the connection the cell runs on now. An entry without a connection is from
+ * before per-cell connections and does not count.
+ */
+export function ranOnOtherConnection(
+    cell: Pick<NotebookCell, 'history'>,
+    connectionId: string | undefined,
+): boolean {
+    const ranOn = cell.history?.[0]?.connectionId;
+    return !!connectionId && !!ranOn && ranOn !== connectionId;
+}
+
+/**
+ * Whether a cell's displayed output is outdated relative to its current SQL,
+ * notebook parameters, or connection. `connectionId` is the connection the
+ * cell runs on now; omitted, the connection is not checked. Returns false
+ * while loading or when there is no output.
  */
 export function isCellOutputOutdated(
     cell: Pick<NotebookCell, 'content' | 'result' | 'error' | 'isLoading' | 'history'>,
     paramsOutdated?: boolean,
+    connectionId?: string,
 ): boolean {
     if (cell.isLoading || (!cell.result && !cell.error)) return false;
     if (paramsOutdated) return true;
     const lastEntry = cell.history?.[0];
-    return !!lastEntry && lastEntry.query !== cell.content.trim();
+    if (!lastEntry) return false;
+    return lastEntry.query !== cell.content.trim() || ranOnOtherConnection(cell, connectionId);
 }
