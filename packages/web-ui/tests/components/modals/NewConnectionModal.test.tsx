@@ -844,6 +844,35 @@ describe('NewConnectionModal layout', () => {
         });
     });
 
+    it('turns off every tunnel of an older connection when Direct is chosen', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                k8s_enabled: true,
+                ssm_enabled: true,
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'newConnection.connectDirect'}));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        ssh_enabled: false,
+                        k8s_enabled: false,
+                        ssm_enabled: false,
+                    }),
+                }),
+            );
+        });
+    });
+
     it.each(['postgresql', 'surrealdb', 'redis'])(
         'offers the tunnel routes on the General tab for the %s network plugin',
         async (driver) => {

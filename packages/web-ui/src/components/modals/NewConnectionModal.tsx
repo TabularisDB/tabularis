@@ -5123,9 +5123,11 @@ export const NewConnectionModal = ({
         if (route === 'ssh') return handleSshEnabledChange(true);
         if (route === 'k8s') return handleK8sEnabledChange(true);
         if (route === 'ssm') return handleSsmEnabledChange(true);
-        if (connectionRoute === 'ssh') handleSshEnabledChange(false);
-        if (connectionRoute === 'k8s') handleK8sEnabledChange(false);
-        if (connectionRoute === 'ssm') handleSsmEnabledChange(false);
+        // Direct turns off every tunnel: an older saved connection can have more
+        // than one enabled, while the form shows only the first.
+        if (formData.ssh_enabled) handleSshEnabledChange(false);
+        if (formData.k8s_enabled) handleK8sEnabledChange(false);
+        if (formData.ssm_enabled) handleSsmEnabledChange(false);
     };
     const connectionRouteSection = isNetworkDriver ? (
         <fieldset className="space-y-4 border-t border-default pt-4">
