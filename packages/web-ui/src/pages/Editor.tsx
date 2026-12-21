@@ -1659,8 +1659,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const showPendingChangesBar = hasPendingChanges || canUndoGridActiveTab || canRedoGridActiveTab;
     // Row and copy actions act on the grid, so Chart view leaves them out. It keeps the
     // pending-changes bar while there is something to submit or roll back.
+    // A join result has no table of its own, so it gets only the pending-changes
+    // bar (Submit, Rollback, Undo): its edits are staged like a table's.
+    const isTableResult = !!activeTab?.activeTable;
     const showDataToolbar =
-        !!activeTab?.activeTable && !!activeTab.result && (!showNonGridResult || hasPendingChanges);
+        !!activeTab?.result &&
+        (!showNonGridResult || hasPendingChanges) &&
+        (isTableResult || (!!joinEdit && showPendingChangesBar));
+    const showRowTools = isTableResult && !showNonGridResult;
 
     useLayoutEffect(() => {
         tabsRef.current = tabs;
@@ -8244,7 +8250,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 {t('editor.transaction.gridReadOnly')}
                                             </span>
                                         )}
-                                        {!showNonGridResult &&
+                                        {showRowTools &&
                                             !driverReadonly &&
                                             !gridEditsOutsideTransaction && (
                                                 <div className="flex items-center gap-1">
@@ -8271,11 +8277,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 </div>
                                             )}
 
-                                        {!showNonGridResult && (
+                                        {showRowTools && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
-                                        {!showNonGridResult && (
+                                        {showRowTools && (
                                             <div className="flex items-center gap-1 text-secondary">
                                                 <Copy size={13} className="shrink-0" />
                                                 <Select
@@ -8334,7 +8340,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         )}
 
                                         {/* Separator */}
-                                        {!showNonGridResult && showPendingChangesBar && (
+                                        {showRowTools && showPendingChangesBar && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 

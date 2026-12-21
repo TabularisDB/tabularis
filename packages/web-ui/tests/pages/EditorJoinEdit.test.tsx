@@ -1,0 +1,372 @@
+import {useCallback, useLayoutEffect, useRef, useState, useImperativeHandle, type Ref} from 'react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {invoke} from '@tauri-apps/api/core';
+import {Editor} from '@/pages/Editor';
+import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
+import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
+import type {Tab, QueryResult, TableColumn} from '@/types/editor';
+import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
+import {serializePkKey} from '@/utils/dataGrid';
+
+const mocks = vi.hoisted(() => ({
+    connectionId: 'connection-1',
+    guard: vi.fn().mockResolvedValue(true),
+    noop: vi.fn(),
+    alert: vi.fn(),
+    location: {state: null, pathname: '/editor', key: 'test'},
+    settings: {resultPageSize: 100, csvIncludeHeaders: true},
+    capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'},
+    t: (key: string, options?: Record<string, unknown>) =>
+        key === 'toolbar.autoRefresh.failed' ? String(options?.error) : key,
+    notify: vi.fn().mockResolvedValue(undefined),
+    writeClipboard: vi.fn().mockResolvedValue(undefined),
+    sqlOnChange: new Map<string, (value: string) => void>(),
+    // The shortcut `matchesShortcut` reports as pressed.
+    shortcut: '',
+    gridFocus: vi.fn(),
+}));
+vi.mock('@/hooks/useTabularisClient', () => ({
+    useTabularisClient: () => client,
+}));
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => platform,
+}));
+const client = {
+    call: (command: string, args: Record<string, unknown>) => invoke(command, args),
+    subscribe: vi.fn().mockResolvedValue(() => {}),
+};
+const platform = {
+    negotiation: {environment: 'browser'},
+    subscribeRouteEvent: vi.fn().mockResolvedValue(() => {}),
+    publishRouteEvent: vi.fn().mockResolvedValue(undefined),
+};
+vi.mock('@/platform/activeCapabilities', () => ({writeActiveClipboard: mocks.writeClipboard}));
+vi.mock('@/utils/queryNotification', () => ({notifyQueryFinished: mocks.notify}));
+vi.mock('react-i18next', () => ({useTranslation: () => ({t: mocks.t})}));
+vi.mock('lucide-react', async (importOriginal) => await importOriginal());
+vi.mock('react-router-dom', () => ({
+    useLocation: () => mocks.location,
+    useNavigate: () => mocks.noop,
+}));
+vi.mock('@tauri-apps/api/event', () => ({
+    listen: vi.fn().mockResolvedValue(() => {}),
+    emit: vi.fn(),
+}));
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({
+        activeConnectionId: mocks.connectionId,
+        activeDriver: 'postgres',
+        activeSchema: 'public',
+        activeCapabilities: mocks.capabilities,
+        activeDatabaseName: 'test',
+        activeConnectionName: 'Test',
+        connections: [],
+        tables: [],
+        views: [],
+        materializedViews: [],
+        selectedDatabases: [],
+    }),
+}));
+vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({allDrivers: []})}));
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: mocks.settings})}));
+vi.mock('@/hooks/useConnectionLayoutContext', () => ({
+    useConnectionLayoutContext: () => ({explorerConnectionId: null}),
+}));
+vi.mock('@/hooks/useSavedQueries', () => ({
+    useSavedQueries: () => ({saveQuery: mocks.noop}),
+}));
+vi.mock('@/hooks/useQueryHistory', () => ({
+    useQueryHistory: () => ({addEntry: mocks.noop}),
+}));
+vi.mock('@/hooks/useKeybindings', () => ({
+    useKeybindings: () => ({
+        matchesShortcut: (_event: unknown, id: string) => mocks.shortcut === id,
+        isMac: false,
+    }),
+}));
+vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.alert})}));
+vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: mocks.noop})}));
+vi.mock('@/hooks/useProductionGuard', () => ({useProductionGuard: () => mocks.guard}));
+vi.mock('@/hooks/useQueryGuards', () => ({
+    useQueryGuards: () => ({guardQuery: mocks.guard, pending: null, resolve: mocks.noop}),
+}));
+vi.mock('@/hooks/useSqlAutocompleteRegistration', () => ({
+    useSqlAutocompleteRegistration: () => {},
+}));
+vi.mock('@/components/modals/AiQueryModal', () => ({AiQueryModal: () => null}));
+vi.mock('@/components/modals/AiExplainModal', () => ({AiExplainModal: () => null}));
+vi.mock('@/components/modals/VisualExplainModal', () => ({VisualExplainModal: () => null}));
+vi.mock('@/components/modals/NewRowModal', () => ({NewRowModal: () => null}));
+vi.mock('@/components/modals/QuerySelectionModal', () => ({
+    QuerySelectionModal: () => null,
+}));
+vi.mock('@/components/modals/ConfirmModal', () => ({
+    ConfirmModal: ({
+        isOpen,
+        title,
+        onConfirm,
+        onClose,
+    }: {
+        isOpen: boolean;
+        title: string;
+        onConfirm: () => void;
+        onClose: () => void;
+    }) =>
+        isOpen ? (
+            <div role="dialog" aria-label={title}>
+                <button onClick={onConfirm}>confirm {title}</button>
+                <button onClick={onClose}>cancel {title}</button>
+            </div>
+        ) : null,
+}));
+vi.mock('@/components/ui/TableToolbar', () => ({TableToolbar: () => null}));
+vi.mock('@/components/ui/PageSizeSelector', () => ({PageSizeSelector: () => null}));
+vi.mock('@/components/modals/ExplainSelectionModal', () => ({
+    ExplainSelectionModal: () => null,
+}));
+vi.mock('@/components/modals/TabSwitcherModal', () => ({TabSwitcherModal: () => null}));
+vi.mock('@/components/modals/QueryModal', () => ({QueryModal: () => null}));
+vi.mock('@/components/modals/QueryParamsModal', () => ({
+    QueryParamsModal: ({
+        isOpen,
+        onSubmit,
+        onClose,
+    }: {
+        isOpen: boolean;
+        onSubmit: (values: Record<string, string>) => void;
+        onClose: () => void;
+    }) =>
+        isOpen ? (
+            <div role="dialog" aria-label="query parameters">
+                <button onClick={() => onSubmit({minimum: '3'})}>submit parameters</button>
+                <button onClick={onClose}>close parameters</button>
+            </div>
+        ) : null,
+}));
+vi.mock('@/components/modals/ErrorModal', () => ({ErrorModal: () => null}));
+vi.mock('@/components/modals/ExportProgressModal', () => ({
+    ExportProgressModal: () => null,
+}));
+vi.mock('@/components/ui/AiDropdownButton', () => ({AiDropdownButton: () => null}));
+vi.mock('@/components/ui/MultiResultPanel', () => ({MultiResultPanel: () => null}));
+vi.mock('@/components/ui/VisualQueryBuilder', () => ({VisualQueryBuilder: () => null}));
+vi.mock('@/components/ui/ContextMenu', () => ({ContextMenu: () => null}));
+vi.mock('@/components/ui/SqlEditorWrapper', () => ({
+    SqlEditorWrapper: ({
+        editorKey,
+        onChange,
+    }: {
+        editorKey: string;
+        onChange: (value: string) => void;
+    }) => {
+        mocks.sqlOnChange.set(editorKey, onChange);
+        return null;
+    },
+}));
+vi.mock('@/components/ui/RelatedRecordsPanel', () => ({RelatedRecordsPanel: () => null}));
+vi.mock('@/components/notebook/NotebookView', () => ({NotebookView: () => null}));
+vi.mock('@/components/users/UserManagementView', () => ({UserManagementView: () => null}));
+vi.mock('@/components/layout/CommandPaletteScopeBridge', () => ({
+    CommandPaletteScopeBridge: () => null,
+}));
+vi.mock('@/components/ui/DataGrid', () => ({
+    DataGrid: function Grid({
+        ref,
+        data,
+        onEditingChange,
+    }: {
+        ref: Ref<DataGridCommandTarget>;
+        data: unknown[][];
+        onEditingChange?: (editing: boolean) => void;
+    }) {
+        useImperativeHandle(
+            ref,
+            () => ({
+                isEditing: () => false,
+                getResultCommands: () => ({}),
+                focus: mocks.gridFocus,
+            }),
+            [],
+        );
+        useLayoutEffect(() => {
+            onEditingChange?.(false);
+        }, [onEditingChange]);
+        return (
+            <div data-testid="grid">
+                <span>{JSON.stringify(data)}</span>
+            </div>
+        );
+    },
+}));
+
+let context: EditorContextType;
+function Harness({initialTabs = [initialTab()]}: {initialTabs?: Tab[]}) {
+    const [tabs, setTabs] = useState(initialTabs);
+    const [activeTabId, setActiveTabId] = useState(initialTabs[0].id);
+    const schedules = useRef(new Map<string, AutoRefreshSchedule>());
+    const getAutoRefreshSchedule = useCallback((id: string) => {
+        let schedule = schedules.current.get(id);
+        if (!schedule) {
+            schedule = createAutoRefreshSchedule();
+            schedules.current.set(id, schedule);
+        }
+        return schedule;
+    }, []);
+    const updateTab = useCallback<EditorContextType['updateTab']>((id, partial) => {
+        setTabs((tabs) =>
+            tabs.map((tab) =>
+                tab.id === id
+                    ? {...tab, ...(typeof partial === 'function' ? partial(tab) : partial)}
+                    : tab,
+            ),
+        );
+    }, []);
+    const value = {
+        tabs,
+        activeTabId,
+        activeTab: tabs.find((tab) => tab.id === activeTabId) ?? null,
+        getAutoRefreshSchedule,
+        updateTab,
+        setActiveTabId,
+        addTab: mocks.noop,
+        openNotebook: mocks.noop,
+        closeTab: (id: string) => setTabs((tabs) => tabs.filter((tab) => tab.id !== id)),
+        closeAllTabs: mocks.noop,
+        closeOtherTabs: mocks.noop,
+        closeTabsToLeft: mocks.noop,
+        closeTabsToRight: mocks.noop,
+        reorderTab: mocks.noop,
+        updateResultEntry: mocks.noop,
+        getSchema: mocks.noop,
+        reopenClosedTab: mocks.noop,
+        canReopenClosedTab: false,
+    } as EditorContextType;
+    useLayoutEffect(() => {
+        context = value;
+    });
+    return (
+        <EditorContext.Provider value={value}>
+            <Editor />
+        </EditorContext.Provider>
+    );
+}
+
+// A JOIN result (#690): its edits are staged like a table's, so the pending-changes
+// bar has to be there, and a save writes only what the model can still write.
+const column = (name: string, is_pk = false): TableColumn => ({
+    name,
+    data_type: 'varchar',
+    is_pk,
+    is_nullable: true,
+    is_auto_increment: false,
+});
+const STRUCTURES: Record<string, TableColumn[]> = {
+    orders: [column('id', true), column('total')],
+    customers: [column('id', true), column('name')],
+};
+const JOIN_SQL =
+    'SELECT o.id, o.total, c.id, c.name FROM orders o JOIN customers c ON c.id = o.customer_id';
+const joinResult: QueryResult = {
+    columns: ['id', 'total', 'id', 'name'],
+    rows: [[1, '10', 7, 'Ann']],
+    affected_rows: 0,
+    column_sources: [
+        {schema: 'public', table: 'orders', column: 'id', table_alias: 'o'},
+        {schema: 'public', table: 'orders', column: 'total', table_alias: 'o'},
+        {schema: 'public', table: 'customers', column: 'id', table_alias: 'c'},
+        {schema: 'public', table: 'customers', column: 'name', table_alias: 'c'},
+    ],
+};
+const identity = {id: 1, 'id (2)': 7};
+const joinTab = (withEdits: boolean): Tab => ({
+    id: 'join-1',
+    connectionId: 'connection-1',
+    title: 'join',
+    type: 'console',
+    query: JOIN_SQL,
+    result: joinResult,
+    error: '',
+    executionTime: 1,
+    isEditorOpen: false,
+    autoRefreshIntervalMs: 0,
+    ...(withEdits
+        ? {
+              pendingChanges: {
+                  [serializePkKey(identity)]: {
+                      pkOriginalValue: identity,
+                      changes: {total: '99', name: 'Anna'},
+                  },
+              },
+          }
+        : {}),
+});
+const tab = () => context.tabs.find((candidate) => candidate.id === 'join-1')!;
+const updates = () =>
+    vi.mocked(invoke).mock.calls.filter(([command]) => command === 'update_record');
+
+function mockBackend(failFor?: string) {
+    vi.mocked(invoke).mockImplementation((command, args) => {
+        const params = args as Record<string, unknown>;
+        if (command === 'get_columns') {
+            return params.tableName === failFor
+                ? Promise.reject(new Error('boom'))
+                : Promise.resolve(STRUCTURES[params.tableName as string]);
+        }
+        if (command === 'execute_query') return Promise.resolve(joinResult);
+        if (command === 'update_record') return Promise.resolve(1);
+        return Promise.resolve([]);
+    });
+}
+
+describe('editing a JOIN result in the editor (#690)', () => {
+    beforeEach(() => {
+        mocks.connectionId = 'connection-1';
+        mocks.noop.mockClear();
+        mocks.alert.mockClear();
+        mocks.shortcut = '';
+        vi.mocked(invoke).mockReset();
+    });
+
+    it('shows Submit and Rollback for the pending edits of a JOIN result', async () => {
+        mockBackend();
+        render(<Harness initialTabs={[joinTab(true)]} />);
+
+        await waitFor(() =>
+            expect(screen.getByLabelText('editor.submitChanges')).toBeInTheDocument(),
+        );
+        expect(screen.getByLabelText('editor.rollbackChanges')).toBeInTheDocument();
+        // No table behind it: no row insert or delete.
+        expect(screen.queryByTitle('editor.newRow')).toBeNull();
+        expect(screen.queryByTitle('dataGrid.deleteRow')).toBeNull();
+    });
+
+    it('shows no toolbar for a JOIN result with nothing pending', async () => {
+        mockBackend();
+        render(<Harness initialTabs={[joinTab(false)]} />);
+
+        await waitFor(() => expect(vi.mocked(invoke)).toHaveBeenCalled());
+        expect(screen.queryByLabelText('editor.submitChanges')).toBeNull();
+    });
+
+    it('writes each edit to its table and clears them', async () => {
+        mockBackend();
+        render(<Harness initialTabs={[joinTab(true)]} />);
+        await waitFor(() =>
+            expect(screen.getByLabelText('editor.submitChanges')).toBeInTheDocument(),
+        );
+
+        fireEvent.click(screen.getByText('editor.applyToAll'));
+        await act(async () => {
+            fireEvent.click(screen.getByLabelText('editor.submitChanges'));
+        });
+
+        expect(updates().map(([, args]) => [args?.table, args?.colName, args?.newVal])).toEqual(
+            expect.arrayContaining([
+                ['orders', 'total', '99'],
+                ['customers', 'name', 'Anna'],
+            ]),
+        );
+        expect(tab().pendingChanges).toBeUndefined();
+    });
+});
