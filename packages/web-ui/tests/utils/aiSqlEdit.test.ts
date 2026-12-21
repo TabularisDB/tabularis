@@ -81,4 +81,48 @@ describe('AI SQL editing', () => {
         expect(sqlEditResponse('```sql\n\n```')).toBe('');
         expect(sqlEditResponse('   ')).toBe('');
     });
+
+    it('unwraps a fence with a dialect tag', () => {
+        expect(sqlEditResponse('```postgresql\nSELECT 1;\n```')).toBe('SELECT 1;');
+        expect(sqlEditResponse('```mysql\nSELECT 1;\n```')).toBe('SELECT 1;');
+        expect(sqlEditResponse('```tsql\r\nSELECT 1;\r\n```')).toBe('SELECT 1;');
+        expect(sqlEditResponse('~~~sql\nSELECT 1;\n~~~')).toBe('SELECT 1;');
+    });
+
+    it('drops the prose around a single fenced block', () => {
+        expect(sqlEditResponse('Here is the SQL:\n```sql\nSELECT 1;\n```')).toBe('SELECT 1;');
+        expect(sqlEditResponse('```sql\nSELECT 1;\n```\nThis adds a filter.')).toBe('SELECT 1;');
+        expect(sqlEditResponse('Sure.\n\n```\nSELECT 1;\n```\n\nIt has one row.')).toBe(
+            'SELECT 1;',
+        );
+    });
+
+    it('joins the SQL of several fenced blocks without the fence lines', () => {
+        expect(sqlEditResponse('```sql\nSELECT 1;\n```\n```sql\nSELECT 2;\n```')).toBe(
+            'SELECT 1;\n\nSELECT 2;',
+        );
+        expect(
+            sqlEditResponse('First:\n```sql\nSELECT 1;\n```\nSecond:\n```sql\nSELECT 2;\n```'),
+        ).toBe('SELECT 1;\n\nSELECT 2;');
+    });
+
+    it('unwraps a fenced block on one line', () => {
+        expect(sqlEditResponse('```sql SELECT 1```')).toBe('SELECT 1');
+        expect(sqlEditResponse('```SELECT 1;```')).toBe('SELECT 1;');
+    });
+
+    it('keeps the SQL when the reply stops before the closing fence', () => {
+        expect(sqlEditResponse('```sql\nSELECT 1\nFROM orders')).toBe('SELECT 1\nFROM orders');
+    });
+
+    it('keeps the lines and the backticks inside the SQL', () => {
+        expect(sqlEditResponse('```sql\nSELECT `id`,\n  `name`\nFROM `orders`;\n```')).toBe(
+            'SELECT `id`,\n  `name`\nFROM `orders`;',
+        );
+        expect(sqlEditResponse("```sql\nSELECT '```' AS fence;\n```")).toBe(
+            "SELECT '```' AS fence;",
+        );
+        expect(sqlEditResponse('SELECT 1;\nSELECT 2;')).toBe('SELECT 1;\nSELECT 2;');
+        expect(sqlEditResponse('Just run SELECT 1; for me.')).toBe('Just run SELECT 1; for me.');
+    });
 });
