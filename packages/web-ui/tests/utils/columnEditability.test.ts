@@ -13,7 +13,9 @@ import {
     hasSetOperation,
     isJoinCellLocked,
     isSelectStatement,
+    JoinUpdateConflictError,
     planJoinUpdates,
+    resolveJoinChange,
     uniqueColumnLabels,
     type JoinEditInput,
     type SourceTableMetadata,
@@ -741,5 +743,117 @@ describe('planJoinUpdates', () => {
         ]);
 
         expect(updates[0].newVal).toBeNull();
+    });
+
+    it('keeps a primary key column called __proto__ as an own field', () => {
+        const odd: SourceTableMetadata = {
+            columns: [col('__proto__', {is_pk: true}), col('name')],
+        };
+        const oddModel = buildJoinEditModel(
+            joinInput({
+                columns: ['id', 'total', '__proto__', 'name'],
+                sources: [
+                    src('orders', 'id', {table_alias: 'o'}),
+                    src('orders', 'total', {table_alias: 'o'}),
+                    src('odd', '__proto__', {table_alias: 'x'}),
+                    src('odd', 'name', {table_alias: 'x'}),
+                ],
+                tables: tables([
+                    [src('orders', 'id'), orders],
+                    [src('odd', 'id'), odd],
+                ]),
+            }),
+        )!;
+
+        const [update] = planJoinUpdates(oddModel, [
+            {
+                pkVal: Object.fromEntries([
+                    ['id', 1],
+                    ['__proto__', 5],
+                ]),
+                colName: 'name',
+                newVal: 'x',
+            },
+        ]);
+
+        expect(Object.keys(update.pkMap)).toEqual(['__proto__']);
+        expect(Object.getOwnPropertyDescriptor(update.pkMap, '__proto__')?.value).toBe(5);
+    });
+
+    describe('a table that appears twice (self-join)', () => {
+        const employees: SourceTableMetadata = {
+            columns: [col('id', {is_pk: true}), col('name'), col('manager_id')],
+        };
+        const selfModel = buildJoinEditModel(
+            joinInput({
+                columns: ['id', 'name', 'id', 'name'],
+                sources: [
+                    src('employees', 'id', {table_alias: 'e'}),
+                    src('employees', 'name', {table_alias: 'e'}),
+                    src('employees', 'id', {table_alias: 'm'}),
+                    src('employees', 'name', {table_alias: 'm'}),
+                ],
+                tables: tables([[src('employees', 'id'), employees]]),
+                sql: 'SELECT e.id, e.name, m.id, m.name FROM employees e JOIN employees m ON m.id = e.manager_id',
+            }),
+        )!;
+        // Employee 1 is `e` in the first row and the manager `m` in the second.
+        const asEmployee = {pkVal: {id: 1, 'id (2)': 2}, colName: 'name'};
+        const asManager = {pkVal: {id: 3, 'id (2)': 1}, colName: 'name (2)'};
+
+        it('writes a row shown under both aliases once when the values agree', () => {
+            const updates = planJoinUpdates(selfModel, [
+                {...asEmployee, newVal: 'Ann'},
+                {...asManager, newVal: 'Ann'},
+            ]);
+
+            expect(updates).toHaveLength(1);
+            expect(updates[0]).toMatchObject({pkMap: {id: 1}, column: 'name', newVal: 'Ann'});
+        });
+
+        it('refuses two different values for the same row and column', () => {
+            expect(() =>
+                planJoinUpdates(selfModel, [
+                    {...asEmployee, newVal: 'Ann'},
+                    {...asManager, newVal: 'Anna'},
+                ]),
+            ).toThrow(JoinUpdateConflictError);
+        });
+
+        it('keeps different rows apart', () => {
+            const updates = planJoinUpdates(selfModel, [
+                {...asEmployee, newVal: 'Ann'},
+                {pkVal: {id: 3, 'id (2)': 2}, colName: 'name (2)', newVal: 'Bo'},
+            ]);
+
+            expect(updates.map((u) => u.pkMap)).toEqual([{id: 1}, {id: 2}]);
+        });
+    });
+});
+
+describe('resolveJoinChange', () => {
+    const model = buildJoinEditModel(joinInput())!;
+
+    it('resolves a change the save writes', () => {
+        expect(
+            resolveJoinChange(model, {
+                pkVal: {id: 1, 'id (2)': 7},
+                colName: 'name',
+                newVal: 'Anna',
+            }),
+        ).toMatchObject({column: 'name', pkMap: {id: 7}});
+    });
+
+    it('returns null for what the save drops, so the caller can keep it pending', () => {
+        expect(
+            resolveJoinChange(model, {pkVal: {id: 1, 'id (2)': 7}, colName: 'id', newVal: 5}),
+        ).toBeNull();
+        expect(
+            resolveJoinChange(model, {
+                pkVal: {id: 1, 'id (2)': null},
+                colName: 'name',
+                newVal: 'x',
+            }),
+        ).toBeNull();
     });
 });

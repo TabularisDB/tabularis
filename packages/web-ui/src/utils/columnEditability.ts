@@ -543,10 +543,59 @@ export interface JoinUpdate {
     newVal: unknown;
 }
 
+function sameStagedValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    try {
+        return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+        // BigInt and the like: not serializable, so not provably the same.
+        return false;
+    }
+}
+
+/** Two staged values address the same cell of the same table row. */
+export class JoinUpdateConflictError extends Error {
+    constructor(table: string, column: string) {
+        super(
+            `"${table}"."${column}" is edited to different values in the same row (the table appears more than once in the result). Edit it in one place only.`,
+        );
+        this.name = 'JoinUpdateConflictError';
+    }
+}
+
+/**
+ * The UPDATE a staged change becomes, or null when the save would drop it: its
+ * column is locked, or its table has no complete key in that row.
+ */
+export function resolveJoinChange(
+    model: JoinEditModel,
+    change: JoinStagedChange,
+): JoinUpdate | null {
+    const index = model.gridColumns.indexOf(change.colName);
+    const state = model.columnStates[index];
+    if (!state?.editable || !state.sourceColumn) return null;
+    const target = model.targets.find((t) => t.id === state.targetId);
+    if (!target) return null;
+
+    // Entries, not an object literal: a column called `__proto__` is a key.
+    const entries = target.pkColumns.map(
+        (pkColumn, i) => [pkColumn, change.pkVal[target.pkLabels[i]]] as const,
+    );
+    if (entries.some(([, value]) => value === null || value === undefined)) return null;
+    return {
+        target,
+        pkMap: Object.fromEntries(entries),
+        column: state.sourceColumn,
+        newVal: change.newVal,
+    };
+}
+
 /**
  * Turns the staged cell changes into UPDATEs, one per table row and column.
  * Changes that address the same table row (the copies a 1:N join shows) are
- * written once.
+ * written once. A table that appears twice (a self-join) can show the same row
+ * under two aliases: the same value is written once, different values throw
+ * `JoinUpdateConflictError` before anything is written.
  */
 export function planJoinUpdates(
     model: JoinEditModel,
@@ -554,23 +603,16 @@ export function planJoinUpdates(
 ): JoinUpdate[] {
     const updates = new Map<string, JoinUpdate>();
     for (const change of changes) {
-        const index = model.gridColumns.indexOf(change.colName);
-        const state = model.columnStates[index];
-        if (!state?.editable || !state.sourceColumn) continue;
-        const target = model.targets.find((t) => t.id === state.targetId);
-        if (!target) continue;
-
-        const pkMap: Record<string, unknown> = {};
-        let complete = true;
-        target.pkColumns.forEach((pkColumn, i) => {
-            const value = change.pkVal[target.pkLabels[i]];
-            if (value === null || value === undefined) complete = false;
-            pkMap[pkColumn] = value;
-        });
-        if (!complete) continue;
-
-        const key = `${target.id}${KEY_SEPARATOR}${serializePkKey(pkMap)}${KEY_SEPARATOR}${state.sourceColumn}`;
-        updates.set(key, {target, pkMap, column: state.sourceColumn, newVal: change.newVal});
+        const update = resolveJoinChange(model, change);
+        if (!update) continue;
+        const {target} = update;
+        // The physical row, not the alias that shows it.
+        const key = `${(target.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${target.table}${KEY_SEPARATOR}${serializePkKey(update.pkMap)}${KEY_SEPARATOR}${update.column}`;
+        const previous = updates.get(key);
+        if (previous && !sameStagedValue(previous.newVal, update.newVal)) {
+            throw new JoinUpdateConflictError(target.table, update.column);
+        }
+        updates.set(key, update);
     }
     return [...updates.values()];
 }
