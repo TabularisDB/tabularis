@@ -168,7 +168,72 @@ describe('sql utils', () => {
 
     describe('extractTableName', () => {
         it.each([
+            'SELECT * FROM users WITH (NOLOCK) WHERE id = 1',
+            "SELECT * FROM users USE INDEX (idx_email) WHERE email = 'a@b.c'",
+            'SELECT * FROM users FORCE INDEX (idx_a, idx_b)',
+            'SELECT * FROM users IGNORE KEY FOR ORDER BY (idx_a)',
+            'SELECT * FROM users PARTITION (p0)',
+            'SELECT * FROM users PARTITION (p0, p1) AS u USE INDEX (PRIMARY)',
+            'SELECT * FROM users TABLESAMPLE SYSTEM (10)',
+            'SELECT * FROM users TABLESAMPLE BERNOULLI (10) REPEATABLE (42)',
+        ])('should keep single-table hints editable: %s', (sql) => {
+            expect(extractTableName(sql)).toBe('users');
+        });
+
+        it.each([
+            'SELECT [from] FROM orders',
+            'SELECT a AS [from] FROM orders',
+            'SELECT [a(b] FROM orders',
+            'SELECT [a]] FROM hidden] FROM orders',
+            'SELECT arr[1], ARRAY[1, 2], (arr)[1] FROM orders',
+        ])('should distinguish bracket identifiers from array subscripts: %s', (sql) => {
+            expect(extractTableName(sql)).toBe('orders');
+        });
+
+        it('should decode bracket-quoted table and schema names', () => {
+            expect(extractTableName('SELECT * FROM [a]]b]')).toBe('a]b');
+            expect(extractTableName('SELECT * FROM [Ops].[orders]', 'Ops')).toBe('orders');
+            expect(extractTableName('SELECT * FROM [Other].[orders]', 'Ops')).toBeNull();
+        });
+
+        it.each([
+            'SELECT window.id, d.amount FROM users AS window, (SELECT * FROM orders) d',
+            'SELECT window.id, d.amount FROM users window, (SELECT * FROM orders) d',
+            'SELECT * FROM users AS fetch, orders',
+            'SELECT * FROM users fetch, orders',
+            'SELECT * FROM window, orders',
+            'SELECT * FROM users WITH (NOLOCK), orders',
+            'SELECT * FROM users FORCE INDEX (idx_a, idx_b), orders',
+            'SELECT * FROM users TABLESAMPLE SYSTEM (10), orders',
+            'SELECT * FROM users CROSS APPLY fn(1)',
+            'SELECT (SELECT id FROM (SELECT id FROM orders) d) AS id FROM users',
+            "SELECT * FROM users WHERE c = 'it\\'s' UNION SELECT * FROM admins WHERE d = 'x'",
+            'SELECT /* a /* b */ FROM x */ * FROM users',
+            "SELECT $$' FROM hidden$$ FROM users",
+            'SELECT * FROM \u00e9\u2603',
+            'SELECT * FROM \u00e9\u200dname',
+            'SELECT * FROM users.extra.name',
+            'SELECT * FROM users; SELECT * FROM orders',
+            "SELECT * FROM users WHERE name = 'unterminated",
+            'SELECT * FROM users /* unterminated',
+            'SELECT * FROM users WHERE id IN (1, 2',
+            'SELECT * FROM users WHERE id = 1)',
+        ])('should reject ambiguous or multiple edit sources: %s', (sql) => {
+            expect(extractTableName(sql)).toBeNull();
+        });
+
+        it.each([
+            'SELECT * FROM users AS window WHERE id IN (1, 2)',
+            'SELECT * FROM users window ORDER BY id, name',
+            'SELECT * FROM users fetch LIMIT 10',
+            'SELECT * FROM users AS [from] ORDER BY id, name',
+        ])('should consume aliases before checking clauses: %s', (sql) => {
+            expect(extractTableName(sql)).toBe('users');
+        });
+
+        it.each([
             ['SELECT * FROM orders', 'orders'],
+            ['SELECT * FROM sales$archive$', 'sales$archive$'],
             ['SELECT * FROM 订单', '订单'],
             ['SELECT * FROM пользователи', 'пользователи'],
             ['SELECT * FROM café', 'café'],
