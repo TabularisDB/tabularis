@@ -58,15 +58,18 @@ impl K8sRemoteTarget {
     }
 
     pub fn cache_key(&self) -> String {
+        // Debug quoting keeps the fields apart whatever characters they hold.
         format!(
-            "{}/{}/{}/{}:{}|{}|{}",
-            self.context,
-            self.namespace,
-            self.resource_type,
-            self.resource_name,
-            self.port,
-            non_empty(&self.kubectl_path).unwrap_or(""),
-            non_empty(&self.kubeconfig_path).unwrap_or("")
+            "{:?}",
+            (
+                &self.context,
+                &self.namespace,
+                &self.resource_type,
+                &self.resource_name,
+                self.port,
+                non_empty(&self.kubectl_path).unwrap_or(""),
+                non_empty(&self.kubeconfig_path).unwrap_or(""),
+            )
         )
     }
 
@@ -165,6 +168,7 @@ while :; do
     case "$line" in
       "Forwarding from 127.0.0.1:"*) port=${line#Forwarding from 127.0.0.1:}; echo "ok 127.0.0.1:${port%% *}" ;;
       error:*) echo "err ${line#error: }" ;;
+      "Error from server"*|"Unable to connect to the server"*) echo "err $line" ;;
     esac
   done
   sleep 2

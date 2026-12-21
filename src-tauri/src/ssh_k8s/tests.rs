@@ -94,3 +94,86 @@ fn cache_key_separates_kubeconfigs() {
     other.kubeconfig_path = Some("/etc/k.yaml".to_string());
     assert_ne!(target().cache_key(), other.cache_key());
 }
+
+#[test]
+fn cache_key_does_not_merge_paths_containing_the_separator() {
+    let mut a = target();
+    a.kubectl_path = Some("/opt/kubectl|one".to_string());
+    a.kubeconfig_path = Some("two".to_string());
+    let mut b = target();
+    b.kubectl_path = Some("/opt/kubectl".to_string());
+    b.kubeconfig_path = Some("one|two".to_string());
+    assert_ne!(a.cache_key(), b.cache_key());
+}
+
+/// kubectl reports a missing resource or an unreachable API server without
+/// the `error:` prefix; those must still reach the tunnel as the cause.
+#[cfg(unix)]
+#[test]
+fn script_reports_kubectl_server_errors() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    for (output, expected) in [
+        (
+            "Error from server (NotFound): services \"postgres\" not found",
+            "err Error from server (NotFound)",
+        ),
+        (
+            "Unable to connect to the server: dial tcp 10.0.0.1:6443: i/o timeout",
+            "err Unable to connect to the server",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let kubectl = dir.path().join("kubectl");
+        std::fs::write(
+            &kubectl,
+            format!("#!/bin/sh\necho '{output}' >&2\nexit 1\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+
+        let mut child = Command::new("sh")
+            .arg("-s")
+            .env("PATH", path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            // The script's `kill 0` must only reach its own process group.
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let script = target().watch_script().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if line.starts_with("err") || line.starts_with("ok") {
+                    let _ = tx.send(line);
+                    return;
+                }
+            }
+        });
+        let line = rx.recv_timeout(Duration::from_secs(5));
+        let _ = Command::new("kill")
+            .args(["--", &format!("-{}", child.id())])
+            .output();
+        let _ = child.wait();
+        let line = line.expect("the script reported nothing");
+        assert!(line.starts_with(expected), "{line}");
+    }
+}

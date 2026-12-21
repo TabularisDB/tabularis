@@ -1157,7 +1157,8 @@ fn resolve_local_docker_params(
     target: &crate::ssh_docker::DockerTarget,
 ) -> Result<ConnectionParams, String> {
     let mode = crate::docker_relay::RelayMode::parse(params.docker_relay.as_deref())?;
-    let local_port = crate::docker_relay::ensure_relay(target, mode)?;
+    let local_port =
+        crate::docker_relay::ensure_relay(target, mode, params.connection_id.as_deref())?;
     let mut resolved = params.clone();
     resolved.host = Some("127.0.0.1".to_string());
     resolved.port = Some(local_port);

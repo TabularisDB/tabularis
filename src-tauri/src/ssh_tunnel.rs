@@ -23,6 +23,9 @@ const SSH_TUNNEL_TIMEOUT_SECS: u64 = 10;
 /// arrives before this times out.
 const WATCH_FIRST_REPORT_SECS: u64 = 15;
 const SSH_AUTH_TIMEOUT_SECS: u64 = 30;
+/// System `ssh` running a remote command: login (with any prompt) plus the
+/// command itself.
+const REMOTE_COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const SSH_ACCEPT_POLL_MS: u64 = 200;
 const SSH_CONNECT_RETRY_MS: u64 = 100;
 const DEFAULT_SSH_PORT: u16 = 22;
@@ -1433,11 +1436,22 @@ fn test_ssh_connection_system(
         askpass_server,
     )?;
 
-    let output = command.output().map_err(|e| {
-        format!(
+    // A remote command (container or kubectl discovery) can stall on a live
+    // login; bound it so the request and its jump hops are released.
+    let output = match remote_command {
+        Some(_) => crate::tunnel_processes::output_within(&mut command, REMOTE_COMMAND_TIMEOUT),
+        None => command.output(),
+    }
+    .map_err(|e| match (e.kind(), remote_command) {
+        (std::io::ErrorKind::TimedOut, Some(remote_command)) => format!(
+            "'{}' timed out on the SSH host after {}s",
+            remote_command,
+            REMOTE_COMMAND_TIMEOUT.as_secs()
+        ),
+        _ => format!(
             "Failed to execute ssh command: {}. Ensure 'ssh' is in PATH.",
             e
-        )
+        ),
     })?;
 
     if output.status.success() {

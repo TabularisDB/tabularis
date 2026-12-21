@@ -91,6 +91,46 @@ fn lookup_by_compose_filters_on_labels() {
 }
 
 #[test]
+fn lookup_ignores_a_blank_container_next_to_a_service() {
+    let target = DockerTarget {
+        container: Some(" ".into()),
+        compose_project: Some("".into()),
+        compose_service: Some("db".into()),
+        network: None,
+        port: 5432,
+    };
+    assert_eq!(
+        lookup_args(&target),
+        [
+            "ps",
+            "-q",
+            "--filter",
+            "label=com.docker.compose.service=db"
+        ]
+    );
+}
+
+#[test]
+fn a_hex_container_of_twelve_or_more_is_also_looked_up_by_id() {
+    assert_eq!(
+        id_lookup_args(&named("3f2a9c1b0d4e")).unwrap(),
+        ["ps", "-q", "--filter", "id=3f2a9c1b0d4e"]
+    );
+    assert_eq!(id_lookup_args(&named("db")), None);
+    assert_eq!(id_lookup_args(&named("postgres-main")), None);
+}
+
+#[test]
+fn only_sidecars_of_dead_processes_on_this_host_are_orphaned() {
+    let alive = |pid| pid == 10;
+    assert!(orphaned_owner("box:11", "box", alive));
+    assert!(!orphaned_owner("box:10", "box", alive));
+    assert!(!orphaned_owner("other:11", "box", alive));
+    // The label of a Tabularis that predates the host in it.
+    assert!(!orphaned_owner("11", "box", alive));
+}
+
+#[test]
 fn first_container_id_skips_blank_lines() {
     assert_eq!(first_container_id("\n  \nabc\ndef\n"), Some("abc".into()));
     assert_eq!(first_container_id(""), None);
@@ -201,7 +241,7 @@ mod live {
         assert_eq!(read_tag(relay.local_port()), "via-sidecar");
         relay.stop();
 
-        let label = format!("label={SIDECAR_LABEL}={}", std::process::id());
+        let label = format!("label={SIDECAR_LABEL}={}", sidecar_owner());
         for _ in 0..50 {
             if docker(&["ps", "-aq", "--filter", &label]).trim().is_empty() {
                 return;
@@ -244,6 +284,60 @@ mod live {
             std::thread::sleep(Duration::from_millis(300));
         }
         panic!("postgres did not answer through the bash relay");
+    }
+
+    #[test]
+    #[ignore = "needs a local Docker daemon"]
+    fn bash_relay_closes_when_the_database_does() {
+        let name = unique("tbx-relay-bash-eof");
+        let _guard = Containers(vec![name.clone()]);
+        docker(&[
+            "run",
+            "-d",
+            "--name",
+            &name,
+            "-e",
+            "POSTGRES_PASSWORD=x",
+            "postgres:17",
+        ]);
+        let relay = DockerRelay::start(target(&name, 5432), RelayMode::Exec).unwrap();
+        // A startup packet with an unknown protocol version: postgres
+        // answers with an error and closes, while this client keeps its side
+        // open.
+        let bad_startup = [0, 0, 0, 8, 0, 9, 0, 0];
+        for _ in 0..100 {
+            if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", relay.local_port())) {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                let _ = stream.write_all(&bad_startup);
+                let mut reply = Vec::new();
+                match stream.read_to_end(&mut reply) {
+                    Ok(_) if reply.first() == Some(&b'E') => {
+                        relay.stop();
+                        return;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        panic!("the relay stayed open after postgres closed");
+                    }
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        panic!("postgres did not answer through the bash relay");
+    }
+
+    #[test]
+    #[ignore = "needs a local Docker daemon"]
+    fn a_container_is_found_by_its_id() {
+        let name = unique("tbx-relay-id");
+        let _guard = Containers(vec![name.clone()]);
+        start_tag_server(&name, "by-id");
+        let id = docker(&["ps", "-q", "--filter", &format!("name={name}")]);
+        let relay = DockerRelay::start(target(id.trim(), TAG_PORT), RelayMode::Exec).unwrap();
+        assert_eq!(read_tag(relay.local_port()), "by-id");
+        relay.stop();
     }
 
     #[test]

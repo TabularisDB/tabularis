@@ -2330,6 +2330,7 @@ pub async fn disconnect_connection(
         let saved = find_connection(&load_file(runtime)?, connection_id)?;
         crate::pool_manager::close_pools_for_connection_id(&saved.params.driver, connection_id)
             .await;
+        crate::docker_relay::release_relays(connection_id);
     }
     emit_active_connections(runtime, state, session_id).await;
     Ok(())
@@ -2569,6 +2570,11 @@ async fn test_connection(
         && capabilities.sql_dialect == Some(crate::drivers::driver_trait::SqlDialect::Postgres)
     {
         resolved.password = Some(String::new());
+    }
+    // A reused tunnel may hold the failure of an earlier attempt; only one
+    // recorded during this probe explains its error.
+    if let Some(port) = resolved.port.filter(|_| tunnel_step.is_some()) {
+        crate::ssh_tunnel::take_forward_error(port);
     }
     driver.test_connection(&resolved).await.map_err(|error| {
         // Through an SSH tunnel the client only sees its socket close; the

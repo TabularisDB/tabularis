@@ -89,7 +89,9 @@ mod watch_script {
     fn container_looks_up_and_watches_by_name() {
         let script = container("myapp-db-1").watch_script().unwrap();
         assert!(script.contains("id=$(echo myapp-db-1 2>&1)"));
-        assert!(script.contains("--filter event=start --filter container=myapp-db-1 --format"));
+        assert!(script.contains(
+            "--filter event=start --filter event=die --filter container=myapp-db-1 --format"
+        ));
     }
 
     #[test]
@@ -98,7 +100,7 @@ mod watch_script {
         let filters = "--filter label=com.docker.compose.service=postgres \
                        --filter label=com.docker.compose.project=myapp";
         assert!(script.contains(&format!("id=$(docker ps -q {filters} 2>&1)")));
-        assert!(script.contains(&format!("--filter event=start {filters} --format")));
+        assert!(script.contains(&format!("--filter event=die {filters} --format")));
         assert!(script.contains("Compose service 'myapp/postgres' is not running"));
     }
 

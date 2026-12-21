@@ -26,7 +26,7 @@ pub struct DockerTarget {
     pub port: u16,
 }
 
-fn non_empty(value: &Option<String>) -> Option<&str> {
+pub(crate) fn non_empty(value: &Option<String>) -> Option<&str> {
     value.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
@@ -110,7 +110,8 @@ impl DockerTarget {
 
     /// POSIX `sh` script, fed to `sh -s` on the SSH host. Prints one
     /// `ok <running> <network>="<ip>"...` or `err <message>` line now and
-    /// after every start of the container, and runs until the session ends.
+    /// after every start or stop of the container, and runs until the session
+    /// ends.
     /// The address is JSON-quoted because Docker 29 prints a missing one as
     /// `invalid IP`, which would split on whitespace.
     pub fn watch_script(&self) -> Result<String, String> {
@@ -226,8 +227,12 @@ report() {
 # ends. A write to the closed session fails, so the heartbeat notices and
 # takes the whole process group, `docker events` included, down with it.
 ( trap '' PIPE; while sleep 10; do echo alive || break; done; kill 0 ) &
+# Events from before the first report, so a start in between is not missed.
+since=$(date +%s)
 report
-docker events --filter type=container --filter event=start __EVENTS__ --format '{{.Action}}' | while read -r _; do report; done
+# A stop reports the container as not running: the tunnel then refuses new
+# connections instead of dialing an address Docker may hand to another one.
+docker events --since "$since" --filter type=container --filter event=start --filter event=die __EVENTS__ --format '{{.Action}}' | while read -r _; do report; done
 echo "err docker events stopped on the SSH host"
 # End the session (the heartbeat holds it open), so the tunnel counts as dead
 # and the next connection opens a fresh one.

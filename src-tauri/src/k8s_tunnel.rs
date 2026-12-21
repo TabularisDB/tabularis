@@ -225,6 +225,7 @@ impl K8sTunnel {
             args
         );
 
+        command::ensure_proxy_route(options, &args)?;
         let mut kubectl = command::kubectl_command(options);
         kubectl
             .args(args)

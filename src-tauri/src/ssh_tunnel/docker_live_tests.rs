@@ -394,6 +394,45 @@ fn docker_live_wrong_container_port_reports_why_on_both_backends() {
 
 #[test]
 #[ignore = "needs Docker and sshd"]
+fn docker_live_stopped_container_is_not_dialed() {
+    let fixture = Fixture::start();
+    let key = fixture.key.display().to_string();
+    let tunnel = SshTunnel::new_russh(
+        "127.0.0.1",
+        fixture.ssh_port,
+        &fixture.user,
+        None,
+        Some(&key),
+        None,
+        ForwardTarget::Watched(WatchTarget::Docker(fixture.target())),
+        free_local_port().unwrap(),
+        "127.0.0.1",
+        fixture.ssh_port,
+    )
+    .unwrap();
+    let _stop = StopOnDrop({
+        let tunnel = tunnel.clone();
+        move || tunnel.stop()
+    });
+    wait_for_tag(tunnel.local_port, "one");
+
+    run("docker", &["stop", "-t", "0", &fixture.container]);
+
+    // Its old address may go to another container: once the watcher has seen
+    // the stop, connections are refused instead of dialing it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let error = wait_for_forward_error(tunnel.local_port);
+        if error.contains("is not running") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "still dialing: {error}");
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+#[ignore = "needs Docker and sshd"]
 fn docker_live_missing_container_fails_to_open() {
     let fixture = Fixture::start();
     let mut target = fixture.target();

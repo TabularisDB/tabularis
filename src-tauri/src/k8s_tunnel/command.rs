@@ -108,19 +108,62 @@ impl K8sCommandOptions {
     }
 }
 
+/// Longest wait for one kubectl query before it is killed, so a stalled
+/// cluster (or SOCKS5 tunnel) does not hold the request and its tunnel.
+const KUBECTL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub(super) fn kubectl_command(options: &K8sCommandOptions) -> Command {
     let mut command = Command::new(options.kubectl_program());
     if let Some(kubeconfig_path) = options.explicit_kubeconfig_path() {
         command.env("KUBECONFIG", kubeconfig_path);
     }
     if let Some(proxy) = options.proxy_url() {
-        // An inherited NO_PROXY could exempt the API host from the tunnel.
+        // An inherited no_proxy could exempt the API host from the tunnel. Go
+        // skips an empty NO_PROXY and falls back to no_proxy, so drop both.
         command
             .env("HTTPS_PROXY", proxy)
             .env("HTTP_PROXY", proxy)
-            .env("NO_PROXY", "");
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy");
     }
     command
+}
+
+/// kubectl prefers a cluster's kubeconfig `proxy-url` over the environment,
+/// so with one set the requests would not go through the SSH host. Refuses
+/// the command then, for the context named by `--context` in `args`.
+pub(super) fn ensure_proxy_route(options: &K8sCommandOptions, args: &[&str]) -> Result<(), String> {
+    if options.proxy_url().is_none() {
+        return Ok(());
+    }
+    let Some(context) = args
+        .windows(2)
+        .find(|pair| pair[0] == "--context")
+        .map(|pair| pair[1])
+    else {
+        return Ok(());
+    };
+    let mut command = kubectl_command(options);
+    command.args([
+        "config",
+        "view",
+        "--minify",
+        "--context",
+        context,
+        "-o",
+        "jsonpath={.clusters[0].cluster.proxy-url}",
+    ]);
+    let output = crate::tunnel_processes::output_within(&mut command, KUBECTL_TIMEOUT)
+        .map_err(|error| kubectl_spawn_error(options, &error))?;
+    // An unknown context fails here too; the command itself reports that.
+    let proxy_url = String::from_utf8_lossy(&output.stdout);
+    match proxy_url.trim() {
+        "" => Ok(()),
+        url => Err(format!(
+            "The kubeconfig sets proxy-url {url} for context '{context}', which kubectl uses \
+             instead of the SSH host. Remove it, or run kubectl on the SSH host."
+        )),
+    }
 }
 
 pub(super) fn run_kubectl(
@@ -128,12 +171,12 @@ pub(super) fn run_kubectl(
     options: &K8sCommandOptions,
     failure_context: &str,
 ) -> Result<Output, String> {
-    let output = kubectl_command(options)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|error| kubectl_spawn_error(options, &error))?;
+    ensure_proxy_route(options, args)?;
+    let output = crate::tunnel_processes::output_within(
+        kubectl_command(options).args(args),
+        KUBECTL_TIMEOUT,
+    )
+    .map_err(|error| kubectl_spawn_error(options, &error))?;
 
     if output.status.success() {
         return Ok(output);
@@ -152,6 +195,12 @@ pub(super) fn run_kubectl(
 }
 
 pub(super) fn kubectl_spawn_error(options: &K8sCommandOptions, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::TimedOut {
+        return format!(
+            "kubectl did not answer within {}s. Check that the cluster is reachable.",
+            KUBECTL_TIMEOUT.as_secs()
+        );
+    }
     match options.explicit_kubectl_path() {
         Some(path) => format!(
             "Failed to launch configured kubectl executable '{}': {}. Verify the kubectl path.",

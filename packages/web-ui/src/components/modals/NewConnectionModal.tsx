@@ -5219,7 +5219,7 @@ export const NewConnectionModal = ({
                                                 k8s_ssh_mode: place === 'local' ? undefined : place,
                                             })
                                         }
-                                        className="accent-accent-primary w-3.5 h-3.5 mt-0.5"
+                                        className="accent-accent-primary w-3.5 h-3.5 mt-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                     />
                                     {place === 'local'
                                         ? t('newConnection.k8sKubectlLocal')
@@ -5507,7 +5507,7 @@ export const NewConnectionModal = ({
                 aria-expanded={dockerSectionExpanded}
                 aria-controls={dockerSectionId}
                 onClick={() => setIsDockerSectionOpen(!dockerSectionExpanded)}
-                className="flex items-center gap-1.5 text-xs font-semibold text-secondary hover:text-primary transition-colors"
+                className="flex items-center gap-1.5 text-xs font-semibold text-secondary hover:text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
                 {dockerSectionExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                 {t('newConnection.docker')}
@@ -5527,7 +5527,7 @@ export const NewConnectionModal = ({
                             type="button"
                             onClick={detectDockerContainers}
                             disabled={dockerDetect.status === 'loading' || isActionPending}
-                            className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-strong bg-elevated text-xs font-medium text-secondary hover:text-primary hover:bg-surface-secondary transition-colors disabled:opacity-50"
+                            className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-strong bg-elevated text-xs font-medium text-secondary hover:text-primary hover:bg-surface-secondary transition-colors disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                         >
                             {dockerDetect.status === 'loading' ? (
                                 <Loader2 size={13} className="animate-spin" />
@@ -5597,7 +5597,7 @@ export const NewConnectionModal = ({
                                             aria-pressed={selected}
                                             onClick={() => selectDockerContainer(container)}
                                             className={clsx(
-                                                'w-full text-left px-3 py-1.5 text-xs transition-colors',
+                                                'w-full text-left px-3 py-1.5 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                                                 selected
                                                     ? 'bg-accent-primary/10 text-primary'
                                                     : 'text-secondary hover:bg-surface-secondary',
@@ -5681,7 +5681,7 @@ export const NewConnectionModal = ({
                                                 relay === 'exec' ? undefined : relay,
                                             )
                                         }
-                                        className="accent-accent-primary w-3.5 h-3.5 mt-0.5"
+                                        className="accent-accent-primary w-3.5 h-3.5 mt-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                     />
                                     {relay === 'exec'
                                         ? t('newConnection.dockerRelayExec')
