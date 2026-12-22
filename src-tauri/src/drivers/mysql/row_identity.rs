@@ -20,6 +20,8 @@ pub(super) struct WhereColumnTypes {
     pub float_columns: HashSet<String>,
     pub decimal_columns: HashMap<String, DecimalPrecision>,
     pub text_columns: HashSet<String>,
+    /// Read only when the caller asks for them (see `bit_values`).
+    pub bit_columns: HashSet<String>,
 }
 
 pub(super) fn parse_decimal_precision(
@@ -64,6 +66,7 @@ pub(super) async fn get_where_column_types(
     table: &str,
     pk_map: &HashMap<String, serde_json::Value>,
     expected_values: Option<&HashMap<String, serde_json::Value>>,
+    needs_bit: bool,
 ) -> Result<WhereColumnTypes, String> {
     let needs_float = pk_map
         .values()
@@ -87,7 +90,7 @@ pub(super) async fn get_where_column_types(
                 )
         })
     });
-    if !needs_float && !needs_decimal && !needs_text {
+    if !needs_float && !needs_decimal && !needs_text && !needs_bit {
         return Ok(WhereColumnTypes::default());
     }
     let mut data_types: Vec<String> = Vec::new();
@@ -100,6 +103,9 @@ pub(super) async fn get_where_column_types(
     }
     if needs_text {
         data_types.extend(TEXT_DATA_TYPES.iter().map(|ty| format!("'{ty}'")));
+    }
+    if needs_bit {
+        data_types.push("'bit'".to_string());
     }
     let prec_expr = if needs_decimal {
         "CAST(numeric_precision AS CHAR), CAST(numeric_scale AS CHAR)"
@@ -129,6 +135,8 @@ pub(super) async fn get_where_column_types(
             );
         } else if TEXT_DATA_TYPES.contains(&data_type.as_str()) {
             result.text_columns.insert(col_name);
+        } else if data_type == "bit" {
+            result.bit_columns.insert(col_name);
         }
     }
     Ok(result)
