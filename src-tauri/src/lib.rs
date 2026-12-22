@@ -170,6 +170,9 @@ pub mod drivers {
     #[cfg(test)]
     pub mod sql_syntax_tests;
     pub mod sqlite;
+    pub mod ssl_modes;
+    #[cfg(test)]
+    pub mod ssl_modes_tests;
 }
 
 pub use runtime::bootstrap::get_log_buffer;

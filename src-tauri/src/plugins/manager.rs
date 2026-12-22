@@ -256,13 +256,16 @@ pub async fn load_plugin_from_dir(
         config.min_runtime_version.as_deref(),
     )?;
 
+    let mut capabilities = config.capabilities;
+    crate::drivers::ssl_modes::apply_legacy_ssl_modes(&plugin_id, &mut capabilities);
+
     let manifest = PluginManifest {
         id: plugin_id,
         name: config.name,
         version: config.version,
         description: config.description,
         default_port: config.default_port,
-        capabilities: config.capabilities,
+        capabilities,
         is_builtin: false,
         engine: config.engine,
         paradigms: config.paradigms,

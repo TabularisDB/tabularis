@@ -8,6 +8,8 @@ import {
     type ParsedConnectionString,
     type ConnectionStringDriver,
 } from '@/utils/connectionStringParser';
+import {POSTGRES_SSL_MODES} from '@/utils/sslMode';
+import type {SslModesDeclaration} from '@/types/plugins';
 
 function createRemoteDriver(id: string, example: string): ConnectionStringDriver {
     return {
@@ -460,11 +462,21 @@ describe('connectionStringParser', () => {
                 CAPABILITY_DRIVERS,
             );
             expect(identity.success && identity.params.ssl_mode).toBe('verify_identity');
-            const invalid = parseConnectionString(
-                'postgres://host/app?sslmode=unknown',
+        });
+
+        it('rejects a TLS value the driver does not know instead of dropping it', () => {
+            expect(
+                parseConnectionString('postgres://host/app?sslmode=unknown', CAPABILITY_DRIVERS),
+            ).toEqual({
+                success: false,
+                error: 'Unsupported TLS setting: sslmode=unknown',
+                unsupportedSslSetting: 'sslmode=unknown',
+            });
+            const mysql = parseConnectionString(
+                'mysql://host/app?ssl-mode=allow',
                 CAPABILITY_DRIVERS,
             );
-            expect(invalid.success && invalid.params.ssl_mode).toBeUndefined();
+            expect(!mysql.success && mysql.unsupportedSslSetting).toBe('ssl-mode=allow');
         });
 
         it('honors case-insensitive JDBC sslMode keys without weakening MySQL verification', () => {
@@ -479,13 +491,17 @@ describe('connectionStringParser', () => {
                 );
                 expect(parsed.success && parsed.params.ssl_mode).toBe(expected);
             }
-            // Canonical sslMode outranks a conflicting ssl-mode even when it
-            // appears later in the URL. Do not accidentally weaken TLS.
-            const conflict = parseConnectionString(
-                'jdbc:mysql://host/app?ssl-mode=DISABLED&sslMode=VERIFY_IDENTITY',
-                CAPABILITY_DRIVERS,
-            );
-            expect(conflict.success && conflict.params.ssl_mode).toBe('verify_identity');
+            for (const query of [
+                'ssl-mode=DISABLED&sslMode=VERIFY_IDENTITY',
+                'sslMode=VERIFY_IDENTITY&ssl-mode=DISABLED',
+                'sslmode=disable&ssl_mode=verify_identity',
+            ]) {
+                const conflict = parseConnectionString(
+                    `jdbc:mysql://host/app?${query}`,
+                    CAPABILITY_DRIVERS,
+                );
+                expect(conflict.success && conflict.params.ssl_mode).toBe('verify_identity');
+            }
 
             const pg = parseConnectionString(
                 'jdbc:postgresql://host/app?SSLMode=VERIFY-FULL',
@@ -969,6 +985,7 @@ describe('getConnectionStringProtocol', () => {
             local: false,
             passthrough: false,
             unixSocket: false,
+            sslModes: POSTGRES_SSL_MODES,
         });
         expect(getConnectionStringProtocol('mysql', CAPABILITY_DRIVERS)?.unixSocket).toBe(true);
     });
@@ -1031,5 +1048,118 @@ describe('getConnectionStringProtocol', () => {
             },
         };
         expect(getConnectionStringProtocol('oracle', [optedOut])).toBeNull();
+    });
+});
+
+describe('driver-declared SSL modes', () => {
+    const HTTPS_MODES: SslModesDeclaration = {
+        modes: ['disable', 'require'],
+        default: 'disable',
+        url_params: [
+            {names: ['sslmode']},
+            {
+                names: ['secure', 'ssl'],
+                values: {true: 'require', '1': 'require', false: 'disable', '0': 'disable'},
+            },
+        ],
+        url_export: {name: 'secure', values: {disable: 'false', require: 'true'}},
+    };
+
+    function sslDriver(
+        id: string,
+        example: string,
+        overrides: Partial<NonNullable<ConnectionStringDriver['capabilities']>> = {},
+    ): ConnectionStringDriver {
+        const base = createRemoteDriver(id, example);
+        return {
+            id,
+            capabilities: {
+                ...base.capabilities!,
+                supports_ssl: true,
+                ssl_modes: HTTPS_MODES,
+                ...overrides,
+            },
+        };
+    }
+
+    const CLICKHOUSE = sslDriver('clickhouse', '');
+    const OLAP = sslDriver('olap-http', 'olap://default@localhost:8123/default');
+    const DRIVERS = [...CAPABILITY_DRIVERS, CLICKHOUSE, OLAP];
+
+    it('imports the TLS setting of a pasted ClickHouse URL', () => {
+        const result = parseConnectionString(
+            'clickhouse://analytics.example:8443/default?secure=true',
+            DRIVERS,
+        );
+        expect(result).toEqual({
+            success: true,
+            params: expect.objectContaining({
+                driver: 'clickhouse',
+                host: 'analytics.example',
+                port: 8443,
+                database: 'default',
+                ssl_mode: 'require',
+            }),
+        });
+    });
+
+    it.each([
+        ['ssl=true', 'require'],
+        ['secure=true', 'require'],
+        ['sslmode=require', 'require'],
+        ['ssl=false', 'disable'],
+        ['secure=false', 'disable'],
+        ['sslmode=disable', 'disable'],
+    ])('reads %s as %s for any plugin id and scheme', (query, mode) => {
+        for (const url of [
+            `clickhouse://h:8123/default?${query}`,
+            `olap://h:8123/default?${query}`,
+        ]) {
+            const result = parseConnectionString(url, DRIVERS);
+            expect(result.success && result.params.ssl_mode).toBe(mode);
+        }
+    });
+
+    it('lets the strongest requested mode win over a conflicting alias', () => {
+        for (const query of ['ssl=false&secure=true', 'secure=true&sslmode=disable']) {
+            const result = parseConnectionString(`olap://h/default?${query}`, DRIVERS);
+            expect(result.success && result.params.ssl_mode).toBe('require');
+        }
+    });
+
+    it('rejects an unrecognized TLS value instead of keeping the weaker default', () => {
+        for (const query of ['secure=maybe', 'sslmode=verify-full', 'ssl=true&secure=yes']) {
+            const result = parseConnectionString(`clickhouse://h/default?${query}`, DRIVERS);
+            expect(result.success).toBe(false);
+            expect(!result.success && result.unsupportedSslSetting).toBeTruthy();
+        }
+    });
+
+    it('leaves the mode unset when the URL names none', () => {
+        const result = parseConnectionString('olap://h/default?compress=1', DRIVERS);
+        expect(result.success && result.params.ssl_mode).toBeUndefined();
+    });
+
+    it('prefers the declaration over the PostgreSQL scheme preset', () => {
+        const pgwire = sslDriver('pgwire', 'postgresql://u@localhost/db', {
+            sql_dialect: 'postgres',
+        });
+        const result = parseConnectionString('postgresql://h/db?ssl=true', [pgwire]);
+        expect(result.success && result.params.ssl_mode).toBe('require');
+    });
+
+    it('ignores a declaration without supports_ssl', () => {
+        const hidden = sslDriver('olap-http', 'olap://default@localhost:8123/default', {
+            supports_ssl: false,
+        });
+        const result = parseConnectionString('olap://h/default?secure=maybe', [hidden]);
+        expect(result.success && result.params.ssl_mode).toBeUndefined();
+    });
+
+    it('exposes the declared modes for the URL export', () => {
+        expect(getConnectionStringProtocol('olap-http', DRIVERS)?.sslModes?.urlExport).toEqual({
+            name: 'secure',
+            values: {disable: 'false', require: 'true'},
+        });
     });
 });

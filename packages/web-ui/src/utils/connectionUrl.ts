@@ -5,6 +5,7 @@
 
 import {getConnectionStringProtocol, type ConnectionStringDriver} from './connectionStringParser';
 import {sanitizeLocalFilePath} from './fsPath';
+import {getSslModeUrlParam} from './sslMode';
 
 /** The saved connection fields a URL is built from. */
 export interface ConnectionUrlSource {
@@ -36,52 +37,6 @@ export const CONNECTION_URL_TUNNEL_NAMES: Readonly<Record<ConnectionUrlTunnel, s
 export type ConnectionUrlResult =
     | {success: true; url: string; tunnel?: ConnectionUrlTunnel}
     | {success: false; reason: 'unsupported_driver' | 'missing_path'};
-
-/**
- * MySQL/MariaDB spell TLS modes in upper case (`ssl-mode=VERIFY_IDENTITY`).
- * Connections keep both the form's spellings and the libpq ones that the
- * connection importers store on MySQL connections too (`require`,
- * `verify-full`); the backend accepts every one of them.
- */
-const MYSQL_SSL_MODES: Readonly<Record<string, string>> = {
-    disabled: 'DISABLED',
-    disable: 'DISABLED',
-    preferred: 'PREFERRED',
-    prefer: 'PREFERRED',
-    required: 'REQUIRED',
-    require: 'REQUIRED',
-    verify_ca: 'VERIFY_CA',
-    'verify-ca': 'VERIFY_CA',
-    verify_identity: 'VERIFY_IDENTITY',
-    'verify-identity': 'VERIFY_IDENTITY',
-    'verify-full': 'VERIFY_IDENTITY',
-};
-
-const POSTGRES_SSL_MODES: ReadonlySet<string> = new Set([
-    'disable',
-    'allow',
-    'prefer',
-    'require',
-    'verify-ca',
-    'verify-full',
-]);
-
-/**
- * The TLS query parameter for the protocol, in the spelling the importer reads
- * back. Protocols whose TLS parameter the importer does not know get none.
- */
-function getSslParam(protocol: string, sslMode?: string): [string, string] | null {
-    const mode = sslMode?.trim().toLowerCase();
-    if (!mode) return null;
-    if (protocol === 'postgres' || protocol === 'postgresql') {
-        return POSTGRES_SSL_MODES.has(mode) ? ['sslmode', mode] : null;
-    }
-    if (protocol === 'mysql' || protocol === 'mariadb') {
-        const value = MYSQL_SSL_MODES[mode];
-        return value ? ['ssl-mode', value] : null;
-    }
-    return null;
-}
 
 /**
  * IPv6 literals are bracketed in a URL authority, and the `%` before a zone id
@@ -161,7 +116,7 @@ export function buildConnectionUrl(
     const path = database ? `/${encodeURIComponent(database)}` : '';
 
     const query: string[] = [];
-    const ssl = getSslParam(protocol, params.ssl_mode);
+    const ssl = getSslModeUrlParam(params.ssl_mode, resolved.sslModes);
     if (ssl) query.push(`${ssl[0]}=${encodeURIComponent(ssl[1])}`);
     const socket = params.unix_socket_path?.trim();
     if (socket && resolved.unixSocket) {

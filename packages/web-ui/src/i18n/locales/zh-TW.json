@@ -1829,6 +1829,8 @@
     "noSshConnections": "無 SSH 連線可用",
     "sslMode": "SSL 模式",
     "sslUnverifiedRemoteHint": "此模式不會驗證伺服器證書。遠端主機請使用 {{mode}}。",
+    "sslModeSaved": "{{mode}}（已儲存）",
+    "connectionStringSslUnsupported": "不支援的 TLS 設定：{{setting}}。請使用此驅動程式接受的值，或將其移除後在 SSL 分頁選擇模式。",
     "enableCleartextPlugin": "啟用明文密碼外掛",
     "enableCleartextPluginHint": "使用 mysql_clear_password 傳送密碼。Warpgate 等堡壘機需要此選項。僅在 TLS 連線上使用。",
     "enableCleartextPluginTlsRequired": "請在上方選擇強制 TLS 模式（Required、Verify CA 或 Verify Identity）以使用明文密碼外掛。",

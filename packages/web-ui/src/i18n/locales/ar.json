@@ -1884,6 +1884,8 @@
     "noSshConnections": "لا تتوفر اتصالات SSH",
     "sslMode": "وضع SSL",
     "sslUnverifiedRemoteHint": "لا يتحقق هذا الوضع من شهادة الخادم. للمضيف البعيد، استخدم {{mode}}.",
+    "sslModeSaved": "{{mode}} (محفوظ)",
+    "connectionStringSslUnsupported": "إعداد TLS غير مدعوم: {{setting}}. استخدم قيمة يقبلها برنامج التشغيل هذا، أو احذفه واختر الوضع من علامة التبويب SSL.",
     "enableCleartextPlugin": "تفعيل إضافة كلمة المرور بنص واضح",
     "enableCleartextPluginHint": "يرسل كلمة المرور باستخدام mysql_clear_password. مطلوب لمضيفات الحماية مثل Warpgate. لا يُستخدم إلا عبر اتصال TLS.",
     "enableCleartextPluginTlsRequired": "اختر وضع TLS إلزاميًا أعلاه (Required أو Verify CA أو Verify Identity) لاستخدام إضافة كلمة المرور بنص واضح.",

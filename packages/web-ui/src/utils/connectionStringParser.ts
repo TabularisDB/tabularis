@@ -8,6 +8,7 @@ import {isLocalDriver} from './driverCapabilities';
 import type {ConnectionParams, DatabaseDriver} from './connections';
 import {BUILTIN_DRIVER_IDS} from './connections';
 import {sanitizeLocalFilePath} from './fsPath';
+import {getUrlSslModes, readSslModeFromUrl, type SslModes} from './sslMode';
 
 export interface ParsedConnectionString {
     driver: DatabaseDriver;
@@ -34,6 +35,8 @@ export interface ConnectionStringParseResult {
 export interface ConnectionStringParseError {
     success: false;
     error: string;
+    /** A TLS parameter with a value the driver does not declare, e.g. `secure=maybe`. */
+    unsupportedSslSetting?: string;
 }
 
 export type ConnectionStringResult = ConnectionStringParseResult | ConnectionStringParseError;
@@ -45,6 +48,7 @@ export interface ConnectionStringDriver {
 
 interface ResolvedDriver {
     id: DatabaseDriver;
+    capabilities?: DriverCapabilities | null;
     local: boolean;
     /** The driver takes the raw URI verbatim; decomposing it would lose meaning. */
     passthrough: boolean;
@@ -129,51 +133,6 @@ function normalizeJdbcConnectionString(value: string): string {
     return match ? value.slice(5) : value;
 }
 
-/** Normalize known URI SSL settings to the values offered by the connection form.
- * @returns A mapped SSL mode, or undefined for an unknown mode or protocol.
- */
-function getSslModeFromUrl(url: URL, protocol: string): string | undefined {
-    // URLSearchParams.get is case-sensitive, but Connector/J uses "sslMode".
-    // Recognize that spelling along with the existing hyphen/underscore aliases.
-    // Keep the original alias priority (sslmode > ssl-mode > ssl_mode)
-    // even if a differently named query parameter appears first.
-    const params = Array.from(url.searchParams.entries());
-    const getParam = (name: string) => params.find(([key]) => key.toLowerCase() === name)?.[1];
-    const mode = (getParam('sslmode') ?? getParam('ssl-mode') ?? getParam('ssl_mode'))
-        ?.trim()
-        .toLowerCase();
-    if (!mode) return undefined;
-
-    if (protocol === 'mysql' || protocol === 'mariadb') {
-        const mysqlModes: Record<string, string> = {
-            disable: 'disabled',
-            disabled: 'disabled',
-            prefer: 'preferred',
-            preferred: 'preferred',
-            require: 'required',
-            required: 'required',
-            'verify-ca': 'verify_ca',
-            verify_ca: 'verify_ca',
-            'verify-full': 'verify_identity',
-            'verify-identity': 'verify_identity',
-            verify_identity: 'verify_identity',
-        };
-        return mysqlModes[mode];
-    }
-    if (protocol === 'postgres' || protocol === 'postgresql') {
-        const pgModes: Record<string, string> = {
-            disable: 'disable',
-            allow: 'allow',
-            prefer: 'prefer',
-            require: 'require',
-            'verify-ca': 'verify-ca',
-            'verify-full': 'verify-full',
-        };
-        return pgModes[mode];
-    }
-    return undefined;
-}
-
 /**
  * WHATWG URL rejects MongoDB's valid comma-separated host list. URI-passthrough
  * drivers only need a representative URL for labels in the form, so parse the
@@ -256,6 +215,7 @@ function resolveDriver(driver: ConnectionStringDriver): ResolvedDriver | null {
 
     return {
         id: driver.id,
+        capabilities: driver.capabilities,
         local,
         passthrough: uriPassthroughEnabled(driver.capabilities),
         unixSocket: driver.capabilities?.unix_socket === true,
@@ -331,6 +291,7 @@ export interface ConnectionStringProtocol {
     passthrough: boolean;
     /** The driver reads a `?socket=` query parameter. */
     unixSocket: boolean;
+    sslModes: SslModes | null;
 }
 
 /**
@@ -371,6 +332,7 @@ export function getConnectionStringProtocol(
         local: resolved.local,
         passthrough: resolved.passthrough,
         unixSocket: resolved.unixSocket,
+        sslModes: getUrlSslModes(driver.capabilities, protocol),
     };
 }
 
@@ -476,7 +438,18 @@ export function parseConnectionString(
             ? decodeUriPart(url.password)
             : undefined
         : url.searchParams.get('password') || undefined;
-    const ssl_mode = getSslModeFromUrl(url, protocol);
+    const ssl = readSslModeFromUrl(
+        url.searchParams,
+        getUrlSslModes(resolved.capabilities, protocol),
+    );
+    if ('unsupported' in ssl) {
+        return {
+            success: false,
+            error: `Unsupported TLS setting: ${ssl.unsupported}`,
+            unsupportedSslSetting: ssl.unsupported,
+        };
+    }
+    const ssl_mode = ssl.mode;
     // `mysql://root@localhost/db?socket=/tmp/mysql.sock`: the socket replaces
     // host:port (the host is kept so the form can switch back).
     const unix_socket_path = resolved.unixSocket

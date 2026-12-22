@@ -480,6 +480,73 @@
           "type": "boolean",
           "default": false,
           "description": "true to show the SSL/TLS configuration tab (mode + CA/client cert/key) in the connection modal for this network driver. Defaults to false."
+        },
+        "ssl_modes": {
+          "type": "object",
+          "description": "The SSL/TLS modes the driver accepts in ssl_mode, read by the connection form, the connection URL import and the copied connection URL. Only used with supports_ssl. Omitted: PostgreSQL-dialect drivers get libpq's modes and other drivers MySQL's. An invalid declaration is ignored with a warning. See \"SSL/TLS Modes\" in PLUGIN_GUIDE.md.",
+          "required": ["modes", "default"],
+          "additionalProperties": false,
+          "properties": {
+            "modes": {
+              "type": "array",
+              "description": "Accepted values of ssl_mode, from the weakest to the strongest. When an imported URL names several, the strongest wins.",
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1, "maxLength": 64}
+            },
+            "default": {
+              "type": "string",
+              "minLength": 1,
+              "description": "One of modes: selected on a new connection, sent when the user keeps it, and the mode the driver applies when ssl_mode is absent."
+            },
+            "verifying_modes": {
+              "type": "array",
+              "description": "Modes that verify the server certificate. For a remote host the form suggests the strongest of them; omit for a driver that verifies none.",
+              "items": {"type": "string", "minLength": 1}
+            },
+            "url_params": {
+              "type": "array",
+              "description": "Connection URL query parameters that select a mode on import. An unknown value is reported to the user instead of being ignored.",
+              "items": {
+                "type": "object",
+                "required": ["names"],
+                "additionalProperties": false,
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "Parameter names, matched case-insensitively.",
+                    "items": {"type": "string", "minLength": 1, "maxLength": 64}
+                  },
+                  "values": {
+                    "type": "object",
+                    "description": "Parameter value (matched case-insensitively) to one of modes. Omitted: the parameter takes the modes themselves.",
+                    "additionalProperties": {"type": "string", "minLength": 1}
+                  }
+                }
+              }
+            },
+            "url_export": {
+              "type": "object",
+              "description": "The query parameter a copied connection URL writes. Every mode it writes must import back to the same mode through url_params. Omitted: copied URLs carry no TLS setting.",
+              "required": ["name"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "description": "One of the url_params names."
+                },
+                "values": {
+                  "type": "object",
+                  "description": "Mode to the value written. A mode it omits is written as is.",
+                  "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 64}
+                }
+              }
+            }
+          }
         }
       }
     },

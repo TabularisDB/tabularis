@@ -1823,6 +1823,8 @@
     "noSshConnections": "Chưa có kết nối SSH nào",
     "sslMode": "Chế độ SSL",
     "sslUnverifiedRemoteHint": "Chế độ này không xác minh chứng chỉ của máy chủ. Với host từ xa, hãy dùng {{mode}}.",
+    "sslModeSaved": "{{mode}} (đã lưu)",
+    "connectionStringSslUnsupported": "Thiết lập TLS không được hỗ trợ: {{setting}}. Hãy dùng giá trị mà driver này chấp nhận, hoặc xóa nó và chọn chế độ trong tab SSL.",
     "enableCleartextPlugin": "Bật plugin mật khẩu cleartext",
     "enableCleartextPluginHint": "Gửi mật khẩu bằng mysql_clear_password. Bắt buộc với các bastion như Warpgate. Chỉ dùng qua kết nối TLS.",
     "enableCleartextPluginTlsRequired": "Chọn một chế độ TLS bắt buộc ở trên (Required, Verify CA hoặc Verify Identity) để dùng plugin mật khẩu cleartext.",
