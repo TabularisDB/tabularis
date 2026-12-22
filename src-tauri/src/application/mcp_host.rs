@@ -2,7 +2,7 @@ use directories::BaseDirs;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod tests;
@@ -127,27 +127,48 @@ fn install_config_blocking(client_id: &str) -> Result<String, String> {
         .config_path
         .as_ref()
         .ok_or("Could not determine config path for this OS")?;
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-
-    let mut config: Value = if config_path.exists() {
-        let content = fs::read_to_string(config_path).map_err(|error| error.to_string())?;
-        serde_json::from_str(&content).unwrap_or_else(|_| json!({}))
-    } else {
-        json!({})
-    };
-    if config.get("mcpServers").is_none() {
-        config["mcpServers"] = json!({});
-    }
-    config["mcpServers"]["tabularis"] = json!({
-        "command": executable,
-        "args": ["--mcp"]
-    });
-
-    let content = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
-    fs::write(config_path, content).map_err(|error| error.to_string())?;
+    write_file_client_config(config_path, &executable)?;
     Ok(client.name.to_string())
+}
+
+fn write_file_client_config(config_path: &Path, executable: &str) -> Result<(), String> {
+    let path = config_path.display();
+    let mut config: Value = match fs::read(config_path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Failed to parse MCP config at {path}: {error}"))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = config_path.parent() {
+                fs::create_dir_all(parent).map_err(|error| {
+                    format!(
+                        "Failed to create MCP config directory at {}: {error}",
+                        parent.display()
+                    )
+                })?;
+            }
+            json!({})
+        }
+        Err(error) => return Err(format!("Failed to read MCP config at {path}: {error}")),
+    };
+
+    let servers = config
+        .as_object_mut()
+        .ok_or_else(|| format!("MCP config at {path} must be a JSON object"))?
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| format!("MCP config at {path} has a non-object mcpServers value"))?;
+    servers.insert(
+        "tabularis".to_string(),
+        json!({
+            "command": executable,
+            "args": ["--mcp"]
+        }),
+    );
+
+    let content = serde_json::to_string_pretty(&config)
+        .map_err(|error| format!("Failed to serialize MCP config at {path}: {error}"))?;
+    fs::write(config_path, content)
+        .map_err(|error| format!("Failed to write MCP config at {path}: {error}"))
 }
 
 fn get_all_clients() -> Vec<McpClient> {

@@ -88,3 +88,79 @@ fn claude_desktop_config_is_directly_under_the_os_claude_directory() {
         )
     );
 }
+
+#[test]
+fn file_install_rejects_invalid_configs_without_modifying_files() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("mcp.json");
+    let invalid_configs = [
+        r#"{"mcpServers": {},}"#,
+        "",
+        "[]",
+        r#"{"mcpServers": null}"#,
+        r#"{"mcpServers": []}"#,
+    ];
+
+    for original in invalid_configs {
+        fs::write(&config_path, original).unwrap();
+
+        let error = write_file_client_config(&config_path, "/app/tabularis")
+            .expect_err("invalid configs must be rejected");
+
+        assert!(
+            error.contains(&config_path.display().to_string()),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), original);
+    }
+}
+
+#[test]
+fn file_install_merges_config_and_updates_tabularis_entry() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("mcp.json");
+    fs::write(
+        &config_path,
+        json!({
+            "theme": "dark",
+            "mcpServers": {
+                "other": {"command": "other"},
+                "tabularis": {"command": "/old/tabularis", "args": []}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    write_file_client_config(&config_path, "/app/tabularis").unwrap();
+
+    let config: Value = serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+    assert_eq!(
+        config,
+        json!({
+            "theme": "dark",
+            "mcpServers": {
+                "other": {"command": "other"},
+                "tabularis": {"command": "/app/tabularis", "args": ["--mcp"]}
+            }
+        })
+    );
+}
+
+#[test]
+fn file_install_creates_missing_config_and_parent_directories() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("nested").join("mcp.json");
+
+    write_file_client_config(&config_path, "/app/tabularis").unwrap();
+
+    let config: Value = serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+    assert_eq!(
+        config,
+        json!({
+            "mcpServers": {
+                "tabularis": {"command": "/app/tabularis", "args": ["--mcp"]}
+            }
+        })
+    );
+}
