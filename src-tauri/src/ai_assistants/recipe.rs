@@ -172,6 +172,20 @@ pub fn matches(value: &Value, filter: &JsonFilter) -> bool {
             }))
 }
 
+/// OpenAI-compatible gateways may answer with typed content blocks instead of a
+/// string. Only `text` blocks are kept, so reasoning never reaches the editor.
+fn text_blocks(blocks: &[Value]) -> Result<String, String> {
+    let texts: Vec<&str> = blocks
+        .iter()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect();
+    if texts.is_empty() {
+        return Err("AI assistant response contains no matching text block".into());
+    }
+    Ok(texts.concat())
+}
+
 pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String, String> {
     let mut selected = value
         .pointer(&response.path)
@@ -182,11 +196,12 @@ pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String,
             .and_then(|items| items.iter().find(|item| matches(item, filter)))
             .ok_or("AI assistant response contains no matching text block")?;
     }
-    let text = selected
-        .pointer(&response.value_path)
-        .and_then(Value::as_str)
-        .ok_or("AI assistant response is not text")?
-        .trim();
+    let text = match selected.pointer(&response.value_path) {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(blocks)) => text_blocks(blocks)?,
+        _ => return Err("AI assistant response is not text".into()),
+    };
+    let text = text.trim();
     if text.starts_with("```") {
         Ok(text
             .lines()

@@ -126,6 +126,37 @@ fn response_selectors_skip_anthropic_thinking_blocks() {
 }
 
 #[test]
+fn response_text_accepts_a_string_or_typed_content_blocks() {
+    let manifest = parse_manifest(package("custom-openai").to_string().as_bytes()).unwrap();
+    let response = &manifest.ai_assistant.generate.response;
+    let text = |content: serde_json::Value| {
+        recipe::response_text(
+            &json!({"choices":[{"message":{"content":content}}]}),
+            response,
+        )
+    };
+
+    assert_eq!(text(json!("SELECT 1;")).unwrap(), "SELECT 1;");
+    assert_eq!(
+        text(json!([
+            {"type":"reasoning","summary":[{"type":"summary_text","text":"private"}]},
+            {"type":"text","text":"```sql\nSELECT 1,"},
+            {"type":"text","text":" 2;\n```"}
+        ]))
+        .unwrap(),
+        "SELECT 1, 2;"
+    );
+    for content in [
+        json!([]),
+        json!([{"type":"reasoning","summary":[]}]),
+        json!(null),
+        json!({"text":"SELECT 1;"}),
+    ] {
+        assert!(text(content.clone()).is_err(), "{content}");
+    }
+}
+
+#[test]
 fn migration_only_installs_previously_configured_legacy_providers() {
     let config = crate::config::AppConfig {
         ai_provider: Some("ollama".into()),

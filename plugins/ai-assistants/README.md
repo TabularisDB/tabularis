@@ -63,7 +63,9 @@ prefix ending in `/`. Model segments are URL encoded; empty segments and `.` or
 `..` are rejected. A model cannot replace the origin, insert a query, or expose
 credentials. `append_path` avoids appending an already-present endpoint.
 
-Responses use JSON Pointers, such as `/choices/0/message/content`. A `select`
+Responses use JSON Pointers, such as `/choices/0/message/content`. When the
+pointer resolves to an array of typed content blocks instead of a string, the
+host joins the `text` blocks and ignores the others, such as reasoning. A `select`
 filter chooses the first matching block and `value_path` extracts its text.
 Anthropic skips thinking blocks by selecting `type: text`. Gemini skips parts
 with `thought: true`, and discovers only models supporting `generateContent`.
