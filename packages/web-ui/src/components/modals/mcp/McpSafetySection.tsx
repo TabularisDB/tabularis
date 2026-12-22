@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Braces, Database, Lock, Plug, ShieldCheck} from 'lucide-react';
+import {Braces, Database, Loader2, Lock, Plug, ShieldCheck} from 'lucide-react';
 import {useSettings} from '@/hooks/useSettings';
 import {
     SettingRow,
@@ -28,6 +28,7 @@ export function McpSafetySection() {
     const {settings, updateSetting} = useSettings();
     const [connections, setConnections] = useState<ConnectionItem[]>([]);
     const [connectionsError, setConnectionsError] = useState<string | null>(null);
+    const [savingAccess, setSavingAccess] = useState(false);
 
     useEffect(() => {
         showAlertRef.current = showAlert;
@@ -66,13 +67,18 @@ export function McpSafetySection() {
     const approvalNotifySound = settings.mcpApprovalNotifySound ?? true;
 
     // `updateSetting` only logs a failed save. Save first, so the switch never
-    // shows MCP as off while clients still have access.
+    // shows MCP as off while clients still have access. One save at
+    // a time, so a slow earlier one cannot undo a later click.
     const toggleMcpEnabled = async (enabled: boolean) => {
+        if (savingAccess) return;
+        setSavingAccess(true);
         try {
             await client.call('save_config', {config: {mcpEnabled: enabled}});
-            await updateSetting('mcpEnabled', enabled);
+            await updateSetting('mcpEnabled', enabled, {alreadySaved: true});
         } catch (error) {
             showAlert(String(error), {kind: 'error'});
+        } finally {
+            setSavingAccess(false);
         }
     };
 
@@ -98,7 +104,18 @@ export function McpSafetySection() {
                     label={t('mcp.safety.accessEnabled')}
                     description={t('mcp.safety.accessEnabledDesc')}
                 >
-                    <SettingToggle checked={mcpEnabled} onChange={toggleMcpEnabled} />
+                    <div className="flex items-center gap-2">
+                        {savingAccess && (
+                            <span role="status" aria-label={t('common.loading')}>
+                                <Loader2
+                                    size={14}
+                                    className="animate-spin text-accent"
+                                    aria-hidden="true"
+                                />
+                            </span>
+                        )}
+                        <SettingToggle checked={mcpEnabled} onChange={toggleMcpEnabled} />
+                    </div>
                 </SettingRow>
             </SettingSection>
 

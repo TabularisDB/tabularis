@@ -239,9 +239,15 @@ export interface SettingsContextType {
      * snapshot on every iteration only ever appends onto that first snapshot,
      * so every write but the last is silently overwritten by the one after it.
      * No `Settings` field is itself function-typed, so the two signatures
-     * don't collide at any call site. */
+     * don't collide at any call site.
+     *
+     * `alreadySaved` only takes over a value the caller has just saved itself. */
     updateSetting: {
-        <K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>;
+        <K extends keyof Settings>(
+            key: K,
+            value: Settings[K],
+            options?: {alreadySaved: boolean},
+        ): Promise<void>;
         <K extends keyof Settings>(
             key: K,
             updater: (prev: Settings[K]) => Settings[K],

@@ -82,9 +82,35 @@ describe('McpSafetySection MCP switch', () => {
     it.each([true, false])('changes only the switch when it was %s', async (enabled) => {
         fireEvent.click(renderSwitch({mcpEnabled: enabled, mcpDisabledConnections: ['prod-1']}));
 
-        await waitFor(() => expect(updateSetting).toHaveBeenCalledWith('mcpEnabled', !enabled));
+        await waitFor(() =>
+            expect(updateSetting).toHaveBeenCalledWith('mcpEnabled', !enabled, {
+                alreadySaved: true,
+            }),
+        );
         expect(updateSetting).toHaveBeenCalledTimes(1);
         expect(mockInvoke).toHaveBeenCalledWith('save_config', {config: {mcpEnabled: !enabled}});
+    });
+
+    it('shows that it is saving and ignores clicks until that is done', async () => {
+        let finish = () => {};
+        mockInvoke.mockImplementation((command: string) =>
+            command === 'save_config'
+                ? new Promise<void>((resolve) => (finish = resolve))
+                : Promise.resolve([]),
+        );
+        const saves = () => mockInvoke.mock.calls.filter(([command]) => command === 'save_config');
+        const access = renderSwitch({mcpEnabled: true});
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        fireEvent.click(access);
+        expect(await screen.findByRole('status', {name: 'common.loading'})).toBeInTheDocument();
+        fireEvent.click(access);
+        expect(saves()).toHaveLength(1);
+
+        finish();
+        await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+        expect(updateSetting).toHaveBeenCalledTimes(1);
+        fireEvent.click(access);
+        expect(saves()).toHaveLength(2);
     });
 
     it('stays on and says why when turning it off cannot be saved', async () => {
@@ -99,6 +125,7 @@ describe('McpSafetySection MCP switch', () => {
         );
         expect(updateSetting).not.toHaveBeenCalled();
         expect(access).toBeChecked();
+        await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
     });
 });
 

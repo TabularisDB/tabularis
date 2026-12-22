@@ -19,6 +19,7 @@ use std::time::Duration;
 const CHILD_ENV: &str = "TABULARIS_MCP_ACCESS_SWITCH_TEST_CHILD";
 const TEST: &str = "mcp::access_switch_tests::the_switch_applies_to_a_connected_client";
 const PLUGIN: &str = "test-mcp-access-switch";
+const CLASSIFIER: &str = "test-mcp-access-switch-classifier";
 const DISABLED: &str =
     "MCP access is disabled in Tabularis. The user can enable it in MCP Server → Safety.";
 
@@ -119,11 +120,17 @@ async fn assert_everything_is_refused(label: &str) {
 }
 
 /// Sends a write that needs approval, changes the switch while it waits, then
-/// approves it.
-async fn approve_write(connection: &str, enabled_meanwhile: bool, access: &Value) -> Value {
+/// approves it, as sent or edited.
+async fn approve_write(
+    connection: &str,
+    enabled_meanwhile: bool,
+    edited: Option<&str>,
+    access: &Value,
+) -> Value {
     save_settings(Some(true), access);
     heartbeat::write_now().unwrap();
     let access = access.clone();
+    let edited = edited.map(str::to_string);
     let approver = tokio::spawn(async move {
         for _ in 0..200 {
             if let Some(pending) = ai_approval::list_pending().unwrap().into_iter().next() {
@@ -133,7 +140,7 @@ async fn approve_write(connection: &str, enabled_meanwhile: bool, access: &Value
                     decided_at: ai_activity::now_iso8601(),
                     decision: "approve".to_string(),
                     reason: None,
-                    edited_query: None,
+                    edited_query: edited,
                     preview_sql: None,
                     preview_stale: None,
                 })
@@ -196,18 +203,50 @@ async fn the_switch_applies_to_a_connected_client() {
     };
     let before = executed.load(Ordering::SeqCst);
     for connection in ["builtin", "plugin"] {
-        assert_disabled(&approve_write(connection, false, &opt_in).await, connection);
+        assert_disabled(
+            &approve_write(connection, false, None, &opt_in).await,
+            connection,
+        );
     }
     save_settings(Some(true), &opt_in);
     assert_eq!(executed.load(Ordering::SeqCst), before, "plugin write ran");
     assert_eq!(rows().await, 0, "SQLite write ran");
 
     for connection in ["builtin", "plugin"] {
-        let response = approve_write(connection, true, &opt_in).await;
+        let response = approve_write(connection, true, None, &opt_in).await;
         assert!(response.get("result").is_some(), "{connection}: {response}");
     }
     assert_eq!(executed.load(Ordering::SeqCst), before + 1);
     assert_eq!(rows().await, 1);
+
+    // The switch goes off while the plugin still classifies the approver's edit.
+    let ran = Arc::new(AtomicUsize::new(0));
+    let counter = ran.clone();
+    let mut manifest = test_manifest();
+    manifest.id = CLASSIFIER.to_string();
+    manifest.capabilities.query_classification = true;
+    let access = json!({ "mcpDisabledDefault": true, "mcpAllowedConnections": ["classifier"] });
+    let when_off = access.clone();
+    let classifier = test_driver_with_manifest(manifest, move |rpc| match rpc.method.as_str() {
+        "classify_query" => {
+            if rpc.params["query"] == "edited, then paused" {
+                save_settings(Some(false), &when_off);
+            }
+            Ok(json!({ "kind": "write" }))
+        }
+        "execute_query" => {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({ "columns": [], "rows": [], "affected_rows": 1 }))
+        }
+        other => Err(format!("unexpected method {other}")),
+    });
+    crate::drivers::registry::register_driver(classifier).await;
+    let refused = approve_write("classifier", true, Some("edited, then paused"), &access).await;
+    assert_disabled(&refused, "paused while classifying the edit");
+    assert_eq!(ran.load(Ordering::SeqCst), 0);
+    let allowed = approve_write("classifier", true, Some("edited"), &access).await;
+    assert!(allowed.get("result").is_some(), "{allowed}");
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
 
     // A refused call stays visible to the user in the activity log.
     let log = ai_activity::read_events(&Default::default()).unwrap();
@@ -261,6 +300,7 @@ fn write_connections(folder: &Path, database: &str) {
         ("plugin", PLUGIN),
         ("plugin-ro", PLUGIN),
         ("hidden", PLUGIN),
+        ("classifier", CLASSIFIER),
     ]
     .into_iter()
     .map(|(id, driver)| {
