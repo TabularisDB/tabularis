@@ -134,9 +134,9 @@ export async function restoreWindowAlwaysOnTop(approvalId: string | null): Promi
 
 async function restoreWindowState(approvalId: string): Promise<void> {
     // A newer approval that took over keeps the snapshot and restores it later.
-    if (approvalAttentionOwnerId !== null || windowAttentionSnapshotApprovalId !== approvalId) {
-        return;
-    }
+    // With no owner left, restore it even if another approval captured it: the
+    // last one may have ended before its own focus started.
+    if (approvalAttentionOwnerId !== null) return;
 
     const previousWindowState = windowAttentionSnapshot;
 
