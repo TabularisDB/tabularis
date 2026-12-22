@@ -1838,7 +1838,14 @@
     "defaultDatabase": "默认数据库",
     "defaultDatabaseHint": "新查询标签页使用此数据库。如果将其从选择中移除，下一个已选数据库将成为默认数据库。",
     "selectDatabasesHint": "选择要包含在此连接中的数据库。",
-    "loadDatabasesHint": "点击“加载数据库”以获取可用的数据库。"
+    "loadDatabasesHint": "点击“加载数据库”以获取可用的数据库。",
+    "iamAutoGenerateToken": "通过 AWS CLI 自动生成令牌",
+    "iamAutoGenerateTokenHint": "连接时运行 `aws rds generate-db-auth-token`，令牌仅保存在内存中（不会写入钥匙串）。",
+    "iamPromptMfa": "连接时提示输入 MFA / OTP 验证码",
+    "iamPromptMfaHint": "连接时弹出输入框，并通过 stdin 将验证码传递给 AWS CLI。",
+    "iamAutoTokenActiveHint": "密码将在连接时通过 AWS CLI（`aws rds generate-db-auth-token`）自动生成。",
+    "iamAutoTokenActiveMfaHint": "密码将在连接时通过 AWS CLI 自动生成（将提示输入 MFA 验证码）。",
+    "configureIamAuth": "配置 IAM"
   },
   "sshConnections": {
     "title": "SSH 连接",
@@ -2485,6 +2492,8 @@
     "paramValuePlaceholder": "值（例如 'text' 或 123）",
     "failedCreateRow": "创建新行失败：",
     "failedProcessInsertions": "处理插入失败：",
+    "joinEditsKept": "部分编辑未保存，仍保持待处理：其数据表已无法写入（结构已变更或无法读取）。",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" 在同一行中被编辑为不同的值（该数据表在结果中出现了多次）。请只在一处编辑。",
     "fieldRequired": "此字段是必需的",
     "newNotebook": "新建笔记本",
     "openSqlFile": "打开 SQL 文件…",
@@ -3076,7 +3085,12 @@
       "emptyPickHint": "没有列的名称像坐标。请在上方为每个轴选择一列。",
       "emptyNoPointsTitle": "没有有效的坐标",
       "emptyNoPointsHint": "每个检查的行的值都是空的、非数字或超出范围（纬度 -90 到 90，经度 -180 到 180）。请检查两列是否颠倒。",
-      "loadFailed": "无法加载地图"
+      "loadFailed": "无法加载地图",
+      "exportGeoJson": "导出 GeoJSON",
+      "exportFeatures": "要保存的点：{{count}}",
+      "exportProperties": "属性",
+      "exportPropertiesHint": "选择要随每个点一起保存的列。被遮罩的列不会列出。",
+      "exportFailed": "无法保存文件：{{error}}"
     },
     "resultChart": {
       "viewLabel": "结果视图",
@@ -4148,6 +4162,11 @@
         "start": "正在连接数据库",
         "ok": "数据库连接已建立",
         "error": "数据库连接失败"
+      },
+      "iamToken": {
+        "start": "正在生成 AWS RDS IAM 认证令牌",
+        "ok": "AWS RDS IAM 认证令牌已就绪",
+        "error": "生成 AWS RDS IAM 认证令牌失败"
       }
     },
     "title": "连接测试日志",
@@ -4539,5 +4558,13 @@
       "insufficientPrivilegesNotice": "当前数据库权限无法读取阻塞链元数据。",
       "unavailableNotice": "此服务器当前无法获取阻塞链元数据。"
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA 认证",
+    "description": "请输入身份验证器应用中的 MFA / TOTP 验证码以生成临时 AWS RDS 认证令牌。",
+    "codeLabel": "MFA / OTP 验证码",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "发送到 Tabularis 主机并通过 stdin 传递给 AWS CLI，绝不会保存。",
+    "submit": "验证"
   }
 }

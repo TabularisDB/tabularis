@@ -1237,7 +1237,13 @@
       "removeProvider": "Eliminar {{provider}}",
       "removingProvider": "Eliminando proveedor…",
       "noExternalProviders": "No hay proveedores externos disponibles.",
-      "activeProviderRemoved": "Se ha eliminado el proveedor activo. La IA se ha desactivado. Activa la IA y selecciona otro proveedor para continuar."
+      "activeProviderRemoved": "Se ha eliminado el proveedor activo. La IA se ha desactivado. Activa la IA y selecciona otro proveedor para continuar.",
+      "connectionAccess": "Conexión guardada",
+      "connection": "Conexión de {{provider}}",
+      "connectionPlaceholder": "Elige una conexión",
+      "connectionHelp": "Las solicitudes de IA usan las credenciales guardadas con esta conexión.",
+      "noConnections": "Primero crea una conexión de {{provider}}.",
+      "connectionNotReady": "Esta conexión aún no tiene credenciales de IA. Añádelas desde la conexión y vuelve a elegirla."
     },
     "updates": "Actualizaciones",
     "openSourceLibraries": "Librerías Open Source",
@@ -1961,7 +1967,14 @@
     "defaultDatabase": "Base de datos predeterminada",
     "defaultDatabaseHint": "Las nuevas pestañas de consulta usan esta base de datos. Si la quitas de la selección, la siguiente base de datos seleccionada será la predeterminada.",
     "selectDatabasesHint": "Selecciona las bases de datos que incluirá esta conexión.",
-    "loadDatabasesHint": "Pulsa Cargar bases de datos para obtener las disponibles."
+    "loadDatabasesHint": "Pulsa Cargar bases de datos para obtener las disponibles.",
+    "iamAutoGenerateToken": "Generar token automáticamente con AWS CLI",
+    "iamAutoGenerateTokenHint": "Ejecuta `aws rds generate-db-auth-token` al conectar y guarda el token solo en memoria (nunca en el llavero).",
+    "iamPromptMfa": "Solicitar código MFA / OTP al conectar",
+    "iamPromptMfaHint": "Abre un diálogo al conectar y pasa el código a AWS CLI por stdin.",
+    "iamAutoTokenActiveHint": "La contraseña se genera automáticamente mediante AWS CLI (`aws rds generate-db-auth-token`) al conectar.",
+    "iamAutoTokenActiveMfaHint": "La contraseña se genera automáticamente mediante AWS CLI al conectar (se solicitará un código MFA).",
+    "configureIamAuth": "Configurar IAM"
   },
   "sshConnections": {
     "title": "Conexiones SSH",
@@ -2661,6 +2674,8 @@
     "paramValuePlaceholder": "Valor (ej. 'texto' o 123)",
     "failedCreateRow": "Error al crear la fila nueva: ",
     "failedProcessInsertions": "Error al procesar las inserciones: ",
+    "joinEditsKept": "Algunas ediciones no se guardaron y siguen pendientes: su tabla ya no se puede escribir (su estructura cambió o no se pudo leer).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" tiene valores distintos en la misma fila (la tabla aparece más de una vez en el resultado). Edítalo en un solo lugar.",
     "statementNotExplainable": "Este tipo de sentencia no se puede analizar con EXPLAIN.",
     "fieldRequired": "Este campo es obligatorio",
     "newNotebook": "Nuevo Notebook",
@@ -3262,7 +3277,12 @@
       "emptyPickHint": "Ninguna columna tiene nombre de coordenada. Elige una para cada eje arriba.",
       "emptyNoPointsTitle": "No hay coordenadas válidas",
       "emptyNoPointsHint": "Cada fila comprobada tiene un valor vacío, no numérico o fuera de rango (latitud de -90 a 90, longitud de -180 a 180). Comprueba que las dos columnas no estén intercambiadas.",
-      "loadFailed": "No se pudo cargar el mapa"
+      "loadFailed": "No se pudo cargar el mapa",
+      "exportGeoJson": "Exportar GeoJSON",
+      "exportFeatures": "Puntos que se guardarán: {{count}}",
+      "exportProperties": "Propiedades",
+      "exportPropertiesHint": "Elige las columnas que se guardarán con cada punto. Las columnas enmascaradas no aparecen en la lista.",
+      "exportFailed": "No se pudo guardar el archivo: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Vista del resultado",
@@ -4326,6 +4346,11 @@
         "start": "Conectando a la base de datos",
         "ok": "Conexión a la base de datos establecida",
         "error": "Fallo de conexión a la base de datos"
+      },
+      "iamToken": {
+        "start": "Generando token de autenticación AWS RDS IAM",
+        "ok": "Token AWS RDS IAM listo",
+        "error": "Error al generar el token AWS RDS IAM"
       }
     },
     "title": "Registro de la prueba de conexión",
@@ -4740,5 +4765,13 @@
       "insufficientPrivilegesNotice": "Los metadatos de cadenas de bloqueo no están disponibles con los privilegios actuales.",
       "unavailableNotice": "Los metadatos de cadenas de bloqueo no están disponibles actualmente en este servidor."
     }
+  },
+  "iamMfa": {
+    "title": "Autenticación AWS MFA",
+    "description": "Introduce el código MFA / TOTP de tu app de autenticación para generar un token temporal de AWS RDS.",
+    "codeLabel": "Código MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Se envía al host de Tabularis y se pasa a AWS CLI por stdin. Nunca se guarda.",
+    "submit": "Autenticar"
   }
 }

@@ -1892,7 +1892,14 @@
     "defaultDatabase": "Default na database",
     "defaultDatabaseHint": "Ginagamit ng mga bagong query tab ang database na ito. Kapag inalis mo ito sa mga napili, magiging default ang susunod na napiling database.",
     "selectDatabasesHint": "Piliin ang mga database na isasama sa koneksyong ito.",
-    "loadDatabasesHint": "I-click ang I-load ang mga database para kunin ang mga available."
+    "loadDatabasesHint": "I-click ang I-load ang mga database para kunin ang mga available.",
+    "iamAutoGenerateToken": "Awtomatikong gumawa ng token gamit ang AWS CLI",
+    "iamAutoGenerateTokenHint": "Nagpapatakbo ng `aws rds generate-db-auth-token` sa pagkonekta at pinapanatili ang token sa memorya lamang (hindi kailanman sine-save sa keychain).",
+    "iamPromptMfa": "Humingi ng MFA / OTP code sa pagkonekta",
+    "iamPromptMfaHint": "Nagbubukas ng prompt sa pagkonekta at ipinapasa ang code sa AWS CLI gamit ang stdin.",
+    "iamAutoTokenActiveHint": "Awtomatikong ginagawa ang password gamit ang AWS CLI (`aws rds generate-db-auth-token`) sa pagkonekta.",
+    "iamAutoTokenActiveMfaHint": "Awtomatikong ginagawa ang password gamit ang AWS CLI sa pagkonekta (hihingi ng MFA code).",
+    "configureIamAuth": "I-configure ang IAM"
   },
   "sshConnections": {
     "title": "Mga SSH Connection",
@@ -2543,6 +2550,8 @@
     "paramValuePlaceholder": "Value (hal. 'text' o 123)",
     "failedCreateRow": "Nabigong gumawa ng bagong row: ",
     "failedProcessInsertions": "Nabigong iproseso ang mga insertion: ",
+    "joinEditsKept": "May mga pag-edit na hindi na-save at nananatiling nakabinbin: hindi na maisulat ang kanilang table (nagbago ang istruktura o hindi ito nabasa).",
+    "joinEditsConflict": "Ang \"{{table}}\".\"{{column}}\" ay na-edit sa magkakaibang halaga sa iisang row (lumalabas nang higit sa isang beses ang table sa resulta). I-edit ito sa iisang lugar lang.",
     "fieldRequired": "Kailangan ang field na ito",
     "newNotebook": "Bagong Notebook",
     "openSqlFile": "Buksan ang SQL File…",
@@ -3143,7 +3152,12 @@
       "emptyPickHint": "Walang column na pinangalanang tulad ng coordinate. Pumili ng isa para sa bawat axis sa itaas.",
       "emptyNoPointsTitle": "Walang valid na coordinate",
       "emptyNoPointsHint": "Ang bawat sinuring row ay may blangko, hindi numero, o wala sa saklaw na value (latitude -90 hanggang 90, longitude -180 hanggang 180). Tingnan kung hindi magkapalit ang dalawang column.",
-      "loadFailed": "Hindi ma-load ang mapa"
+      "loadFailed": "Hindi ma-load ang mapa",
+      "exportGeoJson": "I-export ang GeoJSON",
+      "exportFeatures": "Mga puntong ise-save: {{count}}",
+      "exportProperties": "Mga property",
+      "exportPropertiesHint": "Piliin ang mga column na ise-save kasama ng bawat punto. Hindi nakalista ang mga naka-mask na column.",
+      "exportFailed": "Hindi ma-save ang file: {{error}}"
     },
     "resultChart": {
       "viewLabel": "View ng resulta",
@@ -4230,6 +4244,11 @@
         "start": "Kumokonekta sa database",
         "ok": "Naitatag ang koneksyon sa database",
         "error": "Nabigo ang koneksyon sa database"
+      },
+      "iamToken": {
+        "start": "Gumagawa ng AWS RDS IAM auth token",
+        "ok": "Handa na ang AWS RDS IAM auth token",
+        "error": "Nabigong gumawa ng AWS RDS IAM auth token"
       }
     },
     "title": "Log ng pagsubok ng koneksyon",
@@ -4621,5 +4640,13 @@
       "insufficientPrivilegesNotice": "Hindi magagamit ang metadata ng kadena ng pagharang sa kasalukuyang mga pribilehiyo ng database.",
       "unavailableNotice": "Kasalukuyang hindi magagamit ang metadata ng kadena ng pagharang sa server na ito."
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA Authentication",
+    "description": "Ilagay ang MFA / TOTP code mula sa iyong authenticator app upang makagawa ng pansamantalang AWS RDS auth token.",
+    "codeLabel": "MFA / OTP Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Ipinapadala sa Tabularis host at ipinapasa sa AWS CLI gamit ang stdin. Hindi kailanman sine-save.",
+    "submit": "I-authenticate"
   }
 }

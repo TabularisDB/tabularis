@@ -1211,7 +1211,13 @@
       "removeProvider": "Remove {{provider}}",
       "removingProvider": "Removing provider…",
       "noExternalProviders": "No external providers are available.",
-      "activeProviderRemoved": "The active provider was removed. AI has been disabled. Enable AI and select another provider to continue."
+      "activeProviderRemoved": "The active provider was removed. AI has been disabled. Enable AI and select another provider to continue.",
+      "connectionAccess": "Saved connection",
+      "connection": "{{provider}} connection",
+      "connectionPlaceholder": "Choose a connection",
+      "connectionHelp": "AI requests use the credentials saved with this connection.",
+      "noConnections": "Create a {{provider}} connection first.",
+      "connectionNotReady": "This connection has no AI credentials yet. Add them from the connection, then choose it again."
     },
     "updates": "Updates",
     "openSourceLibraries": "Open Source Libraries",
@@ -1933,7 +1939,14 @@
     "defaultDatabaseHint": "New query tabs use this database. If you remove it from the selection, the next selected database becomes the default.",
     "selectDatabasesHint": "Select the databases to include in this connection.",
     "loadDatabasesHint": "Click Load Databases to fetch available databases.",
-    "sshKeyFileVarsHint": "Environment variables are resolved when connecting: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Use ~ to keep the path working on every machine."
+    "sshKeyFileVarsHint": "Environment variables are resolved when connecting: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Use ~ to keep the path working on every machine.",
+    "iamAutoGenerateToken": "Auto-generate token via AWS CLI",
+    "iamAutoGenerateTokenHint": "Runs `aws rds generate-db-auth-token` on connect and keeps the token in memory only (never saved to keychain).",
+    "iamPromptMfa": "Prompt for MFA / OTP code on connect",
+    "iamPromptMfaHint": "Opens a prompt on connect and passes your code to the AWS CLI via stdin.",
+    "iamAutoTokenActiveHint": "Password is automatically generated via AWS CLI (`aws rds generate-db-auth-token`) on connect.",
+    "iamAutoTokenActiveMfaHint": "Password is automatically generated via AWS CLI on connect (you will be prompted for an MFA code).",
+    "configureIamAuth": "Configure IAM"
   },
   "sshConnections": {
     "title": "SSH Connections",
@@ -2588,6 +2601,8 @@
     "paramValuePlaceholder": "Value (e.g. 'text' or 123)",
     "failedCreateRow": "Failed to create new row: ",
     "failedProcessInsertions": "Failed to process insertions: ",
+    "joinEditsKept": "Some edits were not saved and stay pending: their table can no longer be written (its structure changed or could not be read).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" is edited to different values in the same row (the table appears more than once in the result). Edit it in one place only.",
     "statementNotExplainable": "This statement type can't be explained.",
     "fieldRequired": "This field is required",
     "newNotebook": "New Notebook",
@@ -3189,7 +3204,12 @@
       "emptyPickHint": "No column is named like a coordinate. Choose one for each axis above.",
       "emptyNoPointsTitle": "No valid coordinates",
       "emptyNoPointsHint": "Every checked row has a blank, non-numeric or out-of-range value (latitude -90 to 90, longitude -180 to 180). Check that the two columns are not swapped.",
-      "loadFailed": "The map could not be loaded"
+      "loadFailed": "The map could not be loaded",
+      "exportGeoJson": "Export GeoJSON",
+      "exportFeatures": "Points to save: {{count}}",
+      "exportProperties": "Properties",
+      "exportPropertiesHint": "Pick the columns to save with each point. Masked columns are not listed.",
+      "exportFailed": "The file could not be saved: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Result view",
@@ -4324,6 +4344,11 @@
         "start": "Connecting to the database",
         "ok": "Database connection established",
         "error": "Database connection failed"
+      },
+      "iamToken": {
+        "start": "Generating AWS RDS IAM auth token",
+        "ok": "AWS RDS IAM auth token ready",
+        "error": "Failed to generate AWS RDS IAM auth token"
       }
     },
     "title": "Connection test log",
@@ -4742,5 +4767,13 @@
       "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
       "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA Authentication",
+    "description": "Enter the MFA / TOTP code from your authenticator app to generate a temporary AWS RDS auth token.",
+    "codeLabel": "MFA / OTP Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Sent to the Tabularis host and passed to the AWS CLI via stdin. Never stored.",
+    "submit": "Authenticate"
   }
 }

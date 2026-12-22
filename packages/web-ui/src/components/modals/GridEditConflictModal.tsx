@@ -43,6 +43,12 @@ function formatPkSummary(pkVal: Record<string, unknown>): string {
         .join(', ');
 }
 
+/** The primary key of the row, after its table when the save covers several. */
+function formatRowSummary({table, pkVal}: RowEditConflict): string {
+    const pk = formatPkSummary(pkVal);
+    return table ? `${table}: ${pk}` : pk;
+}
+
 export const GridEditConflictModal = ({
     batchId,
     isOpen,
@@ -177,13 +183,13 @@ export const GridEditConflictModal = ({
                         return (
                             <section
                                 key={conflict.rowKey}
-                                aria-label={formatPkSummary(conflict.pkVal)}
+                                aria-label={formatRowSummary(conflict)}
                                 className="bg-base border border-default rounded-lg overflow-hidden"
                             >
                                 <div className="px-4 py-2.5 border-b border-default flex flex-wrap items-center justify-between gap-2 bg-base/80">
                                     <div className="flex items-center gap-2 min-w-0">
                                         <span className="font-mono text-xs text-primary truncate">
-                                            {formatPkSummary(conflict.pkVal)}
+                                            {formatRowSummary(conflict)}
                                         </span>
                                         <span
                                             className={`px-2 py-0.5 rounded text-[11px] font-medium ${
@@ -202,7 +208,7 @@ export const GridEditConflictModal = ({
                                     <div
                                         role="group"
                                         aria-label={t('dataGrid.conflict.rowActionGroup', {
-                                            row: formatPkSummary(conflict.pkVal),
+                                            row: formatRowSummary(conflict),
                                         })}
                                         className="flex items-center gap-1"
                                     >

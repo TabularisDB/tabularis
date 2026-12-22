@@ -143,11 +143,20 @@ impl Items {
         strategy: Strategy,
         rows: &[[&str; 3]],
     ) -> Result<usize, String> {
+        self.import_columns(mode, strategy, ["org", "code", "name"], rows)
+            .await
+    }
+
+    /// [`Self::import`] into `columns`, the first two being the key.
+    async fn import_columns(
+        &self,
+        mode: RowMode,
+        strategy: Strategy,
+        columns: [&str; 3],
+        rows: &[[&str; 3]],
+    ) -> Result<usize, String> {
         let table = self.table();
-        let columns: Vec<String> = ["org", "code", "name"]
-            .iter()
-            .map(|c| format!("\"{c}\""))
-            .collect();
+        let columns: Vec<String> = columns.iter().map(|c| format!("\"{c}\"")).collect();
         let rows: Vec<Vec<String>> = rows
             .iter()
             .map(|r| r.iter().map(|v| v.to_string()).collect())
@@ -220,7 +229,7 @@ const NEW_ROWS: &[[&str; 3]] = &[["'1'", "'a'", "'New A'"], ["'1'", "'b'", "'New
 #[ignore = "requires TABULARIS_TEST_PG_PLUGIN_DIR and a disposable PostgreSQL"]
 async fn on_conflict_updates_upserts_and_skips_on_a_composite_key() {
     assert_eq!(
-        strategy(Some(SqlDialect::Postgres), false),
+        strategy(Some(SqlDialect::Postgres), false, false),
         Strategy::OnConflict
     );
     for (mode, want) in [
@@ -254,4 +263,38 @@ async fn a_failing_statement_rolls_back_the_whole_batch() {
     items.teardown().await;
     assert!(result.is_err(), "the NULL name should fail the batch");
     assert_eq!(rows, vec!["1/a=Old A", "1/c=Old C"]);
+}
+
+/// `name` is NOT NULL without a default and the import leaves it out: rows
+/// that exist are still updated or skipped, and only a new row fails (#1916).
+#[tokio::test]
+#[ignore = "requires TABULARIS_TEST_PG_PLUGIN_DIR and a disposable PostgreSQL"]
+async fn existing_rows_are_written_without_a_value_for_a_required_column() {
+    let strategy = strategy(Some(SqlDialect::Postgres), false, true);
+    for mode in [RowMode::Skip, RowMode::Upsert] {
+        let items = Items::setup().await;
+        items
+            .driver
+            .execute_query(
+                &items.params,
+                &format!("ALTER TABLE {} ADD COLUMN price INTEGER", items.table()),
+                None,
+                1,
+                None,
+            )
+            .await
+            .expect("add the price column");
+        let columns = ["org", "code", "price"];
+        let existing = items
+            .import_columns(mode, strategy, columns, &[["'1'", "'a'", "'5'"]])
+            .await;
+        let new = items
+            .import_columns(mode, strategy, columns, &[["'1'", "'b'", "'5'"]])
+            .await;
+        let rows = items.rows().await;
+        items.teardown().await;
+        assert_eq!(existing, Ok(1), "{mode:?}");
+        assert!(new.is_err(), "{mode:?}: a new row needs a name");
+        assert_eq!(rows, vec!["1/a=Old A", "1/c=Old C"], "{mode:?}");
+    }
 }

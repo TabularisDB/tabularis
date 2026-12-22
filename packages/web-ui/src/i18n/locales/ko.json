@@ -1810,7 +1810,14 @@
     "defaultDatabase": "기본 데이터베이스",
     "defaultDatabaseHint": "새 쿼리 탭은 이 데이터베이스를 사용합니다. 선택에서 제거하면 다음으로 선택된 데이터베이스가 기본값이 됩니다.",
     "selectDatabasesHint": "이 연결에 포함할 데이터베이스를 선택하세요.",
-    "loadDatabasesHint": "데이터베이스 불러오기를 클릭하여 사용 가능한 데이터베이스를 가져오세요."
+    "loadDatabasesHint": "데이터베이스 불러오기를 클릭하여 사용 가능한 데이터베이스를 가져오세요.",
+    "iamAutoGenerateToken": "AWS CLI로 토큰 자동 생성",
+    "iamAutoGenerateTokenHint": "연결 시 `aws rds generate-db-auth-token`을 실행하고 토큰을 메모리에만 보관합니다(키체인에 저장되지 않음).",
+    "iamPromptMfa": "연결 시 MFA / OTP 코드 요청",
+    "iamPromptMfaHint": "연결 시 프롬프트를 열고 입력한 코드를 stdin으로 AWS CLI에 전달합니다.",
+    "iamAutoTokenActiveHint": "비밀번호는 연결 시 AWS CLI(`aws rds generate-db-auth-token`)로 자동 생성됩니다.",
+    "iamAutoTokenActiveMfaHint": "비밀번호는 연결 시 AWS CLI로 자동 생성됩니다(MFA 코드 입력이 요청됩니다).",
+    "configureIamAuth": "IAM 설정"
   },
   "sshConnections": {
     "title": "SSH 연결",
@@ -2460,6 +2467,8 @@
     "paramValuePlaceholder": "값 (예: 'text' 또는 123)",
     "failedCreateRow": "새 행 생성에 실패했습니다: ",
     "failedProcessInsertions": "삽입 처리에 실패했습니다: ",
+    "joinEditsKept": "일부 편집이 저장되지 않고 보류 상태로 남았습니다. 해당 테이블에 더 이상 쓸 수 없습니다(구조가 변경되었거나 읽을 수 없습니다).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" 값이 같은 행에서 서로 다르게 편집되었습니다(결과에 이 테이블이 여러 번 나타납니다). 한 곳에서만 편집하세요.",
     "fieldRequired": "이 필드는 필수입니다",
     "newNotebook": "새 노트북",
     "openSqlFile": "SQL 파일 열기…",
@@ -3060,7 +3069,12 @@
       "emptyPickHint": "좌표 이름의 열이 없습니다. 위에서 각 축의 열을 선택하세요.",
       "emptyNoPointsTitle": "유효한 좌표가 없습니다",
       "emptyNoPointsHint": "확인한 모든 행의 값이 비어 있거나 숫자가 아니거나 범위를 벗어났습니다(위도 -90~90, 경도 -180~180). 두 열이 뒤바뀌지 않았는지 확인하세요.",
-      "loadFailed": "지도를 불러오지 못했습니다"
+      "loadFailed": "지도를 불러오지 못했습니다",
+      "exportGeoJson": "GeoJSON 내보내기",
+      "exportFeatures": "저장할 지점: {{count}}",
+      "exportProperties": "속성",
+      "exportPropertiesHint": "각 지점과 함께 저장할 열을 선택하세요. 마스킹된 열은 표시되지 않습니다.",
+      "exportFailed": "파일을 저장할 수 없습니다: {{error}}"
     },
     "resultChart": {
       "viewLabel": "결과 보기",
@@ -4137,6 +4151,11 @@
         "start": "데이터베이스에 연결 중",
         "ok": "데이터베이스 연결이 설정되었습니다",
         "error": "데이터베이스 연결 실패"
+      },
+      "iamToken": {
+        "start": "AWS RDS IAM 인증 토큰 생성 중",
+        "ok": "AWS RDS IAM 인증 토큰 준비 완료",
+        "error": "AWS RDS IAM 인증 토큰 생성 실패"
       }
     },
     "title": "연결 테스트 로그",
@@ -4550,5 +4569,13 @@
       "insufficientPrivilegesNotice": "현재 데이터베이스 권한으로는 차단 체인 메타데이터를 조회할 수 없습니다.",
       "unavailableNotice": "이 서버에서는 현재 차단 체인 메타데이터를 사용할 수 없습니다."
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA 인증",
+    "description": "임시 AWS RDS 인증 토큰을 생성하려면 인증 앱의 MFA / TOTP 코드를 입력하세요.",
+    "codeLabel": "MFA / OTP 코드",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Tabularis 호스트로 전송되어 stdin을 통해 AWS CLI에 전달됩니다. 저장되지 않습니다.",
+    "submit": "인증"
   }
 }

@@ -1876,7 +1876,14 @@
     "defaultDatabase": "デフォルトのデータベース",
     "defaultDatabaseHint": "新しいクエリタブはこのデータベースを使用します。選択から削除すると、次に選択されているデータベースがデフォルトになります。",
     "selectDatabasesHint": "この接続に含めるデータベースを選択してください。",
-    "loadDatabasesHint": "「データベースを読み込む」をクリックすると利用可能なデータベースを取得します。"
+    "loadDatabasesHint": "「データベースを読み込む」をクリックすると利用可能なデータベースを取得します。",
+    "iamAutoGenerateToken": "AWS CLI でトークンを自動生成する",
+    "iamAutoGenerateTokenHint": "接続時に `aws rds generate-db-auth-token` を実行し、トークンをメモリ内のみに保持します（キーチェーンには保存されません）。",
+    "iamPromptMfa": "接続時に MFA / OTP コードを入力する",
+    "iamPromptMfaHint": "接続時にプロンプトを表示し、入力したコードを標準入力経由で AWS CLI に渡します。",
+    "iamAutoTokenActiveHint": "パスワードは接続時に AWS CLI（`aws rds generate-db-auth-token`）で自動生成されます。",
+    "iamAutoTokenActiveMfaHint": "パスワードは接続時に AWS CLI で自動生成されます（MFA コードの入力が求められます）。",
+    "configureIamAuth": "IAM を設定"
   },
   "sshConnections": {
     "title": "SSH 接続",
@@ -2522,6 +2529,8 @@
     "paramValuePlaceholder": "値 (例: 'text' や 123)",
     "failedCreateRow": "新規行の作成に失敗しました: ",
     "failedProcessInsertions": "挿入の処理に失敗しました: ",
+    "joinEditsKept": "保存されなかった編集があり、保留のままです。対象のテーブルにはもう書き込めません（構造が変更されたか、読み取れませんでした）。",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" が同じ行で異なる値に編集されています（このテーブルは結果に複数回含まれています）。編集は 1 か所だけにしてください。",
     "fieldRequired": "この項目は必須です",
     "newNotebook": "新規ノートブック",
     "openSqlFile": "SQLファイルを開く…",
@@ -3122,7 +3131,12 @@
       "emptyPickHint": "座標のような名前の列がありません。上で各軸の列を選んでください。",
       "emptyNoPointsTitle": "有効な座標がありません",
       "emptyNoPointsHint": "確認した行はすべて、空、数値以外、または範囲外の値です（緯度 -90〜90、経度 -180〜180）。2 つの列が入れ替わっていないか確認してください。",
-      "loadFailed": "マップを読み込めませんでした"
+      "loadFailed": "マップを読み込めませんでした",
+      "exportGeoJson": "GeoJSON をエクスポート",
+      "exportFeatures": "保存する地点: {{count}}",
+      "exportProperties": "プロパティ",
+      "exportPropertiesHint": "各地点と一緒に保存する列を選択してください。マスクされた列は表示されません。",
+      "exportFailed": "ファイルを保存できませんでした: {{error}}"
     },
     "resultChart": {
       "viewLabel": "結果の表示",
@@ -4231,6 +4245,11 @@
         "start": "データベースに接続しています",
         "ok": "データベース接続が確立されました",
         "error": "データベース接続に失敗しました"
+      },
+      "iamToken": {
+        "start": "AWS RDS IAM 認証トークンを生成中",
+        "ok": "AWS RDS IAM 認証トークンの準備完了",
+        "error": "AWS RDS IAM 認証トークンの生成に失敗しました"
       }
     },
     "title": "接続テストのログ",
@@ -4622,5 +4641,13 @@
       "insufficientPrivilegesNotice": "現在のデータベース権限ではブロッキングチェーンのメタデータを取得できません。",
       "unavailableNotice": "このサーバーでは現在ブロッキングチェーンのメタデータを利用できません。"
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA 認証",
+    "description": "一時的な AWS RDS 認証トークンを生成するため、認証アプリの MFA / TOTP コードを入力してください。",
+    "codeLabel": "MFA / OTP コード",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Tabularis ホストに送信され、標準入力経由で AWS CLI に渡されます。保存されることはありません。",
+    "submit": "認証"
   }
 }

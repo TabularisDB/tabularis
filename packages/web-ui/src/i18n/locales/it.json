@@ -1217,7 +1217,13 @@
       "removeProvider": "Rimuovi {{provider}}",
       "removingProvider": "Rimozione del provider…",
       "noExternalProviders": "Nessun provider esterno disponibile.",
-      "activeProviderRemoved": "Il provider attivo è stato rimosso. L’AI è stata disattivata. Attiva l’AI e seleziona un altro provider per continuare."
+      "activeProviderRemoved": "Il provider attivo è stato rimosso. L’AI è stata disattivata. Attiva l’AI e seleziona un altro provider per continuare.",
+      "connectionAccess": "Connessione salvata",
+      "connection": "Connessione {{provider}}",
+      "connectionPlaceholder": "Scegli una connessione",
+      "connectionHelp": "Le richieste AI usano le credenziali salvate con questa connessione.",
+      "noConnections": "Crea prima una connessione {{provider}}.",
+      "connectionNotReady": "Questa connessione non ha ancora credenziali AI. Aggiungile dalla connessione, poi selezionala di nuovo."
     },
     "updates": "Aggiornamenti",
     "openSourceLibraries": "Librerie Open Source",
@@ -1933,7 +1939,14 @@
     "defaultDatabaseHint": "Le nuove schede di query usano questo database. Se lo rimuovi dalla selezione, il successivo database selezionato diventa quello predefinito.",
     "selectDatabasesHint": "Seleziona i database da includere in questa connessione.",
     "loadDatabasesHint": "Premi Carica database per recuperare i database disponibili.",
-    "sshKeyFileVarsHint": "Le variabili di ambiente vengono risolte alla connessione: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Usa ~ per un percorso che funziona su ogni macchina."
+    "sshKeyFileVarsHint": "Le variabili di ambiente vengono risolte alla connessione: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Usa ~ per un percorso che funziona su ogni macchina.",
+    "iamAutoGenerateToken": "Genera automaticamente il token tramite AWS CLI",
+    "iamAutoGenerateTokenHint": "Esegue `aws rds generate-db-auth-token` alla connessione e mantiene il token solo in memoria (mai nel portachiavi).",
+    "iamPromptMfa": "Richiedi codice MFA / OTP alla connessione",
+    "iamPromptMfaHint": "Apre un prompt alla connessione e passa il codice ad AWS CLI tramite stdin.",
+    "iamAutoTokenActiveHint": "La password viene generata automaticamente tramite AWS CLI (`aws rds generate-db-auth-token`) alla connessione.",
+    "iamAutoTokenActiveMfaHint": "La password viene generata automaticamente tramite AWS CLI alla connessione (verrà richiesto un codice MFA).",
+    "configureIamAuth": "Configura IAM"
   },
   "sshConnections": {
     "title": "Connessioni SSH",
@@ -2579,6 +2592,8 @@
     "paramValuePlaceholder": "Valore (es. 'testo' o 123)",
     "failedCreateRow": "Impossibile creare nuova riga: ",
     "failedProcessInsertions": "Impossibile processare gli inserimenti: ",
+    "joinEditsKept": "Alcune modifiche non sono state salvate e restano in sospeso: la loro tabella non è più scrivibile (la struttura è cambiata o non è stato possibile leggerla).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" è modificato con valori diversi nella stessa riga (la tabella compare più volte nel risultato). Modificalo in un solo punto.",
     "fieldRequired": "Questo campo è obbligatorio",
     "newNotebook": "Nuovo Notebook",
     "openSqlFile": "Apri file SQL…",
@@ -3180,7 +3195,12 @@
       "emptyPickHint": "Nessuna colonna ha il nome di una coordinata. Scegline una per ogni asse qui sopra.",
       "emptyNoPointsTitle": "Nessuna coordinata valida",
       "emptyNoPointsHint": "Ogni riga controllata ha un valore vuoto, non numerico o fuori intervallo (latitudine da -90 a 90, longitudine da -180 a 180). Controlla che le due colonne non siano scambiate.",
-      "loadFailed": "Impossibile caricare la mappa"
+      "loadFailed": "Impossibile caricare la mappa",
+      "exportGeoJson": "Esporta GeoJSON",
+      "exportFeatures": "Punti da salvare: {{count}}",
+      "exportProperties": "Proprietà",
+      "exportPropertiesHint": "Scegli le colonne da salvare con ogni punto. Le colonne mascherate non sono elencate.",
+      "exportFailed": "Impossibile salvare il file: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Vista del risultato",
@@ -4245,6 +4265,11 @@
         "start": "Connessione al database",
         "ok": "Connessione al database stabilita",
         "error": "Connessione al database fallita"
+      },
+      "iamToken": {
+        "start": "Generazione del token AWS RDS IAM in corso",
+        "ok": "Token AWS RDS IAM pronto",
+        "error": "Impossibile generare il token AWS RDS IAM"
       }
     },
     "title": "Log del test di connessione",
@@ -4636,5 +4661,13 @@
       "insufficientPrivilegesNotice": "I metadati delle catene di blocco non sono disponibili con i privilegi correnti.",
       "unavailableNotice": "I metadati delle catene di blocco non sono attualmente disponibili su questo server."
     }
+  },
+  "iamMfa": {
+    "title": "Autenticazione AWS MFA",
+    "description": "Inserisci il codice MFA / TOTP dalla tua app di autenticazione per generare un token temporaneo AWS RDS.",
+    "codeLabel": "Codice MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Inviato all'host Tabularis e passato ad AWS CLI tramite stdin. Mai salvato.",
+    "submit": "Autentica"
   }
 }
