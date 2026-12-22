@@ -258,7 +258,6 @@ async fn a_list_that_arrives_after_a_change_is_not_cached() {
 #[tokio::test]
 async fn connection_credentials_only_travel_over_https_or_to_this_computer() {
     for (url, allowed) in [
-        ("https://gateway.example/v1", true),
         ("http://127.0.0.1:8080/v1", true),
         ("http://[::1]:8080/v1", true),
         ("http://localhost/v1", true),
@@ -267,7 +266,7 @@ async fn connection_credentials_only_travel_over_https_or_to_this_computer() {
         ("http://10.0.0.5/v1", false),
     ] {
         let url = url::Url::parse(url).unwrap();
-        assert_eq!(recipe::protects_credentials(&url), allowed, "{url}");
+        assert_eq!(recipe::is_local(&url), allowed, "{url}");
     }
 
     let id = "cloud-plain-http";
@@ -287,6 +286,47 @@ async fn connection_credentials_only_travel_over_https_or_to_this_computer() {
         assert!(error.contains("must use HTTPS"), "{method}: {error}");
         assert!(!error.contains("private"));
     }
+}
+
+#[tokio::test]
+async fn unencrypted_connection_credentials_never_reach_a_proxy() {
+    let listing = || (StatusCode::OK, json!({"data":[{"id":"fast"}]}));
+    let (gateway, direct, gateway_task) = fixture(vec![listing()]).await;
+    let (proxy, proxied, proxy_task) = fixture(vec![listing()]).await;
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(format!("http://{proxy}")).unwrap())
+        .build()
+        .unwrap();
+    let variables = json!({"settings":{"base_url":format!("http://{gateway}/v1")}});
+    let mut assistant = driver::parse(&driver_manifest("cloud-proxied"))
+        .unwrap()
+        .unwrap();
+    let list = |assistant: AssistantManifest| {
+        let (client, variables) = (client.clone(), variables.clone());
+        async move {
+            http::execute(
+                &client,
+                &assistant,
+                &variables,
+                Some("private"),
+                "list_models",
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    list(assistant.clone()).await;
+    assert_eq!(direct.captured.lock().unwrap().len(), 1);
+    assert_eq!(proxied.captured.lock().unwrap().len(), 0);
+
+    // Other assistants keep following the proxy settings.
+    assistant.ai_assistant.connection = None;
+    list(assistant).await;
+    assert_eq!(direct.captured.lock().unwrap().len(), 1);
+    assert_eq!(proxied.captured.lock().unwrap().len(), 1);
+    gateway_task.abort();
+    proxy_task.abort();
 }
 
 #[tokio::test]

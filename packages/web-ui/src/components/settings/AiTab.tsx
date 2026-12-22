@@ -108,12 +108,16 @@ export function AiTab() {
         'system' | 'explain' | 'cellname' | 'tabrename' | 'explainplan' | null
     >(null);
 
+    const latestModelLoad = useRef(0);
     const loadModels = useCallback(
         async (force: boolean = false) => {
+            const load = ++latestModelLoad.current;
             try {
                 const models = await client.call('get_ai_models', {
                     forceRefresh: force,
                 });
+                // A slower, older answer may belong to the previous connection.
+                if (load !== latestModelLoad.current) return;
                 setAvailableModels(models);
                 if (force) {
                     showAlert(t('settings.ai.refreshSuccess'), {
@@ -123,6 +127,7 @@ export function AiTab() {
                 }
             } catch (e) {
                 console.error('Failed to load AI models', e);
+                if (load !== latestModelLoad.current) return;
                 showAlert(t('settings.ai.refreshError') + ': ' + String(e), {
                     title: t('common.error'),
                     kind: 'error',

@@ -79,11 +79,20 @@ fn load_cache_unlocked(runtime: &RuntimeContext) -> Option<AiModelsCache> {
     }
 }
 
-fn save_cache(runtime: &RuntimeContext, provider: &str, models: &[String]) {
+fn save_cache(
+    runtime: &RuntimeContext,
+    manifest: &crate::ai_assistants::AssistantManifest,
+    provider: &str,
+    models: &[String],
+) {
     // Network work has finished: merge only this provider into the latest cache.
     let _guard = MODEL_CACHE_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    // Checked under the lock, so an uninstall clears whatever is stored first.
+    if !is_current(runtime, manifest, provider) {
+        return;
+    }
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -219,9 +228,7 @@ pub(crate) async fn get_provider_models(
     });
     match refreshed {
         Ok(available) => {
-            if is_current(runtime, manifest, &key) {
-                save_cache(runtime, &key, &available);
-            }
+            save_cache(runtime, manifest, &key, &available);
             available
         }
         Err(error) => {

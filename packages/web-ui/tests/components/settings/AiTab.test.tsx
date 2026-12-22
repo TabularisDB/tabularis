@@ -1,5 +1,5 @@
 import {MemoryRouter} from 'react-router-dom';
-import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiTab} from '@/components/settings/AiTab';
 import type {RegistryPluginWithStatus} from '@/types/plugins';
@@ -52,10 +52,11 @@ vi.mock('@/hooks/useDatabase', () => ({
     }),
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert})}));
-vi.mock('react-i18next', () => ({
-    useTranslation: () => ({t: (key: string) => key}),
-    Trans: () => null,
-}));
+vi.mock('react-i18next', () => {
+    // As in the app, `t` keeps its identity, or every render reloads the models.
+    const t = (key: string) => key;
+    return {useTranslation: () => ({t}), Trans: () => null};
+});
 
 describe('AiTab proxy configuration', () => {
     beforeEach(() => {
@@ -206,6 +207,39 @@ describe('AiTab proxy configuration', () => {
             'cloud-db': {settings: {ai_connection_id: 'c1'}},
         });
         expect(invoke).toHaveBeenCalledWith('check_ai_key_status', {provider: 'cloud-db'});
+    });
+    it('ignores a model list that a newer request has replaced', async () => {
+        providers.push({
+            ...providers[0],
+            id: 'cloud-db',
+            name: 'Cloud DB',
+            builtin: false,
+            ai_assistant: {
+                ...providers[0].ai_assistant,
+                connection: {api_key: 'TOKEN', settings: {}},
+            },
+        } as (typeof providers)[number]);
+        Object.assign(settings, {aiProvider: 'cloud-db'});
+        const lists: ((models: Record<string, string[]>) => void)[] = [];
+        invoke.mockImplementation(async (cmd: string) => {
+            if (cmd === 'check_ai_key_status') return {configured: true, fromEnv: false};
+            if (cmd === 'get_ai_models') return new Promise((resolve) => lists.push(resolve));
+            return '';
+        });
+        render(
+            <MemoryRouter>
+                <AiTab />
+            </MemoryRouter>,
+        );
+        await waitFor(() => expect(lists).toHaveLength(1));
+        fireEvent.click(screen.getByRole('button', {name: 'settings.ai.connection'}));
+        fireEvent.click(screen.getByRole('option', {name: 'Production'}));
+        await waitFor(() => expect(lists).toHaveLength(2));
+        await act(async () => lists[1]({'cloud-db': ['new-model']}));
+        await act(async () => lists[0]({'cloud-db': ['old-model']}));
+        fireEvent.click(screen.getByRole('button', {name: 'settings.ai.defaultModel'}));
+        expect(screen.getByRole('option', {name: 'new-model'})).toBeInTheDocument();
+        expect(screen.queryByRole('option', {name: 'old-model'})).not.toBeInTheDocument();
     });
     it('allows removing a provider while AI is disabled', async () => {
         providers.push({...providers[0], id: 'gemini', name: 'Google Gemini', builtin: false});

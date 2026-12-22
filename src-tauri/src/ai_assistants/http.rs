@@ -30,14 +30,7 @@ pub async fn call(
         provider_values(runtime, cache, &manifest)
     };
     let variables = json!({"settings":settings,"model":request["model"],"prompt":request["prompt"],"system_prompt":request["system_prompt"]});
-    let mut builder = Client::builder()
-        .connect_timeout(REQUEST_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none());
-    // Reasoning models can think for longer than this. The configurable call
-    // timeout below is the only limit on a generation.
-    if method != "generate" {
-        builder = builder.timeout(REQUEST_TIMEOUT);
-    }
+    let mut builder = client_builder(method == "generate");
     let policy = if manifest.ai_assistant.direct {
         crate::proxy::HttpProxyPolicy::Disabled
     } else {
@@ -62,6 +55,19 @@ pub async fn call(
             .await
             .map_err(|_| "AI assistant request timed out".to_string())?,
         None => operation.await,
+    }
+}
+
+fn client_builder(generate: bool) -> reqwest::ClientBuilder {
+    let builder = Client::builder()
+        .connect_timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
+    if generate {
+        // Reasoning models can think for longer than this. The configurable
+        // call timeout is the only limit on a generation.
+        builder
+    } else {
+        builder.timeout(REQUEST_TIMEOUT)
     }
 }
 
@@ -205,11 +211,19 @@ async fn send(
     post: bool,
 ) -> Result<Value, String> {
     let url = recipe::request_url(&request.url, &request.append_path, variables)?;
-    if manifest.ai_assistant.connection.is_some() && !recipe::protects_credentials(&url) {
-        return Err(format!(
-            "{} must use HTTPS to receive the credentials of a connection",
-            manifest.name
-        ));
+    let mut client = client.clone();
+    if manifest.ai_assistant.connection.is_some() && url.scheme() != "https" {
+        if !recipe::is_local(&url) {
+            return Err(format!(
+                "{} must use HTTPS to receive the credentials of a connection",
+                manifest.name
+            ));
+        }
+        // A proxy would take the unencrypted credentials off this computer.
+        client = client_builder(post)
+            .no_proxy()
+            .build()
+            .map_err(|_| "Could not build AI assistant HTTP client")?;
     }
     let mut builder = if post {
         client.post(url)

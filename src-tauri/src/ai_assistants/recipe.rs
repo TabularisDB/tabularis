@@ -146,15 +146,14 @@ pub fn request_url(template: &str, append: &str, variables: &Value) -> Result<ur
     Ok(url)
 }
 
-/// HTTPS, or a gateway on this computer.
-pub fn protects_credentials(url: &url::Url) -> bool {
-    url.scheme() == "https"
-        || match url.host() {
-            Some(url::Host::Domain(name)) => name == "localhost",
-            Some(url::Host::Ipv4(address)) => address.is_loopback(),
-            Some(url::Host::Ipv6(address)) => address.is_loopback(),
-            None => false,
-        }
+/// Whether an endpoint is on this computer.
+pub fn is_local(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
 }
 
 pub fn matches(value: &Value, filter: &JsonFilter) -> bool {
