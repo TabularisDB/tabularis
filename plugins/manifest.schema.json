@@ -536,6 +536,36 @@
         }
       }
     },
+    "ai_assistant": {
+      "type": "object",
+      "description": "Optional AI assistant backed by this driver's service. Same contract as an ai-assistant package (plugins/ai-assistants/manifest.schema.json), plus the two fields below.",
+      "required": ["api_version", "authentication", "connection", "generate", "models"],
+      "properties": {
+        "connection": {
+          "type": "object",
+          "description": "Names of the connection secrets the assistant reads.",
+          "required": ["api_key"],
+          "additionalProperties": false,
+          "properties": {
+            "api_key": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Secret used as the API key."
+            },
+            "settings": {
+              "type": "object",
+              "description": "Secret to read for each {{settings.field}} of the recipes.",
+              "additionalProperties": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "response_method": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Extension method that turns a raw model reply into text."
+        }
+      }
+    },
     "explain_parsers": {
       "type": "array",
       "description": "Optional EXPLAIN parser bundles supplied by the plugin.",

@@ -201,18 +201,22 @@ pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String,
         Some(Value::Array(blocks)) => text_blocks(blocks)?,
         _ => return Err("AI assistant response is not text".into()),
     };
+    Ok(plain_text(&text))
+}
+
+/// Trims a reply and unwraps it when it is a fenced code block.
+pub fn plain_text(text: &str) -> String {
     let text = text.trim();
     if text.starts_with("```") {
-        Ok(text
-            .lines()
+        text.lines()
             .skip(1)
             // Joined blocks can put a closing and an opening fence on one line.
             .take_while(|line| line.trim() != "```" && !line.trim().starts_with("``````"))
             .collect::<Vec<_>>()
             .join("\n")
             .trim()
-            .into())
+            .into()
     } else {
-        Ok(text.to_string())
+        text.to_string()
     }
 }

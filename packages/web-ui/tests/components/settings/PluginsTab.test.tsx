@@ -8,6 +8,7 @@ import {usePluginRegistry} from '@/hooks/usePluginRegistry';
 import {getPluginUpdates} from '@/utils/pluginUpdates';
 import {APP_VERSION} from '@/version';
 import en from '@/i18n/locales/en.json';
+import type {AiAssistantManifest} from '@/types/ai';
 import type {RegistryPluginWithStatus, PluginManifest} from '@/types/plugins';
 import type {ResolvedThemeCatalog} from '@/types/themeCatalog';
 import {resolveNativeCatalog} from '@/utils/themeCatalog';
@@ -20,13 +21,15 @@ vi.mock('react-i18next', () => ({useTranslation: () => ({t: i18n.t.bind(i18n)})}
 vi.mock('lucide-react', async () => await vi.importActual('lucide-react'));
 vi.mock('@tauri-apps/api/event', () => ({listen: vi.fn().mockResolvedValue(() => {})}));
 vi.mock('@/hooks/useAiProviders', () => ({
-    useAiProviders: () => ({providers: [], refresh: mocks.refreshAiProviders}),
+    useAiProviders: () => ({providers: mocks.aiProviders, refresh: mocks.refreshAiProviders}),
 }));
 vi.mock('@/hooks/usePluginRegistry', () => ({usePluginRegistry: vi.fn()}));
 vi.mock('@/hooks/useConnectionCatalogue', () => ({
     useConnectionCatalogue: () => ({refresh: mocks.refreshCatalogue}),
 }));
 const mocks = vi.hoisted(() => ({
+    aiProviders: [] as AiAssistantManifest[],
+    aiProvider: null as string | null,
     refreshAiProviders: vi.fn().mockResolvedValue(undefined),
     refreshDrivers: vi.fn(),
     refreshRegistry: vi.fn(),
@@ -48,7 +51,7 @@ vi.mock('@/hooks/useDrivers', () => ({
 }));
 vi.mock('@/hooks/useSettings', () => ({
     useSettings: () => ({
-        settings: {activeExternalDrivers: ['postgresql']},
+        settings: {activeExternalDrivers: ['postgresql'], aiProvider: mocks.aiProvider},
         updateSetting: mocks.updateSetting,
     }),
 }));
@@ -172,6 +175,8 @@ function card(name: string) {
 describe('PluginsTab filters and version controls', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.aiProviders = [];
+        mocks.aiProvider = null;
         mocks.catalog = {themes: [], issues: []};
         setRegistry([plugin, redis, mongo]);
         vi.mocked(invoke).mockImplementation(async (command) => {
@@ -846,6 +851,50 @@ describe('PluginsTab theme package removal', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(invoke).not.toHaveBeenCalledWith('uninstall_theme_package', expect.anything());
     });
+
+    it.each([
+        {active: 'postgresql', cleared: true},
+        {active: 'openai', cleared: false},
+    ])(
+        'removing a driver clears its AI assistant only when $active is active',
+        async ({active, cleared}) => {
+            mocks.aiProvider = active;
+            mocks.aiProviders = [
+                {
+                    id: 'postgresql',
+                    name: 'PostgreSQL',
+                    version: '1.0.0',
+                    description: '',
+                    kind: 'ai-assistant',
+                    settings: [],
+                    ai_assistant: {
+                        api_version: 1,
+                        authentication: 'api-key',
+                        default_models: [],
+                        connection: {api_key: 'TOKEN', settings: {}},
+                    },
+                },
+            ];
+            vi.mocked(invoke).mockImplementation(async (command) => {
+                if (command === 'get_plugin_startup_errors') return [];
+                if (command === 'uninstall_plugin') return;
+                throw new Error(`Unexpected command: ${command}`);
+            });
+            renderTab('installed');
+            fireEvent.click(card('PostgreSQL').getByRole('button', {name: 'Remove'}));
+            fireEvent.click(
+                within(screen.getByRole('dialog', {name: 'Remove Plugin'})).getByRole('button', {
+                    name: 'Remove',
+                }),
+            );
+            await waitFor(() => expect(mocks.refreshDrivers).toHaveBeenCalled());
+            const keys = mocks.updateSetting.mock.calls.map(([key]) => key);
+            expect(keys.filter((key) => key.startsWith('ai'))).toEqual(
+                cleared ? ['aiEnabled', 'aiModel', 'aiProvider'] : [],
+            );
+            expect(keys).toEqual(expect.arrayContaining(['plugins', 'activeExternalDrivers']));
+        },
+    );
 
     it('blocks duplicate driver uninstall while the plugin process is draining', async () => {
         let finishUninstall!: () => void;

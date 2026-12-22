@@ -1,5 +1,5 @@
 import {useAiProviders} from '@/hooks/useAiProviders';
-import {mergeLocalAiProviders} from '@/utils/aiProviders';
+import {mergeLocalAiProviders, usesSavedConnection} from '@/utils/aiProviders';
 import {
     useState,
     useCallback,
@@ -1017,6 +1017,16 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         await client.call('uninstall_plugin', {pluginId});
                         markRemoved('driver', pluginId);
                         const currentSettings = settingsRef.current;
+                        const ownedAssistant = aiProviders.find(({id}) => id === pluginId);
+                        if (
+                            currentSettings.aiProvider === pluginId &&
+                            usesSavedConnection(ownedAssistant)
+                        ) {
+                            // The driver took the active AI provider with it.
+                            await updateSettingRef.current('aiEnabled', false);
+                            await updateSettingRef.current('aiModel', '');
+                            await updateSettingRef.current('aiProvider', '');
+                        }
                         await updateSettingRef.current(
                             'plugins',
                             removePluginConfig(currentSettings.plugins, pluginId),
@@ -1048,6 +1058,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
             connectionDataMap,
             disconnect,
             installedPlugins,
+            aiProviders,
             refreshDrivers,
             refreshRegistry,
             onPluginsChanged,

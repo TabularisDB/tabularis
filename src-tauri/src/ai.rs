@@ -146,7 +146,7 @@ pub async fn get_models(
     force_refresh: bool,
 ) -> Result<HashMap<String, Vec<String>>, String> {
     let mut models = HashMap::new();
-    for manifest in crate::ai_assistants::list_installed(&runtime.paths.plugins_dir()) {
+    for manifest in crate::ai_assistants::list_available(runtime) {
         let available = get_provider_models(runtime, cache, &manifest, force_refresh).await;
         models.insert(manifest.id, available);
     }
@@ -243,7 +243,7 @@ async fn resolve_model(
     {
         return Ok(model.clone());
     }
-    let manifest = crate::ai_assistants::read_manifest(&runtime.paths.plugins_dir(), provider)?;
+    let manifest = crate::ai_assistants::find_available(runtime, provider)?;
     if manifest.ai_assistant.require_explicit_model {
         return Err(format!(
             "Select a model for {} in Settings > AI.",

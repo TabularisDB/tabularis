@@ -43,6 +43,14 @@ vi.mock('@/hooks/useSettings', () => ({
         updateSetting,
     }),
 }));
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({
+        connections: [
+            {id: 'c1', name: 'Production', params: {driver: 'cloud-db'}},
+            {id: 'c2', name: 'Local', params: {driver: 'sqlite'}},
+        ],
+    }),
+}));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert})}));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({t: (key: string) => key}),
@@ -159,6 +167,45 @@ describe('AiTab proxy configuration', () => {
         await waitFor(() => expect(refreshProviders).toHaveBeenCalled());
         expect(updateSetting).not.toHaveBeenCalled();
         expect(showAlert).not.toHaveBeenCalled();
+    });
+    it('configures a driver plugin assistant with one of its connections', async () => {
+        providers.push({
+            ...providers[0],
+            id: 'cloud-db',
+            name: 'Cloud DB',
+            builtin: false,
+            ai_assistant: {
+                ...providers[0].ai_assistant,
+                connection: {api_key: 'TOKEN', settings: {}},
+            },
+        } as (typeof providers)[number]);
+        Object.assign(settings, {aiProvider: 'cloud-db'});
+        invoke.mockImplementation(async (cmd: string) => {
+            if (cmd === 'check_ai_key_status') return {configured: false, fromEnv: false};
+            if (cmd === 'get_ai_models') return {};
+            return '';
+        });
+        render(
+            <MemoryRouter>
+                <AiTab />
+            </MemoryRouter>,
+        );
+        await screen.findByText('settings.ai.notConfigured');
+        expect(screen.queryByText('settings.ai.apiKey')).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', {name: 'settings.ai.removeProvider'}),
+        ).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'settings.ai.connection'}));
+        expect(screen.queryByRole('option', {name: 'Local'})).not.toBeInTheDocument();
+        invoke.mockClear();
+        fireEvent.click(screen.getByRole('option', {name: 'Production'}));
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('get_ai_models', {forceRefresh: false}),
+        );
+        expect(updateSetting).toHaveBeenCalledWith('plugins', {
+            'cloud-db': {settings: {ai_connection_id: 'c1'}},
+        });
+        expect(invoke).toHaveBeenCalledWith('check_ai_key_status', {provider: 'cloud-db'});
     });
     it('allows removing a provider while AI is disabled', async () => {
         providers.push({...providers[0], id: 'gemini', name: 'Google Gemini', builtin: false});

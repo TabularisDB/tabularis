@@ -313,7 +313,11 @@ pub async fn uninstall_plugin(runtime: &RuntimeContext, plugin_id: String) -> Re
     }
     crate::drivers::registry::unregister_driver(&plugin_id).await;
     crate::drivers::registry::unregister_manifest(&plugin_id).await;
-    installer::uninstall_from(&runtime.paths.plugins_dir(), &plugin_id)
+    installer::uninstall_from(&runtime.paths.plugins_dir(), &plugin_id)?;
+    // The driver may have declared an AI assistant, which leaves with it.
+    crate::ai::invalidate_provider_models_cache(runtime, &plugin_id)?;
+    crate::ai_assistants::notify_changed(runtime);
+    Ok(())
 }
 
 pub fn get_installed_plugins(runtime: &RuntimeContext) -> Vec<InstalledPluginInfo> {

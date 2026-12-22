@@ -1,8 +1,10 @@
-use super::{read_manifest, recipe, AssistantManifest, Authentication, HttpRequest};
+use super::{driver, find_available, recipe, AssistantManifest, Authentication, HttpRequest};
 use crate::{credential_cache::CredentialCache, runtime::RuntimeContext};
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::time::Duration;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub async fn call(
     runtime: &RuntimeContext,
@@ -11,38 +13,31 @@ pub async fn call(
     method: &str,
     request: Value,
 ) -> Result<Value, String> {
-    let manifest = read_manifest(&runtime.paths.plugins_dir(), provider)?;
+    let manifest = find_available(runtime, provider)?;
     crate::plugins::runtime_version::enforce_min_runtime_version(
         provider,
         manifest.min_runtime_version.as_deref(),
     )?;
-    let config = crate::application::persistence::load_config(runtime);
-    let mut settings = manifest
-        .settings
-        .iter()
-        .filter_map(|definition| {
-            definition
-                .default
-                .clone()
-                .map(|value| (definition.key.clone(), value))
-        })
-        .collect::<serde_json::Map<_, _>>();
-    if let Some(plugin) = config
-        .plugins
-        .as_ref()
-        .and_then(|plugins| plugins.get(provider))
-    {
-        settings.extend(plugin.settings.clone());
-    }
-    let key = if manifest.ai_assistant.authentication == Authentication::ApiKey {
-        crate::application::ai::get_api_key(runtime, cache, provider).ok()
+    let (settings, key) = if manifest.ai_assistant.connection.is_some() {
+        let runtime = runtime.clone();
+        let manifest = manifest.clone();
+        let values =
+            tokio::task::spawn_blocking(move || driver::connection_values(&runtime, &manifest))
+                .await
+                .map_err(|error| error.to_string())??;
+        (values.settings, Some(values.api_key))
     } else {
-        None
+        provider_values(runtime, cache, &manifest)
     };
     let variables = json!({"settings":settings,"model":request["model"],"prompt":request["prompt"],"system_prompt":request["system_prompt"]});
     let mut builder = Client::builder()
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
+    // Reasoning models can think for longer than this. The configurable call
+    // timeout below is the only limit on a generation.
+    if method != "generate" {
+        builder = builder.timeout(REQUEST_TIMEOUT);
+    }
     let policy = if manifest.ai_assistant.direct {
         crate::proxy::HttpProxyPolicy::Disabled
     } else {
@@ -70,6 +65,38 @@ pub async fn call(
     }
 }
 
+/// Settings and API key of a provider that keeps its own credentials.
+fn provider_values(
+    runtime: &RuntimeContext,
+    cache: &CredentialCache,
+    manifest: &AssistantManifest,
+) -> (serde_json::Map<String, Value>, Option<String>) {
+    let config = crate::application::persistence::load_config(runtime);
+    let mut settings = manifest
+        .settings
+        .iter()
+        .filter_map(|definition| {
+            definition
+                .default
+                .clone()
+                .map(|value| (definition.key.clone(), value))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    if let Some(plugin) = config
+        .plugins
+        .as_ref()
+        .and_then(|plugins| plugins.get(&manifest.id))
+    {
+        settings.extend(plugin.settings.clone());
+    }
+    let key = if manifest.ai_assistant.authentication == Authentication::ApiKey {
+        crate::application::ai::get_api_key(runtime, cache, &manifest.id).ok()
+    } else {
+        None
+    };
+    (settings, key)
+}
+
 pub(crate) async fn execute(
     client: &Client,
     manifest: &AssistantManifest,
@@ -81,11 +108,11 @@ pub(crate) async fn execute(
         "generate" => {
             let mut last_error = "AI assistant has no generation request".to_string();
             for request in &manifest.ai_assistant.generate.requests {
-                match send(client, manifest, request, variables, key, true)
-                    .await
-                    .and_then(|value| {
-                        recipe::response_text(&value, &manifest.ai_assistant.generate.response)
-                    }) {
+                let reply = match send(client, manifest, request, variables, key, true).await {
+                    Ok(value) => reply_text(manifest, &variables["model"], value).await,
+                    Err(error) => Err(error),
+                };
+                match reply {
                     Ok(text) => return Ok(json!(text)),
                     Err(error) => last_error = error,
                 }
@@ -147,6 +174,17 @@ pub(crate) async fn execute(
             }
         }
         _ => Err("Unsupported AI assistant operation".into()),
+    }
+}
+
+async fn reply_text(
+    manifest: &AssistantManifest,
+    model: &Value,
+    value: Value,
+) -> Result<String, String> {
+    match &manifest.ai_assistant.response_method {
+        Some(method) => driver::response_text(manifest, method, model, value).await,
+        None => recipe::response_text(&value, &manifest.ai_assistant.generate.response),
     }
 }
 
