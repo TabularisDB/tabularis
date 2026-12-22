@@ -184,12 +184,16 @@ fn text_blocks(blocks: &[Value]) -> Result<String, String> {
         return Err("AI assistant response contains no matching text block".into());
     }
     let mut joined = String::new();
+    let mut after_code_block = false;
     for text in texts {
+        let block = text.trim();
+        let opens_fence = block.starts_with("```");
         // Two complete code blocks need a line break, or their fences merge.
-        if joined.trim_end().ends_with("```") && text.trim_start().starts_with("```") {
+        if after_code_block && opens_fence {
             joined.push('\n');
         }
         joined.push_str(text);
+        after_code_block = opens_fence && block.ends_with("\n```");
     }
     Ok(joined)
 }

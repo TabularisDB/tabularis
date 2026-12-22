@@ -155,6 +155,14 @@ fn response_text_accepts_a_string_or_typed_content_blocks() {
         .unwrap(),
         "SELECT 1;"
     );
+    assert_eq!(
+        text(json!([
+            {"type":"text","text":"SELECT '```"},
+            {"type":"text","text":"```';"}
+        ]))
+        .unwrap(),
+        "SELECT '``````';"
+    );
     for content in [
         json!([]),
         json!([{"type":"reasoning","summary":[]}]),
