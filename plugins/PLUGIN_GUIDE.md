@@ -1713,7 +1713,11 @@ If the field is missing the origin of every column is unknown and the result sta
 - keeps a cell read-only in a row where its table's primary key is `NULL` (a `LEFT JOIN` without a match);
 - writes through the normal `update_record` RPC, one call per table row and column (with `expected_values` when the driver declares `optimistic_concurrency`, as for a single table), and never inserts or deletes rows in such a result.
 
-Locked columns show a lock icon in the result header with the reason. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
+Locked columns show a lock icon in the result header with the reason.
+
+The same origins drive the foreign key actions of a result with no single table (a JOIN, aliased or grouped columns, including read-only connections): a column read straight from a table column with a single-column foreign key gets the link icon, "Preview related record" and "Open referenced row", using `get_foreign_keys` of that table. Results of `UNION`, `INTERSECT` or `EXCEPT` get none.
+
+Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 

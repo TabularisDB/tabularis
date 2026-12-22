@@ -55,6 +55,7 @@ import {
     type TableRowSaves,
 } from '@/utils/joinEditSaves';
 import {useJoinEditModel} from '@/hooks/useJoinEditModel';
+import {useResultForeignKeys} from '@/hooks/useResultForeignKeys';
 import {
     createGridHistory,
     recordGridEdit,
@@ -315,6 +316,7 @@ import {
     type SqlBookmarkCommand,
 } from '@/utils/sqlEditorBookmarks';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
+import {canFollowResultForeignKeys, pickResultForeignKeys} from '@/utils/resultForeignKeys';
 import {
     buildCellValueFilterClause,
     combineFilterClauses,
@@ -461,6 +463,12 @@ const NO_VIEW_NAMES: ReadonlySet<string> = new Set();
 interface EditorProps {
     /** Split panes provide a connection id; the routed editor owns the root scope. */
     commandScopeId?: string;
+}
+
+/** The source column's type; a result with no single table has none to use. */
+function getForeignKeySourceType(tab: Tab, fk: ForeignKey): string | undefined {
+    if (!tab.activeTable) return undefined;
+    return tab.columnMetadata?.find((c) => c.name === fk.column_name)?.data_type;
 }
 
 export const Editor = ({commandScopeId}: EditorProps) => {
@@ -1581,12 +1589,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         () => (joinEditNamespace ? [joinEditNamespace] : []),
         [joinEditNamespace],
     );
+    const activeTabResultSql = activeTab
+        ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query)
+        : null;
     const joinEdit = useJoinEditModel({
         client,
         connectionId: activeConnectionId,
         enabled: joinEditEnabled,
         result: activeTab?.result,
-        sql: activeTab ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query) : null,
+        sql: activeTabResultSql,
         viewNames,
         contextSchemas: joinEditContextSchemas,
         schema: activeTabQuerySchema,
@@ -1630,6 +1641,40 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             },
         };
     }, [joinEdit, activeTab?.result?.rows]);
+
+    // A result with no single table (a JOIN, a grouped query) follows each
+    // column's own source table for the FK actions.
+    const resultForeignKeysEnabled =
+        !!activeTab &&
+        (activeTab.type === 'console' || activeTab.type === 'query_builder') &&
+        !activeTab.activeTable &&
+        !activeTab.materialized &&
+        canFollowResultForeignKeys(activeTabResultSql ?? '');
+    const resultForeignKeys = useResultForeignKeys({
+        client,
+        connectionId: activeConnectionId,
+        enabled: resultForeignKeysEnabled,
+        sources: activeTab?.result?.column_sources,
+        contextSchemas: joinEditContextSchemas,
+        schema: activeTabQuerySchema,
+        database: activeTab?.database,
+    });
+    const columnForeignKeys = useMemo(
+        () =>
+            resultForeignKeysEnabled
+                ? pickResultForeignKeys(
+                      gridColumnNames ?? [],
+                      activeTab?.result?.column_sources,
+                      resultForeignKeys,
+                  )
+                : undefined,
+        [
+            resultForeignKeysEnabled,
+            gridColumnNames,
+            activeTab?.result?.column_sources,
+            resultForeignKeys,
+        ],
+    );
 
     const joinEditNullableColumns = useMemo(
         () => joinEdit?.columnMetadata.filter((c) => c.is_nullable).map((c) => c.name),
@@ -4386,9 +4431,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab || !activeConnectionId) return;
 
-            const sourceType = currentTab.columnMetadata?.find(
-                (c) => c.name === fk.column_name,
-            )?.data_type;
+            const sourceType = getForeignKeySourceType(currentTab, fk);
 
             setActiveFkQuery({
                 fk,
@@ -4404,9 +4447,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab || !activeConnectionId) return;
 
-            const sourceType = currentTab.columnMetadata?.find(
-                (c) => c.name === fk.column_name,
-            )?.data_type;
+            const sourceType = getForeignKeySourceType(currentTab, fk);
             const filterClause = buildForeignKeyFilterClause(
                 fk,
                 value,
@@ -8960,6 +9001,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 foreignKeys={
                                                     joinEdit ? undefined : activeTab.foreignKeys
                                                 }
+                                                columnForeignKeys={columnForeignKeys}
                                                 onForeignKeyNavigate={handleForeignKeyNavigate}
                                                 onForeignKeyShowPanel={handleForeignKeyShowPanel}
                                                 onForeignKeyHidePanel={() => setActiveFkQuery(null)}
