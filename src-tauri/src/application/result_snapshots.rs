@@ -36,7 +36,7 @@ pub struct CaptureLimits {
     pub page_rows: usize,
     /// Text of one page, as encoded for the client.
     pub page_bytes: usize,
-    /// Memory the rows may occupy.
+    /// Memory the rows and the page index may occupy.
     pub retained_bytes: usize,
 }
 
@@ -72,10 +72,10 @@ pub struct TooManyColumns;
 
 pub struct ResultSnapshot {
     columns: Vec<String>,
-    rows: Vec<CapturedRow>,
+    rows: Box<[CapturedRow]>,
     /// Index of the first row of each page. Fixed at capture, so a page never
     /// changes between requests.
-    page_starts: Vec<usize>,
+    page_starts: Box<[usize]>,
     truncated_by: Option<Truncation>,
     omitted_result_sets: usize,
     retained_bytes: usize,
@@ -133,7 +133,7 @@ impl ResultSnapshot {
 
         let mut rows = Vec::new();
         let mut page_starts = vec![0];
-        let mut retained_bytes = 0;
+        let mut retained_bytes = size_of::<usize>();
         let (mut page_rows, mut page_text) = (0, 0);
         for (index, row) in result.rows.into_iter().take(limits.rows).enumerate() {
             let mut text = ROW_INDENT + 2 + measure::array_bytes(&row, ROW_INDENT);
@@ -146,12 +146,14 @@ impl ResultSnapshot {
                 CapturedRow::Kept(row)
             };
 
-            let retained = row.retained_bytes();
+            let starts_page = page_rows == limits.page_rows || page_text + text > page_budget;
+            let index_bytes = if starts_page { size_of::<usize>() } else { 0 };
+            let retained = row.retained_bytes() + index_bytes;
             if retained_bytes + retained > limits.retained_bytes {
                 truncated_by = Some(Truncation::SnapshotSize);
                 break;
             }
-            if page_rows == limits.page_rows || page_text + text > page_budget {
+            if starts_page {
                 page_starts.push(index);
                 (page_rows, page_text) = (0, 0);
             }
@@ -163,8 +165,9 @@ impl ResultSnapshot {
 
         Ok(Self {
             columns: result.columns,
-            rows,
-            page_starts,
+            // Boxed to drop the spare capacity, which is not in `retained_bytes`.
+            rows: rows.into_boxed_slice(),
+            page_starts: page_starts.into_boxed_slice(),
             truncated_by,
             omitted_result_sets: result.additional_results.map_or(0, |sets| sets.len()),
             retained_bytes,

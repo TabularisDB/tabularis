@@ -180,6 +180,34 @@ mod capture {
     }
 
     #[test]
+    fn the_page_index_counts_for_the_memory_of_a_snapshot() {
+        let paged = |page_rows| {
+            let limits = CaptureLimits {
+                page_rows,
+                ..LIMITS
+            };
+            capture(numbered(600), &limits)
+        };
+        let one_page = paged(600).retained_bytes;
+        let many_pages = paged(1);
+        assert_eq!(many_pages.total_pages(), 600);
+        assert_eq!(
+            many_pages.retained_bytes,
+            one_page + 599 * size_of::<usize>()
+        );
+
+        // The rows alone would fit.
+        let limits = CaptureLimits {
+            page_rows: 1,
+            retained_bytes: one_page,
+            ..LIMITS
+        };
+        let cut = capture(numbered(600), &limits);
+        assert!(cut.retained_bytes <= one_page);
+        assert_eq!(cut.truncated_by, Some(Truncation::SnapshotSize));
+    }
+
+    #[test]
     fn columns_that_fill_the_page_are_refused() {
         let mut wide = result(vec![]);
         wide.columns = (0..2_000).map(|n| format!("column_{n}")).collect();
