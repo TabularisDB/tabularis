@@ -1715,7 +1715,7 @@ If the field is missing the origin of every column is unknown and the result sta
 
 Locked columns show a lock icon in the result header with the reason.
 
-The same origins drive the foreign key actions of a result with no single table (a JOIN, aliased or grouped columns, including read-only connections): a column read straight from a table column with a single-column foreign key gets the link icon, "Preview related record" and "Open referenced row", using `get_foreign_keys` of that table. Results of `UNION`, `INTERSECT` or `EXCEPT` get none.
+The same origins drive the foreign key actions of a result with no single table (a JOIN, aliased or grouped columns, including read-only connections): a column read straight from a table column with a single-column foreign key gets the link icon, "Preview related record" and "Open referenced row", using `get_foreign_keys` of that table. This needs a single `SELECT` of named columns: a `*` (other than `COUNT(*)`), a subquery, a CTE or `UNION`/`INTERSECT`/`EXCEPT` turns it off, because MySQL reports such a column by its base table even after a rename.
 
 Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
