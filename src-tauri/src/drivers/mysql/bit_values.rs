@@ -16,14 +16,15 @@ pub(super) fn typed_bit_number(value: &serde_json::Value) -> Option<u64> {
     text.parse().ok()
 }
 
-/// `value` as a number when it is a number typed for one of `bit_columns`.
+/// `value` as a number when it is a number typed for one of `bit_columns`
+/// (lowercased names, as a query may spell the column in any case).
 pub(super) fn bit_number_for_column(
     bit_columns: &HashSet<String>,
     column: &str,
     value: serde_json::Value,
 ) -> serde_json::Value {
     match typed_bit_number(&value) {
-        Some(number) if bit_columns.contains(column) => number.into(),
+        Some(number) if bit_columns.contains(&column.to_lowercase()) => number.into(),
         _ => value,
     }
 }

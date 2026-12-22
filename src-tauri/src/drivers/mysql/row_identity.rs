@@ -20,7 +20,8 @@ pub(super) struct WhereColumnTypes {
     pub float_columns: HashSet<String>,
     pub decimal_columns: HashMap<String, DecimalPrecision>,
     pub text_columns: HashSet<String>,
-    /// Read only when the caller asks for them (see `bit_values`).
+    /// Lowercased, as MySQL column names ignore case. Read only when the
+    /// caller asks for them (see `bit_values`).
     pub bit_columns: HashSet<String>,
 }
 
@@ -136,7 +137,7 @@ pub(super) async fn get_where_column_types(
         } else if TEXT_DATA_TYPES.contains(&data_type.as_str()) {
             result.text_columns.insert(col_name);
         } else if data_type == "bit" {
-            result.bit_columns.insert(col_name);
+            result.bit_columns.insert(col_name.to_lowercase());
         }
     }
     Ok(result)

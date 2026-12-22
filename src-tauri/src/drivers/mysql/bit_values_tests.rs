@@ -44,3 +44,12 @@ fn bit_number_for_column_only_changes_bit_columns() {
         json!("b'111'")
     );
 }
+
+#[test]
+fn bit_number_for_column_ignores_column_name_case() {
+    let bit_columns = std::collections::HashSet::from(["mask".to_string()]);
+    assert_eq!(
+        bit_number_for_column(&bit_columns, "Mask", json!("7")),
+        json!(7)
+    );
+}

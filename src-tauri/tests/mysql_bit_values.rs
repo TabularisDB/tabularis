@@ -57,7 +57,7 @@ async fn exercise_bit_values(
     execute(connection, &format!("USE {}", quoted(schema))).await;
     execute(
         connection,
-        "CREATE TABLE bits (id INT PRIMARY KEY, flag BIT(1), mode BIT(3), mask BIT(8), wide BIT(64), code VARCHAR(10))",
+        "CREATE TABLE bits (id INT PRIMARY KEY, flag BIT(1), mode BIT(3), Mask BIT(8), wide BIT(64), code VARCHAR(10))",
     )
     .await;
     let pk = HashMap::from([("id".to_string(), json!(1))]);
