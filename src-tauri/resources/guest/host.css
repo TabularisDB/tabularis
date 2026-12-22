@@ -697,6 +697,9 @@
   .mx-auto {
     margin-inline: auto;
   }
+  .my-0\.5 {
+    margin-block: calc(var(--spacing) * 0.5);
+  }
   .my-1 {
     margin-block: calc(var(--spacing) * 1);
   }
@@ -1098,6 +1101,9 @@
   }
   .max-h-\[40vh\] {
     max-height: 40vh;
+  }
+  .max-h-\[42\%\] {
+    max-height: 42%;
   }
   .max-h-\[60vh\] {
     max-height: 60vh;
@@ -1963,6 +1969,9 @@
   }
   .flex-wrap {
     flex-wrap: wrap;
+  }
+  .place-items-center {
+    place-items: center;
   }
   .items-baseline {
     align-items: baseline;
@@ -7004,6 +7013,23 @@
       }
     }
   }
+  .has-\[\:focus-visible\]\:outline {
+    &:has(*:is(:focus-visible)) {
+      outline-style: var(--tw-outline-style);
+      outline-width: 1px;
+    }
+  }
+  .has-\[\:focus-visible\]\:outline-2 {
+    &:has(*:is(:focus-visible)) {
+      outline-style: var(--tw-outline-style);
+      outline-width: 2px;
+    }
+  }
+  .has-\[\:focus-visible\]\:outline-focus {
+    &:has(*:is(:focus-visible)) {
+      outline-color: var(--color-focus);
+    }
+  }
   .has-\[textarea\:focus-visible\]\:outline {
     &:has(*:is(textarea:focus-visible)) {
       outline-style: var(--tw-outline-style);
@@ -7029,6 +7055,64 @@
   .aria-expanded\:text-accent {
     &[aria-expanded="true"] {
       color: var(--color-accent);
+    }
+  }
+  .aria-pressed\:bg-surface-secondary {
+    &[aria-pressed="true"] {
+      background-color: var(--color-surface-secondary);
+    }
+  }
+  .aria-pressed\:text-primary {
+    &[aria-pressed="true"] {
+      color: var(--color-primary);
+    }
+  }
+  .aria-pressed\:before\:absolute {
+    &[aria-pressed="true"] {
+      &::before {
+        content: var(--tw-content);
+        position: absolute;
+      }
+    }
+  }
+  .aria-pressed\:before\:-left-1 {
+    &[aria-pressed="true"] {
+      &::before {
+        content: var(--tw-content);
+        left: calc(var(--spacing) * -1);
+      }
+    }
+  }
+  .aria-pressed\:before\:h-5 {
+    &[aria-pressed="true"] {
+      &::before {
+        content: var(--tw-content);
+        height: calc(var(--spacing) * 5);
+      }
+    }
+  }
+  .aria-pressed\:before\:w-0\.5 {
+    &[aria-pressed="true"] {
+      &::before {
+        content: var(--tw-content);
+        width: calc(var(--spacing) * 0.5);
+      }
+    }
+  }
+  .aria-pressed\:before\:rounded-full {
+    &[aria-pressed="true"] {
+      &::before {
+        content: var(--tw-content);
+        border-radius: calc(infinity * 1px);
+      }
+    }
+  }
+  .aria-pressed\:before\:bg-accent-primary {
+    &[aria-pressed="true"] {
+      &::before {
+        content: var(--tw-content);
+        background-color: var(--color-accent-primary);
+      }
     }
   }
   .aria-\[invalid\=true\]\:border-accent-error {
@@ -7238,6 +7322,11 @@
       padding: calc(var(--spacing) * 3);
     }
   }
+  .sm\:block {
+    @media (width >= 40rem) {
+      display: block;
+    }
+  }
   .sm\:flex {
     @media (width >= 40rem) {
       display: flex;
@@ -7246,6 +7335,16 @@
   .sm\:inline {
     @media (width >= 40rem) {
       display: inline;
+    }
+  }
+  .sm\:max-h-none {
+    @media (width >= 40rem) {
+      max-height: none;
+    }
+  }
+  .sm\:w-52 {
+    @media (width >= 40rem) {
+      width: calc(var(--spacing) * 52);
     }
   }
   .sm\:grid-cols-1 {
@@ -7266,6 +7365,11 @@
   .sm\:grid-cols-4 {
     @media (width >= 40rem) {
       grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  .sm\:flex-col {
+    @media (width >= 40rem) {
+      flex-direction: column;
     }
   }
   .sm\:flex-row {
@@ -7291,6 +7395,18 @@
   .sm\:self-auto {
     @media (width >= 40rem) {
       align-self: auto;
+    }
+  }
+  .sm\:border-t-0 {
+    @media (width >= 40rem) {
+      border-top-style: var(--tw-border-style);
+      border-top-width: 0px;
+    }
+  }
+  .sm\:border-l {
+    @media (width >= 40rem) {
+      border-left-style: var(--tw-border-style);
+      border-left-width: 1px;
     }
   }
   .sm\:p-6 {

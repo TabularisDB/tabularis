@@ -85,6 +85,7 @@ pub async fn complete(
     let generate = async {
         let model = resolve_model(runtime, cache, &request.provider, &request.model).await?;
         let generate = AiGenerateRequest {
+            reasoning_effort: None,
             provider: request.provider,
             model,
             prompt: serde_json::json!({"prefix": request.prefix, "suffix": request.suffix, "schema": request.schema, "dialect": request.dialect}).to_string(),

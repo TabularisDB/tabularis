@@ -33,8 +33,21 @@ export function useAiChatModels() {
         [settings, catalog, t],
     );
     // Never route a request to a different provider if a selected model disappears.
-    const value = override ?? chatModelId(settings.aiProvider ?? '', settings.aiModel ?? '');
+    // Match the backend's first-listed ChatGPT default so the effort belongs
+    // to the exact model used for the request, even with no saved slug.
+    const defaultModel =
+        settings.aiModel || (settings.aiProvider === 'chatgpt' ? catalog?.chatgpt[0]?.slug : '');
+    const value = override ?? chatModelId(settings.aiProvider ?? '', defaultModel ?? '');
     const selected = choices.get(value);
+    const [efforts, setEfforts] = useState<Record<string, string>>({});
+    const levels = (selected?.levels ?? []).map((id) => ({
+        id,
+        label: t(`ai.modelPicker.${id}`, {defaultValue: id}),
+        isDefault: id === selected?.defaultLevel,
+    }));
+    // A provider can change the supported levels after a catalog refresh.
+    const overrideLevel = levels.find((level) => level.id === efforts[value]);
+    const current = overrideLevel ?? levels.find((level) => level.isDefault);
     const menu = useMemo(
         () => ({
             options: Array.from(choices.keys()),
@@ -45,6 +58,11 @@ export function useAiChatModels() {
     );
     return {
         selected,
+        levels,
+        effort: current?.id,
+        reasoningEffort: overrideLevel?.id,
+        source: current ? `${selected?.label} · ${current.label}` : selected?.label,
+        setEffort: (id: string) => setEfforts((previous) => ({...previous, [value]: id})),
         choices,
         value: selected ? value : null,
         ...menu,

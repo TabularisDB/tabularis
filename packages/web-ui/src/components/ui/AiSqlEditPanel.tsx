@@ -4,8 +4,7 @@ import DOMPurify from 'dompurify';
 import clsx from 'clsx';
 import {ArrowUp, Loader2, Plus, Replace, Sparkles, Square, TextSelect, X} from 'lucide-react';
 import {createRequestId} from '@/api/errors';
-import {AiProviderIcon} from '@/components/icons/AiProviderIcon';
-import {OpenAIIcon} from '@/components/icons/ClientIcons';
+import {AiChatModelPicker} from './AiChatModelPicker';
 import {useSettings} from '@/hooks/useSettings';
 import {useAiChatModels} from '@/hooks/useAiChatModels';
 import {Select} from '@/components/ui/Select';
@@ -82,15 +81,6 @@ export function AiSqlEditPanel({
     const proposal = latest?.options[latest.choice];
     const disabled = pending || stale || !model;
     const changedProvider = model && model.provider !== (latest?.provider ?? settings.aiProvider);
-    const modelIcon = (provider: string | undefined, size: number) =>
-        provider === 'chatgpt' ? (
-            <span aria-hidden="true">
-                <OpenAIIcon size={size} />
-            </span>
-        ) : (
-            <AiProviderIcon src={provider && models.icons.get(provider)} size={size} />
-        );
-
     const cancelRequest = useCallback(() => {
         const request = active.current;
         // Invalidate immediately, even when Stop races a response or precedes generation.
@@ -179,6 +169,7 @@ export function AiSqlEditPanel({
                 req: {
                     provider: model.provider,
                     model: model.model,
+                    ...(models.reasoningEffort && {reasoningEffort: models.reasoningEffort}),
                     prompt: buildSqlEditPrompt(sql, instruction, syntax.dialect ?? 'generic'),
                     schema: context,
                 },
@@ -191,7 +182,12 @@ export function AiSqlEditPanel({
             }
             setRevisions([
                 ...revisions,
-                {...next, instruction, provider: model.provider, source: model.label},
+                {
+                    ...next,
+                    instruction,
+                    provider: model.provider,
+                    source: models.source ?? model.label,
+                },
             ]);
             setPrompt('');
         } catch (err) {
@@ -351,8 +347,8 @@ export function AiSqlEditPanel({
                             <Plus size={14} />
                             {t('ai.optimize')}
                         </button>
-                        <span className="truncate" title={model?.label}>
-                            {model?.label}
+                        <span className="truncate" title={models.source}>
+                            {models.source}
                         </span>
                     </div>
                 )}
@@ -386,30 +382,11 @@ export function AiSqlEditPanel({
                         }}
                         className="my-auto block max-h-32 min-w-0 flex-1 resize-none rounded bg-transparent px-1 py-1.5 text-sm leading-5 text-primary placeholder:truncate placeholder:text-muted focus-visible:outline-none"
                     />
-                    <Select
+                    <AiChatModelPicker
+                        models={models}
                         portalTarget={dialog}
-                        variant="inline"
-                        className="shrink-0"
-                        triggerIcon={modelIcon(model?.provider, 20)}
-                        optionIcon={(value) => modelIcon(models.choices.get(value)?.provider, 16)}
-                        triggerClassName="h-9 gap-1 rounded-full px-1.5 hover:bg-surface-tertiary pointer-coarse:min-h-touch pointer-coarse:min-w-touch"
-                        ariaLabel={
-                            model ? `${t('ai.chatModel')} · ${model.label}` : t('ai.chatModel')
-                        }
-                        value={models.value}
-                        options={models.options}
-                        labels={models.labels}
-                        searchable
-                        placeholder={
-                            models.loading ? t('common.loading') : t('settings.ai.modelPlaceholder')
-                        }
-                        searchPlaceholder={t('settings.ai.searchPlaceholder')}
-                        noResultsLabel={t('settings.ai.noResults')}
-                        disabled={pending || stale || !models.options.length}
-                        onChange={(value) => {
-                            models.setOverride(value);
-                            setError('');
-                        }}
+                        disabled={pending || stale}
+                        onChange={() => setError('')}
                     />
                     <button
                         type={pending ? 'button' : 'submit'}

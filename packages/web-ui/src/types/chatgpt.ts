@@ -14,4 +14,6 @@ export interface ChatGptSession {
 export interface ChatGptModel {
     slug: string;
     displayName: string;
+    supportedReasoningLevels?: {effort: string}[] | null;
+    defaultReasoningLevel?: string | null;
 }

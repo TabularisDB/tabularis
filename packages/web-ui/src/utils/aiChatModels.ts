@@ -53,12 +53,35 @@ export function chatModelChoices(
 ) {
     const choices = new Map<
         string,
-        {provider: string; model: string; label: string; name: string}
+        {
+            provider: string;
+            model: string;
+            label: string;
+            name: string;
+            displayName: string;
+            levels?: string[];
+            defaultLevel?: string | null;
+        }
     >();
-    const add = (provider: string, name: string, model: string, displayName = model) => {
+    const add = (
+        provider: string,
+        name: string,
+        model: string,
+        displayName = model,
+        info?: ChatGptModel,
+    ) => {
         choices.set(chatModelId(provider, model), {
             provider,
             model,
+            displayName: displayName || defaultLabel,
+            ...(info && {
+                levels: [
+                    ...new Set(
+                        info.supportedReasoningLevels?.map(({effort}) => effort).filter(Boolean),
+                    ),
+                ],
+                defaultLevel: info.defaultReasoningLevel,
+            }),
             label: `${name} · ${displayName || defaultLabel}`,
             name,
         });
@@ -88,10 +111,8 @@ export function chatModelChoices(
             if (model.trim()) add(id, name, model);
         }
     }
-    if (catalog?.chatgpt.length && aiProvider === 'chatgpt' && !aiModel)
-        add('chatgpt', 'ChatGPT', '');
-    for (const {slug, displayName} of catalog?.chatgpt ?? []) {
-        add('chatgpt', 'ChatGPT', slug, displayName);
+    for (const info of catalog?.chatgpt ?? []) {
+        add('chatgpt', 'ChatGPT', info.slug, info.displayName, info);
     }
     return choices;
 }

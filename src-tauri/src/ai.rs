@@ -13,6 +13,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct AiGenerateRequest {
+    #[serde(
+        rename = "reasoningEffort",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reasoning_effort: Option<String>,
     pub provider: String,
     pub model: String,
     pub prompt: String,
@@ -262,7 +268,13 @@ async fn dispatch_provider(
     system_prompt: &str,
 ) -> Result<String, String> {
     if gen_req.provider == "chatgpt" {
-        return crate::chatgpt::generate(&gen_req.model, &gen_req.prompt, system_prompt).await;
+        return crate::chatgpt::generate(
+            &gen_req.model,
+            &gen_req.prompt,
+            system_prompt,
+            gen_req.reasoning_effort.as_deref(),
+        )
+        .await;
     }
     let result = crate::ai_assistants::call(
         runtime,
@@ -319,6 +331,7 @@ pub async fn explain_query(
     let system_prompt = raw_prompt.replace("{{LANGUAGE}}", &req.language);
 
     let gen_req = AiGenerateRequest {
+        reasoning_effort: None,
         provider: req.provider.clone(),
         model: req.model.clone(),
         prompt: format!("Query:\n{}\n", req.query),
@@ -354,6 +367,7 @@ pub async fn analyze_explain_plan(
     let system_prompt = raw_prompt.replace("{{LANGUAGE}}", &req.language);
 
     let gen_req = AiGenerateRequest {
+        reasoning_effort: None,
         provider: req.provider.clone(),
         model: req.model.clone(),
         prompt: req.query.clone(),
@@ -398,6 +412,7 @@ pub async fn analyze_crash_report(
     req.model = resolve_model(runtime, cache, &req.provider, &req.model).await?;
 
     let gen_req = AiGenerateRequest {
+        reasoning_effort: None,
         provider: req.provider.clone(),
         model: req.model.clone(),
         prompt: req.query.clone(),
@@ -435,6 +450,7 @@ async fn generate_with_simple_prompt(
     let system_prompt = crate::application::persistence::get_prompt(runtime, prompt_kind);
 
     let gen_req = AiGenerateRequest {
+        reasoning_effort: None,
         provider: provider.clone(),
         model: resolved_model.clone(),
         prompt: query,
@@ -492,6 +508,7 @@ pub async fn suggest_table_name_with_runtime(
     );
 
     let gen_req = AiGenerateRequest {
+        reasoning_effort: None,
         provider: req.provider.clone(),
         model: resolved_model,
         prompt,

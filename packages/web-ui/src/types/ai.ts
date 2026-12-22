@@ -36,6 +36,7 @@ export interface AiProviderCatalog {
 }
 
 export interface AiGenerateRequest {
+    reasoningEffort?: string;
     provider: string;
     model: string;
     prompt: string;

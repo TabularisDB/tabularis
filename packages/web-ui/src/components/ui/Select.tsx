@@ -143,7 +143,17 @@ interface SelectActionMenu {
     onClear: () => void;
 }
 
+/** Optional controls surrounding a searchable list, inside the same focus/escape layer. */
+interface SelectPanel {
+    width: number;
+    render: (menu: {content: ReactNode; resetSearch: () => void}) => ReactNode;
+    renderOption: (value: string, index: number) => ReactNode;
+    keepOpen: (value: string) => boolean;
+    onClose: () => void;
+}
+
 interface SelectCommonProps {
+    panel?: SelectPanel;
     id?: string;
     /** A native modal dialog makes portals outside the dialog inert. */
     portalTarget?: HTMLElement | null;
@@ -187,6 +197,7 @@ type SelectProps = SelectCommonProps &
 export const Select = ({
     id,
     portalTarget,
+    panel,
     triggerIcon,
     optionIcon,
     ariaLabel,
@@ -273,21 +284,26 @@ export const Select = ({
         [filteredOptions, disabledOptions],
     );
 
+    const panelHeight = panel ? 360 : undefined;
     const updatePosition = useCallback(() => {
         if (buttonRef.current) {
             const rect = buttonRef.current.getBoundingClientRect();
-            setDropdownPosition(computeDropdownPosition(rect));
+            setDropdownPosition(computeDropdownPosition(rect, window.innerHeight, panelHeight));
         }
-    }, []);
+    }, [panelHeight]);
 
-    const close = useCallback((restoreFocus: boolean) => {
-        const typeahead = typeaheadRef.current;
-        window.clearTimeout(typeahead.timer);
-        typeahead.buffer = '';
-        setIsOpen(false);
-        setSearchQuery('');
-        if (restoreFocus) buttonRef.current?.focus();
-    }, []);
+    const close = useCallback(
+        (restoreFocus: boolean) => {
+            const typeahead = typeaheadRef.current;
+            window.clearTimeout(typeahead.timer);
+            typeahead.buffer = '';
+            setIsOpen(false);
+            setSearchQuery('');
+            panel?.onClose();
+            if (restoreFocus) buttonRef.current?.focus();
+        },
+        [panel],
+    );
 
     const openMenu = useCallback(
         (fromKeyboard: boolean) => {
@@ -383,6 +399,7 @@ export const Select = ({
 
     const handleSelect = (option: string) => {
         if (option !== value) onChange(option);
+        if (option !== value && panel?.keepOpen(option)) return;
         // Action-menu callers move focus to the control that receives the choice.
         close(!actionMenu);
     };
@@ -427,6 +444,24 @@ export const Select = ({
     const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
         if (isTextCompositionKeyEvent(event.nativeEvent)) return;
         const inSearch = event.target === searchInputRef.current;
+        if (panel) {
+            if (
+                (event.ctrlKey || event.metaKey) &&
+                !event.altKey &&
+                !event.shiftKey &&
+                /^[1-9]$/.test(event.key)
+            ) {
+                const index = Number(event.key) - 1;
+                if (filteredOptions[index] !== undefined && !optionDisabled[index]) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    handleSelect(filteredOptions[index]);
+                }
+                return;
+            }
+            // Let Tab and the side controls use their native keyboard behaviour.
+            if (event.key === 'Tab' || (!inSearch && event.key !== 'Escape')) return;
+        }
         const onClear = event.target === clearButtonRef.current;
         const useListboxKeys =
             !showSearch || Boolean(actionMenu && event.target === listboxRef.current);
@@ -521,32 +556,18 @@ export const Select = ({
         ...dropdownPositionStyle(dropdownPosition),
         // At least as wide as the trigger, wider for long labels (there is no
         // tooltip to read a truncated one).
-        width: 'max-content',
+        width: panel?.width ?? 'max-content',
+        height: panelHeight,
         minWidth: menuWidth,
-        maxWidth: 'min(28rem, calc(100vw - 16px))',
-        left: clampMenuLeft(dropdownPosition.left, Math.max(menuWidth, renderedWidth)),
+        maxWidth: panel ? 'calc(100vw - 16px)' : 'min(28rem, calc(100vw - 16px))',
+        left: clampMenuLeft(
+            dropdownPosition.left,
+            Math.max(menuWidth, panel?.width ?? renderedWidth),
+        ),
     };
 
-    const dropdown = isOpen && !disabled && (
-        <div
-            ref={dropdownRef}
-            role="presentation"
-            {...{[SELECT_MENU_ATTRIBUTE]: ''}}
-            onKeyDown={handleMenuKeyDown}
-            onMouseDown={(event) => {
-                // Clicking inside the menu must not pull focus out of it (and so
-                // out of an editor that closes on blur); the search box is the
-                // one place that needs a real mousedown.
-                if (
-                    !(event.target instanceof Element && event.target.closest('input')) &&
-                    !clearButtonRef.current?.contains(event.target as Node)
-                ) {
-                    event.preventDefault();
-                }
-            }}
-            className="fixed z-[300] bg-elevated border border-strong rounded-lg shadow-xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-100"
-            style={menuStyle}
-        >
+    const content = isOpen && !disabled && (
+        <>
             {showSearch && (
                 <div className="p-2 border-b border-default bg-elevated">
                     <div className="flex items-center gap-2 bg-base border border-strong rounded px-2 py-1.5 focus-within:border-focus transition-colors">
@@ -583,6 +604,7 @@ export const Select = ({
                                     setSearchQuery('');
                                     searchInputRef.current?.focus();
                                 }}
+                                aria-label={t('common.clear')}
                                 className="text-muted hover:text-primary"
                             >
                                 <X size={14} />
@@ -629,6 +651,7 @@ export const Select = ({
                                   type="button"
                                   role="option"
                                   tabIndex={-1}
+                                  aria-label={panel ? getLabel(option) : undefined}
                                   aria-selected={isSelected}
                                   aria-disabled={isDisabled || undefined}
                                   onClick={() => {
@@ -685,7 +708,7 @@ export const Select = ({
                                               : 'break-words line-clamp-2',
                                       )}
                                   >
-                                      {getLabel(option)}
+                                      {panel ? panel.renderOption(option, index) : getLabel(option)}
                                   </span>
                                   {isSelected && (
                                       <Check
@@ -724,6 +747,50 @@ export const Select = ({
                     </button>
                 </div>
             )}
+        </>
+    );
+
+    const dropdown = isOpen && !disabled && (
+        <div
+            ref={dropdownRef}
+            role="presentation"
+            {...{[SELECT_MENU_ATTRIBUTE]: ''}}
+            onKeyDown={handleMenuKeyDown}
+            onBlur={
+                panel
+                    ? (event) => {
+                          if (
+                              event.relatedTarget instanceof Node &&
+                              !event.currentTarget.contains(event.relatedTarget)
+                          )
+                              close(false);
+                      }
+                    : undefined
+            }
+            onMouseDown={(event) => {
+                // Clicking inside the menu must not pull focus out of it (and so
+                // out of an editor that closes on blur); the search box is the
+                // one place that needs a real mousedown.
+                if (
+                    !(event.target instanceof Element && event.target.closest('input')) &&
+                    !clearButtonRef.current?.contains(event.target as Node)
+                ) {
+                    event.preventDefault();
+                }
+            }}
+            className="fixed z-[300] bg-elevated border border-strong rounded-lg shadow-xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-100"
+            style={menuStyle}
+        >
+            {panel
+                ? panel.render({
+                      content,
+                      resetSearch: () => {
+                          setSearchQuery('');
+                          setActiveIndex(0);
+                          searchInputRef.current?.focus();
+                      },
+                  })
+                : content}
         </div>
     );
 
