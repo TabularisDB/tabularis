@@ -116,13 +116,15 @@ install, and removing the plugin removes both. Disabling it hides the assistant.
   picks one of the plugin's saved connections instead of typing a key. The host
   reads the secrets for each request and never copies them or sends them to the
   UI. The plugin can preselect the connection by saving its id in its own
-  `ai_connection_id` setting.
+  `ai_connection_id` setting. The endpoint must use HTTPS, except on the same
+  computer.
 - `response_method` is optional. When a service returns replies that the JSON
   selectors cannot read, the host sends the raw reply to this extension method
   and uses the string it returns. The request is
   `{"method", "args": {"model", "response"}, "secrets": {}, "context": {"plugin_id", "scope": "ai-response"}}`:
   no connection parameters and no credentials. An error or an empty string fails
-  the request with the plugin's message; there is no fallback to `response`.
+  the request with the plugin's message; there is no fallback to `response` or to
+  the next generation recipe.
 - The driver's `settings` stay driver settings. An assistant whose id belongs to
   a built-in provider or an installed package is ignored.
 

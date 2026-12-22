@@ -34,8 +34,14 @@ pub fn parse(driver: &Value) -> Result<Option<AssistantManifest>, String> {
         .filter_map(|name| fields.remove(*name).map(|value| (name.to_string(), value)))
         .collect();
     let mut package = json!({ "kind": KIND, "ai_assistant": contract });
+    // Older driver manifests have no `id` and are identified by their name.
+    package["id"] = driver
+        .get("id")
+        .filter(|id| !id.is_null())
+        .or_else(|| driver.get("name"))
+        .cloned()
+        .unwrap_or_default();
     for name in [
-        "id",
         "name",
         "version",
         "description",

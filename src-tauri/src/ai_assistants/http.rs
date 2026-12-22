@@ -108,12 +108,20 @@ pub(crate) async fn execute(
         "generate" => {
             let mut last_error = "AI assistant has no generation request".to_string();
             for request in &manifest.ai_assistant.generate.requests {
-                let reply = match send(client, manifest, request, variables, key, true).await {
-                    Ok(value) => reply_text(manifest, &variables["model"], value).await,
-                    Err(error) => Err(error),
+                let value = match send(client, manifest, request, variables, key, true).await {
+                    Ok(value) => value,
+                    Err(error) => {
+                        last_error = error;
+                        continue;
+                    }
                 };
-                match reply {
+                match reply_text(manifest, &variables["model"], value).await {
                     Ok(text) => return Ok(json!(text)),
+                    // The gateway answered and the plugin turned the reply down:
+                    // asking again would only be paid twice.
+                    Err(error) if manifest.ai_assistant.response_method.is_some() => {
+                        return Err(error)
+                    }
                     Err(error) => last_error = error,
                 }
             }
@@ -197,6 +205,12 @@ async fn send(
     post: bool,
 ) -> Result<Value, String> {
     let url = recipe::request_url(&request.url, &request.append_path, variables)?;
+    if manifest.ai_assistant.connection.is_some() && !recipe::protects_credentials(&url) {
+        return Err(format!(
+            "{} must use HTTPS to receive the credentials of a connection",
+            manifest.name
+        ));
+    }
     let mut builder = if post {
         client.post(url)
     } else {

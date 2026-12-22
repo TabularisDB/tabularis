@@ -92,6 +92,11 @@ fn driver_contracts_need_connection_credentials_and_keep_the_package_rules() {
         "GATEWAY_TOKEN"
     );
 
+    let mut unnamed = manifest.clone();
+    unnamed.as_object_mut().unwrap().remove("id");
+    unnamed["name"] = json!("older-driver");
+    assert_eq!(driver::parse(&unnamed).unwrap().unwrap().id, "older-driver");
+
     let mut plain = manifest.clone();
     plain.as_object_mut().unwrap().remove("ai_assistant");
     assert!(driver::parse(&plain).unwrap().is_none());
@@ -207,6 +212,117 @@ async fn each_connection_has_its_own_model_list_and_uninstalling_clears_them_all
         .unwrap();
     let path = runtime.paths.config_dir().join("ai_models_cache.json");
     assert!(!std::fs::read_to_string(path).unwrap().contains(id));
+}
+
+#[tokio::test]
+async fn a_list_that_arrives_after_a_change_is_not_cached() {
+    for removed in [false, true] {
+        let id = "cloud-late-list";
+        let mut manifest = driver_manifest(id);
+        manifest["ai_assistant"]["models"]["cache_seconds"] = json!(86400);
+        let (_temp, runtime) = installed(id, &manifest);
+        let assistant = driver::parse(&manifest).unwrap().unwrap();
+        let credentials = crate::credential_cache::CredentialCache::default();
+        // The gateway answers only after the connection or the driver is gone.
+        let changing = runtime.clone();
+        let router = axum::Router::new().fallback(axum::routing::any(move || async move {
+            if removed {
+                let directory = changing.paths.plugins_dir().join("drivers").join(id);
+                std::fs::remove_dir_all(directory).unwrap();
+            } else {
+                choose(&changing, id, "bare", None);
+            }
+            axum::Json(json!({"data":[{"id":"late"}]}))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let secrets = json!({"GATEWAY_TOKEN":"private","GATEWAY_URL":format!("http://{addr}/v1")});
+        runtime
+            .secrets
+            .set(&secret_key(id, "ready"), &secrets.to_string())
+            .unwrap();
+        choose(&runtime, id, "ready", None);
+        let models =
+            crate::ai::get_provider_models(&runtime, &credentials, &assistant, false).await;
+        assert!(models.contains(&"late".to_string()));
+        assert!(!runtime
+            .paths
+            .config_dir()
+            .join("ai_models_cache.json")
+            .exists());
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn connection_credentials_only_travel_over_https_or_to_this_computer() {
+    for (url, allowed) in [
+        ("https://gateway.example/v1", true),
+        ("http://127.0.0.1:8080/v1", true),
+        ("http://[::1]:8080/v1", true),
+        ("http://localhost/v1", true),
+        ("http://gateway.example/v1", false),
+        ("http://localhost.example/v1", false),
+        ("http://10.0.0.5/v1", false),
+    ] {
+        let url = url::Url::parse(url).unwrap();
+        assert_eq!(recipe::protects_credentials(&url), allowed, "{url}");
+    }
+
+    let id = "cloud-plain-http";
+    let (_temp, runtime) = installed(id, &driver_manifest(id));
+    let secrets = json!({"GATEWAY_TOKEN":"private","GATEWAY_URL":"http://gateway.example/v1"});
+    runtime
+        .secrets
+        .set(&secret_key(id, "ready"), &secrets.to_string())
+        .unwrap();
+    choose(&runtime, id, "ready", None);
+    let cache = crate::credential_cache::CredentialCache::default();
+    for method in ["generate", "list_models"] {
+        let request = json!({"model":"fast","prompt":"p","system_prompt":"s"});
+        let error = call(&runtime, &cache, id, method, request)
+            .await
+            .unwrap_err();
+        assert!(error.contains("must use HTTPS"), "{method}: {error}");
+        assert!(!error.contains("private"));
+    }
+}
+
+#[tokio::test]
+async fn a_reply_the_plugin_turns_down_is_not_requested_again() {
+    let id = "cloud-one-request";
+    let mut manifest = driver_manifest(id);
+    manifest["ai_assistant"]["response_method"] = json!("cloud_ai_response");
+    let request = manifest["ai_assistant"]["generate"]["requests"][0].clone();
+    manifest["ai_assistant"]["generate"]["requests"] = json!([request.clone(), request]);
+    let (_temp, runtime) = installed(id, &manifest);
+    let reply = json!({"choices":[{"message":{"content":"SELECT 1;"}}]});
+    let (addr, state, task) = fixture(vec![
+        (StatusCode::BAD_GATEWAY, json!({})),
+        (StatusCode::OK, reply.clone()),
+        (StatusCode::OK, reply.clone()),
+        (StatusCode::OK, reply),
+    ])
+    .await;
+    let secrets = json!({"GATEWAY_TOKEN":"private","GATEWAY_URL":format!("http://{addr}/v1")});
+    runtime
+        .secrets
+        .set(&secret_key(id, "ready"), &secrets.to_string())
+        .unwrap();
+    choose(&runtime, id, "ready", None);
+    let cache = crate::credential_cache::CredentialCache::default();
+    // A failed request still moves on to the next recipe; the plugin is not
+    // running, so it cannot accept any reply.
+    for requests in [2, 3] {
+        let request = json!({"model":"fast","prompt":"p","system_prompt":"s"});
+        let error = call(&runtime, &cache, id, "generate", request)
+            .await
+            .unwrap_err();
+        assert!(error.contains("disabled"), "{error}");
+        assert_eq!(state.captured.lock().unwrap().len(), requests);
+    }
+    task.abort();
 }
 
 #[tokio::test]

@@ -169,6 +169,18 @@ fn models_cache_key(
     format!("{id}/{connection}")
 }
 
+/// Whether a finished discovery may be stored. A driver can change connection,
+/// or be removed, while its gateway answers.
+fn is_current(
+    runtime: &RuntimeContext,
+    manifest: &crate::ai_assistants::AssistantManifest,
+    key: &str,
+) -> bool {
+    manifest.ai_assistant.connection.is_none()
+        || (crate::ai_assistants::find_available(runtime, &manifest.id).is_ok()
+            && models_cache_key(runtime, manifest) == key)
+}
+
 pub(crate) async fn get_provider_models(
     runtime: &RuntimeContext,
     cache: &CredentialCache,
@@ -207,7 +219,9 @@ pub(crate) async fn get_provider_models(
     });
     match refreshed {
         Ok(available) => {
-            save_cache(runtime, &key, &available);
+            if is_current(runtime, manifest, &key) {
+                save_cache(runtime, &key, &available);
+            }
             available
         }
         Err(error) => {
