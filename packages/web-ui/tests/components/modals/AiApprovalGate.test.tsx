@@ -95,7 +95,7 @@ describe('AiApprovalGate', () => {
             expect(screen.getByTestId('approval-modal')).toBeInTheDocument();
         });
 
-        expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1');
+        expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1', platform);
         expect(notifyApprovalRequest).toHaveBeenCalledWith(
             {
                 title: 'aiApproval.notificationTitle',
@@ -132,7 +132,7 @@ describe('AiApprovalGate', () => {
         const {rerender} = render(<AiApprovalGate />);
 
         await waitFor(() => {
-            expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1');
+            expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1', platform);
         });
 
         vi.mocked(usePendingApprovals).mockReturnValue({
@@ -177,13 +177,17 @@ describe('AiApprovalGate', () => {
         );
 
         const {rerender} = render(<AiApprovalGate />);
-        await waitFor(() => expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1'));
+        await waitFor(() =>
+            expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1', platform),
+        );
 
         showPending();
         rerender(<AiApprovalGate />);
         showPending('approval-2');
         rerender(<AiApprovalGate />);
-        await waitFor(() => expect(focusWindowForApproval).toHaveBeenCalledWith('approval-2'));
+        await waitFor(() =>
+            expect(focusWindowForApproval).toHaveBeenCalledWith('approval-2', platform),
+        );
         await act(async () => finishFirstRestore());
 
         showPending();
@@ -239,7 +243,7 @@ describe('AiApprovalGate', () => {
             expect(screen.getByTestId('approval-modal')).toBeInTheDocument();
         });
 
-        expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1');
+        expect(focusWindowForApproval).toHaveBeenCalledWith('approval-1', platform);
         expect(notifyApprovalRequest).not.toHaveBeenCalled();
     });
 

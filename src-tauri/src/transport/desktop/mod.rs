@@ -1,6 +1,7 @@
 //! The Tauri desktop app: every Tauri command and the code that needs a
 //! Tauri handle. Nothing outside this module depends on Tauri.
 
+pub mod active_space;
 pub mod ai;
 pub mod ai_approval_watcher;
 pub mod ai_commands;
@@ -756,6 +757,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             // JSON Viewer
             // Connection Window
             connection_window::open_connection_window,
+            active_space::focus_window_on_active_space,
             // Task Manager
             task_manager::get_process_list,
             task_manager::get_system_stats,

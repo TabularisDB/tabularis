@@ -1,5 +1,7 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 const getCurrentWindow = vi.fn();
+const focusWindowOnActiveSpace = vi.fn();
+const focusPlatform = {focusWindowOnActiveSpace};
 const notify = vi.fn().mockResolvedValue('shown');
 
 vi.mock('@tauri-apps/api/window', () => ({
@@ -34,7 +36,7 @@ describe('mcpApprovalAttention', () => {
 
         const attention = await import('@/utils/mcpApprovalAttention');
 
-        await attention.focusWindowForApproval('approval-1');
+        await attention.focusWindowForApproval('approval-1', focusPlatform);
         await attention.restoreWindowAlwaysOnTop('approval-1');
 
         expect(appWindow.show).toHaveBeenCalledTimes(1);
@@ -62,7 +64,7 @@ describe('mcpApprovalAttention', () => {
 
         const attention = await import('@/utils/mcpApprovalAttention');
 
-        await attention.focusWindowForApproval('approval-2');
+        await attention.focusWindowForApproval('approval-2', focusPlatform);
         await attention.restoreWindowAlwaysOnTop('approval-2');
 
         expect(appWindow.show).toHaveBeenCalledTimes(1);
@@ -94,7 +96,7 @@ describe('mcpApprovalAttention', () => {
 
         const attention = await import('@/utils/mcpApprovalAttention');
 
-        await attention.focusWindowForApproval('approval-partial');
+        await attention.focusWindowForApproval('approval-partial', focusPlatform);
         await attention.restoreWindowAlwaysOnTop('approval-partial');
 
         expect(appWindow.show).toHaveBeenCalledTimes(1);
@@ -251,6 +253,30 @@ describe('mcpApprovalAttention', () => {
         expect(createOscillator).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+        {name: 'focuses the window on the active Space', fails: false},
+        {name: 'falls back to a plain focus when the native command fails', fails: true},
+    ])('$name', async ({fails}) => {
+        if (fails) focusWindowOnActiveSpace.mockRejectedValue(new Error('boom'));
+        const appWindow = {
+            isAlwaysOnTop: vi.fn().mockResolvedValue(false),
+            isVisible: vi.fn().mockResolvedValue(true),
+            isMinimized: vi.fn().mockResolvedValue(false),
+            setAlwaysOnTop: vi.fn().mockResolvedValue(undefined),
+            show: vi.fn().mockResolvedValue(undefined),
+            unminimize: vi.fn().mockResolvedValue(undefined),
+            setFocus: vi.fn().mockResolvedValue(undefined),
+            requestUserAttention: vi.fn().mockResolvedValue(undefined),
+        };
+        getCurrentWindow.mockReturnValue(appWindow);
+        const attention = await import('@/utils/mcpApprovalAttention');
+
+        await attention.focusWindowForApproval('approval-1', focusPlatform);
+
+        expect(focusWindowOnActiveSpace).toHaveBeenCalledOnce();
+        expect(appWindow.setFocus).toHaveBeenCalledTimes(fails ? 1 : 0);
+    });
+
     describe('consecutive approvals', () => {
         // Keeps real window state, so the tests check where the window ends up.
         function createStatefulWindow(initial: Partial<Record<'top' | 'minimized', boolean>> = {}) {
@@ -281,8 +307,8 @@ describe('mcpApprovalAttention', () => {
             const {state} = createStatefulWindow({minimized: true});
             const attention = await import('@/utils/mcpApprovalAttention');
 
-            await attention.focusWindowForApproval('approval-A');
-            await attention.focusWindowForApproval('approval-B');
+            await attention.focusWindowForApproval('approval-A', focusPlatform);
+            await attention.focusWindowForApproval('approval-B', focusPlatform);
             expect(state).toEqual({top: true, minimized: false});
 
             await attention.restoreWindowAlwaysOnTop('approval-B');
@@ -293,8 +319,8 @@ describe('mcpApprovalAttention', () => {
             const {state} = createStatefulWindow({top: true});
             const attention = await import('@/utils/mcpApprovalAttention');
 
-            await attention.focusWindowForApproval('approval-A');
-            await attention.focusWindowForApproval('approval-B');
+            await attention.focusWindowForApproval('approval-A', focusPlatform);
+            await attention.focusWindowForApproval('approval-B', focusPlatform);
             await attention.restoreWindowAlwaysOnTop('approval-B');
 
             expect(state.top).toBe(true);
@@ -304,9 +330,9 @@ describe('mcpApprovalAttention', () => {
             const {state} = createStatefulWindow();
             const attention = await import('@/utils/mcpApprovalAttention');
 
-            await attention.focusWindowForApproval('approval-A');
+            await attention.focusWindowForApproval('approval-A', focusPlatform);
             const restoring = attention.restoreWindowAlwaysOnTop('approval-A');
-            const focusing = attention.focusWindowForApproval('approval-B');
+            const focusing = attention.focusWindowForApproval('approval-B', focusPlatform);
             await Promise.all([restoring, focusing]);
             expect(state.top).toBe(true);
 
@@ -318,7 +344,7 @@ describe('mcpApprovalAttention', () => {
             const {state} = createStatefulWindow();
             const attention = await import('@/utils/mcpApprovalAttention');
 
-            const focusing = attention.focusWindowForApproval('approval-A');
+            const focusing = attention.focusWindowForApproval('approval-A', focusPlatform);
             const restoring = attention.restoreWindowAlwaysOnTop('approval-A');
             await Promise.all([focusing, restoring]);
 
@@ -326,18 +352,18 @@ describe('mcpApprovalAttention', () => {
         });
 
         it('restores the original state when the last approval ends before its focus starts', async () => {
-            const {state, appWindow} = createStatefulWindow({minimized: true});
+            const {state} = createStatefulWindow({minimized: true});
             let releaseFocus = () => {};
-            appWindow.setFocus.mockReturnValueOnce(
+            focusWindowOnActiveSpace.mockReturnValueOnce(
                 new Promise<void>((resolve) => {
                     releaseFocus = resolve;
                 }),
             );
             const attention = await import('@/utils/mcpApprovalAttention');
 
-            const focusingA = attention.focusWindowForApproval('approval-A');
-            await vi.waitFor(() => expect(appWindow.setFocus).toHaveBeenCalledTimes(1));
-            const focusingB = attention.focusWindowForApproval('approval-B');
+            const focusingA = attention.focusWindowForApproval('approval-A', focusPlatform);
+            await vi.waitFor(() => expect(focusWindowOnActiveSpace).toHaveBeenCalledTimes(1));
+            const focusingB = attention.focusWindowForApproval('approval-B', focusPlatform);
             const restoringB = attention.restoreWindowAlwaysOnTop('approval-B');
             releaseFocus();
             await Promise.all([focusingA, focusingB, restoringB]);
@@ -349,8 +375,8 @@ describe('mcpApprovalAttention', () => {
             const {state} = createStatefulWindow();
             const attention = await import('@/utils/mcpApprovalAttention');
 
-            await attention.focusWindowForApproval('approval-A');
-            await attention.focusWindowForApproval('approval-B');
+            await attention.focusWindowForApproval('approval-A', focusPlatform);
+            await attention.focusWindowForApproval('approval-B', focusPlatform);
             await attention.restoreWindowAlwaysOnTop('approval-A');
             expect(state.top).toBe(true);
 
@@ -362,12 +388,12 @@ describe('mcpApprovalAttention', () => {
             const {state, appWindow} = createStatefulWindow();
             const attention = await import('@/utils/mcpApprovalAttention');
 
-            await attention.focusWindowForApproval('approval-A');
+            await attention.focusWindowForApproval('approval-A', focusPlatform);
             appWindow.setAlwaysOnTop.mockRejectedValueOnce(new Error('restore failed'));
             await attention.restoreWindowAlwaysOnTop('approval-A');
             expect(state.top).toBe(true);
 
-            await attention.focusWindowForApproval('approval-B');
+            await attention.focusWindowForApproval('approval-B', focusPlatform);
             await attention.restoreWindowAlwaysOnTop('approval-B');
             expect(state.top).toBe(false);
         });

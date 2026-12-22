@@ -212,6 +212,11 @@ export interface PlatformCapabilities {
     setAppMenu?(sections: readonly AppMenuSectionSpec[]): Promise<void>;
     /** Shows, restores and focuses the hosting window. */
     focusCurrentWindow?(): Promise<void>;
+    /**
+     * Focuses the window on the Space the user is on. On macOS a plain focus
+     * leaves it out of sight while another app is full screen.
+     */
+    focusWindowOnActiveSpace?(): Promise<void>;
     getSystemIsDark(): Promise<boolean>;
     /**
      * Subscribe to operating-system light/dark changes. The listener is also

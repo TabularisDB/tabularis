@@ -38,6 +38,7 @@ const createOperations = (): TauriPlatformOperations => ({
     setInterfaceScale: vi.fn().mockResolvedValue(undefined),
     setAppMenu: vi.fn().mockResolvedValue(undefined),
     focusCurrentWindow: vi.fn().mockResolvedValue(undefined),
+    focusWindowOnActiveSpace: vi.fn().mockResolvedValue(undefined),
     getSystemIsDark: vi.fn().mockResolvedValue(false),
     listenForSystemThemeChanges: vi.fn().mockResolvedValue(vi.fn()),
     currentWindowLabel: vi.fn(() => 'main'),
@@ -75,6 +76,13 @@ describe('TauriPlatformCapabilities', () => {
         const operations = createOperations();
         await new TauriPlatformCapabilities(operations).focusCurrentWindow();
         expect(operations.focusCurrentWindow).toHaveBeenCalledOnce();
+    });
+
+    it('focuses the window on the active Space through the native command', async () => {
+        vi.mocked(invoke).mockClear();
+        await new TauriPlatformCapabilities().focusWindowOnActiveSpace();
+        expect(invoke).toHaveBeenCalledExactlyOnceWith('focus_window_on_active_space');
+        vi.mocked(invoke).mockClear();
     });
 
     it('shows, unminimizes and focuses the current window in order', async () => {

@@ -58,7 +58,7 @@ export function AiApprovalGate() {
         void (async () => {
             if (bringToFront && attentionApprovalIdRef.current !== currentApprovalId) {
                 attentionApprovalIdRef.current = currentApprovalId;
-                await focusWindowForApproval(currentApprovalId);
+                await focusWindowForApproval(currentApprovalId, platform);
             } else if (!bringToFront && attentionApprovalIdRef.current) {
                 await restoreWindowState();
             }

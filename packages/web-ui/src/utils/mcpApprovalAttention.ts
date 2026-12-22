@@ -65,18 +65,39 @@ async function captureWindowAttentionSnapshot(
     return hasWindowAttentionSnapshot(snapshot) ? snapshot : null;
 }
 
+type FocusPlatform = Pick<PlatformCapabilities, 'focusWindowOnActiveSpace'>;
+
+async function focusOnActiveSpace(
+    appWindow: ReturnType<typeof getCurrentWindow>,
+    platform: FocusPlatform,
+): Promise<void> {
+    try {
+        if (platform.focusWindowOnActiveSpace) {
+            await platform.focusWindowOnActiveSpace();
+            return;
+        }
+    } catch {
+        // Fall back to a plain focus.
+    }
+    await appWindow.setFocus().catch(() => {});
+}
+
 function isCurrentApprovalAttention(approvalId: string, version: number): boolean {
     return approvalAttentionOwnerId === approvalId && approvalAttentionVersion === version;
 }
 
-export function focusWindowForApproval(approvalId: string): Promise<void> {
+export function focusWindowForApproval(approvalId: string, platform: FocusPlatform): Promise<void> {
     approvalAttentionOwnerId = approvalId;
     const version = ++approvalAttentionVersion;
 
-    return enqueueWindowAttention(() => applyApprovalAttention(approvalId, version));
+    return enqueueWindowAttention(() => applyApprovalAttention(approvalId, version, platform));
 }
 
-async function applyApprovalAttention(approvalId: string, version: number): Promise<void> {
+async function applyApprovalAttention(
+    approvalId: string,
+    version: number,
+    platform: FocusPlatform,
+): Promise<void> {
     if (!isCurrentApprovalAttention(approvalId, version)) return;
 
     const appWindow = getCurrentWindow();
@@ -100,7 +121,7 @@ async function applyApprovalAttention(approvalId: string, version: number): Prom
         await appWindow.requestUserAttention(UserAttentionType.Informational).catch(() => {});
         if (!isCurrentApprovalAttention(approvalId, version)) return;
 
-        await appWindow.setFocus().catch(() => {});
+        await focusOnActiveSpace(appWindow, platform);
         return;
     }
 
@@ -115,7 +136,7 @@ async function applyApprovalAttention(approvalId: string, version: number): Prom
         if (!isCurrentApprovalAttention(approvalId, version)) return;
     }
 
-    await appWindow.setFocus().catch(() => {});
+    await focusOnActiveSpace(appWindow, platform);
     if (!isCurrentApprovalAttention(approvalId, version)) return;
 
     await appWindow.requestUserAttention(UserAttentionType.Informational).catch(() => {});

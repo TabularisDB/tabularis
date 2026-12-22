@@ -86,6 +86,7 @@ export interface TauriPlatformOperations {
     setInterfaceScale(factor: number): Promise<void>;
     setAppMenu(sections: readonly AppMenuSectionSpec[]): Promise<void>;
     focusCurrentWindow(): Promise<void>;
+    focusWindowOnActiveSpace(): Promise<void>;
     getSystemIsDark(): Promise<boolean>;
     listenForSystemThemeChanges(onChange: SystemThemeListener): Promise<() => void>;
     currentWindowLabel(): string;
@@ -373,6 +374,7 @@ const defaultTauriOperations: TauriPlatformOperations = {
     setAppMenu: installTauriAppMenu,
     // Stays async so a failing getCurrentWindow() rejects instead of throwing to the caller.
     focusCurrentWindow: async () => bringWindowToFront(getCurrentWindow()),
+    focusWindowOnActiveSpace: () => invoke<void>('focus_window_on_active_space'),
     getSystemIsDark: getTauriSystemIsDark,
     listenForSystemThemeChanges: listenForTauriSystemThemeChanges,
     currentWindowLabel: () => getCurrentWindow().label,
@@ -627,6 +629,10 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
 
     focusCurrentWindow(): Promise<void> {
         return this.operations.focusCurrentWindow();
+    }
+
+    focusWindowOnActiveSpace(): Promise<void> {
+        return this.operations.focusWindowOnActiveSpace();
     }
 
     getSystemIsDark(): Promise<boolean> {
