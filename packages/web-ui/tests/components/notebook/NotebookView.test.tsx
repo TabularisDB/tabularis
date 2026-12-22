@@ -213,6 +213,7 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
             checkAlias,
             getReferenceSuggestions,
             isInputOutdated,
+            explainError,
             isInputPartial,
             checkedSql,
 
@@ -236,6 +237,7 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
                     data-loading={!!cell.isLoading}
                     data-disabled={!!cell.isDisabled}
                     data-input-outdated={!!isInputOutdated}
+                    data-explain-error={explainError}
                     data-input-partial={!!isInputPartial}
                     data-checked-sql={checkedSql}
                 >
@@ -3599,6 +3601,76 @@ describe('NotebookView', () => {
 
             expect(mockInvoke).not.toHaveBeenCalled();
             expect(savedCell('remote').error).toBe('editor.notebook.execution.connectionClosed');
+        });
+
+        it.each([
+            ['environment', {environment: 'production'}],
+            ['endpoint', {params: {driver: 'mysql', database: 'w', host: 'other'}}],
+        ] as Array<[string, Partial<SavedConnection>]>)(
+            'does not send when the %s of the connection changes during the confirmation',
+            async (_name, change) => {
+                openWarehouse();
+                const guard = Promise.withResolvers<boolean>();
+                fixtures.guardQuery.mockReturnValueOnce(guard.promise);
+                const view = renderNotebook({
+                    cells: [sqlCell('remote', 'DELETE FROM t', {connectionId: warehouse})],
+                });
+                await click('Run remote');
+                fixtures.database.connections = [{...fixtures.database.connections[0], ...change}];
+                view.rerender(notebookView());
+                await act(async () => guard.resolve(true));
+
+                expect(mockInvoke).not.toHaveBeenCalled();
+                expect(savedCell('remote').error).toBe(
+                    'editor.notebook.execution.connectionChanged',
+                );
+
+                // The next run judges the new settings.
+                await click('Run remote');
+                expect(fixtures.guardQuery).toHaveBeenCalledTimes(2);
+                expect(mockInvoke).toHaveBeenCalledTimes(1);
+            },
+        );
+
+        it('keeps the check of a cell current when only its own connection has typed parameters', async () => {
+            fixtures.database.activeCapabilities = {sql_dialect: 'mssql'};
+            openWarehouse();
+            renderNotebook({
+                params: [{name: 'n', value: '1', type: 'number'}],
+                cells: [
+                    sqlCell('use', 'SELECT @n', {
+                        connectionId: warehouse,
+                        rowCountCheck: {kind: 'atLeastOne'},
+                    }),
+                ],
+            });
+            await click('Run use');
+            expect(mockInvoke.mock.calls).toEqual([
+                ['execute_query', {connectionId: warehouse, query: 'SELECT 1', limit: 37, page: 1}],
+            ]);
+            expect(screen.getByTestId('cell-use')).toHaveAttribute('data-input-outdated', 'false');
+        });
+
+        it('refuses a named reference in the plan of a connection that cannot expand it', async () => {
+            openWarehouse();
+            fixtures.database.connectionDataMap![warehouse].capabilities = {
+                identifier_quote: '"',
+            } as DriverCapabilities;
+            renderNotebook({
+                cells: [
+                    sqlCell('source', people, {alias: 'people', result: sourceResult}),
+                    sqlCell('named', 'SELECT * FROM {{people}}', {connectionId: warehouse}),
+                    sqlCell('position', 'SELECT * FROM {{cell_1}}', {connectionId: warehouse}),
+                ],
+            });
+            await click('Toggle plan named');
+            await click('Toggle plan position');
+            expect(screen.getByTestId('cell-named')).toHaveAttribute(
+                'data-explain-error',
+                'editor.notebook.execution.unsupported editor.notebook.execution.cell 2 {{people}}',
+            );
+            expect(screen.getByTestId('cell-position')).not.toHaveAttribute('data-explain-error');
+            expect(explainFor('position')?.unresolvedRefs).toEqual([]);
         });
 
         it('applies the read-only policy of the cell connection, not the notebook one', async () => {

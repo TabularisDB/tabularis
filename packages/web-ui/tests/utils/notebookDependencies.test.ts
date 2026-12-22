@@ -264,6 +264,19 @@ describe('findCellsWithPartialInputs', () => {
         expect(find(cells)).toEqual(new Set(['middle', 'check']));
     });
 
+    it('reads each cell in the syntax of its own connection', () => {
+        // `#` starts a comment in MySQL and is an operator in PostgreSQL.
+        const query = 'SELECT 1 # 2 FROM {{cell_1}}';
+        const cells = [sql('base', 'SELECT 1'), sql('mysql', query), sql('postgres', query)];
+        const found = findCellsWithPartialInputs(
+            cells,
+            cells.map((c) => c.id),
+            (c) => partial.has(c.id),
+            (c) => (c.id === 'postgres' ? 'postgres' : 'mysql'),
+        );
+        expect(found).toEqual(new Set(['postgres']));
+    });
+
     it('stops at reference cycles', () => {
         const cells = [sql('a', 'SELECT * FROM {{cell_2}}'), sql('b', 'SELECT * FROM {{cell_1}}')];
         expect(find(cells)).toEqual(new Set());

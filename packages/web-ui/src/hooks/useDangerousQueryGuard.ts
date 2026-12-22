@@ -106,7 +106,11 @@ export function useDangerousQueryGuard(enabled = true, dialect?: SqlAnalysisDial
             let first: DangerousQueryInfo | null = null;
             let count = 0;
             for (const sql of statements) {
-                const kind = classifyDangerousQuery(sql, dialectOverride ?? dialect);
+                // A null override is a target of unknown dialect, not an absent one.
+                const kind = classifyDangerousQuery(
+                    sql,
+                    dialectOverride === undefined ? dialect : dialectOverride,
+                );
                 if (!kind) continue;
                 count++;
                 if (!first) first = {kind, sql, count: 0};

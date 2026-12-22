@@ -2791,6 +2791,7 @@
         "guardDenied": "La requête n’a pas été approuvée.",
         "connectionMissing": "La connexion de cette cellule n’existe plus. Choisissez une autre connexion pour la cellule.",
         "connectionClosed": "Ouvrez la connexion {{name}} pour exécuter cette cellule.",
+        "connectionChanged": "La connexion de cette cellule a changé pendant l’exécution. Exécutez à nouveau la cellule.",
         "unconfirmedWrite": "Le résultat de l’écriture n’a pas pu être confirmé. Vérifiez la base de données avant de relancer cette cellule.",
         "blockedBy": "est bloquée par",
         "changed": "a été ignorée car elle a été modifiée, désactivée ou supprimée."

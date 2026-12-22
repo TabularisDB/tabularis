@@ -601,6 +601,20 @@ describe('notebook utils', () => {
             expect(ranOnOtherConnection(cell, 'home')).toBe(true);
         });
 
+        it('reads the entry of a restored output, not the latest run', () => {
+            const rows = (id: number) => ({columns: ['id'], rows: [[id]], affected_rows: 0});
+            const old = {...entry, result: rows(1), connectionId: 'home'};
+            const latest = {...entry, result: rows(2), connectionId: 'warehouse'};
+            const failed = {...entry, error: 'boom', connectionId: 'home'};
+            const history = [latest, old, failed];
+            const restored = makeCell({id: 'a', content: 'SELECT 1', result: old.result, history});
+            expect(ranOnOtherConnection(restored, 'warehouse')).toBe(true);
+            expect(isCellOutputOutdated(restored, false, 'warehouse')).toBe(true);
+            expect(isCellOutputOutdated(restored, false, 'home')).toBe(false);
+            const error = makeCell({id: 'b', result: null, error: 'boom', history});
+            expect(ranOnOtherConnection(error, 'warehouse')).toBe(true);
+        });
+
         it('ignores a cell that never ran and an entry from before per-cell connections', () => {
             expect(ranOnOtherConnection(makeCell({id: 'a'}), 'home')).toBe(false);
             expect(ranOnOtherConnection(makeCell({id: 'b', history: [entry]}), 'home')).toBe(false);

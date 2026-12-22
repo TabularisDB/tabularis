@@ -2770,6 +2770,7 @@
         "guardDenied": "A consulta não foi aprovada.",
         "connectionMissing": "A conexão desta célula não existe mais. Escolha outra conexão para a célula.",
         "connectionClosed": "Abra a conexão {{name}} para executar esta célula.",
+        "connectionChanged": "A conexão desta célula mudou durante a execução. Execute a célula novamente.",
         "unconfirmedWrite": "Não foi possível confirmar o resultado da gravação. Verifique o banco de dados antes de executar esta célula novamente.",
         "blockedBy": "foi bloqueada por",
         "changed": "foi ignorada porque foi editada, desativada ou removida."

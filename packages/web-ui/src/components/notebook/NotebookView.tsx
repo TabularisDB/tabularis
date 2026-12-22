@@ -64,7 +64,7 @@ import {
     runnableCellBounds,
     type NotebookRunRequest,
 } from '@/utils/notebookExecutionPlan';
-import {resolveQueryVariables} from '@/utils/notebookVariables';
+import {extractCellReferences, resolveQueryVariables} from '@/utils/notebookVariables';
 import {checkAliasChange, referenceSuggestions} from '@/utils/notebookAlias';
 import {
     cellConnectionId,
@@ -415,11 +415,21 @@ function NotebookContent({
         isActive && compact && (panel === 'outline' || panel === 'params') ? panel : false,
         closePanel,
     );
+    // Everything about a cell's connection that the guards and the prepared SQL
+    // depend on. A saved connection keeps its id when these settings change.
+    const connectionState = useCallback(
+        (cell: NotebookCell) => {
+            const target = resolveTarget(cell);
+            const saved = connections?.find(({id}) => id === target.connectionId);
+            return JSON.stringify([saved?.params, saved?.environment, target.dialectFingerprint]);
+        },
+        [connections, resolveTarget],
+    );
     // The current connection state, for checks made after an await in a run.
-    const resolveTargetRef = useRef(resolveTarget);
+    const liveConnections = useRef({resolveTarget, connectionState});
     useEffect(() => {
-        resolveTargetRef.current = resolveTarget;
-    }, [resolveTarget]);
+        liveConnections.current = {resolveTarget, connectionState};
+    }, [connectionState, resolveTarget]);
     const canUndo = history.past.length > 0;
     const canRedo = history.future.length > 0;
 
@@ -504,8 +514,13 @@ function NotebookContent({
     }, [executedParamsByCell, currentParamsSignature]);
     // A parameter can hold a cell reference, so the checks read the SQL that runs.
     const prepareCheckedSql = useCallback(
-        (sql: string) => (params.length ? resolveParams(sql, params, sqlDialect).sql : sql),
-        [params, sqlDialect],
+        (sql: string, cell: NotebookCell) =>
+            params.length ? resolveParams(sql, params, resolveTarget(cell).syntax).sql : sql,
+        [params, resolveTarget],
+    );
+    const cellSyntaxOf = useCallback(
+        (cell: NotebookCell) => resolveTarget(cell).syntax,
+        [resolveTarget],
     );
     // Only a row count check needs to know that a referenced cell changed since
     // the cell ran, so notebooks without checks skip the walk.
@@ -520,9 +535,9 @@ function NotebookContent({
         const builtFromOtherInputs = (cell: NotebookCell): boolean => {
             const ran = cell.result && cachedRunInputs.get(cell.result);
             if (!ran) return false;
-            if (ran.sql !== prepareCheckedSql(cell.content.trim())) return true;
+            if (ran.sql !== prepareCheckedSql(cell.content.trim(), cell)) return true;
             // `{{cell_N}}` binds by position, so the order counts: swapped inputs differ.
-            const ids = referencedCellIds(all, all.indexOf(cell), sqlDialect, prepareCheckedSql);
+            const ids = referencedCellIds(all, all.indexOf(cell), cellSyntaxOf, prepareCheckedSql);
             return (
                 ids.length !== ran.prerequisites.length ||
                 ran.prerequisites.some(
@@ -545,14 +560,14 @@ function NotebookContent({
             all,
             checked,
             ownOutdated,
-            sqlDialect,
+            cellSyntaxOf,
             prepareCheckedSql,
         );
         const rebound = all
             .filter((cell) => cell.rowCountCheck && builtFromOtherInputs(cell))
             .map((cell) => cell.id);
         return new Set([...outdatedCellIds, ...upstream, ...rebound]);
-    }, [notebookCells, outdatedCellIds, sqlDialect, prepareCheckedSql, resolveTarget]);
+    }, [notebookCells, outdatedCellIds, cellSyntaxOf, prepareCheckedSql, resolveTarget]);
     const inputPartialCellIds = useMemo(() => {
         const all = notebookCells ?? [];
         const checked = all.filter((cell) => cell.rowCountCheck).map((cell) => cell.id);
@@ -561,10 +576,10 @@ function NotebookContent({
             all,
             checked,
             (cell) => isPartialResult(cell.result),
-            sqlDialect,
+            cellSyntaxOf,
             prepareCheckedSql,
         );
-    }, [notebookCells, sqlDialect, prepareCheckedSql]);
+    }, [notebookCells, cellSyntaxOf, prepareCheckedSql]);
 
     const updateNotebook = useCallback(
         (
@@ -853,9 +868,11 @@ function NotebookContent({
                 const result = await executeNotebookPlan(plan, {
                     stopOnError: state.stopOnError ?? false,
                     readCells,
-                    dialect: sqlDialect,
-                    prepare: (sql) =>
-                        runParams.length ? resolveParams(sql, runParams, sqlDialect).sql : sql,
+                    dialect: (cell) => resolveTarget(cell).syntax,
+                    prepare: (sql, cell) =>
+                        runParams.length
+                            ? resolveParams(sql, runParams, resolveTarget(cell).syntax).sql
+                            : sql,
                     paramsUnchanged: () =>
                         JSON.stringify(readNotebook()?.params ?? []) === paramSignature,
                     execute: async (node, inputs, checkBeforeSend): Promise<CellRunOutcome> => {
@@ -929,10 +946,16 @@ function NotebookContent({
                                 };
                             }
                             if (hasUnconfirmedWrite()) return failUnconfirmed();
-                            // The connection can close while the cell waits for the
-                            // guard or for an earlier cell. Check it again before sending.
-                            if (resolveTargetRef.current(cell).problem)
+                            // The connection can close or get other settings while the
+                            // cell waits for the guard or for an earlier cell. The guard
+                            // judged the old settings, so check again before sending.
+                            const live = liveConnections.current;
+                            if (live.resolveTarget(cell).problem)
                                 return failBeforeSend(describeConnectionProblem(cell));
+                            if (live.connectionState(cell) !== connectionState(cell))
+                                return failBeforeSend(
+                                    t('editor.notebook.execution.connectionChanged'),
+                                );
 
                             patchRuntime(id, () => ({error: undefined, result: null}));
                             const start = performance.now();
@@ -1054,6 +1077,7 @@ function NotebookContent({
             client,
             actionPending,
             activeRunRef,
+            connectionState,
             describeConnectionProblem,
             describeParamErrors,
             guardQueryExecution,
@@ -1063,7 +1087,6 @@ function NotebookContent({
             resolveTarget,
             settings.resultPageSize,
             showAlert,
-            sqlDialect,
             t,
             tab.id,
             updateTab,
@@ -1478,13 +1501,27 @@ function NotebookContent({
         const target = resolveTarget(cell);
         if (target.problem) return {explainError: describeConnectionProblem(cell)};
         const resolved = resolveParams(cell.content.trim(), params, target.syntax);
+        // Run refuses a named reference on this connection, so the plan does too.
+        const unsupported =
+            !target.namedReferences &&
+            extractCellReferences(resolved.sql, target.syntax, cells).find((ref) => ref.alias);
+        if (unsupported) {
+            return {
+                explainError: t('editor.notebook.execution.unsupported', {
+                    cell: t('editor.notebook.execution.cell', {number: cells.indexOf(cell) + 1}),
+                    reference: unsupported.match,
+                    interpolation: {escapeValue: false},
+                }),
+            };
+        }
         return {
-            // A source that last ran on another connection has no rows for this plan.
+            // A source with rows from another connection has none for this plan.
             explainQuery: resolveQueryVariables(
                 resolved.sql,
                 withoutOutputFromOtherConnections(
                     cells,
                     (source) => resolveTarget(source).connectionId,
+                    (result) => cachedRunInputs.get(result),
                 ),
                 target.variableOptions,
             ),
@@ -1743,7 +1780,7 @@ function NotebookContent({
                                     isInputPartial={inputPartialCellIds.has(cell.id)}
                                     checkedSql={
                                         cell.rowCountCheck
-                                            ? prepareCheckedSql(cell.content.trim())
+                                            ? prepareCheckedSql(cell.content.trim(), cell)
                                             : undefined
                                     }
                                     onUpdate={(partial) => updateCell(cell.id, partial)}

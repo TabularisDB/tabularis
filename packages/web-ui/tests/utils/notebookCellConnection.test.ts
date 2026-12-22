@@ -164,6 +164,30 @@ describe('notebookCellConnection', () => {
             expect(out[1]).toBe(cells[1]);
         });
 
+        it('drops a result that was built from another connection at any level', () => {
+            const rows = (id: number) => ({columns: ['id'], rows: [[id]], affected_rows: 0});
+            const [oldSource, newSource, middle, last] = [1, 2, 3, 4].map(rows);
+            const origins = new Map([
+                [oldSource, {connectionId: 'home', prerequisites: []}],
+                [newSource, {connectionId: 'warehouse', prerequisites: []}],
+                [
+                    middle,
+                    {connectionId: 'home', prerequisites: [{id: 'source', result: oldSource}]},
+                ],
+                [last, {connectionId: 'home', prerequisites: [{id: 'middle', result: middle}]}],
+            ]);
+            // The source moved to Warehouse and ran again there. The others did not.
+            const cells = [
+                sql('source', {connectionId: 'warehouse', result: newSource}),
+                sql('middle', {result: middle}),
+                sql('last', {result: last}),
+            ];
+            const out = withoutOutputFromOtherConnections(cells, connectionFor, (result) =>
+                origins.get(result),
+            );
+            expect(out.map((cell) => cell.result)).toEqual([newSource, null, null]);
+        });
+
         it('keeps markdown cells and cells without a result', () => {
             const cells: NotebookCell[] = [
                 {id: 'md', type: 'markdown', content: '# x'},

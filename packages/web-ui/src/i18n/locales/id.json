@@ -2753,6 +2753,7 @@
         "guardDenied": "Kueri tidak disetujui.",
         "connectionMissing": "Koneksi sel ini sudah tidak ada. Pilih koneksi lain untuk sel ini.",
         "connectionClosed": "Buka koneksi {{name}} untuk menjalankan sel ini.",
+        "connectionChanged": "Koneksi sel ini berubah saat dijalankan. Jalankan sel lagi.",
         "unconfirmedWrite": "Hasil penulisan tidak dapat dikonfirmasi. Periksa database sebelum menjalankan sel ini lagi.",
         "blockedBy": "diblokir oleh",
         "changed": "dilewati karena diedit, dinonaktifkan, atau dihapus."

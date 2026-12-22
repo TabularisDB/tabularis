@@ -1,3 +1,4 @@
+import type {QueryResult} from '@/types/editor';
 import type {NotebookCell} from '@/types/notebook';
 import type {DriverCapabilities} from '@/types/plugins';
 import type {ConnectionData, SavedConnection} from '@/contexts/DatabaseContext';
@@ -120,17 +121,48 @@ export function otherConnectionTarget(
     });
 }
 
+/** What a result was built from: its connection and the results it read. */
+export interface ResultOrigin {
+    connectionId: string;
+    prerequisites: ReadonlyArray<{id: string; result?: QueryResult | null}>;
+}
+
 /**
- * The cells as a reference may read them: a SQL cell whose last run used a
- * connection other than the one it runs on now has no result. A reference to
- * it is then unresolved, and the user must run the cell again first.
+ * The cells as a reference may read them: a SQL cell whose output came from a
+ * connection other than the one it runs on now has no result. The same applies
+ * to an output built from such a result, at any level. A reference to it is
+ * then unresolved, and the user must run the cell again first.
  */
 export function withoutOutputFromOtherConnections(
     cells: NotebookCell[],
     connectionIdFor: (cell: NotebookCell) => string,
+    originOf: (result: QueryResult) => ResultOrigin | undefined = () => undefined,
 ): NotebookCell[] {
+    const byId = new Map(cells.map((cell) => [cell.id, cell]));
+    // Results that no other connection contributed to.
+    const clean = new Set<QueryResult>();
+    const builtElsewhere = (start: NotebookCell, result: QueryResult): boolean => {
+        const pending = [{cell: start, result}];
+        const seen = new Set<QueryResult>();
+        while (pending.length) {
+            const {cell, result: current} = pending.pop()!;
+            if (clean.has(current) || seen.has(current)) continue;
+            seen.add(current);
+            const origin = originOf(current);
+            if (!origin) continue;
+            if (origin.connectionId !== connectionIdFor(cell)) return true;
+            for (const input of origin.prerequisites) {
+                const source = byId.get(input.id);
+                if (source && input.result) pending.push({cell: source, result: input.result});
+            }
+        }
+        for (const checked of seen) clean.add(checked);
+        return false;
+    };
     return cells.map((cell) =>
-        cell.type === 'sql' && cell.result && ranOnOtherConnection(cell, connectionIdFor(cell))
+        cell.type === 'sql' &&
+        cell.result &&
+        (ranOnOtherConnection(cell, connectionIdFor(cell)) || builtElsewhere(cell, cell.result))
             ? {...cell, result: null}
             : cell,
     );

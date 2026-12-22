@@ -220,4 +220,17 @@ describe('useDangerousQueryGuard', () => {
         expect(pgAllowed).toBe(true);
         expect(pgGuard.current.pending).toBeNull();
     });
+
+    it('checks a target of unknown dialect as unknown, not in the dialect of the owner', async () => {
+        const {result} = renderHook(() => useDangerousQueryGuard(true, 'postgres'));
+        // With backslash escapes, as in MySQL, the WHERE is inside the string.
+        const sql = "DELETE FROM t ORDER BY 'a\\' WHERE b = '";
+        await act(async () => {
+            expect(await result.current.guardQuery(sql)).toBe(true);
+        });
+        act(() => {
+            void result.current.guardQuery(sql, undefined, null);
+        });
+        expect(result.current.pending).toMatchObject({kind: 'no-where', count: 1});
+    });
 });

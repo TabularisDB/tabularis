@@ -2718,6 +2718,7 @@
         "guardDenied": "Die Abfrage wurde nicht freigegeben.",
         "connectionMissing": "Die Verbindung dieser Zelle existiert nicht mehr. Wähle eine andere Verbindung für die Zelle.",
         "connectionClosed": "Öffne die Verbindung {{name}}, um diese Zelle auszuführen.",
+        "connectionChanged": "Die Verbindung dieser Zelle wurde während der Ausführung geändert. Führe die Zelle erneut aus.",
         "unconfirmedWrite": "Das Ergebnis des Schreibvorgangs ist unklar. Prüfe die Datenbank, bevor du diese Zelle erneut ausführst.",
         "blockedBy": "wurde blockiert durch",
         "changed": "wurde übersprungen, weil sie bearbeitet, deaktiviert oder entfernt wurde."

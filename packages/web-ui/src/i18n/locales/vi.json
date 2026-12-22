@@ -2754,6 +2754,7 @@
         "guardDenied": "Truy vấn không được chấp thuận.",
         "connectionMissing": "Kết nối của ô này không còn tồn tại. Hãy chọn kết nối khác cho ô.",
         "connectionClosed": "Mở kết nối {{name}} để chạy ô này.",
+        "connectionChanged": "Kết nối của ô này đã thay đổi trong khi chạy. Hãy chạy lại ô.",
         "unconfirmedWrite": "Không thể xác nhận kết quả ghi. Hãy kiểm tra cơ sở dữ liệu trước khi chạy lại ô này.",
         "blockedBy": "bị chặn bởi",
         "changed": "đã bị bỏ qua vì được sửa, tắt hoặc xóa."

@@ -2760,6 +2760,7 @@
         "guardDenied": "查詢未獲准執行。",
         "connectionMissing": "此儲存格的連線已不存在。請為儲存格選擇其他連線。",
         "connectionClosed": "請開啟連線 {{name}} 以執行此儲存格。",
+        "connectionChanged": "此儲存格的連線在執行期間已變更。請再次執行儲存格。",
         "unconfirmedWrite": "無法確認寫入結果。請先檢查資料庫，再重新執行此儲存格。",
         "blockedBy": "受此儲存格阻擋：",
         "changed": "已被略過，因為它已編輯、停用或移除。"

@@ -2779,6 +2779,7 @@
         "guardDenied": "La query non è stata approvata.",
         "connectionMissing": "La connessione di questa cella non esiste più. Scegli un’altra connessione per la cella.",
         "connectionClosed": "Apri la connessione {{name}} per eseguire questa cella.",
+        "connectionChanged": "La connessione di questa cella è cambiata durante l’esecuzione. Esegui di nuovo la cella.",
         "unconfirmedWrite": "Impossibile confermare l’esito della scrittura. Controlla il database prima di rieseguire questa cella.",
         "blockedBy": "è stata bloccata da",
         "changed": "è stata saltata perché è stata modificata, disattivata o rimossa."

@@ -2743,6 +2743,7 @@
         "guardDenied": "Hindi inaprubahan ang query.",
         "connectionMissing": "Wala na ang koneksyon ng cell na ito. Pumili ng ibang koneksyon para sa cell.",
         "connectionClosed": "Buksan ang koneksyon na {{name}} para patakbuhin ang cell na ito.",
+        "connectionChanged": "Nagbago ang koneksyon ng cell na ito habang tumatakbo. Patakbuhin muli ang cell.",
         "unconfirmedWrite": "Hindi nakumpirma ang resulta ng pagsusulat. Suriin ang database bago muling patakbuhin ang cell na ito.",
         "blockedBy": "ay naharang dahil sa",
         "changed": "ay nilaktawan dahil inedit, na-disable, o inalis ito."

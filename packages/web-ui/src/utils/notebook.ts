@@ -145,16 +145,25 @@ export function isCellIncludedInReport(cell: Pick<NotebookCell, 'includeInReport
     return cell.includeInReport !== false;
 }
 
+/** The history entry of the output a cell shows: an older one after a restore. */
+function displayedEntry(cell: Pick<NotebookCell, 'result' | 'error' | 'history'>) {
+    const {result, error, history} = cell;
+    const shown = result
+        ? history?.find((entry) => entry.result === result)
+        : error && history?.find((entry) => entry.error === error);
+    return shown || history?.[0];
+}
+
 /**
- * Whether the last run of a cell used a connection other than `connectionId`,
- * the connection the cell runs on now. An entry without a connection is from
+ * Whether the output a cell shows came from a connection other than
+ * `connectionId`, the connection the cell runs on now. An entry without a connection is from
  * before per-cell connections and does not count.
  */
 export function ranOnOtherConnection(
-    cell: Pick<NotebookCell, 'history'>,
+    cell: Pick<NotebookCell, 'result' | 'error' | 'history'>,
     connectionId: string | undefined,
 ): boolean {
-    const ranOn = cell.history?.[0]?.connectionId;
+    const ranOn = displayedEntry(cell)?.connectionId;
     return !!connectionId && !!ranOn && ranOn !== connectionId;
 }
 

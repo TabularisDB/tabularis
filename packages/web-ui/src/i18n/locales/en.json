@@ -2789,6 +2789,7 @@
         "guardDenied": "The query was not approved.",
         "connectionMissing": "The connection of this cell no longer exists. Pick another connection for the cell.",
         "connectionClosed": "Open the connection {{name}} to run this cell.",
+        "connectionChanged": "The connection of this cell changed during the run. Run the cell again.",
         "unconfirmedWrite": "The write outcome could not be confirmed. Check the database before running this cell again.",
         "blockedBy": "was blocked by",
         "changed": "was skipped because it was edited, disabled, or removed."

@@ -2685,6 +2685,7 @@
         "guardDenied": "查询未获准执行。",
         "connectionMissing": "此单元格的连接已不存在。请为单元格选择其他连接。",
         "connectionClosed": "请打开连接 {{name}} 以运行此单元格。",
+        "connectionChanged": "此单元格的连接在运行期间已更改。请再次运行单元格。",
         "unconfirmedWrite": "无法确认写入结果。请先检查数据库，再重新运行此单元格。",
         "blockedBy": "被以下单元格阻止：",
         "changed": "因被编辑、禁用或移除而跳过。"
