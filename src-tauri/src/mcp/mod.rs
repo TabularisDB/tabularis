@@ -40,6 +40,8 @@ use output::{OutputFormatError, ToolOutputFormat};
 use protocol::*;
 
 #[cfg(test)]
+mod access_switch_tests;
+#[cfg(test)]
 mod connection_access_tests;
 #[cfg(test)]
 mod keychain_tests;
@@ -630,22 +632,16 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
     let id = req.id.clone();
     let result = match req.method.as_str() {
         "initialize" => handle_initialize(req.params),
-        "resources/list" => match config::load_trusted_config_from_disk() {
+        "resources/list" => match connection_access::load_enabled_config() {
             Ok(cfg) => handle_list_resources(&cfg).await,
-            Err(message) => Err(JsonRpcError {
-                code: -32000,
-                message,
-                data: None,
-            }),
+            Err(error) => Err(error),
         },
-        "resources/read" => match config::load_trusted_config_from_disk() {
+        "resources/read" => match connection_access::load_enabled_config() {
             Ok(cfg) => handle_read_resource(req.params, &cfg).await,
-            Err(message) => Err(JsonRpcError {
-                code: -32000,
-                message,
-                data: None,
-            }),
+            Err(error) => Err(error),
         },
+        // Answered while MCP access is off: it names no connection, and a client that
+        // starts now would otherwise need a restart to get the tools back.
         "tools/list" => handle_list_tools(&config::load_config_from_disk()),
         "tools/call" => handle_call_tool(req.params).await,
         _ => Err(JsonRpcError {
@@ -909,7 +905,10 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
 
     let mut audit = CallAudit::for_tool(&name);
     let result = match trusted_config {
-        Ok(ref cfg) => dispatch_tool(&name, args.as_ref(), cfg, &session_id, &mut audit).await,
+        Ok(ref cfg) => match connection_access::ensure_mcp_enabled(cfg) {
+            Ok(()) => dispatch_tool(&name, args.as_ref(), cfg, &session_id, &mut audit).await,
+            Err(error) => Err(error),
+        },
         Err(message) => Err(JsonRpcError {
             code: -32000,
             message,
@@ -1376,19 +1375,14 @@ async fn tool_run_query(
                 audit.preview_sql = decision.preview_sql;
                 audit.preview_stale = decision.preview_stale;
                 if decision.decision == "approve" {
-                    // Re-verify policy from disk in case the connection was disabled
-                    // or flipped read-only while the approval prompt was waiting.
+                    // Re-verify policy from disk in case MCP access or the connection
+                    // was disabled, or flipped read-only, while the prompt was waiting.
                     // Keep the original `config` as well so re-checking can only
                     // add restrictions and cannot drop in-memory settings.
                     let reloaded_config =
-                        config::load_trusted_config_from_disk().map_err(|message| {
+                        connection_access::load_enabled_config().inspect_err(|err| {
                             audit.status = "error".to_string();
-                            audit.error = Some(message.clone());
-                            JsonRpcError {
-                                code: -32000,
-                                message,
-                                data: None,
-                            }
+                            audit.error = Some(err.message.clone());
                         })?;
                     connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)
                         .map_err(|err| {

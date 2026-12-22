@@ -590,6 +590,9 @@
       "formatDescription": "當 MCP 工具呼叫未指定 output_format 時使用。JSON 保持相容性；TOON 可以減少權杖用量。"
     },
     "safety": {
+      "accessTitle": "MCP 存取",
+      "accessEnabled": "啟用 MCP 存取",
+      "accessEnabledDesc": "關閉後會暫停所有 MCP 用戶端。用戶端設定、連線清單和核准規則都會保留，重新開啟後繼續生效。它不同於核准模式（只決定 Tabularis 何時先詢問你），也不同於下方的預設設定（只適用於沒有個別規則的連線）。已傳送到資料庫的陳述式不會被取消。",
       "connectionAccessTitle": "連線存取",
       "connectionAccessDefault": "預設對 MCP 停用所有連線",
       "connectionAccessDefaultDesc": "除非在下方明確啟用，否則對 MCP 工具與資源隱藏並封鎖所有已儲存的連線。",

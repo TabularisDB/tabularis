@@ -590,6 +590,9 @@
       "formatDescription": "Used when an MCP tool call does not specify output_format. JSON preserves compatibility; TOON can reduce token usage."
     },
     "safety": {
+      "accessTitle": "MCP access",
+      "accessEnabled": "Enable MCP access",
+      "accessEnabledDesc": "Turn this off to pause every MCP client. Your client setup, connection lists and approval rules are kept and apply again when you turn it back on. This is not the approval mode, which only decides when Tabularis asks you first, or the default below, which only covers connections without their own rule. Statements already sent to a database are not canceled.",
       "connectionAccessTitle": "Connection access",
       "connectionAccessDefault": "Disable all connections for MCP by default",
       "connectionAccessDefaultDesc": "Hide and block all saved connections from MCP tools and resources unless explicitly enabled below.",

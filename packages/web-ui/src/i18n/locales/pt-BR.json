@@ -568,6 +568,9 @@
       "formatDescription": "Usado quando uma chamada de ferramenta MCP não especifica output_format. JSON preserva a compatibilidade; TOON pode reduzir o uso de tokens."
     },
     "safety": {
+      "accessTitle": "Acesso MCP",
+      "accessEnabled": "Ativar o acesso MCP",
+      "accessEnabledDesc": "Desative para pausar todos os clientes MCP. A configuração dos clientes, as listas de conexões e as regras de aprovação são mantidas e voltam a valer quando você reativar. Este não é o modo de aprovação, que só define quando o Tabularis pergunta antes, nem o padrão abaixo, que só vale para conexões sem regra própria. Instruções já enviadas a um banco de dados não são canceladas.",
       "connectionAccessTitle": "Acesso às conexões",
       "connectionAccessDefault": "Desativar todas as conexões para MCP por padrão",
       "connectionAccessDefaultDesc": "Oculta e bloqueia todas as conexões salvas das ferramentas e recursos MCP, a menos que sejam ativadas abaixo.",

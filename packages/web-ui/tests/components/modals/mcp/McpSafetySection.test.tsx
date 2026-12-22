@@ -57,6 +57,51 @@ describe('McpSafetySection output format', () => {
     });
 });
 
+describe('McpSafetySection MCP switch', () => {
+    const updateSetting = vi.fn();
+    const renderSwitch = (settings: object) => {
+        vi.mocked(useSettings).mockReturnValue({settings, updateSetting} as never);
+        render(<McpSafetySection />);
+        return screen.getByRole('checkbox', {name: 'mcp.safety.accessEnabled'});
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockInvoke.mockResolvedValue([]);
+    });
+
+    it('comes first, is on for profiles without the setting and explains itself', () => {
+        const access = renderSwitch({});
+
+        expect(access).toBeChecked();
+        expect(access).toHaveAccessibleDescription('mcp.safety.accessEnabledDesc');
+        expect(screen.getAllByRole('checkbox')[0]).toBe(access);
+        expect(screen.getAllByRole('heading')[0]).toHaveTextContent('mcp.safety.accessTitle');
+    });
+
+    it.each([true, false])('changes only the switch when it was %s', async (enabled) => {
+        fireEvent.click(renderSwitch({mcpEnabled: enabled, mcpDisabledConnections: ['prod-1']}));
+
+        await waitFor(() => expect(updateSetting).toHaveBeenCalledWith('mcpEnabled', !enabled));
+        expect(updateSetting).toHaveBeenCalledTimes(1);
+        expect(mockInvoke).toHaveBeenCalledWith('save_config', {config: {mcpEnabled: !enabled}});
+    });
+
+    it('stays on and says why when turning it off cannot be saved', async () => {
+        mockInvoke.mockImplementation((command: string) =>
+            command === 'save_config' ? Promise.reject('disk full') : Promise.resolve([]),
+        );
+        const access = renderSwitch({mcpEnabled: true});
+        fireEvent.click(access);
+
+        await waitFor(() =>
+            expect(mockShowAlert).toHaveBeenCalledWith('disk full', {kind: 'error'}),
+        );
+        expect(updateSetting).not.toHaveBeenCalled();
+        expect(access).toBeChecked();
+    });
+});
+
 describe('McpSafetySection connection access', () => {
     const updateSetting = vi.fn();
 

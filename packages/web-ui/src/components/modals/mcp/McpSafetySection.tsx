@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Braces, Database, ShieldCheck, Lock} from 'lucide-react';
+import {Braces, Database, Lock, Plug, ShieldCheck} from 'lucide-react';
 import {useSettings} from '@/hooks/useSettings';
 import {
     SettingRow,
@@ -19,7 +19,7 @@ interface ConnectionItem {
     name: string;
 }
 
-/// Settings block embedded in McpPage: read-only + approval gate controls.
+/// Settings block embedded in McpPage: MCP switch, read-only and approval gate controls.
 export function McpSafetySection() {
     const client = useTabularisClient();
     const {showAlert} = useAlert();
@@ -52,6 +52,7 @@ export function McpSafetySection() {
     }, [loadConnections]);
 
     const outputFormat = settings.mcpOutputFormat ?? 'json';
+    const mcpEnabled = settings.mcpEnabled ?? true;
     const disabledDefault = settings.mcpDisabledDefault ?? false;
     const disabledList = settings.mcpDisabledConnections ?? [];
     const allowedList = settings.mcpAllowedConnections ?? [];
@@ -63,6 +64,17 @@ export function McpSafetySection() {
     const preflightExplain = settings.mcpPreflightExplain ?? true;
     const approvalAlwaysOnTop = settings.mcpApprovalAlwaysOnTop ?? true;
     const approvalNotifySound = settings.mcpApprovalNotifySound ?? true;
+
+    // `updateSetting` only logs a failed save. Save first, so the switch never
+    // shows MCP as off while clients still have access.
+    const toggleMcpEnabled = async (enabled: boolean) => {
+        try {
+            await client.call('save_config', {config: {mcpEnabled: enabled}});
+            await updateSetting('mcpEnabled', enabled);
+        } catch (error) {
+            showAlert(String(error), {kind: 'error'});
+        }
+    };
 
     const toggleConnection = (id: string) => {
         updateSetting('mcpReadonlyConnections', toggleConnectionOverride(overrideList, id));
@@ -78,6 +90,18 @@ export function McpSafetySection() {
 
     return (
         <>
+            <SettingSection
+                title={t('mcp.safety.accessTitle')}
+                icon={<Plug size={14} className="text-accent" />}
+            >
+                <SettingRow
+                    label={t('mcp.safety.accessEnabled')}
+                    description={t('mcp.safety.accessEnabledDesc')}
+                >
+                    <SettingToggle checked={mcpEnabled} onChange={toggleMcpEnabled} />
+                </SettingRow>
+            </SettingSection>
+
             <SettingSection
                 title={t('mcp.output.title')}
                 icon={<Braces size={14} className="text-accent" />}
