@@ -1644,6 +1644,31 @@ fn update_connection(
                     return Err("The connection changed. Close the editor and reload the connection before saving.".into());
                 }
             }
+            // Omitting `iam_auto_generate_token` (`None`) preserves admin-owned
+            // IAM CLI settings under the exclusive lock for both managed and
+            // local connections so a non-admin edit cannot clobber a concurrent
+            // admin change. Sending `Some(false)` explicitly clears them.
+            match params.iam_auto_generate_token {
+                None if params.driver == "mysql" && params.use_iam_auth == Some(true) => {
+                    params.iam_auto_generate_token = existing.params.iam_auto_generate_token;
+                    if params.iam_aws_profile.is_none() {
+                        params.iam_aws_profile = existing.params.iam_aws_profile.clone();
+                    }
+                    if params.iam_aws_region.is_none() {
+                        params.iam_aws_region = existing.params.iam_aws_region.clone();
+                    }
+                    if params.iam_prompt_mfa.is_none() {
+                        params.iam_prompt_mfa = existing.params.iam_prompt_mfa;
+                    }
+                }
+                Some(false) => {
+                    params.iam_auto_generate_token = None;
+                    params.iam_aws_profile = None;
+                    params.iam_aws_region = None;
+                    params.iam_prompt_mfa = None;
+                }
+                _ => {}
+            }
             if existing.is_managed() {
                 return update_managed_connection(
                     file,
@@ -1666,31 +1691,6 @@ fn update_connection(
                 .mcp_skip_read_only_transaction
                 .or(existing.params.mcp_skip_read_only_transaction);
             params.normalize_saved_mcp_read_only_transaction();
-            // Omitting `iam_auto_generate_token` (`None`) preserves admin-owned
-            // IAM CLI settings under the exclusive lock so a non-admin edit
-            // cannot clobber a concurrent admin change. Sending `Some(false)`
-            // explicitly clears them.
-            match params.iam_auto_generate_token {
-                None if params.driver == "mysql" && params.use_iam_auth == Some(true) => {
-                    params.iam_auto_generate_token = existing.params.iam_auto_generate_token;
-                    if params.iam_aws_profile.is_none() {
-                        params.iam_aws_profile = existing.params.iam_aws_profile.clone();
-                    }
-                    if params.iam_aws_region.is_none() {
-                        params.iam_aws_region = existing.params.iam_aws_region.clone();
-                    }
-                    if params.iam_prompt_mfa.is_none() {
-                        params.iam_prompt_mfa = existing.params.iam_prompt_mfa;
-                    }
-                }
-                Some(false) => {
-                    params.iam_auto_generate_token = None;
-                    params.iam_aws_profile = None;
-                    params.iam_aws_region = None;
-                    params.iam_prompt_mfa = None;
-                }
-                _ => {}
-            }
             let environment = validate_environment(environment)?;
             params.connection_id = None;
             validate_credential_profile_reference(file, &id, &params)?;

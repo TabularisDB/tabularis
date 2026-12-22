@@ -580,6 +580,14 @@ impl ApplicationApi for RuntimeApplicationApi {
         context: ApplicationRequestContext,
         command: connections::ConnectionCommand,
     ) -> Result<Value, ApplicationError> {
+        // MFA prompt responses must bypass `provisioning_lock`: an active
+        // `open_saved_connection` / `test_connection` / `list_databases` holds
+        // that lock while awaiting the user's MFA response.
+        if let connections::ConnectionCommand::RespondIamMfaPrompt { id, code } = command {
+            crate::rds_iam_auth::respond_mfa_prompt_for_session(context.session_id, id, code)
+                .map_err(ApplicationError::new)?;
+            return Ok(Value::Null);
+        }
         let _guard = self.state.provisioning_lock.lock().await;
         connections::execute_for_principal(
             &self.runtime,
