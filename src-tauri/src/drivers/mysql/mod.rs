@@ -574,7 +574,9 @@ pub async fn get_foreign_keys(
             kcu.REFERENCED_COLUMN_NAME,
             rc.UPDATE_RULE,
             rc.DELETE_RULE,
-            CAST(kcu.ORDINAL_POSITION AS SIGNED)
+            CAST(kcu.ORDINAL_POSITION AS SIGNED),
+            -- Only another database; the server applies its own name case rule.
+            NULLIF(kcu.REFERENCED_TABLE_SCHEMA, kcu.TABLE_SCHEMA)
         FROM information_schema.KEY_COLUMN_USAGE kcu
         JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
         ON kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
@@ -601,7 +603,7 @@ pub async fn get_foreign_keys(
             column_name: mysql_row_str(r, 1),
             ref_table: mysql_row_str(r, 2),
             ref_column: mysql_row_str(r, 3),
-            ref_schema: None,
+            ref_schema: mysql_row_str_opt(r, 7),
             on_update: mysql_row_str_opt(r, 4),
             on_delete: mysql_row_str_opt(r, 5),
             // ORDINAL_POSITION is 1-based position within the key (#840).
@@ -731,7 +733,9 @@ pub async fn get_all_foreign_keys_batch(
             kcu.REFERENCED_COLUMN_NAME,
             rc.UPDATE_RULE,
             rc.DELETE_RULE,
-            CAST(kcu.ORDINAL_POSITION AS SIGNED)
+            CAST(kcu.ORDINAL_POSITION AS SIGNED),
+            -- Only another database; the server applies its own name case rule.
+            NULLIF(kcu.REFERENCED_TABLE_SCHEMA, kcu.TABLE_SCHEMA)
         FROM information_schema.KEY_COLUMN_USAGE kcu
         JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
         ON kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
@@ -754,7 +758,7 @@ pub async fn get_all_foreign_keys_batch(
             column_name: mysql_row_str(row, 2),
             ref_table: mysql_row_str(row, 3),
             ref_column: mysql_row_str(row, 4),
-            ref_schema: None,
+            ref_schema: mysql_row_str_opt(row, 8),
             on_update: mysql_row_str_opt(row, 5),
             on_delete: mysql_row_str_opt(row, 6),
             seq_in_fk: row
