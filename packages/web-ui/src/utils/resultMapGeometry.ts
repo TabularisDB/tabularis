@@ -168,12 +168,14 @@ function isGeoJsonGeometry(value: unknown): boolean {
 }
 
 function isGeoJsonText(text: string): boolean {
-    if (!/^\s*\{/.test(text) || !GEO_JSON_TYPE.test(text)) return false;
-    // Too large or broken: offered, and the map counts it under that reason.
-    if (text.length > MAX_COLUMN_CHARS) return true;
+    const type = /^\s*\{/.test(text) && GEO_JSON_TYPE.exec(text);
+    if (!type) return false;
+    // Too large to parse: only a type at the very start is surely the value's own.
+    if (text.length > MAX_COLUMN_CHARS) return /^\s*\{\s*$/.test(text.slice(0, type.index));
     try {
         return isGeoJsonGeometry(JSON.parse(text));
     } catch {
+        // Broken GeoJSON: offered, and counted as invalid.
         return true;
     }
 }

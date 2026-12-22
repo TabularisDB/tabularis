@@ -187,6 +187,8 @@ describe('getGeometryColumns', () => {
         // One value over the whole budget is offered, so that the map can say it is too large.
         const huge = `{"type":"Polygon","coordinates":[],"text":"${text.repeat(9)}"}`;
         expect(getGeometryColumns(column(huge), new Set())).toEqual([0]);
+        const hugeFeature = feature.replace(text, text.repeat(9));
+        expect(getGeometryColumns(column(hugeFeature), new Set())).toEqual([]);
         expect(parse).not.toHaveBeenCalled();
         parse.mockRestore();
     });
