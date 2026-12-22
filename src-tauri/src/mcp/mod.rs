@@ -339,11 +339,12 @@ fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, Json
 }
 
 /// Full connection resolution for MCP: DB password + SSH expansion + tunnel setup.
+/// `conn` is the connection as [`find_connection`] returned it for `conn_id`.
 async fn resolve_db_params(
+    mut conn: crate::models::SavedConnection,
     conn_id: &str,
     config: &AppConfig,
 ) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
-    let mut conn = find_connection(conn_id)?;
     connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
 
     // A managed connection (the team share) has no credentials in the
@@ -494,7 +495,24 @@ async fn resolve_db_driver(
     ),
     JsonRpcError,
 > {
-    let (conn, mut db_params) = resolve_db_params(conn_id, config).await?;
+    resolve_loaded_db_driver(find_connection(conn_id)?, conn_id, database, config).await
+}
+
+/// [`resolve_db_driver`] for a connection that is already loaded.
+async fn resolve_loaded_db_driver(
+    conn: crate::models::SavedConnection,
+    conn_id: &str,
+    database: Option<&str>,
+    config: &AppConfig,
+) -> Result<
+    (
+        crate::models::SavedConnection,
+        ConnectionParams,
+        Arc<dyn DatabaseDriver>,
+    ),
+    JsonRpcError,
+> {
+    let (conn, mut db_params) = resolve_db_params(conn, conn_id, config).await?;
     let driver = resolve_driver_for_params(
         &mut db_params,
         database,
@@ -1268,13 +1286,13 @@ async fn tool_run_query(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    // Read before resolving, which adds secrets to the saved settings. An edit
-    // made from here on is noticed when the next page is fetched.
-    let paging = match paging {
-        Some(paging) => Some((paging, find_connection(conn_id)?.params)),
-        None => None,
-    };
-    let (conn, db_params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    let conn = find_connection(conn_id)?;
+    // Copied before resolving, which adds secrets to the saved settings, and
+    // from the same load, so the pages are tied to the connection the query
+    // runs on. An edit made from here on is noticed on the next fetch.
+    let paging = paging.map(|paging| (paging, conn.params.clone()));
+    let (conn, db_params, driver) =
+        resolve_loaded_db_driver(conn, conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
     let capabilities = driver.manifest().capabilities.clone();
 

@@ -507,6 +507,46 @@ async fn access_is_checked_on_every_fetch() {
     assert!(fetch(&handle, 3).await.is_err());
 }
 
+/// The connection is edited right after `run_query` read it, and changed back
+/// before the next fetch. The rows must come from the settings that are checked.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_query_runs_on_the_settings_its_pages_are_checked_against() {
+    if !isolated("the_query_runs_on_the_settings_its_pages_are_checked_against").await {
+        return;
+    }
+    let reports = Reports::register(30).await;
+    let (id, name, driver, _) = reports_connection();
+    let file = paths::get_app_config_dir().join("connections.json");
+    let edited = file.with_extension("edited");
+    let saved = std::fs::read(&file).unwrap();
+    let payroll = DatabaseSelection::Single("payroll".into());
+    save_connections(&[(id, name, driver, payroll)]);
+    std::fs::rename(&file, &edited).unwrap();
+
+    // Opening a pipe waits for the reader, so the edit lands during its read.
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success());
+    let editor = std::thread::spawn({
+        let (file, saved) = (file.clone(), saved.clone());
+        move || {
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+            std::fs::rename(&edited, &file).unwrap();
+            std::io::Write::write_all(&mut pipe, &saved).unwrap();
+        }
+    });
+    let handle = handle(&run(json!({ "page_size": 10 })).await);
+    editor.join().unwrap();
+
+    std::fs::write(&file, &saved).unwrap();
+    assert_eq!(ids(&fetch(&handle, 2).await.unwrap()), range(11, 20));
+    let database = reports.runs.lock().unwrap()[0]["params"]["database"].clone();
+    assert_eq!(database, json!(["app", "archive"]));
+}
+
 #[tokio::test]
 async fn a_handle_only_works_in_its_session() {
     if !isolated("a_handle_only_works_in_its_session").await {
