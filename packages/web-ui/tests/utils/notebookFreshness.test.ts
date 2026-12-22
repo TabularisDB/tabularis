@@ -32,7 +32,13 @@ function run(notebook: Notebook, index: number, runContext = context): QueryResu
         cell,
         sql: prepared,
         schema: cell.schema || notebook.schema || undefined,
-        prerequisites: [...new Set(extractCellReferences(prepared).map((ref) => ref.cellIndex))],
+        prerequisites: [
+            ...new Set(
+                extractCellReferences(prepared, undefined, notebook.cells).map(
+                    (ref) => ref.cellIndex,
+                ),
+            ),
+        ],
     };
     recordNotebookRunInputs(result, node, notebook.cells, runContext);
     notebook.cells[index] = {...cell, result};
@@ -171,7 +177,65 @@ describe('findOutdatedNotebookResults', () => {
         expect(outdated(notebook).size).toBe(length);
     });
 
-    it('does not mark running, failed or never-run cells', () => {
+    it('follows named references like positional ones', () => {
+        const notebook: Notebook = {
+            params: [],
+            cells: [
+                sql('source', 'SELECT 1', {alias: 'source'}),
+                sql('consumer', 'SELECT * FROM {{source}}'),
+                sql('report', 'SELECT * FROM {{cell_2}}'),
+            ],
+        };
+        notebook.cells.forEach((_, i) => run(notebook, i));
+        expect(outdated(notebook)).toEqual(new Set());
+
+        // The name follows the cell when it moves. The position does not.
+        const [source, consumer, report] = notebook.cells;
+        expect(outdated({...notebook, cells: [consumer, source, report]})).toEqual(
+            new Set(['report']),
+        );
+
+        run(notebook, 0);
+        expect(outdated(notebook)).toEqual(new Set(['consumer', 'report']));
+    });
+
+    it('marks a failed run when its inputs change', () => {
+        const entry = {
+            query: 'SELECT * FROM {{cell_1}} WHERE id = @id',
+            result: null,
+            error: 'boom',
+            timestamp: 1,
+            executionTime: 1,
+        };
+        const notebook: Notebook = {
+            params: [{name: 'id', value: '1'}],
+            cells: [
+                sql('source', 'SELECT 1'),
+                sql('failed', entry.query, {result: null, error: 'boom', history: [entry]}),
+            ],
+        };
+        run(notebook, 0);
+        recordNotebookRunInputs(
+            entry,
+            {
+                cell: notebook.cells[1],
+                sql: 'SELECT * FROM {{cell_1}} WHERE id = 1',
+                schema: undefined,
+                prerequisites: [0],
+            },
+            notebook.cells,
+            context,
+        );
+        expect(outdated(notebook)).toEqual(new Set());
+
+        expect(outdated({...notebook, params: [{name: 'id', value: '2'}]})).toEqual(
+            new Set(['failed']),
+        );
+        run(notebook, 0);
+        expect(outdated(notebook)).toEqual(new Set(['failed']));
+    });
+
+    it('does not mark running or never-run cells, or errors without a recorded run', () => {
         const result: QueryResult = {columns: ['id'], rows: [], affected_rows: 0};
         expect(
             outdated({

@@ -890,8 +890,14 @@ function NotebookContent({
                                 const executionTime = performance.now() - start;
                                 const response = outcome.kind === 'success' ? outcome.result : null;
                                 const error = outcome.kind === 'failed' ? outcome.error : undefined;
+                                const entry = createHistoryEntry(
+                                    cell.content.trim(),
+                                    response,
+                                    error,
+                                    executionTime,
+                                );
+                                recordNotebookRunInputs(response ?? entry, node, inputs, context);
                                 if (response) {
-                                    recordNotebookRunInputs(response, node, inputs, context);
                                     cachedRunInputs.set(response, {
                                         cellId: id,
                                         sourceSql: cell.content,
@@ -910,15 +916,7 @@ function NotebookContent({
                                     result: response,
                                     error,
                                     executionTime,
-                                    history: addHistoryEntry(
-                                        current.history ?? [],
-                                        createHistoryEntry(
-                                            cell.content.trim(),
-                                            response,
-                                            error,
-                                            executionTime,
-                                        ),
-                                    ),
+                                    history: addHistoryEntry(current.history ?? [], entry),
                                 };
                             });
                             if (outcome.kind === 'success') {

@@ -472,6 +472,24 @@ describe('NotebookView typed parameters', () => {
         await waitFor(() => expect(paramsOutdated('q')).toHaveTextContent('false'));
     });
 
+    it('marks the error of a failed run outdated when a parameter it uses changes', async () => {
+        renderNotebook({
+            params: [{name: 'limit', value: '10', type: 'number'}],
+            cells: [sqlCell('q', 'SELECT id FROM t LIMIT @limit')],
+        });
+        mockInvoke.mockRejectedValueOnce(new Error('boom'));
+        await click('Run q');
+        await waitFor(() => expect(saved().cells[0].error).toBe('boom'));
+        await click('Report mode');
+        expect(screen.queryByText('editor.notebook.reportOutdated')).not.toBeInTheDocument();
+
+        await click('Edit mode');
+        fireEvent.change(valueOf('limit'), {target: {value: '50'}});
+        await click(`${K}.apply`);
+        await click('Report mode');
+        expect(screen.getByText('editor.notebook.reportOutdated')).toBeInTheDocument();
+    });
+
     it('runs with applied values until Apply, which executes nothing and marks the output outdated', async () => {
         renderNotebook({
             params: [{name: 'limit', value: '10', type: 'number'}],

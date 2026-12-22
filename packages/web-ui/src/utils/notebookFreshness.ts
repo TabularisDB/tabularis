@@ -1,5 +1,5 @@
 import type {QueryResult} from '@/types/editor';
-import type {NotebookCell, NotebookParam} from '@/types/notebook';
+import type {CellExecutionEntry, NotebookCell, NotebookParam} from '@/types/notebook';
 import type {PlannedCell} from './notebookExecutionPlan';
 import {resolveParams} from './notebookParams';
 import {extractCellReferences} from './notebookVariables';
@@ -25,7 +25,20 @@ interface RunInputs extends NotebookRunContext {
 
 // The notebook store keeps results in memory across tab remounts. Results are
 // not saved to disk, so every result in memory came from a recorded run.
-const runInputs = new WeakMap<QueryResult, RunInputs>();
+// A failed run has no result, so its history entry is the key.
+const runInputs = new WeakMap<QueryResult | CellExecutionEntry, RunInputs>();
+
+/** The inputs of the run that produced the result or the error a cell shows. */
+function displayedRunInputs(cell: NotebookCell): RunInputs | undefined {
+    if (cell.result) return runInputs.get(cell.result);
+    // The history has the newest run first, but the user can restore an older one.
+    const entry =
+        cell.error &&
+        cell.history?.find(
+            ({query, error}) => error === cell.error && query === cell.content.trim(),
+        );
+    return entry ? runInputs.get(entry) : undefined;
+}
 
 export function notebookRunContext({
     connectionId,
@@ -60,14 +73,14 @@ export function notebookRunContext({
     };
 }
 
-/** Remember the inputs that produced `result`, after it is applied to the cell. */
+/** Remember the inputs of a run: by its result, or by its history entry when it failed. */
 export function recordNotebookRunInputs(
-    result: QueryResult,
+    output: QueryResult | CellExecutionEntry,
     node: NotebookRunNode,
     inputs: NotebookCell[],
     context: NotebookRunContext,
 ): void {
-    runInputs.set(result, {
+    runInputs.set(output, {
         ...context,
         cellId: node.cell.id,
         sourceSql: node.cell.content,
@@ -90,7 +103,7 @@ export function matchesNotebookRunInputs(
     cells: NotebookCell[],
     context: NotebookRunContext,
 ): boolean {
-    const prior = node.cell.result && runInputs.get(node.cell.result);
+    const prior = displayedRunInputs(node.cell);
     if (!prior) return false;
     return (
         node.cell.id === prior.cellId &&
@@ -110,7 +123,7 @@ export function matchesNotebookRunInputs(
 }
 
 /**
- * Ids of SQL cells whose displayed result no longer matches the current inputs,
+ * Ids of SQL cells whose displayed result or error no longer matches the current inputs,
  * directly or through an explicit cell reference. Never sends a query.
  */
 export function findOutdatedNotebookResults({
@@ -141,26 +154,35 @@ export function findOutdatedNotebookResults({
             schema: cell.schema || fallbackSchema || undefined,
             prerequisites: errors.length
                 ? []
-                : [...new Set(extractCellReferences(sql, syntax).map((ref) => ref.cellIndex))],
+                : [
+                      ...new Set(
+                          extractCellReferences(sql, syntax, cells).map((ref) => ref.cellIndex),
+                      ),
+                  ],
             paramErrors: errors.length,
         };
         nodes.set(index, node);
         return node;
     };
 
-    // The prerequisites of a cell whose own inputs match, or null when its own
-    // result is not current. Prerequisites are checked by isCurrent.
+    // The prerequisites of a cell whose recorded inputs match the ones it has
+    // now, or null when they differ. Prerequisites are checked by isCurrent.
+    const matchingPrerequisites = (index: number): number[] | null => {
+        // Without recorded inputs there is nothing to compare: skip preparing the SQL.
+        if (!displayedRunInputs(cells[index])) return null;
+        const node = nodeAt(index);
+        return node.paramErrors === 0 && matchesNotebookRunInputs(node, cells, context)
+            ? node.prerequisites
+            : null;
+    };
+
+    // The same for a cell that must have a usable result.
     const ownPrerequisites = (index: number): number[] | null => {
         const cell = cells[index];
         if (!cell || cell.type !== 'sql' || !cell.result || cell.error || cell.isLoading) {
             return null;
         }
-        // Without recorded inputs there is nothing to compare: skip preparing the SQL.
-        if (!runInputs.has(cell.result)) return null;
-        const node = nodeAt(index);
-        return node.paramErrors === 0 && matchesNotebookRunInputs(node, cells, context)
-            ? node.prerequisites
-            : null;
+        return matchingPrerequisites(index);
     };
 
     const current = new Map<number, boolean>();
@@ -203,9 +225,15 @@ export function findOutdatedNotebookResults({
         return last ?? false;
     };
 
+    // An error is outdated when a run now would use other inputs. An error
+    // without a recorded run was raised before the query was sent.
+    const isErrorOutdated = (index: number) =>
+        !!displayedRunInputs(cells[index]) && !matchingPrerequisites(index)?.every(isCurrent);
+
     const outdated = new Set<string>();
     cells.forEach((cell, index) => {
-        if (cell.type === 'sql' && cell.result && !cell.isLoading && !isCurrent(index)) {
+        if (cell.type !== 'sql' || cell.isLoading) return;
+        if (cell.result ? !isCurrent(index) : cell.error && isErrorOutdated(index)) {
             outdated.add(cell.id);
         }
     });
