@@ -1,0 +1,82 @@
+import {createElement, type ReactNode} from 'react';
+import {describe, it, expect, vi, beforeEach} from 'vitest';
+import {renderHook as renderHookBase, act} from '@testing-library/react';
+import {listen, type EventCallback} from '@tauri-apps/api/event';
+import {invoke} from '@tauri-apps/api/core';
+import {TabularisClient} from '@/api/client';
+import {TauriTransport} from '@/api/transports/tauriTransport';
+import {TabularisClientProvider} from '@/contexts/TabularisClientProvider';
+import {useIamMfaPrompt} from '@/hooks/useIamMfaPrompt';
+import type {IamMfaRequest} from '@/types/iamMfa';
+
+vi.mock('@tauri-apps/api/event', () => ({
+    listen: vi.fn(),
+    emit: vi.fn(),
+}));
+
+const listenMock = vi.mocked(listen);
+const invokeMock = vi.mocked(invoke);
+
+describe('useIamMfaPrompt', () => {
+    let handlers: Record<string, EventCallback<unknown>>;
+    const client = new TabularisClient(new TauriTransport());
+    const wrapper = ({children}: {children: ReactNode}) =>
+        createElement(TabularisClientProvider, {client}, children);
+    const renderHook = <Result>(callback: () => Result) => renderHookBase(callback, {wrapper});
+
+    beforeEach(() => {
+        handlers = {};
+        listenMock.mockReset();
+        invokeMock.mockReset();
+        listenMock.mockImplementation((event, handler) => {
+            handlers[event as string] = handler as EventCallback<unknown>;
+            return Promise.resolve(() => {});
+        });
+        invokeMock.mockResolvedValue(undefined);
+    });
+
+    const emitRequest = (payload: IamMfaRequest) => {
+        act(() => {
+            handlers['iam-mfa://request']({
+                event: 'iam-mfa://request',
+                id: 1,
+                payload,
+            });
+        });
+    };
+
+    const emitDismiss = (id: number) => {
+        act(() => {
+            handlers['iam-mfa://dismiss']({
+                event: 'iam-mfa://dismiss',
+                id: 2,
+                payload: id,
+            });
+        });
+    };
+
+    it('queues MFA requests and responds via respond_iam_mfa_prompt', async () => {
+        const {result} = renderHook(() => useIamMfaPrompt());
+        expect(result.current.current).toBeNull();
+
+        emitRequest({id: 10, connectionName: 'prod-mysql', awsProfile: 'rds'});
+        emitRequest({id: 11, connectionName: 'staging-mysql'});
+        expect(result.current.current).toEqual({
+            id: 10,
+            connectionName: 'prod-mysql',
+            awsProfile: 'rds',
+        });
+
+        await act(async () => {
+            await result.current.respond(10, '482917');
+        });
+        expect(invokeMock).toHaveBeenCalledWith('respond_iam_mfa_prompt', {
+            id: 10,
+            code: '482917',
+        });
+        expect(result.current.current?.id).toBe(11);
+
+        emitDismiss(11);
+        expect(result.current.current).toBeNull();
+    });
+});

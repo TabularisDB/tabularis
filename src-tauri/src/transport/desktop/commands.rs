@@ -197,6 +197,11 @@ pub async fn open_saved_connection<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn respond_iam_mfa_prompt(id: u64, code: Option<String>) -> Result<(), String> {
+    crate::rds_iam_auth::respond_mfa_prompt(id, code)
+}
+
+#[tauri::command]
 pub async fn list_databases<R: Runtime>(
     app: AppHandle<R>,
     request: TestConnectionRequest,
@@ -657,6 +662,11 @@ pub fn find_connection_by_id<R: Runtime>(
     }
     let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
     crate::plugin_secrets::hydrate_connection(&cache, &mut conn);
+    if crate::rds_iam_auth::is_auto_generate_enabled(&conn.params) {
+        if let Some(token) = crate::rds_iam_auth::global_cache().get(None, id) {
+            conn.params.password = Some(token);
+        }
+    }
     Ok(conn)
 }
 

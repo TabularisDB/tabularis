@@ -69,7 +69,11 @@ pub(super) fn authorize(
         || params.ssm_enabled == Some(true)
         || params.ssm_target.is_some()
         || params.ssm_profile.is_some()
-        || params.ssm_region.is_some();
+        || params.ssm_region.is_some()
+        || params.iam_auto_generate_token == Some(true)
+        || params.iam_aws_profile.is_some()
+        || params.iam_aws_region.is_some()
+        || params.iam_prompt_mfa == Some(true);
     let host_certificate =
         params.ssl_ca.is_some() || params.ssl_cert.is_some() || params.ssl_key.is_some();
     // A custom endpoint can receive a saved proxy password selected by the

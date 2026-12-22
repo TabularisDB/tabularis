@@ -195,6 +195,10 @@ interface ConnectionParams {
     pipes_as_concat?: boolean;
     // When true, the password field is an RDS auth token (mysql only).
     use_iam_auth?: boolean;
+    iam_auto_generate_token?: boolean;
+    iam_aws_profile?: string;
+    iam_aws_region?: string;
+    iam_prompt_mfa?: boolean;
     credential_profile_id?: string;
     // SSH
     ssh_enabled?: boolean;
@@ -2218,6 +2222,18 @@ export const NewConnectionModal = ({
                 ...listParamsBase,
                 k8s_port: resolveK8sPort(listParamsBase),
             };
+            if (!localAdmin || !listParams.use_iam_auth || !listParams.iam_auto_generate_token) {
+                delete listParams.iam_auto_generate_token;
+                delete listParams.iam_aws_profile;
+                delete listParams.iam_aws_region;
+                delete listParams.iam_prompt_mfa;
+            } else {
+                listParams.iam_aws_profile = listParams.iam_aws_profile?.trim() || undefined;
+                listParams.iam_aws_region = listParams.iam_aws_region?.trim() || undefined;
+                if (!listParams.iam_prompt_mfa) {
+                    delete listParams.iam_prompt_mfa;
+                }
+            }
             const databases = await client.call('list_databases', {
                 request: {
                     params: {
@@ -2552,6 +2568,11 @@ export const NewConnectionModal = ({
             ssm_target: undefined,
             ssm_profile: undefined,
             ssm_region: undefined,
+            use_iam_auth: false,
+            iam_auto_generate_token: false,
+            iam_aws_profile: undefined,
+            iam_aws_region: undefined,
+            iam_prompt_mfa: false,
             pooler_mode: undefined,
         });
         invalidateK8sDiscovery();
@@ -2692,6 +2713,22 @@ export const NewConnectionModal = ({
                         withInlineK8sPaths(testParamsBase, inlinePaths.options),
                     ) as ConnectionParams,
                 );
+                if (
+                    !localAdmin ||
+                    !testParams.use_iam_auth ||
+                    !testParams.iam_auto_generate_token
+                ) {
+                    delete testParams.iam_auto_generate_token;
+                    delete testParams.iam_aws_profile;
+                    delete testParams.iam_aws_region;
+                    delete testParams.iam_prompt_mfa;
+                } else {
+                    testParams.iam_aws_profile = testParams.iam_aws_profile?.trim() || undefined;
+                    testParams.iam_aws_region = testParams.iam_aws_region?.trim() || undefined;
+                    if (!testParams.iam_prompt_mfa) {
+                        delete testParams.iam_prompt_mfa;
+                    }
+                }
                 const invokeTest = () =>
                     client.call('test_connection', {
                         request: {
@@ -2960,6 +2997,21 @@ export const NewConnectionModal = ({
             if (!localAdmin) {
                 delete params.mcp_approval_mode;
                 delete params.mcp_skip_read_only_transaction;
+                delete params.iam_auto_generate_token;
+                delete params.iam_aws_profile;
+                delete params.iam_aws_region;
+                delete params.iam_prompt_mfa;
+            } else if (!params.use_iam_auth || !params.iam_auto_generate_token) {
+                delete params.iam_auto_generate_token;
+                delete params.iam_aws_profile;
+                delete params.iam_aws_region;
+                delete params.iam_prompt_mfa;
+            } else {
+                params.iam_aws_profile = params.iam_aws_profile?.trim() || undefined;
+                params.iam_aws_region = params.iam_aws_region?.trim() || undefined;
+                if (!params.iam_prompt_mfa) {
+                    delete params.iam_prompt_mfa;
+                }
             }
 
             const saveAsRollbackState: SaveAsCredentialProfileRollbackState = {
@@ -3279,6 +3331,8 @@ export const NewConnectionModal = ({
             if ((importingMysql && tlsDisabled) || (driverChanged && !importingMysql)) {
                 parsedFields.enable_cleartext_plugin = false;
                 parsedFields.use_iam_auth = false;
+                parsedFields.iam_auto_generate_token = false;
+                parsedFields.iam_prompt_mfa = false;
             }
 
             // Plugin-owned extra fields belong to the driver that produced them, so
@@ -3717,6 +3771,9 @@ export const NewConnectionModal = ({
                                         credentialFieldsHidden,
                                         passwordFieldHidden: passwordField?.hidden === true,
                                         useIamAuth: formData.use_iam_auth === true,
+                                        iamAutoGenerateToken:
+                                            driver === 'mysql' &&
+                                            formData.iam_auto_generate_token === true,
                                     }) &&
                                         !isUriPassthrough &&
                                         !usernameField?.hidden
@@ -3744,6 +3801,9 @@ export const NewConnectionModal = ({
                                     credentialFieldsHidden,
                                     passwordFieldHidden: passwordField?.hidden === true,
                                     useIamAuth: formData.use_iam_auth === true,
+                                    iamAutoGenerateToken:
+                                        driver === 'mysql' &&
+                                        formData.iam_auto_generate_token === true,
                                 }) && (
                                     <FieldInput
                                         label={passwordField?.label ?? t('newConnection.password')}
@@ -3775,6 +3835,25 @@ export const NewConnectionModal = ({
                             {t('connectionErrors.db-auth.recovery')}
                         </p>
                     )}
+
+                    {driver === 'mysql' &&
+                        formData.use_iam_auth === true &&
+                        formData.iam_auto_generate_token === true && (
+                            <div className="flex items-center justify-between gap-3 rounded-lg border border-default bg-base/60 px-3 py-2 text-xs text-secondary">
+                                <span>
+                                    {formData.iam_prompt_mfa
+                                        ? t('newConnection.iamAutoTokenActiveMfaHint')
+                                        : t('newConnection.iamAutoTokenActiveHint')}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('ssl')}
+                                    className="shrink-0 text-accent font-medium hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus rounded"
+                                >
+                                    {t('newConnection.configureIamAuth')}
+                                </button>
+                            </div>
+                        )}
                     {/* Database (single) — shown unless the connection has opted into
               multi-database selection (flat drivers are always opted in) or
               the plugin hides it through its manifest `connection_fields` */}
@@ -4547,6 +4626,8 @@ export const NewConnectionModal = ({
                             if (tlsOff) {
                                 updateField('enable_cleartext_plugin', false);
                                 updateField('use_iam_auth', false);
+                                updateField('iam_auto_generate_token', false);
+                                updateField('iam_prompt_mfa', false);
                             }
                         }
                     }}
@@ -4724,7 +4805,14 @@ export const NewConnectionModal = ({
                                     id="iam-auth-toggle"
                                     checked={!tlsOff && !!formData.use_iam_auth}
                                     disabled={tlsOff}
-                                    onChange={(e) => updateField('use_iam_auth', e.target.checked)}
+                                    onChange={(e) => {
+                                        const enabled = e.target.checked;
+                                        updateField('use_iam_auth', enabled);
+                                        if (!enabled) {
+                                            updateField('iam_auto_generate_token', false);
+                                            updateField('iam_prompt_mfa', false);
+                                        }
+                                    }}
                                     className="accent-accent-primary w-3.5 h-3.5 rounded"
                                 />
                                 <span className="text-sm font-medium text-secondary">
@@ -4739,6 +4827,76 @@ export const NewConnectionModal = ({
                                         'The password field is treated as an RDS auth token (from `aws rds generate-db-auth-token`). Requires TLS. Tokens expire every 15 minutes.',
                                 })}
                             </p>
+                            {formData.use_iam_auth && !tlsOff && localAdmin && (
+                                <div className="mt-3 ml-1 pl-3 border-l-2 border-default space-y-3">
+                                    <label className="flex items-center gap-2.5 cursor-pointer select-none w-fit">
+                                        <input
+                                            type="checkbox"
+                                            id="iam-auto-generate-toggle"
+                                            checked={!!formData.iam_auto_generate_token}
+                                            onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                updateField('iam_auto_generate_token', checked);
+                                                if (!checked) {
+                                                    updateField('iam_prompt_mfa', false);
+                                                }
+                                            }}
+                                            className="accent-accent-primary w-3.5 h-3.5 rounded"
+                                        />
+                                        <span className="text-xs font-medium text-secondary">
+                                            {t('newConnection.iamAutoGenerateToken')}
+                                        </span>
+                                    </label>
+                                    <p className="text-xs text-muted">
+                                        {t('newConnection.iamAutoGenerateTokenHint')}
+                                    </p>
+
+                                    {formData.iam_auto_generate_token && (
+                                        <div className="space-y-3">
+                                            <div className="grid grid-cols-2 gap-3">
+                                                <FieldInput
+                                                    label={t('newConnection.ssmProfile')}
+                                                    value={formData.iam_aws_profile}
+                                                    onChange={(v) =>
+                                                        updateField('iam_aws_profile', v)
+                                                    }
+                                                    placeholder="rds"
+                                                />
+                                                <FieldInput
+                                                    label={t('newConnection.ssmRegion')}
+                                                    value={formData.iam_aws_region}
+                                                    onChange={(v) =>
+                                                        updateField('iam_aws_region', v)
+                                                    }
+                                                    placeholder="eu-central-1"
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="flex items-center gap-2.5 cursor-pointer select-none w-fit">
+                                                    <input
+                                                        type="checkbox"
+                                                        id="iam-prompt-mfa-toggle"
+                                                        checked={!!formData.iam_prompt_mfa}
+                                                        onChange={(e) =>
+                                                            updateField(
+                                                                'iam_prompt_mfa',
+                                                                e.target.checked,
+                                                            )
+                                                        }
+                                                        className="accent-accent-primary w-3.5 h-3.5 rounded"
+                                                    />
+                                                    <span className="text-xs font-medium text-secondary">
+                                                        {t('newConnection.iamPromptMfa')}
+                                                    </span>
+                                                </label>
+                                                <p className="text-xs text-muted">
+                                                    {t('newConnection.iamPromptMfaHint')}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                             {formData.use_iam_auth && tlsOff && (
                                 <p className="text-xs text-accent-warning">
                                     {t('newConnection.useIamAuthTlsRequired', {

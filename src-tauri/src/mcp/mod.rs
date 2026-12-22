@@ -409,6 +409,40 @@ async fn resolve_db_params(
                 conn.params.password = Some(p);
             }
         }
+    } else if iam_auth && crate::rds_iam_auth::is_auto_generate_enabled(&conn.params) {
+        if conn.params.iam_prompt_mfa.unwrap_or(false) {
+            return Err(JsonRpcError {
+                code: -32000,
+                message: "AWS RDS IAM connection requires an interactive MFA code and cannot be opened headlessly by MCP.".to_string(),
+                data: None,
+            });
+        }
+        let cmd_params = crate::rds_iam_auth::TokenCommandParams {
+            host: conn.params.host.clone().unwrap_or_default(),
+            port: conn.params.port.unwrap_or(3306),
+            username: conn.params.username.clone().unwrap_or_default(),
+            region: conn.params.iam_aws_region.clone(),
+            profile: conn.params.iam_aws_profile.clone(),
+        };
+        let token = tokio::task::spawn_blocking(move || {
+            crate::rds_iam_auth::generate_rds_auth_token(
+                &cmd_params,
+                None,
+                std::time::Duration::from_secs(30),
+            )
+        })
+        .await
+        .map_err(|e| JsonRpcError {
+            code: -32000,
+            message: e.to_string(),
+            data: None,
+        })?
+        .map_err(|e| JsonRpcError {
+            code: -32000,
+            message: e,
+            data: None,
+        })?;
+        conn.params.password = Some(token);
     } else if iam_auth && conn.params.save_in_keychain.unwrap_or(false) {
         log::warn!(
             "MCP: connection {} has use_iam_auth=true; ignoring any password stored in the keychain. A fresh RDS auth token must be supplied on every connect.",

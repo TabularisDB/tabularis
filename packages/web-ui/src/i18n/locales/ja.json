@@ -1848,7 +1848,14 @@
     "defaultDatabase": "デフォルトのデータベース",
     "defaultDatabaseHint": "新しいクエリタブはこのデータベースを使用します。選択から削除すると、次に選択されているデータベースがデフォルトになります。",
     "selectDatabasesHint": "この接続に含めるデータベースを選択してください。",
-    "loadDatabasesHint": "「データベースを読み込む」をクリックすると利用可能なデータベースを取得します。"
+    "loadDatabasesHint": "「データベースを読み込む」をクリックすると利用可能なデータベースを取得します。",
+    "iamAutoGenerateToken": "AWS CLI でトークンを自動生成する",
+    "iamAutoGenerateTokenHint": "接続時に `aws rds generate-db-auth-token` を実行し、トークンをメモリ内のみに保持します（キーチェーンには保存されません）。",
+    "iamPromptMfa": "接続時に MFA / OTP コードを入力する",
+    "iamPromptMfaHint": "接続時にプロンプトを表示し、入力したコードを標準入力経由で AWS CLI に渡します。",
+    "iamAutoTokenActiveHint": "パスワードは接続時に AWS CLI（`aws rds generate-db-auth-token`）で自動生成されます。",
+    "iamAutoTokenActiveMfaHint": "パスワードは接続時に AWS CLI で自動生成されます（MFA コードの入力が求められます）。",
+    "configureIamAuth": "IAM を設定"
   },
   "sshConnections": {
     "title": "SSH 接続",
@@ -4205,6 +4212,11 @@
         "start": "データベースに接続しています",
         "ok": "データベース接続が確立されました",
         "error": "データベース接続に失敗しました"
+      },
+      "iamToken": {
+        "start": "AWS RDS IAM 認証トークンを生成中",
+        "ok": "AWS RDS IAM 認証トークンの準備完了",
+        "error": "AWS RDS IAM 認証トークンの生成に失敗しました"
       }
     },
     "title": "接続テストのログ",
@@ -4596,5 +4608,13 @@
       "insufficientPrivilegesNotice": "現在のデータベース権限ではブロッキングチェーンのメタデータを取得できません。",
       "unavailableNotice": "このサーバーでは現在ブロッキングチェーンのメタデータを利用できません。"
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA 認証",
+    "description": "一時的な AWS RDS 認証トークンを生成するため、認証アプリの MFA / TOTP コードを入力してください。",
+    "codeLabel": "MFA / OTP コード",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "ローカルの AWS CLI に標準入力経由で直接渡されます。保存されることはありません。",
+    "submit": "認証"
   }
 }

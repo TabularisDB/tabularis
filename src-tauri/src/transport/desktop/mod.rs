@@ -383,6 +383,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::save_keybindings,
             commands::test_connection,
             commands::open_saved_connection,
+            commands::respond_iam_mfa_prompt,
             commands::list_databases,
             commands::save_connection,
             sqlite_database::create_sqlite_file,

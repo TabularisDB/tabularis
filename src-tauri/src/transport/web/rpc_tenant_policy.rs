@@ -210,7 +210,8 @@ fn connection_access(cmd: ConnectionRpcCommand) -> TenantAccess {
         | ConnectionRpcCommand::ListCredentialProfiles
         | ConnectionRpcCommand::CreateCredentialProfile
         | ConnectionRpcCommand::UpdateCredentialProfile
-        | ConnectionRpcCommand::DeleteCredentialProfile => TenantAccess::DenyFailClosed,
+        | ConnectionRpcCommand::DeleteCredentialProfile
+        | ConnectionRpcCommand::RespondIamMfaPrompt => TenantAccess::DenyFailClosed,
     }
 }
 

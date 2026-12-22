@@ -1893,7 +1893,14 @@
     "defaultDatabase": "預設資料庫",
     "defaultDatabaseHint": "新查詢標籤頁使用此資料庫。如果將其從選擇中移除，下一個已選資料庫將成為預設資料庫。",
     "selectDatabasesHint": "選擇要包含在此連線中的資料庫。",
-    "loadDatabasesHint": "點選“載入資料庫”以取得可用的資料庫。"
+    "loadDatabasesHint": "點選“載入資料庫”以取得可用的資料庫。",
+    "iamAutoGenerateToken": "透過 AWS CLI 自動產生權杖",
+    "iamAutoGenerateTokenHint": "連線時執行 `aws rds generate-db-auth-token`，權杖僅保存在記憶體中（不會寫入鑰匙圈）。",
+    "iamPromptMfa": "連線時提示輸入 MFA / OTP 驗證碼",
+    "iamPromptMfaHint": "連線時開啟輸入框，並透過 stdin 將驗證碼傳遞給 AWS CLI。",
+    "iamAutoTokenActiveHint": "密碼將在連線時透過 AWS CLI（`aws rds generate-db-auth-token`）自動產生。",
+    "iamAutoTokenActiveMfaHint": "密碼將在連線時透過 AWS CLI 自動產生（將提示輸入 MFA 驗證碼）。",
+    "configureIamAuth": "設定 IAM"
   },
   "sshConnections": {
     "title": "SSH 連線",
@@ -4222,6 +4229,11 @@
         "start": "正在連線資料庫",
         "ok": "資料庫連線已建立",
         "error": "資料庫連線失敗"
+      },
+      "iamToken": {
+        "start": "正在產生 AWS RDS IAM 驗證權杖",
+        "ok": "AWS RDS IAM 驗證權杖已就緒",
+        "error": "產生 AWS RDS IAM 驗證權杖失敗"
       }
     },
     "title": "連線測試日誌",
@@ -4635,5 +4647,13 @@
     "maxDateLabel": "{{column}} 最晚日期",
     "enumValuesLabel": "{{column}} 列舉值",
     "invalidIntegerRange": "欄位 {{column}} 的整數範圍不包含任何整數。"
+  },
+  "iamMfa": {
+    "title": "AWS MFA 驗證",
+    "description": "請輸入驗證器應用程式中的 MFA / TOTP 驗證碼以產生暫時 AWS RDS 驗證權杖。",
+    "codeLabel": "MFA / OTP 驗證碼",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "透過 stdin 直接傳遞給本機 AWS CLI，絕不會儲存。",
+    "submit": "驗證"
   }
 }

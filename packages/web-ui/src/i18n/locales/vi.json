@@ -1887,7 +1887,14 @@
     "defaultDatabase": "Cơ sở dữ liệu mặc định",
     "defaultDatabaseHint": "Các tab truy vấn mới dùng cơ sở dữ liệu này. Nếu bạn bỏ nó khỏi danh sách chọn, cơ sở dữ liệu được chọn tiếp theo sẽ thành mặc định.",
     "selectDatabasesHint": "Chọn các cơ sở dữ liệu đưa vào kết nối này.",
-    "loadDatabasesHint": "Bấm Tải danh sách cơ sở dữ liệu để lấy các cơ sở dữ liệu hiện có."
+    "loadDatabasesHint": "Bấm Tải danh sách cơ sở dữ liệu để lấy các cơ sở dữ liệu hiện có.",
+    "iamAutoGenerateToken": "Tự động tạo token qua AWS CLI",
+    "iamAutoGenerateTokenHint": "Chạy `aws rds generate-db-auth-token` khi kết nối và chỉ giữ token trong bộ nhớ (không bao giờ lưu vào keychain).",
+    "iamPromptMfa": "Yêu cầu mã MFA / OTP khi kết nối",
+    "iamPromptMfaHint": "Mở hộp thoại khi kết nối và truyền mã của bạn tới AWS CLI qua stdin.",
+    "iamAutoTokenActiveHint": "Mật khẩu được tự động tạo qua AWS CLI (`aws rds generate-db-auth-token`) khi kết nối.",
+    "iamAutoTokenActiveMfaHint": "Mật khẩu được tự động tạo qua AWS CLI khi kết nối (bạn sẽ được yêu cầu nhập mã MFA).",
+    "configureIamAuth": "Cấu hình IAM"
   },
   "sshConnections": {
     "title": "Kết nối SSH",
@@ -4255,6 +4262,11 @@
         "start": "Đang kết nối tới cơ sở dữ liệu",
         "ok": "Đã kết nối tới cơ sở dữ liệu",
         "error": "Kết nối cơ sở dữ liệu thất bại"
+      },
+      "iamToken": {
+        "start": "Đang tạo token xác thực AWS RDS IAM",
+        "ok": "Token xác thực AWS RDS IAM đã sẵn sàng",
+        "error": "Không thể tạo token xác thực AWS RDS IAM"
       }
     },
     "title": "Log kiểm tra kết nối",
@@ -4646,5 +4658,13 @@
       "insufficientPrivilegesNotice": "Không thể đọc siêu dữ liệu chuỗi chặn với quyền cơ sở dữ liệu hiện tại.",
       "unavailableNotice": "Siêu dữ liệu chuỗi chặn hiện không khả dụng trên máy chủ này."
     }
+  },
+  "iamMfa": {
+    "title": "Xác thực AWS MFA",
+    "description": "Nhập mã MFA / TOTP từ ứng dụng xác thực của bạn để tạo token xác thực AWS RDS tạm thời.",
+    "codeLabel": "Mã MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Được truyền trực tiếp tới AWS CLI cục bộ qua stdin. Không bao giờ được lưu.",
+    "submit": "Xác thực"
   }
 }

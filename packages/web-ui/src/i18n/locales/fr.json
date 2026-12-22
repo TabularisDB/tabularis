@@ -1907,7 +1907,14 @@
     "defaultDatabase": "Base de données par défaut",
     "defaultDatabaseHint": "Les nouveaux onglets de requête utilisent cette base de données. Si vous la retirez de la sélection, la suivante devient la base par défaut.",
     "selectDatabasesHint": "Sélectionnez les bases de données à inclure dans cette connexion.",
-    "loadDatabasesHint": "Cliquez sur Charger les bases de données pour récupérer celles disponibles."
+    "loadDatabasesHint": "Cliquez sur Charger les bases de données pour récupérer celles disponibles.",
+    "iamAutoGenerateToken": "Générer automatiquement le jeton via AWS CLI",
+    "iamAutoGenerateTokenHint": "Exécute `aws rds generate-db-auth-token` à la connexion et conserve le jeton uniquement en mémoire (jamais dans le trousseau).",
+    "iamPromptMfa": "Demander le code MFA / OTP à la connexion",
+    "iamPromptMfaHint": "Affiche une boîte de dialogue à la connexion et transmet le code à AWS CLI via stdin.",
+    "iamAutoTokenActiveHint": "Le mot de passe est généré automatiquement via AWS CLI (`aws rds generate-db-auth-token`) à la connexion.",
+    "iamAutoTokenActiveMfaHint": "Le mot de passe est généré automatiquement via AWS CLI à la connexion (un code MFA sera demandé).",
+    "configureIamAuth": "Configurer IAM"
   },
   "sshConnections": {
     "title": "Connexions SSH",
@@ -4301,6 +4308,11 @@
         "start": "Connexion à la base de données",
         "ok": "Connexion à la base de données établie",
         "error": "Échec de la connexion à la base de données"
+      },
+      "iamToken": {
+        "start": "Génération du jeton d'authentification AWS RDS IAM",
+        "ok": "Jeton AWS RDS IAM prêt",
+        "error": "Échec de la génération du jeton AWS RDS IAM"
       }
     },
     "title": "Journal du test de connexion",
@@ -4713,5 +4725,13 @@
       "insufficientPrivilegesNotice": "Les métadonnées de chaîne de blocage sont indisponibles avec les privilèges actuels.",
       "unavailableNotice": "Les métadonnées de chaîne de blocage sont actuellement indisponibles sur ce serveur."
     }
+  },
+  "iamMfa": {
+    "title": "Authentification AWS MFA",
+    "description": "Saisissez le code MFA / TOTP de votre application d'authentification pour générer un jeton temporaire AWS RDS.",
+    "codeLabel": "Code MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Transmis directement à AWS CLI locale via stdin. Jamais enregistré.",
+    "submit": "S'authentifier"
   }
 }
