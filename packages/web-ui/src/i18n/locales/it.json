@@ -1189,7 +1189,13 @@
       "removeProvider": "Rimuovi {{provider}}",
       "removingProvider": "Rimozione del provider…",
       "noExternalProviders": "Nessun provider esterno disponibile.",
-      "activeProviderRemoved": "Il provider attivo è stato rimosso. L’AI è stata disattivata. Attiva l’AI e seleziona un altro provider per continuare."
+      "activeProviderRemoved": "Il provider attivo è stato rimosso. L’AI è stata disattivata. Attiva l’AI e seleziona un altro provider per continuare.",
+      "connectionAccess": "Connessione salvata",
+      "connection": "Connessione {{provider}}",
+      "connectionPlaceholder": "Scegli una connessione",
+      "connectionHelp": "Le richieste AI usano le credenziali salvate con questa connessione.",
+      "noConnections": "Crea prima una connessione {{provider}}.",
+      "connectionNotReady": "Questa connessione non ha ancora credenziali AI. Aggiungile dalla connessione, poi selezionala di nuovo."
     },
     "updates": "Aggiornamenti",
     "openSourceLibraries": "Librerie Open Source",
@@ -2551,6 +2557,8 @@
     "paramValuePlaceholder": "Valore (es. 'testo' o 123)",
     "failedCreateRow": "Impossibile creare nuova riga: ",
     "failedProcessInsertions": "Impossibile processare gli inserimenti: ",
+    "joinEditsKept": "Alcune modifiche non sono state salvate e restano in sospeso: la loro tabella non è più scrivibile (la struttura è cambiata o non è stato possibile leggerla).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" è modificato con valori diversi nella stessa riga (la tabella compare più volte nel risultato). Modificalo in un solo punto.",
     "fieldRequired": "Questo campo è obbligatorio",
     "newNotebook": "Nuovo Notebook",
     "openSqlFile": "Apri file SQL…",

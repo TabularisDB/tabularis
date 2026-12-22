@@ -1704,7 +1704,16 @@ Execute a SQL query and return results.
 | `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
 | `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
 
-If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
+If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins; the host decides what is editable. It only does so for a result whose columns come from more than one table instance (two tables, or the same table under two aliases): a result whose reported origins all name one table instance, such as `SELECT o.id, o.total FROM orders o JOIN customers c ...`, stays read-only with no lock icons, because the join can repeat or drop that table's rows. For such a multi-table result it:
+
+- fetches the structure of each reported table with `get_columns`, and keeps a column read-only unless it is a real, non-generated column of that table;
+- edits a column only when the table's full primary key is also in the result; primary keys themselves stay read-only;
+- keeps views, CTEs and derived tables, `UNION`/`INTERSECT`/`EXCEPT` results, and tables outside the query's schema read-only (MySQL reports a CTE as its base table with the CTE name as `table_alias`, so the host checks the statement as well);
+- treats a table that appears twice in the query as ambiguous, and keeps its columns read-only, unless the driver reports `table_alias` for it;
+- keeps a cell read-only in a row where its table's primary key is `NULL` (a `LEFT JOIN` without a match);
+- writes through the normal `update_record` RPC, one call per table row and column (with `expected_values` when the driver declares `optimistic_concurrency`, as for a single table), and never inserts or deletes rows in such a result.
+
+Locked columns show a lock icon in the result header with the reason. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 
@@ -2745,6 +2754,21 @@ The legacy path — a pull request adding an entry to `plugins/registry.json` (f
 > **Note:** `min_tabularis_version` is specified per-release inside the `releases[]` array,
 > not at the root plugin level. This allows older Tabularis installs to install an older
 > compatible release even when a newer release requires a higher app version.
+
+### AI assistant of a cloud service
+
+If the service behind your driver has an AI gateway, declare `ai_assistant` in the
+manifest and Tabularis lists it in **Settings → AI** next to the other providers.
+It is installed, disabled and removed together with the driver. The user picks one
+of your plugin's saved connections, and the host reads the API key and the URL from
+its secrets, so nothing is typed twice. A plugin UI can preselect the connection by
+saving its id in the `ai_connection_id` plugin setting.
+
+The optional `response_method` names an extension method that turns a raw model
+reply into text. The host calls it with scope `ai-response` and neither connection
+parameters nor credentials. See
+[Assistants inside a driver plugin](./ai-assistants/README.md#assistants-inside-a-driver-plugin)
+for the contract.
 
 ### Connection-bound editor workspaces
 

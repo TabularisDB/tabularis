@@ -1161,7 +1161,13 @@
       "removeProvider": "Remover {{provider}}",
       "removingProvider": "Removendo provedor…",
       "noExternalProviders": "Nenhum provedor externo disponível.",
-      "activeProviderRemoved": "O provedor ativo foi removido. A IA foi desativada. Ative a IA e selecione outro provedor para continuar."
+      "activeProviderRemoved": "O provedor ativo foi removido. A IA foi desativada. Ative a IA e selecione outro provedor para continuar.",
+      "connectionAccess": "Conexão salva",
+      "connection": "Conexão {{provider}}",
+      "connectionPlaceholder": "Escolha uma conexão",
+      "connectionHelp": "As solicitações de IA usam as credenciais salvas com esta conexão.",
+      "noConnections": "Crie primeiro uma conexão {{provider}}.",
+      "connectionNotReady": "Esta conexão ainda não tem credenciais de IA. Adicione-as na conexão e escolha-a novamente."
     },
     "updates": "Atualizações",
     "openSourceLibraries": "Bibliotecas de Código Aberto",
@@ -2541,6 +2547,8 @@
     "paramValuePlaceholder": "Valor (ex.: 'texto' ou 123)",
     "failedCreateRow": "Falha ao criar nova linha: ",
     "failedProcessInsertions": "Falha ao processar inserções: ",
+    "joinEditsKept": "Algumas edições não foram salvas e continuam pendentes: a tabela delas não pode mais ser gravada (a estrutura mudou ou não pôde ser lida).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" foi editado com valores diferentes na mesma linha (a tabela aparece mais de uma vez no resultado). Edite em um só lugar.",
     "statementNotExplainable": "Este tipo de instrução não pode ser explicado.",
     "fieldRequired": "Este campo é obrigatório",
     "newNotebook": "Novo Notebook",

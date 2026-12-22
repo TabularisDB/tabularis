@@ -44,6 +44,9 @@ The host owns HTTP, credentials, proxies, prompts and timeouts. Packages contain
 JSON, optional `icon.svg`, README and license files; no plugin code executes.
 Bundled definitions can embed their icons as base64 SVG data URIs. External
 packages can use an HTTPS icon URL, as Gemini does with its repository asset.
+A model answer ends at the plugin call timeout (120 seconds unless the user
+changes it). A provider has 20 seconds to list its models; after that the last
+known list is used.
 
 ## API version 1 contract
 
@@ -63,7 +66,9 @@ prefix ending in `/`. Model segments are URL encoded; empty segments and `.` or
 `..` are rejected. A model cannot replace the origin, insert a query, or expose
 credentials. `append_path` avoids appending an already-present endpoint.
 
-Responses use JSON Pointers, such as `/choices/0/message/content`. A `select`
+Responses use JSON Pointers, such as `/choices/0/message/content`. When the
+pointer resolves to an array of typed content blocks instead of a string, the
+host joins the `text` blocks and ignores the others, such as reasoning. A `select`
 filter chooses the first matching block and `value_path` extracts its text.
 Anthropic skips thinking blocks by selecting `type: text`. Gemini skips parts
 with `thought: true`, and discovers only models supporting `generateContent`.
@@ -81,6 +86,51 @@ inputs, tool execution and arbitrary response transformations require an explici
 future contract extension. They must not be emulated with executable templates.
 Redirects are disabled; TLS verification and global/per-provider proxy policy
 remain host-owned. HTTP errors do not expose response bodies or credential URLs.
+
+## Assistants inside a driver plugin
+
+A driver or `cloud` plugin whose service has its own AI gateway can declare the
+same `ai_assistant` contract in its manifest. Users then get both with one
+install, and removing the plugin removes both. Disabling it hides the assistant.
+
+```json
+{
+  "id": "cloud-db",
+  "kind": "cloud",
+  "ai_assistant": {
+    "api_version": 1,
+    "authentication": "api-key",
+    "connection": {
+      "api_key": "CLOUD_AI_TOKEN",
+      "settings": {"base_url": "CLOUD_AI_URL"}
+    },
+    "response_method": "cloud_ai_response",
+    "generate": {"...": "same recipes as a package"},
+    "models": {"...": "same recipes as a package"}
+  }
+}
+```
+
+- `connection` is required. It names the [connection secrets](../PLUGIN_GUIDE.md)
+  that hold the API key and each `{{settings.field}}`. In Settings → AI the user
+  picks one of the plugin's saved connections instead of typing a key. The host
+  reads the secrets for each request and never copies them or sends them to the
+  UI. The plugin can preselect the connection by saving its id in its own
+  `ai_connection_id` setting. The endpoint must use HTTPS, except on the same
+  computer.
+- `response_method` is optional. When a service returns replies that the JSON
+  selectors cannot read, the host sends the raw reply to this extension method
+  and uses the string it returns. The request is
+  `{"method", "args": {"model", "response"}, "secrets": {}, "context": {"plugin_id", "scope": "ai-response"}}`:
+  no connection parameters and no credentials. An error or an empty string fails
+  the request with the plugin's message; there is no fallback to `response` or to
+  the next generation recipe.
+- The driver's `settings` stay driver settings. An assistant whose id belongs to
+  a built-in provider or an installed package is ignored.
+
+These two fields are rejected in standalone `ai-assistant` packages, which have
+no process and no connections. Older versions of Tabularis ignore `ai_assistant`
+in a driver manifest, so the driver keeps working there without the assistant.
 
 ## Build and publish
 
