@@ -1209,7 +1209,13 @@
       "removeProvider": "Eliminar {{provider}}",
       "removingProvider": "Eliminando proveedor…",
       "noExternalProviders": "No hay proveedores externos disponibles.",
-      "activeProviderRemoved": "Se ha eliminado el proveedor activo. La IA se ha desactivado. Activa la IA y selecciona otro proveedor para continuar."
+      "activeProviderRemoved": "Se ha eliminado el proveedor activo. La IA se ha desactivado. Activa la IA y selecciona otro proveedor para continuar.",
+      "connectionAccess": "Conexión guardada",
+      "connection": "Conexión de {{provider}}",
+      "connectionPlaceholder": "Elige una conexión",
+      "connectionHelp": "Las solicitudes de IA usan las credenciales guardadas con esta conexión.",
+      "noConnections": "Primero crea una conexión de {{provider}}.",
+      "connectionNotReady": "Esta conexión aún no tiene credenciales de IA. Añádelas desde la conexión y vuelve a elegirla."
     },
     "updates": "Actualizaciones",
     "openSourceLibraries": "Librerías Open Source",

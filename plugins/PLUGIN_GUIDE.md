@@ -2755,6 +2755,21 @@ The legacy path — a pull request adding an entry to `plugins/registry.json` (f
 > not at the root plugin level. This allows older Tabularis installs to install an older
 > compatible release even when a newer release requires a higher app version.
 
+### AI assistant of a cloud service
+
+If the service behind your driver has an AI gateway, declare `ai_assistant` in the
+manifest and Tabularis lists it in **Settings → AI** next to the other providers.
+It is installed, disabled and removed together with the driver. The user picks one
+of your plugin's saved connections, and the host reads the API key and the URL from
+its secrets, so nothing is typed twice. A plugin UI can preselect the connection by
+saving its id in the `ai_connection_id` plugin setting.
+
+The optional `response_method` names an extension method that turns a raw model
+reply into text. The host calls it with scope `ai-response` and neither connection
+parameters nor credentials. See
+[Assistants inside a driver plugin](./ai-assistants/README.md#assistants-inside-a-driver-plugin)
+for the contract.
+
 ### Connection-bound editor workspaces
 
 Account prerequisites and interactive sign-in setup can use

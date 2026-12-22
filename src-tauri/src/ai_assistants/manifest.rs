@@ -25,6 +25,21 @@ pub struct AssistantContract {
     pub direct: bool,
     pub generate: GenerationRecipe,
     pub models: ModelDiscovery,
+    /// Driver plugins only: where the credentials come from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<ConnectionCredentials>,
+    /// Driver plugins only: extension method that reads the text of a reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_method: Option<String>,
+}
+
+/// Names of the connection secrets that replace the API key and the settings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionCredentials {
+    pub api_key: String,
+    #[serde(default)]
+    pub settings: std::collections::HashMap<String, String>,
 }
 
 fn authorization_header() -> String {

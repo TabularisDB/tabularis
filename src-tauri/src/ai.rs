@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct AiGenerateRequest {
@@ -58,6 +58,9 @@ struct AiModelsCache {
 
 static MODEL_CACHE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Shorter than the default web deadline, so the other lists still arrive.
+const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 20 });
+
 fn get_cache_path(runtime: &RuntimeContext) -> std::path::PathBuf {
     runtime.paths.config_dir().join("ai_models_cache.json")
 }
@@ -79,11 +82,20 @@ fn load_cache_unlocked(runtime: &RuntimeContext) -> Option<AiModelsCache> {
     }
 }
 
-fn save_cache(runtime: &RuntimeContext, provider: &str, models: &[String]) {
+fn save_cache(
+    runtime: &RuntimeContext,
+    manifest: &crate::ai_assistants::AssistantManifest,
+    provider: &str,
+    models: &[String],
+) {
     // Network work has finished: merge only this provider into the latest cache.
     let _guard = MODEL_CACHE_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    // Checked under the lock, so an uninstall clears whatever is stored first.
+    if !is_current(runtime, manifest, provider) {
+        return;
+    }
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -119,9 +131,11 @@ pub(crate) fn invalidate_provider_models_cache(
     let Some(mut cache) = load_cache_unlocked(runtime) else {
         return Ok(());
     };
-    let had_models = cache.models.remove(provider).is_some();
-    let had_timestamp = cache.fetched_at.remove(provider).is_some();
-    if had_models || had_timestamp {
+    let entries = cache.models.len() + cache.fetched_at.len();
+    let other = |key: &str| key.split('/').next() != Some(provider);
+    cache.models.retain(|key, _| other(key));
+    cache.fetched_at.retain(|key, _| other(key));
+    if cache.models.len() + cache.fetched_at.len() != entries {
         persist_cache(runtime, &cache)?;
     }
     Ok(())
@@ -145,12 +159,48 @@ pub async fn get_models(
     cache: &CredentialCache,
     force_refresh: bool,
 ) -> Result<HashMap<String, Vec<String>>, String> {
-    let mut models = HashMap::new();
-    for manifest in crate::ai_assistants::list_installed(&runtime.paths.plugins_dir()) {
-        let available = get_provider_models(runtime, cache, &manifest, force_refresh).await;
-        models.insert(manifest.id, available);
+    let providers = crate::ai_assistants::list_available(runtime);
+    Ok(list_models(runtime, cache, providers, force_refresh).await)
+}
+
+/// Asks all providers at once, so a stalled gateway only affects its own list.
+pub(crate) async fn list_models(
+    runtime: &RuntimeContext,
+    cache: &CredentialCache,
+    providers: Vec<crate::ai_assistants::AssistantManifest>,
+    force_refresh: bool,
+) -> HashMap<String, Vec<String>> {
+    let lists = providers.into_iter().map(|manifest| async move {
+        let models = get_provider_models(runtime, cache, &manifest, force_refresh).await;
+        (manifest.id, models)
+    });
+    futures::future::join_all(lists).await.into_iter().collect()
+}
+
+/// Cache entry of a provider. A driver assistant has one per connection, because
+/// each connection can reach a different gateway.
+fn models_cache_key(
+    runtime: &RuntimeContext,
+    manifest: &crate::ai_assistants::AssistantManifest,
+) -> String {
+    let id = &manifest.id;
+    if manifest.ai_assistant.connection.is_none() {
+        return id.clone();
     }
-    Ok(models)
+    let connection = crate::ai_assistants::chosen_connection(runtime, id).unwrap_or_default();
+    format!("{id}/{connection}")
+}
+
+/// Whether a finished discovery may be stored. A driver can change connection,
+/// or be removed, while its gateway answers.
+fn is_current(
+    runtime: &RuntimeContext,
+    manifest: &crate::ai_assistants::AssistantManifest,
+    key: &str,
+) -> bool {
+    manifest.ai_assistant.connection.is_none()
+        || (crate::ai_assistants::find_available(runtime, &manifest.id).is_ok()
+            && models_cache_key(runtime, manifest) == key)
 }
 
 pub(crate) async fn get_provider_models(
@@ -160,6 +210,7 @@ pub(crate) async fn get_provider_models(
     force_refresh: bool,
 ) -> Vec<String> {
     // A forced refresh bypasses freshness, not the last successful fallback.
+    let key = models_cache_key(runtime, manifest);
     let previous = load_cache(runtime);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -167,45 +218,46 @@ pub(crate) async fn get_provider_models(
         .as_secs();
     let fetched = previous
         .as_ref()
-        .and_then(|entry| entry.fetched_at.get(&manifest.id).copied())
+        .and_then(|entry| entry.fetched_at.get(&key).copied())
         .unwrap_or(0);
     if !force_refresh
         && manifest.ai_assistant.models.cache_seconds > 0
         && now.saturating_sub(fetched) < manifest.ai_assistant.models.cache_seconds
     {
-        if let Some(cached) = previous
-            .as_ref()
-            .and_then(|entry| entry.models.get(&manifest.id))
-        {
+        if let Some(cached) = previous.as_ref().and_then(|entry| entry.models.get(&key)) {
             return cached.clone();
         }
     }
-    let refreshed = crate::ai_assistants::call(
-        runtime,
-        cache,
-        &manifest.id,
-        "list_models",
-        serde_json::Value::Null,
+    let refreshed = tokio::time::timeout(
+        MODEL_LIST_TIMEOUT,
+        crate::ai_assistants::call(
+            runtime,
+            cache,
+            &manifest.id,
+            "list_models",
+            serde_json::Value::Null,
+        ),
     )
     .await
+    .unwrap_or_else(|_| Err("AI model discovery timed out".into()))
     .and_then(|value| {
         serde_json::from_value::<Vec<String>>(value).map_err(|error| error.to_string())
     });
     match refreshed {
         Ok(available) => {
-            save_cache(runtime, &manifest.id, &available);
+            save_cache(runtime, manifest, &key, &available);
             available
         }
         Err(error) => {
             log::warn!("AI model discovery failed for {}: {error}", manifest.id);
             load_cache(runtime)
-                .and_then(|mut latest| latest.models.remove(&manifest.id))
+                .and_then(|mut latest| latest.models.remove(&key))
                 .unwrap_or_else(|| manifest.ai_assistant.default_models.clone())
         }
     }
 }
 
-async fn resolve_model(
+pub(crate) async fn resolve_model(
     runtime: &RuntimeContext,
     cache: &CredentialCache,
     provider: &str,
@@ -243,14 +295,15 @@ async fn resolve_model(
     {
         return Ok(model.clone());
     }
-    let manifest = crate::ai_assistants::read_manifest(&runtime.paths.plugins_dir(), provider)?;
+    let manifest = crate::ai_assistants::find_available(runtime, provider)?;
     if manifest.ai_assistant.require_explicit_model {
         return Err(format!(
             "Select a model for {} in Settings > AI.",
             manifest.name
         ));
     }
-    get_models(runtime,cache,false).await?.get(provider).and_then(|models| models.first()).cloned()
+    // Only the chosen provider is asked: another one may be slow or offline.
+    get_provider_models(runtime, cache, &manifest, false).await.into_iter().next()
         .ok_or_else(|| format!("No models available for AI provider '{provider}'. Check its installation and settings."))
 }
 

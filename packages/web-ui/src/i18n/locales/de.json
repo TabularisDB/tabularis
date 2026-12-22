@@ -1122,7 +1122,13 @@
       "removeProvider": "{{provider}} entfernen",
       "removingProvider": "Anbieter wird entfernt…",
       "noExternalProviders": "Keine externen Anbieter verfügbar.",
-      "activeProviderRemoved": "Der aktive Anbieter wurde entfernt. KI wurde deaktiviert. Aktiviere KI und wähle einen anderen Anbieter, um fortzufahren."
+      "activeProviderRemoved": "Der aktive Anbieter wurde entfernt. KI wurde deaktiviert. Aktiviere KI und wähle einen anderen Anbieter, um fortzufahren.",
+      "connectionAccess": "Gespeicherte Verbindung",
+      "connection": "{{provider}}-Verbindung",
+      "connectionPlaceholder": "Verbindung auswählen",
+      "connectionHelp": "KI-Anfragen verwenden die mit dieser Verbindung gespeicherten Zugangsdaten.",
+      "noConnections": "Erstellen Sie zuerst eine {{provider}}-Verbindung.",
+      "connectionNotReady": "Diese Verbindung hat noch keine KI-Zugangsdaten. Fügen Sie sie in der Verbindung hinzu und wählen Sie sie erneut aus."
     },
     "updates": "Updates",
     "openSourceLibraries": "Open-Source-Bibliotheken",

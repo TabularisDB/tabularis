@@ -1183,7 +1183,13 @@
       "removeProvider": "Remove {{provider}}",
       "removingProvider": "Removing provider…",
       "noExternalProviders": "No external providers are available.",
-      "activeProviderRemoved": "The active provider was removed. AI has been disabled. Enable AI and select another provider to continue."
+      "activeProviderRemoved": "The active provider was removed. AI has been disabled. Enable AI and select another provider to continue.",
+      "connectionAccess": "Saved connection",
+      "connection": "{{provider}} connection",
+      "connectionPlaceholder": "Choose a connection",
+      "connectionHelp": "AI requests use the credentials saved with this connection.",
+      "noConnections": "Create a {{provider}} connection first.",
+      "connectionNotReady": "This connection has no AI credentials yet. Add them from the connection, then choose it again."
     },
     "updates": "Updates",
     "openSourceLibraries": "Open Source Libraries",
