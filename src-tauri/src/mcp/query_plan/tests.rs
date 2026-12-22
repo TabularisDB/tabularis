@@ -23,15 +23,20 @@ async fn register_plugin(id: &str, explain: bool, calls: &Calls) {
     manifest.id = id.to_string();
     manifest.capabilities.explain = explain;
     manifest.capabilities.schemas = id == "schemas";
+    manifest.capabilities.read_only_queries = id == "protected";
     manifest.capabilities.sql_dialect = Some(SqlDialect::Sqlite);
     let driver = test_driver_with_manifest(manifest, move |rpc| {
         let field = |name: &str| rpc.params[name].clone();
-        log.lock().unwrap().push(json!([
-            rpc.method,
+        let mut call = vec![
+            json!(rpc.method),
             field("query"),
             field("analyze"),
-            field("schema")
-        ]));
+            field("schema"),
+        ];
+        if field("params")["read_only"] == true {
+            call.push(json!("read-only session"));
+        }
+        log.lock().unwrap().push(json!(call));
         if field("query")
             .as_str()
             .unwrap_or_default()
@@ -83,12 +88,22 @@ impl Client {
 
 /// Plays the approval dialog for the next request.
 fn decide(decision: &'static str, edited: Option<&'static str>) -> tokio::task::JoinHandle<()> {
+    decide_after(decision, edited, |_| {})
+}
+
+/// Runs `meanwhile` on the waiting request before it is decided.
+fn decide_after(
+    decision: &'static str,
+    edited: Option<&'static str>,
+    meanwhile: impl FnOnce(&ai_approval::PendingApproval) + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
     heartbeat::write_now().unwrap();
     tokio::spawn(async move {
         for _ in 0..200 {
             if let Some(pending) = ai_approval::list_pending().unwrap().into_iter().next() {
                 assert_eq!(pending.query_kind, "select");
                 assert!(pending.explain_plan.is_none());
+                meanwhile(&pending);
                 ai_approval::write_decision(&ai_approval::ApprovalDecision {
                     approval_id: pending.id,
                     decided_at: ai_activity::now_iso8601(),
@@ -120,7 +135,12 @@ async fn plans_one_read_and_never_runs_it() {
     }
 
     let calls = Calls::default();
-    for (id, explain) in [("plans", true), ("schemas", true), ("no-explain", false)] {
+    for (id, explain) in [
+        ("plans", true),
+        ("schemas", true),
+        ("protected", true),
+        ("no-explain", false),
+    ] {
         register_plugin(id, explain, &calls).await;
     }
     driver_registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
@@ -206,6 +226,25 @@ async fn plans_one_read_and_never_runs_it() {
     let (_, _, calls) = client.ask(in_schema).await;
     assert_eq!(calls, [json!(["explain_query", READ, false, "sales"])]);
 
+    // A driver that can refuse writes is asked to, unless the user opted out.
+    let (_, _, calls) = client.ask(ask("protected", READ)).await;
+    client.config.mcp_readonly_default = Some(false);
+    let protected = [json!([
+        "explain_query",
+        READ,
+        false,
+        null,
+        "read-only session"
+    ])];
+    assert_eq!(calls, protected);
+    let (_, _, calls) = client.ask(ask("opted-out", READ)).await;
+    assert_eq!(calls, [json!(["explain_query", READ, false, null])]);
+    // Nobody can opt out of the MCP read-only mode.
+    client.config.mcp_readonly_default = Some(true);
+    let (_, _, calls) = client.ask(ask("opted-out", READ)).await;
+    assert_eq!(calls, protected);
+    client.config.mcp_readonly_default = Some(false);
+
     // What the database says is passed on, and nothing else is tried.
     let (denied, _, calls) = client.ask(ask("plans", "SELECT * FROM secrets")).await;
     assert_eq!(
@@ -245,6 +284,49 @@ async fn approvals(client: &mut Client, request: &Value) {
         client.assert_refused(request.clone(), ONE_READ_ONLY).await;
         user.await.unwrap();
     }
+
+    // The user sees which schema an unqualified table is read from.
+    let user = decide_after("approve", None, |pending| {
+        assert_eq!(pending.schema.as_deref(), Some("sales"));
+    });
+    let in_schema = json!({ "connection_id": "schemas", "query": READ, "schema": "sales" });
+    let (_, _, calls) = client.ask(in_schema).await;
+    user.await.unwrap();
+    assert_eq!(calls, [json!(["explain_query", READ, false, "sales"])]);
+
+    // The MCP read-only mode was turned on while the request was waiting.
+    let user = decide_after("approve", None, |_| {
+        save_settings(json!({ "mcpReadonlyDefault": true }));
+    });
+    let opted_out = json!({ "connection_id": "opted-out", "query": READ });
+    let (_, _, calls) = client.ask(opted_out).await;
+    user.await.unwrap();
+    assert_eq!(
+        calls,
+        [json!([
+            "explain_query",
+            READ,
+            false,
+            null,
+            "read-only session"
+        ])]
+    );
+    save_settings(json!({}));
+
+    // The connection was saved as read-only while the request was waiting.
+    let path = paths::get_app_config_dir().join("connections.json");
+    let before = std::fs::read_to_string(&path).unwrap();
+    let mut connections: Value = serde_json::from_str(&before).unwrap();
+    connections[0]["params"]["read_only"] = json!(true);
+    let target = path.clone();
+    let user = decide_after("approve", None, move |_| {
+        std::fs::write(target, connections.to_string()).unwrap();
+    });
+    client
+        .assert_refused(request.clone(), READ_ONLY_CONNECTION)
+        .await;
+    user.await.unwrap();
+    std::fs::write(&path, before).unwrap();
 
     // The connection was hidden from MCP while the request was waiting.
     save_settings(json!({ "mcpDisabledConnections": ["plans"] }));
@@ -297,6 +379,8 @@ async fn run_in_isolated_storage() {
         ("hidden", "plans", false),
         ("saved-ro", "plans", true),
         ("schemas", "schemas", false),
+        ("protected", "protected", false),
+        ("opted-out", "protected", false),
         ("no-explain", "no-explain", false),
         ("sqlite", "sqlite", false),
     ]
@@ -309,6 +393,7 @@ async fn run_in_isolated_storage() {
                 driver: driver.to_string(),
                 database: DatabaseSelection::Single(database.to_string_lossy().into_owned()),
                 read_only,
+                mcp_skip_read_only_transaction: (id == "opted-out").then_some(true),
                 ..Default::default()
             }
         })

@@ -8,7 +8,7 @@ const ONE_READ_ONLY: &str = "explain_query accepts exactly one read statement, s
 const ESTIMATES_ONLY: &str = "explain_query only returns estimates and never runs the query. Remove 'analyze' and try again.";
 const UNSUPPORTED: &str = "This connection's driver does not support EXPLAIN.";
 /// Visual Explain refuses these connections too (`explain_query_plan`).
-const READ_ONLY_CONNECTION: &str = "explain_query is not available on a read-only connection, because drivers do not protect their EXPLAIN call there. Use run_query with the database's own EXPLAIN statement.";
+const READ_ONLY_CONNECTION: &str = "explain_query is not available on a read-only connection, like Visual Explain. Use run_query with the database's own EXPLAIN statement.";
 
 pub(super) async fn tool_explain_query(
     args: &serde_json::Map<String, Value>,
@@ -38,7 +38,7 @@ pub(super) async fn tool_explain_query(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    let (conn, params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    let (conn, mut params, driver) = resolve_db_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let capabilities = driver.manifest().capabilities.clone();
@@ -56,6 +56,12 @@ pub(super) async fn tool_explain_query(
             "The 'schema' parameter is not supported for this connection",
         ));
     }
+    // Planning can call stored functions, and on MySQL those can write. A session
+    // that refuses writes stops that. As in `run_query`, a connection can opt out,
+    // but not of the MCP read-only mode.
+    params.read_only = capabilities.read_only_queries
+        && (conn.params.mcp_skip_read_only_transaction != Some(true)
+            || config::is_connection_readonly(config, &conn.id));
     ensure_one_read(driver.as_ref(), &params, &query, audit).await?;
 
     let approval = query_approval(
@@ -66,11 +72,11 @@ pub(super) async fn tool_explain_query(
     if approval == QueryApproval::Required {
         approval::ensure_host_available(audit)?;
         // No plan in the request: fetching it is what the user decides about.
-        let pending =
-            approval::pending_request(&conn, database, &query, "select", session_id, (None, None));
+        let pending = ai_approval::PendingApproval {
+            schema: schema.map(str::to_string),
+            ..approval::pending_request(&conn, database, &query, "select", session_id, (None, None))
+        };
         let decision = approval::wait_for_approval(&pending, config, audit).await?;
-        let reloaded_config = config::load_trusted_config_from_disk().map_err(failed)?;
-        connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)?;
         if let Some(edited) = decision
             .edited_query
             .as_deref()
@@ -81,6 +87,15 @@ pub(super) async fn tool_explain_query(
             audit.query = Some(query.clone());
             ensure_one_read(driver.as_ref(), &params, &query, audit).await?;
         }
+        // The rules may have changed while the prompt was waiting. Checked last,
+        // because classifying an edited query can wait for a plugin.
+        let reloaded_config = config::load_trusted_config_from_disk().map_err(failed)?;
+        connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)?;
+        if find_connection(&conn.id)?.params.read_only {
+            return Err(failed(READ_ONLY_CONNECTION.to_string()));
+        }
+        params.read_only |= capabilities.read_only_queries
+            && config::is_connection_readonly(&reloaded_config, &conn.id);
     }
 
     let output = driver

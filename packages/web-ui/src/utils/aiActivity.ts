@@ -320,9 +320,10 @@ export function approvalEdit(
 
 /// Connection shown to the approver: `connection / database` when the MCP
 /// caller picked a database other than the connection's default, so a write
-/// can't land somewhere the approver didn't expect.
+/// can't land somewhere the approver didn't expect. A schema the caller picked
+/// for a query plan comes last.
 export function approvalConnectionLabel(p: PendingApproval): string {
-    return p.database ? `${p.connectionName} / ${p.database}` : p.connectionName;
+    return [p.connectionName, p.database, p.schema].filter(Boolean).join(' / ');
 }
 
 /// Connection an audit event ran against, as `connection / database` when the

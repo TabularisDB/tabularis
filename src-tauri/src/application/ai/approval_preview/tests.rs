@@ -116,6 +116,7 @@ impl Fixture {
                 connection_id: CONNECTION.to_string(),
                 connection_name: "Fixture".to_string(),
                 database: database.map(str::to_string),
+                schema: None,
                 query: REQUESTED.to_string(),
                 query_kind: "write".to_string(),
                 client_hint: None,

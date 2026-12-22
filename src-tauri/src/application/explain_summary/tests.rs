@@ -47,14 +47,15 @@ fn a_parsed_plugin_plan_drops_missing_metrics_and_runtime_numbers() {
         "root": {
             "id": "n0", "node_type": "Index Scan", "relation": "users", "startup_cost": null,
             "total_cost": 8.17, "plan_rows": 1, "actual_rows": 3, "actual_time_ms": 1.5,
-            "filter": null, "index_condition": "id = 42", "extra": {}, "children": []
+            "filter": null, "index_condition": "id = 42", "children": [],
+            "extra": { "Index Name": "users_pkey" }
         },
         "original_query": "SELECT 1", "raw_output": "long text"
     });
     assert_eq!(
         summarize(&ExplainQueryOutput::Plan { plan })["operations"],
-        json!([{ "depth": 0, "operation": "Index Scan", "relation": "users", "total_cost": 8.17,
-                 "estimated_rows": 1, "index_condition": "id = 42" }])
+        json!([{ "depth": 0, "operation": "Index Scan", "relation": "users", "index": "users_pkey",
+                 "total_cost": 8.17, "estimated_rows": 1, "index_condition": "id = 42" }])
     );
 }
 
@@ -144,7 +145,11 @@ fn long_plans_are_cut_and_say_so() {
     let many = summarize(&raw("sqlite-eqp-rows", json!(rows)));
     assert_eq!(many["truncated"], true);
     assert_eq!(many["operations"][0]["operation"], "SCAN t1");
-    assert!(many["operations"].to_string().len() < MAX_PLAN_BYTES + 5_000);
+    let size = many["operations"].to_string().len();
+    assert!(
+        size <= MAX_PLAN_BYTES && size > MAX_PLAN_BYTES - 100,
+        "{size}"
+    );
 }
 
 #[test]

@@ -84,10 +84,11 @@ impl Summary {
             operation.insert(name.to_string(), value);
         }
         let operation = Value::Object(operation);
-        self.bytes += operation.to_string().len();
+        // One more byte each for the comma, and one for the list's brackets.
+        self.bytes += operation.to_string().len() + 1;
         // Stop at the first operation that does not fit, so the list is always
         // the start of the plan and never a plan with holes.
-        self.full |= self.bytes > MAX_PLAN_BYTES;
+        self.full |= self.bytes >= MAX_PLAN_BYTES;
         if self.full {
             self.truncated = true;
         } else {
@@ -106,7 +107,12 @@ impl Summary {
             &[
                 ("operation", field("node_type", "Node Type")),
                 ("relation", field("relation", "Relation Name")),
-                ("index", &node["Index Name"]),
+                (
+                    "index",
+                    node["extra"]
+                        .get("Index Name")
+                        .unwrap_or(&node["Index Name"]),
+                ),
                 ("join_type", field("join_type", "Join Type")),
                 ("index_condition", field("index_condition", "Index Cond")),
                 ("join_condition", field("hash_condition", "Hash Cond")),

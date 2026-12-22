@@ -72,6 +72,7 @@ pub(super) fn pending_request(
         connection_id: conn.id.clone(),
         connection_name: conn.name.clone(),
         database: database.map(str::to_string),
+        schema: None,
         query: query.to_string(),
         query_kind: kind.to_string(),
         client_hint: ai_activity::get_client_hint(),
