@@ -31,6 +31,7 @@ mod keychain;
 mod output;
 pub mod preflight;
 pub mod protocol;
+mod result_pages;
 mod termination;
 use approval::{query_approval, QueryApproval};
 use cooldown::{DISABLE_CHECK_COOLDOWN, RELOAD_COOLDOWN};
@@ -38,6 +39,7 @@ use database_scope::apply_database_override;
 use keychain::{read_stored_secret, StoredSecret};
 use output::{OutputFormatError, ToolOutputFormat};
 use protocol::*;
+use result_pages::Paging;
 
 #[cfg(test)]
 mod connection_access_tests;
@@ -584,12 +586,14 @@ pub async fn run_mcp_server() {
 
                 match serde_json::from_str::<JsonRpcRequest>(&line) {
                     Ok(request) => {
+                        let paged_tool = result_pages::paged_tool(&request);
                         let response = handle_request(request).await;
                         if let Some(resp) = response {
                             let json = serde_json::to_string(&resp)
                                 .expect("serializing a JsonRpcResponse cannot fail");
                             // Log output to stderr
-                            eprintln!("[MCP] Sending: {}", json);
+                            let logged = result_pages::log_text(paged_tool, &resp, &json);
+                            eprintln!("[MCP] Sending: {}", logged);
                             // Stop cleanly if the client has gone away (BrokenPipe)
                             // rather than panicking the whole server.
                             if let Err(e) = stdout
@@ -614,6 +618,7 @@ pub async fn run_mcp_server() {
         }
     }
 
+    result_pages::release_all();
     eprintln!("[MCP] Shutting down, stopping tunnels");
     termination::stop_tunnels();
 }
@@ -669,6 +674,9 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
 }
 
 fn handle_initialize(params: Option<Value>) -> Result<Value, JsonRpcError> {
+    // A new session starts without the handles of the one before it.
+    result_pages::release_all();
+
     // Capture client name for the audit log session metadata. Best-effort:
     // if parsing fails we still complete the handshake.
     if let Some(p) = &params {
@@ -791,7 +799,7 @@ async fn handle_read_resource(
 
 fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
     let default_output_format = ToolOutputFormat::from_config(config).as_str();
-    let tools = vec![
+    let mut tools = vec![
         Tool {
             name: "list_connections".to_string(),
             description: Some("List all saved database connections".to_string()),
@@ -855,12 +863,14 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
                     "query": { "type": "string", "description": "The SQL query to execute" },
                     "database": { "type": "string", "description": "Database to use on a connection with several databases selected (optional, defaults to the first one)" },
                     "limit": { "type": "integer", "description": "Maximum number of rows to return (default: 100). If the query already contains a LIMIT clause smaller than this value, the query's LIMIT takes precedence." },
+                    "page_size": { "type": "integer", "minimum": 1, "maximum": result_pages::MAX_PAGE_ROWS, "description": format!("Return a read result in pages of this many rows (optional). The query runs once and keeps up to 'limit' rows (at most {}); if they don't fit on one page, the reply has a handle to read the others with {}.", result_pages::MAX_SNAPSHOT_ROWS, result_pages::FETCH_TOOL) },
                     "output_format": output_format_schema(default_output_format)
                 },
                 "required": ["connection_id", "query"]
             }),
         },
     ];
+    tools.extend(result_pages::tools(default_output_format));
 
     Ok(json!({
         "tools": tools
@@ -1005,6 +1015,16 @@ async fn dispatch_tool(
             let args = require_args(args)?;
             let format = requested_output_format(Some(args), config)?;
             tool_run_query(args, config, session_id, audit, format).await
+        }
+        result_pages::FETCH_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            result_pages::tool_fetch_result_page(args, config, audit, format)
+        }
+        result_pages::CLOSE_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            result_pages::tool_close_result(args, audit, format)
         }
         _ => Err(JsonRpcError {
             code: -32601,
@@ -1234,7 +1254,11 @@ async fn tool_run_query(
             data: None,
         })?;
 
-    let max_rows = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as u32;
+    let paging = Paging::from_arguments(args)?;
+    let max_rows = match &paging {
+        Some(paging) => paging.rows_to_read(),
+        None => args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as u32,
+    };
 
     audit.connection_id = Some(conn_id.to_string());
     audit.query = Some(query.to_string());
@@ -1244,6 +1268,12 @@ async fn tool_run_query(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
+    // Read before resolving, which adds secrets to the saved settings. An edit
+    // made from here on is noticed when the next page is fetched.
+    let paging = match paging {
+        Some(paging) => Some((paging, find_connection(conn_id)?.params)),
+        None => None,
+    };
     let (conn, db_params, driver) = resolve_db_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
     let capabilities = driver.manifest().capabilities.clone();
@@ -1280,6 +1310,10 @@ async fn tool_run_query(
             message: msg,
             data: None,
         });
+    }
+
+    if let Some((paging, _)) = &paging {
+        paging.ensure_read(kind)?;
     }
 
     let approval = query_approval(
@@ -1506,6 +1540,9 @@ async fn tool_run_query(
                 data: None,
             }
         })?;
+    if let Some((paging, _)) = &paging {
+        paging.ensure_read(effective_kind)?;
+    }
     let skip_read_only_transaction = conn.params.driver == "mysql"
         && conn.params.mcp_skip_read_only_transaction.unwrap_or(false)
         && effective_kind == "select";
@@ -1529,6 +1566,9 @@ async fn tool_run_query(
         data: None,
     })?;
 
+    if let Some((paging, saved)) = paging {
+        return paging.first_page(&conn, saved, database, result, audit, format);
+    }
     audit.rows = Some(result.rows.len());
 
     tool_result(&result, format)
