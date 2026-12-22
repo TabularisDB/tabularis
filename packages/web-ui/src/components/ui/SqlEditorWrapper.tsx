@@ -24,13 +24,15 @@ import {
     type Statement,
 } from '@/utils/sqlSplitter';
 import {
+    DEFAULT_SQL_FORMAT_PRESET,
     extractCteNamesAtOffset,
     extractSimpleFromTableNames,
     formatSqlWithStyle,
-    loadSqlFormatStylePrefs,
+    isSqlFormatPresetId,
     shouldInsertSemicolonsForSelection,
     type SqlFormatContext,
 } from '@/utils/sqlFormatStyles';
+import type {DriverCapabilities} from '@/types/plugins';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -64,6 +66,11 @@ import {
     isSameEditorCursorStatus,
     type EditorCursorStatus,
 } from '@/utils/editorCursorStatus';
+
+export interface SqlFormatMetadataOptions extends SqlDiagnosticsOptions {
+    /** Active driver capabilities used for dialect-accurate identifier quoting. */
+    capabilities?: DriverCapabilities | null;
+}
 
 interface SqlEditorWrapperProps {
     initialValue: string;
@@ -121,11 +128,12 @@ interface SqlEditorWrapperProps {
      */
     diagnostics?: SqlDiagnosticsOptions;
     /**
-     * Authoritative relation metadata resolver bound to the consumer's exact
-     * connection/database/schema target for Format SQL post-actions (star
-     * expansion and identifier qualification), independent of diagnostics.
+     * Authoritative relation metadata resolver and driver capabilities bound to
+     * the consumer's exact connection/database/schema target for Format SQL
+     * post-actions (star expansion and identifier qualification), independent of
+     * diagnostics.
      */
-    formatMetadata?: SqlDiagnosticsOptions;
+    formatMetadata?: SqlFormatMetadataOptions;
     /** Present only for the active SQL editor; absence cancels inline requests. */
     inlineCompletion?: AiInlineContext;
 }
@@ -773,31 +781,46 @@ const SqlEditorInternal = ({
                 const hasSelection = selection && !selection.isEmpty();
                 const sqlDialect = dialectRef.current;
                 const currentSettings = settingsRef.current;
-                const stylePrefs = loadSqlFormatStylePrefs();
+                const activePreset = isSqlFormatPresetId(currentSettings.formatterPreset)
+                    ? currentSettings.formatterPreset
+                    : DEFAULT_SQL_FORMAT_PRESET;
+                const postActions = {
+                    insertSemicolons: currentSettings.formatterInsertSemicolons === true,
+                    qualifyIdentifiers: currentSettings.formatterQualifyIdentifiers === true,
+                    expandStar: currentSettings.formatterExpandStar === true,
+                };
                 const fullText = model.getValue();
                 const selectedText = hasSelection ? model.getValueInRange(selection) : null;
                 const targetSql = selectedText ?? fullText;
                 const initialVersionId = model.getVersionId();
                 const metadataSourceAtStart = formatMetadataRef.current ?? diagnosticsRef.current;
+                const capabilitiesAtStart = formatMetadataRef.current?.capabilities ?? null;
                 const contextKeyAtStart = metadataSourceAtStart?.contextKey;
                 const enclosingCtes = hasSelection
                     ? extractCteNamesAtOffset(
                           fullText,
                           model.getOffsetAt(selection.getStartPosition()),
                           sqlDialect,
+                          capabilitiesAtStart,
                       )
                     : [];
 
                 let formatContext: SqlFormatContext | undefined =
-                    enclosingCtes.length > 0 ? {excludedCtes: enclosingCtes} : undefined;
+                    enclosingCtes.length > 0 || capabilitiesAtStart
+                        ? {
+                              ...(capabilitiesAtStart ? {capabilities: capabilitiesAtStart} : {}),
+                              ...(enclosingCtes.length > 0 ? {excludedCtes: enclosingCtes} : {}),
+                          }
+                        : undefined;
                 if (
                     metadataSourceAtStart?.resolveRelation &&
-                    (stylePrefs.postActions.expandStar || stylePrefs.postActions.qualifyIdentifiers)
+                    (postActions.expandStar || postActions.qualifyIdentifiers)
                 ) {
                     const tableNames = extractSimpleFromTableNames(
                         targetSql,
                         sqlDialect,
                         enclosingCtes,
+                        capabilitiesAtStart,
                     ).slice(0, 10);
                     if (tableNames.length > 0) {
                         const tableColumns: Record<string, string[]> = {};
@@ -836,7 +859,7 @@ const SqlEditorInternal = ({
                 }
 
                 const insertSemicolons =
-                    stylePrefs.postActions.insertSemicolons &&
+                    postActions.insertSemicolons &&
                     (!hasSelection ||
                         shouldInsertSemicolonsForSelection(
                             fullText,
@@ -846,18 +869,19 @@ const SqlEditorInternal = ({
                         ));
 
                 const styleConfig = {
-                    preset: stylePrefs.preset,
+                    preset: activePreset,
                     overrides: {
-                        keywordCase: currentSettings.formatterKeywordCase,
-                        indentStyle: currentSettings.formatterIndentStyle,
-                        tabWidth: currentSettings.formatterTabWidth,
-                        useTabs: currentSettings.formatterUseTabs,
-                        functionCase: currentSettings.formatterFunctionCase,
-                        linesBetweenQueries: currentSettings.formatterLinesBetweenQueries,
-                        denseOperators: currentSettings.formatterDenseOperators,
+                        keywordCase: currentSettings.formatterKeywordCase ?? undefined,
+                        indentStyle: currentSettings.formatterIndentStyle ?? undefined,
+                        tabWidth: currentSettings.formatterTabWidth ?? undefined,
+                        useTabs: currentSettings.formatterUseTabs ?? undefined,
+                        functionCase: currentSettings.formatterFunctionCase ?? undefined,
+                        linesBetweenQueries:
+                            currentSettings.formatterLinesBetweenQueries ?? undefined,
+                        denseOperators: currentSettings.formatterDenseOperators ?? undefined,
                     },
                     postActions: {
-                        ...stylePrefs.postActions,
+                        ...postActions,
                         insertSemicolons,
                     },
                     context: formatContext,

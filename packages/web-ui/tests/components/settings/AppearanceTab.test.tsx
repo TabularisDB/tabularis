@@ -74,18 +74,13 @@ vi.mock('@/components/settings/ResultColorsSection', () => ({
 }));
 
 import {AppearanceTab} from '@/components/settings/AppearanceTab';
-import {
-    exportSqlFormatStyleJson,
-    loadSqlFormatStylePrefs,
-    resetInMemorySqlFormatStylePrefs,
-    SQL_FORMAT_PRESETS,
-} from '@/utils/sqlFormatStyles';
+import {exportSqlFormatStyleJson, SQL_FORMAT_PRESETS} from '@/utils/sqlFormatStyles';
+import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 
 describe('AppearanceTab theme mode', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         localStorage.clear();
-        resetInMemorySqlFormatStylePrefs();
         themeSettings = {...themeSettings, followSystemTheme: false};
         loading = false;
         appearanceSettings = {};
@@ -353,14 +348,14 @@ describe('AppearanceTab theme mode', () => {
         await user.click(presetTrigger);
         await user.click(screen.getByRole('option', {name: 'settings.formatter_presetCompact'}));
 
+        expect(updateSetting).toHaveBeenCalledWith('formatterPreset', 'compact');
         expect(updateSetting).toHaveBeenCalledWith('formatterDenseOperators', true);
         expect(updateSetting).toHaveBeenCalledWith('formatterKeywordCase', 'lower');
-        expect(screen.getByTestId('sql-format-preview').textContent).toContain('select');
     });
 
-    it('toggles post-format semicolons and updates the live preview', async () => {
+    it('persists post-format semicolons in AppSettings and reflects it in the live preview', async () => {
         const user = userEvent.setup();
-        render(
+        const {rerender} = render(
             <MemoryRouter>
                 <AppearanceTab />
             </MemoryRouter>,
@@ -372,14 +367,22 @@ describe('AppearanceTab theme mode', () => {
         );
         const toggle = screen.getByRole('checkbox', {name: 'settings.formatter_insertSemicolons'});
         await user.click(toggle);
-        expect(toggle).toBeChecked();
+        expect(updateSetting).toHaveBeenCalledWith('formatterInsertSemicolons', true);
+
+        appearanceSettings = {formatterInsertSemicolons: true};
+        rerender(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
         expect(screen.getByTestId('sql-format-preview').textContent?.trimEnd().endsWith(';')).toBe(
             true,
         );
     });
 
-    it('reports an error and does not save style prefs when save_config persistence rejects on import', async () => {
-        vi.mocked(invoke).mockRejectedValueOnce(new Error('disk full'));
+    it('exports SQL format style via the platform downloadFile capability', async () => {
+        const platform = usePlatformCapabilities();
+        const downloadSpy = vi.spyOn(platform, 'downloadFile').mockResolvedValueOnce(true);
         const user = userEvent.setup();
         render(
             <MemoryRouter>
@@ -387,7 +390,19 @@ describe('AppearanceTab theme mode', () => {
             </MemoryRouter>,
         );
         await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        await user.click(screen.getByRole('button', {name: 'settings.formatter_exportStyle'}));
 
+        expect(downloadSpy).toHaveBeenCalledTimes(1);
+        const req = downloadSpy.mock.calls[0][0];
+        expect(req.fileName).toBe('tabularis-sql-format-style.json');
+        expect(req.mimeType).toBe('application/json');
+        const exported = JSON.parse(new TextDecoder().decode(req.contents));
+        expect(exported.preset).toBe('tabularis-default');
+        downloadSpy.mockRestore();
+    });
+
+    it('imports SQL format style via platform.chooseInputFile and reports persistence errors', async () => {
+        const platform = usePlatformCapabilities();
         const json = exportSqlFormatStyleJson({
             preset: 'compact',
             options: SQL_FORMAT_PRESETS.compact,
@@ -397,15 +412,28 @@ describe('AppearanceTab theme mode', () => {
                 expandStar: true,
             },
         });
-        const file = new File([json], 'style.json', {type: 'application/json'});
-        Object.defineProperty(file, 'text', {value: async () => json});
-        const input = screen.getByLabelText('settings.formatter_importStyle');
-        fireEvent.change(input, {target: {files: [file]}});
+        const chooseSpy = vi
+            .spyOn(platform, 'chooseInputFile')
+            .mockResolvedValueOnce({name: 'style.json', reference: 'ref-1'});
+        const readSpy = vi
+            .spyOn(platform, 'readInputFile')
+            .mockResolvedValueOnce(new TextEncoder().encode(json));
+        vi.mocked(invoke).mockRejectedValueOnce(new Error('disk full'));
+
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        await user.click(screen.getByRole('button', {name: 'settings.formatter_importStyle'}));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'settings.formatter_styleImportError',
         );
-        expect(loadSqlFormatStylePrefs().postActions.expandStar).toBe(false);
         expect(updateSetting).not.toHaveBeenCalled();
+        chooseSpy.mockRestore();
+        readSpy.mockRestore();
     });
 });

@@ -358,6 +358,10 @@ fn config_updates_merge_without_clobbering_other_user_preferences() {
             language: Some("en".to_string()),
             theme: Some("tabularis-dark".to_string()),
             formatter_tab_width: Some(2),
+            formatter_preset: Some("compact".to_string()),
+            formatter_insert_semicolons: Some(true),
+            formatter_qualify_identifiers: Some(false),
+            formatter_expand_star: Some(true),
             ..Default::default()
         },
     )
@@ -374,6 +378,10 @@ fn config_updates_merge_without_clobbering_other_user_preferences() {
     assert_eq!(config.language.as_deref(), Some("it"));
     assert_eq!(config.theme.as_deref(), Some("tabularis-dark"));
     assert_eq!(config.formatter_tab_width, Some(2));
+    assert_eq!(config.formatter_preset.as_deref(), Some("compact"));
+    assert_eq!(config.formatter_insert_semicolons, Some(true));
+    assert_eq!(config.formatter_qualify_identifiers, Some(false));
+    assert_eq!(config.formatter_expand_star, Some(true));
 }
 
 #[tokio::test]

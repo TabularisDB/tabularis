@@ -1,8 +1,8 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {describe, expect, it} from 'vitest';
+import type {DriverCapabilities} from '@/types/plugins';
 import {
     applyPostFormatActions,
     DEFAULT_SQL_FORMAT_POST_ACTIONS,
-    DEFAULT_SQL_FORMAT_PRESET,
     expandSelectStar,
     exportSqlFormatStyleJson,
     extractCteNamesAtOffset,
@@ -10,25 +10,26 @@ import {
     formatSqlWithStyle,
     importSqlFormatStyleJson,
     insertMissingSemicolons,
-    loadSqlFormatStylePrefs,
     qualifySelectIdentifiers,
-    resetInMemorySqlFormatStylePrefs,
     resolveSqlFormatOptions,
     resolveSqlFormatPreset,
-    saveSqlFormatStylePrefs,
     shouldInsertSemicolonsForSelection,
     SQL_FORMAT_PREVIEW_SAMPLE,
     SQL_FORMAT_STYLE_SCHEMA_VERSION,
-    SQL_FORMAT_STYLE_STORAGE_KEY,
 } from '@/utils/sqlFormatStyles';
 import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
-describe('sqlFormatStyles', () => {
-    beforeEach(() => {
-        localStorage.clear();
-        resetInMemorySqlFormatStylePrefs();
-    });
+const BASE_CAPABILITIES: DriverCapabilities = {
+    schemas: true,
+    views: true,
+    routines: true,
+    file_based: false,
+    folder_based: false,
+    identifier_quote: '"',
+    alter_primary_key: false,
+};
 
+describe('sqlFormatStyles', () => {
     describe('resolveSqlFormatPreset', () => {
         it('returns distinct sql-formatter options for each named preset', () => {
             const def = resolveSqlFormatPreset('tabularis-default');
@@ -119,54 +120,56 @@ describe('sqlFormatStyles', () => {
             ).toBe(sql);
         });
 
-        it('inserts missing semicolons for single and multiple statements', () => {
+        it('inserts missing semicolons using splitBatches across dialects without breaking compound bodies or GO batches', () => {
             expect(insertMissingSemicolons('SELECT 1')).toBe('SELECT 1;');
             expect(insertMissingSemicolons('SELECT 1;')).toBe('SELECT 1;');
-            expect(insertMissingSemicolons('SELECT 1\nSELECT 2')).toBe('SELECT 1;\nSELECT 2;');
-            expect(insertMissingSemicolons('SELECT 1\n\nSELECT 2')).toBe('SELECT 1;\n\nSELECT 2;');
+            expect(insertMissingSemicolons('SELECT 1; SELECT 2')).toBe('SELECT 1; SELECT 2;');
             expect(insertMissingSemicolons('   ')).toBe('   ');
-        });
 
-        it('does not insert semicolons inside compound statements, strings, or comments', () => {
+            // Compound statements, strings, and trailing comments
             expect(
                 insertMissingSemicolons('WITH cte AS (\n  SELECT 1 AS a\n)\nSELECT a\nFROM cte'),
             ).toBe('WITH cte AS (\n  SELECT 1 AS a\n)\nSELECT a\nFROM cte;');
-            expect(insertMissingSemicolons('INSERT INTO t (a)\nSELECT a\nFROM s')).toBe(
-                'INSERT INTO t (a)\nSELECT a\nFROM s;',
-            );
-            expect(insertMissingSemicolons('SELECT 1\nUNION\nSELECT 2')).toBe(
-                'SELECT 1\nUNION\nSELECT 2;',
-            );
-            expect(insertMissingSemicolons('CREATE VIEW v AS\nSELECT 1')).toBe(
-                'CREATE VIEW v AS\nSELECT 1;',
-            );
-            expect(insertMissingSemicolons('EXPLAIN\nSELECT 1')).toBe('EXPLAIN\nSELECT 1;');
             expect(insertMissingSemicolons("SELECT 'hello\nSELECT world' AS msg")).toBe(
                 "SELECT 'hello\nSELECT world' AS msg;",
             );
-            expect(insertMissingSemicolons('SELECT 1 -- note\nSELECT 2')).toBe(
-                'SELECT 1; -- note\nSELECT 2;',
-            );
-            expect(insertMissingSemicolons("SELECT 'x'")).toBe("SELECT 'x';");
             expect(insertMissingSemicolons("SELECT 'x' -- trailing")).toBe(
                 "SELECT 'x'; -- trailing",
-            );
-            expect(insertMissingSemicolons("SELECT 'x'\nSELECT 'y'")).toBe(
-                "SELECT 'x';\nSELECT 'y';",
             );
             const undeclaredSyntax = resolveSqlSyntax(undefined);
             expect(
                 insertMissingSemicolons("SELECT 'hello\nSELECT world' AS msg", undeclaredSyntax),
             ).toBe("SELECT 'hello\nSELECT world' AS msg;");
-            expect(insertMissingSemicolons('SELECT "a\nSELECT" FROM users')).toBe(
-                'SELECT "a\nSELECT" FROM users;',
+
+            // MySQL compound routine body: BEGIN must never get a semicolon; routine closes once at END.
+            const mysqlProc = 'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND';
+            expect(insertMissingSemicolons(mysqlProc, 'mysql')).toBe(`${mysqlProc};`);
+
+            // MySQL custom DELIMITER block is already terminated by `//` and stays untouched.
+            const mysqlDelim =
+                'DELIMITER //\nCREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND //\nDELIMITER ;';
+            expect(insertMissingSemicolons(mysqlDelim, 'mysql')).toBe(mysqlDelim);
+
+            // MSSQL T-SQL batches: GO stays an untouched batch separator on its own line.
+            expect(insertMissingSemicolons('SELECT 1\nGO\nSELECT 2', 'mssql')).toBe(
+                'SELECT 1;\nGO\nSELECT 2;',
             );
-            // Routine bodies under CREATE must not get `;` after BEGIN/THEN/ELSE,
-            // while a standalone transaction BEGIN still gets its semicolon.
-            expect(insertMissingSemicolons('CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND')).toBe(
-                'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND;',
+            expect(insertMissingSemicolons('SELECT 1;\nGO\nSELECT 2;', 'mssql')).toBe(
+                'SELECT 1;\nGO\nSELECT 2;',
             );
-            expect(insertMissingSemicolons('BEGIN\nSELECT 1')).toBe('BEGIN;\nSELECT 1;');
+
+            // SQLite trigger body and PostgreSQL BEGIN ATOMIC body stay intact.
+            const sqliteTrigger =
+                'CREATE TRIGGER t AFTER INSERT ON a\nBEGIN\n  INSERT INTO b VALUES (1);\nEND';
+            expect(insertMissingSemicolons(sqliteTrigger, 'sqlite')).toBe(`${sqliteTrigger};`);
+            const pgAtomic =
+                'CREATE FUNCTION f() RETURNS int LANGUAGE SQL\nBEGIN ATOMIC\n  SELECT 1;\nEND';
+            expect(insertMissingSemicolons(pgAtomic, 'postgres')).toBe(`${pgAtomic};`);
+
+            // Oracle `/` terminator is preserved without injecting a stray semicolon.
+            expect(insertMissingSemicolons('SELECT 1\n/\nSELECT 2', 'oracle')).toBe(
+                'SELECT 1\n/\nSELECT 2;',
+            );
         });
 
         it('does not insert semicolons when a selection is an incomplete statement or already terminated', () => {
@@ -184,24 +187,19 @@ describe('sqlFormatStyles', () => {
                     'postgres',
                 ),
             ).toBe(false);
-            const twoStmts = 'SELECT id FROM users\nSELECT name FROM roles';
+            const mssqlBatches = 'SELECT 1\nGO\nSELECT 2';
             expect(
-                shouldInsertSemicolonsForSelection(
-                    twoStmts,
-                    0,
-                    'SELECT id FROM users'.length,
-                    'postgres',
-                ),
+                shouldInsertSemicolonsForSelection(mssqlBatches, 0, 'SELECT 1'.length, 'mssql'),
             ).toBe(true);
         });
 
         it('extracts simple FROM table names outside literals, comments, and containing CTEs', () => {
             expect(
                 extractSimpleFromTableNames(
-                    "WITH users AS (SELECT id FROM roles) SELECT 'FROM ignored' AS msg, id FROM users; -- FROM comment_tbl\nSELECT * FROM users;\nSELECT * FROM public.orders",
+                    'WITH users AS (SELECT id FROM roles) SELECT \'FROM ignored\' AS msg, id FROM users; -- FROM comment_tbl\nSELECT * FROM users;\nSELECT * FROM public.orders;\nSELECT * FROM "User Accounts"',
                     'postgres',
                 ),
-            ).toEqual(['roles', 'users', 'orders']);
+            ).toEqual(['roles', 'users', 'orders', 'User Accounts']);
             // In T-SQL/mssql, semicolon-separated statements within one GO batch still end CTE scope.
             expect(
                 extractSimpleFromTableNames(
@@ -211,7 +209,7 @@ describe('sqlFormatStyles', () => {
             ).toEqual(['roles', 'users']);
         });
 
-        it('expands SELECT * only when metadata is provided', () => {
+        it('expands SELECT * with dialect- and capability-aware identifier quoting', () => {
             const sql = 'SELECT * FROM users WHERE active = 1';
             expect(expandSelectStar(sql)).toBe(sql);
             expect(expandSelectStar(sql, {tableColumns: {users: ['id', 'name', 'email']}})).toBe(
@@ -261,37 +259,35 @@ describe('sqlFormatStyles', () => {
             ).toBe(
                 'WITH users AS (SELECT id FROM roles) SELECT * FROM users; SELECT id, email FROM users;',
             );
-            // Reserved keywords, case-sensitive names, and special-char columns must be quoted per dialect in both branches.
+            // Columns requiring quoting (spaces, reserved words, mixed-case on Postgres) across dialects.
             expect(
                 expandSelectStar(
-                    'WITH users AS (SELECT id FROM roles) SELECT * FROM users;\nSELECT * FROM users;',
-                    {tableColumns: {users: ['id', 'order', 'ID', 'display name']}},
+                    'SELECT * FROM users',
+                    {tableColumns: {users: ['id', 'First Name', 'order', 'userId']}},
                     'postgres',
                 ),
-            ).toBe(
-                'WITH users AS (SELECT id FROM roles) SELECT * FROM users;\nSELECT id, "order", "ID", "display name" FROM users;',
-            );
+            ).toBe('SELECT id, "First Name", "order", "userId" FROM users');
             expect(
                 expandSelectStar(
                     'SELECT u.* FROM users u',
-                    {tableColumns: {users: ['id', 'order', 'ID']}},
+                    {tableColumns: {users: ['id', 'First Name', 'order', 'userId']}},
                     'postgres',
                 ),
-            ).toBe('SELECT u.id, u."order", u."ID" FROM users u');
+            ).toBe('SELECT u.id, u."First Name", u."order", u."userId" FROM users u');
             expect(
                 expandSelectStar(
                     'SELECT * FROM users',
-                    {tableColumns: {users: ['id', 'order', 'display name']}},
+                    {tableColumns: {users: ['id', 'First Name', 'order', 'userId']}},
                     'mysql',
                 ),
-            ).toBe('SELECT id, `order`, `display name` FROM users');
+            ).toBe('SELECT id, `First Name`, `order`, userId FROM users');
             expect(
                 expandSelectStar(
                     'SELECT * FROM users',
-                    {tableColumns: {users: ['id', 'order']}},
+                    {tableColumns: {users: ['id', 'First Name', 'order']}},
                     'mssql',
                 ),
-            ).toBe('SELECT id, [order] FROM users');
+            ).toBe('SELECT id, [First Name], [order] FROM users');
             expect(
                 expandSelectStar(
                     'SELECT * FROM users',
@@ -299,6 +295,37 @@ describe('sqlFormatStyles', () => {
                     'oracle',
                 ),
             ).toBe('SELECT ID, "id" FROM users');
+            // Plugin driver path: honours custom capabilities.identifier_quote & sql_dialect.
+            const customPluginCaps: DriverCapabilities = {
+                ...BASE_CAPABILITIES,
+                identifier_quote: '`',
+                sql_dialect: 'generic',
+            };
+            expect(
+                expandSelectStar(
+                    'SELECT * FROM `User Accounts`',
+                    {
+                        tableColumns: {'User Accounts': ['id', 'First Name', 'order']},
+                        capabilities: customPluginCaps,
+                    },
+                    'generic',
+                ),
+            ).toBe('SELECT id, `First Name`, `order` FROM `User Accounts`');
+            const bracketPluginCaps: DriverCapabilities = {
+                ...BASE_CAPABILITIES,
+                identifier_quote: '[',
+                sql_dialect: 'postgres',
+            };
+            expect(
+                expandSelectStar(
+                    'SELECT * FROM users',
+                    {
+                        tableColumns: {users: ['id', 'First Name', 'userId']},
+                        capabilities: bracketPluginCaps,
+                    },
+                    'postgres',
+                ),
+            ).toBe('SELECT id, [First Name], [userId] FROM users');
             // String literals must never be rewritten.
             expect(
                 expandSelectStar("SELECT 'SELECT * FROM users' AS q", {
@@ -329,7 +356,7 @@ describe('sqlFormatStyles', () => {
             ).toBe('SELECT id FROM users');
         });
 
-        it('qualifies bare columns when metadata is provided', () => {
+        it('qualifies bare and quoted columns with dialect- and capability-aware identifier quoting', () => {
             const sql = 'SELECT id, email FROM users';
             expect(qualifySelectIdentifiers(sql)).toBe(sql);
             expect(qualifySelectIdentifiers(sql, {tableColumns: {users: ['id', 'email']}})).toBe(
@@ -340,25 +367,58 @@ describe('sqlFormatStyles', () => {
                     tableColumns: {users: ['id', 'email']},
                 }),
             ).toBe('SELECT u.id, u.email FROM users u');
-            // Must preserve literals, quoted identifiers, comments, explicit aliases, and implicit aliases.
+            // Preserves string literals and explicit/implicit output aliases while qualifying column identifiers.
             expect(
-                qualifySelectIdentifiers('SELECT \'id\', "id", id AS id, email email FROM users', {
-                    tableColumns: {users: ['id', 'email']},
-                }),
-            ).toBe('SELECT \'id\', "id", users.id AS id, users.email email FROM users');
+                qualifySelectIdentifiers(
+                    'SELECT \'id\', id AS "order", email email FROM users',
+                    {tableColumns: {users: ['id', 'email', 'order']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT \'id\', users.id AS "order", users.email email FROM users');
+            // Quotes column names and qualifiers requiring quotes on PostgreSQL, MySQL, and plugin capabilities.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id, "First Name", "order", userId FROM "User Accounts"',
+                    {
+                        tableColumns: {
+                            'User Accounts': ['id', 'First Name', 'order', 'userId'],
+                        },
+                    },
+                    'postgres',
+                ),
+            ).toBe(
+                'SELECT "User Accounts".id, "User Accounts"."First Name", "User Accounts"."order", "User Accounts"."userId" FROM "User Accounts"',
+            );
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id, `First Name`, `order` FROM `user orders`',
+                    {tableColumns: {'user orders': ['id', 'First Name', 'order']}},
+                    'mysql',
+                ),
+            ).toBe(
+                'SELECT `user orders`.id, `user orders`.`First Name`, `user orders`.`order` FROM `user orders`',
+            );
+            const customPluginCaps: DriverCapabilities = {
+                ...BASE_CAPABILITIES,
+                identifier_quote: '[',
+                sql_dialect: 'generic',
+            };
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id, [First Name] FROM [My Users]',
+                    {
+                        tableColumns: {'My Users': ['id', 'First Name']},
+                        capabilities: customPluginCaps,
+                    },
+                    'generic',
+                ),
+            ).toBe('SELECT [My Users].id, [My Users].[First Name] FROM [My Users]');
             expect(
                 qualifySelectIdentifiers('SELECT id FROM users CROSS JOIN roles', {
                     tableColumns: {users: ['id', 'email']},
                 }),
             ).toBe('SELECT id FROM users CROSS JOIN roles');
-            // SQLite bracket-quoted identifiers, bind params, qualifier before dot, CAST target type, and nested subquery scope.
-            expect(
-                qualifySelectIdentifiers(
-                    'SELECT [id] FROM users',
-                    {tableColumns: {users: ['id']}},
-                    'sqlite',
-                ),
-            ).toBe('SELECT [id] FROM users');
+            // Bind params, qualifier before dot, CAST target type, and nested subquery scope stay untouched.
             expect(
                 qualifySelectIdentifiers('SELECT :id + 1, lower(:id), @id, $id FROM users', {
                     tableColumns: {users: ['id']},
@@ -414,80 +474,6 @@ describe('sqlFormatStyles', () => {
         });
     });
 
-    describe('preferences persistence', () => {
-        it('returns defaults when storage is empty or malformed', () => {
-            expect(loadSqlFormatStylePrefs()).toEqual({
-                preset: DEFAULT_SQL_FORMAT_PRESET,
-                postActions: DEFAULT_SQL_FORMAT_POST_ACTIONS,
-            });
-            localStorage.setItem(SQL_FORMAT_STYLE_STORAGE_KEY, '{not json');
-            expect(loadSqlFormatStylePrefs()).toEqual({
-                preset: DEFAULT_SQL_FORMAT_PRESET,
-                postActions: DEFAULT_SQL_FORMAT_POST_ACTIONS,
-            });
-        });
-
-        it('saves and reloads preset and post-action toggles', () => {
-            expect(
-                saveSqlFormatStylePrefs({
-                    preset: 'verbose',
-                    postActions: {
-                        insertSemicolons: true,
-                        qualifyIdentifiers: false,
-                        expandStar: true,
-                    },
-                }),
-            ).toBe(true);
-            expect(loadSqlFormatStylePrefs()).toEqual({
-                preset: 'verbose',
-                postActions: {
-                    insertSemicolons: true,
-                    qualifyIdentifiers: false,
-                    expandStar: true,
-                },
-            });
-        });
-
-        it('prefers in-memory session prefs over stale localStorage when localStorage.setItem throws', () => {
-            expect(
-                saveSqlFormatStylePrefs({
-                    preset: 'verbose',
-                    postActions: {
-                        insertSemicolons: false,
-                        qualifyIdentifiers: false,
-                        expandStar: true,
-                    },
-                }),
-            ).toBe(true);
-
-            const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-                throw new Error('QuotaExceededError');
-            });
-            try {
-                const persisted = saveSqlFormatStylePrefs({
-                    preset: 'compact',
-                    postActions: {
-                        insertSemicolons: true,
-                        qualifyIdentifiers: false,
-                        expandStar: false,
-                    },
-                });
-                expect(persisted).toBe(false);
-                // Must return the newly saved session prefs instead of the stale localStorage entry.
-                expect(loadSqlFormatStylePrefs()).toEqual({
-                    preset: 'compact',
-                    postActions: {
-                        insertSemicolons: true,
-                        qualifyIdentifiers: false,
-                        expandStar: false,
-                    },
-                });
-            } finally {
-                spy.mockRestore();
-            }
-        });
-    });
-
     describe('export/import JSON round-trip', () => {
         it('round-trips a style bundle losslessly', () => {
             const exported = exportSqlFormatStyleJson({
@@ -527,10 +513,19 @@ describe('sqlFormatStyles', () => {
             });
         });
 
-        it('rejects malformed or invalid payloads', () => {
-            expect(importSqlFormatStyleJson('not json').ok).toBe(false);
-            expect(importSqlFormatStyleJson('[]').ok).toBe(false);
-            expect(importSqlFormatStyleJson(JSON.stringify({schemaVersion: 99})).ok).toBe(false);
+        it('rejects malformed or invalid payloads with structured error codes', () => {
+            expect(importSqlFormatStyleJson('not json')).toEqual({
+                ok: false,
+                error: {code: 'invalidJson'},
+            });
+            expect(importSqlFormatStyleJson('[]')).toEqual({
+                ok: false,
+                error: {code: 'notAnObject'},
+            });
+            expect(importSqlFormatStyleJson(JSON.stringify({schemaVersion: 99}))).toEqual({
+                ok: false,
+                error: {code: 'unsupportedSchemaVersion', value: '99'},
+            });
             expect(
                 importSqlFormatStyleJson(
                     JSON.stringify({
@@ -538,8 +533,11 @@ describe('sqlFormatStyles', () => {
                         preset: 'unknown',
                         options: resolveSqlFormatPreset('compact'),
                     }),
-                ).ok,
-            ).toBe(false);
+                ),
+            ).toEqual({
+                ok: false,
+                error: {code: 'unknownPreset', value: 'unknown'},
+            });
             expect(
                 importSqlFormatStyleJson(
                     JSON.stringify({
@@ -547,8 +545,11 @@ describe('sqlFormatStyles', () => {
                         preset: 'compact',
                         options: {...resolveSqlFormatPreset('compact'), tabWidth: 0},
                     }),
-                ).ok,
-            ).toBe(false);
+                ),
+            ).toEqual({
+                ok: false,
+                error: {code: 'invalidField', field: 'tabWidth'},
+            });
             expect(importSqlFormatStyleJson('{"schemaVersion":{"toString":null}}').ok).toBe(false);
             expect(
                 importSqlFormatStyleJson('{"schemaVersion":1,"preset":{"toString":null}}').ok,

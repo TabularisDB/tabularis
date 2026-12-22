@@ -235,7 +235,7 @@ import type {
     ResultsSessionRequest,
     ResultsSessionSnapshot,
 } from '@/platform/secondaryWindowSessions';
-import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
+import {SqlEditorWrapper, type SqlFormatMetadataOptions} from '@/components/ui/SqlEditorWrapper';
 import {PluginWorkspaceView} from '@/components/plugins/PluginWorkspaceView';
 import {inlineSchema, inlineTables} from '@/utils/aiInlineCompletion';
 import {NotebookView} from '@/components/notebook/NotebookView';
@@ -245,7 +245,6 @@ import {supportsServerSessionBlockingChains} from '@/utils/blockingChains';
 import {supportsServerSessionCancel} from '@/utils/serverSessions';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
-import type {SqlDiagnosticsOptions} from '@/hooks/useSqlDiagnostics';
 import {getTableColumns} from '@/utils/autocomplete';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
 import type {OnMount, Monaco} from '@monaco-editor/react';
@@ -6355,7 +6354,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         enabled: !isNotebookTab && !isUsersTab && !isSessionsTab,
     });
 
-    const sqlFormatMetadata = useMemo<SqlDiagnosticsOptions | undefined>(() => {
+    const sqlFormatMetadata = useMemo<SqlFormatMetadataOptions | undefined>(() => {
         if (
             !activeConnectionId ||
             isNotebookTab ||
@@ -6372,6 +6371,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             : null;
         return {
             contextKey: JSON.stringify([activeConnectionId, database, schema]),
+            capabilities: activeCapabilities,
             resolveRelation: async ({name, schema: explicitSchema}) => {
                 const cols = await getTableColumns(
                     client,
