@@ -4691,7 +4691,7 @@
     "description": "Masukkan kode MFA / TOTP dari aplikasi autentikator Anda untuk membuat token autentikasi AWS RDS sementara.",
     "codeLabel": "Kode MFA / OTP",
     "codePlaceholder": "000000",
-    "ephemeralHint": "Diteruskan langsung ke AWS CLI lokal melalui stdin. Tidak pernah disimpan.",
+    "ephemeralHint": "Dikirim ke host Tabularis dan diteruskan ke AWS CLI melalui stdin. Tidak pernah disimpan.",
     "submit": "Autentikasi"
   }
 }

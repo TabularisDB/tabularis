@@ -7,7 +7,7 @@ import {IamMfaModal} from './IamMfaModal';
  * Mounted once at the App level so it appears over any active modal or page.
  */
 export function IamMfaGate() {
-    const {current, respond} = useIamMfaPrompt();
+    const {current, submitting, error, respond} = useIamMfaPrompt();
     if (!current) return null;
 
     return (
@@ -15,11 +15,13 @@ export function IamMfaGate() {
             key={current.id}
             isOpen
             request={current}
+            submitting={submitting}
+            error={error}
             onSubmit={(code) => {
-                respond(current.id, code).catch(() => {});
+                void respond(current.id, code);
             }}
             onClose={() => {
-                respond(current.id, null).catch(() => {});
+                void respond(current.id, null);
             }}
         />
     );

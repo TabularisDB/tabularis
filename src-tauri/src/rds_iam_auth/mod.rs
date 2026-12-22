@@ -37,11 +37,46 @@ use uuid::Uuid;
 /// Ephemeral in-memory store for auto-generated RDS IAM tokens.
 ///
 /// Keyed by `(session_id, connection_id)` so web sessions never share tokens,
-/// while desktop uses `(None, connection_id)`. Never persisted to disk or
-/// keychain; entries are cleared on disconnect, update, or delete.
+/// while desktop uses `(None, connection_id)`. Tracks per-key, per-connection,
+/// and per-session eviction epochs so an in-flight connect cannot publish a
+/// token after a concurrent disconnect, update, delete, or session cleanup.
+/// Never persisted to disk or keychain.
 #[derive(Default)]
 pub struct RdsIamTokenCache {
-    tokens: Mutex<HashMap<(Option<Uuid>, String), String>>,
+    state: Mutex<CacheState>,
+}
+
+#[derive(Default)]
+struct CacheState {
+    next_epoch: u64,
+    key_epochs: HashMap<(Option<Uuid>, String), u64>,
+    connection_epochs: HashMap<String, u64>,
+    session_epochs: HashMap<Uuid, u64>,
+    tokens: HashMap<(Option<Uuid>, String), String>,
+}
+
+impl CacheState {
+    fn bump(&mut self) -> u64 {
+        self.next_epoch = self.next_epoch.wrapping_add(1);
+        self.next_epoch
+    }
+
+    fn current_epoch(&self, session_id: Option<Uuid>, connection_id: &str) -> u64 {
+        let key_epoch = self
+            .key_epochs
+            .get(&(session_id, connection_id.to_string()))
+            .copied()
+            .unwrap_or(0);
+        let conn_epoch = self
+            .connection_epochs
+            .get(connection_id)
+            .copied()
+            .unwrap_or(0);
+        let sess_epoch = session_id
+            .and_then(|sid| self.session_epochs.get(&sid).copied())
+            .unwrap_or(0);
+        key_epoch.max(conn_epoch).max(sess_epoch)
+    }
 }
 
 static GLOBAL_TOKEN_CACHE: OnceLock<RdsIamTokenCache> = OnceLock::new();
@@ -51,35 +86,80 @@ pub fn global_cache() -> &'static RdsIamTokenCache {
 }
 
 impl RdsIamTokenCache {
-    pub fn set(&self, session_id: Option<Uuid>, connection_id: &str, token: String) {
-        self.tokens
+    /// Returns the current eviction epoch for `(session_id, connection_id)`.
+    /// Call before starting async token generation and pass the value to
+    /// [`Self::set_if_epoch`] to avoid publishing after a concurrent eviction.
+    pub fn epoch(&self, session_id: Option<Uuid>, connection_id: &str) -> u64 {
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .current_epoch(session_id, connection_id)
+    }
+
+    pub fn set(&self, session_id: Option<Uuid>, connection_id: &str, token: String) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .tokens
             .insert((session_id, connection_id.to_string()), token);
     }
 
+    /// Publishes `token` only if no eviction occurred for this key, connection,
+    /// or session since `expected_epoch` was read. Returns `true` if stored.
+    pub fn set_if_epoch(
+        &self,
+        session_id: Option<Uuid>,
+        connection_id: &str,
+        expected_epoch: u64,
+        token: String,
+    ) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.current_epoch(session_id, connection_id) != expected_epoch {
+            return false;
+        }
+        guard
+            .tokens
+            .insert((session_id, connection_id.to_string()), token);
+        true
+    }
+
     pub fn get(&self, session_id: Option<Uuid>, connection_id: &str) -> Option<String> {
-        self.tokens
+        self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .tokens
             .get(&(session_id, connection_id.to_string()))
             .cloned()
     }
 
     pub fn remove(&self, session_id: Option<Uuid>, connection_id: &str) {
-        self.tokens
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&(session_id, connection_id.to_string()));
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (session_id, connection_id.to_string());
+        guard.tokens.remove(&key);
+        let epoch = guard.bump();
+        guard.key_epochs.insert(key, epoch);
     }
 
     /// Evicts cached tokens for `connection_id` across every session (e.g.
     /// when a connection is updated or deleted).
     pub fn remove_all_sessions(&self, connection_id: &str) {
-        self.tokens
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|(_, id), _| id != connection_id);
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.tokens.retain(|(_, id), _| id != connection_id);
+        guard.key_epochs.retain(|(_, id), _| id != connection_id);
+        let epoch = guard.bump();
+        guard
+            .connection_epochs
+            .insert(connection_id.to_string(), epoch);
+    }
+
+    /// Evicts every cached token owned by a reclaimed web session.
+    pub fn remove_session(&self, session_id: Uuid) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.tokens.retain(|(sid, _), _| *sid != Some(session_id));
+        guard
+            .key_epochs
+            .retain(|(sid, _), _| *sid != Some(session_id));
+        let epoch = guard.bump();
+        guard.session_epochs.insert(session_id, epoch);
     }
 }
 

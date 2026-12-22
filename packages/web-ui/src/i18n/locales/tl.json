@@ -4613,7 +4613,7 @@
     "description": "Ilagay ang MFA / TOTP code mula sa iyong authenticator app upang makagawa ng pansamantalang AWS RDS auth token.",
     "codeLabel": "MFA / OTP Code",
     "codePlaceholder": "000000",
-    "ephemeralHint": "Direktang ipinapasa sa lokal na AWS CLI gamit ang stdin. Hindi kailanman sine-save.",
+    "ephemeralHint": "Ipinapadala sa Tabularis host at ipinapasa sa AWS CLI gamit ang stdin. Hindi kailanman sine-save.",
     "submit": "I-authenticate"
   }
 }

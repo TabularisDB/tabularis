@@ -4887,7 +4887,7 @@
     "description": "أدخل رمز MFA / TOTP من تطبيق المصادقة لإنشاء رمز مصادقة مؤقت لـ AWS RDS.",
     "codeLabel": "رمز MFA / OTP",
     "codePlaceholder": "000000",
-    "ephemeralHint": "يُمرّر مباشرة إلى AWS CLI المحلي عبر stdin ولا يُحفظ أبدًا.",
+    "ephemeralHint": "يُرسل إلى مضيف Tabularis ويُمرّر إلى AWS CLI عبر stdin ولا يُحفظ أبدًا.",
     "submit": "مصادقة"
   }
 }

@@ -180,19 +180,19 @@ pub(super) async fn authorize_saved_credentials(
         ),
         _ => (None, None),
     };
-    let (id, params) = match &*command {
+    let id = match &*command {
         ConnectionCommand::TestConnection { request }
         | ConnectionCommand::ListDatabases { request } => {
             let Some(id) = request.connection_id.as_deref() else {
                 return Ok(());
             };
-            (id, &request.params)
+            id.to_string()
         }
-        ConnectionCommand::UpdateConnection { id, params, .. } => (id.as_str(), params),
+        ConnectionCommand::UpdateConnection { id, .. } => id.clone(),
         _ => return Ok(()),
     };
     let Some(saved) = application
-        .connection_params_for_authorization(context.clone(), id)
+        .connection_params_for_authorization(context.clone(), &id)
         .await
         .map_err(InvocationError::Application)?
     else {
@@ -215,6 +215,27 @@ pub(super) async fn authorize_saved_credentials(
         return Err(InvocationError::Forbidden(
             READ_ONLY_TRANSACTION_REQUIRES_ADMIN,
         ));
+    }
+    let params = match command {
+        ConnectionCommand::TestConnection { request }
+        | ConnectionCommand::ListDatabases { request } => &mut request.params,
+        ConnectionCommand::UpdateConnection { params, .. } => params,
+        _ => return Ok(()),
+    };
+    // Non-admin forms omit admin-only IAM CLI settings; fill omitted fields
+    // from the saved record so name/metadata edits and tests preserve them
+    // while explicit differing values still fail the security_target check.
+    if params.iam_auto_generate_token.is_none() {
+        params.iam_auto_generate_token = saved.iam_auto_generate_token;
+    }
+    if params.iam_aws_profile.is_none() {
+        params.iam_aws_profile = saved.iam_aws_profile.clone();
+    }
+    if params.iam_aws_region.is_none() {
+        params.iam_aws_region = saved.iam_aws_region.clone();
+    }
+    if params.iam_prompt_mfa.is_none() {
+        params.iam_prompt_mfa = saved.iam_prompt_mfa;
     }
     // Replacing a password can leave older keychain entries behind, so bind the
     // saved identity even when this request supplies a replacement credential.

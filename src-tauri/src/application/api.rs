@@ -446,6 +446,7 @@ impl ApplicationApi for RuntimeApplicationApi {
 
     fn clear_session(&self, session_id: Uuid) {
         self.state.import_envelope_cache.clear_session(session_id);
+        crate::rds_iam_auth::global_cache().remove_session(session_id);
         queries::cancel_session_queries(&self.state.query_cancellation, session_id);
         super::query_sessions::clear_owner(session_id);
         crate::async_rt::spawn(super::routine_debug::release(Some(session_id), None));

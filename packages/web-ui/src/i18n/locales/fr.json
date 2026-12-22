@@ -4731,7 +4731,7 @@
     "description": "Saisissez le code MFA / TOTP de votre application d'authentification pour générer un jeton temporaire AWS RDS.",
     "codeLabel": "Code MFA / OTP",
     "codePlaceholder": "000000",
-    "ephemeralHint": "Transmis directement à AWS CLI locale via stdin. Jamais enregistré.",
+    "ephemeralHint": "Envoyé à l'hôte Tabularis et transmis à AWS CLI via stdin. Jamais enregistré.",
     "submit": "S'authentifier"
   }
 }

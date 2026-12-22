@@ -4732,7 +4732,7 @@
     "description": "Introduce el código MFA / TOTP de tu app de autenticación para generar un token temporal de AWS RDS.",
     "codeLabel": "Código MFA / OTP",
     "codePlaceholder": "000000",
-    "ephemeralHint": "Se envía directamente a AWS CLI local por stdin. Nunca se guarda.",
+    "ephemeralHint": "Se envía al host de Tabularis y se pasa a AWS CLI por stdin. Nunca se guarda.",
     "submit": "Autenticar"
   }
 }

@@ -93,15 +93,22 @@ pub fn request_mfa_code(
     }
 
     match rx.recv_timeout(timeout) {
-        Ok(Some(code)) => {
-            let trimmed = code.trim().to_string();
-            if trimmed.is_empty() {
-                Err("MFA code cannot be empty".to_string())
-            } else {
-                Ok(trimmed)
+        Ok(response) => {
+            // Broadcast dismissal so any other open desktop windows remove this
+            // prompt from their queues after one window submits or cancels.
+            let _ = emit(&events, session_id, DISMISS_EVENT, serde_json::json!(id));
+            match response {
+                Some(code) => {
+                    let trimmed = code.trim().to_string();
+                    if trimmed.is_empty() {
+                        Err("MFA code cannot be empty".to_string())
+                    } else {
+                        Ok(trimmed)
+                    }
+                }
+                None => Err(MFA_CANCELLED_ERROR.to_string()),
             }
         }
-        Ok(None) => Err(MFA_CANCELLED_ERROR.to_string()),
         Err(_) => {
             if pending_prompts()
                 .lock()

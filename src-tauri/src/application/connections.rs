@@ -261,7 +261,8 @@ pub async fn execute_for_principal(
             detect_json_in_text_columns,
             environment,
         } => {
-            let previous_driver = find_connection(&load_file(runtime)?, &id)?.params.driver;
+            let previous = find_connection(&load_file(runtime)?, &id)?;
+            let previous_driver = previous.params.driver.clone();
             let updated = update_connection(
                 runtime,
                 state,
@@ -273,6 +274,15 @@ pub async fn execute_for_principal(
                 detect_json_in_text_columns,
                 environment,
             )?;
+            if crate::rds_iam_auth::is_auto_generate_enabled(&previous.params)
+                || crate::rds_iam_auth::is_auto_generate_enabled(&updated.params)
+            {
+                crate::pool_manager::close_pools_for_connection_id(&previous_driver, &id).await;
+                if updated.params.driver != previous_driver {
+                    crate::pool_manager::close_pools_for_connection_id(&updated.params.driver, &id)
+                        .await;
+                }
+            }
             invalidate_connection_metadata(
                 runtime,
                 &id,
@@ -282,7 +292,14 @@ pub async fn execute_for_principal(
             json(updated)
         }
         ConnectionCommand::DeleteConnection { id } => {
+            let previous = find_connection(&load_file(runtime)?, &id).ok();
             delete_connection(runtime, state, &id)?;
+            if let Some(previous) = previous {
+                if crate::rds_iam_auth::is_auto_generate_enabled(&previous.params) {
+                    crate::pool_manager::close_pools_for_connection_id(&previous.params.driver, &id)
+                        .await;
+                }
+            }
             Ok(Value::Null)
         }
         ConnectionCommand::DuplicateConnection {
@@ -2524,6 +2541,15 @@ async fn test_connection_inner(
         )
     })?;
 
+    let iam_cache_epoch = if cache_iam_token {
+        request
+            .connection_id
+            .as_deref()
+            .map(|id| crate::rds_iam_auth::global_cache().epoch(session_id, id))
+    } else {
+        None
+    };
+
     let generated_iam_token = if crate::rds_iam_auth::is_auto_generate_enabled(&request.params) {
         let display_name = connection_display_name(runtime, &request, explicit_name);
         emit_test_progress(
@@ -2722,10 +2748,12 @@ async fn test_connection_inner(
         )
     })?;
     if cache_iam_token {
-        if let (Some(conn_id), Some(token)) =
-            (resolved.connection_id.as_deref(), generated_iam_token)
-        {
-            crate::rds_iam_auth::global_cache().set(session_id, conn_id, token);
+        if let (Some(conn_id), Some(token), Some(epoch)) = (
+            resolved.connection_id.as_deref(),
+            generated_iam_token,
+            iam_cache_epoch,
+        ) {
+            crate::rds_iam_auth::global_cache().set_if_epoch(session_id, conn_id, epoch, token);
         }
     }
     driver

@@ -4600,7 +4600,7 @@
     "description": "Gib den MFA-/TOTP-Code aus deiner Authenticator-App ein, um ein temporäres AWS-RDS-Auth-Token zu erzeugen.",
     "codeLabel": "MFA-/OTP-Code",
     "codePlaceholder": "000000",
-    "ephemeralHint": "Wird direkt per stdin an die lokale AWS CLI übergeben und niemals gespeichert.",
+    "ephemeralHint": "Wird an den Tabularis-Host gesendet und per stdin an die AWS CLI übergeben. Niemals gespeichert.",
     "submit": "Authentifizieren"
   }
 }

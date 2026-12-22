@@ -4531,7 +4531,7 @@
     "description": "请输入身份验证器应用中的 MFA / TOTP 验证码以生成临时 AWS RDS 认证令牌。",
     "codeLabel": "MFA / OTP 验证码",
     "codePlaceholder": "000000",
-    "ephemeralHint": "通过 stdin 直接传递给本地 AWS CLI，绝不会保存。",
+    "ephemeralHint": "发送到 Tabularis 主机并通过 stdin 传递给 AWS CLI，绝不会保存。",
     "submit": "验证"
   }
 }

@@ -116,6 +116,57 @@ fn token_cache_isolates_sessions_and_clears_all() {
     assert_eq!(cache.get(s2, "conn-1"), None);
 }
 
+#[test]
+fn token_cache_session_eviction_and_epoch_guard() {
+    let cache = RdsIamTokenCache::default();
+    let s1 = Uuid::new_v4();
+    let s2 = Uuid::new_v4();
+
+    // Epoch check prevents publishing after a concurrent disconnect/update/session clear.
+    let epoch_before_disconnect = cache.epoch(Some(s1), "conn-1");
+    cache.remove(Some(s1), "conn-1");
+    assert!(!cache.set_if_epoch(
+        Some(s1),
+        "conn-1",
+        epoch_before_disconnect,
+        "stale-after-disconnect".to_string()
+    ));
+    assert_eq!(cache.get(Some(s1), "conn-1"), None);
+
+    let epoch_before_update = cache.epoch(Some(s1), "conn-1");
+    cache.remove_all_sessions("conn-1");
+    assert!(!cache.set_if_epoch(
+        Some(s1),
+        "conn-1",
+        epoch_before_update,
+        "stale-after-update".to_string()
+    ));
+
+    let valid_epoch = cache.epoch(Some(s1), "conn-1");
+    assert!(cache.set_if_epoch(
+        Some(s1),
+        "conn-1",
+        valid_epoch,
+        "live-s1-c1".to_string()
+    ));
+    cache.set(Some(s1), "conn-2", "live-s1-c2".to_string());
+    cache.set(Some(s2), "conn-1", "live-s2-c1".to_string());
+    cache.set(None, "conn-1", "live-desktop".to_string());
+
+    let epoch_before_session_clear = cache.epoch(Some(s1), "conn-3");
+    cache.remove_session(s1);
+    assert_eq!(cache.get(Some(s1), "conn-1"), None);
+    assert_eq!(cache.get(Some(s1), "conn-2"), None);
+    assert!(!cache.set_if_epoch(
+        Some(s1),
+        "conn-3",
+        epoch_before_session_clear,
+        "stale-after-session-clear".to_string()
+    ));
+    assert_eq!(cache.get(Some(s2), "conn-1").as_deref(), Some("live-s2-c1"));
+    assert_eq!(cache.get(None, "conn-1").as_deref(), Some("live-desktop"));
+}
+
 #[cfg(unix)]
 #[test]
 fn run_token_command_reads_mfa_from_stdin_and_trims_newline() {
@@ -227,9 +278,15 @@ fn prompt_roundtrip_and_session_enforcement() {
     // Wrong session cannot answer another session's prompt.
     assert!(respond_mfa_prompt_for_session(wrong_session, request_id, Some("999999".into())).is_err());
 
-    // Correct session delivers the code.
+    // Correct session delivers the code and emits a dismiss event for any other windows.
     respond_mfa_prompt_for_session(session, request_id, Some(" 654321 ".into())).unwrap();
     assert_eq!(handle.join().unwrap().unwrap(), "654321");
+
+    let recorded = events.events.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[1].0, session);
+    assert_eq!(recorded[1].1, DISMISS_EVENT);
+    assert_eq!(recorded[1].2, serde_json::json!(request_id));
 }
 
 #[test]

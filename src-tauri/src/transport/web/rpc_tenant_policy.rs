@@ -185,6 +185,9 @@ fn connection_access(cmd: ConnectionRpcCommand) -> TenantAccess {
         | ConnectionRpcCommand::DisconnectConnection => {
             TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
         }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
+        }
         ConnectionRpcCommand::SetSelectedDatabases
         | ConnectionRpcCommand::SaveConnection
         | ConnectionRpcCommand::UpdateConnection
@@ -210,8 +213,7 @@ fn connection_access(cmd: ConnectionRpcCommand) -> TenantAccess {
         | ConnectionRpcCommand::ListCredentialProfiles
         | ConnectionRpcCommand::CreateCredentialProfile
         | ConnectionRpcCommand::UpdateCredentialProfile
-        | ConnectionRpcCommand::DeleteCredentialProfile
-        | ConnectionRpcCommand::RespondIamMfaPrompt => TenantAccess::DenyFailClosed,
+        | ConnectionRpcCommand::DeleteCredentialProfile => TenantAccess::DenyFailClosed,
     }
 }
 

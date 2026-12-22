@@ -3756,6 +3756,74 @@ async fn connection_policy_preserves_same_target_metadata_and_credentials_edits(
 }
 
 #[tokio::test]
+async fn connection_policy_preserves_omitted_saved_iam_settings_for_non_admins() {
+    let saved = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some("rds.example.com".into()),
+        port: Some(3306),
+        username: Some("iam_user".into()),
+        database: DatabaseSelection::Single("app".into()),
+        ssl_mode: Some("required".into()),
+        use_iam_auth: Some(true),
+        iam_auto_generate_token: Some(true),
+        iam_aws_profile: Some("rds".into()),
+        iam_aws_region: Some("eu-central-1".into()),
+        iam_prompt_mfa: Some(true),
+        ..Default::default()
+    };
+    let mut application = FixtureApplication::new(Duration::ZERO);
+    application.saved_params.insert("saved-iam".into(), saved);
+    let dispatcher = RpcDispatcher::new(Arc::new(application));
+
+    // Non-admin metadata edit omits admin-only iam_* fields: allowed and preserved.
+    let response = dispatch_json(
+        &dispatcher,
+        "update_connection",
+        serde_json::json!({
+            "id": "saved-iam",
+            "name": "Renamed RDS",
+            "params": {
+                "driver": "mysql",
+                "host": "rds.example.com",
+                "port": 3306,
+                "username": "iam_user",
+                "database": "app",
+                "ssl_mode": "required",
+                "use_iam_auth": true
+            }
+        }),
+        Some(Uuid::new_v4()),
+        AuthorizationLevel::Database,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Non-admin attempting to alter an iam_* field is rejected.
+    let rejected = dispatch_json(
+        &dispatcher,
+        "update_connection",
+        serde_json::json!({
+            "id": "saved-iam",
+            "name": "Renamed RDS",
+            "params": {
+                "driver": "mysql",
+                "host": "rds.example.com",
+                "port": 3306,
+                "username": "iam_user",
+                "database": "app",
+                "ssl_mode": "required",
+                "use_iam_auth": true,
+                "iam_aws_profile": "other"
+            }
+        }),
+        Some(Uuid::new_v4()),
+        AuthorizationLevel::Database,
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn connection_policy_tests_the_primary_database_of_a_saved_multiple_selection() {
     let mut application = FixtureApplication::new(Duration::ZERO);
     application.saved_params.insert(

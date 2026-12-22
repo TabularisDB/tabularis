@@ -79,4 +79,33 @@ describe('useIamMfaPrompt', () => {
         emitDismiss(11);
         expect(result.current.current).toBeNull();
     });
+
+    it('keeps the prompt retryable on transient delivery failure and clears terminal errors', async () => {
+        const {result} = renderHook(() => useIamMfaPrompt());
+        emitRequest({id: 21, connectionName: 'prod-mysql'});
+
+        invokeMock.mockRejectedValueOnce(new Error('Network offline'));
+        await act(async () => {
+            await result.current.respond(21, '123456');
+        });
+        expect(result.current.current?.id).toBe(21);
+        expect(result.current.error).toBe('Network offline');
+
+        // Retry succeeds and clears the prompt.
+        invokeMock.mockResolvedValueOnce(undefined);
+        await act(async () => {
+            await result.current.respond(21, '123456');
+        });
+        expect(result.current.current).toBeNull();
+        expect(result.current.error).toBeNull();
+
+        // Terminal backend error removes the stale prompt.
+        emitRequest({id: 22, connectionName: 'prod-mysql'});
+        invokeMock.mockRejectedValueOnce(new Error('MFA prompt is no longer pending'));
+        await act(async () => {
+            await result.current.respond(22, '654321');
+        });
+        expect(result.current.current).toBeNull();
+        expect(result.current.error).toBeNull();
+    });
 });

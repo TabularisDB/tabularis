@@ -4614,7 +4614,7 @@
     "description": "一時的な AWS RDS 認証トークンを生成するため、認証アプリの MFA / TOTP コードを入力してください。",
     "codeLabel": "MFA / OTP コード",
     "codePlaceholder": "000000",
-    "ephemeralHint": "ローカルの AWS CLI に標準入力経由で直接渡されます。保存されることはありません。",
+    "ephemeralHint": "Tabularis ホストに送信され、標準入力経由で AWS CLI に渡されます。保存されることはありません。",
     "submit": "認証"
   }
 }
