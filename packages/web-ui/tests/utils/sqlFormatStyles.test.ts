@@ -1,26 +1,31 @@
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
     applyPostFormatActions,
     DEFAULT_SQL_FORMAT_POST_ACTIONS,
     DEFAULT_SQL_FORMAT_PRESET,
     expandSelectStar,
     exportSqlFormatStyleJson,
+    extractSimpleFromTableNames,
     formatSqlWithStyle,
     importSqlFormatStyleJson,
     insertMissingSemicolons,
     loadSqlFormatStylePrefs,
     qualifySelectIdentifiers,
+    resetInMemorySqlFormatStylePrefs,
     resolveSqlFormatOptions,
     resolveSqlFormatPreset,
     saveSqlFormatStylePrefs,
+    shouldInsertSemicolonsForSelection,
     SQL_FORMAT_PREVIEW_SAMPLE,
     SQL_FORMAT_STYLE_SCHEMA_VERSION,
     SQL_FORMAT_STYLE_STORAGE_KEY,
 } from '@/utils/sqlFormatStyles';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 describe('sqlFormatStyles', () => {
     beforeEach(() => {
         localStorage.clear();
+        resetInMemorySqlFormatStylePrefs();
     });
 
     describe('resolveSqlFormatPreset', () => {
@@ -141,6 +146,52 @@ describe('sqlFormatStyles', () => {
             expect(insertMissingSemicolons('SELECT 1 -- note\nSELECT 2')).toBe(
                 'SELECT 1; -- note\nSELECT 2;',
             );
+            expect(insertMissingSemicolons("SELECT 'x'")).toBe("SELECT 'x';");
+            expect(insertMissingSemicolons("SELECT 'x' -- trailing")).toBe(
+                "SELECT 'x'; -- trailing",
+            );
+            expect(insertMissingSemicolons("SELECT 'x'\nSELECT 'y'")).toBe(
+                "SELECT 'x';\nSELECT 'y';",
+            );
+            const undeclaredSyntax = resolveSqlSyntax(undefined);
+            expect(
+                insertMissingSemicolons("SELECT 'hello\nSELECT world' AS msg", undeclaredSyntax),
+            ).toBe("SELECT 'hello\nSELECT world' AS msg;");
+        });
+
+        it('does not insert semicolons when a selection is an incomplete statement or already terminated', () => {
+            const full = 'SELECT id FROM users';
+            expect(
+                shouldInsertSemicolonsForSelection(full, 0, 'SELECT id'.length, 'postgres'),
+            ).toBe(false);
+            expect(shouldInsertSemicolonsForSelection(full, 0, full.length, 'postgres')).toBe(true);
+            const terminated = 'SELECT id FROM users; SELECT 2';
+            expect(
+                shouldInsertSemicolonsForSelection(
+                    terminated,
+                    0,
+                    'SELECT id FROM users'.length,
+                    'postgres',
+                ),
+            ).toBe(false);
+            const twoStmts = 'SELECT id FROM users\nSELECT name FROM roles';
+            expect(
+                shouldInsertSemicolonsForSelection(
+                    twoStmts,
+                    0,
+                    'SELECT id FROM users'.length,
+                    'postgres',
+                ),
+            ).toBe(true);
+        });
+
+        it('extracts simple FROM table names outside literals and comments', () => {
+            expect(
+                extractSimpleFromTableNames(
+                    "SELECT 'FROM ignored' AS msg, id FROM public.users -- FROM comment_tbl\nSELECT * FROM orders",
+                    'postgres',
+                ),
+            ).toEqual(['users', 'orders']);
         });
 
         it('expands SELECT * only when metadata is provided', () => {
@@ -154,6 +205,23 @@ describe('sqlFormatStyles', () => {
                     tableColumns: {users: ['id', 'email']},
                 }),
             ).toBe('SELECT u.id, u.email FROM users u');
+            // Multi-table joins and comma-joins must remain untouched for bare `*`.
+            expect(
+                expandSelectStar('SELECT * FROM users CROSS JOIN roles', {
+                    tableColumns: {users: ['id', 'email']},
+                }),
+            ).toBe('SELECT * FROM users CROSS JOIN roles');
+            expect(
+                expandSelectStar('SELECT * FROM users, roles', {
+                    tableColumns: {users: ['id', 'email']},
+                }),
+            ).toBe('SELECT * FROM users, roles');
+            // String literals must never be rewritten.
+            expect(
+                expandSelectStar("SELECT 'SELECT * FROM users' AS q", {
+                    tableColumns: {users: ['id', 'email']},
+                }),
+            ).toBe("SELECT 'SELECT * FROM users' AS q");
         });
 
         it('qualifies bare columns when metadata is provided', () => {
@@ -167,6 +235,17 @@ describe('sqlFormatStyles', () => {
                     tableColumns: {users: ['id', 'email']},
                 }),
             ).toBe('SELECT u.id, u.email FROM users u');
+            // Must preserve literals, quoted identifiers, comments, explicit aliases, and implicit aliases.
+            expect(
+                qualifySelectIdentifiers('SELECT \'id\', "id", id AS id, email email FROM users', {
+                    tableColumns: {users: ['id', 'email']},
+                }),
+            ).toBe('SELECT \'id\', "id", users.id AS id, users.email email FROM users');
+            expect(
+                qualifySelectIdentifiers('SELECT id FROM users CROSS JOIN roles', {
+                    tableColumns: {users: ['id', 'email']},
+                }),
+            ).toBe('SELECT id FROM users CROSS JOIN roles');
         });
 
         it('applies insertSemicolons inside formatSqlWithStyle only when enabled', () => {
@@ -198,14 +277,16 @@ describe('sqlFormatStyles', () => {
         });
 
         it('saves and reloads preset and post-action toggles', () => {
-            saveSqlFormatStylePrefs({
-                preset: 'verbose',
-                postActions: {
-                    insertSemicolons: true,
-                    qualifyIdentifiers: false,
-                    expandStar: true,
-                },
-            });
+            expect(
+                saveSqlFormatStylePrefs({
+                    preset: 'verbose',
+                    postActions: {
+                        insertSemicolons: true,
+                        qualifyIdentifiers: false,
+                        expandStar: true,
+                    },
+                }),
+            ).toBe(true);
             expect(loadSqlFormatStylePrefs()).toEqual({
                 preset: 'verbose',
                 postActions: {
@@ -214,6 +295,33 @@ describe('sqlFormatStyles', () => {
                     expandStar: true,
                 },
             });
+        });
+
+        it('returns false and keeps shared in-memory prefs when localStorage.setItem throws', () => {
+            const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+                throw new Error('QuotaExceededError');
+            });
+            try {
+                const persisted = saveSqlFormatStylePrefs({
+                    preset: 'compact',
+                    postActions: {
+                        insertSemicolons: true,
+                        qualifyIdentifiers: false,
+                        expandStar: false,
+                    },
+                });
+                expect(persisted).toBe(false);
+                expect(loadSqlFormatStylePrefs()).toEqual({
+                    preset: 'compact',
+                    postActions: {
+                        insertSemicolons: true,
+                        qualifyIdentifiers: false,
+                        expandStar: false,
+                    },
+                });
+            } finally {
+                spy.mockRestore();
+            }
         });
     });
 
@@ -277,6 +385,10 @@ describe('sqlFormatStyles', () => {
                         options: {...resolveSqlFormatPreset('compact'), tabWidth: 0},
                     }),
                 ).ok,
+            ).toBe(false);
+            expect(importSqlFormatStyleJson('{"schemaVersion":{"toString":null}}').ok).toBe(false);
+            expect(
+                importSqlFormatStyleJson('{"schemaVersion":1,"preset":{"toString":null}}').ok,
             ).toBe(false);
         });
     });

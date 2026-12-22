@@ -1,6 +1,12 @@
 import type {FormatOptionsWithLanguage} from 'sql-formatter';
 import {formatSql} from './sqlFormat';
-import {scanNonCodeSpans, type DialectInput} from './sqlSplitter';
+import {
+    findStatementAtOffset,
+    scanNonCodeSpans,
+    splitBatches,
+    type DialectInput,
+    type NonCodeSpan,
+} from './sqlSplitter';
 import type {SqlSyntax} from './sqlSyntax';
 
 export type SqlFormatPresetId = 'tabularis-default' | 'compact' | 'verbose';
@@ -100,6 +106,240 @@ const INDENT_STYLES = new Set<SqlFormatterOptions['indentStyle']>([
 ]);
 const PRESET_SET = new Set<string>(SQL_FORMAT_PRESET_IDS);
 
+const KNOWN_SPLITTER_DIALECTS = new Set<string>([
+    'postgres',
+    'mysql',
+    'mssql',
+    'sqlite',
+    'oracle',
+    'generic',
+]);
+
+// Shared in-memory fallback used only when `localStorage` is unavailable or rejects writes.
+let inMemoryStylePrefs: SqlFormatStylePrefs | null = null;
+
+function cloneStylePrefs(prefs: SqlFormatStylePrefs): SqlFormatStylePrefs {
+    return {
+        preset: prefs.preset,
+        postActions: {...prefs.postActions},
+    };
+}
+
+function normalizeStylePrefs(prefs: SqlFormatStylePrefs): SqlFormatStylePrefs {
+    return {
+        preset: isSqlFormatPresetId(prefs.preset) ? prefs.preset : DEFAULT_SQL_FORMAT_PRESET,
+        postActions: {
+            insertSemicolons: prefs.postActions.insertSemicolons === true,
+            qualifyIdentifiers: prefs.postActions.qualifyIdentifiers === true,
+            expandStar: prefs.postActions.expandStar === true,
+        },
+    };
+}
+
+/**
+ * Normalizes a dialect or resolved `SqlSyntax` so `scanNonCodeSpans` never
+ * degrades to an empty span list for undeclared/unknown dialects.
+ */
+function normalizeScanDialect(dialect?: DialectInput | SqlSyntax): DialectInput {
+    if (!dialect) return 'generic';
+    if (typeof dialect === 'object') {
+        if (!dialect.declared && dialect.dialect === undefined) {
+            return 'generic';
+        }
+        return dialect;
+    }
+    return KNOWN_SPLITTER_DIALECTS.has(dialect) ? dialect : 'generic';
+}
+
+function isCommentSpan(spanText: string): boolean {
+    return spanText.startsWith('--') || spanText.startsWith('/*') || spanText.startsWith('#');
+}
+
+function isMssqlDialect(dialect?: DialectInput | SqlSyntax): boolean {
+    if (!dialect) return false;
+    if (typeof dialect === 'string') return dialect === 'mssql';
+    return dialect.dialect === 'mssql';
+}
+
+/**
+ * Collects spans of comments, string literals, and quoted identifiers so regex
+ * and token rewrites never touch protected SQL regions.
+ */
+function buildProtectedSpans(sql: string, dialect?: DialectInput | SqlSyntax): NonCodeSpan[] {
+    const normDialect = normalizeScanDialect(dialect);
+    const nonCode = scanNonCodeSpans(sql, normDialect);
+    const quoted: NonCodeSpan[] = [];
+    const allowBrackets = isMssqlDialect(normDialect);
+
+    let spanIdx = 0;
+    let i = 0;
+    while (i < sql.length) {
+        if (spanIdx < nonCode.length && i >= nonCode[spanIdx].start) {
+            i = nonCode[spanIdx].end;
+            spanIdx += 1;
+            continue;
+        }
+        const ch = sql[i];
+        if (ch === '"' || ch === '`') {
+            const start = i;
+            i += 1;
+            while (i < sql.length) {
+                if (sql[i] === ch) {
+                    if (sql[i + 1] === ch) {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            quoted.push({start, end: i});
+            continue;
+        }
+        if (allowBrackets && ch === '[') {
+            const start = i;
+            i += 1;
+            while (i < sql.length) {
+                if (sql[i] === ']') {
+                    if (sql[i + 1] === ']') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            quoted.push({start, end: i});
+            continue;
+        }
+        i += 1;
+    }
+
+    if (quoted.length === 0) return nonCode;
+    return [...nonCode, ...quoted].sort((a, b) => a.start - b.start);
+}
+
+function isOffsetInSpans(offset: number, spans: readonly NonCodeSpan[]): boolean {
+    let lo = 0;
+    let hi = spans.length - 1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const span = spans[mid];
+        if (offset < span.start) {
+            hi = mid - 1;
+        } else if (offset >= span.end) {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
+
+function skipWhitespaceAndComments(
+    sql: string,
+    startOffset: number,
+    nonCodeSpans: readonly NonCodeSpan[],
+): number {
+    let i = startOffset;
+    while (i < sql.length) {
+        const ch = sql[i];
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+            i += 1;
+            continue;
+        }
+        const span = nonCodeSpans.find((s) => s.start <= i && i < s.end);
+        if (span && isCommentSpan(sql.slice(span.start, span.end))) {
+            i = span.end;
+            continue;
+        }
+        break;
+    }
+    return i;
+}
+
+const JOIN_START_KEYWORDS = new Set([
+    'JOIN',
+    'INNER',
+    'LEFT',
+    'RIGHT',
+    'FULL',
+    'CROSS',
+    'NATURAL',
+    'OUTER',
+    'STRAIGHT_JOIN',
+    'LATERAL',
+]);
+
+const POST_FROM_CLAUSE_KEYWORDS = new Set([
+    'WHERE',
+    'GROUP',
+    'ORDER',
+    'HAVING',
+    'LIMIT',
+    'OFFSET',
+    'FETCH',
+    'WINDOW',
+    'QUALIFY',
+    'UNION',
+    'INTERSECT',
+    'EXCEPT',
+    'FOR',
+    'INTO',
+    'RETURNING',
+    'ON',
+]);
+
+/**
+ * Verifies that nothing after a matched `FROM <table> [AS <alias>]` clause
+ * introduces additional source tables (comma-join or any `JOIN` form).
+ */
+function isSingleTableFromClause(
+    sql: string,
+    afterMatchOffset: number,
+    nonCodeSpans: readonly NonCodeSpan[],
+    aliasAlreadyCaptured: boolean,
+): boolean {
+    let pos = skipWhitespaceAndComments(sql, afterMatchOffset, nonCodeSpans);
+    if (pos >= sql.length) return true;
+    const ch = sql[pos];
+    if (ch === ';' || ch === ')') return true;
+    if (ch === ',') return false;
+
+    const readWord = (at: number): {word: string; end: number} | null => {
+        if (at >= sql.length || !/[A-Za-z_]/.test(sql[at])) return null;
+        let end = at + 1;
+        while (end < sql.length && /[\w$]/.test(sql[end])) end += 1;
+        return {word: sql.slice(at, end).toUpperCase(), end};
+    };
+
+    const first = readWord(pos);
+    if (!first) return true;
+    if (JOIN_START_KEYWORDS.has(first.word)) return false;
+    if (POST_FROM_CLAUSE_KEYWORDS.has(first.word)) return true;
+
+    // If the regex did not already consume an optional alias (e.g. `FROM users u ...`),
+    // inspect the token right after `AS <alias>` or `<alias>`.
+    if (!aliasAlreadyCaptured) {
+        pos = skipWhitespaceAndComments(sql, first.end, nonCodeSpans);
+        if (first.word === 'AS') {
+            const aliasWord = readWord(pos);
+            if (!aliasWord) return false;
+            pos = skipWhitespaceAndComments(sql, aliasWord.end, nonCodeSpans);
+        }
+        if (pos >= sql.length || sql[pos] === ';' || sql[pos] === ')') return true;
+        if (sql[pos] === ',') return false;
+        const next = readWord(pos);
+        if (!next) return true;
+        if (JOIN_START_KEYWORDS.has(next.word)) return false;
+        return POST_FROM_CLAUSE_KEYWORDS.has(next.word);
+    }
+
+    return false;
+}
+
 export function isSqlFormatPresetId(value: unknown): value is SqlFormatPresetId {
     return typeof value === 'string' && PRESET_SET.has(value);
 }
@@ -138,14 +378,17 @@ export function resolveSqlFormatOptions(
 }
 
 /**
- * Loads saved preset & post-action preferences from `localStorage`.
+ * Loads saved preset & post-action preferences from `localStorage` (falling back
+ * to shared in-memory preferences if persistence failed).
  * Always defaults post-actions to `false` when absent or malformed.
  */
 export function loadSqlFormatStylePrefs(): SqlFormatStylePrefs {
-    const fallback: SqlFormatStylePrefs = {
-        preset: DEFAULT_SQL_FORMAT_PRESET,
-        postActions: {...DEFAULT_SQL_FORMAT_POST_ACTIONS},
-    };
+    const fallback: SqlFormatStylePrefs = inMemoryStylePrefs
+        ? cloneStylePrefs(inMemoryStylePrefs)
+        : {
+              preset: DEFAULT_SQL_FORMAT_PRESET,
+              postActions: {...DEFAULT_SQL_FORMAT_POST_ACTIONS},
+          };
     if (typeof localStorage === 'undefined') {
         return fallback;
     }
@@ -171,28 +414,55 @@ export function loadSqlFormatStylePrefs(): SqlFormatStylePrefs {
 
 /**
  * Persists preset & post-action preferences to `localStorage`.
+ * Returns `true` when persisted to `localStorage`; returns `false` and retains
+ * a shared in-memory copy when storage is unavailable or rejects the write so
+ * the editor and settings stay in sync for the session.
  */
-export function saveSqlFormatStylePrefs(prefs: SqlFormatStylePrefs): void {
+export function saveSqlFormatStylePrefs(prefs: SqlFormatStylePrefs): boolean {
+    const normalized = normalizeStylePrefs(prefs);
     if (typeof localStorage === 'undefined') {
-        return;
+        inMemoryStylePrefs = cloneStylePrefs(normalized);
+        return false;
     }
     try {
-        localStorage.setItem(
-            SQL_FORMAT_STYLE_STORAGE_KEY,
-            JSON.stringify({
-                preset: isSqlFormatPresetId(prefs.preset)
-                    ? prefs.preset
-                    : DEFAULT_SQL_FORMAT_PRESET,
-                postActions: {
-                    insertSemicolons: prefs.postActions.insertSemicolons === true,
-                    qualifyIdentifiers: prefs.postActions.qualifyIdentifiers === true,
-                    expandStar: prefs.postActions.expandStar === true,
-                },
-            }),
-        );
+        localStorage.setItem(SQL_FORMAT_STYLE_STORAGE_KEY, JSON.stringify(normalized));
+        inMemoryStylePrefs = null;
+        return true;
     } catch {
-        // Ignore storage quota or private-mode errors.
+        inMemoryStylePrefs = cloneStylePrefs(normalized);
+        return false;
     }
+}
+
+/** Clears any in-memory fallback preferences (used by tests). */
+export function resetInMemorySqlFormatStylePrefs(): void {
+    inMemoryStylePrefs = null;
+}
+
+/**
+ * Extracts unqualified table names referenced in simple `FROM <table>` clauses
+ * outside string literals, comments, and quoted identifiers.
+ */
+export function extractSimpleFromTableNames(
+    sql: string,
+    dialect?: DialectInput | SqlSyntax,
+): string[] {
+    if (!sql.trim()) return [];
+    const protectedSpans = buildProtectedSpans(sql, dialect);
+    const seen = new Set<string>();
+    const names: string[] = [];
+    const regex = /\bFROM\s+(?:[A-Za-z_][\w$]*\.)?([A-Za-z_][\w$]*)/gi;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(sql)) !== null) {
+        if (isOffsetInSpans(match.index, protectedSpans)) continue;
+        const name = match[1];
+        const key = name.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            names.push(name);
+        }
+    }
+    return names;
 }
 
 function findTableColumns(
@@ -213,10 +483,19 @@ function findTableColumns(
 
 /**
  * Expands `SELECT *` (or `SELECT alias.*`) on simple single-table statements
- * when column metadata is provided. Leaves SQL unchanged when metadata is absent.
+ * when column metadata is provided. Skips string literals, comments, quoted
+ * identifiers, and multi-table `FROM` clauses (joins/comma-joins).
  */
-export function expandSelectStar(sql: string, context?: SqlFormatContext): string {
+export function expandSelectStar(
+    sql: string,
+    context?: SqlFormatContext,
+    dialect?: DialectInput | SqlSyntax,
+): string {
     if (!context?.tableColumns) return sql;
+    const normDialect = normalizeScanDialect(dialect);
+    const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
+    const protectedSpans = buildProtectedSpans(sql, normDialect);
+
     return sql.replace(
         /\b(SELECT\s+)(?:([A-Za-z_][\w$]*)\.\*)(\s+FROM\s+([A-Za-z_][\w$]*)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?)|\b(SELECT\s+)\*(\s+FROM\s+([A-Za-z_][\w$]*))/gi,
         (
@@ -229,14 +508,30 @@ export function expandSelectStar(sql: string, context?: SqlFormatContext): strin
             selectPrefixBare: string | undefined,
             fromClauseBare: string | undefined,
             tableBare: string | undefined,
+            offset: number,
         ) => {
+            if (isOffsetInSpans(offset, protectedSpans)) {
+                return match;
+            }
+            const afterMatch = offset + match.length;
+
             if (selectPrefixBare && fromClauseBare && tableBare) {
+                if (!isSingleTableFromClause(sql, afterMatch, nonCodeSpans, false)) {
+                    return match;
+                }
                 const cols = findTableColumns(tableBare, context.tableColumns);
                 if (!cols) return match;
                 return `${selectPrefixBare}${cols.join(', ')}${fromClauseBare}`;
             }
+
             if (selectPrefixAliased && starAlias && fromClauseAliased && tableAliased) {
-                const effectiveAlias = tableAlias ?? tableAliased;
+                const candidateAlias =
+                    tableAlias &&
+                    !JOIN_START_KEYWORDS.has(tableAlias.toUpperCase()) &&
+                    !POST_FROM_CLAUSE_KEYWORDS.has(tableAlias.toUpperCase())
+                        ? tableAlias
+                        : undefined;
+                const effectiveAlias = candidateAlias ?? tableAliased;
                 if (effectiveAlias.toLowerCase() !== starAlias.toLowerCase()) {
                     return match;
                 }
@@ -244,18 +539,202 @@ export function expandSelectStar(sql: string, context?: SqlFormatContext): strin
                 if (!cols) return match;
                 return `${selectPrefixAliased}${cols.map((c) => `${starAlias}.${c}`).join(', ')}${fromClauseAliased}`;
             }
+
             return match;
         },
     );
 }
 
+const PRE_EXPRESSION_KEYWORDS = new Set([
+    'AS',
+    'DISTINCT',
+    'ALL',
+    'CASE',
+    'WHEN',
+    'THEN',
+    'ELSE',
+    'AND',
+    'OR',
+    'NOT',
+    'IS',
+    'IN',
+    'LIKE',
+    'ILIKE',
+    'BETWEEN',
+    'OVER',
+    'FILTER',
+    'COLLATE',
+    'ESCAPE',
+    'CAST',
+    'NULLS',
+    'ASC',
+    'DESC',
+]);
+
+interface SelectToken {
+    kind: 'word' | 'protected' | 'openParen' | 'closeParen' | 'operator' | 'other';
+    start: number;
+    end: number;
+    text: string;
+    parenDepth: number;
+}
+
+function qualifySingleProjectionItem(
+    item: string,
+    itemBaseOffset: number,
+    protectedSpans: readonly NonCodeSpan[],
+    colSet: ReadonlySet<string>,
+    qualifier: string,
+): string {
+    const tokens: SelectToken[] = [];
+    let i = 0;
+    let parenDepth = 0;
+
+    while (i < item.length) {
+        const abs = itemBaseOffset + i;
+        const pSpan = protectedSpans.find((s) => s.start <= abs && abs < s.end);
+        if (pSpan) {
+            const relEnd = Math.min(item.length, pSpan.end - itemBaseOffset);
+            const spanText = item.slice(i, relEnd);
+            if (!isCommentSpan(spanText)) {
+                tokens.push({
+                    kind: 'protected',
+                    start: i,
+                    end: relEnd,
+                    text: spanText,
+                    parenDepth,
+                });
+            }
+            i = relEnd;
+            continue;
+        }
+
+        const ch = item[i];
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+            i += 1;
+            continue;
+        }
+        if (ch === '(') {
+            tokens.push({kind: 'openParen', start: i, end: i + 1, text: '(', parenDepth});
+            parenDepth += 1;
+            i += 1;
+            continue;
+        }
+        if (ch === ')') {
+            if (parenDepth > 0) parenDepth -= 1;
+            tokens.push({kind: 'closeParen', start: i, end: i + 1, text: ')', parenDepth});
+            i += 1;
+            continue;
+        }
+        if (ch === ':' && item[i + 1] === ':') {
+            tokens.push({kind: 'operator', start: i, end: i + 2, text: '::', parenDepth});
+            i += 2;
+            continue;
+        }
+        if (/[A-Za-z_]/.test(ch)) {
+            const start = i;
+            i += 1;
+            while (i < item.length && /[\w$]/.test(item[i])) i += 1;
+            tokens.push({
+                kind: 'word',
+                start,
+                end: i,
+                text: item.slice(start, i),
+                parenDepth,
+            });
+            continue;
+        }
+        if (/[+\-*/%=<>!~&|^.,]/.test(ch)) {
+            tokens.push({kind: 'operator', start: i, end: i + 1, text: ch, parenDepth});
+            i += 1;
+            continue;
+        }
+        const start = i;
+        i += 1;
+        while (
+            i < item.length &&
+            !/[\s()+\-*/%=<>!~&|^.,:A-Za-z_'"`]/.test(item[i]) &&
+            !isOffsetInSpans(itemBaseOffset + i, protectedSpans)
+        ) {
+            i += 1;
+        }
+        tokens.push({
+            kind: 'other',
+            start,
+            end: i,
+            text: item.slice(start, i),
+            parenDepth,
+        });
+    }
+
+    if (tokens.length === 0) return item;
+
+    const aliasTokenIndices = new Set<number>();
+    for (let idx = 0; idx < tokens.length; idx += 1) {
+        const tok = tokens[idx];
+        if (tok.kind !== 'word' || tok.parenDepth !== 0) continue;
+        const prev = idx > 0 ? tokens[idx - 1] : undefined;
+        // Explicit `AS <alias>`
+        if (prev && prev.kind === 'word' && prev.text.toUpperCase() === 'AS') {
+            aliasTokenIndices.add(idx);
+            continue;
+        }
+        // Implicit trailing alias (`SELECT id alias`, `SELECT u.id alias`, `SELECT count(*) alias`, `SELECT 'x' alias`)
+        if (idx === tokens.length - 1 && prev) {
+            const prevIsOperator = prev.kind === 'operator' || prev.kind === 'openParen';
+            const prevIsPreExprKeyword =
+                prev.kind === 'word' && PRE_EXPRESSION_KEYWORDS.has(prev.text.toUpperCase());
+            if (!prevIsOperator && !prevIsPreExprKeyword) {
+                aliasTokenIndices.add(idx);
+            }
+        }
+    }
+
+    const replacements: Array<{start: number; end: number; value: string}> = [];
+    for (let idx = 0; idx < tokens.length; idx += 1) {
+        const tok = tokens[idx];
+        if (tok.kind !== 'word') continue;
+        if (aliasTokenIndices.has(idx)) continue;
+        if (!colSet.has(tok.text.toLowerCase())) continue;
+
+        const prev = idx > 0 ? tokens[idx - 1] : undefined;
+        const next = idx + 1 < tokens.length ? tokens[idx + 1] : undefined;
+        // Skip already-qualified (`u.id`), type casts (`id::text`), and function calls (`id(...)`)
+        if (prev && (prev.text === '.' || prev.text === '::')) continue;
+        if (next && next.kind === 'openParen') continue;
+
+        replacements.push({
+            start: tok.start,
+            end: tok.end,
+            value: `${qualifier}.${tok.text}`,
+        });
+    }
+
+    if (replacements.length === 0) return item;
+    let out = item;
+    for (let r = replacements.length - 1; r >= 0; r -= 1) {
+        const rep = replacements[r];
+        out = `${out.slice(0, rep.start)}${rep.value}${out.slice(rep.end)}`;
+    }
+    return out;
+}
+
 /**
  * Qualifies bare column names in simple single-table `SELECT ... FROM table`
- * statements when column metadata is provided. Already-qualified columns and
- * unknown metadata are left untouched.
+ * statements when column metadata is provided. Leaves literals, comments,
+ * quoted identifiers, output aliases, already-qualified columns, multi-table
+ * joins, and unknown metadata untouched.
  */
-export function qualifySelectIdentifiers(sql: string, context?: SqlFormatContext): string {
+export function qualifySelectIdentifiers(
+    sql: string,
+    context?: SqlFormatContext,
+    dialect?: DialectInput | SqlSyntax,
+): string {
     if (!context?.tableColumns) return sql;
+    const normDialect = normalizeScanDialect(dialect);
+    const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
+    const protectedSpans = buildProtectedSpans(sql, normDialect);
+
     return sql.replace(
         /\b(SELECT\s+)([\s\S]+?)(\s+FROM\s+([A-Za-z_][\w$]*)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?)/gi,
         (
@@ -265,27 +744,77 @@ export function qualifySelectIdentifiers(sql: string, context?: SqlFormatContext
             fromClause: string,
             tableName: string,
             tableAlias: string | undefined,
+            offset: number,
         ) => {
+            if (isOffsetInSpans(offset, protectedSpans)) {
+                return match;
+            }
+            const aliasUpper = tableAlias?.toUpperCase();
+            const isClauseOrJoin =
+                aliasUpper !== undefined &&
+                (JOIN_START_KEYWORDS.has(aliasUpper) || POST_FROM_CLAUSE_KEYWORDS.has(aliasUpper));
+            if (aliasUpper !== undefined && JOIN_START_KEYWORDS.has(aliasUpper)) {
+                return match;
+            }
+            const effectiveAlias = tableAlias && !isClauseOrJoin ? tableAlias : undefined;
+            const afterMatch = offset + match.length;
+            if (
+                !isSingleTableFromClause(
+                    sql,
+                    afterMatch,
+                    nonCodeSpans,
+                    effectiveAlias !== undefined,
+                )
+            ) {
+                // If `tableAlias` captured a post-FROM clause keyword like `WHERE`, that's still single-table.
+                if (!(aliasUpper !== undefined && POST_FROM_CLAUSE_KEYWORDS.has(aliasUpper))) {
+                    return match;
+                }
+            }
+
             const cols = findTableColumns(tableName, context.tableColumns);
             if (!cols) return match;
-            const qualifier =
-                tableAlias &&
-                !/^(where|group|order|having|limit|join|left|right|inner|outer|cross|on|union)$/i.test(
-                    tableAlias,
-                )
-                    ? tableAlias
-                    : tableName;
+
+            const qualifier = effectiveAlias ?? tableName;
             const colSet = new Set(cols.map((c) => c.toLowerCase()));
-            const qualifiedList = selectList.replace(
-                /(?<![.\w$])([A-Za-z_][\w$]*)(?!\s*\()/g,
-                (ident, name: string) => {
-                    if (colSet.has(name.toLowerCase())) {
-                        return `${qualifier}.${name}`;
-                    }
-                    return ident;
-                },
+            const listBaseOffset = offset + selectPrefix.length;
+
+            // Split selectList at top-level commas outside parens and protected spans.
+            const parts: string[] = [];
+            let partStart = 0;
+            let depth = 0;
+            for (let pos = 0; pos < selectList.length; pos += 1) {
+                const abs = listBaseOffset + pos;
+                if (isOffsetInSpans(abs, protectedSpans)) continue;
+                const ch = selectList[pos];
+                if (ch === '(') {
+                    depth += 1;
+                } else if (ch === ')' && depth > 0) {
+                    depth -= 1;
+                } else if (ch === ',' && depth === 0) {
+                    parts.push(
+                        qualifySingleProjectionItem(
+                            selectList.slice(partStart, pos),
+                            listBaseOffset + partStart,
+                            protectedSpans,
+                            colSet,
+                            qualifier,
+                        ),
+                    );
+                    partStart = pos + 1;
+                }
+            }
+            parts.push(
+                qualifySingleProjectionItem(
+                    selectList.slice(partStart),
+                    listBaseOffset + partStart,
+                    protectedSpans,
+                    colSet,
+                    qualifier,
+                ),
             );
-            return `${selectPrefix}${qualifiedList}${fromClause}`;
+
+            return `${selectPrefix}${parts.join(',')}${fromClause}`;
         },
     );
 }
@@ -326,18 +855,99 @@ const CONTINUATION_PREV_KEYWORDS = new Set([
 ]);
 
 /**
+ * Determines whether inserting missing semicolons is safe for a selected slice
+ * of a larger SQL document. Returns `false` when the selected statement
+ * continues past `selectionEnd` (e.g. selecting `SELECT id` from
+ * `SELECT id FROM users`) or when a semicolon already follows the selection.
+ */
+export function shouldInsertSemicolonsForSelection(
+    fullText: string,
+    selectionStart: number,
+    selectionEnd: number,
+    dialect?: DialectInput | SqlSyntax,
+): boolean {
+    if (selectionEnd <= selectionStart) return false;
+    const normDialect = normalizeScanDialect(dialect);
+    const nonCodeSpans = scanNonCodeSpans(fullText, normDialect);
+
+    // Find the last non-whitespace, non-comment character inside the selection.
+    let lastCodeOffset = -1;
+    let i = selectionStart;
+    while (i < selectionEnd) {
+        const ch = fullText[i];
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+            i += 1;
+            continue;
+        }
+        const span = nonCodeSpans.find((s) => s.start <= i && i < s.end);
+        if (span) {
+            if (!isCommentSpan(fullText.slice(span.start, span.end))) {
+                lastCodeOffset = Math.min(selectionEnd, span.end) - 1;
+            }
+            i = Math.min(selectionEnd, span.end);
+            continue;
+        }
+        lastCodeOffset = i;
+        i += 1;
+    }
+    if (lastCodeOffset === -1) return false;
+
+    const nextCodePos = skipWhitespaceAndComments(fullText, selectionEnd, nonCodeSpans);
+    if (nextCodePos >= fullText.length) {
+        return true;
+    }
+    // Already terminated immediately outside the selection.
+    if (fullText[nextCodePos] === ';') {
+        return false;
+    }
+
+    const statements = splitBatches(fullText, normDialect);
+    const stmt = findStatementAtOffset(statements, lastCodeOffset);
+    if (!stmt || stmt.range.end <= selectionEnd) {
+        return true;
+    }
+
+    // Check if what follows `selectionEnd` inside the same splitter segment is a
+    // brand-new top-level statement on a new line (e.g. `SELECT 1\nSELECT 2` with
+    // `SELECT 1` selected) rather than a continuation of the selected fragment.
+    const between = fullText.slice(selectionEnd, nextCodePos);
+    const hasNewlineBetween = between.includes('\n') || between.includes('\r');
+    if (hasNewlineBetween && /[A-Za-z_]/.test(fullText[nextCodePos])) {
+        let wordEnd = nextCodePos + 1;
+        while (wordEnd < fullText.length && /[\w$]/.test(fullText[wordEnd])) wordEnd += 1;
+        const nextWord = fullText.slice(nextCodePos, wordEnd).toUpperCase();
+        if (STATEMENT_START_KEYWORDS.has(nextWord)) {
+            // Confirm it's not a compound continuation (`WITH ... SELECT`, `INSERT ... SELECT`, `UNION\nSELECT`, etc.)
+            const combined = insertMissingSemicolons(
+                fullText.slice(stmt.range.start, stmt.range.end),
+                normDialect,
+            );
+            const relEnd = selectionEnd - stmt.range.start;
+            const trimmedBefore = fullText.slice(stmt.range.start, selectionEnd).trimEnd();
+            const probePrefix = `${trimmedBefore};`;
+            if (combined.startsWith(probePrefix) && relEnd > 0) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+/**
  * Appends a semicolon to each SQL statement that does not already end with one.
- * Uses `scanNonCodeSpans` to ignore string literals and comments, tracks
- * parenthesis depth, and avoids splitting compound statements such as
+ * Uses `scanNonCodeSpans` (with undeclared-dialect fallback) to keep comments
+ * outside terminators while counting string literals as statement content,
+ * tracks parenthesis depth, and avoids splitting compound statements such as
  * `WITH ... SELECT`, `INSERT ... SELECT`, `CREATE VIEW ... AS SELECT`,
  * `SELECT ... UNION SELECT`, and `EXPLAIN SELECT`.
  */
-export function insertMissingSemicolons(sql: string, dialect?: DialectInput): string {
+export function insertMissingSemicolons(sql: string, dialect?: DialectInput | SqlSyntax): string {
     if (!sql.trim()) {
         return sql;
     }
 
-    const spans = scanNonCodeSpans(sql, dialect ?? 'generic');
+    const spans = scanNonCodeSpans(sql, normalizeScanDialect(dialect));
     const insertions: number[] = [];
 
     let spanIdx = 0;
@@ -365,10 +975,22 @@ export function insertMissingSemicolons(sql: string, dialect?: DialectInput): st
         if (spanIdx < spans.length && i >= spans[spanIdx].start) {
             const span = spans[spanIdx];
             const spanText = sql.slice(span.start, span.end);
-            if (spanText.includes('\n') || spanText.includes('\r')) {
-                sawNewline = true;
-                newlineCount += (spanText.match(/\r?\n|\r/g) ?? []).length;
-                if (newlineCount >= 2) sawBlankLine = true;
+            if (isCommentSpan(spanText)) {
+                if (spanText.includes('\n') || spanText.includes('\r')) {
+                    sawNewline = true;
+                    newlineCount += (spanText.match(/\r?\n|\r/g) ?? []).length;
+                    if (newlineCount >= 2) sawBlankLine = true;
+                }
+            } else {
+                // String literal: counts as statement content so `SELECT 'x'` becomes `SELECT 'x';`.
+                lastCodeChar = sql[span.end - 1];
+                lastCodeEnd = span.end;
+                sawNewline = false;
+                sawBlankLine = false;
+                newlineCount = 0;
+                if (parenDepth === 0) {
+                    prevWord = '';
+                }
             }
             i = span.end;
             spanIdx += 1;
@@ -515,7 +1137,7 @@ export function applyPostFormatActions(
     sql: string,
     postActions?: Partial<SqlFormatPostActions>,
     context?: SqlFormatContext,
-    dialect?: DialectInput,
+    dialect?: DialectInput | SqlSyntax,
 ): string {
     if (!sql.trim() || !postActions) {
         return sql;
@@ -523,10 +1145,10 @@ export function applyPostFormatActions(
 
     let result = sql;
     if (postActions.expandStar === true) {
-        result = expandSelectStar(result, context);
+        result = expandSelectStar(result, context, dialect);
     }
     if (postActions.qualifyIdentifiers === true) {
-        result = qualifySelectIdentifiers(result, context);
+        result = qualifySelectIdentifiers(result, context, dialect);
     }
     if (postActions.insertSemicolons === true) {
         result = insertMissingSemicolons(result, dialect);
@@ -553,7 +1175,9 @@ export function formatSqlWithStyle(
     }
 
     const prepared =
-        config?.postActions?.expandStar === true ? expandSelectStar(sql, config.context) : sql;
+        config?.postActions?.expandStar === true
+            ? expandSelectStar(sql, config.context, dialect)
+            : sql;
 
     const options = resolveSqlFormatOptions(config?.preset, config?.overrides);
     const formatted = formatSql(prepared, dialect, options);
@@ -601,6 +1225,19 @@ export function exportSqlFormatStyleJson(config: {
 export type ImportSqlFormatStyleResult =
     {ok: true; style: SqlFormatStyleBundle} | {ok: false; error: string};
 
+function describeUnknownValue(value: unknown): string {
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return String(value);
+    }
+    try {
+        return JSON.stringify(value) ?? typeof value;
+    } catch {
+        return typeof value;
+    }
+}
+
 /**
  * Parses and validates an exported SQL format style JSON string.
  */
@@ -620,12 +1257,12 @@ export function importSqlFormatStyleJson(raw: string): ImportSqlFormatStyleResul
     if (record.schemaVersion !== SQL_FORMAT_STYLE_SCHEMA_VERSION) {
         return {
             ok: false,
-            error: `Unsupported schemaVersion: ${String(record.schemaVersion)}`,
+            error: `Unsupported schemaVersion: ${describeUnknownValue(record.schemaVersion)}`,
         };
     }
 
     if (!isSqlFormatPresetId(record.preset)) {
-        return {ok: false, error: `Unknown preset: ${String(record.preset)}`};
+        return {ok: false, error: `Unknown preset: ${describeUnknownValue(record.preset)}`};
     }
 
     const rawOptions = record.options;
