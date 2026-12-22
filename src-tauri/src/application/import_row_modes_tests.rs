@@ -28,31 +28,91 @@ fn statements(mode: RowMode, strategy: Strategy, dialect: Option<SqlDialect>) ->
 #[test]
 fn strategy_follows_the_declared_dialect() {
     assert_eq!(
-        strategy(Some(SqlDialect::Postgres), false),
+        strategy(Some(SqlDialect::Postgres), false, false),
         Strategy::OnConflict
     );
     assert_eq!(
-        strategy(Some(SqlDialect::Sqlite), false),
+        strategy(Some(SqlDialect::Sqlite), false, false),
         Strategy::OnConflict
     );
     assert_eq!(
-        strategy(Some(SqlDialect::Mysql), true),
+        strategy(Some(SqlDialect::Mysql), true, false),
         Strategy::OnDuplicateKey
     );
     assert_eq!(
-        strategy(Some(SqlDialect::Mysql), false),
-        Strategy::UpdateThenInsert
-    );
-    assert_eq!(strategy(Some(SqlDialect::Mssql), false), Strategy::Merge);
-    assert_eq!(
-        strategy(Some(SqlDialect::Oracle), true),
+        strategy(Some(SqlDialect::Mysql), false, false),
         Strategy::UpdateThenInsert
     );
     assert_eq!(
-        strategy(Some(SqlDialect::Generic), true),
+        strategy(Some(SqlDialect::Mssql), false, false),
+        Strategy::Merge
+    );
+    assert_eq!(
+        strategy(Some(SqlDialect::Oracle), true, false),
         Strategy::UpdateThenInsert
     );
-    assert_eq!(strategy(None, true), Strategy::UpdateThenInsert);
+    assert_eq!(
+        strategy(Some(SqlDialect::Generic), true, false),
+        Strategy::UpdateThenInsert
+    );
+    assert_eq!(strategy(None, true, false), Strategy::UpdateThenInsert);
+}
+
+#[test]
+fn strategy_writes_row_by_row_when_a_required_column_is_left_out() {
+    for dialect in [SqlDialect::Postgres, SqlDialect::Sqlite, SqlDialect::Mysql] {
+        assert_eq!(
+            strategy(Some(dialect), true, true),
+            Strategy::UpdateThenInsert,
+            "{dialect:?}"
+        );
+    }
+    // MERGE only checks the rows it inserts.
+    assert_eq!(
+        strategy(Some(SqlDialect::Mssql), true, true),
+        Strategy::Merge
+    );
+}
+
+#[test]
+fn a_left_out_column_is_required_only_when_nothing_else_fills_it() {
+    let required = || TableColumn {
+        is_nullable: false,
+        ..column("name", false)
+    };
+    let left_out = |name: TableColumn| {
+        leaves_required_column_out(&["id".to_string()], &[column("id", true), name])
+    };
+    assert!(left_out(required()));
+    assert!(!leaves_required_column_out(
+        &["id".to_string(), "name".to_string()],
+        &[column("id", true), required()]
+    ));
+    for filled in [
+        TableColumn {
+            is_nullable: true,
+            ..required()
+        },
+        TableColumn {
+            is_auto_increment: true,
+            ..required()
+        },
+        TableColumn {
+            is_generated: true,
+            ..required()
+        },
+        TableColumn {
+            default_value: Some("x".into()),
+            ..required()
+        },
+        // MySQL reports `DEFAULT ''` only here.
+        TableColumn {
+            default_sql: Some("''".into()),
+            ..required()
+        },
+    ] {
+        assert!(!left_out(filled));
+    }
 }
 
 #[test]
