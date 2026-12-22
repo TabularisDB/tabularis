@@ -145,6 +145,11 @@
           "default": false,
           "description": "Driver honours query_timeout_secs (stops a statement on the server once the limit passes). Shows the query-timeout field in the connection modal."
         },
+        "optimistic_concurrency": {
+          "type": "boolean",
+          "default": false,
+          "description": "Driver enforces expected_values in update_record and returns 0 rows affected when the server row changed or was deleted."
+        },
         "unix_socket": {
           "type": "boolean",
           "default": false,

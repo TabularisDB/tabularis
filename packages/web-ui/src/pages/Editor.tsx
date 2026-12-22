@@ -48,10 +48,24 @@ import {
     clonePendingChanges,
     clonePendingDeletions,
     clonePendingInsertions,
+    clonePendingOriginalValues,
     type GridPendingSnapshot,
+    type PendingOriginalValuesMap,
 } from '@/utils/gridUndo';
 import {TONE_SOFT_BG_CLASS, TONE_TEXT_CLASS, tint} from '@/utils/tones';
 import {buildKeylessUpdatePlan, resolveRowIdentity} from '@/utils/rowIdentity';
+import {
+    buildRowOriginalValues,
+    buildSelectRowByPkSql,
+    capturePendingOriginalValue,
+    mergeConflictOriginals,
+    releasePendingOriginalValue,
+    saveGridEditsWithConflictHandling,
+    type InspectedServerRow,
+    type PendingRowSaveInput,
+    type RowConflictResolution,
+    type RowEditConflict,
+} from '@/utils/gridConflicts';
 import {
     getTableDataChangeScope,
     isMultiDatabaseCapable,
@@ -145,7 +159,8 @@ import {buildFixQueryPrompt} from '@/utils/aiFixPrompt';
 import {PageIndicator} from '@/components/ui/PageIndicator';
 import {PageSizeSelector} from '@/components/ui/PageSizeSelector';
 import {LazyResultChart} from '@/components/ui/LazyResultChart';
-import {loadedRowRange, totalPageCount} from '@/utils/pagination';
+import {totalPageCount} from '@/utils/pagination';
+import {RowRangeLabel} from '@/components/ui/RowRangeLabel';
 import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchSnapshot';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {LazyResultMap} from '@/components/ui/LazyResultMap';
@@ -157,6 +172,7 @@ import {QuerySelectionModal} from '@/components/modals/QuerySelectionModal';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExplainSelectionModal} from '@/components/modals/ExplainSelectionModal';
 import {DmlPreviewModal} from '@/components/modals/DmlPreviewModal';
+import {GridEditConflictModal} from '@/components/modals/GridEditConflictModal';
 import {DeleteImpactModal} from '@/components/modals/DeleteImpactModal';
 import {useDeleteImpactConfirmation} from '@/hooks/useDeleteImpactConfirmation';
 import {pendingEditsUnchanged} from '@/utils/deleteImpact';
@@ -392,6 +408,7 @@ interface RunQueryOptions {
         >;
         pendingDeletions?: Record<string, unknown>;
         pendingInsertions?: Record<string, PendingInsertion>;
+        pendingOriginalValues?: PendingOriginalValuesMap;
     };
     /**
      * Skips tab state (which may not have re-rendered yet) when the page size is
@@ -521,6 +538,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         isOpen: boolean;
         message: string;
     }>({isOpen: false, message: ''});
+
+    const conflictBatchSeqRef = useRef(0);
+    const [gridConflictState, setGridConflictState] = useState<{
+        batchId: number;
+        isOpen: boolean;
+        tabId: string;
+        connectionId: string;
+        tableName: string;
+        schema?: string;
+        database?: string;
+        isKeyless: boolean;
+        savedCount: number;
+        conflicts: RowEditConflict[];
+        busy: boolean;
+    } | null>(null);
 
     const [exportState, setExportState] = useState<{
         isOpen: boolean;
@@ -2052,6 +2084,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: preservePendingChanges?.pendingChanges,
                               pendingDeletions: preservePendingChanges?.pendingDeletions,
                               pendingInsertions: preservePendingChanges?.pendingInsertions,
+                              pendingOriginalValues: preservePendingChanges?.pendingOriginalValues,
                               // Submitting changes or running queries establishes a clean history boundary
                               gridHistory: undefined,
                               selectedRows: [],
@@ -4592,6 +4625,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingChanges: clonePendingChanges(currentTab.pendingChanges),
             pendingDeletions: clonePendingDeletions(currentTab.pendingDeletions),
             pendingInsertions: clonePendingInsertions(currentTab.pendingInsertions),
+            pendingOriginalValues: clonePendingOriginalValues(currentTab.pendingOriginalValues),
         };
     }, []);
 
@@ -4609,6 +4643,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges: currentTab.pendingChanges,
                 pendingDeletions: currentTab.pendingDeletions,
                 pendingInsertions: currentTab.pendingInsertions,
+                pendingOriginalValues: currentTab.pendingOriginalValues,
             };
             const nextGridHistory = recordGridEdit(
                 currentTab.gridHistory,
@@ -4633,22 +4668,45 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Functional update: rapid successive calls (e.g. a multi-cell paste)
             // must each see the previous call's result, not a stale snapshot.
             updateTab(tabId, (currentTab) => {
-                const pkKey = serializePkKey(pkVal as Record<string, unknown>);
+                const pkObj = pkVal as Record<string, unknown>;
+                const pkKey = serializePkKey(pkObj);
                 const currentPending = currentTab.pendingChanges || {};
                 const rowEntry = currentPending[pkKey] || {
                     pkOriginalValue: pkVal,
                     changes: {},
                 };
 
+                const beforeOriginals = currentTab.pendingOriginalValues;
+                let nextOriginals = beforeOriginals;
+
                 // Computed properties preserve column names such as __proto__.
                 const newChanges = {...rowEntry.changes, [colName]: value};
-                if (value === undefined) delete newChanges[colName];
+                if (value === undefined) {
+                    delete newChanges[colName];
+                    nextOriginals = releasePendingOriginalValue(nextOriginals, pkKey, colName);
+                } else {
+                    // Capture original column value when staging so refreshes or
+                    // Skip resolution cannot overwrite the expected value later.
+                    const keyCols = resolveRowIdentity(
+                        currentTab.pkColumns,
+                        currentTab.columnMetadata,
+                        currentTab.result?.columns,
+                    )?.columns;
+                    nextOriginals = capturePendingOriginalValue(nextOriginals, {
+                        rowKey: pkKey,
+                        pkVal: pkObj,
+                        colName,
+                        result: currentTab.result,
+                        keyColumns: keyCols,
+                    });
+                }
 
                 const newPending = {...currentPending};
 
                 // If no changes left for this row, remove the row entry
                 if (Object.keys(newChanges).length === 0) {
                     delete newPending[pkKey];
+                    nextOriginals = releasePendingOriginalValue(nextOriginals, pkKey);
                 } else {
                     newPending[pkKey] = {
                         ...rowEntry,
@@ -4666,17 +4724,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: beforeOriginals,
                           },
                           {
                               pendingChanges: nextPendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: nextOriginals,
                           },
                           Date.now(),
                       );
 
                 return {
                     pendingChanges: nextPendingChanges,
+                    pendingOriginalValues: nextOriginals,
                     gridHistory: nextGridHistory,
                 };
             });
@@ -4692,12 +4753,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges: currentTab.pendingChanges,
                 pendingDeletions: currentTab.pendingDeletions,
                 pendingInsertions: currentTab.pendingInsertions,
+                pendingOriginalValues: currentTab.pendingOriginalValues,
             });
             if (!step) return {};
             return {
                 pendingChanges: step.pendingChanges,
                 pendingDeletions: step.pendingDeletions,
                 pendingInsertions: step.pendingInsertions,
+                pendingOriginalValues: step.pendingOriginalValues,
                 gridHistory: step.history,
             };
         });
@@ -4711,12 +4774,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges: currentTab.pendingChanges,
                 pendingDeletions: currentTab.pendingDeletions,
                 pendingInsertions: currentTab.pendingInsertions,
+                pendingOriginalValues: currentTab.pendingOriginalValues,
             });
             if (!step) return {};
             return {
                 pendingChanges: step.pendingChanges,
                 pendingDeletions: step.pendingDeletions,
                 pendingInsertions: step.pendingInsertions,
+                pendingOriginalValues: step.pendingOriginalValues,
                 gridHistory: step.history,
             };
         });
@@ -4801,17 +4866,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const nextPendingInsertions =
             Object.keys(newPendingInsertions).length > 0 ? newPendingInsertions : undefined;
 
+        const currentOriginals = activeTab.pendingOriginalValues;
         const nextGridHistory = recordGridEdit(
             activeTab.gridHistory,
             {
                 pendingChanges: activeTab.pendingChanges,
                 pendingDeletions: activeTab.pendingDeletions,
                 pendingInsertions: activeTab.pendingInsertions,
+                pendingOriginalValues: currentOriginals,
             },
             {
                 pendingChanges: activeTab.pendingChanges,
                 pendingDeletions: nextPendingDeletions,
                 pendingInsertions: nextPendingInsertions,
+                pendingOriginalValues: currentOriginals,
             },
             Date.now(),
             {coalesce: false},
@@ -4849,6 +4917,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     },
                 };
 
+                const currentOriginals = currentTab.pendingOriginalValues;
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4857,11 +4926,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: nextPendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                       );
@@ -4889,6 +4960,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const nextPendingInsertions =
                     Object.keys(newPendingInsertions).length > 0 ? newPendingInsertions : undefined;
 
+                const currentOriginals = currentTab.pendingOriginalValues;
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4897,11 +4969,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: nextPendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                           {coalesce: false},
@@ -4930,6 +5004,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const nextPendingDeletions =
                     Object.keys(newPendingDeletions).length > 0 ? newPendingDeletions : undefined;
 
+                const currentOriginals = currentTab.pendingOriginalValues;
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4938,11 +5013,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: nextPendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                           {coalesce: false},
@@ -4970,6 +5047,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     [pkKey]: pkVal,
                 };
 
+                const currentOriginals = currentTab.pendingOriginalValues;
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4978,11 +5056,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: newPendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                           {coalesce: false},
@@ -5008,6 +5088,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     newPendingDeletions[serializePkKey(pkVal as Record<string, unknown>)] = pkVal;
                 }
 
+                const currentOriginals = currentTab.pendingOriginalValues;
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -5016,11 +5097,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: newPendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                           {coalesce: false},
@@ -5057,17 +5140,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     [tempId]: {tempId, data, displayIndex},
                 };
 
+                const currentOriginals = currentTab.pendingOriginalValues;
                 const nextGridHistory = recordGridEdit(
                     currentTab.gridHistory,
                     {
                         pendingChanges: currentTab.pendingChanges,
                         pendingDeletions: currentTab.pendingDeletions,
                         pendingInsertions: currentTab.pendingInsertions,
+                        pendingOriginalValues: currentOriginals,
                     },
                     {
                         pendingChanges: currentTab.pendingChanges,
                         pendingDeletions: currentTab.pendingDeletions,
                         pendingInsertions: newPendingInsertions,
+                        pendingOriginalValues: currentOriginals,
                     },
                     Date.now(),
                     {coalesce: false},
@@ -5128,17 +5214,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 },
             };
 
+            const currentOriginals = activeTab.pendingOriginalValues;
             const nextGridHistory = recordGridEdit(
                 activeTab.gridHistory,
                 {
                     pendingChanges: activeTab.pendingChanges,
                     pendingDeletions: activeTab.pendingDeletions,
                     pendingInsertions: activeTab.pendingInsertions,
+                    pendingOriginalValues: currentOriginals,
                 },
                 {
                     pendingChanges: activeTab.pendingChanges,
                     pendingDeletions: activeTab.pendingDeletions,
                     pendingInsertions: newPendingInsertions,
+                    pendingOriginalValues: currentOriginals,
                 },
                 Date.now(),
                 {coalesce: false},
@@ -5233,7 +5322,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const pkColumns = rowIdentity?.columns ?? null;
         const hasPkColumns = !!(pkColumns && pkColumns.length > 0);
         const isKeyless = rowIdentity?.isKeyless ?? false;
-        const updates: {pkVal: Record<string, unknown>; colName: string; newVal: unknown}[] = [];
+        const pendingRowUpdates: PendingRowSaveInput[] = [];
         const deletions: Record<string, unknown>[] = [];
         const insertions: {tempId: string; data: Record<string, unknown>}[] = [];
 
@@ -5252,27 +5341,59 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
         }
 
-        if (hasPkColumns && pkColumns && pendingChanges) {
-            for (const [pkKey, rowData] of Object.entries(pendingChanges)) {
-                // Apply filter if selection exists (and applyToAll is false)
-                if (hasSelection && !selectedPkSet.has(pkKey)) continue;
-
-                const {pkOriginalValue, changes} = rowData;
-                for (const [colName, newVal] of Object.entries(changes)) {
-                    updates.push({
-                        pkVal: pkOriginalValue as Record<string, unknown>,
-                        colName,
-                        newVal,
-                    });
-                }
-            }
-        }
-
         if (hasPkColumns && pkColumns && pendingDeletions) {
             for (const [pkKey, pkVal] of Object.entries(pendingDeletions)) {
                 // Apply filter if selection exists (and applyToAll is false)
                 if (hasSelection && !selectedPkSet.has(pkKey)) continue;
                 deletions.push(pkVal as Record<string, unknown>);
+            }
+        }
+
+        const scheduledDeleteKeys = new Set(
+            deletions.map((pk) => serializePkKey(pk as Record<string, unknown>)),
+        );
+        const tabOriginals = activeTab.pendingOriginalValues;
+
+        if (hasPkColumns && pkColumns && pendingChanges) {
+            const loadedRowByKey = new Map<string, unknown[]>();
+            if (activeTab.result) {
+                const pkIndices = pkColumns.map((c) => activeTab.result!.columns.indexOf(c));
+                if (pkIndices.every((i) => i !== -1)) {
+                    for (const row of activeTab.result.rows) {
+                        const key = serializePkKey(buildPkMap(pkColumns, row, pkIndices));
+                        if (!loadedRowByKey.has(key)) loadedRowByKey.set(key, row);
+                    }
+                }
+            }
+
+            for (const [pkKey, rowData] of Object.entries(pendingChanges)) {
+                // Apply filter if selection exists (and applyToAll is false)
+                if (hasSelection && !selectedPkSet.has(pkKey)) continue;
+
+                const {pkOriginalValue, changes} = rowData;
+                const pkVal = pkOriginalValue as Record<string, unknown>;
+                const rowKey = serializePkKey(pkVal);
+                // Do not send updates for rows scheduled for deletion in this same submission.
+                if (scheduledDeleteKeys.has(pkKey) || scheduledDeleteKeys.has(rowKey)) {
+                    continue;
+                }
+                const loadedRow = loadedRowByKey.get(rowKey);
+                const cachedOriginals = tabOriginals?.[rowKey];
+                const originalValues = cachedOriginals
+                    ? cachedOriginals
+                    : loadedRow && activeTab.result
+                      ? buildRowOriginalValues(
+                            activeTab.result.columns,
+                            loadedRow,
+                            Object.keys(changes),
+                        )
+                      : {};
+                pendingRowUpdates.push({
+                    rowKey,
+                    pkVal,
+                    changes,
+                    originalValues,
+                });
             }
         }
 
@@ -5337,7 +5458,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
         }
 
-        if (updates.length === 0 && deletions.length === 0 && insertions.length === 0) return;
+        if (pendingRowUpdates.length === 0 && deletions.length === 0 && insertions.length === 0)
+            return;
 
         const dataChangeScope = getTableDataChangeScope(
             activeCapabilities,
@@ -5430,67 +5552,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }
             }
 
-            // Updates
-            if (updates.length > 0) {
-                if (isKeyless) {
-                    // Without a primary key the WHERE clause matches every identity
-                    // column, so each UPDATE invalidates the previous values used to
-                    // address the row. Group changes per row and run them in order,
-                    // threading the already-applied values into each WHERE map.
-                    const updatesByRow = new Map<
-                        string,
-                        {pkVal: Record<string, unknown>; changes: Record<string, unknown>}
-                    >();
-                    for (const u of updates) {
-                        const rowKey = serializePkKey(u.pkVal);
-                        const entry = updatesByRow.get(rowKey) ?? {
-                            pkVal: u.pkVal,
-                            changes: {},
-                        };
-                        entry.changes[u.colName] = u.newVal;
-                        updatesByRow.set(rowKey, entry);
-                    }
-
-                    promises.push(
-                        ...Array.from(updatesByRow.values()).map(async (row) => {
-                            const plan = buildKeylessUpdatePlan(row.pkVal, row.changes);
-                            for (const step of plan) {
-                                const affected = await client.call('update_record', {
-                                    connectionId: activeConnectionId,
-                                    table: activeTable,
-                                    pkMap: step.pkMap,
-                                    colName: step.colName,
-                                    newVal: step.newVal,
-                                    ...dataChangeScope,
-                                });
-                                if (affected === 0) {
-                                    throw new Error(
-                                        t('dataGrid.keylessRowNotFound', {
-                                            column: step.colName,
-                                            defaultValue:
-                                                'No row matched the original values while updating "{{column}}". The table has no primary key and its data may have changed — refresh and retry.',
-                                        }),
-                                    );
-                                }
-                            }
-                        }),
-                    );
-                } else {
-                    promises.push(
-                        ...updates.map((u) =>
-                            client.call('update_record', {
-                                connectionId: activeConnectionId,
-                                table: activeTable,
-                                pkMap: u.pkVal,
-                                colName: u.colName,
-                                newVal: u.newVal,
-                                ...dataChangeScope,
-                            }),
-                        ),
-                    );
-                }
-            }
-
             // Insertions
             if (insertions.length > 0) {
                 promises.push(
@@ -5507,22 +5568,81 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             await Promise.all(promises);
 
-            // Remove processed changes from state
+            const inspectServerRow = async (
+                pkVal: Record<string, unknown>,
+            ): Promise<InspectedServerRow | null> => {
+                const sql = buildSelectRowByPkSql(
+                    activeTable,
+                    pkVal,
+                    activeCapabilities ?? activeDriver ?? undefined,
+                    dataChangeScope.schema,
+                );
+                if (!sql) return null;
+                try {
+                    const res = await client.call('execute_query', {
+                        connectionId: activeConnectionId,
+                        query: sql,
+                        limit: 1,
+                        page: 1,
+                        ...dataChangeScope,
+                    });
+                    if (res.rows.length === 0) {
+                        return {deleted: true, row: null};
+                    }
+                    const serverRow = buildRowOriginalValues(res.columns, res.rows[0], res.columns);
+                    return {deleted: false, row: serverRow};
+                } catch {
+                    return null;
+                }
+            };
+
+            const batchResult =
+                pendingRowUpdates.length > 0
+                    ? await saveGridEditsWithConflictHandling({
+                          rows: pendingRowUpdates,
+                          isKeyless,
+                          capabilities: activeCapabilities,
+                          columnsMeta: activeTab.columnMetadata,
+                          runUpdate: (step) =>
+                              client.call('update_record', {
+                                  connectionId: activeConnectionId,
+                                  table: activeTable,
+                                  pkMap: step.pkMap,
+                                  colName: step.colName,
+                                  newVal: step.newVal,
+                                  ...(step.expectedValues
+                                      ? {expectedValues: step.expectedValues}
+                                      : {}),
+                                  ...dataChangeScope,
+                              }),
+                          inspectRow: inspectServerRow,
+                      })
+                    : {savedRowKeys: [], conflicts: [], errors: []};
+
+            // Remove processed changes from state; keep conflicting or errored rows pending
             const newPendingChanges = {...(pendingChanges || {})};
             const newPendingDeletions = {...(pendingDeletions || {})};
             const newPendingInsertions = {...(pendingInsertions || {})};
+            let nextOriginals = tabOriginals;
 
-            // Partial cleanup - remove only processed changes
-            updates.forEach((u) => delete newPendingChanges[serializePkKey(u.pkVal)]);
-            deletions.forEach(
-                (d) => delete newPendingDeletions[serializePkKey(d as Record<string, unknown>)],
-            );
+            batchResult.savedRowKeys.forEach((rowKey) => {
+                delete newPendingChanges[rowKey];
+                nextOriginals = releasePendingOriginalValue(nextOriginals, rowKey);
+            });
+            deletions.forEach((d) => {
+                const key = serializePkKey(d as Record<string, unknown>);
+                delete newPendingDeletions[key];
+                delete newPendingChanges[key];
+                nextOriginals = releasePendingOriginalValue(nextOriginals, key);
+            });
             insertions.forEach((i) => delete newPendingInsertions[i.tempId]);
 
             // Cleanup empty change objects
             Object.keys(newPendingChanges).forEach((key) => {
-                if (Object.keys(newPendingChanges[key]?.changes || {}).length === 0)
+                if (Object.keys(newPendingChanges[key]?.changes || {}).length === 0) {
                     delete newPendingChanges[key];
+                    nextOriginals = releasePendingOriginalValue(nextOriginals, key);
+                }
             });
 
             const remainingChanges =
@@ -5531,6 +5651,46 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 Object.keys(newPendingDeletions).length > 0 ? newPendingDeletions : undefined;
             const remainingInsertions =
                 Object.keys(newPendingInsertions).length > 0 ? newPendingInsertions : undefined;
+
+            if (batchResult.errors.length > 0) {
+                showAlert(
+                    t('dataGrid.updateFailed') +
+                        batchResult.errors.map((err) => err.message).join('; '),
+                    {
+                        title: t('common.error'),
+                        kind: 'error',
+                    },
+                );
+            }
+
+            if (batchResult.conflicts.length > 0) {
+                const remainingOriginals = mergeConflictOriginals(
+                    nextOriginals,
+                    batchResult.conflicts,
+                );
+                updateTab(activeTab.id, {
+                    isLoading: false,
+                    pendingChanges: remainingChanges,
+                    pendingDeletions: remainingDeletions,
+                    pendingInsertions: remainingInsertions,
+                    pendingOriginalValues: remainingOriginals,
+                });
+                setGridConflictState({
+                    batchId: ++conflictBatchSeqRef.current,
+                    isOpen: true,
+                    tabId: activeTab.id,
+                    connectionId: activeConnectionId,
+                    tableName: activeTable,
+                    schema: dataChangeScope.schema,
+                    database: dataChangeScope.database,
+                    isKeyless,
+                    savedCount:
+                        batchResult.savedRowKeys.length + deletions.length + insertions.length,
+                    conflicts: batchResult.conflicts,
+                    busy: false,
+                });
+                return;
+            }
 
             // Refresh query preserving remaining pending changes. Passing no `sql`
             // makes runQuery re-run the exact statement that produced the current
@@ -5545,6 +5705,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     pendingChanges: remainingChanges,
                     pendingDeletions: remainingDeletions,
                     pendingInsertions: remainingInsertions,
+                    pendingOriginalValues: nextOriginals,
                 },
             });
         } catch (e) {
@@ -5570,9 +5731,131 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         showAlert,
         rowIdentity,
         guardProductionWrite,
+        updateTab,
+        activeDriver,
         gridEditsOutsideTransaction,
         confirmDeleteImpact,
     ]);
+
+    const handleResolveGridConflicts = useCallback(
+        async (resolutions: Record<string, RowConflictResolution>) => {
+            const state = gridConflictState;
+            if (!state) return;
+            setGridConflictState((prev) => (prev ? {...prev, busy: true} : null));
+
+            const scope = {
+                ...(state.schema ? {schema: state.schema} : {}),
+                ...(state.database ? {database: state.database} : {}),
+            };
+            const clearedRowKeys = new Set<string>();
+            const failedErrors: string[] = [];
+
+            const persistResolvedProgress = () => {
+                const targetTab = tabsRef.current.find((candidate) => candidate.id === state.tabId);
+                if (!targetTab) {
+                    return {
+                        targetTab: undefined,
+                        remainingChanges: undefined,
+                        remainingOriginals: undefined,
+                    };
+                }
+                let nextOriginals = targetTab.pendingOriginalValues;
+                const nextPending = {...(targetTab.pendingChanges || {})};
+                for (const key of clearedRowKeys) {
+                    delete nextPending[key];
+                    nextOriginals = releasePendingOriginalValue(nextOriginals, key);
+                }
+                const remainingChanges =
+                    Object.keys(nextPending).length > 0 ? nextPending : undefined;
+                updateTab(state.tabId, {
+                    pendingChanges: remainingChanges,
+                    pendingOriginalValues: nextOriginals,
+                });
+                return {targetTab, remainingChanges, remainingOriginals: nextOriginals};
+            };
+
+            try {
+                for (const conflict of state.conflicts) {
+                    const action = resolutions[conflict.rowKey] ?? 'skip';
+                    if (action === 'discard') {
+                        clearedRowKeys.add(conflict.rowKey);
+                    } else if (action === 'overwrite' && conflict.kind !== 'deleted') {
+                        const steps = state.isKeyless
+                            ? buildKeylessUpdatePlan(conflict.pkVal, conflict.allChanges).map(
+                                  (s) => ({pkMap: s.pkMap, colName: s.colName, newVal: s.newVal}),
+                              )
+                            : Object.entries(conflict.allChanges).map(([colName, newVal]) => ({
+                                  pkMap: conflict.pkVal,
+                                  colName,
+                                  newVal,
+                              }));
+                        let rowOk = true;
+                        for (const step of steps) {
+                            const affected = await client.call('update_record', {
+                                connectionId: state.connectionId,
+                                table: state.tableName,
+                                pkMap: step.pkMap,
+                                colName: step.colName,
+                                newVal: step.newVal,
+                                ...scope,
+                            });
+                            if (affected === 0) {
+                                rowOk = false;
+                                failedErrors.push(
+                                    `${Object.values(conflict.pkVal).join(',')}: 0 rows affected`,
+                                );
+                                break;
+                            }
+                        }
+                        if (rowOk) {
+                            clearedRowKeys.add(conflict.rowKey);
+                        }
+                    }
+                }
+
+                const {targetTab, remainingChanges, remainingOriginals} = persistResolvedProgress();
+                setGridConflictState(null);
+
+                if (failedErrors.length > 0) {
+                    showAlert(t('dataGrid.conflict.immediateZeroAffected'), {
+                        title: t('common.error'),
+                        kind: 'warning',
+                    });
+                }
+
+                if (targetTab) {
+                    runQuery(undefined, targetTab.page, targetTab.id, {
+                        preservePendingChanges: {
+                            pendingChanges: remainingChanges,
+                            pendingDeletions: targetTab.pendingDeletions,
+                            pendingInsertions: targetTab.pendingInsertions,
+                            pendingOriginalValues: remainingOriginals,
+                        },
+                    });
+                }
+            } catch (e) {
+                console.error('Conflict resolution failed:', e);
+                persistResolvedProgress();
+                setGridConflictState((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              batchId: ++conflictBatchSeqRef.current,
+                              conflicts: prev.conflicts.filter(
+                                  (c) => !clearedRowKeys.has(c.rowKey),
+                              ),
+                              busy: false,
+                          }
+                        : null,
+                );
+                showAlert(t('dataGrid.updateFailed') + String(e), {
+                    title: t('common.error'),
+                    kind: 'error',
+                });
+            }
+        },
+        [gridConflictState, client, runQuery, showAlert, t, updateTab],
+    );
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
     useEffect(() => {
@@ -5792,6 +6075,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges,
                 pendingDeletions,
                 pendingInsertions,
+                pendingOriginalValues: activeTab.pendingOriginalValues,
             };
             const nextGridHistory = recordGridEdit(
                 activeTab.gridHistory,
@@ -5804,6 +6088,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges: undefined,
                 pendingDeletions: undefined,
                 pendingInsertions: undefined,
+                pendingOriginalValues: undefined,
                 gridHistory: nextGridHistory,
             });
             return;
@@ -5830,14 +6115,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
         }
 
+        const beforeOriginals = activeTab.pendingOriginalValues;
         const newPendingChanges = {...(pendingChanges || {})};
         const newPendingDeletions = {...(pendingDeletions || {})};
         const newPendingInsertions = {...(pendingInsertions || {})};
+        let nextOriginals = beforeOriginals;
 
         // Rollback changes and deletions (for existing rows)
         selectedPkSet.forEach((pk) => {
             delete newPendingChanges[pk];
             delete newPendingDeletions[pk];
+            nextOriginals = releasePendingOriginalValue(nextOriginals, pk);
         });
 
         // Rollback insertions (for new rows)
@@ -5863,11 +6151,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingChanges,
             pendingDeletions,
             pendingInsertions,
+            pendingOriginalValues: beforeOriginals,
         };
         const afterSnap: GridPendingSnapshot = {
             pendingChanges: nextPendingChanges,
             pendingDeletions: nextPendingDeletions,
             pendingInsertions: nextPendingInsertions,
+            pendingOriginalValues: nextOriginals,
         };
         const nextGridHistory = recordGridEdit(
             activeTab.gridHistory,
@@ -5881,6 +6171,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingChanges: nextPendingChanges,
             pendingDeletions: nextPendingDeletions,
             pendingInsertions: nextPendingInsertions,
+            pendingOriginalValues: nextOriginals,
             gridHistory: nextGridHistory,
         });
     }, [activeTab, updateActiveTab, applyToAll, rowIdentity]);
@@ -7877,30 +8168,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     <div className="@container min-w-0 p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
                                         <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                                             <span className="truncate whitespace-nowrap">
-                                                {(() => {
-                                                    const pg = activeTab.result.pagination;
-                                                    const range = pg
-                                                        ? loadedRowRange(
-                                                              pg.page,
-                                                              pg.page_size,
-                                                              activeTab.result.rows.length,
-                                                          )
-                                                        : null;
-                                                    if (!range) {
-                                                        return t('editor.rowsRetrieved', {
-                                                            count: activeTab.result.rows.length,
-                                                        });
-                                                    }
-                                                    const from = range.from.toLocaleString();
-                                                    const to = range.to.toLocaleString();
-                                                    return pg!.total_rows === null
-                                                        ? t('editor.rowsRange', {from, to})
-                                                        : t('editor.rowsRangeOf', {
-                                                              from,
-                                                              to,
-                                                              total: pg!.total_rows.toLocaleString(),
-                                                          });
-                                                })()}
+                                                <RowRangeLabel
+                                                    pagination={activeTab.result.pagination}
+                                                    rowCount={activeTab.result.rows.length}
+                                                />
                                                 {activeTab.result.columns.length > 0 && (
                                                     <span className="hidden @[400px]:inline text-muted">
                                                         {' · '}
@@ -8650,6 +8921,34 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     openExplainForQuery(q);
                 }}
                 onClose={() => setIsExplainSelectionOpen(false)}
+            />
+            <GridEditConflictModal
+                key={gridConflictState?.batchId ?? 0}
+                batchId={gridConflictState?.batchId}
+                isOpen={gridConflictState?.isOpen ?? false}
+                conflicts={gridConflictState?.conflicts ?? []}
+                savedCount={gridConflictState?.savedCount ?? 0}
+                busy={gridConflictState?.busy ?? false}
+                onClose={() => {
+                    const state = gridConflictState;
+                    setGridConflictState(null);
+                    if (state && state.savedCount > 0) {
+                        const targetTab = tabsRef.current.find(
+                            (candidate) => candidate.id === state.tabId,
+                        );
+                        if (targetTab) {
+                            runQuery(undefined, targetTab.page, targetTab.id, {
+                                preservePendingChanges: {
+                                    pendingChanges: targetTab.pendingChanges,
+                                    pendingDeletions: targetTab.pendingDeletions,
+                                    pendingInsertions: targetTab.pendingInsertions,
+                                    pendingOriginalValues: targetTab.pendingOriginalValues,
+                                },
+                            });
+                        }
+                    }
+                }}
+                onResolve={handleResolveGridConflicts}
             />
             <DeleteImpactModal {...deleteImpactModalProps} />
             <DmlPreviewModal

@@ -139,7 +139,7 @@ const EXTRA_SEARCH_DIRS: &[&str] = &[
 /// `inherited` with `extra` appended, skipping entries already present and
 /// those that do not exist. Inherited entries keep priority, so a user's own
 /// AWS CLI still wins over one in a well-known location.
-fn extend_path(inherited: &OsStr, extra: &[&str]) -> OsString {
+pub(crate) fn extend_path(inherited: &OsStr, extra: &[&str]) -> OsString {
     let mut dirs: Vec<PathBuf> = std::env::split_paths(inherited).collect();
     for candidate in extra {
         let candidate = PathBuf::from(candidate);

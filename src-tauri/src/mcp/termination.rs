@@ -20,6 +20,7 @@ pub(super) fn stop_tunnels() {
     crate::ssh_tunnel::stop_all_tunnels();
     crate::k8s_tunnel::stop_all_tunnels();
     crate::ssm_tunnel::stop_all_tunnels();
+    crate::docker_relay::stop_all_relays();
     crate::tunnel_processes::stop_all();
     crate::proxy::stop_all_forwards();
 }

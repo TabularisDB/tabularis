@@ -2103,7 +2103,8 @@ async fn routes_data_editing_and_blob_commands_through_the_shared_application_ap
                 "table": "files",
                 "pkMap": {"id": 1},
                 "colName": "payload",
-                "newVal": "BLOB_UPLOAD_REF:4:application/octet-stream:00000000-0000-4000-8000-000000000000"
+                "newVal": "BLOB_UPLOAD_REF:4:application/octet-stream:00000000-0000-4000-8000-000000000000",
+                "expectedValues": {"name": "Alice"}
             }),
         ),
         (
@@ -2997,6 +2998,11 @@ fn connection_policy_host_fields() -> Vec<(&'static str, Value)> {
         ("ssh_key_file", serde_json::json!("/host/key")),
         ("ssh_key_passphrase", serde_json::json!("passphrase")),
         ("ssh_allow_passphrase_prompt", serde_json::json!(true)),
+        ("docker_container", serde_json::json!("db")),
+        ("docker_compose_project", serde_json::json!("app")),
+        ("docker_compose_service", serde_json::json!("postgres")),
+        ("docker_network", serde_json::json!("backend")),
+        ("docker_relay", serde_json::json!("run")),
         ("k8s_enabled", serde_json::json!(true)),
         ("k8s_context", serde_json::json!("context")),
         ("k8s_namespace", serde_json::json!("default")),

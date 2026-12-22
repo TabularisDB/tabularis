@@ -344,6 +344,23 @@ pub struct ConnectionParams {
     /// saved SSH profiles and never persisted to `connections.json`.
     #[serde(skip)]
     pub ssh_jump_chain: Vec<SshJumpHop>,
+    /// Docker container on the SSH host to forward to instead of host:port.
+    /// Its IP is looked up on the SSH host and followed while the tunnel
+    /// runs; `port` is the port inside the container. Set either a container
+    /// name or a Compose service (optionally narrowed by project).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_container: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_compose_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_compose_service: Option<String>,
+    /// Network whose address to use when the container is on several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_network: Option<String>,
+    /// How a container on this machine is reached without SSH: `exec`
+    /// (default) or `run`. See [`crate::docker_relay::RelayMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_relay: Option<String>,
     pub save_in_keychain: Option<bool>,
     /// When set, `username` (and the DB password in the keychain) are taken
     /// from this shared [`CredentialProfile`] instead of the inline fields.
@@ -368,6 +385,11 @@ pub struct ConnectionParams {
     pub k8s_kubectl_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_kubeconfig_path: Option<String>,
+    /// Reach the cluster through the connection's SSH login: `remote` runs
+    /// kubectl on the SSH host, `proxy` runs it here through a SOCKS5
+    /// tunnel. See [`crate::application::tunnels::K8sSshMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k8s_ssh_mode: Option<String>,
     // AWS SSM port forwarding (mutually exclusive with SSH and Kubernetes).
     // Forwards to `host`:`port` the same way the SSH tunnel does; a loopback
     // host means the managed node itself.

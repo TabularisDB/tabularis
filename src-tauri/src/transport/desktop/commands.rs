@@ -1199,6 +1199,19 @@ pub async fn test_ssh_connection<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn list_docker_containers<R: Runtime>(
+    app: AppHandle<R>,
+    ssh: Option<SshTestParams>,
+) -> Result<Vec<crate::ssh_docker::DockerContainerInfo>, String> {
+    crate::application::tunnels::list_docker_containers(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        ssh,
+        None,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_k8s_connections<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Vec<K8sConnection>, String> {
@@ -1259,6 +1272,7 @@ pub async fn test_k8s_connection_cmd<R: Runtime>(
     namespace: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
@@ -1267,6 +1281,7 @@ pub async fn test_k8s_connection_cmd<R: Runtime>(
             context,
             namespace,
             options,
+            ssh,
         },
     )
     .await
@@ -1277,11 +1292,12 @@ pub async fn get_k8s_contexts_cmd<R: Runtime>(
     app: AppHandle<R>,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
         &app,
-        crate::application::tunnels::TunnelCommand::GetK8sContexts { options },
+        crate::application::tunnels::TunnelCommand::GetK8sContexts { options, ssh },
     )
     .await
 }
@@ -1292,11 +1308,16 @@ pub async fn get_k8s_namespaces_cmd<R: Runtime>(
     context: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
         &app,
-        crate::application::tunnels::TunnelCommand::GetK8sNamespaces { context, options },
+        crate::application::tunnels::TunnelCommand::GetK8sNamespaces {
+            context,
+            options,
+            ssh,
+        },
     )
     .await
 }
@@ -1309,6 +1330,7 @@ pub async fn get_k8s_resources_cmd<R: Runtime>(
     resource_type: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
@@ -1318,6 +1340,7 @@ pub async fn get_k8s_resources_cmd<R: Runtime>(
             namespace,
             resource_type,
             options,
+            ssh,
         },
     )
     .await
@@ -1332,6 +1355,7 @@ pub async fn get_k8s_resource_ports_cmd<R: Runtime>(
     resource_name: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
@@ -1342,6 +1366,7 @@ pub async fn get_k8s_resource_ports_cmd<R: Runtime>(
             resource_type,
             resource_name,
             options,
+            ssh,
         },
     )
     .await
@@ -1518,6 +1543,7 @@ pub async fn delete_record<R: Runtime>(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn update_record<R: Runtime>(
     window: Window<R>,
@@ -1527,6 +1553,7 @@ pub async fn update_record<R: Runtime>(
     pk_map: std::collections::HashMap<String, serde_json::Value>,
     col_name: String,
     new_val: serde_json::Value,
+    expected_values: Option<std::collections::HashMap<String, serde_json::Value>>,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
@@ -1539,6 +1566,7 @@ pub async fn update_record<R: Runtime>(
             pk_map,
             col_name,
             new_val,
+            expected_values,
             schema,
             database,
         )
