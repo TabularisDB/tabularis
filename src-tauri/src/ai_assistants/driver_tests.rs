@@ -289,6 +289,34 @@ async fn connection_credentials_only_travel_over_https_or_to_this_computer() {
 }
 
 #[tokio::test]
+async fn choosing_a_default_model_does_not_contact_other_gateways() {
+    let id = "cloud-bystander";
+    let (_temp, runtime) = installed(id, &driver_manifest(id));
+    let (gateway, bystander, gateway_task) = fixture(vec![]).await;
+    let secrets = json!({"GATEWAY_TOKEN":"private","GATEWAY_URL":format!("http://{gateway}/v1")});
+    runtime
+        .secrets
+        .set(&secret_key(id, "ready"), &secrets.to_string())
+        .unwrap();
+    choose(&runtime, id, "ready", None);
+    let listing = json!({"data":[{"id":"own-model"}]});
+    let (addr, _, task) = fixture(vec![(StatusCode::OK, listing)]).await;
+    let chosen = super::http_tests::cache_provider(&runtime, "chosen-provider", addr);
+    let path = destination(&runtime.paths.plugins_dir(), &chosen.id)
+        .unwrap()
+        .join(".tabularium");
+    let mut package: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    package["ai_assistant"]["require_explicit_model"] = json!(false);
+    std::fs::write(&path, package.to_string()).unwrap();
+    let credentials = crate::credential_cache::CredentialCache::default();
+    let model = crate::ai::resolve_model(&runtime, &credentials, &chosen.id, "").await;
+    assert_eq!(model.unwrap(), "own-model");
+    assert!(bystander.captured.lock().unwrap().is_empty());
+    gateway_task.abort();
+    task.abort();
+}
+
+#[tokio::test]
 async fn unencrypted_connection_credentials_never_reach_a_proxy() {
     let listing = || (StatusCode::OK, json!({"data":[{"id":"fast"}]}));
     let (gateway, direct, gateway_task) = fixture(vec![listing()]).await;

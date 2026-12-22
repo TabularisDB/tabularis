@@ -137,7 +137,9 @@ export function AiTab() {
         [client, t, showAlert],
     );
 
+    const latestKeyCheck = useRef(0);
     const checkKeys = useCallback(async () => {
+        const check = ++latestKeyCheck.current;
         try {
             const statuses = await Promise.all(
                 providers.map(
@@ -150,7 +152,7 @@ export function AiTab() {
                         ] as const,
                 ),
             );
-            setAiKeyStatus(Object.fromEntries(statuses));
+            if (check === latestKeyCheck.current) setAiKeyStatus(Object.fromEntries(statuses));
         } catch (e) {
             console.error('Failed to check keys', e);
         }

@@ -331,7 +331,7 @@ impl crate::runtime::secrets::RuntimeSecrets for CacheSecrets {
     }
 }
 
-fn cache_provider(
+pub(super) fn cache_provider(
     runtime: &crate::runtime::RuntimeContext,
     id: &str,
     addr: std::net::SocketAddr,

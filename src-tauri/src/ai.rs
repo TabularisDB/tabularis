@@ -240,7 +240,7 @@ pub(crate) async fn get_provider_models(
     }
 }
 
-async fn resolve_model(
+pub(crate) async fn resolve_model(
     runtime: &RuntimeContext,
     cache: &CredentialCache,
     provider: &str,
@@ -285,7 +285,8 @@ async fn resolve_model(
             manifest.name
         ));
     }
-    get_models(runtime,cache,false).await?.get(provider).and_then(|models| models.first()).cloned()
+    // Only the chosen provider is asked: another one may be slow or offline.
+    get_provider_models(runtime, cache, &manifest, false).await.into_iter().next()
         .ok_or_else(|| format!("No models available for AI provider '{provider}'. Check its installation and settings."))
 }
 
