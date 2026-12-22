@@ -147,14 +147,19 @@ fn response_text_accepts_a_string_or_typed_content_blocks() {
         "SELECT 1, 2;"
     );
     // As with a string reply, only the first of several code blocks is used.
-    assert_eq!(
-        text(json!([
-            {"type":"text","text":"```sql\nSELECT 1;\n```"},
-            {"type":"text","text":"```sql\nSELECT 2;\n```"}
-        ]))
-        .unwrap(),
-        "SELECT 1;"
-    );
+    for first in [
+        json!(["```sql\nSELECT 1,2;\n```"]),
+        json!(["```sql\nSELECT 1,", "2;\n```"]),
+        json!(["```sql\nSELECT 1,2;\n``", "`"]),
+    ] {
+        let mut blocks = first.as_array().unwrap().clone();
+        blocks.push(json!("```sql\nSELECT 3;\n```"));
+        let blocks: Vec<_> = blocks
+            .iter()
+            .map(|part| json!({"type":"text","text":part}))
+            .collect();
+        assert_eq!(text(json!(blocks)).unwrap(), "SELECT 1,2;", "{first}");
+    }
     assert_eq!(
         text(json!([
             {"type":"text","text":"SELECT '```"},

@@ -183,19 +183,7 @@ fn text_blocks(blocks: &[Value]) -> Result<String, String> {
     if texts.is_empty() {
         return Err("AI assistant response contains no matching text block".into());
     }
-    let mut joined = String::new();
-    let mut after_code_block = false;
-    for text in texts {
-        let block = text.trim();
-        let opens_fence = block.starts_with("```");
-        // Two complete code blocks need a line break, or their fences merge.
-        if after_code_block && opens_fence {
-            joined.push('\n');
-        }
-        joined.push_str(text);
-        after_code_block = opens_fence && block.ends_with("\n```");
-    }
-    Ok(joined)
+    Ok(texts.concat())
 }
 
 pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String, String> {
@@ -218,7 +206,8 @@ pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String,
         Ok(text
             .lines()
             .skip(1)
-            .take_while(|line| line.trim() != "```")
+            // Joined blocks can put a closing and an opening fence on one line.
+            .take_while(|line| line.trim() != "```" && !line.trim().starts_with("``````"))
             .collect::<Vec<_>>()
             .join("\n")
             .trim()
