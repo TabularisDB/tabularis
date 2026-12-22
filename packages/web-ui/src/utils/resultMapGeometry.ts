@@ -7,6 +7,8 @@ import {MAX_MAP_ROWS, type MapData, type MapPoint, type MapShape} from './result
 export const MAX_MAP_VERTICES = 50_000;
 /** Text read per allowed corner, so that oversized values are refused before they are parsed. */
 const CHARS_PER_VERTEX = 64;
+/** Text read to judge one column; the rows after it are not looked at. */
+const MAX_COLUMN_CHARS = MAX_MAP_VERTICES * CHARS_PER_VERTEX;
 
 // No two `\s*` in a row: every text column is tested, and long runs of spaces would freeze the page.
 const WKT_START =
@@ -156,27 +158,29 @@ export function parseMapGeometry(value: unknown): MapGeometry {
 }
 
 /** A Feature, or a document with a geometry somewhere inside, is not one itself. */
-function isGeoJsonGeometry(text: string): boolean {
+function isGeoJsonGeometry(value: unknown): boolean {
+    const {type, coordinates, geometries} = (value ?? {}) as Record<string, unknown>;
+    return (
+        typeof type === 'string' &&
+        Array.isArray(coordinates ?? geometries) &&
+        WKT_START.test(`${type} EMPTY`)
+    );
+}
+
+function isGeoJsonText(text: string): boolean {
+    if (!/^\s*\{/.test(text) || !GEO_JSON_TYPE.test(text)) return false;
+    // Too large or broken: offered, and the map counts it under that reason.
+    if (text.length > MAX_COLUMN_CHARS) return true;
     try {
-        return WKT_START.test(`${(JSON.parse(text) as {type?: unknown}).type} EMPTY`);
+        return isGeoJsonGeometry(JSON.parse(text));
     } catch {
-        // Broken GeoJSON: offered, and counted as invalid.
         return true;
     }
 }
 
 function looksLikeGeometry(value: unknown): boolean {
-    if (typeof value === 'string') {
-        return (
-            WKT_START.test(value) ||
-            MYSQL_GEOMETRY.test(value) ||
-            (/^\s*\{/.test(value) && GEO_JSON_TYPE.test(value) && isGeoJsonGeometry(value))
-        );
-    }
-    const {type, coordinates} = (value ?? {}) as Record<string, unknown>;
-    return (
-        typeof type === 'string' && Array.isArray(coordinates) && WKT_START.test(`${type} EMPTY`)
-    );
+    if (typeof value !== 'string') return isGeoJsonGeometry(value);
+    return WKT_START.test(value) || MYSQL_GEOMETRY.test(value) || isGeoJsonText(value);
 }
 
 /** Columns whose loaded values are mostly geometries, judged by the values and not by the driver. */
@@ -184,11 +188,18 @@ export function getGeometryColumns(result: QueryResult, masked: ReadonlySet<numb
     const rows = result.rows.slice(0, MAX_MAP_ROWS);
     return result.columns.flatMap((_, column) => {
         if (masked.has(column)) return [];
-        const values = rows
-            .map((row) => row?.[column])
-            .filter((value) => value !== null && value !== undefined && value !== '');
-        const found = values.filter(looksLikeGeometry).length;
-        return found > 0 && found * 2 >= values.length ? [column] : [];
+        let seen = 0;
+        let found = 0;
+        let chars = 0;
+        for (const row of rows) {
+            const value = row?.[column];
+            if (value === null || value === undefined || value === '') continue;
+            if (typeof value === 'string') chars += value.length;
+            if (chars > MAX_COLUMN_CHARS && seen > 0) break;
+            seen++;
+            if (looksLikeGeometry(value)) found++;
+        }
+        return found > 0 && found * 2 >= seen ? [column] : [];
     });
 }
 
@@ -198,6 +209,16 @@ export interface GeometryMapData extends MapData {
     unknownReference: number;
     /** The other reference systems that were found. */
     otherReferences: string[];
+}
+
+function ringArea(ring: readonly {x: number; y: number}[]): number {
+    const [origin] = ring;
+    let sum = 0;
+    for (let i = 1; i < ring.length; i++) {
+        const [a, b] = [ring[i - 1], ring[i]];
+        sum += (a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y);
+    }
+    return Math.abs(sum) / 2;
 }
 
 function toShape(kind: MapShape['kind'], lines: readonly Position[][]): MapShape {
@@ -210,10 +231,12 @@ function toShape(kind: MapShape['kind'], lines: readonly Position[][]): MapShape
         bounds.maxY = Math.max(bounds.maxY, y);
     }
     const close = kind === 'Polygon' ? 'Z' : '';
+    const [outer, ...holes] = drawn.map(ringArea);
     return {
         kind,
         lines: drawn,
         vertices: lines.reduce((sum, line) => sum + line.length, 0),
+        area: outer - holes.reduce((sum, hole) => sum + hole, 0),
         bounds,
         path: drawn
             .map((line) => `M${line.map(({x, y}) => `${x} ${y}`).join('L')}${close}`)
@@ -245,12 +268,15 @@ export function buildGeometryMap(
     };
     const otherReferences = new Set<string>();
     const byShape = new Map<string, MapPoint>();
+    const drawnSizes = new Set<number>();
     let unknownReference = 0;
     let plotted = 0;
     let vertices = 0;
     let chars = 0;
+    /** Whether the value read last names no reference system. */
+    let isUnknown = false;
 
-    const read = (value: unknown, row: number): GeometrySkipReason | null => {
+    const read = (value: unknown): GeometrySkipReason | MapPoint => {
         if (value === null || value === undefined || value === '') return 'blank';
         if (typeof value === 'string') {
             if (chars + value.length > maxVertices * CHARS_PER_VERTEX) return 'overLimit';
@@ -260,7 +286,7 @@ export function buildGeometryMap(
         if (!geometry.ok) return geometry.reason;
         const {kind, lines, reference} = geometry;
         if (reference === 'unknown') {
-            unknownReference++;
+            isUnknown = true;
             if (!assumeWgs84) return 'unconfirmed';
         } else if (reference !== 'wgs84') {
             otherReferences.add(reference);
@@ -270,27 +296,43 @@ export function buildGeometryMap(
             lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
         if (!lines.every((line) => line.every(inRange))) return 'outOfRange';
         const size = lines.reduce((sum, line) => sum + line.length, 0);
-        if (vertices + size > maxVertices) return 'overLimit';
-        vertices += size;
+        const fits = vertices + size <= maxVertices;
+        // Over the limit only a copy of a drawn shape is kept; other sizes cannot be one.
+        if (!fits && !drawnSizes.has(size)) return 'overLimit';
 
         const shape = kind === 'Point' ? undefined : toShape(kind, lines);
         const x = shape ? (shape.bounds.minX + shape.bounds.maxX) / 2 : lines[0][0][0] + 180;
         const y = shape ? (shape.bounds.minY + shape.bounds.maxY) / 2 : 90 - lines[0][0][1];
         const key = shape ? kind + shape.path : `${x},${y}`;
         const existing = byShape.get(key);
-        if (existing) existing.rows.push(row);
-        else {
-            const lon = shape ? x - 180 : lines[0][0][0] + 0;
-            const lat = shape ? 90 - y : lines[0][0][1] + 0;
-            byShape.set(key, {lat, lon, rows: [row], x, y, ...(shape && {shape})});
-        }
-        return null;
+        if (existing) return existing;
+        if (!fits) return 'overLimit';
+        vertices += size;
+        drawnSizes.add(size);
+        const lon = shape ? x - 180 : lines[0][0][0] + 0;
+        const lat = shape ? 90 - y : lines[0][0][1] + 0;
+        const point: MapPoint = {lat, lon, rows: [], x, y, ...(shape && {shape})};
+        byShape.set(key, point);
+        return point;
     };
 
+    // A join repeats the same text in many rows; it is read, and counted against the limit, once.
+    const known = new Map<unknown, {outcome: GeometrySkipReason | MapPoint; isUnknown: boolean}>();
     for (let row = 0; row < examined; row++) {
-        const reason = read(result.rows[row]?.[column], row);
-        if (reason) skipped[reason]++;
-        else plotted++;
+        const value = result.rows[row]?.[column];
+        let cell = known.get(value);
+        if (!cell) {
+            isUnknown = false;
+            const outcome = read(value);
+            cell = {outcome, isUnknown};
+            known.set(value, cell);
+        }
+        if (cell.isUnknown) unknownReference++;
+        if (typeof cell.outcome === 'string') skipped[cell.outcome]++;
+        else {
+            cell.outcome.rows.push(row);
+            plotted++;
+        }
     }
     return {
         points: [...byShape.values()].sort((a, b) => a.lon - b.lon || b.lat - a.lat),

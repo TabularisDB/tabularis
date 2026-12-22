@@ -514,7 +514,7 @@ export function ResultMap({
                     <label className="flex items-center gap-1.5 text-secondary">
                         <input
                             type="checkbox"
-                            className="shrink-0 accent-accent-primary"
+                            className={`shrink-0 accent-accent-primary ${FOCUS_RING}`}
                             checked={assumeWgs84}
                             onChange={(event) => pickGeometry(geometryColumn, event.target.checked)}
                         />

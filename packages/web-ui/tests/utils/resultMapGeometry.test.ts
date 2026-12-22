@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {
     MIN_SHAPE_SPAN,
     fitMapView,
@@ -163,6 +163,34 @@ describe('getGeometryColumns', () => {
         expect(offered('{"type":"Point","coordinates":[1,')).toEqual([0]);
     });
 
+    it('treats a JSON column like the same JSON as text', () => {
+        const offered = (value: unknown) => getGeometryColumns(column(value), new Set());
+        for (const [value, columns] of [
+            [{type: 'GeometryCollection', geometries: []}, [0]],
+            [{type: 'Point', coordinates: [1, 2]}, [0]],
+            [{type: 'Point', label: 'no geometry'}, []],
+            [{type: 'Feature', geometry: {type: 'Point', coordinates: [1, 2]}}, []],
+        ]) {
+            expect(offered(value)).toEqual(columns);
+            expect(offered(JSON.stringify(value))).toEqual(columns);
+        }
+    });
+
+    it('reads only so much text to judge a column', () => {
+        const parse = vi.spyOn(JSON, 'parse');
+        const text = 'x'.repeat(400_000);
+        const feature = `{"type":"Feature","text":"${text}","geometry":{"type":"Point"}}`;
+        const values = Array.from({length: 100}, () => feature);
+        expect(getGeometryColumns(column(...values), new Set())).toEqual([]);
+        expect(parse.mock.calls.length).toBeLessThan(10);
+        parse.mockClear();
+        // One value over the whole budget is offered, so that the map can say it is too large.
+        const huge = `{"type":"Polygon","coordinates":[],"text":"${text.repeat(9)}"}`;
+        expect(getGeometryColumns(column(huge), new Set())).toEqual([0]);
+        expect(parse).not.toHaveBeenCalled();
+        parse.mockRestore();
+    });
+
     it('is not slowed down by long runs of spaces or digits', () => {
         const spaces = ' '.repeat(100_000);
         const values = [`${spaces}x`, `POINT${spaces}x`, `POINT(${'1'.repeat(100_000)}x 2)`];
@@ -221,7 +249,9 @@ describe('buildGeometryMap', () => {
         );
         expect(nearestMapPoint(points, 188, 82, 0.1)).toBe(0);
         expect(nearestMapPoint(points, 183, 87, 0.1)).toBeNull();
-        expect(nearestMapPoint(points, 182.05, 87, 0.1)).toBe(0);
+        // The hit area around an edge reaches outwards, not into the hole.
+        expect(nearestMapPoint(points, 182.05, 87, 0.1)).toBeNull();
+        expect(nearestMapPoint(points, 190.05, 85, 0.1)).toBe(0);
         expect(nearestMapPoint(points, 195, 85, 0.1)).toBeNull();
     });
 
@@ -241,11 +271,34 @@ describe('buildGeometryMap', () => {
         expect(nearestMapPoint(points, 189, 81, 0.1)).toBe(0);
     });
 
+    it('picks the smaller polygon by its area, without the holes', () => {
+        const triangle = 'POLYGON((0 0,10 0,0 10,0 0))';
+        const square = 'POLYGON((0 0,8 0,8 8,0 8,0 0))';
+        const frame = 'POLYGON((0 0,9 0,9 9,0 9,0 0),(2 2,8 2,8 8,2 8,2 2))';
+        const picked = (...values: string[]) => {
+            const {points} = build(...values);
+            return points[nearestMapPoint(points, 181, 89, 0.1) ?? -1]?.rows;
+        };
+        expect(picked(triangle, square)).toEqual([0]);
+        expect(picked(square, triangle)).toEqual([1]);
+        expect(picked(triangle, square, frame)).toEqual([2]);
+    });
+
     it('drops whole shapes over the limit, and still draws what fits', () => {
         const result = column(HOLE, 'LINESTRING(0 0,1 1)', 'LINESTRING(0 0,2 2)');
         const data = buildGeometryMap(result, 0, true, 5);
         expect(data.points.map((p) => p.rows)).toEqual([[1], [2]]);
         expect(data.skipped.overLimit).toBe(1);
+        // Identical shapes are drawn once, so they count once.
+        const twins = buildGeometryMap(column(HOLE, HOLE, 'LINESTRING(0 0,1 1)'), 0, true, 10);
+        expect(twins.points.map((p) => p.rows)).toEqual([[0, 1]]);
+        expect(twins.skipped.overLimit).toBe(1);
+        // Their text counts once too, and every copy keeps its own row and reason.
+        const joined = column(...Array.from({length: 40}, (_, i) => (i % 2 ? HOLE : 'POINT(1')));
+        const copies = buildGeometryMap(joined, 0, true, 10);
+        expect(copies).toMatchObject({plotted: 20, unknownReference: 20});
+        expect(copies.points.map((p) => p.rows.length)).toEqual([20]);
+        expect(copies.skipped).toMatchObject({invalid: 20, overLimit: 0});
         // Oversized text is refused before it is parsed.
         const text = `POINT(1 2${' '.repeat(1000)})`;
         expect(buildGeometryMap(column(text), 0, true, 5).skipped.overLimit).toBe(1);

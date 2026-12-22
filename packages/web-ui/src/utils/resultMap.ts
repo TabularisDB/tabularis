@@ -139,6 +139,8 @@ export interface MapShape {
     kind: 'LineString' | 'Polygon';
     lines: {x: number; y: number}[][];
     vertices: number;
+    /** Of a polygon, without its holes. */
+    area: number;
     bounds: MapBounds;
     /** SVG path data. */
     path: string;
@@ -361,9 +363,10 @@ export function stepMapPoint(count: number, current: number | null, step: MapSte
     return (next + count) % count;
 }
 
-/** Distance to a shape; zero inside a polygon, but not inside one of its holes. */
+/** Distance to a shape: zero inside a polygon, infinite inside one of its holes. */
 function distanceToShape({kind, lines}: MapShape, x: number, y: number): number {
     let inside = false;
+    let insideOuter = false;
     let distance = Infinity;
     for (const line of lines) {
         for (let i = 1; i < line.length; i++) {
@@ -377,8 +380,10 @@ function distanceToShape({kind, lines}: MapShape, x: number, y: number): number 
             const t = Math.min(Math.max(along, 0), 1);
             distance = Math.min(distance, Math.hypot(a.x + t * dx - x, a.y + t * dy - y));
         }
+        if (line === lines[0]) insideOuter = inside;
     }
-    return inside && kind === 'Polygon' ? 0 : distance;
+    if (kind === 'LineString' || !insideOuter) return distance;
+    return inside ? 0 : Infinity;
 }
 
 /**
@@ -402,8 +407,7 @@ export function nearestMapPoint(
             : Math.hypot(point.x - x, point.y - y);
         if (distance > maxDistance) return;
         const rank = shape ? (shape.kind === 'Polygon' ? 2 : 1) : 0;
-        const {minX, minY, maxX, maxY} = boundsOf(point);
-        const size = rank === 2 ? (maxX - minX) * (maxY - minY) : distance;
+        const size = shape?.kind === 'Polygon' ? shape.area : distance;
         if (rank < bestRank || (rank === bestRank && size <= bestSize)) {
             best = index;
             bestRank = rank;
