@@ -94,6 +94,18 @@ pub fn list(runtime: &RuntimeContext) -> Vec<AssistantManifest> {
         .collect()
 }
 
+/// Connection chosen in Settings > AI, whether or not it still exists.
+pub fn chosen_connection(runtime: &RuntimeContext, id: &str) -> Option<String> {
+    crate::application::persistence::load_config(runtime)
+        .plugins?
+        .get(id)?
+        .settings
+        .get(CONNECTION_SETTING)?
+        .as_str()
+        .filter(|connection| !connection.is_empty())
+        .map(str::to_owned)
+}
+
 /// Credentials of the chosen connection. Error messages name fields, never values.
 pub fn connection_values(
     runtime: &RuntimeContext,
@@ -105,14 +117,7 @@ pub fn connection_values(
         .connection
         .as_ref()
         .ok_or_else(|| format!("{name} does not use a saved connection"))?;
-    let config = crate::application::persistence::load_config(runtime);
-    let connection_id = config
-        .plugins
-        .as_ref()
-        .and_then(|plugins| plugins.get(&manifest.id))
-        .and_then(|plugin| plugin.settings.get(CONNECTION_SETTING))
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+    let connection_id = &chosen_connection(runtime, &manifest.id)
         .ok_or_else(|| format!("Choose a {name} connection in Settings > AI."))?;
     let driver = crate::application::connections::saved_connection_driver(runtime, connection_id)
         .map_err(|_| {

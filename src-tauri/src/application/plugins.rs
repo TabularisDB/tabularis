@@ -314,8 +314,11 @@ pub async fn uninstall_plugin(runtime: &RuntimeContext, plugin_id: String) -> Re
     crate::drivers::registry::unregister_driver(&plugin_id).await;
     crate::drivers::registry::unregister_manifest(&plugin_id).await;
     installer::uninstall_from(&runtime.paths.plugins_dir(), &plugin_id)?;
-    // The driver may have declared an AI assistant, which leaves with it.
-    crate::ai::invalidate_provider_models_cache(runtime, &plugin_id)?;
+    // The driver may have declared an AI assistant, which leaves with it. The
+    // plugin is already gone, so a stale cache must not report a failed removal.
+    if let Err(error) = crate::ai::invalidate_provider_models_cache(runtime, &plugin_id) {
+        log::warn!("Could not clear the cached AI models of {plugin_id}: {error}");
+    }
     crate::ai_assistants::notify_changed(runtime);
     Ok(())
 }

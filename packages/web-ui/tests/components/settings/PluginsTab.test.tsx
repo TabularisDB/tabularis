@@ -853,16 +853,19 @@ describe('PluginsTab theme package removal', () => {
     });
 
     it.each([
-        {active: 'postgresql', cleared: true},
-        {active: 'openai', cleared: false},
+        {active: 'postgresql', listed: 'as its assistant', cleared: true},
+        // A disabled driver offers no assistant, yet may still be selected.
+        {active: 'postgresql', listed: 'nowhere', cleared: true},
+        {active: 'postgresql', listed: 'as another provider', cleared: false},
+        {active: 'openai', listed: 'as its assistant', cleared: false},
     ])(
-        'removing a driver clears its AI assistant only when $active is active',
-        async ({active, cleared}) => {
+        'removing a driver listed $listed while $active is active clears the AI selection: $cleared',
+        async ({active, listed, cleared}) => {
             mocks.aiProvider = active;
-            mocks.aiProviders = [
+            const providers: AiAssistantManifest[] = [
                 {
                     id: 'postgresql',
-                    name: 'PostgreSQL',
+                    name: 'Cloud assistant',
                     version: '1.0.0',
                     description: '',
                     kind: 'ai-assistant',
@@ -871,10 +874,13 @@ describe('PluginsTab theme package removal', () => {
                         api_version: 1,
                         authentication: 'api-key',
                         default_models: [],
-                        connection: {api_key: 'TOKEN', settings: {}},
+                        ...(listed === 'as its assistant' && {
+                            connection: {api_key: 'TOKEN', settings: {}},
+                        }),
                     },
                 },
             ];
+            mocks.aiProviders = listed === 'nowhere' ? [] : providers;
             vi.mocked(invoke).mockImplementation(async (command) => {
                 if (command === 'get_plugin_startup_errors') return [];
                 if (command === 'uninstall_plugin') return;

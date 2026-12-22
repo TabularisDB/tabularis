@@ -1017,10 +1017,12 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         await client.call('uninstall_plugin', {pluginId});
                         markRemoved('driver', pluginId);
                         const currentSettings = settingsRef.current;
-                        const ownedAssistant = aiProviders.find(({id}) => id === pluginId);
+                        // A disabled driver is not listed as a provider, but may
+                        // still be the selected one.
+                        const assistant = aiProviders.find(({id}) => id === pluginId);
                         if (
                             currentSettings.aiProvider === pluginId &&
-                            usesSavedConnection(ownedAssistant)
+                            (!assistant || usesSavedConnection(assistant))
                         ) {
                             // The driver took the active AI provider with it.
                             await updateSettingRef.current('aiEnabled', false);

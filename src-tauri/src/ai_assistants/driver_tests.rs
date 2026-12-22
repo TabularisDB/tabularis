@@ -165,6 +165,76 @@ async fn driver_assistants_follow_the_plugin_and_never_shadow_a_provider() {
 }
 
 #[tokio::test]
+async fn each_connection_has_its_own_model_list_and_uninstalling_clears_them_all() {
+    let id = "cloud-catalogs";
+    let mut manifest = driver_manifest(id);
+    manifest["ai_assistant"]["models"]["cache_seconds"] = json!(86400);
+    let (_temp, runtime) = installed(id, &manifest);
+    let assistant = driver::parse(&manifest).unwrap().unwrap();
+    let credentials = crate::credential_cache::CredentialCache::default();
+    let (addr, state, task) = fixture(vec![
+        (StatusCode::OK, json!({"data":[{"id":"first"}]})),
+        (StatusCode::OK, json!({"data":[{"id":"second"}]})),
+    ])
+    .await;
+    for connection in ["ready", "bare"] {
+        let secrets = json!({"GATEWAY_TOKEN":"private","GATEWAY_URL":format!("http://{addr}/v1")});
+        runtime
+            .secrets
+            .set(&secret_key(id, connection), &secrets.to_string())
+            .unwrap();
+    }
+    // Going back to a connection reuses its list, without a third request.
+    for (connection, model) in [("ready", "first"), ("bare", "second"), ("ready", "first")] {
+        choose(&runtime, id, connection, None);
+        let models =
+            crate::ai::get_provider_models(&runtime, &credentials, &assistant, false).await;
+        assert!(
+            models.contains(&model.to_string()),
+            "{connection}: {models:?}"
+        );
+        assert!(!models.contains(&if model == "first" { "second" } else { "first" }.to_string()));
+    }
+    assert_eq!(state.captured.lock().unwrap().len(), 2);
+    task.abort();
+    // A connection without a working gateway never shows the list of another.
+    choose(&runtime, id, "missing", None);
+    let models = crate::ai::get_provider_models(&runtime, &credentials, &assistant, false).await;
+    assert!(!models.contains(&"first".to_string()));
+
+    crate::application::plugins::uninstall_plugin(&runtime, id.into())
+        .await
+        .unwrap();
+    let path = runtime.paths.config_dir().join("ai_models_cache.json");
+    assert!(!std::fs::read_to_string(path).unwrap().contains(id));
+}
+
+#[tokio::test]
+async fn an_unwritable_model_cache_does_not_fail_an_uninstall() {
+    let id = "cloud-stuck-cache";
+    let (_temp, runtime) = installed(id, &driver_manifest(id));
+    // A cached entry to remove, but a directory that refuses the rewrite.
+    let path = runtime.paths.config_dir().join("ai_models_cache.json");
+    std::fs::create_dir_all(runtime.paths.config_dir()).unwrap();
+    let entry = format!("{id}/ready");
+    std::fs::write(
+        &path,
+        json!({"last_updated":1,"models":{&entry:["m"]},"fetched_at":{&entry:1}}).to_string(),
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(runtime.paths.config_dir())
+        .unwrap()
+        .permissions();
+    let original = permissions.clone();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(runtime.paths.config_dir(), permissions).unwrap();
+    let removed = crate::application::plugins::uninstall_plugin(&runtime, id.into()).await;
+    std::fs::set_permissions(runtime.paths.config_dir(), original).unwrap();
+    removed.unwrap();
+    assert!(find_available(&runtime, id).is_err());
+}
+
+#[tokio::test]
 async fn driver_assistants_use_the_chosen_connection_and_let_the_plugin_read_the_reply() {
     let id = "cloud-replies";
     let mut manifest = driver_manifest(id);

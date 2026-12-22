@@ -44,8 +44,9 @@ The host owns HTTP, credentials, proxies, prompts and timeouts. Packages contain
 JSON, optional `icon.svg`, README and license files; no plugin code executes.
 Bundled definitions can embed their icons as base64 SVG data URIs. External
 packages can use an HTTPS icon URL, as Gemini does with its repository asset.
-A model answer ends at the plugin call timeout (120 seconds unless the user
-changes it), a model list after 30 seconds.
+A model answer and a model list both end at the plugin call timeout (120 seconds
+unless the user changes it). While listing models, each HTTP request also ends
+after 30 seconds. In web mode the whole model list has 30 seconds.
 
 ## API version 1 contract
 

@@ -6,6 +6,7 @@ mod manifest;
 mod migration;
 mod recipe;
 
+pub use driver::chosen_connection;
 pub use http::call;
 pub use install::{install, recover_installations, uninstall};
 pub use manifest::{

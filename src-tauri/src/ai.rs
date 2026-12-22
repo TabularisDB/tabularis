@@ -119,9 +119,11 @@ pub(crate) fn invalidate_provider_models_cache(
     let Some(mut cache) = load_cache_unlocked(runtime) else {
         return Ok(());
     };
-    let had_models = cache.models.remove(provider).is_some();
-    let had_timestamp = cache.fetched_at.remove(provider).is_some();
-    if had_models || had_timestamp {
+    let entries = cache.models.len() + cache.fetched_at.len();
+    let other = |key: &str| key.split('/').next() != Some(provider);
+    cache.models.retain(|key, _| other(key));
+    cache.fetched_at.retain(|key, _| other(key));
+    if cache.models.len() + cache.fetched_at.len() != entries {
         persist_cache(runtime, &cache)?;
     }
     Ok(())
@@ -153,6 +155,20 @@ pub async fn get_models(
     Ok(models)
 }
 
+/// Cache entry of a provider. A driver assistant has one per connection, because
+/// each connection can reach a different gateway.
+fn models_cache_key(
+    runtime: &RuntimeContext,
+    manifest: &crate::ai_assistants::AssistantManifest,
+) -> String {
+    let id = &manifest.id;
+    if manifest.ai_assistant.connection.is_none() {
+        return id.clone();
+    }
+    let connection = crate::ai_assistants::chosen_connection(runtime, id).unwrap_or_default();
+    format!("{id}/{connection}")
+}
+
 pub(crate) async fn get_provider_models(
     runtime: &RuntimeContext,
     cache: &CredentialCache,
@@ -160,6 +176,7 @@ pub(crate) async fn get_provider_models(
     force_refresh: bool,
 ) -> Vec<String> {
     // A forced refresh bypasses freshness, not the last successful fallback.
+    let key = models_cache_key(runtime, manifest);
     let previous = load_cache(runtime);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -167,16 +184,13 @@ pub(crate) async fn get_provider_models(
         .as_secs();
     let fetched = previous
         .as_ref()
-        .and_then(|entry| entry.fetched_at.get(&manifest.id).copied())
+        .and_then(|entry| entry.fetched_at.get(&key).copied())
         .unwrap_or(0);
     if !force_refresh
         && manifest.ai_assistant.models.cache_seconds > 0
         && now.saturating_sub(fetched) < manifest.ai_assistant.models.cache_seconds
     {
-        if let Some(cached) = previous
-            .as_ref()
-            .and_then(|entry| entry.models.get(&manifest.id))
-        {
+        if let Some(cached) = previous.as_ref().and_then(|entry| entry.models.get(&key)) {
             return cached.clone();
         }
     }
@@ -193,13 +207,13 @@ pub(crate) async fn get_provider_models(
     });
     match refreshed {
         Ok(available) => {
-            save_cache(runtime, &manifest.id, &available);
+            save_cache(runtime, &key, &available);
             available
         }
         Err(error) => {
             log::warn!("AI model discovery failed for {}: {error}", manifest.id);
             load_cache(runtime)
-                .and_then(|mut latest| latest.models.remove(&manifest.id))
+                .and_then(|mut latest| latest.models.remove(&key))
                 .unwrap_or_else(|| manifest.ai_assistant.default_models.clone())
         }
     }
