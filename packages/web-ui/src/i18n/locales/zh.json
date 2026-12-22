@@ -2457,6 +2457,8 @@
     "paramValuePlaceholder": "值（例如 'text' 或 123）",
     "failedCreateRow": "创建新行失败：",
     "failedProcessInsertions": "处理插入失败：",
+    "joinEditsKept": "部分编辑未保存，仍保持待处理：其数据表已无法写入（结构已变更或无法读取）。",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" 在同一行中被编辑为不同的值（该数据表在结果中出现了多次）。请只在一处编辑。",
     "fieldRequired": "此字段是必需的",
     "newNotebook": "新建笔记本",
     "openSqlFile": "打开 SQL 文件…",

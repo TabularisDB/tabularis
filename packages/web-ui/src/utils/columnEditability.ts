@@ -1,5 +1,6 @@
 import type {TableColumn} from '@/types/editor';
 import type {ColumnSource} from '@/types/plugins';
+import {buildPkMap, serializePkKey} from './dataGrid';
 
 /**
  * Per-column editability of a result that spans several tables (a JOIN) or
@@ -119,6 +120,16 @@ export interface JoinEditInput {
      * empty list means the driver has no such scope.
      */
     contextSchemas: readonly string[];
+}
+
+/**
+ * What the data grid needs to edit a join result: a per-cell check. The lock
+ * reasons go to the grid separately (`columnLocks`). Columns are addressed by
+ * grid label, because the grid reorders and hides columns by name.
+ */
+export interface JoinEditGridBinding {
+    /** True when the cell can't be edited. `rowIndex` indexes the result rows. */
+    isCellLocked: (rowIndex: number, columnLabel: string) => boolean;
 }
 
 const KEY_SEPARATOR = '\u0000';
@@ -460,4 +471,218 @@ export function buildJoinEditModel(input: JoinEditInput): JoinEditModel | null {
         hasEditable: targets.size > 0,
         columnMetadata,
     };
+}
+
+/**
+ * True when the cell can't be edited in this row: its column is locked, or
+ * its table has no row here (a LEFT JOIN that found no match leaves the
+ * primary key NULL).
+ */
+export function isJoinCellLocked(
+    model: JoinEditModel,
+    row: readonly unknown[],
+    columnIndex: number,
+): boolean {
+    const state = model.columnStates[columnIndex];
+    if (!state?.editable) return true;
+    const target = model.targets.find((t) => t.id === state.targetId);
+    if (!target) return true;
+    return target.pkIndices.some((i) => row[i] === null || row[i] === undefined);
+}
+
+/**
+ * The other result rows that show the same row of the table `columnLabel`
+ * belongs to (a 1:N join repeats the parent row), as the grid's row identity.
+ * An edit staged on one of them is staged on all of them, so every copy shows
+ * the pending value and one UPDATE covers them.
+ */
+export function findSiblingRowIdentities(
+    model: JoinEditModel,
+    rows: readonly (readonly unknown[])[],
+    rowIdentity: Record<string, unknown>,
+    columnLabel: string,
+): Record<string, unknown>[] {
+    const columnIndex = model.gridColumns.indexOf(columnLabel);
+    const state = model.columnStates[columnIndex];
+    const target = model.targets.find((t) => t.id === state?.targetId);
+    if (!target) return [];
+
+    const targetKey = serializePkKey(
+        Object.fromEntries(target.pkLabels.map((label) => [label, rowIdentity[label]])),
+    );
+    const identityIndices = model.pkLabels.map((label) => model.gridColumns.indexOf(label));
+    const ownKey = serializePkKey(rowIdentity);
+
+    const siblings = new Map<string, Record<string, unknown>>();
+    for (const row of rows) {
+        const rowTargetKey = serializePkKey(
+            Object.fromEntries(
+                target.pkLabels.map((label, i) => [label, row[target.pkIndices[i]]]),
+            ),
+        );
+        if (rowTargetKey !== targetKey) continue;
+        const identity = buildPkMap(model.pkLabels, row as unknown[], identityIndices);
+        const key = serializePkKey(identity);
+        if (key !== ownKey) siblings.set(key, identity);
+    }
+    return [...siblings.values()];
+}
+
+export interface JoinStagedChange {
+    /** The row identity the grid staged the change under (grid labels). */
+    pkVal: Record<string, unknown>;
+    /** The grid label of the edited column. */
+    colName: string;
+    newVal: unknown;
+}
+
+export interface JoinUpdate {
+    target: JoinEditTarget;
+    pkMap: Record<string, unknown>;
+    column: string;
+    newVal: unknown;
+}
+
+function sameStagedValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    try {
+        return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+        // BigInt and the like: not serializable, so not provably the same.
+        return false;
+    }
+}
+
+/** The table row an UPDATE writes: the physical row, not the alias that shows it. */
+export function getJoinRowKey({target, pkMap}: Pick<JoinUpdate, 'target' | 'pkMap'>): string {
+    return `${(target.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${target.table}${KEY_SEPARATOR}${serializePkKey(pkMap)}`;
+}
+
+/** One column of the table row `rowKey` identifies. */
+export function getJoinCellKey(rowKey: string, column: string): string {
+    return `${rowKey}${KEY_SEPARATOR}${column}`;
+}
+
+function joinWriteKey(update: JoinUpdate): string {
+    return getJoinCellKey(getJoinRowKey(update), update.column);
+}
+
+/** Two staged values address the same cell of the same table row. */
+export class JoinUpdateConflictError extends Error {
+    readonly table: string;
+    readonly column: string;
+
+    constructor(table: string, column: string) {
+        super(
+            `"${table}"."${column}" is edited to different values in the same row (the table appears more than once in the result). Edit it in one place only.`,
+        );
+        this.name = 'JoinUpdateConflictError';
+        this.table = table;
+        this.column = column;
+    }
+}
+
+/**
+ * The UPDATE a staged change becomes, or null when the save would drop it: its
+ * column is locked, or its table has no complete key in that row.
+ */
+export function resolveJoinChange(
+    model: JoinEditModel,
+    change: JoinStagedChange,
+): JoinUpdate | null {
+    const index = model.gridColumns.indexOf(change.colName);
+    const state = model.columnStates[index];
+    if (!state?.editable || !state.sourceColumn) return null;
+    const target = model.targets.find((t) => t.id === state.targetId);
+    if (!target) return null;
+
+    // Entries, not an object literal: a column called `__proto__` is a key.
+    const entries = target.pkColumns.map(
+        (pkColumn, i) => [pkColumn, change.pkVal[target.pkLabels[i]]] as const,
+    );
+    if (entries.some(([, value]) => value === null || value === undefined)) return null;
+    return {
+        target,
+        pkMap: Object.fromEntries(entries),
+        column: state.sourceColumn,
+        newVal: change.newVal,
+    };
+}
+
+/**
+ * Turns the staged cell changes into UPDATEs, one per table row and column.
+ * Changes that address the same table row (the copies a 1:N join shows) are
+ * written once. A table that appears twice (a self-join) can show the same row
+ * under two aliases: the same value is written once, different values throw
+ * `JoinUpdateConflictError` before anything is written.
+ */
+export function planJoinUpdates(
+    model: JoinEditModel,
+    changes: readonly JoinStagedChange[],
+): JoinUpdate[] {
+    const updates = new Map<string, JoinUpdate>();
+    for (const change of changes) {
+        const update = resolveJoinChange(model, change);
+        if (!update) continue;
+        const key = joinWriteKey(update);
+        const previous = updates.get(key);
+        if (previous && !sameStagedValue(previous.newVal, update.newVal)) {
+            throw new JoinUpdateConflictError(update.target.table, update.column);
+        }
+        updates.set(key, update);
+    }
+    return [...updates.values()];
+}
+
+/**
+ * The cells the staged changes write (physical cell to its values; a table
+ * shown under two aliases can hold two different staged values); the ones the
+ * save would drop are left out.
+ */
+export function joinWriteCells(
+    model: JoinEditModel,
+    changes: readonly JoinStagedChange[],
+): Map<string, unknown[]> {
+    const cells = new Map<string, unknown[]>();
+    for (const change of changes) {
+        const update = resolveJoinChange(model, change);
+        if (!update) continue;
+        const key = joinWriteKey(update);
+        const values = cells.get(key);
+        if (values) values.push(update.newVal);
+        else cells.set(key, [update.newVal]);
+    }
+    return cells;
+}
+
+/**
+ * `pending` without the staged changes that write one of `cells` with the same
+ * value. A 1:N join stages one edit on every result row that shows the table
+ * row, so clearing one of them (saved, or rolled back) has to clear all of
+ * them. Other edits, also on those rows, stay.
+ */
+export function removeJoinCellCopies<
+    T extends {pkOriginalValue: unknown; changes: Record<string, unknown>},
+>(
+    model: JoinEditModel,
+    pending: Readonly<Record<string, T>>,
+    cells: ReadonlyMap<string, readonly unknown[]>,
+): Record<string, T> {
+    const next: Record<string, T> = {};
+    for (const [rowKey, entry] of Object.entries(pending)) {
+        const changes = Object.fromEntries(
+            Object.entries(entry.changes).filter(([colName, newVal]) => {
+                const update = resolveJoinChange(model, {
+                    pkVal: entry.pkOriginalValue as Record<string, unknown>,
+                    colName,
+                    newVal,
+                });
+                if (!update) return true;
+                const key = joinWriteKey(update);
+                return !cells.get(key)?.some((value) => sameStagedValue(value, newVal));
+            }),
+        );
+        if (Object.keys(changes).length > 0) next[rowKey] = {...entry, changes};
+    }
+    return next;
 }

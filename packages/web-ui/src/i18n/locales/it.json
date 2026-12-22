@@ -2551,6 +2551,8 @@
     "paramValuePlaceholder": "Valore (es. 'testo' o 123)",
     "failedCreateRow": "Impossibile creare nuova riga: ",
     "failedProcessInsertions": "Impossibile processare gli inserimenti: ",
+    "joinEditsKept": "Alcune modifiche non sono state salvate e restano in sospeso: la loro tabella non è più scrivibile (la struttura è cambiata o non è stato possibile leggerla).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" è modificato con valori diversi nella stessa riga (la tabella compare più volte nel risultato). Modificalo in un solo punto.",
     "fieldRequired": "Questo campo è obbligatorio",
     "newNotebook": "Nuovo Notebook",
     "openSqlFile": "Apri file SQL…",

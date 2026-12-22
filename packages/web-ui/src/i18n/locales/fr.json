@@ -2562,6 +2562,8 @@
     "paramValuePlaceholder": "Valeur (ex. 'texte' ou 123)",
     "failedCreateRow": "Échec de création de la nouvelle ligne : ",
     "failedProcessInsertions": "Échec du traitement des insertions : ",
+    "joinEditsKept": "Certaines modifications n'ont pas été enregistrées et restent en attente : leur table n'est plus modifiable (sa structure a changé ou n'a pas pu être lue).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" est modifié avec des valeurs différentes dans la même ligne (la table apparaît plusieurs fois dans le résultat). Modifiez-le à un seul endroit.",
     "statementNotExplainable": "Ce type d’instruction ne peut pas être analysé avec EXPLAIN.",
     "fieldRequired": "Ce champ est requis",
     "newNotebook": "Nouveau notebook",

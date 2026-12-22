@@ -2524,6 +2524,8 @@
     "paramValuePlaceholder": "Giá trị (ví dụ 'text' hoặc 123)",
     "failedCreateRow": "Không tạo được dòng mới: ",
     "failedProcessInsertions": "Không xử lý được các dòng thêm mới: ",
+    "joinEditsKept": "Một số chỉnh sửa chưa được lưu và vẫn đang chờ: không còn ghi được vào bảng của chúng (cấu trúc đã thay đổi hoặc không đọc được).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" được sửa thành các giá trị khác nhau trong cùng một hàng (bảng xuất hiện nhiều lần trong kết quả). Chỉ sửa ở một chỗ.",
     "statementNotExplainable": "Không thể EXPLAIN loại câu lệnh này.",
     "fieldRequired": "Trường này là bắt buộc",
     "newNotebook": "Notebook mới",

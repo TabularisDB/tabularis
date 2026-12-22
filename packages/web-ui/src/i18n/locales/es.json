@@ -2633,6 +2633,8 @@
     "paramValuePlaceholder": "Valor (ej. 'texto' o 123)",
     "failedCreateRow": "Error al crear la fila nueva: ",
     "failedProcessInsertions": "Error al procesar las inserciones: ",
+    "joinEditsKept": "Algunas ediciones no se guardaron y siguen pendientes: su tabla ya no se puede escribir (su estructura cambió o no se pudo leer).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" tiene valores distintos en la misma fila (la tabla aparece más de una vez en el resultado). Edítalo en un solo lugar.",
     "statementNotExplainable": "Este tipo de sentencia no se puede analizar con EXPLAIN.",
     "fieldRequired": "Este campo es obligatorio",
     "newNotebook": "Nuevo Notebook",
