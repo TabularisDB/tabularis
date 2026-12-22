@@ -69,6 +69,7 @@ import {
 import {
     getTableDataChangeScope,
     isMultiDatabaseCapable,
+    isSchemaBasedMultiDb,
     usesMultiDatabaseLayout,
     resolveHistoryDatabase,
     resolveFlatMultiDbTabDatabase,
@@ -244,6 +245,8 @@ import {supportsServerSessionBlockingChains} from '@/utils/blockingChains';
 import {supportsServerSessionCancel} from '@/utils/serverSessions';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
+import type {SqlDiagnosticsOptions} from '@/hooks/useSqlDiagnostics';
+import {getTableColumns} from '@/utils/autocomplete';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
 import type {OnMount, Monaco} from '@monaco-editor/react';
 import {useAlert} from '@/hooks/useAlert';
@@ -6352,6 +6355,51 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         enabled: !isNotebookTab && !isUsersTab && !isSessionsTab,
     });
 
+    const sqlFormatMetadata = useMemo<SqlDiagnosticsOptions | undefined>(() => {
+        if (
+            !activeConnectionId ||
+            isNotebookTab ||
+            isUsersTab ||
+            isSessionsTab ||
+            isPluginWorkspaceTab
+        ) {
+            return undefined;
+        }
+        const schema = activeTabQuerySchema ?? null;
+        const isNestedMultiDb = isSchemaBasedMultiDb(activeCapabilities, selectedDatabases);
+        const database = isNestedMultiDb
+            ? (activeTab?.database ?? activeDatabaseName ?? selectedDatabases[0] ?? null)
+            : null;
+        return {
+            contextKey: JSON.stringify([activeConnectionId, database, schema]),
+            resolveRelation: async ({name, schema: explicitSchema}) => {
+                const cols = await getTableColumns(
+                    client,
+                    activeConnectionId,
+                    name,
+                    explicitSchema ?? schema,
+                    database,
+                    0,
+                );
+                return cols.length > 0
+                    ? {status: 'found', columns: cols.map((c) => c.label)}
+                    : {status: 'unknown'};
+            },
+        };
+    }, [
+        activeCapabilities,
+        activeConnectionId,
+        activeDatabaseName,
+        activeTab?.database,
+        activeTabQuerySchema,
+        client,
+        isNotebookTab,
+        isPluginWorkspaceTab,
+        isSessionsTab,
+        isUsersTab,
+        selectedDatabases,
+    ]);
+
     const inlineCompletion = useMemo(() => {
         if (
             !settings.aiEnabled ||
@@ -7776,6 +7824,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 bookmarks={tab.type === 'console'}
                                 cursorStatus
                                 diagnostics={isActive ? sqlDiagnostics : undefined}
+                                formatMetadata={isActive ? sqlFormatMetadata : undefined}
                                 inlineCompletion={isActive ? inlineCompletion : undefined}
                                 onChange={(val) => {
                                     // Debounced Monaco edits can arrive after this tab becomes

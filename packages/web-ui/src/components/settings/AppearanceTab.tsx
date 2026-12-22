@@ -4,6 +4,7 @@ import {useTranslation} from 'react-i18next';
 import {Monitor, Code2, Download, Upload} from 'lucide-react';
 import clsx from 'clsx';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
+import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {INTERFACE_SCALE_OPTIONS, normalizeInterfaceScale} from '@/utils/interfaceScale';
 import {useSettings} from '@/hooks/useSettings';
 import {
@@ -43,6 +44,7 @@ import {ResultColorsSection} from './ResultColorsSection';
 export function AppearanceTab() {
     const {t} = useTranslation();
     const {settings, updateSetting} = useSettings();
+    const client = useTabularisClient();
     const platform = usePlatformCapabilities();
     const {allThemes} = useTheme();
     const [subTab, setSubTab] = useState<'general' | 'editor'>('general');
@@ -50,6 +52,8 @@ export function AppearanceTab() {
     // so the layout (and the slider under the cursor) stays put.
     const [fontSizeDraft, setFontSizeDraft] = useState<number | null>(null);
     const [formatStylePrefs, setFormatStylePrefs] = useState(() => loadSqlFormatStylePrefs());
+    const [isImportingStyle, setIsImportingStyle] = useState(false);
+    const prefsRevisionRef = useRef(0);
     const [formatStyleMessage, setFormatStyleMessage] = useState<{
         kind: 'success' | 'error';
         text: string;
@@ -73,7 +77,8 @@ export function AppearanceTab() {
     });
 
     const handleSelectFormatPreset = (value: string) => {
-        if (!isSqlFormatPresetId(value)) return;
+        if (isImportingStyle || !isSqlFormatPresetId(value)) return;
+        prefsRevisionRef.current += 1;
         const nextPreset: SqlFormatPresetId = value;
         const presetOptions = resolveSqlFormatPreset(nextPreset);
         const nextPrefs = {...formatStylePrefs, preset: nextPreset};
@@ -90,6 +95,8 @@ export function AppearanceTab() {
     };
 
     const handleTogglePostAction = (key: keyof SqlFormatPostActions, checked: boolean) => {
+        if (isImportingStyle) return;
+        prefsRevisionRef.current += 1;
         const nextPrefs = {
             ...formatStylePrefs,
             postActions: {
@@ -122,68 +129,93 @@ export function AppearanceTab() {
     const handleImportFormatStyleFile = async (event: ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
         event.target.value = '';
-        if (!file) return;
-        let text: string;
+        if (!file || isImportingStyle) return;
+        const startRevision = (prefsRevisionRef.current += 1);
+        setIsImportingStyle(true);
         try {
-            text = await file.text();
-        } catch (error) {
-            setFormatStyleMessage({
-                kind: 'error',
-                text: t('settings.formatter_styleImportError', {
-                    error: error instanceof Error ? error.message : String(error),
-                }),
-            });
-            return;
+            let text: string;
+            try {
+                text = await file.text();
+            } catch (error) {
+                setFormatStyleMessage({
+                    kind: 'error',
+                    text: t('settings.formatter_styleImportError', {
+                        error: error instanceof Error ? error.message : String(error),
+                    }),
+                });
+                return;
+            }
+            const result = importSqlFormatStyleJson(text);
+            if (!result.ok) {
+                setFormatStyleMessage({
+                    kind: 'error',
+                    text: t('settings.formatter_styleImportError', {error: result.error}),
+                });
+                return;
+            }
+            const importedOptions = {
+                formatterKeywordCase: result.style.options.keywordCase,
+                formatterFunctionCase: result.style.options.functionCase,
+                formatterIndentStyle: result.style.options.indentStyle,
+                formatterTabWidth: result.style.options.tabWidth,
+                formatterUseTabs: result.style.options.useTabs,
+                formatterLinesBetweenQueries: result.style.options.linesBetweenQueries,
+                formatterDenseOperators: result.style.options.denseOperators,
+            };
+            try {
+                // Persist all seven formatter fields atomically and verify real storage
+                // persistence before updating preset/post-action prefs, because
+                // `updateSetting` swallows `save_config` errors internally.
+                await client.call('save_config', {config: importedOptions});
+                await Promise.all([
+                    updateSetting('formatterKeywordCase', importedOptions.formatterKeywordCase),
+                    updateSetting('formatterFunctionCase', importedOptions.formatterFunctionCase),
+                    updateSetting('formatterIndentStyle', importedOptions.formatterIndentStyle),
+                    updateSetting('formatterTabWidth', importedOptions.formatterTabWidth),
+                    updateSetting('formatterUseTabs', importedOptions.formatterUseTabs),
+                    updateSetting(
+                        'formatterLinesBetweenQueries',
+                        importedOptions.formatterLinesBetweenQueries,
+                    ),
+                    updateSetting(
+                        'formatterDenseOperators',
+                        importedOptions.formatterDenseOperators,
+                    ),
+                ]);
+            } catch (error) {
+                setFormatStyleMessage({
+                    kind: 'error',
+                    text: t('settings.formatter_styleImportError', {
+                        error: error instanceof Error ? error.message : String(error),
+                    }),
+                });
+                return;
+            }
+            if (prefsRevisionRef.current !== startRevision) {
+                return;
+            }
+            const nextPrefs = {
+                preset: result.style.preset,
+                postActions: result.style.postActions,
+            };
+            setFormatStylePrefs(nextPrefs);
+            const persisted = saveSqlFormatStylePrefs(nextPrefs);
+            setFormatStyleMessage(
+                persisted
+                    ? {
+                          kind: 'success',
+                          text: t('settings.formatter_styleImported'),
+                      }
+                    : {
+                          kind: 'error',
+                          text: t('settings.formatter_styleImportError', {
+                              error: 'localStorage unavailable',
+                          }),
+                      },
+            );
+        } finally {
+            setIsImportingStyle(false);
         }
-        const result = importSqlFormatStyleJson(text);
-        if (!result.ok) {
-            setFormatStyleMessage({
-                kind: 'error',
-                text: t('settings.formatter_styleImportError', {error: result.error}),
-            });
-            return;
-        }
-        const nextPrefs = {
-            preset: result.style.preset,
-            postActions: result.style.postActions,
-        };
-        try {
-            await Promise.all([
-                updateSetting('formatterKeywordCase', result.style.options.keywordCase),
-                updateSetting('formatterFunctionCase', result.style.options.functionCase),
-                updateSetting('formatterIndentStyle', result.style.options.indentStyle),
-                updateSetting('formatterTabWidth', result.style.options.tabWidth),
-                updateSetting('formatterUseTabs', result.style.options.useTabs),
-                updateSetting(
-                    'formatterLinesBetweenQueries',
-                    result.style.options.linesBetweenQueries,
-                ),
-                updateSetting('formatterDenseOperators', result.style.options.denseOperators),
-            ]);
-        } catch (error) {
-            setFormatStyleMessage({
-                kind: 'error',
-                text: t('settings.formatter_styleImportError', {
-                    error: error instanceof Error ? error.message : String(error),
-                }),
-            });
-            return;
-        }
-        setFormatStylePrefs(nextPrefs);
-        const persisted = saveSqlFormatStylePrefs(nextPrefs);
-        setFormatStyleMessage(
-            persisted
-                ? {
-                      kind: 'success',
-                      text: t('settings.formatter_styleImported'),
-                  }
-                : {
-                      kind: 'error',
-                      text: t('settings.formatter_styleImportError', {
-                          error: 'localStorage unavailable',
-                      }),
-                  },
-        );
     };
 
     return (
@@ -787,6 +819,7 @@ export function AppearanceTab() {
                                 </button>
                                 <button
                                     type="button"
+                                    disabled={isImportingStyle}
                                     onClick={() => formatImportInputRef.current?.click()}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-base border border-default text-primary hover:border-strong transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                 >

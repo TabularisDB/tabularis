@@ -1,4 +1,5 @@
 import {describe, it, expect, vi, beforeEach} from 'vitest';
+import {invoke} from '@tauri-apps/api/core';
 import {render, screen, fireEvent} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import React from 'react';
@@ -377,8 +378,8 @@ describe('AppearanceTab theme mode', () => {
         );
     });
 
-    it('reports an error and does not save style prefs when formatter setting persistence rejects on import', async () => {
-        updateSetting.mockRejectedValueOnce(new Error('disk full'));
+    it('reports an error and does not save style prefs when save_config persistence rejects on import', async () => {
+        vi.mocked(invoke).mockRejectedValueOnce(new Error('disk full'));
         const user = userEvent.setup();
         render(
             <MemoryRouter>
@@ -405,5 +406,6 @@ describe('AppearanceTab theme mode', () => {
             'settings.formatter_styleImportError',
         );
         expect(loadSqlFormatStylePrefs().postActions.expandStar).toBe(false);
+        expect(updateSetting).not.toHaveBeenCalled();
     });
 });

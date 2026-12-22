@@ -24,6 +24,7 @@ import {
     type Statement,
 } from '@/utils/sqlSplitter';
 import {
+    extractCteNamesAtOffset,
     extractSimpleFromTableNames,
     formatSqlWithStyle,
     loadSqlFormatStylePrefs,
@@ -119,6 +120,12 @@ interface SqlEditorWrapperProps {
      * aliases) as editor markers. Omit to leave the editor without them.
      */
     diagnostics?: SqlDiagnosticsOptions;
+    /**
+     * Authoritative relation metadata resolver bound to the consumer's exact
+     * connection/database/schema target for Format SQL post-actions (star
+     * expansion and identifier qualification), independent of diagnostics.
+     */
+    formatMetadata?: SqlDiagnosticsOptions;
     /** Present only for the active SQL editor; absence cancels inline requests. */
     inlineCompletion?: AiInlineContext;
 }
@@ -183,6 +190,7 @@ const SqlEditorInternal = ({
     bookmarks = false,
     cursorStatus = false,
     diagnostics,
+    formatMetadata,
     inlineCompletion,
     editorKey,
 }: SqlEditorWrapperProps & {editorKey: string}) => {
@@ -220,6 +228,8 @@ const SqlEditorInternal = ({
     dialectRef.current = dialect;
     const diagnosticsRef = useRef(diagnostics);
     diagnosticsRef.current = diagnostics;
+    const formatMetadataRef = useRef(formatMetadata);
+    formatMetadataRef.current = formatMetadata;
     // Keyed on the model's version id: cursor and selection events fire per
     // keystroke and per mouse move during a drag-select, and comparing version
     // ids skips even the O(n) getValue() that a text-keyed cache would need.
@@ -768,24 +778,33 @@ const SqlEditorInternal = ({
                 const selectedText = hasSelection ? model.getValueInRange(selection) : null;
                 const targetSql = selectedText ?? fullText;
                 const initialVersionId = model.getVersionId();
-                const diagOptionsAtStart = diagnosticsRef.current;
-                const contextKeyAtStart = diagOptionsAtStart?.contextKey;
+                const metadataSourceAtStart = formatMetadataRef.current ?? diagnosticsRef.current;
+                const contextKeyAtStart = metadataSourceAtStart?.contextKey;
+                const enclosingCtes = hasSelection
+                    ? extractCteNamesAtOffset(
+                          fullText,
+                          model.getOffsetAt(selection.getStartPosition()),
+                          sqlDialect,
+                      )
+                    : [];
 
-                let formatContext: SqlFormatContext | undefined;
+                let formatContext: SqlFormatContext | undefined =
+                    enclosingCtes.length > 0 ? {excludedCtes: enclosingCtes} : undefined;
                 if (
-                    diagOptionsAtStart?.resolveRelation &&
+                    metadataSourceAtStart?.resolveRelation &&
                     (stylePrefs.postActions.expandStar || stylePrefs.postActions.qualifyIdentifiers)
                 ) {
-                    const tableNames = extractSimpleFromTableNames(targetSql, sqlDialect).slice(
-                        0,
-                        10,
-                    );
+                    const tableNames = extractSimpleFromTableNames(
+                        targetSql,
+                        sqlDialect,
+                        enclosingCtes,
+                    ).slice(0, 10);
                     if (tableNames.length > 0) {
                         const tableColumns: Record<string, string[]> = {};
                         const results = await Promise.allSettled(
                             tableNames.map(async (name) => ({
                                 name,
-                                lookup: await diagOptionsAtStart.resolveRelation({name}),
+                                lookup: await metadataSourceAtStart.resolveRelation({name}),
                             })),
                         );
                         for (const res of results) {
@@ -798,15 +817,20 @@ const SqlEditorInternal = ({
                             }
                         }
 
+                        const currentMetadataSource =
+                            formatMetadataRef.current ?? diagnosticsRef.current;
                         if (
                             model.isDisposed() ||
                             model.getVersionId() !== initialVersionId ||
-                            diagnosticsRef.current?.contextKey !== contextKeyAtStart
+                            currentMetadataSource?.contextKey !== contextKeyAtStart
                         ) {
                             return;
                         }
                         if (Object.keys(tableColumns).length > 0) {
-                            formatContext = {tableColumns};
+                            formatContext = {
+                                ...formatContext,
+                                tableColumns,
+                            };
                         }
                     }
                 }

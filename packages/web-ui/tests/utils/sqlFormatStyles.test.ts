@@ -5,6 +5,7 @@ import {
     DEFAULT_SQL_FORMAT_PRESET,
     expandSelectStar,
     exportSqlFormatStyleJson,
+    extractCteNamesAtOffset,
     extractSimpleFromTableNames,
     formatSqlWithStyle,
     importSqlFormatStyleJson,
@@ -304,6 +305,28 @@ describe('sqlFormatStyles', () => {
                     tableColumns: {users: ['id', 'email']},
                 }),
             ).toBe("SELECT 'SELECT * FROM users' AS q");
+            // Enclosing CTEs passed via excludedCtes protect partial selections from base-table rewrites.
+            const cteQuery = 'WITH users AS (SELECT id FROM roles) SELECT * FROM users';
+            const selectionOffset = cteQuery.indexOf('SELECT * FROM users');
+            const enclosingCtes = extractCteNamesAtOffset(cteQuery, selectionOffset, 'postgres');
+            expect(enclosingCtes).toEqual(['users']);
+            expect(
+                extractSimpleFromTableNames('SELECT * FROM users', 'postgres', enclosingCtes),
+            ).toEqual([]);
+            expect(
+                expandSelectStar(
+                    'SELECT * FROM users',
+                    {tableColumns: {users: ['id', 'email']}, excludedCtes: enclosingCtes},
+                    'postgres',
+                ),
+            ).toBe('SELECT * FROM users');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id FROM users',
+                    {tableColumns: {users: ['id', 'email']}, excludedCtes: enclosingCtes},
+                    'postgres',
+                ),
+            ).toBe('SELECT id FROM users');
         });
 
         it('qualifies bare columns when metadata is provided', () => {

@@ -34,6 +34,11 @@ export interface SqlFormatContext {
      * Used only when `expandStar` or `qualifyIdentifiers` is explicitly enabled.
      */
     tableColumns?: Record<string, string[]>;
+    /**
+     * CTE names declared by an enclosing statement outside the formatted slice
+     * (for example, when formatting only the final `SELECT` of a `WITH` query).
+     */
+    excludedCtes?: readonly string[];
 }
 
 export const SQL_FORMAT_STYLE_SCHEMA_VERSION = 1 as const;
@@ -480,12 +485,19 @@ export function resetInMemorySqlFormatStylePrefs(): void {
  * protected spans so CTE exclusions in one statement never suppress base-table
  * metadata lookups, star expansion, or qualification in another statement —
  * including semicolon-separated statements within a single T-SQL `GO` batch.
+ * Optional `excludedCtes` carries enclosing-statement CTE names when formatting
+ * a partial selection from a larger SQL buffer.
  */
 function createCteScopeChecker(
     sql: string,
     normDialect: DialectInput,
     protectedSpans: readonly NonCodeSpan[],
+    excludedCtes?: readonly string[],
 ): (name: string, offset: number) => boolean {
+    const inheritedCtes =
+        excludedCtes && excludedCtes.length > 0
+            ? new Set(excludedCtes.map((name) => name.toLowerCase()))
+            : null;
     const statements = splitStatements(sql, normDialect);
     const scopes: Array<{start: number; end: number; ctes: Set<string>}> = [];
     const cteRegex =
@@ -506,12 +518,15 @@ function createCteScopeChecker(
         }
     }
 
-    if (scopes.length === 0) {
+    if (scopes.length === 0 && !inheritedCtes) {
         return () => false;
     }
 
     return (name: string, offset: number): boolean => {
         const lower = name.toLowerCase();
+        if (inheritedCtes?.has(lower)) {
+            return true;
+        }
         for (const scope of scopes) {
             if (offset >= scope.start && offset < scope.end) {
                 return scope.ctes.has(lower);
@@ -522,17 +537,53 @@ function createCteScopeChecker(
 }
 
 /**
+ * Returns CTE names declared in the statement containing `offset` in `sql`.
+ * Used when formatting a partial selection so CTE declarations outside the
+ * selected range still prevent base-table metadata rewrites on the selection.
+ */
+export function extractCteNamesAtOffset(
+    sql: string,
+    offset: number,
+    dialect?: DialectInput | SqlSyntax,
+): string[] {
+    if (!sql.trim()) return [];
+    const normDialect = normalizeScanDialect(dialect);
+    const statements = splitStatements(sql, normDialect);
+    const stmt = findStatementAtOffset(statements, offset);
+    if (!stmt || offset < stmt.range.start || offset > stmt.range.end) return [];
+    const protectedSpans = buildProtectedSpans(sql, normDialect);
+    const cteRegex =
+        /\b(?:WITH(?:\s+RECURSIVE)?|,)\s+([A-Za-z_][\w$]*)(?:\s*\([^)]*\))?\s+AS\s*\(/gi;
+    const {start, end} = stmt.range;
+    const slice = sql.slice(start, end);
+    const seen = new Set<string>();
+    const names: string[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = cteRegex.exec(slice)) !== null) {
+        if (isOffsetInSpans(start + match.index, protectedSpans)) continue;
+        const name = match[1];
+        const key = name.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            names.push(name);
+        }
+    }
+    return names;
+}
+
+/**
  * Extracts unqualified table names referenced in simple `FROM <table>` clauses
  * outside string literals, comments, quoted identifiers, and containing CTE scopes.
  */
 export function extractSimpleFromTableNames(
     sql: string,
     dialect?: DialectInput | SqlSyntax,
+    excludedCtes?: readonly string[],
 ): string[] {
     if (!sql.trim()) return [];
     const normDialect = normalizeScanDialect(dialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect);
-    const isCteAtOffset = createCteScopeChecker(sql, normDialect, protectedSpans);
+    const isCteAtOffset = createCteScopeChecker(sql, normDialect, protectedSpans, excludedCtes);
     const seen = new Set<string>();
     const names: string[] = [];
     const regex = /\bFROM\s+(?:([A-Za-z_][\w$]*)\.)?([A-Za-z_][\w$]*)/gi;
@@ -581,7 +632,12 @@ export function expandSelectStar(
     const normDialect = normalizeScanDialect(dialect);
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect);
-    const isCteAtOffset = createCteScopeChecker(sql, normDialect, protectedSpans);
+    const isCteAtOffset = createCteScopeChecker(
+        sql,
+        normDialect,
+        protectedSpans,
+        context.excludedCtes,
+    );
 
     return sql.replace(
         /\b(SELECT\s+)(?:([A-Za-z_][\w$]*)\.\*)(\s+FROM\s+([A-Za-z_][\w$]*)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?)|\b(SELECT\s+)\*(\s+FROM\s+([A-Za-z_][\w$]*))/gi,
@@ -841,7 +897,12 @@ export function qualifySelectIdentifiers(
     const normDialect = normalizeScanDialect(dialect);
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect);
-    const isCteAtOffset = createCteScopeChecker(sql, normDialect, protectedSpans);
+    const isCteAtOffset = createCteScopeChecker(
+        sql,
+        normDialect,
+        protectedSpans,
+        context.excludedCtes,
+    );
 
     return sql.replace(
         /\b(SELECT\s+)([\s\S]+?)(\s+FROM\s+([A-Za-z_][\w$]*)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?)/gi,
