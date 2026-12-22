@@ -2471,7 +2471,6 @@ export const NewConnectionModal = ({
                 const editHasExplicitSelection =
                     Array.isArray(db) || (typeof db === 'string' && db.trim() !== '');
                 const editRequiresIamMfa =
-                    params.driver === 'mysql' &&
                     params.use_iam_auth === true &&
                     params.iam_auto_generate_token === true &&
                     params.iam_prompt_mfa === true;

@@ -1213,9 +1213,11 @@ pub async fn close_pools_for_connection_id_within(
 /// SHA-256 digest of `token`. Used when an auto-generated RDS IAM token is
 /// refreshed so expired-token pools do not linger without disturbing other
 /// web sessions that hold their own tokens for the same connection.
-pub async fn close_mysql_pools_for_iam_token(connection_id: &str, token: &str) {
+///
+/// Returns the number of pools removed from the registry.
+pub async fn close_mysql_pools_for_iam_token(connection_id: &str, token: &str) -> usize {
     if token.is_empty() {
-        return;
+        return 0;
     }
     let prefix = connection_pool_prefix("mysql", connection_id);
     let digest = Sha256::digest(token.as_bytes());
@@ -1238,14 +1240,21 @@ pub async fn close_mysql_pools_for_iam_token(connection_id: &str, token: &str) {
             .filter(|k| matches_key(k))
             .cloned()
             .collect();
-        keys.into_iter()
+        let removed: Vec<(String, Pool<MySql>)> = keys
+            .into_iter()
             .filter_map(|k| pools.remove(&k).map(|pool| (k, pool)))
-            .collect()
+            .collect();
+        if !removed.is_empty() {
+            crate::rds_iam_auth::global_cache().mark_retired_old_pool(connection_id, token);
+        }
+        removed
     };
+    let count = removed.len();
     for (key, pool) in removed {
         log::info!("Closing expired-token MySQL pool (key: {key})");
         pool.close().await;
     }
+    count
 }
 
 /// Close all connection pools (useful on app shutdown)

@@ -40,6 +40,12 @@ use uuid::Uuid;
 /// never authenticate with an expired token.
 pub const RDS_IAM_TOKEN_TTL: Duration = Duration::from_secs(12 * 60);
 
+/// Cooldown after a failed non-interactive (background) token refresh so
+/// periodic health checks do not repeatedly invoke the AWS CLI every tick
+/// while STS credentials are expired or the CLI is failing. Interactive
+/// callers (`allow_mfa_prompt = true`) bypass this cooldown.
+pub const SILENT_REFRESH_BACKOFF: Duration = Duration::from_secs(60);
+
 const TOKEN_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Result of inspecting the session token cache for a connection.
@@ -67,6 +73,14 @@ pub enum PublishOutcome {
 struct CachedToken {
     token: String,
     issued_at: Instant,
+    /// Previous token displaced by a rotation, kept until desktop health check
+    /// verifies whether a replacement pool needs to be opened.
+    rotated_from: Option<String>,
+    /// Set once `close_mysql_pools_for_iam_token` has actually retired at least
+    /// one active pool for `rotated_from`.
+    retired_old_pool: bool,
+    /// Timestamp of the last failed non-interactive silent refresh attempt.
+    last_silent_refresh_failure: Option<Instant>,
 }
 
 /// Ephemeral in-memory store for auto-generated RDS IAM tokens.
@@ -146,7 +160,13 @@ impl RdsIamTokenCache {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.tokens.insert(
             (session_id, connection_id.to_string()),
-            CachedToken { token, issued_at },
+            CachedToken {
+                token,
+                issued_at,
+                rotated_from: None,
+                retired_old_pool: false,
+                last_silent_refresh_failure: None,
+            },
         );
     }
 
@@ -180,9 +200,21 @@ impl RdsIamTokenCache {
         if guard.current_epoch(session_id, connection_id) != expected_epoch {
             return PublishOutcome::Rejected;
         }
+        let key = (session_id, connection_id.to_string());
+        let previous_token = guard
+            .tokens
+            .get(&key)
+            .map(|entry| entry.token.clone())
+            .filter(|old| old != &token);
         let displaced = guard.tokens.insert(
-            (session_id, connection_id.to_string()),
-            CachedToken { token, issued_at },
+            key,
+            CachedToken {
+                token,
+                issued_at,
+                rotated_from: previous_token,
+                retired_old_pool: false,
+                last_silent_refresh_failure: None,
+            },
         );
         PublishOutcome::Published {
             displaced_token: displaced.map(|entry| entry.token),
@@ -201,13 +233,101 @@ impl RdsIamTokenCache {
         now: Instant,
         ttl: Duration,
     ) -> TokenLookup {
+        self.lookup_with_epoch_at(session_id, connection_id, now, ttl)
+            .0
+    }
+
+    /// Atomically reads the cached token status, the current eviction epoch,
+    /// and any recent non-interactive refresh failure timestamp under one lock
+    /// so a concurrent disconnect cannot slip between reading the token and
+    /// capturing the epoch.
+    pub(crate) fn lookup_with_epoch_at(
+        &self,
+        session_id: Option<Uuid>,
+        connection_id: &str,
+        now: Instant,
+        ttl: Duration,
+    ) -> (TokenLookup, u64, Option<Instant>) {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let epoch = guard.current_epoch(session_id, connection_id);
         match guard.tokens.get(&(session_id, connection_id.to_string())) {
             Some(entry) if now.saturating_duration_since(entry.issued_at) < ttl => {
-                TokenLookup::Fresh(entry.token.clone())
+                (TokenLookup::Fresh(entry.token.clone()), epoch, None)
             }
-            Some(entry) => TokenLookup::Expired(entry.token.clone()),
-            None => TokenLookup::Missing,
+            Some(entry) => (
+                TokenLookup::Expired(entry.token.clone()),
+                epoch,
+                entry.last_silent_refresh_failure,
+            ),
+            None => (TokenLookup::Missing, epoch, None),
+        }
+    }
+
+    pub(crate) fn record_silent_refresh_failure_at(
+        &self,
+        session_id: Option<Uuid>,
+        connection_id: &str,
+        failed_at: Instant,
+    ) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard
+            .tokens
+            .get_mut(&(session_id, connection_id.to_string()))
+        {
+            entry.last_silent_refresh_failure = Some(failed_at);
+        }
+    }
+
+    /// Returns the displaced token if the currently cached token for
+    /// `(session_id, connection_id)` matches `current_token` and came from a
+    /// rotation whose pool replacement has not yet been acknowledged.
+    pub fn peek_rotated_from(
+        &self,
+        session_id: Option<Uuid>,
+        connection_id: &str,
+        current_token: &str,
+    ) -> Option<String> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .tokens
+            .get(&(session_id, connection_id.to_string()))
+            .filter(|entry| entry.token == current_token)
+            .and_then(|entry| entry.rotated_from.clone())
+    }
+
+    /// Records that at least one active MySQL pool bound to `old_token` was
+    /// retired for `connection_id`. Called while holding the `MYSQL_POOLS`
+    /// write lock so desktop health check cannot miss a concurrent retirement.
+    pub fn mark_retired_old_pool(&self, connection_id: &str, old_token: &str) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        for ((_, id), entry) in guard.tokens.iter_mut() {
+            if id == connection_id && entry.rotated_from.as_deref() == Some(old_token) {
+                entry.retired_old_pool = true;
+            }
+        }
+    }
+
+    /// Consumes the pending rotation-retirement state for `(session_id,
+    /// connection_id)` if its cached token still matches `current_token`,
+    /// returning whether an old pool was previously retired for this rotation.
+    pub fn take_retired_old_pool(
+        &self,
+        session_id: Option<Uuid>,
+        connection_id: &str,
+        current_token: &str,
+    ) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard
+            .tokens
+            .get_mut(&(session_id, connection_id.to_string()))
+            .filter(|entry| entry.token == current_token)
+        {
+            entry.rotated_from = None;
+            let retired = entry.retired_old_pool;
+            entry.retired_old_pool = false;
+            retired
+        } else {
+            false
         }
     }
 
@@ -292,7 +412,7 @@ pub fn is_auto_generate_enabled(params: &ConnectionParams) -> bool {
 /// Whether any parameter that determines the generated RDS IAM token changed
 /// between `previous` and `next`. Non-auth metadata edits (renames, tags,
 /// appearance, timeouts, database selection) return `false` so active IAM
-/// sessions and pools stay intact.
+/// sessions stay intact.
 pub fn iam_token_inputs_changed(previous: &ConnectionParams, next: &ConnectionParams) -> bool {
     fn norm(value: Option<&str>) -> Option<&str> {
         value.map(str::trim).filter(|s| !s.is_empty())
@@ -308,6 +428,28 @@ pub fn iam_token_inputs_changed(previous: &ConnectionParams, next: &ConnectionPa
         || norm(previous.iam_aws_profile.as_deref()) != norm(next.iam_aws_profile.as_deref())
         || norm(previous.iam_aws_region.as_deref()) != norm(next.iam_aws_region.as_deref())
         || previous.iam_prompt_mfa.unwrap_or(false) != next.iam_prompt_mfa.unwrap_or(false)
+}
+
+/// Whether any MySQL pool-key setting outside the IAM token inputs changed
+/// between `previous` and `next` (TLS options, cleartext/SQL mode flags,
+/// read-only flag, connect timeout, or startup script). When this returns
+/// `true` on an auto-IAM update, superseded pools are closed while the cached
+/// session token stays reusable. Rename-only and tag/appearance edits return
+/// `false`.
+pub fn iam_pool_build_settings_changed(previous: &ConnectionParams, next: &ConnectionParams) -> bool {
+    fn norm(value: Option<&str>) -> Option<&str> {
+        value.map(str::trim).filter(|s| !s.is_empty())
+    }
+    norm(previous.ssl_mode.as_deref()) != norm(next.ssl_mode.as_deref())
+        || previous.ssl_ca.as_deref().unwrap_or("") != next.ssl_ca.as_deref().unwrap_or("")
+        || previous.ssl_cert.as_deref().unwrap_or("") != next.ssl_cert.as_deref().unwrap_or("")
+        || previous.ssl_key.as_deref().unwrap_or("") != next.ssl_key.as_deref().unwrap_or("")
+        || previous.enable_cleartext_plugin.unwrap_or(false)
+            != next.enable_cleartext_plugin.unwrap_or(false)
+        || previous.pipes_as_concat.unwrap_or(true) != next.pipes_as_concat.unwrap_or(true)
+        || previous.read_only != next.read_only
+        || norm(previous.startup_script.as_deref()) != norm(next.startup_script.as_deref())
+        || previous.connect_timeout_secs != next.connect_timeout_secs
 }
 
 fn command_params(params: &ConnectionParams) -> TokenCommandParams {
@@ -455,7 +597,32 @@ pub(crate) fn resolve_or_refresh_cached_token(
     produce_token: impl FnOnce() -> Result<String, String>,
     retire_old_token: impl FnOnce(String),
 ) -> Result<String, String> {
-    match cache.lookup(session_id, connection_id) {
+    resolve_or_refresh_cached_token_at(
+        cache,
+        session_id,
+        connection_id,
+        allow_mfa_prompt,
+        Instant::now(),
+        RDS_IAM_TOKEN_TTL,
+        SILENT_REFRESH_BACKOFF,
+        produce_token,
+        retire_old_token,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_or_refresh_cached_token_at(
+    cache: &RdsIamTokenCache,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    allow_mfa_prompt: bool,
+    now: Instant,
+    ttl: Duration,
+    silent_backoff: Duration,
+    produce_token: impl FnOnce() -> Result<String, String>,
+    retire_old_token: impl FnOnce(String),
+) -> Result<String, String> {
+    match cache.lookup_at(session_id, connection_id, now, ttl) {
         TokenLookup::Fresh(token) => return Ok(token),
         TokenLookup::Missing => {
             return Err(
@@ -468,7 +635,12 @@ pub(crate) fn resolve_or_refresh_cached_token(
     let key_lock = cache.refresh_lock(session_id, connection_id);
     let _guard = key_lock.lock().unwrap_or_else(|e| e.into_inner());
 
-    let stale_token = match cache.lookup(session_id, connection_id) {
+    // Capture the lookup result and eviction epoch atomically under one lock
+    // so a concurrent disconnect cannot slip between inspecting the token and
+    // recording the epoch for `set_if_epoch`.
+    let (lookup, epoch, last_silent_failure) =
+        cache.lookup_with_epoch_at(session_id, connection_id, now, ttl);
+    let stale_token = match lookup {
         TokenLookup::Fresh(token) => return Ok(token),
         TokenLookup::Missing => {
             return Err(
@@ -478,11 +650,18 @@ pub(crate) fn resolve_or_refresh_cached_token(
         TokenLookup::Expired(token) => token,
     };
 
-    let epoch = cache.epoch(session_id, connection_id);
+    if !allow_mfa_prompt
+        && last_silent_failure
+            .is_some_and(|failed_at| now.saturating_duration_since(failed_at) < silent_backoff)
+    {
+        return Ok(stale_token);
+    }
+
     let new_token = match produce_token() {
         Ok(token) => token,
         Err(err) => {
             if !allow_mfa_prompt {
+                cache.record_silent_refresh_failure_at(session_id, connection_id, now);
                 log::warn!(
                     "RDS IAM silent token refresh skipped/failed for {connection_id}: {err}"
                 );
@@ -492,7 +671,7 @@ pub(crate) fn resolve_or_refresh_cached_token(
         }
     };
 
-    match cache.set_if_epoch(session_id, connection_id, epoch, new_token.clone()) {
+    match cache.set_if_epoch_at(session_id, connection_id, epoch, new_token.clone(), now) {
         PublishOutcome::Published { displaced_token } => {
             if let Some(old_token) = displaced_token.filter(|old| old != &new_token) {
                 retire_old_token(old_token);

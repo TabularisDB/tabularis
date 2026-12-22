@@ -237,27 +237,133 @@ fn token_cache_lookup_tracks_ttl_and_refreshes_with_singleflight() {
 }
 
 #[test]
-fn non_interactive_refresh_keeps_stale_token_on_error() {
+fn non_interactive_refresh_keeps_stale_token_and_backs_off_on_error() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
     let cache = RdsIamTokenCache::default();
-    let expired_at = Instant::now() - RDS_IAM_TOKEN_TTL - Duration::from_secs(5);
-    cache.set_at(None, "conn-bg", "stale-tok".to_string(), expired_at);
+    let t0 = Instant::now();
+    cache.set_at(None, "conn-bg", "stale-tok".to_string(), t0);
 
-    let token = resolve_or_refresh_cached_token(
+    let t_expired = t0 + RDS_IAM_TOKEN_TTL + Duration::from_secs(5);
+    let calls = AtomicUsize::new(0);
+
+    // First non-interactive failure returns the stale token and records backoff.
+    let token = resolve_or_refresh_cached_token_at(
         &cache,
         None,
         "conn-bg",
         false,
-        || Err("MFA required".to_string()),
+        t_expired,
+        RDS_IAM_TOKEN_TTL,
+        SILENT_REFRESH_BACKOFF,
+        || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("MFA required".to_string())
+        },
         |_| panic!("must not retire when refresh failed"),
     )
     .unwrap();
     assert_eq!(token, "stale-tok");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // Within SILENT_REFRESH_BACKOFF, another non-interactive call skips the producer.
+    let token = resolve_or_refresh_cached_token_at(
+        &cache,
+        None,
+        "conn-bg",
+        false,
+        t_expired + Duration::from_secs(10),
+        RDS_IAM_TOKEN_TTL,
+        SILENT_REFRESH_BACKOFF,
+        || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("should not run during backoff".to_string())
+        },
+        |_| panic!("must not retire during backoff"),
+    )
+    .unwrap();
+    assert_eq!(token, "stale-tok");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // An interactive caller (`allow_mfa_prompt = true`) bypasses the silent
+    // backoff and publishes the fresh token, clearing rotation/backoff state.
+    let mut retired = Vec::new();
+    let fresh = resolve_or_refresh_cached_token_at(
+        &cache,
+        None,
+        "conn-bg",
+        true,
+        t_expired + Duration::from_secs(15),
+        RDS_IAM_TOKEN_TTL,
+        SILENT_REFRESH_BACKOFF,
+        || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok("fresh-tok".to_string())
+        },
+        |old| retired.push(old),
+    )
+    .unwrap();
+    assert_eq!(fresh, "fresh-tok");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(retired, vec!["stale-tok".to_string()]);
 }
 
 #[test]
-fn iam_token_inputs_changed_ignores_non_auth_metadata_edits() {
+fn refresh_rejects_publication_after_concurrent_disconnect_and_tracks_pool_retirement() {
+    use std::time::Instant;
+
+    let cache = RdsIamTokenCache::default();
+    let t0 = Instant::now();
+    cache.set_at(None, "conn-disc", "old-tok".to_string(), t0);
+
+    // Disconnect during token production must prevent republishing.
+    let err = resolve_or_refresh_cached_token_at(
+        &cache,
+        None,
+        "conn-disc",
+        true,
+        t0 + RDS_IAM_TOKEN_TTL + Duration::from_secs(1),
+        RDS_IAM_TOKEN_TTL,
+        SILENT_REFRESH_BACKOFF,
+        || {
+            cache.remove(None, "conn-disc");
+            Ok("late-tok".to_string())
+        },
+        |_| panic!("rejected publication must not retire pools"),
+    )
+    .unwrap_err();
+    assert!(err.contains("disconnected"));
+    assert_eq!(cache.get(None, "conn-disc"), None);
+
+    // Rotation state records the displaced token and tracks whether an active
+    // pool was actually retired before health check consumes it.
+    cache.set_at(None, "conn-rot", "tok-a".to_string(), t0);
+    let epoch = cache.epoch(None, "conn-rot");
+    assert_eq!(
+        cache.set_if_epoch_at(
+            None,
+            "conn-rot",
+            epoch,
+            "tok-b".to_string(),
+            t0 + RDS_IAM_TOKEN_TTL
+        ),
+        PublishOutcome::Published {
+            displaced_token: Some("tok-a".to_string()),
+        }
+    );
+    assert_eq!(
+        cache.peek_rotated_from(None, "conn-rot", "tok-b").as_deref(),
+        Some("tok-a")
+    );
+    cache.mark_retired_old_pool("conn-rot", "tok-a");
+    assert!(cache.take_retired_old_pool(None, "conn-rot", "tok-b"));
+    assert_eq!(cache.peek_rotated_from(None, "conn-rot", "tok-b"), None);
+    assert!(!cache.take_retired_old_pool(None, "conn-rot", "tok-b"));
+}
+
+#[test]
+fn iam_token_inputs_and_pool_build_settings_classify_edits_precisely() {
     use crate::models::{ConnectionParams, DatabaseSelection};
 
     let base = ConnectionParams {
@@ -274,15 +380,37 @@ fn iam_token_inputs_changed_ignores_non_auth_metadata_edits() {
         ..Default::default()
     };
 
-    // Changing database selection, timeouts, or SSL CA does not change IAM token inputs.
+    // Changing database selection or query timeout changes neither IAM token
+    // inputs nor pool-build key settings (rename/metadata-only stays intact).
     let mut metadata_only = base.clone();
     metadata_only.database = DatabaseSelection::Multiple(vec!["app".into(), "analytics".into()]);
-    metadata_only.connect_timeout_secs = Some(20);
     metadata_only.query_timeout_secs = Some(60);
-    metadata_only.ssl_mode = Some("verify_ca".to_string());
     assert!(!iam_token_inputs_changed(&base, &metadata_only));
+    assert!(!iam_pool_build_settings_changed(&base, &metadata_only));
 
-    // Changing host, port, username, profile, region, or MFA toggle does.
+    // Changing connect timeout, startup script, SSL mode, or read_only keeps
+    // the cached token valid but changes the pool key so old pools must close.
+    let mut timeout_changed = base.clone();
+    timeout_changed.connect_timeout_secs = Some(20);
+    assert!(!iam_token_inputs_changed(&base, &timeout_changed));
+    assert!(iam_pool_build_settings_changed(&base, &timeout_changed));
+
+    let mut startup_changed = base.clone();
+    startup_changed.startup_script = Some("SET time_zone = '+00:00';".to_string());
+    assert!(!iam_token_inputs_changed(&base, &startup_changed));
+    assert!(iam_pool_build_settings_changed(&base, &startup_changed));
+
+    let mut ssl_changed = base.clone();
+    ssl_changed.ssl_mode = Some("verify_ca".to_string());
+    assert!(!iam_token_inputs_changed(&base, &ssl_changed));
+    assert!(iam_pool_build_settings_changed(&base, &ssl_changed));
+
+    let mut readonly_changed = base.clone();
+    readonly_changed.read_only = true;
+    assert!(!iam_token_inputs_changed(&base, &readonly_changed));
+    assert!(iam_pool_build_settings_changed(&base, &readonly_changed));
+
+    // Changing host, port, username, profile, region, or MFA toggle changes IAM inputs.
     let mut host_changed = base.clone();
     host_changed.host = Some("other.rds.amazonaws.com".to_string());
     assert!(iam_token_inputs_changed(&base, &host_changed));

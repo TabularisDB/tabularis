@@ -276,7 +276,13 @@ pub async fn execute_for_principal(
             )?;
             if (crate::rds_iam_auth::is_auto_generate_enabled(&previous.params)
                 || crate::rds_iam_auth::is_auto_generate_enabled(&updated.params))
-                && crate::rds_iam_auth::iam_token_inputs_changed(&previous.params, &updated.params)
+                && (crate::rds_iam_auth::iam_token_inputs_changed(
+                    &previous.params,
+                    &updated.params,
+                ) || crate::rds_iam_auth::iam_pool_build_settings_changed(
+                    &previous.params,
+                    &updated.params,
+                ))
             {
                 close_iam_pools_bounded(&previous_driver, &id).await;
                 if updated.params.driver != previous_driver {
@@ -421,7 +427,11 @@ pub async fn execute_for_principal(
             username,
             password,
         } => {
-            update_credential_profile(runtime, state, id, name, username, password)?;
+            let affected_iam_connections =
+                update_credential_profile(runtime, state, id, name, username, password)?;
+            for (conn_id, driver) in affected_iam_connections {
+                close_iam_pools_bounded(&driver, &conn_id).await;
+            }
             Ok(Value::Null)
         }
         ConnectionCommand::DeleteCredentialProfile { id } => {
@@ -966,15 +976,28 @@ fn update_credential_profile(
     name: String,
     username: String,
     password: Option<String>,
-) -> Result<(), String> {
-    modify_connections_file(runtime, state, |file, writes| {
-        if !file
+) -> Result<Vec<(String, String)>, String> {
+    let affected_iam_connections = modify_connections_file(runtime, state, |file, writes| {
+        let Some(existing_profile) = file
             .credential_profiles
             .iter()
-            .any(|profile| profile.id == id)
-        {
+            .find(|profile| profile.id == id)
+        else {
             return Err("Credential profile not found".to_string());
-        }
+        };
+        let username_changed = existing_profile.username.trim() != username.trim();
+        let affected_iam = if username_changed {
+            file.connections
+                .iter()
+                .filter(|conn| {
+                    conn.params.credential_profile_id.as_deref() == Some(id.as_str())
+                        && crate::rds_iam_auth::is_auto_generate_enabled(&conn.params)
+                })
+                .map(|conn| (conn.id.clone(), conn.params.driver.clone()))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         if let Some(password) = password.as_deref() {
             persist_credential_profile_password(
                 runtime,
@@ -986,8 +1009,12 @@ fn update_credential_profile(
             )?;
         }
         crate::credential_profiles::update_profile_impl(file, &id, &name, &username)?;
-        Ok(())
-    })
+        Ok(affected_iam)
+    })?;
+    for (conn_id, _) in &affected_iam_connections {
+        crate::rds_iam_auth::global_cache().remove_all_sessions(conn_id);
+    }
+    Ok(affected_iam_connections)
 }
 
 fn non_empty(value: Option<&String>) -> Option<&str> {
