@@ -465,32 +465,62 @@ export function resetInMemorySqlFormatStylePrefs(): void {
 }
 
 /**
- * Extracts CTE names defined by `WITH [RECURSIVE] <name> [(...)] AS (` clauses
- * outside protected spans so CTE references are never mistaken for base tables.
+ * Resolves CTE visibility per statement scope (via `splitBatches`) outside
+ * protected spans so CTE exclusions in one statement never suppress base-table
+ * metadata lookups, star expansion, or qualification in another statement.
  */
-function extractCteNames(sql: string, protectedSpans: readonly NonCodeSpan[]): Set<string> {
-    const names = new Set<string>();
+function createCteScopeChecker(
+    sql: string,
+    normDialect: DialectInput,
+    protectedSpans: readonly NonCodeSpan[],
+): (name: string, offset: number) => boolean {
+    const statements = splitBatches(sql, normDialect);
+    const scopes: Array<{start: number; end: number; ctes: Set<string>}> = [];
     const cteRegex =
         /\b(?:WITH(?:\s+RECURSIVE)?|,)\s+([A-Za-z_][\w$]*)(?:\s*\([^)]*\))?\s+AS\s*\(/gi;
-    let match: RegExpExecArray | null;
-    while ((match = cteRegex.exec(sql)) !== null) {
-        if (isOffsetInSpans(match.index, protectedSpans)) continue;
-        names.add(match[1].toLowerCase());
+
+    for (const stmt of statements) {
+        const {start, end} = stmt.range;
+        const slice = sql.slice(start, end);
+        const ctes = new Set<string>();
+        cteRegex.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = cteRegex.exec(slice)) !== null) {
+            if (isOffsetInSpans(start + match.index, protectedSpans)) continue;
+            ctes.add(match[1].toLowerCase());
+        }
+        if (ctes.size > 0) {
+            scopes.push({start, end, ctes});
+        }
     }
-    return names;
+
+    if (scopes.length === 0) {
+        return () => false;
+    }
+
+    return (name: string, offset: number): boolean => {
+        const lower = name.toLowerCase();
+        for (const scope of scopes) {
+            if (offset >= scope.start && offset < scope.end) {
+                return scope.ctes.has(lower);
+            }
+        }
+        return false;
+    };
 }
 
 /**
  * Extracts unqualified table names referenced in simple `FROM <table>` clauses
- * outside string literals, comments, quoted identifiers, and CTE scopes.
+ * outside string literals, comments, quoted identifiers, and containing CTE scopes.
  */
 export function extractSimpleFromTableNames(
     sql: string,
     dialect?: DialectInput | SqlSyntax,
 ): string[] {
     if (!sql.trim()) return [];
-    const protectedSpans = buildProtectedSpans(sql, dialect);
-    const cteNames = extractCteNames(sql, protectedSpans);
+    const normDialect = normalizeScanDialect(dialect);
+    const protectedSpans = buildProtectedSpans(sql, normDialect);
+    const isCteAtOffset = createCteScopeChecker(sql, normDialect, protectedSpans);
     const seen = new Set<string>();
     const names: string[] = [];
     const regex = /\bFROM\s+(?:([A-Za-z_][\w$]*)\.)?([A-Za-z_][\w$]*)/gi;
@@ -500,7 +530,7 @@ export function extractSimpleFromTableNames(
         const schemaQualifier = match[1];
         const name = match[2];
         const key = name.toLowerCase();
-        if (!schemaQualifier && cteNames.has(key)) continue;
+        if (!schemaQualifier && isCteAtOffset(name, match.index)) continue;
         if (!seen.has(key)) {
             seen.add(key);
             names.push(name);
@@ -539,7 +569,7 @@ export function expandSelectStar(
     const normDialect = normalizeScanDialect(dialect);
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect);
-    const cteNames = extractCteNames(sql, protectedSpans);
+    const isCteAtOffset = createCteScopeChecker(sql, normDialect, protectedSpans);
 
     return sql.replace(
         /\b(SELECT\s+)(?:([A-Za-z_][\w$]*)\.\*)(\s+FROM\s+([A-Za-z_][\w$]*)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?)|\b(SELECT\s+)\*(\s+FROM\s+([A-Za-z_][\w$]*))/gi,
@@ -561,7 +591,7 @@ export function expandSelectStar(
             const afterMatch = offset + match.length;
 
             if (selectPrefixBare && fromClauseBare && tableBare) {
-                if (cteNames.has(tableBare.toLowerCase())) return match;
+                if (isCteAtOffset(tableBare, offset)) return match;
                 if (!isSingleTableFromClause(sql, afterMatch, nonCodeSpans, false)) {
                     return match;
                 }
@@ -573,7 +603,7 @@ export function expandSelectStar(
             }
 
             if (selectPrefixAliased && starAlias && fromClauseAliased && tableAliased) {
-                if (cteNames.has(tableAliased.toLowerCase())) return match;
+                if (isCteAtOffset(tableAliased, offset)) return match;
                 const candidateAlias =
                     tableAlias &&
                     !JOIN_START_KEYWORDS.has(tableAlias.toUpperCase()) &&
@@ -799,7 +829,7 @@ export function qualifySelectIdentifiers(
     const normDialect = normalizeScanDialect(dialect);
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect);
-    const cteNames = extractCteNames(sql, protectedSpans);
+    const isCteAtOffset = createCteScopeChecker(sql, normDialect, protectedSpans);
 
     return sql.replace(
         /\b(SELECT\s+)([\s\S]+?)(\s+FROM\s+([A-Za-z_][\w$]*)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?)/gi,
@@ -815,7 +845,7 @@ export function qualifySelectIdentifiers(
             if (isOffsetInSpans(offset, protectedSpans)) {
                 return match;
             }
-            if (cteNames.has(tableName.toLowerCase())) {
+            if (isCteAtOffset(tableName, offset)) {
                 return match;
             }
             const listBaseOffset = offset + selectPrefix.length;
@@ -1154,6 +1184,10 @@ export function insertMissingSemicolons(sql: string, dialect?: DialectInput | Sq
                 ) {
                     const isContinuation =
                         CONTINUATION_PREV_KEYWORDS.has(prevWord) ||
+                        (stmtStartKeyword === 'CREATE' &&
+                            (prevWord === 'BEGIN' || prevWord === 'DO')) ||
+                        prevWord === 'THEN' ||
+                        prevWord === 'ELSE' ||
                         (stmtStartKeyword === 'WITH' && !withBodyStarted && word === 'SELECT') ||
                         ((stmtStartKeyword === 'INSERT' || stmtStartKeyword === 'REPLACE') &&
                             !insertHasBody &&

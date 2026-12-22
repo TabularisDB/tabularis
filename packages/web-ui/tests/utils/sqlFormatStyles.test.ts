@@ -160,6 +160,12 @@ describe('sqlFormatStyles', () => {
             expect(insertMissingSemicolons('SELECT "a\nSELECT" FROM users')).toBe(
                 'SELECT "a\nSELECT" FROM users;',
             );
+            // Routine bodies under CREATE must not get `;` after BEGIN/THEN/ELSE,
+            // while a standalone transaction BEGIN still gets its semicolon.
+            expect(insertMissingSemicolons('CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND')).toBe(
+                'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND;',
+            );
+            expect(insertMissingSemicolons('BEGIN\nSELECT 1')).toBe('BEGIN;\nSELECT 1;');
         });
 
         it('does not insert semicolons when a selection is an incomplete statement or already terminated', () => {
@@ -188,13 +194,13 @@ describe('sqlFormatStyles', () => {
             ).toBe(true);
         });
 
-        it('extracts simple FROM table names outside literals, comments, and CTEs', () => {
+        it('extracts simple FROM table names outside literals, comments, and containing CTEs', () => {
             expect(
                 extractSimpleFromTableNames(
-                    "WITH users AS (SELECT id FROM roles) SELECT 'FROM ignored' AS msg, id FROM users -- FROM comment_tbl\nSELECT * FROM public.orders",
+                    "WITH users AS (SELECT id FROM roles) SELECT 'FROM ignored' AS msg, id FROM users; -- FROM comment_tbl\nSELECT * FROM users;\nSELECT * FROM public.orders",
                     'postgres',
                 ),
-            ).toEqual(['roles', 'orders']);
+            ).toEqual(['roles', 'users', 'orders']);
         });
 
         it('expands SELECT * only when metadata is provided', () => {
@@ -225,12 +231,17 @@ describe('sqlFormatStyles', () => {
                     tableColumns: {users: ['id', 'email'], orders: ['id']},
                 }),
             ).toBe('SELECT * FROM users "u" JOIN orders o ON o.user_id = u.id');
-            // CTE shadowing a base table must remain untouched.
+            // CTE shadowing a base table applies only to its containing statement.
             expect(
-                expandSelectStar('WITH users AS (SELECT id FROM roles) SELECT * FROM users', {
-                    tableColumns: {users: ['id', 'email']},
-                }),
-            ).toBe('WITH users AS (SELECT id FROM roles) SELECT * FROM users');
+                expandSelectStar(
+                    'WITH users AS (SELECT id FROM roles) SELECT * FROM users;\nSELECT * FROM users;',
+                    {
+                        tableColumns: {users: ['id', 'email']},
+                    },
+                ),
+            ).toBe(
+                'WITH users AS (SELECT id FROM roles) SELECT * FROM users;\nSELECT id, email FROM users;',
+            );
             // Column names needing quoting must be quoted per dialect.
             expect(
                 expandSelectStar(
@@ -305,6 +316,14 @@ describe('sqlFormatStyles', () => {
                     {tableColumns: {users: ['id'], orders: ['id']}},
                 ),
             ).toBe('SELECT id, (SELECT id FROM orders) AS order_id FROM users');
+            expect(
+                qualifySelectIdentifiers(
+                    'WITH users AS (SELECT id FROM roles) SELECT id FROM users;\nSELECT id FROM users;',
+                    {tableColumns: {users: ['id', 'email']}},
+                ),
+            ).toBe(
+                'WITH users AS (SELECT id FROM roles) SELECT id FROM users;\nSELECT users.id FROM users;',
+            );
         });
 
         it('applies insertSemicolons inside formatSqlWithStyle only when enabled', () => {
