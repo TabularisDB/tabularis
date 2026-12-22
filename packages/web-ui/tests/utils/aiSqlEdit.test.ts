@@ -261,6 +261,22 @@ describe('sqlEditBlocks', () => {
         expect(sqlEditBlocks('```with x as (select 1) table x```')).toEqual([
             'with x as (select 1) table x',
         ]);
+        expect(sqlEditBlocks('~~~sql SELECT 1~~~')).toEqual(['SELECT 1']);
+    });
+
+    it.each([
+        'SELECT $$\n~~~\n$$;',
+        'SELECT $doc$\n```sql\nSELECT 1;\n```\n$doc$;',
+        "INSERT INTO docs VALUES (1, 'It''s:\n```\ncode\n```\n');",
+        'SELECT 1 /* example:\n```\ncode\n``` */;',
+    ])('keeps a fence line inside a string or comment of an unfenced reply: %j', (reply) => {
+        expect(sqlEditBlocks(reply)).toEqual([reply]);
+    });
+
+    it('reads an apostrophe in the prose before a fence as prose', () => {
+        const fenced = "\n```sql\nSELECT 'a';\n```";
+        expect(sqlEditBlocks(`Here's the SQL:${fenced}`)).toEqual(["SELECT 'a';"]);
+        expect(sqlEditBlocks(`The users' names don't change:${fenced}`)).toEqual(["SELECT 'a';"]);
     });
 
     it('keeps the SQL when the reply stops before the closing fence', () => {
