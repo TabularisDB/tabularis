@@ -3,10 +3,17 @@
 use serde_json::{Number, Value};
 use std::mem::size_of;
 
-/// Bytes of `value` in pretty-printed JSON when its line starts at `indent`.
+/// `[0]:`, an empty array as TOON writes it.
+const TOON_EMPTY_ARRAY: usize = 4;
+
+/// Bytes of `value` in pretty-printed JSON when its line starts at `indent`,
+/// or slightly more where TOON is longer: see [`number_bytes`] and
+/// [`array_bytes`].
 ///
-/// TOON output of the same value is never longer, so a budget in these bytes
-/// holds for both formats and pages don't depend on the one a client asks for.
+/// In a page, whose rows TOON indents one level less than JSON, the value never
+/// takes more than this in either format. So one budget holds for both, and
+/// pages don't depend on the one a client asks for. A value encoded on its own
+/// has no such level to spare and can be longer in TOON.
 pub(super) fn text_bytes(value: &Value, indent: usize) -> usize {
     match value {
         Value::Null | Value::Bool(true) => 4,
@@ -28,6 +35,8 @@ pub(super) fn text_bytes(value: &Value, indent: usize) -> usize {
     }
 }
 
+/// Like [`text_bytes`]. An empty array in a list is `[]` in JSON and `[0]:` in
+/// TOON, which is more than the indent saves.
 pub(super) fn array_bytes(items: &[Value], indent: usize) -> usize {
     if items.is_empty() {
         return 2;
@@ -35,7 +44,13 @@ pub(super) fn array_bytes(items: &[Value], indent: usize) -> usize {
     // Newline, indent, item, comma.
     let items: usize = items
         .iter()
-        .map(|item| indent + 4 + text_bytes(item, indent + 2))
+        .map(|item| {
+            let text = match item {
+                Value::Array(inner) if inner.is_empty() => TOON_EMPTY_ARRAY,
+                _ => text_bytes(item, indent + 2),
+            };
+            indent + 4 + text
+        })
         .sum();
     items + indent + 2
 }

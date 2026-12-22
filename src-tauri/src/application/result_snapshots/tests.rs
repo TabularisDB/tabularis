@@ -253,6 +253,29 @@ mod measure_text {
         assert!(fullest > limits.page_bytes / 2, "pages must fill up");
     }
 
+    /// `[]` in JSON is `[0]:` in TOON, so these pages are longer there.
+    #[test]
+    fn a_page_of_empty_arrays_fits_in_both_formats() {
+        let limits = CaptureLimits {
+            page_rows: 1_000,
+            page_bytes: 256 * 1024,
+            retained_bytes: 16 * 1024 * 1024,
+            ..LIMITS
+        };
+        let rows = (0..300)
+            .map(|n| vec![json!(n), json!(vec![json!([]); 200])])
+            .collect();
+        let snapshot = capture(rows, &limits);
+
+        let page = snapshot.page(1).unwrap();
+        assert!(page.has_more, "the page must be cut by its text");
+        let json = serde_json::to_string_pretty(&page).unwrap().len();
+        let toon = toon_format::encode_default(&page).unwrap().len();
+        assert!(json <= limits.page_bytes, "{json} as JSON");
+        assert!(toon <= limits.page_bytes, "{toon} as TOON");
+        assert!(toon > limits.page_bytes * 9 / 10, "{toon} leaves too much");
+    }
+
     #[test]
     fn small_values_count_for_the_memory_they_take() {
         let snapshot = capture(vec![vec![json!(1); 100]; 10], &LIMITS);
