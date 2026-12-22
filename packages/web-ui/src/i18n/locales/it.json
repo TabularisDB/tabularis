@@ -1189,7 +1189,13 @@
       "removeProvider": "Rimuovi {{provider}}",
       "removingProvider": "Rimozione del provider…",
       "noExternalProviders": "Nessun provider esterno disponibile.",
-      "activeProviderRemoved": "Il provider attivo è stato rimosso. L’AI è stata disattivata. Attiva l’AI e seleziona un altro provider per continuare."
+      "activeProviderRemoved": "Il provider attivo è stato rimosso. L’AI è stata disattivata. Attiva l’AI e seleziona un altro provider per continuare.",
+      "connectionAccess": "Connessione salvata",
+      "connection": "Connessione {{provider}}",
+      "connectionPlaceholder": "Scegli una connessione",
+      "connectionHelp": "Le richieste AI usano le credenziali salvate con questa connessione.",
+      "noConnections": "Crea prima una connessione {{provider}}.",
+      "connectionNotReady": "Questa connessione non ha ancora credenziali AI. Aggiungile dalla connessione, poi selezionala di nuovo."
     },
     "updates": "Aggiornamenti",
     "openSourceLibraries": "Librerie Open Source",
