@@ -155,10 +155,35 @@ function isCommentSpan(spanText: string): boolean {
     return spanText.startsWith('--') || spanText.startsWith('/*') || spanText.startsWith('#');
 }
 
-function isMssqlDialect(dialect?: DialectInput | SqlSyntax): boolean {
+function supportsBracketIdentifiers(dialect?: DialectInput | SqlSyntax): boolean {
     if (!dialect) return false;
-    if (typeof dialect === 'string') return dialect === 'mssql';
-    return dialect.dialect === 'mssql';
+    const id = typeof dialect === 'string' ? dialect : dialect.dialect;
+    return id === 'mssql' || id === 'sqlite';
+}
+
+function hasControlChars(value: string): boolean {
+    for (let idx = 0; idx < value.length; idx += 1) {
+        const code = value.charCodeAt(idx);
+        if (code <= 0x1f || code === 0x7f) return true;
+    }
+    return false;
+}
+
+function formatColumnIdentifier(column: string, dialect?: DialectInput | SqlSyntax): string | null {
+    if (!column || hasControlChars(column)) {
+        return null;
+    }
+    if (/^[A-Za-z_][\w$]*$/.test(column)) {
+        return column;
+    }
+    const id = typeof dialect === 'string' ? dialect : dialect?.dialect;
+    if (id === 'mysql') {
+        return `\`${column.replace(/`/g, '``')}\``;
+    }
+    if (id === 'mssql') {
+        return `[${column.replace(/]/g, ']]')}]`;
+    }
+    return `"${column.replace(/"/g, '""')}"`;
 }
 
 /**
@@ -169,7 +194,7 @@ function buildProtectedSpans(sql: string, dialect?: DialectInput | SqlSyntax): N
     const normDialect = normalizeScanDialect(dialect);
     const nonCode = scanNonCodeSpans(sql, normDialect);
     const quoted: NonCodeSpan[] = [];
-    const allowBrackets = isMssqlDialect(normDialect);
+    const allowBrackets = supportsBracketIdentifiers(normDialect);
 
     let spanIdx = 0;
     let i = 0;
@@ -316,7 +341,7 @@ function isSingleTableFromClause(
     };
 
     const first = readWord(pos);
-    if (!first) return true;
+    if (!first) return false;
     if (JOIN_START_KEYWORDS.has(first.word)) return false;
     if (POST_FROM_CLAUSE_KEYWORDS.has(first.word)) return true;
 
@@ -440,8 +465,24 @@ export function resetInMemorySqlFormatStylePrefs(): void {
 }
 
 /**
+ * Extracts CTE names defined by `WITH [RECURSIVE] <name> [(...)] AS (` clauses
+ * outside protected spans so CTE references are never mistaken for base tables.
+ */
+function extractCteNames(sql: string, protectedSpans: readonly NonCodeSpan[]): Set<string> {
+    const names = new Set<string>();
+    const cteRegex =
+        /\b(?:WITH(?:\s+RECURSIVE)?|,)\s+([A-Za-z_][\w$]*)(?:\s*\([^)]*\))?\s+AS\s*\(/gi;
+    let match: RegExpExecArray | null;
+    while ((match = cteRegex.exec(sql)) !== null) {
+        if (isOffsetInSpans(match.index, protectedSpans)) continue;
+        names.add(match[1].toLowerCase());
+    }
+    return names;
+}
+
+/**
  * Extracts unqualified table names referenced in simple `FROM <table>` clauses
- * outside string literals, comments, and quoted identifiers.
+ * outside string literals, comments, quoted identifiers, and CTE scopes.
  */
 export function extractSimpleFromTableNames(
     sql: string,
@@ -449,14 +490,17 @@ export function extractSimpleFromTableNames(
 ): string[] {
     if (!sql.trim()) return [];
     const protectedSpans = buildProtectedSpans(sql, dialect);
+    const cteNames = extractCteNames(sql, protectedSpans);
     const seen = new Set<string>();
     const names: string[] = [];
-    const regex = /\bFROM\s+(?:[A-Za-z_][\w$]*\.)?([A-Za-z_][\w$]*)/gi;
+    const regex = /\bFROM\s+(?:([A-Za-z_][\w$]*)\.)?([A-Za-z_][\w$]*)/gi;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(sql)) !== null) {
         if (isOffsetInSpans(match.index, protectedSpans)) continue;
-        const name = match[1];
+        const schemaQualifier = match[1];
+        const name = match[2];
         const key = name.toLowerCase();
+        if (!schemaQualifier && cteNames.has(key)) continue;
         if (!seen.has(key)) {
             seen.add(key);
             names.push(name);
@@ -495,6 +539,7 @@ export function expandSelectStar(
     const normDialect = normalizeScanDialect(dialect);
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect);
+    const cteNames = extractCteNames(sql, protectedSpans);
 
     return sql.replace(
         /\b(SELECT\s+)(?:([A-Za-z_][\w$]*)\.\*)(\s+FROM\s+([A-Za-z_][\w$]*)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?)|\b(SELECT\s+)\*(\s+FROM\s+([A-Za-z_][\w$]*))/gi,
@@ -516,15 +561,19 @@ export function expandSelectStar(
             const afterMatch = offset + match.length;
 
             if (selectPrefixBare && fromClauseBare && tableBare) {
+                if (cteNames.has(tableBare.toLowerCase())) return match;
                 if (!isSingleTableFromClause(sql, afterMatch, nonCodeSpans, false)) {
                     return match;
                 }
                 const cols = findTableColumns(tableBare, context.tableColumns);
                 if (!cols) return match;
-                return `${selectPrefixBare}${cols.join(', ')}${fromClauseBare}`;
+                const formattedCols = cols.map((c) => formatColumnIdentifier(c, normDialect));
+                if (formattedCols.some((c) => c === null)) return match;
+                return `${selectPrefixBare}${formattedCols.join(', ')}${fromClauseBare}`;
             }
 
             if (selectPrefixAliased && starAlias && fromClauseAliased && tableAliased) {
+                if (cteNames.has(tableAliased.toLowerCase())) return match;
                 const candidateAlias =
                     tableAlias &&
                     !JOIN_START_KEYWORDS.has(tableAlias.toUpperCase()) &&
@@ -537,7 +586,9 @@ export function expandSelectStar(
                 }
                 const cols = findTableColumns(tableAliased, context.tableColumns);
                 if (!cols) return match;
-                return `${selectPrefixAliased}${cols.map((c) => `${starAlias}.${c}`).join(', ')}${fromClauseAliased}`;
+                const formattedCols = cols.map((c) => formatColumnIdentifier(c, normDialect));
+                if (formattedCols.some((c) => c === null)) return match;
+                return `${selectPrefixAliased}${formattedCols.map((c) => `${starAlias}.${c}`).join(', ')}${fromClauseAliased}`;
             }
 
             return match;
@@ -669,23 +720,35 @@ function qualifySingleProjectionItem(
 
     if (tokens.length === 0) return item;
 
-    const aliasTokenIndices = new Set<number>();
+    const skipTokenIndices = new Set<number>();
+    let castTypeDepth: number | null = null;
     for (let idx = 0; idx < tokens.length; idx += 1) {
         const tok = tokens[idx];
-        if (tok.kind !== 'word' || tok.parenDepth !== 0) continue;
+        if (castTypeDepth !== null) {
+            if (tok.kind === 'closeParen' && tok.parenDepth < castTypeDepth) {
+                castTypeDepth = null;
+            } else {
+                skipTokenIndices.add(idx);
+                continue;
+            }
+        }
+        if (tok.kind !== 'word') continue;
         const prev = idx > 0 ? tokens[idx - 1] : undefined;
-        // Explicit `AS <alias>`
+        // Explicit `AS <alias>` at depth 0, or `CAST(expr AS <type...>)` target type inside parens
         if (prev && prev.kind === 'word' && prev.text.toUpperCase() === 'AS') {
-            aliasTokenIndices.add(idx);
+            skipTokenIndices.add(idx);
+            if (tok.parenDepth > 0) {
+                castTypeDepth = tok.parenDepth;
+            }
             continue;
         }
         // Implicit trailing alias (`SELECT id alias`, `SELECT u.id alias`, `SELECT count(*) alias`, `SELECT 'x' alias`)
-        if (idx === tokens.length - 1 && prev) {
+        if (tok.parenDepth === 0 && idx === tokens.length - 1 && prev) {
             const prevIsOperator = prev.kind === 'operator' || prev.kind === 'openParen';
             const prevIsPreExprKeyword =
                 prev.kind === 'word' && PRE_EXPRESSION_KEYWORDS.has(prev.text.toUpperCase());
             if (!prevIsOperator && !prevIsPreExprKeyword) {
-                aliasTokenIndices.add(idx);
+                skipTokenIndices.add(idx);
             }
         }
     }
@@ -694,14 +757,16 @@ function qualifySingleProjectionItem(
     for (let idx = 0; idx < tokens.length; idx += 1) {
         const tok = tokens[idx];
         if (tok.kind !== 'word') continue;
-        if (aliasTokenIndices.has(idx)) continue;
+        if (skipTokenIndices.has(idx)) continue;
         if (!colSet.has(tok.text.toLowerCase())) continue;
 
         const prev = idx > 0 ? tokens[idx - 1] : undefined;
         const next = idx + 1 < tokens.length ? tokens[idx + 1] : undefined;
-        // Skip already-qualified (`u.id`), type casts (`id::text`), and function calls (`id(...)`)
+        // Skip already-qualified (`u.id` or `id.email`), type casts (`id::text`), function calls (`id(...)`), and bind params (`:id`, `@id`, `$id`)
         if (prev && (prev.text === '.' || prev.text === '::')) continue;
-        if (next && next.kind === 'openParen') continue;
+        if (next && (next.text === '.' || next.kind === 'openParen')) continue;
+        const before = tok.start > 0 ? item[tok.start - 1] : '';
+        if (before === ':' || before === '@' || before === '$') continue;
 
         replacements.push({
             start: tok.start,
@@ -734,6 +799,7 @@ export function qualifySelectIdentifiers(
     const normDialect = normalizeScanDialect(dialect);
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect);
+    const cteNames = extractCteNames(sql, protectedSpans);
 
     return sql.replace(
         /\b(SELECT\s+)([\s\S]+?)(\s+FROM\s+([A-Za-z_][\w$]*)(?:\s+(?:AS\s+)?([A-Za-z_][\w$]*))?)/gi,
@@ -747,6 +813,25 @@ export function qualifySelectIdentifiers(
             offset: number,
         ) => {
             if (isOffsetInSpans(offset, protectedSpans)) {
+                return match;
+            }
+            if (cteNames.has(tableName.toLowerCase())) {
+                return match;
+            }
+            const listBaseOffset = offset + selectPrefix.length;
+            // Ensure `SELECT` and `FROM` are at the same nesting depth and skip nested subqueries.
+            let checkDepth = 0;
+            for (let pos = 0; pos < selectList.length; pos += 1) {
+                if (isOffsetInSpans(listBaseOffset + pos, protectedSpans)) continue;
+                const ch = selectList[pos];
+                if (ch === '(') {
+                    checkDepth += 1;
+                } else if (ch === ')') {
+                    checkDepth -= 1;
+                    if (checkDepth < 0) return match;
+                }
+            }
+            if (checkDepth !== 0) {
                 return match;
             }
             const aliasUpper = tableAlias?.toUpperCase();
@@ -777,7 +862,6 @@ export function qualifySelectIdentifiers(
 
             const qualifier = effectiveAlias ?? tableName;
             const colSet = new Set(cols.map((c) => c.toLowerCase()));
-            const listBaseOffset = offset + selectPrefix.length;
 
             // Split selectList at top-level commas outside parens and protected spans.
             const parts: string[] = [];
@@ -947,7 +1031,7 @@ export function insertMissingSemicolons(sql: string, dialect?: DialectInput | Sq
         return sql;
     }
 
-    const spans = scanNonCodeSpans(sql, normalizeScanDialect(dialect));
+    const spans = buildProtectedSpans(sql, dialect);
     const insertions: number[] = [];
 
     let spanIdx = 0;

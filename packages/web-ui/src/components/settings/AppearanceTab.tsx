@@ -597,7 +597,7 @@ export function AppearanceTab() {
                             <Select
                                 ariaLabel={t('settings.formatter_preset')}
                                 variant="form"
-                                className="min-w-[12rem]"
+                                className="min-w-48"
                                 value={formatStylePrefs.preset}
                                 options={[...SQL_FORMAT_PRESET_IDS]}
                                 labels={{

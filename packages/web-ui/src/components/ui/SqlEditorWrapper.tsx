@@ -777,6 +777,12 @@ const SqlEditorInternal = ({
                 const selectedText = hasSelection ? model.getValueInRange(selection) : null;
                 const targetSql = selectedText ?? fullText;
                 const initialVersionId = model.getVersionId();
+                const contextKeyAtStart = diagnosticsRef.current?.contextKey;
+                const getDbContextKey = () => {
+                    const currentDb = databaseContextRef.current;
+                    return `${currentDb?.activeConnectionId ?? ''}:${currentDb?.activeDatabaseName ?? ''}:${currentDb?.activeSchema ?? ''}`;
+                };
+                const dbContextKeyAtStart = getDbContextKey();
 
                 let formatContext: SqlFormatContext | undefined;
                 if (
@@ -822,6 +828,7 @@ const SqlEditorInternal = ({
                                         name,
                                         schema,
                                         database,
+                                        0,
                                     ),
                                 })),
                             );
@@ -834,7 +841,12 @@ const SqlEditorInternal = ({
                             }
                         }
 
-                        if (model.isDisposed() || model.getVersionId() !== initialVersionId) {
+                        if (
+                            model.isDisposed() ||
+                            model.getVersionId() !== initialVersionId ||
+                            diagnosticsRef.current?.contextKey !== contextKeyAtStart ||
+                            getDbContextKey() !== dbContextKeyAtStart
+                        ) {
                             return;
                         }
                         if (Object.keys(tableColumns).length > 0) {

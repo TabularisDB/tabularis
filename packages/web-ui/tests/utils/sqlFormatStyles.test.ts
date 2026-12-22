@@ -157,6 +157,9 @@ describe('sqlFormatStyles', () => {
             expect(
                 insertMissingSemicolons("SELECT 'hello\nSELECT world' AS msg", undeclaredSyntax),
             ).toBe("SELECT 'hello\nSELECT world' AS msg;");
+            expect(insertMissingSemicolons('SELECT "a\nSELECT" FROM users')).toBe(
+                'SELECT "a\nSELECT" FROM users;',
+            );
         });
 
         it('does not insert semicolons when a selection is an incomplete statement or already terminated', () => {
@@ -185,13 +188,13 @@ describe('sqlFormatStyles', () => {
             ).toBe(true);
         });
 
-        it('extracts simple FROM table names outside literals and comments', () => {
+        it('extracts simple FROM table names outside literals, comments, and CTEs', () => {
             expect(
                 extractSimpleFromTableNames(
-                    "SELECT 'FROM ignored' AS msg, id FROM public.users -- FROM comment_tbl\nSELECT * FROM orders",
+                    "WITH users AS (SELECT id FROM roles) SELECT 'FROM ignored' AS msg, id FROM users -- FROM comment_tbl\nSELECT * FROM public.orders",
                     'postgres',
                 ),
-            ).toEqual(['users', 'orders']);
+            ).toEqual(['roles', 'orders']);
         });
 
         it('expands SELECT * only when metadata is provided', () => {
@@ -216,6 +219,33 @@ describe('sqlFormatStyles', () => {
                     tableColumns: {users: ['id', 'email']},
                 }),
             ).toBe('SELECT * FROM users, roles');
+            // Quoted alias followed by JOIN must remain untouched.
+            expect(
+                expandSelectStar('SELECT * FROM users "u" JOIN orders o ON o.user_id = u.id', {
+                    tableColumns: {users: ['id', 'email'], orders: ['id']},
+                }),
+            ).toBe('SELECT * FROM users "u" JOIN orders o ON o.user_id = u.id');
+            // CTE shadowing a base table must remain untouched.
+            expect(
+                expandSelectStar('WITH users AS (SELECT id FROM roles) SELECT * FROM users', {
+                    tableColumns: {users: ['id', 'email']},
+                }),
+            ).toBe('WITH users AS (SELECT id FROM roles) SELECT * FROM users');
+            // Column names needing quoting must be quoted per dialect.
+            expect(
+                expandSelectStar(
+                    'SELECT * FROM users',
+                    {tableColumns: {users: ['id', 'display name']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT id, "display name" FROM users');
+            expect(
+                expandSelectStar(
+                    'SELECT * FROM users',
+                    {tableColumns: {users: ['id', 'display name']}},
+                    'mysql',
+                ),
+            ).toBe('SELECT id, `display name` FROM users');
             // String literals must never be rewritten.
             expect(
                 expandSelectStar("SELECT 'SELECT * FROM users' AS q", {
@@ -246,6 +276,35 @@ describe('sqlFormatStyles', () => {
                     tableColumns: {users: ['id', 'email']},
                 }),
             ).toBe('SELECT id FROM users CROSS JOIN roles');
+            // SQLite bracket-quoted identifiers, bind params, qualifier before dot, CAST target type, and nested subquery scope.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT [id] FROM users',
+                    {tableColumns: {users: ['id']}},
+                    'sqlite',
+                ),
+            ).toBe('SELECT [id] FROM users');
+            expect(
+                qualifySelectIdentifiers('SELECT :id + 1, lower(:id), @id, $id FROM users', {
+                    tableColumns: {users: ['id']},
+                }),
+            ).toBe('SELECT :id + 1, lower(:id), @id, $id FROM users');
+            expect(
+                qualifySelectIdentifiers('SELECT id.email FROM users id', {
+                    tableColumns: {users: ['id', 'email']},
+                }),
+            ).toBe('SELECT id.email FROM users id');
+            expect(
+                qualifySelectIdentifiers('SELECT CAST(id AS text) FROM users', {
+                    tableColumns: {users: ['id', 'text']},
+                }),
+            ).toBe('SELECT CAST(users.id AS text) FROM users');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id, (SELECT id FROM orders) AS order_id FROM users',
+                    {tableColumns: {users: ['id'], orders: ['id']}},
+                ),
+            ).toBe('SELECT id, (SELECT id FROM orders) AS order_id FROM users');
         });
 
         it('applies insertSemicolons inside formatSqlWithStyle only when enabled', () => {
