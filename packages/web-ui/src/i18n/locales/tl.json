@@ -3117,7 +3117,12 @@
       "emptyPickHint": "Walang column na pinangalanang tulad ng coordinate. Pumili ng isa para sa bawat axis sa itaas.",
       "emptyNoPointsTitle": "Walang valid na coordinate",
       "emptyNoPointsHint": "Ang bawat sinuring row ay may blangko, hindi numero, o wala sa saklaw na value (latitude -90 hanggang 90, longitude -180 hanggang 180). Tingnan kung hindi magkapalit ang dalawang column.",
-      "loadFailed": "Hindi ma-load ang mapa"
+      "loadFailed": "Hindi ma-load ang mapa",
+      "exportGeoJson": "I-export ang GeoJSON",
+      "exportFeatures": "Mga puntong ise-save: {{count}}",
+      "exportProperties": "Mga property",
+      "exportPropertiesHint": "Piliin ang mga column na ise-save kasama ng bawat punto. Hindi nakalista ang mga naka-mask na column.",
+      "exportFailed": "Hindi ma-save ang file: {{error}}"
     },
     "resultChart": {
       "viewLabel": "View ng resulta",

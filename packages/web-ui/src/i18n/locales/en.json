@@ -3169,7 +3169,12 @@
       "emptyPickHint": "No column is named like a coordinate. Choose one for each axis above.",
       "emptyNoPointsTitle": "No valid coordinates",
       "emptyNoPointsHint": "Every checked row has a blank, non-numeric or out-of-range value (latitude -90 to 90, longitude -180 to 180). Check that the two columns are not swapped.",
-      "loadFailed": "The map could not be loaded"
+      "loadFailed": "The map could not be loaded",
+      "exportGeoJson": "Export GeoJSON",
+      "exportFeatures": "Points to save: {{count}}",
+      "exportProperties": "Properties",
+      "exportPropertiesHint": "Pick the columns to save with each point. Masked columns are not listed.",
+      "exportFailed": "The file could not be saved: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Result view",

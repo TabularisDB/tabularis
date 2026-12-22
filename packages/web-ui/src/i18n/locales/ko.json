@@ -3034,7 +3034,12 @@
       "emptyPickHint": "좌표 이름의 열이 없습니다. 위에서 각 축의 열을 선택하세요.",
       "emptyNoPointsTitle": "유효한 좌표가 없습니다",
       "emptyNoPointsHint": "확인한 모든 행의 값이 비어 있거나 숫자가 아니거나 범위를 벗어났습니다(위도 -90~90, 경도 -180~180). 두 열이 뒤바뀌지 않았는지 확인하세요.",
-      "loadFailed": "지도를 불러오지 못했습니다"
+      "loadFailed": "지도를 불러오지 못했습니다",
+      "exportGeoJson": "GeoJSON 내보내기",
+      "exportFeatures": "저장할 지점: {{count}}",
+      "exportProperties": "속성",
+      "exportPropertiesHint": "각 지점과 함께 저장할 열을 선택하세요. 마스킹된 열은 표시되지 않습니다.",
+      "exportFailed": "파일을 저장할 수 없습니다: {{error}}"
     },
     "resultChart": {
       "viewLabel": "결과 보기",
