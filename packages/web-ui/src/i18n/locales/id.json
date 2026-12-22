@@ -1682,7 +1682,12 @@
     "openServerUpgradeGuide": "Buka panduan upgrade server"
   },
   "ai": {
-    "editSelection": "Edit pilihan dengan AI",
+    "editSelection": "Asisten SQL terpilih",
+    "assistantPrompt": "Ajukan pertanyaan, minta perubahan SQL, atau jelaskan grafik…",
+    "chartNeedsResult": "Tampilkan hasil aktif dengan data numerik yang dapat digambarkan.",
+    "resultChanged": "Hasil telah berubah. Minta grafik lagi.",
+    "invalidChart": "Grafik tidak sesuai dengan hasil. Coba jenis atau kolom lain.",
+    "emptyAnswer": "Penyedia memberi jawaban kosong. Coba lagi.",
     "selectSql": "Pilih satu blok SQL untuk diedit.",
     "selectedSql": "SQL terpilih",
     "editPrompt": "Jelaskan perubahan yang Anda inginkan…",

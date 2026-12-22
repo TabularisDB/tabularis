@@ -1646,7 +1646,12 @@
     "openServerUpgradeGuide": "Buksan ang gabay sa pag-upgrade ng server"
   },
   "ai": {
-    "editSelection": "I-edit ang napili gamit ang AI",
+    "editSelection": "Assistant para sa napiling SQL",
+    "assistantPrompt": "Magtanong, humiling ng pagbabago sa SQL, o ilarawan ang graph…",
+    "chartNeedsResult": "Magpakita ng aktibong resulta na may mga numerong maaaring iguhit.",
+    "resultChanged": "Nagbago ang resulta. Hilingin muli ang graph.",
+    "invalidChart": "Hindi angkop ang graph sa resulta. Subukan ang ibang uri o mga column.",
+    "emptyAnswer": "Walang laman ang sagot ng provider. Subukang muli.",
     "selectSql": "Pumili ng isang bloke ng SQL na ie-edit.",
     "selectedSql": "Napiling SQL",
     "editPrompt": "Ilarawan ang gusto mong baguhin…",

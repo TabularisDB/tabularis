@@ -1686,7 +1686,12 @@
     "openServerUpgradeGuide": "Open server upgrade guide"
   },
   "ai": {
-    "editSelection": "Edit selection with AI",
+    "editSelection": "SQL selection assistant",
+    "assistantPrompt": "Ask a question, edit SQL or describe a chart…",
+    "chartNeedsResult": "Show a live result with chartable numeric data.",
+    "resultChanged": "The result changed. Send the chart request again.",
+    "invalidChart": "This chart does not fit the result. Try another type or different columns.",
+    "emptyAnswer": "The provider returned an empty answer. Try again.",
     "selectSql": "Select a single block of SQL to edit.",
     "selectedSql": "Selected SQL",
     "editPrompt": "Describe the change you want…",

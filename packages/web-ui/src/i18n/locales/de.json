@@ -1619,7 +1619,12 @@
     "openServerUpgradeGuide": "Server-Upgrade-Anleitung öffnen"
   },
   "ai": {
-    "editSelection": "Auswahl mit KI bearbeiten",
+    "editSelection": "Assistent für ausgewähltes SQL",
+    "assistantPrompt": "Stelle eine Frage, ändere SQL oder beschreibe ein Diagramm…",
+    "chartNeedsResult": "Zeige ein aktuelles Ergebnis mit darstellbaren numerischen Daten an.",
+    "resultChanged": "Das Ergebnis hat sich geändert. Fordere das Diagramm erneut an.",
+    "invalidChart": "Das Diagramm passt nicht zum Ergebnis. Versuche einen anderen Typ oder andere Spalten.",
+    "emptyAnswer": "Die Antwort des Anbieters war leer. Versuche es erneut.",
     "selectSql": "Wähle einen zusammenhängenden SQL-Block aus.",
     "selectedSql": "Ausgewähltes SQL",
     "editPrompt": "Beschreibe die gewünschte Änderung…",

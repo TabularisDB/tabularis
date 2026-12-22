@@ -1565,7 +1565,12 @@
     "openServerUpgradeGuide": "서버 업그레이드 가이드 열기"
   },
   "ai": {
-    "editSelection": "AI로 선택 영역 편집",
+    "editSelection": "선택한 SQL 도우미",
+    "assistantPrompt": "질문하거나 SQL 수정 또는 차트를 요청하세요…",
+    "chartNeedsResult": "차트에 표시할 수 있는 숫자가 포함된 현재 결과를 여세요.",
+    "resultChanged": "결과가 변경되었습니다. 차트를 다시 요청하세요.",
+    "invalidChart": "이 결과에 맞지 않는 차트입니다. 다른 유형이나 열을 사용해 보세요.",
+    "emptyAnswer": "응답이 비어 있습니다. 다시 시도하세요.",
     "selectSql": "편집할 SQL 블록 하나를 선택하세요.",
     "selectedSql": "선택한 SQL",
     "editPrompt": "원하는 변경 사항을 입력하세요…",

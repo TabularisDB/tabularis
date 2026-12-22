@@ -4,6 +4,7 @@ import DOMPurify from 'dompurify';
 import clsx from 'clsx';
 import {ArrowUp, Loader2, Plus, Replace, Sparkles, Square, TextSelect, X} from 'lucide-react';
 import {createRequestId} from '@/api/errors';
+import {AiMarkdown} from './AiMarkdown';
 import {AiChatModelPicker} from './AiChatModelPicker';
 import {useSettings} from '@/hooks/useSettings';
 import {useAiChatModels} from '@/hooks/useAiChatModels';
@@ -12,11 +13,11 @@ import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {SqlDiff} from '@/components/ui/SqlDiff';
 import {
-    buildSqlEditPrompt,
     isCurrentSqlSelection,
     replaceSqlSelection,
     sqlEditProposal,
-    sqlEditReferences,
+    schemaReferences,
+    selectedStatementContext,
     trackSqlSelection,
     type SqlEditProposal,
     type SqlSelection,
@@ -25,6 +26,10 @@ import type {SqlSyntax} from '@/utils/sqlSyntax';
 import {toErrorMessage} from '@/utils/errors';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
 import {useColorizedSql} from '@/utils/sqlHighlight';
+import type {QueryResult} from '@/types/editor';
+import {getChartUnavailableReason, type ResultChartConfig} from '@/utils/resultChart';
+import {chartColumns, parseChartReply} from '@/utils/aiResultChart';
+import {parseSelectionReply} from '@/utils/aiSelectionReply';
 
 interface AiSqlEditPanelProps {
     selection: SqlSelection;
@@ -33,14 +38,19 @@ interface AiSqlEditPanelProps {
     database?: string;
     schema?: string;
     syntax: SqlSyntax;
+    result?: QueryResult | null;
+    onShowChart?: (config: ResultChartConfig) => void;
     onClose: () => void;
 }
 
-interface Revision extends SqlEditProposal {
+type Turn = (
+    | ({mode: 'edit'; answer: string} & SqlEditProposal)
+    | {mode: 'question' | 'chart'; answer: string}
+) & {
     instruction: string;
     provider: string;
     source: string;
-}
+};
 
 function SqlBlock({sql}: {sql: string}) {
     // Monaco renders spaces as non-breaking. The pre already preserves indentation.
@@ -59,6 +69,8 @@ export function AiSqlEditPanel({
     database,
     schema,
     syntax,
+    result,
+    onShowChart,
     onClose,
 }: AiSqlEditPanelProps) {
     const {t} = useTranslation();
@@ -66,7 +78,11 @@ export function AiSqlEditPanel({
     const {settings} = useSettings();
     const models = useAiChatModels();
     const model = models.selected;
-    const [revisions, setRevisions] = useState<Revision[]>([]);
+    const [revisions, setRevisions] = useState<Turn[]>([]);
+    const currentResult = useRef(result);
+    useLayoutEffect(() => {
+        currentResult.current = result;
+    }, [result]);
     const [prompt, setPrompt] = useState('');
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
@@ -77,10 +93,13 @@ export function AiSqlEditPanel({
     const input = useRef<HTMLTextAreaElement>(null);
     const transcript = useRef<HTMLDivElement>(null);
     const active = useRef<{cancel?: () => void} | null>(null);
-    const latest = revisions.at(-1);
+    const latest = revisions.filter((turn) => turn.mode === 'edit').at(-1);
+    const chartAvailable = !!result && !!onShowChart && !getChartUnavailableReason(result);
+    const inputLabel = t('ai.assistantPrompt');
     const proposal = latest?.options[latest.choice];
-    const disabled = pending || stale || !model;
-    const changedProvider = model && model.provider !== (latest?.provider ?? settings.aiProvider);
+    const disabled = pending || !model;
+    const changedProvider =
+        model && model.provider !== (revisions.at(-1)?.provider ?? settings.aiProvider);
     const cancelRequest = useCallback(() => {
         const request = active.current;
         // Invalidate immediately, even when Stop races a response or precedes generation.
@@ -104,15 +123,8 @@ export function AiSqlEditPanel({
 
     useEffect(() => {
         const untrack = trackSqlSelection(selection);
-        // The rest of the console stays editable: only a change to the selected SQL
-        // blocks the panel, and undoing that change unblocks it.
-        const check = () => {
-            const current = isCurrentSqlSelection(selection);
-            setStale(!current);
-            if (current) return;
-            cancelRequest();
-            setPending(false);
-        };
+        // A stale selection blocks applying edits. The conversation still owns the captured SQL.
+        const check = () => setStale(!isCurrentSqlSelection(selection));
         const content = selection.editor.onDidChangeModelContent(check);
         const model = selection.editor.onDidChangeModel(check);
         return () => {
@@ -138,10 +150,6 @@ export function AiSqlEditPanel({
     const submit = async () => {
         const instruction = prompt.trim();
         if (disabled || !instruction || !model || active.current) return;
-        if (!isCurrentSqlSelection(selection)) {
-            setStale(true);
-            return;
-        }
         input.current?.focus();
         const request: {cancel?: () => void} = {};
         active.current = request;
@@ -149,47 +157,110 @@ export function AiSqlEditPanel({
         setError('');
         try {
             const sql = proposal ?? selection.sql;
+            const statement = isCurrentSqlSelection(selection)
+                ? selectedStatementContext(selection, syntax)
+                : selection.sql;
             const context = await client.call('get_ai_schema_context', {
                 connectionId,
                 ...(database ? {database} : {}),
                 ...(schema ? {schema} : {}),
-                references: sqlEditReferences(selection, syntax, sql, instruction),
+                references: schemaReferences([statement, sql, instruction]),
             });
-            if (active.current !== request || !isCurrentSqlSelection(selection)) return;
-            // Each follow-up refines the last proposed SQL. Only the original
-            // selection is ever a target for applying a revision.
+            if (active.current !== request) return;
             const requestId = createRequestId();
             request.cancel = () => {
                 void client.call('cancel_ai_generation', {requestId}).catch(() => {
                     // Closing a disconnected session can also close its transport.
                 });
             };
+            const history = revisions
+                .filter((turn) => turn.provider === model.provider)
+                .slice(-12)
+                .map((turn) => ({
+                    request: turn.instruction.slice(0, 2000),
+                    ...(turn.mode === 'edit' &&
+                        turn.answer && {explanation: turn.answer.slice(0, 2000)}),
+                    reply: (turn.mode === 'edit' ? turn.options[turn.choice] : turn.answer).slice(
+                        0,
+                        4000,
+                    ),
+                }));
+            const requestPrompt = JSON.stringify({
+                history,
+                dialect: syntax.dialect ?? 'generic',
+                statement,
+                selectedSql: selection.sql,
+                proposedSql: proposal,
+                columns: chartAvailable && result ? chartColumns(result) : [],
+                request: instruction,
+            });
             const response = await client.call('generate_ai_query', {
                 requestId,
                 req: {
                     provider: model.provider,
                     model: model.model,
                     ...(models.reasoningEffort && {reasoningEffort: models.reasoningEffort}),
-                    prompt: buildSqlEditPrompt(sql, instruction, syntax.dialect ?? 'generic'),
+                    purpose: 'assistant',
+                    prompt: requestPrompt,
                     schema: context,
                 },
             });
-            if (active.current !== request || !isCurrentSqlSelection(selection)) return;
-            const next = sqlEditProposal(selection, response, syntax);
-            if (!next) {
-                setError(t('ai.emptyResponse'));
-                return;
+            if (active.current !== request) return;
+            const base = {
+                instruction,
+                provider: model.provider,
+                source: models.source ?? model.label,
+            };
+            let turn: Turn;
+            const reply = parseSelectionReply(response);
+            if (reply.action === 'chart') {
+                if (!chartAvailable || !result || !onShowChart) {
+                    setError(t('ai.chartNeedsResult'));
+                    return;
+                }
+                if (currentResult.current !== result) {
+                    setError(t('ai.resultChanged'));
+                    return;
+                }
+                const config = parseChartReply(reply.spec, result);
+                if (!config || typeof config === 'string') {
+                    setError(config || t('ai.invalidChart'));
+                    return;
+                }
+                onShowChart(config);
+                const x =
+                    config.labelIndex === -1
+                        ? t('editor.resultChart.rowNumber')
+                        : result.columns[config.labelIndex];
+                const series = config.valueIndices.map((index) => result.columns[index]).join(', ');
+                const chartType = t(
+                    `editor.resultChart.type${config.type[0].toUpperCase()}${config.type.slice(1)}`,
+                );
+                turn = {
+                    ...base,
+                    mode: 'chart',
+                    answer: reply.markdown || `${chartType} · ${x} / ${series}`,
+                };
+            } else if (reply.action === 'answer') {
+                if (!reply.markdown.trim()) {
+                    setError(t('ai.emptyAnswer'));
+                    return;
+                }
+                turn = {...base, mode: 'question', answer: reply.markdown};
+            } else {
+                if (!isCurrentSqlSelection(selection)) {
+                    setStale(true);
+                    return;
+                }
+                const next = sqlEditProposal(selection, reply.sql, syntax);
+                if (!next) {
+                    setError(t('ai.emptyResponse'));
+                    return;
+                }
+                turn = {...base, ...next, mode: 'edit', answer: reply.markdown};
             }
-            setRevisions([
-                ...revisions,
-                {
-                    ...next,
-                    instruction,
-                    provider: model.provider,
-                    source: models.source ?? model.label,
-                },
-            ]);
-            setPrompt('');
+            setRevisions([...revisions, turn]);
+            setPrompt((draft) => (draft.trim() === instruction ? '' : draft));
         } catch (err) {
             if (active.current === request) setError(toErrorMessage(err));
         } finally {
@@ -236,78 +307,98 @@ export function AiSqlEditPanel({
                         <p className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-accent-primary/10 px-3 py-2">
                             {revision.instruction}
                         </p>
-                        <div className="overflow-hidden rounded-lg border border-default">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-default px-3 py-2 text-xs font-medium text-secondary">
-                                <span className="flex items-center gap-2">
-                                    <Sparkles size={14} className="shrink-0 text-accent" />
-                                    {t('ai.suggestion')}
-                                </span>
-                                <span className="ml-auto min-w-0 text-right [overflow-wrap:anywhere]">
-                                    {revision.source}
-                                </span>
+                        {revision.mode !== 'edit' ? (
+                            <div className="min-w-0 break-words text-primary">
+                                <span className="text-xs text-secondary">{revision.source}</span>
+                                <AiMarkdown text={revision.answer} />
                             </div>
-                            {revision === latest ? (
-                                <SqlDiff
-                                    key={revision.choice}
-                                    before={selection.sql.trim()}
-                                    after={revision.options[revision.choice]}
-                                />
-                            ) : (
-                                <SqlBlock sql={revision.options[revision.choice]} />
-                            )}
-                            {revision === latest && (
-                                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-default p-2">
-                                    {revision.options.length > 1 && (
-                                        <Select
-                                            portalTarget={dialog}
-                                            variant="micro"
-                                            className="mr-auto"
-                                            ariaLabel={t('ai.chooseSql')}
-                                            value={String(revision.choice)}
-                                            options={revision.options.map((_, choice) =>
-                                                String(choice),
-                                            )}
-                                            labels={Object.fromEntries(
-                                                revision.options.map((_, choice) => [
-                                                    choice,
-                                                    choice === revision.options.length - 1
-                                                        ? t('ai.allSqlBlocks')
-                                                        : t('ai.sqlBlock', {number: choice + 1}),
-                                                ]),
-                                            )}
-                                            disabled={pending || stale}
-                                            onChange={(choice) =>
-                                                setRevisions([
-                                                    ...revisions.slice(0, -1),
-                                                    {...revision, choice: Number(choice)},
-                                                ])
-                                            }
-                                        />
-                                    )}
-                                    <button
-                                        type="button"
-                                        disabled={pending || stale}
-                                        onClick={() => {
-                                            if (
-                                                replaceSqlSelection(
-                                                    selection,
-                                                    revision.options[revision.choice],
-                                                )
-                                            )
-                                                close();
-                                            else setStale(true);
-                                        }}
-                                        className="flex items-center gap-1.5 rounded-md bg-accent-primary px-3 py-1.5 text-xs font-medium text-inverse hover:bg-accent-primary/90 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
-                                    >
-                                        <Replace size={14} />
-                                        {t('ai.replaceSelection')}
-                                    </button>
+                        ) : (
+                            <div className="overflow-hidden rounded-lg border border-default">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-default px-3 py-2 text-xs font-medium text-secondary">
+                                    <span className="flex items-center gap-2">
+                                        <Sparkles size={14} className="shrink-0 text-accent" />
+                                        {t('ai.suggestion')}
+                                    </span>
+                                    <span className="ml-auto min-w-0 text-right [overflow-wrap:anywhere]">
+                                        {revision.source}
+                                    </span>
                                 </div>
-                            )}
-                        </div>
+                                {revision.answer && (
+                                    <div className="px-3 py-2">
+                                        <AiMarkdown text={revision.answer} />
+                                    </div>
+                                )}
+                                {revision === latest ? (
+                                    <SqlDiff
+                                        key={revision.choice}
+                                        before={selection.sql.trim()}
+                                        after={revision.options[revision.choice]}
+                                    />
+                                ) : (
+                                    <SqlBlock sql={revision.options[revision.choice]} />
+                                )}
+                                {revision === latest && (
+                                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-default p-2">
+                                        {revision.options.length > 1 && (
+                                            <Select
+                                                portalTarget={dialog}
+                                                variant="micro"
+                                                className="mr-auto"
+                                                ariaLabel={t('ai.chooseSql')}
+                                                value={String(revision.choice)}
+                                                options={revision.options.map((_, choice) =>
+                                                    String(choice),
+                                                )}
+                                                labels={Object.fromEntries(
+                                                    revision.options.map((_, choice) => [
+                                                        choice,
+                                                        choice === revision.options.length - 1
+                                                            ? t('ai.allSqlBlocks')
+                                                            : t('ai.sqlBlock', {
+                                                                  number: choice + 1,
+                                                              }),
+                                                    ]),
+                                                )}
+                                                disabled={pending || stale}
+                                                onChange={(choice) =>
+                                                    setRevisions(
+                                                        revisions.map((turn) =>
+                                                            turn === revision
+                                                                ? {
+                                                                      ...revision,
+                                                                      choice: Number(choice),
+                                                                  }
+                                                                : turn,
+                                                        ),
+                                                    )
+                                                }
+                                            />
+                                        )}
+                                        <button
+                                            type="button"
+                                            disabled={pending || stale}
+                                            onClick={() => {
+                                                if (
+                                                    replaceSqlSelection(
+                                                        selection,
+                                                        revision.options[revision.choice],
+                                                    )
+                                                )
+                                                    close();
+                                                else setStale(true);
+                                            }}
+                                            className="flex items-center gap-1.5 rounded-md bg-accent-primary px-3 py-1.5 text-xs font-medium text-inverse hover:bg-accent-primary/90 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch"
+                                        >
+                                            <Replace size={14} />
+                                            {t('ai.replaceSelection')}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 ))}
-                {pending && !stale && (
+                {pending && (
                     <div role="status" className="flex items-center gap-2 text-xs text-secondary">
                         <Loader2 size={14} className="animate-spin" />
                         {t('ai.generating')}
@@ -326,10 +417,10 @@ export function AiSqlEditPanel({
                         role="alert"
                         className="max-h-24 overflow-auto break-words text-xs text-accent-error"
                     >
-                        {stale
-                            ? t('ai.staleSelection')
-                            : error ||
-                              (models.options.length
+                        {error ||
+                            (stale
+                                ? t('ai.staleSelection')
+                                : models.options.length
                                   ? t('settings.ai.modelPlaceholder')
                                   : t('ai.configRequired'))}
                     </p>
@@ -352,7 +443,7 @@ export function AiSqlEditPanel({
                         </span>
                     </div>
                 )}
-                {changedProvider && !stale && (
+                {changedProvider && (
                     <p role="status" className="break-words text-xs text-secondary">
                         {t('ai.shareSql', {provider: model.name})}
                     </p>
@@ -363,10 +454,9 @@ export function AiSqlEditPanel({
                         autoFocus
                         autoComplete="off"
                         rows={1}
-                        readOnly={pending || stale}
-                        aria-label={latest ? t('ai.refinePrompt') : t('ai.editPrompt')}
+                        aria-label={inputLabel}
                         aria-keyshortcuts="Shift+Enter"
-                        placeholder={latest ? t('ai.refinePrompt') : t('ai.editPrompt')}
+                        placeholder={inputLabel}
                         value={prompt}
                         onChange={(event) => setPrompt(event.target.value)}
                         onKeyDown={(event) => {
@@ -385,7 +475,7 @@ export function AiSqlEditPanel({
                     <AiChatModelPicker
                         models={models}
                         portalTarget={dialog}
-                        disabled={pending || stale}
+                        disabled={pending}
                         onChange={() => setError('')}
                     />
                     <button

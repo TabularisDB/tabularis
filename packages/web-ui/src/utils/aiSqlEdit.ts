@@ -100,6 +100,12 @@ function statementsAround(selection: SqlSelection, syntax: SqlSyntax) {
     return {source, end, statements};
 }
 
+export function selectedStatementContext(selection: SqlSelection, syntax: SqlSyntax): string {
+    return statementsAround(selection, syntax)
+        .statements.map((statement) => statement.text)
+        .join('\n');
+}
+
 function terminatorIndex(sql: string, syntax: SqlSyntax): number {
     const code = maskSqlComments(sql, optionsFor(syntax)).text.trimEnd();
     return code.endsWith(';') ? code.length - 1 : -1;
@@ -167,21 +173,6 @@ export function sqlEditReferences(
 ): SchemaReference[] {
     const {statements} = statementsAround(selection, syntax);
     return schemaReferences([...statements.map((statement) => statement.text), ...texts]);
-}
-
-export function buildSqlEditPrompt(sql: string, instruction: string, dialect: string): string {
-    return [
-        `Edit the selected SQL using the ${dialect} dialect. It may be a fragment.`,
-        'Return only the replacement SQL, preserving the surrounding syntax and statement delimiters.',
-        'Return one version. Do not repeat the original SQL or add alternatives.',
-        'Apply the requested change and keep the rest of the SQL intact.',
-        '',
-        'Selected SQL:',
-        sql,
-        '',
-        'Requested change:',
-        instruction,
-    ].join('\n');
 }
 
 // A fence line: three or more backticks or tildes, then an optional language tag.

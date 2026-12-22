@@ -1,4 +1,5 @@
 import {act, fireEvent, render, screen} from '@testing-library/react';
+import type {QueryResult} from '@/types/editor';
 import type {editor} from 'monaco-editor';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiSqlEditPanel} from '@/components/ui/AiSqlEditPanel';
@@ -7,6 +8,9 @@ import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 const call = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call})}));
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({openExternalUrl: vi.fn()}),
+}));
 vi.mock('@/hooks/useSettings', () => ({
     useSettings: () => ({settings: {aiProvider: 'ollama', aiModel: 'test-model'}}),
 }));
@@ -24,7 +28,10 @@ vi.mock('@/hooks/useAiChatModels', () => ({
 vi.mock('@/utils/sqlHighlight', () => ({useColorizedSql: () => null}));
 vi.unmock('lucide-react');
 
-function setup() {
+const editReply = (sql: string, markdown = '') => JSON.stringify({action: 'edit', sql, markdown});
+
+function setup(result?: QueryResult) {
+    const onShowChart = vi.fn();
     const onClose = vi.fn();
     const sql = 'SELECT amount FROM orders';
     const model = {
@@ -55,20 +62,34 @@ function setup() {
         code as unknown as editor.IStandaloneCodeEditor,
         'scope',
     )!;
-    const view = render(
+    const panel = (result?: QueryResult) => (
         <AiSqlEditPanel
             docked
+            result={result}
+            onShowChart={onShowChart}
             selection={selection}
             connectionId="plugin-connection"
             database="sales"
             schema="store"
             syntax={resolveSqlSyntax({sql_dialect: 'mssql'})}
             onClose={onClose}
-        />,
+        />
     );
+    const view = render(panel(result));
     const input = screen.getByRole('textbox');
     const send = () => fireEvent.keyDown(input, {key: 'Enter'});
-    return {code, model, target, input, send, onClose, change: () => changed(), ...view};
+    return {
+        code,
+        model,
+        target,
+        input,
+        send,
+        onClose,
+        onShowChart,
+        updateResult: (result?: QueryResult) => view.rerender(panel(result)),
+        change: () => changed(),
+        ...view,
+    };
 }
 
 describe('AiSqlEditPanel', () => {
@@ -77,7 +98,7 @@ describe('AiSqlEditPanel', () => {
     it('waits for explicit submission and lets the user retry a failed schema lookup', async () => {
         call.mockRejectedValueOnce(new Error('Schema unavailable'))
             .mockResolvedValueOnce('Table orders')
-            .mockResolvedValueOnce('SELECT TOP 10 amount FROM orders');
+            .mockResolvedValueOnce(editReply('SELECT TOP 10 amount FROM orders'));
         const {input, send, code} = setup();
         expect(input).toHaveFocus();
         fireEvent.change(input, {target: {value: 'First ten rows'}});
@@ -99,6 +120,7 @@ describe('AiSqlEditPanel', () => {
             requestId: expect.any(String),
             req: {
                 model: 'test-model',
+                purpose: 'assistant',
                 provider: 'ollama',
                 schema: 'Table orders',
                 prompt: expect.stringContaining('mssql'),
@@ -169,13 +191,157 @@ describe('AiSqlEditPanel', () => {
         await act(async () => finish('SELECT 1'));
         expect(screen.getByRole('button', {name: 'ai.stopGeneration'})).toBeEnabled();
         expect(screen.queryByText('SELECT 1')).not.toBeInTheDocument();
-        await act(async () => retry('SELECT 2'));
+        await act(async () => retry(editReply('SELECT 2')));
         expect(screen.getByText('SELECT 2')).toBeInTheDocument();
         expect(code.executeEdits).not.toHaveBeenCalled();
     });
 
+    it('carries questions and their answers into follow-ups and preserves the reviewed edit', async () => {
+        call.mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce(editReply('SELECT 2', 'Use **two** here.'))
+            .mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce('Each row represents an order.')
+            .mockResolvedValueOnce('schema')
+            .mockResolvedValueOnce('Check the order key.');
+        const {input, send, code} = setup();
+        fireEvent.change(input, {target: {value: 'Select two'}});
+        await act(async () => send());
+        expect(screen.getByText('two').tagName).toBe('STRONG');
+        fireEvent.change(input, {target: {value: 'What does each row represent?'}});
+        await act(async () => send());
+        expect(screen.getByText('Each row represents an order.')).toBeVisible();
+        fireEvent.change(input, {target: {value: 'How can I verify that?'}});
+        await act(async () => send());
+        const request = call.mock.lastCall?.[1].req;
+        expect(request.purpose).toBe('assistant');
+        expect(JSON.parse(request.prompt)).toMatchObject({
+            selectedSql: 'SELECT amount FROM orders',
+            proposedSql: 'SELECT 2',
+            history: expect.arrayContaining([
+                {request: 'What does each row represent?', reply: 'Each row represents an order.'},
+            ]),
+        });
+        expect(code.executeEdits).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', {name: 'ai.replaceSelection'}));
+        expect(code.executeEdits.mock.calls[0]).toEqual([
+            'ai.editSelection',
+            [expect.objectContaining({text: 'SELECT 2'})],
+        ]);
+    });
+
+    it('charts the loaded result with only column metadata in the request', async () => {
+        const {input, send, code, onShowChart} = setup({
+            columns: ['month', 'amount'],
+            rows: [['2026-03', 12345]],
+            affected_rows: 0,
+        });
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(
+            '{"action":"chart","type":"line","labelIndex":0,"valueIndices":[1]}',
+        );
+        fireEvent.change(input, {target: {value: 'Plot the trend'}});
+        await act(async () => send());
+        expect(call).toHaveBeenCalledTimes(2);
+        const request = call.mock.lastCall?.[1].req;
+        expect(request.purpose).toBe('assistant');
+        expect(JSON.parse(request.prompt).columns).toEqual([
+            {index: 0, name: 'month', kind: 'temporal'},
+            {index: 1, name: 'amount', kind: 'numeric'},
+        ]);
+        expect(request.prompt).not.toMatch(/12345|2026-03/);
+        expect(onShowChart).toHaveBeenCalledWith({
+            type: 'line',
+            labelIndex: 0,
+            valueIndices: [1],
+            columns: ['month', 'amount'],
+        });
+        expect(code.executeEdits).not.toHaveBeenCalled();
+        expect(screen.queryByRole('button', {name: 'ai.replaceSelection'})).not.toBeInTheDocument();
+    });
+
+    it('rejects a late chart reply after the active result changes', async () => {
+        const {input, send, onShowChart, updateResult} = setup({
+            columns: ['item', 'total'],
+            rows: [
+                ['A', 1],
+                ['B', 2],
+            ],
+            affected_rows: 0,
+        });
+        let finish!: (response: string) => void;
+        call.mockResolvedValueOnce('schema').mockReturnValueOnce(
+            new Promise<string>((resolve) => {
+                finish = resolve;
+            }),
+        );
+        fireEvent.change(input, {target: {value: 'Plot totals'}});
+        await act(async () => send());
+        updateResult();
+        await act(async () =>
+            finish('{"action":"chart","type":"bar","labelIndex":0,"valueIndices":[1]}'),
+        );
+        expect(screen.getByRole('alert')).toHaveTextContent('ai.resultChanged');
+        expect(onShowChart).not.toHaveBeenCalled();
+        expect(screen.getByRole('button', {name: 'ai.send'})).toBeEnabled();
+    });
+
+    it('accepts a chart request without a result and keeps the request editable for retry', async () => {
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce('{"action":"chart"}');
+        const {input, send, onShowChart} = setup();
+        fireEvent.change(input, {target: {value: 'Grafico delle vendite per mese'}});
+        expect(screen.getByRole('button', {name: 'ai.send'})).toBeEnabled();
+        await act(async () => send());
+        expect(screen.getByRole('alert')).toHaveTextContent('ai.chartNeedsResult');
+        expect(input).toHaveValue('Grafico delle vendite per mese');
+        expect(input).not.toHaveAttribute('readonly');
+        expect(onShowChart).not.toHaveBeenCalled();
+    });
+
+    it('renders Markdown and keeps a new draft typed during generation', async () => {
+        let finish!: (response: string) => void;
+        call.mockResolvedValueOnce('schema').mockReturnValueOnce(
+            new Promise<string>((resolve) => {
+                finish = resolve;
+            }),
+        );
+        const {input, send} = setup();
+        fireEvent.change(input, {target: {value: 'Explain each column'}});
+        await act(async () => send());
+        expect(input).not.toHaveAttribute('readonly');
+        fireEvent.change(input, {target: {value: 'Make a chart next'}});
+        await act(async () =>
+            finish(
+                '**Columns**\n\n|Name|Meaning|\n|---|---|\n|amount|Revenue|\n\n```sql\nSELECT amount FROM orders\n```',
+            ),
+        );
+        expect(screen.getByText('Columns').tagName).toBe('STRONG');
+        expect(screen.getByRole('table')).toHaveTextContent('Revenue');
+        expect(screen.queryByRole('button', {name: 'ai.replaceSelection'})).not.toBeInTheDocument();
+        expect(input).toHaveValue('Make a chart next');
+    });
+
+    it('continues to accept chart requests when the original SQL was edited', async () => {
+        const {code, input, change, model, send, onShowChart} = setup({
+            columns: ['item', 'total'],
+            rows: [
+                ['A', 1],
+                ['B', 2],
+            ],
+            affected_rows: 0,
+        });
+        model.getValueInRange.mockReturnValue('SELECT updated');
+        act(change);
+        call.mockResolvedValueOnce('schema').mockResolvedValueOnce(
+            '{"action":"chart","type":"bar","labelIndex":0,"valueIndices":[1]}',
+        );
+        fireEvent.change(input, {target: {value: 'Show the loaded totals'}});
+        expect(screen.getByRole('button', {name: 'ai.send'})).toBeEnabled();
+        await act(async () => send());
+        expect(onShowChart).toHaveBeenCalledOnce();
+        expect(code.executeEdits).not.toHaveBeenCalled();
+    });
+
     it('blocks a proposal while its SQL is changed and returns focus to Monaco on Escape', async () => {
-        call.mockResolvedValueOnce('Table orders').mockResolvedValueOnce('SELECT 2');
+        call.mockResolvedValueOnce('Table orders').mockResolvedValueOnce(editReply('SELECT 2'));
         const {input, send, model, target, code, change, onClose, unmount} = setup();
         fireEvent.change(input, {target: {value: 'Select two'}});
         send();
@@ -202,7 +368,9 @@ describe('AiSqlEditPanel', () => {
     it('shows what changes and lets the user pick one of several SQL blocks', async () => {
         call.mockResolvedValueOnce('Table orders')
             .mockResolvedValueOnce(
-                '```sql\nSELECT amount FROM orders\nWHERE paid = 1\n```\nIndex:\n```sql\nCREATE INDEX i ON orders (paid)\n```',
+                editReply(
+                    '```sql\nSELECT amount FROM orders\nWHERE paid = 1\n```\nIndex:\n```sql\nCREATE INDEX i ON orders (paid)\n```',
+                ),
             )
             .mockResolvedValue('');
         const {input, send, code, container} = setup();

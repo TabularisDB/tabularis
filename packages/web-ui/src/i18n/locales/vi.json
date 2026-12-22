@@ -1669,7 +1669,12 @@
     "openServerUpgradeGuide": "Mở hướng dẫn nâng cấp máy chủ"
   },
   "ai": {
-    "editSelection": "Chỉnh sửa vùng chọn bằng AI",
+    "editSelection": "Trợ lý cho SQL đã chọn",
+    "assistantPrompt": "Đặt câu hỏi, yêu cầu sửa SQL hoặc mô tả biểu đồ…",
+    "chartNeedsResult": "Hiển thị kết quả hiện tại có dữ liệu số để vẽ biểu đồ.",
+    "resultChanged": "Kết quả đã thay đổi. Hãy yêu cầu vẽ lại biểu đồ.",
+    "invalidChart": "Biểu đồ không phù hợp với kết quả. Hãy thử kiểu hoặc cột khác.",
+    "emptyAnswer": "Nhà cung cấp trả về câu trả lời trống. Hãy thử lại.",
     "selectSql": "Chọn một đoạn SQL liên tục để chỉnh sửa.",
     "selectedSql": "SQL đã chọn",
     "editPrompt": "Mô tả thay đổi bạn muốn…",

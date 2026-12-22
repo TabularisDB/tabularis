@@ -1688,7 +1688,12 @@
     "openServerUpgradeGuide": "Ouvrir le guide de mise à niveau du serveur"
   },
   "ai": {
-    "editSelection": "Modifier la sélection avec l’IA",
+    "editSelection": "Assistant pour le SQL sélectionné",
+    "assistantPrompt": "Posez une question, demandez une modification ou décrivez un graphique…",
+    "chartNeedsResult": "Affichez un résultat actif avec des données numériques représentables.",
+    "resultChanged": "Le résultat a changé. Redemandez le graphique.",
+    "invalidChart": "Ce graphique ne convient pas au résultat. Essayez un autre type ou d’autres colonnes.",
+    "emptyAnswer": "Le fournisseur a renvoyé une réponse vide. Réessayez.",
     "selectSql": "Sélectionnez un seul bloc SQL à modifier.",
     "selectedSql": "SQL sélectionné",
     "editPrompt": "Décrivez la modification souhaitée…",

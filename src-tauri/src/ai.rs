@@ -12,7 +12,17 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum AiQueryPurpose {
+    Assistant,
+    Question,
+    Chart,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
 pub struct AiGenerateRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<AiQueryPurpose>,
     #[serde(
         rename = "reasoningEffort",
         default,
@@ -299,11 +309,34 @@ pub async fn generate_query(
 
     req.model = resolve_model(runtime, cache, &req.provider, &req.model).await?;
 
-    let raw_prompt = crate::application::persistence::get_prompt(
-        runtime,
-        crate::application::persistence::PromptKind::System,
-    );
-    let system_prompt = raw_prompt.replace("{{SCHEMA}}", &req.schema);
+    let system_prompt = match req.purpose {
+        Some(AiQueryPurpose::Assistant) => format!(
+            r#"You assist users working on a selected SQL fragment. Infer the intent of each request
+from the request and conversation. Respond in the user's language. Choose one response format:
+- Questions, explanations and clarifications: reply directly in Markdown. SQL examples belong
+  in fenced SQL blocks. If the intent is ambiguous, ask a short clarifying question.
+- Requests to change or optimize the SQL: return only a JSON object with action "edit", sql
+  containing the complete replacement for the selection, and optional markdown explaining it.
+  Refine the latest proposed SQL if present. Preserve the dialect, surrounding syntax and delimiters.
+- Requests to visualize the loaded result: return only a JSON object with action "chart", type
+  (bar, line, area, scatter, pie or histogram), labelIndex (-1 for row number), valueIndices
+  (indices of numeric columns) and optional markdown. Use only the supplied result columns.
+  If there are no suitable columns or the request requires other data, explain in Markdown
+  what result is needed. Never invent row values or claim to have executed SQL.
+Schema:
+{}"#,
+            req.schema
+        ),
+        Some(AiQueryPurpose::Question) => format!(
+            "Answer the user's question about the selected SQL in their language. Use the conversation and schema as context. Distinguish what follows from the SQL from what would require inspecting rows.\nSchema:\n{}",
+            req.schema
+        ),
+        Some(AiQueryPurpose::Chart) => "Choose a chart for the loaded result using only the supplied column indices. Return a JSON object with type (bar, line, area, scatter, pie or histogram), labelIndex (-1 for row number) and valueIndices (numeric columns). Do not invent columns or transform the data. If the request needs different data, return a JSON object with an error message in the user's language.".to_owned(),
+        None => crate::application::persistence::get_prompt(
+            runtime,
+            crate::application::persistence::PromptKind::System,
+        ).replace("{{SCHEMA}}", &req.schema),
+    };
 
     let result = dispatch_provider(runtime, cache, &req, &system_prompt).await;
 
@@ -331,6 +364,7 @@ pub async fn explain_query(
     let system_prompt = raw_prompt.replace("{{LANGUAGE}}", &req.language);
 
     let gen_req = AiGenerateRequest {
+        purpose: None,
         reasoning_effort: None,
         provider: req.provider.clone(),
         model: req.model.clone(),
@@ -367,6 +401,7 @@ pub async fn analyze_explain_plan(
     let system_prompt = raw_prompt.replace("{{LANGUAGE}}", &req.language);
 
     let gen_req = AiGenerateRequest {
+        purpose: None,
         reasoning_effort: None,
         provider: req.provider.clone(),
         model: req.model.clone(),
@@ -412,6 +447,7 @@ pub async fn analyze_crash_report(
     req.model = resolve_model(runtime, cache, &req.provider, &req.model).await?;
 
     let gen_req = AiGenerateRequest {
+        purpose: None,
         reasoning_effort: None,
         provider: req.provider.clone(),
         model: req.model.clone(),
@@ -450,6 +486,7 @@ async fn generate_with_simple_prompt(
     let system_prompt = crate::application::persistence::get_prompt(runtime, prompt_kind);
 
     let gen_req = AiGenerateRequest {
+        purpose: None,
         reasoning_effort: None,
         provider: provider.clone(),
         model: resolved_model.clone(),
@@ -508,6 +545,7 @@ pub async fn suggest_table_name_with_runtime(
     );
 
     let gen_req = AiGenerateRequest {
+        purpose: None,
         reasoning_effort: None,
         provider: req.provider.clone(),
         model: resolved_model,

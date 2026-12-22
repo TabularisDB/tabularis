@@ -1592,7 +1592,12 @@
     "openServerUpgradeGuide": "打开服务器升级指南"
   },
   "ai": {
-    "editSelection": "使用 AI 编辑选中内容",
+    "editSelection": "所选 SQL 助手",
+    "assistantPrompt": "提问、请求修改 SQL 或描述图表…",
+    "chartNeedsResult": "请显示包含可绘制数值的当前结果。",
+    "resultChanged": "结果已更改，请重新请求图表。",
+    "invalidChart": "此图表不适合当前结果，请尝试其他类型或列。",
+    "emptyAnswer": "服务提供方返回了空回复，请重试。",
     "selectSql": "请选择一段连续的 SQL 进行编辑。",
     "selectedSql": "选中的 SQL",
     "editPrompt": "描述你希望进行的修改…",

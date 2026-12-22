@@ -36,6 +36,7 @@ export interface AiProviderCatalog {
 }
 
 export interface AiGenerateRequest {
+    purpose?: 'assistant' | 'question' | 'chart';
     reasoningEffort?: string;
     provider: string;
     model: string;

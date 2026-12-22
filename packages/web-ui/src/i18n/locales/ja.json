@@ -1630,7 +1630,12 @@
     "openServerUpgradeGuide": "サーバーアップグレードガイドを開く"
   },
   "ai": {
-    "editSelection": "選択範囲を AI で編集",
+    "editSelection": "選択したSQLのアシスタント",
+    "assistantPrompt": "質問、SQL の変更、グラフの作成を依頼…",
+    "chartNeedsResult": "グラフ化できる数値を含む現在の結果を表示してください。",
+    "resultChanged": "結果が変わりました。グラフをもう一度リクエストしてください。",
+    "invalidChart": "この結果には適さないグラフです。別の種類や列を試してください。",
+    "emptyAnswer": "応答が空です。もう一度お試しください。",
     "selectSql": "編集する SQL を 1 か所だけ選択してください。",
     "selectedSql": "選択した SQL",
     "editPrompt": "変更内容を入力…",

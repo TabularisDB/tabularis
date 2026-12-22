@@ -1106,6 +1106,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 : undefined,
         [activeTab?.activeResultId, activeTab?.results],
     );
+    const entryChart = useResultChartState(activeResultEntry?.id ?? null);
+    const showResultTabs = useRef<(() => void) | null>(null);
+    const chartSource = activeResultEntry ?? activeTab;
+    const aiChartResult =
+        activeTab &&
+        !pinnedResult?.showing &&
+        !detachedTabIds.has(activeTab.id) &&
+        !chartSource?.error &&
+        !chartSource?.isLoading
+            ? chartSource?.result
+            : null;
     // Export writes what is shown: the pinned copy's rows, never a re-run of its query.
     const pinnedExportResult = useMemo<QueryResult | undefined>(
         () =>
@@ -8281,6 +8292,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             </div>
                         ) : activeTab.results && activeTab.results.length > 0 ? (
                             <MultiResultPanel
+                                showTabsRef={showResultTabs}
                                 commandTargetRef={dataGridCommandTargetRef}
                                 getInitialScrollTop={(entryId) =>
                                     scrollTopByEntryKeyRef.current.get(`${activeTab.id}:${entryId}`)
@@ -9185,6 +9197,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 <AiSqlEditPanel
                     key={aiSelection.id}
                     selection={aiSelection}
+                    result={aiChartResult}
+                    onShowChart={(config) => {
+                        const chart = activeResultEntry ? entryChart : resultChart;
+                        chart.setConfig(config);
+                        chart.setView('chart');
+                        showResultTabs.current?.();
+                        setIsResultsCollapsed(false);
+                    }}
                     docked={dockAiPanel}
                     connectionId={activeConnectionId}
                     database={aiEditDatabase}

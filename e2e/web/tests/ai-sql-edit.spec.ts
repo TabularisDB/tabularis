@@ -68,9 +68,31 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
             await stopped;
             return route.fulfill({json: {ok: true, data: 'SELECT 42;'}});
         }
+        if (JSON.parse(req.prompt).request === 'Plot monthly sales as a line') {
+            return route.fulfill({
+                json: {
+                    ok: true,
+                    data: JSON.stringify({
+                        action: 'chart',
+                        type: 'line',
+                        labelIndex: 0,
+                        valueIndices: [1],
+                    }),
+                },
+            });
+        }
+        if (JSON.parse(req.prompt).request === 'What does each row represent?') {
+            return route.fulfill({json: {ok: true, data: 'Each row is **one month**.'}});
+        }
         prompts.push(req);
         return route.fulfill({
-            json: {ok: true, data: prompts.length === 1 ? 'SELECT 2;' : 'SELECT 2 AS result;'},
+            json: {
+                ok: true,
+                data: JSON.stringify({
+                    action: 'edit',
+                    sql: prompts.length === 1 ? 'SELECT 2;' : 'SELECT 2 AS result;',
+                }),
+            },
         });
     });
     const original = 'SELECT 1;\nSELECT 99 AS untouched;';
@@ -87,7 +109,7 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         }, original);
         const before = executions;
         const dropdown = page.getByRole('button', {name: 'AI', exact: true});
-        const edit = page.getByRole('button', {name: 'Edit selection with AI'});
+        const edit = page.getByRole('button', {name: 'SQL selection assistant'});
         await dropdown.press('Enter');
         await expect(edit).toBeDisabled();
         await page.keyboard.press('Escape');
@@ -109,7 +131,7 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         await dropdown.press('Enter');
         await expect(edit).toBeEnabled();
         await edit.press('Enter');
-        const panel = page.getByRole('complementary', {name: 'Edit selection with AI'});
+        const panel = page.getByRole('complementary', {name: 'SQL selection assistant'});
         const input = panel.getByRole('textbox');
         await expect(input).toBeFocused();
         await expect(input).toHaveAttribute('aria-keyshortcuts', 'Shift+Enter');
@@ -139,7 +161,7 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
 
         // A native dialog must keep the searchable menu inside the focus trap.
         await page.setViewportSize({width: 390, height: 750});
-        const dialog = page.getByRole('dialog', {name: 'Edit selection with AI'});
+        const dialog = page.getByRole('dialog', {name: 'SQL selection assistant'});
         const draft = dialog.getByRole('textbox');
         await expect(draft).toBeFocused();
         await expect(draft).toHaveValue('Alias it as result');
@@ -179,6 +201,33 @@ test('AI revisions replace only the selected SQL, require review and undo as a s
         await page.keyboard.press(undo);
         await expect.poll(editorValue).toBe(original);
         expect(executions).toBe(before);
+
+        await page.setViewportSize({width: 1280, height: 800});
+        await page.evaluate(() => {
+            window.__e2e_editor.setValue(
+                "SELECT '2026-01' AS month, 123 AS sales UNION ALL SELECT '2026-02', 456;",
+            );
+            window.__e2e_editor.focus();
+        });
+        await page.keyboard.press(undo.startsWith('Meta') ? 'Meta+Enter' : 'Control+Enter');
+        await expect(page.getByRole('button', {name: 'Chart', exact: true})).toBeVisible();
+        const afterRun = executions;
+        await page.evaluate(() => window.__e2e_editor.focus());
+        await page.keyboard.press('Home');
+        await page.keyboard.press('Shift+End');
+        await dropdown.press('Enter');
+        await edit.press('Enter');
+        await input.fill('What does each row represent?');
+        await input.press('Enter');
+        await expect(panel.locator('strong')).toHaveText('one month');
+        await input.pressSequentially('Plot monthly sales as a line');
+        await expect(input).toHaveValue('Plot monthly sales as a line');
+        await input.press('Enter');
+        await expect(page.getByRole('button', {name: 'Line', exact: true})).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(executions).toBe(afterRun);
     } finally {
         release();
         await rpc(page, 'save_config', {

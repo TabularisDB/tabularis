@@ -68,7 +68,7 @@ test('AI edits describe the PostgreSQL tables of the query and keep the rest of 
         const data = await new Promise<string>((resolve) => {
             reply = resolve;
         });
-        await route.fulfill({json: {ok: true, data}});
+        await route.fulfill({json: {ok: true, data: JSON.stringify({action: 'edit', sql: data})}});
     });
 
     try {
@@ -109,8 +109,8 @@ test('AI edits describe the PostgreSQL tables of the query and keep the rest of 
         const target = page.locator('.ai-edit-target-highlight');
         await expect(target).toHaveCount(0);
         await page.getByRole('button', {name: 'AI', exact: true}).press('Enter');
-        await page.getByRole('button', {name: 'Edit selection with AI'}).press('Enter');
-        const panel = page.getByRole('complementary', {name: 'Edit selection with AI'});
+        await page.getByRole('button', {name: 'SQL selection assistant'}).press('Enter');
+        const panel = page.getByRole('complementary', {name: 'SQL selection assistant'});
         await expect(target.first()).toBeVisible();
         const input = panel.getByRole('textbox');
         await input.fill('Keep large orders and compare them with zz_ai_paid');
@@ -130,7 +130,8 @@ test('AI edits describe the PostgreSQL tables of the query and keep the rest of 
         expect(requests[0].schema).toMatch(/ {2}- total numeric.* NOT NULL/);
         expect(requests[0].schema).toContain('  - paid_order_id integer');
         expect(requests[0].schema).toMatch(/\.\.\. and \d+ more tables \(not shown\)$/);
-        expect(requests[0].prompt).not.toContain('Invoices');
+        expect(JSON.parse(requests[0].prompt)).toMatchObject({selectedSql: fragment});
+        expect(requests[0].prompt).not.toContain('SELECT 1;');
 
         // Editing another statement moves the target and does not cancel the request.
         const edit = (startLineNumber: number, startColumn: number, text: string) =>

@@ -105,6 +105,7 @@ async fn cancelled_sql_edit_never_reaches_a_provider_or_another_session() {
     let request = || AiCommand::GenerateCancellable {
         request_id: "edit-1".into(),
         request: AiGenerateRequest {
+            purpose: None,
             reasoning_effort: None,
             provider: "uninstalled-test-provider".into(),
             model: "test".into(),

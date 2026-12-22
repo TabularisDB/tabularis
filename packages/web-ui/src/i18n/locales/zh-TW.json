@@ -1675,7 +1675,12 @@
     "openServerUpgradeGuide": "開啟伺服器升級指南"
   },
   "ai": {
-    "editSelection": "使用 AI 編輯選取範圍",
+    "editSelection": "所選 SQL 助理",
+    "assistantPrompt": "提問、要求修改 SQL 或描述圖表…",
+    "chartNeedsResult": "請顯示含有可繪製數值的目前結果。",
+    "resultChanged": "結果已變更，請重新要求圖表。",
+    "invalidChart": "這個圖表不適合目前結果，請嘗試其他類型或欄位。",
+    "emptyAnswer": "服務提供者傳回空白回覆，請重試。",
     "selectSql": "請選取一段連續的 SQL 進行編輯。",
     "selectedSql": "選取的 SQL",
     "editPrompt": "描述您想進行的修改…",

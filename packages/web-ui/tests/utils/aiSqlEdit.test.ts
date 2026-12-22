@@ -1,12 +1,12 @@
 import type * as Monaco from 'monaco-editor';
 import {beforeAll, describe, expect, it, vi} from 'vitest';
 import {
-    buildSqlEditPrompt,
     captureSqlSelection,
     isCurrentSqlSelection,
     matchTerminator,
     replaceSqlSelection,
     schemaReferences,
+    selectedStatementContext,
     sqlEditBlocks,
     sqlEditProposal,
     sqlEditReferences,
@@ -81,6 +81,15 @@ function fixture(script: string) {
 }
 
 describe('AI SQL editing', () => {
+    it('sends the surrounding statement for a question about a fragment', () => {
+        const {capture} = fixture(
+            'SELECT unrelated; SELECT o.id FROM orders o |JOIN items i ON i.order_id = o.id|; SELECT private_data;',
+        );
+        const context = selectedStatementContext(capture()!, postgres);
+        expect(context).toContain('SELECT o.id FROM orders o JOIN items');
+        expect(context).not.toMatch(/unrelated|private_data/);
+    });
+
     it('replaces only the captured range and preserves whitespace and literal dollar signs', () => {
         const {code, model, capture} = fixture('SELECT 0;\r\n|  SELECT 1;\r\n|SELECT 9;');
         const selection = capture()!;
@@ -144,14 +153,6 @@ describe('AI SQL editing', () => {
         model.dispose();
         expect(replaceSqlSelection(selection, 'SELECT 5')).toBe(false);
         expect(code.executeEdits).not.toHaveBeenCalled();
-    });
-
-    it('provides the plugin dialect and requested change for SQL fragments', () => {
-        const syntax = resolveSqlSyntax({sql_dialect: 'mssql'});
-        const prompt = buildSqlEditPrompt('ORDER BY [name]', 'Reverse the sort', syntax.dialect!);
-        expect(prompt).toContain('mssql');
-        expect(prompt).toContain('ORDER BY [name]');
-        expect(prompt).toContain('Reverse the sort');
     });
 });
 
