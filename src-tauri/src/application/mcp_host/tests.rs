@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn antigravity_uses_global_gemini_config() {
+    let clients = get_all_clients();
+    let client = clients.iter().find(|c| c.id == "antigravity").unwrap();
+    let base = BaseDirs::new().unwrap();
+    assert_eq!(
+        client.config_path,
+        Some(base.home_dir().join(".gemini/config/mcp_config.json"))
+    );
+}
+
+#[test]
 fn lists_codex_as_command_client() {
     let clients = get_all_clients();
     let codex = clients

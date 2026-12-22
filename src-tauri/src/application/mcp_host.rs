@@ -202,7 +202,7 @@ fn get_all_clients() -> Vec<McpClient> {
             name: "Antigravity",
             config_path: base
                 .as_ref()
-                .map(|base| base.home_dir().join(".gemini/antigravity/mcp_config.json")),
+                .map(|base| base.home_dir().join(".gemini/config/mcp_config.json")),
             client_type: "file",
         },
     ]
