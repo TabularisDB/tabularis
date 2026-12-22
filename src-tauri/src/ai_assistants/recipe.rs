@@ -183,7 +183,15 @@ fn text_blocks(blocks: &[Value]) -> Result<String, String> {
     if texts.is_empty() {
         return Err("AI assistant response contains no matching text block".into());
     }
-    Ok(texts.concat())
+    let mut joined = String::new();
+    for text in texts {
+        // Two complete code blocks need a line break, or their fences merge.
+        if joined.trim_end().ends_with("```") && text.trim_start().starts_with("```") {
+            joined.push('\n');
+        }
+        joined.push_str(text);
+    }
+    Ok(joined)
 }
 
 pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String, String> {

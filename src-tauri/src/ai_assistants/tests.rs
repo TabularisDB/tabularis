@@ -146,6 +146,15 @@ fn response_text_accepts_a_string_or_typed_content_blocks() {
         .unwrap(),
         "SELECT 1, 2;"
     );
+    // As with a string reply, only the first of several code blocks is used.
+    assert_eq!(
+        text(json!([
+            {"type":"text","text":"```sql\nSELECT 1;\n```"},
+            {"type":"text","text":"```sql\nSELECT 2;\n```"}
+        ]))
+        .unwrap(),
+        "SELECT 1;"
+    );
     for content in [
         json!([]),
         json!([{"type":"reasoning","summary":[]}]),
