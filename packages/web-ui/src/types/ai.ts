@@ -42,6 +42,12 @@ export interface AiGenerateRequest {
     schema: string;
 }
 
+/** An identifier of the SQL a request is about, with the qualifier written before it. */
+export interface SchemaReference {
+    schema?: string;
+    name: string;
+}
+
 export interface AiInlineRequest {
     requestId: string;
     provider: string;

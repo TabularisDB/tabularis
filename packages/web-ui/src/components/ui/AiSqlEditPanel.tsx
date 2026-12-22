@@ -11,13 +11,18 @@ import {useAiChatModels} from '@/hooks/useAiChatModels';
 import {Select} from '@/components/ui/Select';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {SqlDiff} from '@/components/ui/SqlDiff';
 import {
     buildSqlEditPrompt,
     isCurrentSqlSelection,
     replaceSqlSelection,
-    sqlEditResponse,
+    sqlEditProposal,
+    sqlEditReferences,
+    trackSqlSelection,
+    type SqlEditProposal,
     type SqlSelection,
 } from '@/utils/aiSqlEdit';
+import type {SqlSyntax} from '@/utils/sqlSyntax';
 import {toErrorMessage} from '@/utils/errors';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
 import {useColorizedSql} from '@/utils/sqlHighlight';
@@ -28,13 +33,12 @@ interface AiSqlEditPanelProps {
     connectionId: string;
     database?: string;
     schema?: string;
-    dialect: string;
+    syntax: SqlSyntax;
     onClose: () => void;
 }
 
-interface Revision {
+interface Revision extends SqlEditProposal {
     instruction: string;
-    sql: string;
     provider: string;
     source: string;
 }
@@ -55,7 +59,7 @@ export function AiSqlEditPanel({
     connectionId,
     database,
     schema,
-    dialect,
+    syntax,
     onClose,
 }: AiSqlEditPanelProps) {
     const {t} = useTranslation();
@@ -75,6 +79,7 @@ export function AiSqlEditPanel({
     const transcript = useRef<HTMLDivElement>(null);
     const active = useRef<{cancel?: () => void} | null>(null);
     const latest = revisions.at(-1);
+    const proposal = latest?.options[latest.choice];
     const disabled = pending || stale || !model;
     const changedProvider = model && model.provider !== (latest?.provider ?? settings.aiProvider);
     const modelIcon = (provider: string | undefined, size: number) =>
@@ -108,17 +113,23 @@ export function AiSqlEditPanel({
     }, [dialog]);
 
     useEffect(() => {
-        const invalidate = () => {
+        const untrack = trackSqlSelection(selection);
+        // The rest of the console stays editable: only a change to the selected SQL
+        // blocks the panel, and undoing that change unblocks it.
+        const check = () => {
+            const current = isCurrentSqlSelection(selection);
+            setStale(!current);
+            if (current) return;
             cancelRequest();
             setPending(false);
-            setStale(true);
         };
-        const content = selection.editor.onDidChangeModelContent(invalidate);
-        const model = selection.editor.onDidChangeModel(invalidate);
+        const content = selection.editor.onDidChangeModelContent(check);
+        const model = selection.editor.onDidChangeModel(check);
         return () => {
             cancelRequest();
             content.dispose();
             model.dispose();
+            untrack();
         };
     }, [selection, cancelRequest]);
 
@@ -147,10 +158,12 @@ export function AiSqlEditPanel({
         setPending(true);
         setError('');
         try {
+            const sql = proposal ?? selection.sql;
             const context = await client.call('get_ai_schema_context', {
                 connectionId,
                 ...(database ? {database} : {}),
                 ...(schema ? {schema} : {}),
+                references: sqlEditReferences(selection, syntax, sql, instruction),
             });
             if (active.current !== request || !isCurrentSqlSelection(selection)) return;
             // Each follow-up refines the last proposed SQL. Only the original
@@ -166,19 +179,19 @@ export function AiSqlEditPanel({
                 req: {
                     provider: model.provider,
                     model: model.model,
-                    prompt: buildSqlEditPrompt(latest?.sql ?? selection.sql, instruction, dialect),
+                    prompt: buildSqlEditPrompt(sql, instruction, syntax.dialect ?? 'generic'),
                     schema: context,
                 },
             });
             if (active.current !== request || !isCurrentSqlSelection(selection)) return;
-            const sql = sqlEditResponse(response);
-            if (!sql) {
+            const next = sqlEditProposal(selection, response, syntax);
+            if (!next) {
                 setError(t('ai.emptyResponse'));
                 return;
             }
             setRevisions([
                 ...revisions,
-                {instruction, sql, provider: model.provider, source: model.label},
+                {...next, instruction, provider: model.provider, source: model.label},
             ]);
             setPrompt('');
         } catch (err) {
@@ -237,14 +250,54 @@ export function AiSqlEditPanel({
                                     {revision.source}
                                 </span>
                             </div>
-                            <SqlBlock sql={revision.sql} />
+                            {revision === latest ? (
+                                <SqlDiff
+                                    key={revision.choice}
+                                    before={selection.sql.trim()}
+                                    after={revision.options[revision.choice]}
+                                />
+                            ) : (
+                                <SqlBlock sql={revision.options[revision.choice]} />
+                            )}
                             {revision === latest && (
-                                <div className="flex justify-end border-t border-default p-2">
+                                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-default p-2">
+                                    {revision.options.length > 1 && (
+                                        <Select
+                                            portalTarget={dialog}
+                                            variant="micro"
+                                            className="mr-auto"
+                                            ariaLabel={t('ai.chooseSql')}
+                                            value={String(revision.choice)}
+                                            options={revision.options.map((_, choice) =>
+                                                String(choice),
+                                            )}
+                                            labels={Object.fromEntries(
+                                                revision.options.map((_, choice) => [
+                                                    choice,
+                                                    choice === revision.options.length - 1
+                                                        ? t('ai.allSqlBlocks')
+                                                        : t('ai.sqlBlock', {number: choice + 1}),
+                                                ]),
+                                            )}
+                                            disabled={pending || stale}
+                                            onChange={(choice) =>
+                                                setRevisions([
+                                                    ...revisions.slice(0, -1),
+                                                    {...revision, choice: Number(choice)},
+                                                ])
+                                            }
+                                        />
+                                    )}
                                     <button
                                         type="button"
                                         disabled={pending || stale}
                                         onClick={() => {
-                                            if (replaceSqlSelection(selection, revision.sql))
+                                            if (
+                                                replaceSqlSelection(
+                                                    selection,
+                                                    revision.options[revision.choice],
+                                                )
+                                            )
                                                 close();
                                             else setStale(true);
                                         }}

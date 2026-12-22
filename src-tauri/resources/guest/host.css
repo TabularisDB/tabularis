@@ -1186,6 +1186,9 @@
   .min-h-0 {
     min-height: calc(var(--spacing) * 0);
   }
+  .min-h-5 {
+    min-height: calc(var(--spacing) * 5);
+  }
   .min-h-7 {
     min-height: calc(var(--spacing) * 7);
   }
@@ -4253,6 +4256,9 @@
   }
   .line-through {
     text-decoration-line: line-through;
+  }
+  .no-underline {
+    text-decoration-line: none;
   }
   .underline {
     text-decoration-line: underline;
@@ -8941,6 +8947,12 @@ select option:active {
   background-color: var(--accent-primary);
   @supports (color: color-mix(in lab, red, red)) {
     background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+  }
+}
+.ai-edit-target-highlight {
+  background-color: var(--accent-secondary);
+  @supports (color: color-mix(in lab, red, red)) {
+    background-color: color-mix(in srgb, var(--accent-secondary) 15%, transparent);
   }
 }
 .sql-statement-run-button {

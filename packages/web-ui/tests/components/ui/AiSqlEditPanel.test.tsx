@@ -3,6 +3,7 @@ import type {editor} from 'monaco-editor';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AiSqlEditPanel} from '@/components/ui/AiSqlEditPanel';
 import {captureSqlSelection} from '@/utils/aiSqlEdit';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 const call = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call})}));
@@ -25,22 +26,29 @@ vi.unmock('lucide-react');
 
 function setup() {
     const onClose = vi.fn();
+    const sql = 'SELECT amount FROM orders';
     const model = {
-        getVersionId: vi.fn(() => 1),
-        getValueInRange: () => 'SELECT amount FROM orders',
+        getValue: () => sql,
+        getValueInRange: vi.fn(() => sql),
+        getOffsetAt: ({column}: {column: number}) => column - 1,
         isDisposed: () => false,
     };
+    const range = {startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 26};
+    const target = {set: vi.fn(), clear: vi.fn(), getRange: () => range};
     let changed = () => {};
     const code = {
         getModel: () => model,
-        getSelections: () => [{}],
+        getSelections: () => [range],
+        createDecorationsCollection: () => target,
         getRawOptions: () => ({}),
         onDidChangeModelContent: (listener: () => void) => {
             changed = listener;
             return {dispose: vi.fn()};
         },
         onDidChangeModel: () => ({dispose: vi.fn()}),
-        executeEdits: vi.fn(),
+        pushUndoStop: vi.fn(),
+        executeEdits: vi.fn(() => true),
+        revealRangeInCenterIfOutsideViewport: vi.fn(),
         focus: vi.fn(),
     };
     const selection = captureSqlSelection(
@@ -54,13 +62,13 @@ function setup() {
             connectionId="plugin-connection"
             database="sales"
             schema="store"
-            dialect="mssql"
+            syntax={resolveSqlSyntax({sql_dialect: 'mssql'})}
             onClose={onClose}
         />,
     );
     const input = screen.getByRole('textbox');
     const send = () => fireEvent.keyDown(input, {key: 'Enter'});
-    return {code, model, input, send, onClose, change: () => changed(), ...view};
+    return {code, model, target, input, send, onClose, change: () => changed(), ...view};
 }
 
 describe('AiSqlEditPanel', () => {
@@ -83,6 +91,7 @@ describe('AiSqlEditPanel', () => {
             connectionId: 'plugin-connection',
             database: 'sales',
             schema: 'store',
+            references: expect.arrayContaining([{name: 'orders'}, {name: 'rows'}]),
         });
         send();
         expect(await screen.findByRole('button', {name: 'ai.replaceSelection'})).toBeEnabled();
@@ -165,19 +174,60 @@ describe('AiSqlEditPanel', () => {
         expect(code.executeEdits).not.toHaveBeenCalled();
     });
 
-    it('blocks stale proposals and returns focus to Monaco on Escape', async () => {
+    it('blocks a proposal while its SQL is changed and returns focus to Monaco on Escape', async () => {
         call.mockResolvedValueOnce('Table orders').mockResolvedValueOnce('SELECT 2');
-        const {input, send, model, code, change, onClose} = setup();
+        const {input, send, model, target, code, change, onClose, unmount} = setup();
         fireEvent.change(input, {target: {value: 'Select two'}});
         send();
         const replace = await screen.findByRole('button', {name: 'ai.replaceSelection'});
-        model.getVersionId.mockReturnValue(2);
+        act(change);
+        expect(replace).toBeEnabled();
+        model.getValueInRange.mockReturnValueOnce('SELECT total FROM orders');
         act(change);
         expect(replace).toBeDisabled();
         expect(screen.getByRole('alert')).toHaveTextContent('ai.staleSelection');
+        // Undoing the change makes the proposal usable again.
+        act(change);
+        expect(replace).toBeEnabled();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         fireEvent.keyDown(input, {key: 'Escape'});
         expect(code.executeEdits).not.toHaveBeenCalled();
         expect(onClose).toHaveBeenCalledTimes(1);
         expect(code.focus).toHaveBeenCalledTimes(1);
+        expect(target.set).toHaveBeenCalledTimes(1);
+        unmount();
+        expect(target.clear).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows what changes and lets the user pick one of several SQL blocks', async () => {
+        call.mockResolvedValueOnce('Table orders')
+            .mockResolvedValueOnce(
+                '```sql\nSELECT amount FROM orders\nWHERE paid = 1\n```\nIndex:\n```sql\nCREATE INDEX i ON orders (paid)\n```',
+            )
+            .mockResolvedValue('');
+        const {input, send, code, container} = setup();
+        fireEvent.change(input, {target: {value: 'Only paid'}});
+        send();
+        const picker = await screen.findByRole('button', {name: /ai.chooseSql/});
+        const lines = (tag: string) =>
+            Array.from(container.querySelectorAll(`${tag} code`), (line) => line.textContent);
+        expect(lines('ins')).toEqual(['WHERE paid = 1']);
+        expect(lines('del')).toEqual([]);
+
+        fireEvent.click(picker);
+        expect(screen.getAllByRole('option')).toHaveLength(3);
+        fireEvent.click(screen.getAllByRole('option')[1]);
+        expect(lines('ins')).toEqual(['CREATE INDEX i ON orders (paid)']);
+        expect(lines('del')).toEqual(['SELECT amount FROM orders']);
+
+        // A follow-up refines the chosen block, and Replace applies it.
+        fireEvent.change(input, {target: {value: 'Rename it'}});
+        await act(async () => send());
+        expect(call.mock.calls[3][1].req.prompt).toContain('CREATE INDEX i ON orders (paid)');
+        expect(call.mock.calls[3][1].req.prompt).not.toContain('WHERE paid = 1');
+        fireEvent.click(screen.getByRole('button', {name: 'ai.replaceSelection'}));
+        expect(code.executeEdits).toHaveBeenCalledExactlyOnceWith('ai.editSelection', [
+            expect.objectContaining({text: 'CREATE INDEX i ON orders (paid)'}),
+        ]);
     });
 });

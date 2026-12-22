@@ -1159,14 +1159,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ? JSON.stringify([
                   activeConnectionId,
                   activeTab.id,
-                  aiEditDatabase,
-                  activeTabQuerySchema,
+                  activeTabFlatDatabase ?? aiEditDatabase,
                   settings.aiProvider,
                   settings.aiModel,
               ])
             : null;
     const [aiSelection, setAiSelection] = useState<SqlSelection | null>(null);
-    // A selection and its conversation belong to one console and provider.
+    // A selection and its conversation belong to one console, database and provider.
+    // Not to a schema: browsing the Explorer changes the active one, and the next
+    // request reads its context from there.
     if (aiSelection && aiSelection.scope !== aiEditScope) setAiSelection(null);
     const editSelectionWithAi = useCallback(() => {
         if (!aiEditScope || !activeTabId) return;
@@ -9188,7 +9189,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     connectionId={activeConnectionId}
                     database={aiEditDatabase}
                     schema={activeTabQuerySchema ?? undefined}
-                    dialect={activeDialect.dialect ?? 'generic'}
+                    syntax={activeDialect}
                     onClose={() => setAiSelection(null)}
                 />
             )}
