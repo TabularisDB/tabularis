@@ -1948,7 +1948,14 @@
     "defaultDatabase": "قاعدة البيانات الافتراضية",
     "defaultDatabaseHint": "تستخدم علامات تبويب الاستعلام الجديدة قاعدة البيانات هذه. إذا أزلتها من التحديد، تصبح قاعدة البيانات المحددة التالية هي الافتراضية.",
     "selectDatabasesHint": "اختر قواعد البيانات المراد تضمينها في هذا الاتصال.",
-    "loadDatabasesHint": "انقر على \"تحميل قواعد البيانات\" لجلب قواعد البيانات المتاحة."
+    "loadDatabasesHint": "انقر على \"تحميل قواعد البيانات\" لجلب قواعد البيانات المتاحة.",
+    "iamAutoGenerateToken": "إنشاء الرمز تلقائيًا عبر AWS CLI",
+    "iamAutoGenerateTokenHint": "يشغّل `aws rds generate-db-auth-token` عند الاتصال ويحتفظ بالرمز في الذاكرة فقط (لا يُحفظ في سلسلة المفاتيح).",
+    "iamPromptMfa": "طلب رمز MFA / OTP عند الاتصال",
+    "iamPromptMfaHint": "يفتح نافذة إدخال عند الاتصال ويمرّر الرمز إلى AWS CLI عبر stdin.",
+    "iamAutoTokenActiveHint": "يتم إنشاء كلمة المرور تلقائيًا عبر AWS CLI (`aws rds generate-db-auth-token`) عند الاتصال.",
+    "iamAutoTokenActiveMfaHint": "يتم إنشاء كلمة المرور تلقائيًا عبر AWS CLI عند الاتصال (سيُطلب رمز MFA).",
+    "configureIamAuth": "إعداد IAM"
   },
   "sshConnections": {
     "title": "اتصالات SSH",
@@ -4450,6 +4457,11 @@
         "start": "جارٍ الاتصال بقاعدة البيانات",
         "ok": "تم الاتصال بقاعدة البيانات",
         "error": "فشل الاتصال بقاعدة البيانات"
+      },
+      "iamToken": {
+        "start": "جارٍ إنشاء رمز مصادقة AWS RDS IAM",
+        "ok": "رمز مصادقة AWS RDS IAM جاهز",
+        "error": "فشل إنشاء رمز مصادقة AWS RDS IAM"
       }
     },
     "title": "سجل اختبار الاتصال",
@@ -4874,5 +4886,13 @@
     "maxDateLabel": "أقصى تاريخ لـ {{column}}",
     "enumValuesLabel": "قيم التعداد لـ {{column}}",
     "invalidIntegerRange": "نطاق الأعداد الصحيحة للعمود {{column}} لا يحتوي على أي عدد صحيح."
+  },
+  "iamMfa": {
+    "title": "مصادقة AWS MFA",
+    "description": "أدخل رمز MFA / TOTP من تطبيق المصادقة لإنشاء رمز مصادقة مؤقت لـ AWS RDS.",
+    "codeLabel": "رمز MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "يُرسل إلى مضيف Tabularis ويُمرّر إلى AWS CLI عبر stdin ولا يُحفظ أبدًا.",
+    "submit": "مصادقة"
   }
 }

@@ -1844,7 +1844,14 @@
     "defaultDatabase": "Standarddatenbank",
     "defaultDatabaseHint": "Neue Abfrage-Tabs verwenden diese Datenbank. Wenn Sie sie aus der Auswahl entfernen, wird die nächste ausgewählte Datenbank zum Standard.",
     "selectDatabasesHint": "Die Datenbanken auswählen, die diese Verbindung enthalten soll.",
-    "loadDatabasesHint": "Auf „Datenbanken laden“ klicken, um die verfügbaren Datenbanken abzurufen."
+    "loadDatabasesHint": "Auf „Datenbanken laden“ klicken, um die verfügbaren Datenbanken abzurufen.",
+    "iamAutoGenerateToken": "Token automatisch per AWS CLI erzeugen",
+    "iamAutoGenerateTokenHint": "Führt beim Verbinden `aws rds generate-db-auth-token` aus und hält das Token nur im Arbeitsspeicher (niemals im Schlüsselbund).",
+    "iamPromptMfa": "Beim Verbinden nach MFA-/OTP-Code fragen",
+    "iamPromptMfaHint": "Öffnet beim Verbinden eine Eingabe und übergibt den Code per stdin an die AWS CLI.",
+    "iamAutoTokenActiveHint": "Das Passwort wird beim Verbinden automatisch über die AWS CLI (`aws rds generate-db-auth-token`) erzeugt.",
+    "iamAutoTokenActiveMfaHint": "Das Passwort wird beim Verbinden automatisch über die AWS CLI erzeugt (MFA-Code wird abgefragt).",
+    "configureIamAuth": "IAM konfigurieren"
   },
   "sshConnections": {
     "title": "SSH-Verbindungen",
@@ -4202,6 +4209,11 @@
         "start": "Verbindung zur Datenbank wird hergestellt",
         "ok": "Datenbankverbindung hergestellt",
         "error": "Datenbankverbindung fehlgeschlagen"
+      },
+      "iamToken": {
+        "start": "AWS-RDS-IAM-Auth-Token wird erzeugt",
+        "ok": "AWS-RDS-IAM-Auth-Token bereit",
+        "error": "AWS-RDS-IAM-Auth-Token konnte nicht erzeugt werden"
       }
     },
     "title": "Protokoll des Verbindungstests",
@@ -4593,5 +4605,13 @@
       "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
       "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
+  },
+  "iamMfa": {
+    "title": "AWS-MFA-Authentifizierung",
+    "description": "Gib den MFA-/TOTP-Code aus deiner Authenticator-App ein, um ein temporäres AWS-RDS-Auth-Token zu erzeugen.",
+    "codeLabel": "MFA-/OTP-Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Wird an den Tabularis-Host gesendet und per stdin an die AWS CLI übergeben. Niemals gespeichert.",
+    "submit": "Authentifizieren"
   }
 }

@@ -1911,7 +1911,14 @@
     "defaultDatabaseHint": "Le nuove schede di query usano questo database. Se lo rimuovi dalla selezione, il successivo database selezionato diventa quello predefinito.",
     "selectDatabasesHint": "Seleziona i database da includere in questa connessione.",
     "loadDatabasesHint": "Premi Carica database per recuperare i database disponibili.",
-    "sshKeyFileVarsHint": "Le variabili di ambiente vengono risolte alla connessione: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Usa ~ per un percorso che funziona su ogni macchina."
+    "sshKeyFileVarsHint": "Le variabili di ambiente vengono risolte alla connessione: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Usa ~ per un percorso che funziona su ogni macchina.",
+    "iamAutoGenerateToken": "Genera automaticamente il token tramite AWS CLI",
+    "iamAutoGenerateTokenHint": "Esegue `aws rds generate-db-auth-token` alla connessione e mantiene il token solo in memoria (mai nel portachiavi).",
+    "iamPromptMfa": "Richiedi codice MFA / OTP alla connessione",
+    "iamPromptMfaHint": "Apre un prompt alla connessione e passa il codice ad AWS CLI tramite stdin.",
+    "iamAutoTokenActiveHint": "La password viene generata automaticamente tramite AWS CLI (`aws rds generate-db-auth-token`) alla connessione.",
+    "iamAutoTokenActiveMfaHint": "La password viene generata automaticamente tramite AWS CLI alla connessione (verrà richiesto un codice MFA).",
+    "configureIamAuth": "Configura IAM"
   },
   "sshConnections": {
     "title": "Connessioni SSH",
@@ -4230,6 +4237,11 @@
         "start": "Connessione al database",
         "ok": "Connessione al database stabilita",
         "error": "Connessione al database fallita"
+      },
+      "iamToken": {
+        "start": "Generazione del token AWS RDS IAM in corso",
+        "ok": "Token AWS RDS IAM pronto",
+        "error": "Impossibile generare il token AWS RDS IAM"
       }
     },
     "title": "Log del test di connessione",
@@ -4621,5 +4633,13 @@
       "insufficientPrivilegesNotice": "I metadati delle catene di blocco non sono disponibili con i privilegi correnti.",
       "unavailableNotice": "I metadati delle catene di blocco non sono attualmente disponibili su questo server."
     }
+  },
+  "iamMfa": {
+    "title": "Autenticazione AWS MFA",
+    "description": "Inserisci il codice MFA / TOTP dalla tua app di autenticazione per generare un token temporaneo AWS RDS.",
+    "codeLabel": "Codice MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Inviato all'host Tabularis e passato ad AWS CLI tramite stdin. Mai salvato.",
+    "submit": "Autentica"
   }
 }

@@ -1864,7 +1864,14 @@
     "defaultDatabase": "Default na database",
     "defaultDatabaseHint": "Ginagamit ng mga bagong query tab ang database na ito. Kapag inalis mo ito sa mga napili, magiging default ang susunod na napiling database.",
     "selectDatabasesHint": "Piliin ang mga database na isasama sa koneksyong ito.",
-    "loadDatabasesHint": "I-click ang I-load ang mga database para kunin ang mga available."
+    "loadDatabasesHint": "I-click ang I-load ang mga database para kunin ang mga available.",
+    "iamAutoGenerateToken": "Awtomatikong gumawa ng token gamit ang AWS CLI",
+    "iamAutoGenerateTokenHint": "Nagpapatakbo ng `aws rds generate-db-auth-token` sa pagkonekta at pinapanatili ang token sa memorya lamang (hindi kailanman sine-save sa keychain).",
+    "iamPromptMfa": "Humingi ng MFA / OTP code sa pagkonekta",
+    "iamPromptMfaHint": "Nagbubukas ng prompt sa pagkonekta at ipinapasa ang code sa AWS CLI gamit ang stdin.",
+    "iamAutoTokenActiveHint": "Awtomatikong ginagawa ang password gamit ang AWS CLI (`aws rds generate-db-auth-token`) sa pagkonekta.",
+    "iamAutoTokenActiveMfaHint": "Awtomatikong ginagawa ang password gamit ang AWS CLI sa pagkonekta (hihingi ng MFA code).",
+    "configureIamAuth": "I-configure ang IAM"
   },
   "sshConnections": {
     "title": "Mga SSH Connection",
@@ -4209,6 +4216,11 @@
         "start": "Kumokonekta sa database",
         "ok": "Naitatag ang koneksyon sa database",
         "error": "Nabigo ang koneksyon sa database"
+      },
+      "iamToken": {
+        "start": "Gumagawa ng AWS RDS IAM auth token",
+        "ok": "Handa na ang AWS RDS IAM auth token",
+        "error": "Nabigong gumawa ng AWS RDS IAM auth token"
       }
     },
     "title": "Log ng pagsubok ng koneksyon",
@@ -4600,5 +4612,13 @@
       "insufficientPrivilegesNotice": "Hindi magagamit ang metadata ng kadena ng pagharang sa kasalukuyang mga pribilehiyo ng database.",
       "unavailableNotice": "Kasalukuyang hindi magagamit ang metadata ng kadena ng pagharang sa server na ito."
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA Authentication",
+    "description": "Ilagay ang MFA / TOTP code mula sa iyong authenticator app upang makagawa ng pansamantalang AWS RDS auth token.",
+    "codeLabel": "MFA / OTP Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Ipinapadala sa Tabularis host at ipinapasa sa AWS CLI gamit ang stdin. Hindi kailanman sine-save.",
+    "submit": "I-authenticate"
   }
 }

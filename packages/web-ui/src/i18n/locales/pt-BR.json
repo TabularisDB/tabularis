@@ -1892,7 +1892,14 @@
     "defaultDatabase": "Banco de dados padrão",
     "defaultDatabaseHint": "As novas abas de consulta usam este banco de dados. Se você o remover da seleção, o próximo banco selecionado será o padrão.",
     "selectDatabasesHint": "Selecione os bancos de dados a incluir nesta conexão.",
-    "loadDatabasesHint": "Clique em Carregar bancos de dados para buscar os disponíveis."
+    "loadDatabasesHint": "Clique em Carregar bancos de dados para buscar os disponíveis.",
+    "iamAutoGenerateToken": "Gerar token automaticamente via AWS CLI",
+    "iamAutoGenerateTokenHint": "Executa `aws rds generate-db-auth-token` ao conectar e mantém o token apenas na memória (nunca salvo no chaveiro).",
+    "iamPromptMfa": "Solicitar código MFA / OTP ao conectar",
+    "iamPromptMfaHint": "Abre um prompt ao conectar e envia seu código para a AWS CLI via stdin.",
+    "iamAutoTokenActiveHint": "A senha é gerada automaticamente via AWS CLI (`aws rds generate-db-auth-token`) ao conectar.",
+    "iamAutoTokenActiveMfaHint": "A senha é gerada automaticamente via AWS CLI ao conectar (será solicitado um código MFA).",
+    "configureIamAuth": "Configurar IAM"
   },
   "sshConnections": {
     "title": "Conexões SSH",
@@ -4291,6 +4298,11 @@
         "start": "Conectando ao banco de dados",
         "ok": "Conexão com o banco de dados estabelecida",
         "error": "Falha na conexão com o banco de dados"
+      },
+      "iamToken": {
+        "start": "Gerando token de autenticação AWS RDS IAM",
+        "ok": "Token AWS RDS IAM pronto",
+        "error": "Falha ao gerar o token AWS RDS IAM"
       }
     },
     "title": "Log do teste de conexão",
@@ -4729,5 +4741,13 @@
       "insufficientPrivilegesNotice": "Os metadados de cadeia de bloqueio estão indisponíveis com os privilégios atuais do banco de dados.",
       "unavailableNotice": "Os metadados de cadeia de bloqueio estão indisponíveis neste servidor no momento."
     }
+  },
+  "iamMfa": {
+    "title": "Autenticação AWS MFA",
+    "description": "Digite o código MFA / TOTP do seu aplicativo autenticador para gerar um token temporário do AWS RDS.",
+    "codeLabel": "Código MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Enviado ao host do Tabularis e passado para a AWS CLI via stdin. Nunca armazenado.",
+    "submit": "Autenticar"
   }
 }

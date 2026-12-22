@@ -1896,7 +1896,14 @@
     "defaultDatabase": "Database default",
     "defaultDatabaseHint": "Tab kueri baru menggunakan database ini. Jika Anda menghapusnya dari pilihan, database terpilih berikutnya menjadi default.",
     "selectDatabasesHint": "Pilih database yang akan disertakan dalam koneksi ini.",
-    "loadDatabasesHint": "Klik Muat Database untuk mengambil database yang tersedia."
+    "loadDatabasesHint": "Klik Muat Database untuk mengambil database yang tersedia.",
+    "iamAutoGenerateToken": "Buat token otomatis melalui AWS CLI",
+    "iamAutoGenerateTokenHint": "Menjalankan `aws rds generate-db-auth-token` saat terhubung dan menyimpan token hanya di memori (tidak pernah di keychain).",
+    "iamPromptMfa": "Minta kode MFA / OTP saat terhubung",
+    "iamPromptMfaHint": "Membuka dialog saat terhubung dan meneruskan kode ke AWS CLI melalui stdin.",
+    "iamAutoTokenActiveHint": "Kata sandi dibuat otomatis melalui AWS CLI (`aws rds generate-db-auth-token`) saat terhubung.",
+    "iamAutoTokenActiveMfaHint": "Kata sandi dibuat otomatis melalui AWS CLI saat terhubung (Anda akan diminta kode MFA).",
+    "configureIamAuth": "Konfigurasi IAM"
   },
   "sshConnections": {
     "title": "Koneksi SSH",
@@ -4262,6 +4269,11 @@
         "start": "Menghubungkan ke database",
         "ok": "Koneksi database berhasil dibuat",
         "error": "Koneksi database gagal"
+      },
+      "iamToken": {
+        "start": "Membuat token autentikasi AWS RDS IAM",
+        "ok": "Token autentikasi AWS RDS IAM siap",
+        "error": "Gagal membuat token autentikasi AWS RDS IAM"
       }
     },
     "title": "Log uji koneksi",
@@ -4678,5 +4690,13 @@
     "maxDateLabel": "Tanggal maksimum {{column}}",
     "enumValuesLabel": "Nilai enum {{column}}",
     "invalidIntegerRange": "Rentang bilangan bulat untuk kolom {{column}} tidak memuat bilangan bulat."
+  },
+  "iamMfa": {
+    "title": "Autentikasi AWS MFA",
+    "description": "Masukkan kode MFA / TOTP dari aplikasi autentikator Anda untuk membuat token autentikasi AWS RDS sementara.",
+    "codeLabel": "Kode MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Dikirim ke host Tabularis dan diteruskan ke AWS CLI melalui stdin. Tidak pernah disimpan.",
+    "submit": "Autentikasi"
   }
 }
