@@ -5808,7 +5808,7 @@ export const DataGrid = React.memo(function DataGrid({
     // "Show as date/time" toggle (#693), offered when the host keeps the set,
     // for integer columns: by declared type, else by the loaded values. A
     // column already shown as date/time always offers it, to turn it off.
-    const dateTimeItems = (colIndex: number): ContextMenuItem[] => {
+    const dateTimeItems = (colIndex: number, close: () => void): ContextMenuItem[] => {
         if (!onDateTimeColumnsChange) return [];
         const colName = columns[colIndex];
         if (colName === undefined) return [];
@@ -5825,7 +5825,7 @@ export const DataGrid = React.memo(function DataGrid({
                 checked,
                 action: () => {
                     onDateTimeColumnsChange(toggleSetValue(dateTimeColumns, colName));
-                    setHeaderContextMenu(null);
+                    close();
                 },
             },
         ];
@@ -7022,6 +7022,13 @@ export const DataGrid = React.memo(function DataGrid({
 
                         menuItems.push({separator: true});
 
+                        // Touch has no header menu, so the actions sheet offers the toggle.
+                        if (contextMenu.compact) {
+                            menuItems.push(
+                                ...dateTimeItems(contextMenu.colIndex, () => setContextMenu(null)),
+                            );
+                        }
+
                         menuItems.push({
                             label:
                                 selectedRowIndices.size === mergedRows.length
@@ -7163,7 +7170,9 @@ export const DataGrid = React.memo(function DataGrid({
                             ),
                             ...columnVisibilityItems(headerContextMenu),
                             ...columnOrderItems(headerContextMenu),
-                            ...dateTimeItems(headerContextMenu.colIndex),
+                            ...dateTimeItems(headerContextMenu.colIndex, () =>
+                                setHeaderContextMenu(null),
+                            ),
                             ...(formatRules.available
                                 ? [
                                       {

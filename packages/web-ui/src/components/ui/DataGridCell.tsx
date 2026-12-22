@@ -576,6 +576,7 @@ export function DataGridCell({
                     {(() => {
                         if (
                             booleanValue !== undefined &&
+                            dateTimeText === null &&
                             !isAutoIncrementPlaceholder &&
                             !isDefaultValuePlaceholder
                         ) {

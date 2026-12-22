@@ -12,7 +12,11 @@ import type {ColumnOrder} from '@/utils/columnOrder';
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
 vi.mock('@/hooks/useDatabase', () => ({
-    useDatabase: () => ({activeSchema: null, connections: [], getConnectionData: vi.fn()}),
+    useDatabase: () => ({
+        activeSchema: null,
+        connections: [],
+        getConnectionData: (id: string) => (id === 'mysql' ? {driver: 'mysql'} : undefined),
+    }),
 }));
 
 vi.mock('@/hooks/useAlert', () => ({
@@ -194,6 +198,8 @@ function OrderedDateTimeHost({
     );
 }
 
+const originalMatchMedia = window.matchMedia;
+
 const cellAt = (container: HTMLElement, rowIndex: number, colIndex: number) =>
     container.querySelector(`td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`)!;
 
@@ -294,6 +300,53 @@ describe('DataGrid date/time columns (#693)', () => {
             expect(cellAt(container, 0, 1).textContent).toBe(String(createdAt));
         },
     );
+
+    it('offers the toggle in the touch actions sheet, which has no header menu', () => {
+        vi.stubGlobal('matchMedia', (media: string) =>
+            Object.assign(new EventTarget(), {matches: media === '(pointer: coarse)'}),
+        );
+        const touch = {pointerType: 'touch', pointerId: 1, clientX: 90, clientY: 40};
+        const openActions = (container: HTMLElement, colIndex: number) => {
+            const cell = cellAt(container, 0, colIndex);
+            fireEvent.pointerDown(cell, touch);
+            fireEvent.pointerUp(cell, touch);
+            fireEvent.click(cell, {detail: 1});
+            fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+        };
+        try {
+            const {container} = render(<HostedGrid />);
+            openActions(container, 1);
+            fireEvent.click(toggleItem()!);
+            expect(cellAt(container, 0, 1).textContent).toBe(createdText);
+            expect(toggleItem()).toBeNull();
+
+            openActions(container, 2);
+            expect(screen.getByText('dataGrid.selectAllN:2')).toBeInTheDocument();
+            expect(toggleItem()).toBeNull();
+        } finally {
+            vi.stubGlobal('matchMedia', originalMatchMedia);
+        }
+    });
+
+    it('shows the date instead of the checkbox in a tinyint(1) column', () => {
+        const flags = [
+            {...metadata[0], name: 'flag', data_type: 'tinyint', full_type: 'tinyint(1)'},
+        ];
+        const props = {
+            columns: ['flag'],
+            data: [[1], [null]],
+            columnMetadata: flags,
+            connectionId: 'mysql',
+        };
+        const {container, unmount} = render(<HostedGrid {...props} />);
+        expect(cellAt(container, 0, 0).querySelector('[role="checkbox"], input')).not.toBeNull();
+        unmount();
+
+        const shown = render(<HostedGrid {...props} initialDateTime={new Set(['flag'])} />);
+        const cell = cellAt(shown.container, 0, 0);
+        expect(cell.querySelector('[role="checkbox"], input')).toBeNull();
+        expect(cell.textContent).toMatch(/^19(69|70)-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    });
 
     it('renders values that are not integers unchanged', () => {
         const {container} = render(
@@ -447,6 +500,15 @@ describe('useDateTimeColumns (#693)', () => {
         // A result with other columns shows none.
         first.rerender({cols: ['a', 'b']});
         expect(first.result.current.dateTime.size).toBe(0);
+    });
+
+    it('keeps the set when repeated names get unique labels', () => {
+        const {result, rerender} = renderHook(({cols}) => useDateTimeColumns('tab-1', cols), {
+            initialProps: {cols: ['created_at', 'id', 'id']},
+        });
+        act(() => result.current.setDateTime(new Set(['created_at'])));
+        rerender({cols: ['created_at', 'id', 'id (2)']});
+        expect([...result.current.dateTime]).toEqual(['created_at']);
     });
 
     it('ignores writes without a key', () => {

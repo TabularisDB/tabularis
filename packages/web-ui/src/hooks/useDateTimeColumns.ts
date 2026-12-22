@@ -1,6 +1,7 @@
 import {useCallback, useMemo, useSyncExternalStore} from 'react';
 import {resultEntryIdPrefix} from '@/utils/multiResult';
 import {getColumnSetKey} from '@/utils/hiddenColumns';
+import {uniqueColumnLabels} from '@/utils/columnEditability';
 
 /** Names of integer columns shown as date/time, tied to the column list they were set in. */
 interface DateTimeColumnsState {
@@ -15,6 +16,10 @@ const NO_DATE_TIME_COLUMNS: ReadonlySet<string> = new Set<string>();
 // a tab drops its states (forgetDateTimeColumns).
 const states = new Map<string, DateTimeColumnsState>();
 const listeners = new Set<() => void>();
+
+// A join result gets unique labels (`id`, `id (2)`) after its tables are read.
+// The key uses those labels from the start, so the choice survives that load.
+const columnListKey = (columns: string[]) => getColumnSetKey(uniqueColumnLabels(columns));
 
 function subscribe(listener: () => void) {
     listeners.add(listener);
@@ -58,7 +63,7 @@ export function useDateTimeColumns(key: string | null, columns: string[]) {
         key === null ? undefined : states.get(key),
     );
     const dateTime = useMemo(() => {
-        if (!state || state.columnSetKey !== getColumnSetKey(columns)) {
+        if (!state || state.columnSetKey !== columnListKey(columns)) {
             return NO_DATE_TIME_COLUMNS;
         }
         const columnSet = new Set(columns);
@@ -69,7 +74,7 @@ export function useDateTimeColumns(key: string | null, columns: string[]) {
         (next: ReadonlySet<string>) => {
             if (key === null) return;
             if (next.size === 0) states.delete(key);
-            else states.set(key, {columnSetKey: getColumnSetKey(columns), names: [...next]});
+            else states.set(key, {columnSetKey: columnListKey(columns), names: [...next]});
             notify();
         },
         [key, columns],

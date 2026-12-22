@@ -3609,6 +3609,12 @@ describe('integer date/time display (#693)', () => {
             );
         });
 
+        it('puts the sign of a year before year 0 in front of the padded year', () => {
+            const date = new Date(2000, 0, 15, 12, 0, 0);
+            date.setFullYear(-1);
+            expect(formatEpochDateTime(date.getTime())).toBe('-0001-01-15 12:00:00');
+        });
+
         it('returns null for null and undefined', () => {
             expect(formatEpochDateTime(null)).toBeNull();
             expect(formatEpochDateTime(undefined)).toBeNull();

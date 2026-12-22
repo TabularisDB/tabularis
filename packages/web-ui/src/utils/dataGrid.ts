@@ -584,8 +584,10 @@ export function formatEpochDateTime(value: unknown): string | null {
     if (n === null) return null;
     const date = new Date(Math.abs(n) >= EPOCH_MILLISECONDS_THRESHOLD ? n : n * 1000);
     if (Number.isNaN(date.getTime())) return null;
+    const year = date.getFullYear();
     return (
-        `${String(date.getFullYear()).padStart(4, '0')}-${pad2(date.getMonth() + 1)}-` +
+        `${year < 0 ? '-' : ''}${String(Math.abs(year)).padStart(4, '0')}-` +
+        `${pad2(date.getMonth() + 1)}-` +
         `${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:` +
         pad2(date.getSeconds())
     );
