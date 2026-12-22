@@ -1,8 +1,15 @@
 import {describe, expect, it} from 'vitest';
 import manifestSchema from '../../../../plugins/manifest.schema.json';
+import extensionsSchema from '../../../../plugins/tabularium-extensions.schema.json';
 import packageSchema from '../../../../plugins/ai-assistants/manifest.schema.json';
 
 describe('driver AI assistant manifest contract', () => {
+    it('is the same in the registry extension schema', () => {
+        expect(extensionsSchema.properties.ai_assistant).toEqual(
+            manifestSchema.properties.ai_assistant,
+        );
+    });
+
     it('follows the ai-assistant package contract', () => {
         const {connection, response_method, authentication, ...shared} =
             manifestSchema.properties.ai_assistant.properties;
