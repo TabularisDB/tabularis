@@ -30,9 +30,6 @@ import {
     shouldInsertSemicolonsForSelection,
     type SqlFormatContext,
 } from '@/utils/sqlFormatStyles';
-import {DatabaseContext} from '@/contexts/DatabaseContext';
-import {TabularisClientContext} from '@/contexts/TabularisClientContext';
-import {getTableColumns} from '@/utils/autocomplete';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -223,12 +220,6 @@ const SqlEditorInternal = ({
     dialectRef.current = dialect;
     const diagnosticsRef = useRef(diagnostics);
     diagnosticsRef.current = diagnostics;
-    const databaseContext = useContext(DatabaseContext);
-    const databaseContextRef = useRef(databaseContext);
-    databaseContextRef.current = databaseContext;
-    const client = useContext(TabularisClientContext);
-    const clientRef = useRef(client);
-    clientRef.current = client;
     // Keyed on the model's version id: cursor and selection events fire per
     // keystroke and per mouse move during a drag-select, and comparing version
     // ids skips even the O(n) getValue() that a text-keyed cache would need.
@@ -777,17 +768,13 @@ const SqlEditorInternal = ({
                 const selectedText = hasSelection ? model.getValueInRange(selection) : null;
                 const targetSql = selectedText ?? fullText;
                 const initialVersionId = model.getVersionId();
-                const contextKeyAtStart = diagnosticsRef.current?.contextKey;
-                const getDbContextKey = () => {
-                    const currentDb = databaseContextRef.current;
-                    return `${currentDb?.activeConnectionId ?? ''}:${currentDb?.activeDatabaseName ?? ''}:${currentDb?.activeSchema ?? ''}`;
-                };
-                const dbContextKeyAtStart = getDbContextKey();
+                const diagOptionsAtStart = diagnosticsRef.current;
+                const contextKeyAtStart = diagOptionsAtStart?.contextKey;
 
                 let formatContext: SqlFormatContext | undefined;
                 if (
-                    stylePrefs.postActions.expandStar ||
-                    stylePrefs.postActions.qualifyIdentifiers
+                    diagOptionsAtStart?.resolveRelation &&
+                    (stylePrefs.postActions.expandStar || stylePrefs.postActions.qualifyIdentifiers)
                 ) {
                     const tableNames = extractSimpleFromTableNames(targetSql, sqlDialect).slice(
                         0,
@@ -795,57 +782,26 @@ const SqlEditorInternal = ({
                     );
                     if (tableNames.length > 0) {
                         const tableColumns: Record<string, string[]> = {};
-                        const diagResolver = diagnosticsRef.current?.resolveRelation;
-                        const activeClient = clientRef.current;
-                        const db = databaseContextRef.current;
-
-                        if (diagResolver) {
-                            const results = await Promise.allSettled(
-                                tableNames.map(async (name) => ({
-                                    name,
-                                    lookup: await diagResolver({name}),
-                                })),
-                            );
-                            for (const res of results) {
-                                if (
-                                    res.status === 'fulfilled' &&
-                                    res.value.lookup.status === 'found' &&
-                                    res.value.lookup.columns.length > 0
-                                ) {
-                                    tableColumns[res.value.name] = [...res.value.lookup.columns];
-                                }
-                            }
-                        } else if (activeClient && db?.activeConnectionId) {
-                            const connId = db.activeConnectionId;
-                            const schema = db.activeSchema;
-                            const database = db.activeDatabaseName;
-                            const results = await Promise.allSettled(
-                                tableNames.map(async (name) => ({
-                                    name,
-                                    cols: await getTableColumns(
-                                        activeClient,
-                                        connId,
-                                        name,
-                                        schema,
-                                        database,
-                                        0,
-                                    ),
-                                })),
-                            );
-                            for (const res of results) {
-                                if (res.status === 'fulfilled' && res.value.cols.length > 0) {
-                                    tableColumns[res.value.name] = res.value.cols.map(
-                                        (c) => c.label,
-                                    );
-                                }
+                        const results = await Promise.allSettled(
+                            tableNames.map(async (name) => ({
+                                name,
+                                lookup: await diagOptionsAtStart.resolveRelation({name}),
+                            })),
+                        );
+                        for (const res of results) {
+                            if (
+                                res.status === 'fulfilled' &&
+                                res.value.lookup.status === 'found' &&
+                                res.value.lookup.columns.length > 0
+                            ) {
+                                tableColumns[res.value.name] = [...res.value.lookup.columns];
                             }
                         }
 
                         if (
                             model.isDisposed() ||
                             model.getVersionId() !== initialVersionId ||
-                            diagnosticsRef.current?.contextKey !== contextKeyAtStart ||
-                            getDbContextKey() !== dbContextKeyAtStart
+                            diagnosticsRef.current?.contextKey !== contextKeyAtStart
                         ) {
                             return;
                         }

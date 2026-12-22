@@ -201,6 +201,13 @@ describe('sqlFormatStyles', () => {
                     'postgres',
                 ),
             ).toEqual(['roles', 'users', 'orders']);
+            // In T-SQL/mssql, semicolon-separated statements within one GO batch still end CTE scope.
+            expect(
+                extractSimpleFromTableNames(
+                    'WITH users AS (SELECT id FROM roles) SELECT * FROM users; SELECT * FROM users;',
+                    'mssql',
+                ),
+            ).toEqual(['roles', 'users']);
         });
 
         it('expands SELECT * only when metadata is provided', () => {
@@ -231,7 +238,7 @@ describe('sqlFormatStyles', () => {
                     tableColumns: {users: ['id', 'email'], orders: ['id']},
                 }),
             ).toBe('SELECT * FROM users "u" JOIN orders o ON o.user_id = u.id');
-            // CTE shadowing a base table applies only to its containing statement.
+            // CTE shadowing a base table applies only to its containing statement (including mssql).
             expect(
                 expandSelectStar(
                     'WITH users AS (SELECT id FROM roles) SELECT * FROM users;\nSELECT * FROM users;',
@@ -242,21 +249,55 @@ describe('sqlFormatStyles', () => {
             ).toBe(
                 'WITH users AS (SELECT id FROM roles) SELECT * FROM users;\nSELECT id, email FROM users;',
             );
-            // Column names needing quoting must be quoted per dialect.
             expect(
                 expandSelectStar(
-                    'SELECT * FROM users',
-                    {tableColumns: {users: ['id', 'display name']}},
+                    'WITH users AS (SELECT id FROM roles) SELECT * FROM users; SELECT * FROM users;',
+                    {
+                        tableColumns: {users: ['id', 'email']},
+                    },
+                    'mssql',
+                ),
+            ).toBe(
+                'WITH users AS (SELECT id FROM roles) SELECT * FROM users; SELECT id, email FROM users;',
+            );
+            // Reserved keywords, case-sensitive names, and special-char columns must be quoted per dialect in both branches.
+            expect(
+                expandSelectStar(
+                    'WITH users AS (SELECT id FROM roles) SELECT * FROM users;\nSELECT * FROM users;',
+                    {tableColumns: {users: ['id', 'order', 'ID', 'display name']}},
                     'postgres',
                 ),
-            ).toBe('SELECT id, "display name" FROM users');
+            ).toBe(
+                'WITH users AS (SELECT id FROM roles) SELECT * FROM users;\nSELECT id, "order", "ID", "display name" FROM users;',
+            );
+            expect(
+                expandSelectStar(
+                    'SELECT u.* FROM users u',
+                    {tableColumns: {users: ['id', 'order', 'ID']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT u.id, u."order", u."ID" FROM users u');
             expect(
                 expandSelectStar(
                     'SELECT * FROM users',
-                    {tableColumns: {users: ['id', 'display name']}},
+                    {tableColumns: {users: ['id', 'order', 'display name']}},
                     'mysql',
                 ),
-            ).toBe('SELECT id, `display name` FROM users');
+            ).toBe('SELECT id, `order`, `display name` FROM users');
+            expect(
+                expandSelectStar(
+                    'SELECT * FROM users',
+                    {tableColumns: {users: ['id', 'order']}},
+                    'mssql',
+                ),
+            ).toBe('SELECT id, [order] FROM users');
+            expect(
+                expandSelectStar(
+                    'SELECT * FROM users',
+                    {tableColumns: {users: ['ID', 'id']}},
+                    'oracle',
+                ),
+            ).toBe('SELECT ID, "id" FROM users');
             // String literals must never be rewritten.
             expect(
                 expandSelectStar("SELECT 'SELECT * FROM users' AS q", {
@@ -324,6 +365,15 @@ describe('sqlFormatStyles', () => {
             ).toBe(
                 'WITH users AS (SELECT id FROM roles) SELECT id FROM users;\nSELECT users.id FROM users;',
             );
+            expect(
+                qualifySelectIdentifiers(
+                    'WITH users AS (SELECT id FROM roles) SELECT id FROM users; SELECT id FROM users;',
+                    {tableColumns: {users: ['id', 'email']}},
+                    'mssql',
+                ),
+            ).toBe(
+                'WITH users AS (SELECT id FROM roles) SELECT id FROM users; SELECT users.id FROM users;',
+            );
         });
 
         it('applies insertSemicolons inside formatSqlWithStyle only when enabled', () => {
@@ -375,7 +425,18 @@ describe('sqlFormatStyles', () => {
             });
         });
 
-        it('returns false and keeps shared in-memory prefs when localStorage.setItem throws', () => {
+        it('prefers in-memory session prefs over stale localStorage when localStorage.setItem throws', () => {
+            expect(
+                saveSqlFormatStylePrefs({
+                    preset: 'verbose',
+                    postActions: {
+                        insertSemicolons: false,
+                        qualifyIdentifiers: false,
+                        expandStar: true,
+                    },
+                }),
+            ).toBe(true);
+
             const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
                 throw new Error('QuotaExceededError');
             });
@@ -389,6 +450,7 @@ describe('sqlFormatStyles', () => {
                     },
                 });
                 expect(persisted).toBe(false);
+                // Must return the newly saved session prefs instead of the stale localStorage entry.
                 expect(loadSqlFormatStylePrefs()).toEqual({
                     preset: 'compact',
                     postActions: {

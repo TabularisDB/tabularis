@@ -73,11 +73,18 @@ vi.mock('@/components/settings/ResultColorsSection', () => ({
 }));
 
 import {AppearanceTab} from '@/components/settings/AppearanceTab';
+import {
+    exportSqlFormatStyleJson,
+    loadSqlFormatStylePrefs,
+    resetInMemorySqlFormatStylePrefs,
+    SQL_FORMAT_PRESETS,
+} from '@/utils/sqlFormatStyles';
 
 describe('AppearanceTab theme mode', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         localStorage.clear();
+        resetInMemorySqlFormatStylePrefs();
         themeSettings = {...themeSettings, followSystemTheme: false};
         loading = false;
         appearanceSettings = {};
@@ -368,5 +375,35 @@ describe('AppearanceTab theme mode', () => {
         expect(screen.getByTestId('sql-format-preview').textContent?.trimEnd().endsWith(';')).toBe(
             true,
         );
+    });
+
+    it('reports an error and does not save style prefs when formatter setting persistence rejects on import', async () => {
+        updateSetting.mockRejectedValueOnce(new Error('disk full'));
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+
+        const json = exportSqlFormatStyleJson({
+            preset: 'compact',
+            options: SQL_FORMAT_PRESETS.compact,
+            postActions: {
+                insertSemicolons: true,
+                qualifyIdentifiers: false,
+                expandStar: true,
+            },
+        });
+        const file = new File([json], 'style.json', {type: 'application/json'});
+        Object.defineProperty(file, 'text', {value: async () => json});
+        const input = screen.getByLabelText('settings.formatter_importStyle');
+        fireEvent.change(input, {target: {files: [file]}});
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'settings.formatter_styleImportError',
+        );
+        expect(loadSqlFormatStylePrefs().postActions.expandStar).toBe(false);
     });
 });

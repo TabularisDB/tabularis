@@ -147,22 +147,43 @@ export function AppearanceTab() {
             preset: result.style.preset,
             postActions: result.style.postActions,
         };
+        try {
+            await Promise.all([
+                updateSetting('formatterKeywordCase', result.style.options.keywordCase),
+                updateSetting('formatterFunctionCase', result.style.options.functionCase),
+                updateSetting('formatterIndentStyle', result.style.options.indentStyle),
+                updateSetting('formatterTabWidth', result.style.options.tabWidth),
+                updateSetting('formatterUseTabs', result.style.options.useTabs),
+                updateSetting(
+                    'formatterLinesBetweenQueries',
+                    result.style.options.linesBetweenQueries,
+                ),
+                updateSetting('formatterDenseOperators', result.style.options.denseOperators),
+            ]);
+        } catch (error) {
+            setFormatStyleMessage({
+                kind: 'error',
+                text: t('settings.formatter_styleImportError', {
+                    error: error instanceof Error ? error.message : String(error),
+                }),
+            });
+            return;
+        }
         setFormatStylePrefs(nextPrefs);
-        saveSqlFormatStylePrefs(nextPrefs);
-        void updateSetting('formatterKeywordCase', result.style.options.keywordCase);
-        void updateSetting('formatterFunctionCase', result.style.options.functionCase);
-        void updateSetting('formatterIndentStyle', result.style.options.indentStyle);
-        void updateSetting('formatterTabWidth', result.style.options.tabWidth);
-        void updateSetting('formatterUseTabs', result.style.options.useTabs);
-        void updateSetting(
-            'formatterLinesBetweenQueries',
-            result.style.options.linesBetweenQueries,
+        const persisted = saveSqlFormatStylePrefs(nextPrefs);
+        setFormatStyleMessage(
+            persisted
+                ? {
+                      kind: 'success',
+                      text: t('settings.formatter_styleImported'),
+                  }
+                : {
+                      kind: 'error',
+                      text: t('settings.formatter_styleImportError', {
+                          error: 'localStorage unavailable',
+                      }),
+                  },
         );
-        void updateSetting('formatterDenseOperators', result.style.options.denseOperators);
-        setFormatStyleMessage({
-            kind: 'success',
-            text: t('settings.formatter_styleImported'),
-        });
     };
 
     return (

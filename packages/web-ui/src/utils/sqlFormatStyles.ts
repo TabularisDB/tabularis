@@ -1,9 +1,10 @@
 import type {FormatOptionsWithLanguage} from 'sql-formatter';
+import {identifierNeedsQuoting, quoteIdentifierWith} from './identifiers';
 import {formatSql} from './sqlFormat';
 import {
     findStatementAtOffset,
     scanNonCodeSpans,
-    splitBatches,
+    splitStatements,
     type DialectInput,
     type NonCodeSpan,
 } from './sqlSplitter';
@@ -169,21 +170,28 @@ function hasControlChars(value: string): boolean {
     return false;
 }
 
+const ORACLE_SAFE_IDENTIFIER = /^[A-Z][A-Z0-9_$#]*$/;
+
 function formatColumnIdentifier(column: string, dialect?: DialectInput | SqlSyntax): string | null {
     if (!column || hasControlChars(column)) {
         return null;
     }
-    if (/^[A-Za-z_][\w$]*$/.test(column)) {
+    const id = typeof dialect === 'string' ? dialect : dialect?.dialect;
+    const driverForCheck = id === undefined || id === 'generic' ? 'postgres' : id;
+    const needsQuotes =
+        driverForCheck === 'oracle'
+            ? identifierNeedsQuoting(column, 'oracle') || !ORACLE_SAFE_IDENTIFIER.test(column)
+            : identifierNeedsQuoting(column, driverForCheck);
+    if (!needsQuotes) {
         return column;
     }
-    const id = typeof dialect === 'string' ? dialect : dialect?.dialect;
-    if (id === 'mysql') {
-        return `\`${column.replace(/`/g, '``')}\``;
+    if (id === 'mysql' || id === 'mariadb') {
+        return quoteIdentifierWith(column, '`');
     }
     if (id === 'mssql') {
-        return `[${column.replace(/]/g, ']]')}]`;
+        return quoteIdentifierWith(column, '[');
     }
-    return `"${column.replace(/"/g, '""')}"`;
+    return quoteIdentifierWith(column, '"');
 }
 
 /**
@@ -403,25 +411,28 @@ export function resolveSqlFormatOptions(
 }
 
 /**
- * Loads saved preset & post-action preferences from `localStorage` (falling back
- * to shared in-memory preferences if persistence failed).
+ * Loads saved preset & post-action preferences from `localStorage`.
+ * If a previous save in this session could not be written to `localStorage`,
+ * the shared in-memory preferences take precedence over any stale stored value
+ * so Settings and the editor never disagree.
  * Always defaults post-actions to `false` when absent or malformed.
  */
 export function loadSqlFormatStylePrefs(): SqlFormatStylePrefs {
-    const fallback: SqlFormatStylePrefs = inMemoryStylePrefs
-        ? cloneStylePrefs(inMemoryStylePrefs)
-        : {
-              preset: DEFAULT_SQL_FORMAT_PRESET,
-              postActions: {...DEFAULT_SQL_FORMAT_POST_ACTIONS},
-          };
+    if (inMemoryStylePrefs) {
+        return cloneStylePrefs(inMemoryStylePrefs);
+    }
+    const defaults: SqlFormatStylePrefs = {
+        preset: DEFAULT_SQL_FORMAT_PRESET,
+        postActions: {...DEFAULT_SQL_FORMAT_POST_ACTIONS},
+    };
     if (typeof localStorage === 'undefined') {
-        return fallback;
+        return defaults;
     }
     try {
         const raw = localStorage.getItem(SQL_FORMAT_STYLE_STORAGE_KEY);
-        if (!raw) return fallback;
+        if (!raw) return defaults;
         const parsed = JSON.parse(raw) as Partial<SqlFormatStylePrefs> | null;
-        if (!parsed || typeof parsed !== 'object') return fallback;
+        if (!parsed || typeof parsed !== 'object') return defaults;
         const preset = isSqlFormatPresetId(parsed.preset)
             ? parsed.preset
             : DEFAULT_SQL_FORMAT_PRESET;
@@ -433,7 +444,7 @@ export function loadSqlFormatStylePrefs(): SqlFormatStylePrefs {
         };
         return {preset, postActions};
     } catch {
-        return fallback;
+        return defaults;
     }
 }
 
@@ -465,16 +476,17 @@ export function resetInMemorySqlFormatStylePrefs(): void {
 }
 
 /**
- * Resolves CTE visibility per statement scope (via `splitBatches`) outside
+ * Resolves CTE visibility per statement scope (via `splitStatements`) outside
  * protected spans so CTE exclusions in one statement never suppress base-table
- * metadata lookups, star expansion, or qualification in another statement.
+ * metadata lookups, star expansion, or qualification in another statement —
+ * including semicolon-separated statements within a single T-SQL `GO` batch.
  */
 function createCteScopeChecker(
     sql: string,
     normDialect: DialectInput,
     protectedSpans: readonly NonCodeSpan[],
 ): (name: string, offset: number) => boolean {
-    const statements = splitBatches(sql, normDialect);
+    const statements = splitStatements(sql, normDialect);
     const scopes: Array<{start: number; end: number; ctes: Set<string>}> = [];
     const cteRegex =
         /\b(?:WITH(?:\s+RECURSIVE)?|,)\s+([A-Za-z_][\w$]*)(?:\s*\([^)]*\))?\s+AS\s*\(/gi;
@@ -1015,7 +1027,7 @@ export function shouldInsertSemicolonsForSelection(
         return false;
     }
 
-    const statements = splitBatches(fullText, normDialect);
+    const statements = splitStatements(fullText, normDialect);
     const stmt = findStatementAtOffset(statements, lastCodeOffset);
     if (!stmt || stmt.range.end <= selectionEnd) {
         return true;
