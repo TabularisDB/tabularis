@@ -240,10 +240,23 @@ pub(crate) fn build_connection_key(
     };
 
     // Same for the connect timeout: the pool applies it when it is built.
-    match connect_timeout(params) {
+    let key = match connect_timeout(params) {
         Some(timeout) => format!("{key}:connect_timeout:{}", timeout.as_secs()),
         None => key,
+    };
+
+    // Auto-generated AWS RDS IAM tokens expire every 15 minutes and are scoped
+    // per session. Fold a digest of the active token into the MySQL pool key so
+    // each freshly minted token opens its own pool without retiring another
+    // session's warm pool or reusing a pool built on an expired token.
+    if crate::rds_iam_auth::is_auto_generate_enabled(params) {
+        if let Some(token) = params.password.as_deref().filter(|t| !t.is_empty()) {
+            let digest = Sha256::digest(token.as_bytes());
+            return format!("{key}:iam_token:{digest:x}");
+        }
     }
+
+    key
 }
 
 pub(crate) fn build_mysql_options(

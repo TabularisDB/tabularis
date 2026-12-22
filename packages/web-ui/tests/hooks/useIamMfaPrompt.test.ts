@@ -108,4 +108,37 @@ describe('useIamMfaPrompt', () => {
         expect(result.current.current).toBeNull();
         expect(result.current.error).toBeNull();
     });
+
+    it('scopes submitting and error state to each request id when a prompt is dismissed in flight', async () => {
+        let rejectFirst: ((err: Error) => void) | null = null;
+        invokeMock.mockImplementationOnce(
+            () =>
+                new Promise((_, reject) => {
+                    rejectFirst = reject;
+                }),
+        );
+
+        const {result} = renderHook(() => useIamMfaPrompt());
+        emitRequest({id: 31, connectionName: 'first-mysql'});
+        emitRequest({id: 32, connectionName: 'second-mysql'});
+
+        let inFlight: Promise<void> | undefined;
+        act(() => {
+            inFlight = result.current.respond(31, '111111');
+        });
+        expect(result.current.submitting).toBe(true);
+
+        // Prompt 31 is dismissed while its response RPC is still pending:
+        // prompt 32 becomes current and must not inherit 31's submitting or error state.
+        emitDismiss(31);
+        expect(result.current.current?.id).toBe(32);
+        expect(result.current.submitting).toBe(false);
+
+        await act(async () => {
+            rejectFirst?.(new Error('Stale network failure'));
+            await inFlight;
+        });
+        expect(result.current.current?.id).toBe(32);
+        expect(result.current.error).toBeNull();
+    });
 });

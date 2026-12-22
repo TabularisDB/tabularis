@@ -218,13 +218,40 @@ pub(super) async fn authorize_saved_credentials(
     }
     let params = match command {
         ConnectionCommand::TestConnection { request }
-        | ConnectionCommand::ListDatabases { request } => &mut request.params,
-        ConnectionCommand::UpdateConnection { params, .. } => params,
+        | ConnectionCommand::ListDatabases { request } => {
+            // Non-admin test/list requests omit admin-only IAM CLI settings;
+            // fill them from the saved record so test/list executes with the
+            // saved IAM config and matches `security_target`.
+            fill_omitted_iam_settings(&mut request.params, &saved);
+            &request.params
+        }
+        ConnectionCommand::UpdateConnection { params, .. } => {
+            // For updates, do NOT copy saved IAM fields onto `params` outside
+            // `connections.json`'s exclusive lock — otherwise a concurrent
+            // admin update could be overwritten. Compare a temporary view here;
+            // `update_connection` preserves `None` IAM fields inside the lock.
+            let mut candidate = params.clone();
+            fill_omitted_iam_settings(&mut candidate, &saved);
+            if security_target(&candidate) != security_target(&saved) {
+                return Err(InvocationError::Forbidden(
+                    "Changing a saved connection security target requires local administrator authorization",
+                ));
+            }
+            return Ok(());
+        }
         _ => return Ok(()),
     };
-    // Non-admin forms omit admin-only IAM CLI settings; fill omitted fields
-    // from the saved record so name/metadata edits and tests preserve them
-    // while explicit differing values still fail the security_target check.
+    // Replacing a password can leave older keychain entries behind, so bind the
+    // saved identity even when this request supplies a replacement credential.
+    if security_target(params) != security_target(&saved) {
+        return Err(InvocationError::Forbidden(
+            "Changing a saved connection security target requires local administrator authorization",
+        ));
+    }
+    Ok(())
+}
+
+fn fill_omitted_iam_settings(params: &mut ConnectionParams, saved: &ConnectionParams) {
     if params.iam_auto_generate_token.is_none() {
         params.iam_auto_generate_token = saved.iam_auto_generate_token;
     }
@@ -237,14 +264,6 @@ pub(super) async fn authorize_saved_credentials(
     if params.iam_prompt_mfa.is_none() {
         params.iam_prompt_mfa = saved.iam_prompt_mfa;
     }
-    // Replacing a password can leave older keychain entries behind, so bind the
-    // saved identity even when this request supplies a replacement credential.
-    if security_target(params) != security_target(&saved) {
-        return Err(InvocationError::Forbidden(
-            "Changing a saved connection security target requires local administrator authorization",
-        ));
-    }
-    Ok(())
 }
 
 fn security_target(params: &ConnectionParams) -> Value {

@@ -11,7 +11,7 @@ const TERMINAL_PROMPT_ERROR = /no longer pending|no longer accepting/i;
 export interface UseIamMfaPromptResult {
     /** Oldest pending MFA prompt, shown one at a time. */
     current: IamMfaRequest | null;
-    /** True while an MFA response or cancellation is being delivered. */
+    /** True while the current prompt's response or cancellation is in flight. */
     submitting: boolean;
     /** Retryable delivery error for the current prompt, if any. */
     error: string | null;
@@ -26,9 +26,9 @@ export interface UseIamMfaPromptResult {
 export function useIamMfaPrompt(): UseIamMfaPromptResult {
     const client = useTabularisClient();
     const [queue, setQueue] = useState<IamMfaRequest[]>([]);
-    const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const submittingRef = useRef(false);
+    const [submittingId, setSubmittingId] = useState<number | null>(null);
+    const [errorState, setErrorState] = useState<{id: number; message: string} | null>(null);
+    const submittingIdRef = useRef<number | null>(null);
 
     useEffect(() => {
         const unlistenRequest = client
@@ -41,13 +41,12 @@ export function useIamMfaPrompt(): UseIamMfaPromptResult {
             });
         const unlistenDismiss = client
             .subscribe(DISMISS_EVENT, (id) => {
-                setQueue((prev) => {
-                    const next = prev.filter((request) => request.id !== id);
-                    if (prev[0]?.id === id) {
-                        setError(null);
-                    }
-                    return next;
-                });
+                setQueue((prev) => prev.filter((request) => request.id !== id));
+                if (submittingIdRef.current === id) {
+                    submittingIdRef.current = null;
+                    setSubmittingId(null);
+                }
+                setErrorState((prev) => (prev?.id === id ? null : prev));
             })
             .catch((err: unknown) => {
                 console.error('Failed to subscribe to IAM MFA dismissals:', err);
@@ -61,10 +60,10 @@ export function useIamMfaPrompt(): UseIamMfaPromptResult {
 
     const respond = useCallback(
         async (id: number, code: string | null) => {
-            if (submittingRef.current) return;
-            submittingRef.current = true;
-            setSubmitting(true);
-            setError(null);
+            if (submittingIdRef.current === id) return;
+            submittingIdRef.current = id;
+            setSubmittingId(id);
+            setErrorState((prev) => (prev?.id === id ? null : prev));
             try {
                 await client.call('respond_iam_mfa_prompt', {id, code});
                 setQueue((prev) => prev.filter((request) => request.id !== id));
@@ -72,17 +71,23 @@ export function useIamMfaPrompt(): UseIamMfaPromptResult {
                 const message = toErrorMessage(err);
                 if (TERMINAL_PROMPT_ERROR.test(message)) {
                     setQueue((prev) => prev.filter((request) => request.id !== id));
-                    setError(null);
+                    setErrorState((prev) => (prev?.id === id ? null : prev));
                 } else {
-                    setError(message);
+                    setErrorState({id, message});
                 }
             } finally {
-                submittingRef.current = false;
-                setSubmitting(false);
+                if (submittingIdRef.current === id) {
+                    submittingIdRef.current = null;
+                    setSubmittingId(null);
+                }
             }
         },
         [client],
     );
 
-    return {current: queue[0] ?? null, submitting, error, respond};
+    const current = queue[0] ?? null;
+    const submitting = current !== null && submittingId === current.id;
+    const error = current !== null && errorState?.id === current.id ? errorState.message : null;
+
+    return {current, submitting, error, respond};
 }

@@ -3002,7 +3002,10 @@ export const NewConnectionModal = ({
                 delete params.iam_aws_region;
                 delete params.iam_prompt_mfa;
             } else if (!params.use_iam_auth || !params.iam_auto_generate_token) {
-                delete params.iam_auto_generate_token;
+                // Send explicit `false` so the backend clears any previously
+                // saved IAM CLI config under lock (while `undefined` from a
+                // non-admin preserves it).
+                params.iam_auto_generate_token = false;
                 delete params.iam_aws_profile;
                 delete params.iam_aws_region;
                 delete params.iam_prompt_mfa;

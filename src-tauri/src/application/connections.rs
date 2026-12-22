@@ -277,10 +277,9 @@ pub async fn execute_for_principal(
             if crate::rds_iam_auth::is_auto_generate_enabled(&previous.params)
                 || crate::rds_iam_auth::is_auto_generate_enabled(&updated.params)
             {
-                crate::pool_manager::close_pools_for_connection_id(&previous_driver, &id).await;
+                close_iam_pools_bounded(&previous_driver, &id).await;
                 if updated.params.driver != previous_driver {
-                    crate::pool_manager::close_pools_for_connection_id(&updated.params.driver, &id)
-                        .await;
+                    close_iam_pools_bounded(&updated.params.driver, &id).await;
                 }
             }
             invalidate_connection_metadata(
@@ -292,12 +291,10 @@ pub async fn execute_for_principal(
             json(updated)
         }
         ConnectionCommand::DeleteConnection { id } => {
-            let previous = find_connection(&load_file(runtime)?, &id).ok();
-            delete_connection(runtime, state, &id)?;
-            if let Some(previous) = previous {
+            let removed = delete_connection_returning_removed(runtime, state, &id)?;
+            if let Some(previous) = removed {
                 if crate::rds_iam_auth::is_auto_generate_enabled(&previous.params) {
-                    crate::pool_manager::close_pools_for_connection_id(&previous.params.driver, &id)
-                        .await;
+                    close_iam_pools_bounded(&previous.params.driver, &id).await;
                 }
             }
             Ok(Value::Null)
@@ -357,7 +354,12 @@ pub async fn execute_for_principal(
             json(move_group(runtime, state, &id, parent_id)?)
         }
         ConnectionCommand::DeleteConnectionGroup { id } => {
-            delete_group(runtime, state, &id)?;
+            let removed = delete_group_returning_removed(runtime, state, &id)?;
+            for connection in removed {
+                if crate::rds_iam_auth::is_auto_generate_enabled(&connection.params) {
+                    close_iam_pools_bounded(&connection.params.driver, &connection.id).await;
+                }
+            }
             Ok(Value::Null)
         }
         ConnectionCommand::MoveConnectionToGroup {
@@ -1449,6 +1451,15 @@ fn save_connection(
     let id = Uuid::new_v4().to_string();
     params.normalize_saved_approval();
     params.normalize_saved_mcp_read_only_transaction();
+    if params.iam_auto_generate_token != Some(true)
+        || params.driver != "mysql"
+        || params.use_iam_auth != Some(true)
+    {
+        params.iam_auto_generate_token = None;
+        params.iam_aws_profile = None;
+        params.iam_aws_region = None;
+        params.iam_prompt_mfa = None;
+    }
     let environment = validate_environment(environment)?;
     let connection = modify_connections_file(runtime, state, |file, writes| {
         params.connection_id = None;
@@ -1655,6 +1666,31 @@ fn update_connection(
                 .mcp_skip_read_only_transaction
                 .or(existing.params.mcp_skip_read_only_transaction);
             params.normalize_saved_mcp_read_only_transaction();
+            // Omitting `iam_auto_generate_token` (`None`) preserves admin-owned
+            // IAM CLI settings under the exclusive lock so a non-admin edit
+            // cannot clobber a concurrent admin change. Sending `Some(false)`
+            // explicitly clears them.
+            match params.iam_auto_generate_token {
+                None if params.driver == "mysql" && params.use_iam_auth == Some(true) => {
+                    params.iam_auto_generate_token = existing.params.iam_auto_generate_token;
+                    if params.iam_aws_profile.is_none() {
+                        params.iam_aws_profile = existing.params.iam_aws_profile.clone();
+                    }
+                    if params.iam_aws_region.is_none() {
+                        params.iam_aws_region = existing.params.iam_aws_region.clone();
+                    }
+                    if params.iam_prompt_mfa.is_none() {
+                        params.iam_prompt_mfa = existing.params.iam_prompt_mfa;
+                    }
+                }
+                Some(false) => {
+                    params.iam_auto_generate_token = None;
+                    params.iam_aws_profile = None;
+                    params.iam_aws_region = None;
+                    params.iam_prompt_mfa = None;
+                }
+                _ => {}
+            }
             let environment = validate_environment(environment)?;
             params.connection_id = None;
             validate_credential_profile_reference(file, &id, &params)?;
@@ -1707,6 +1743,7 @@ fn update_connection(
             Ok((connection, Some(previous_database)))
         },
     )?;
+    crate::rds_iam_auth::global_cache().remove_all_sessions(&connection.id);
     if connection.is_managed() {
         // The source keeps the credentials just typed; the file never had them.
         crate::managed::notify_managed_change(
@@ -1736,7 +1773,6 @@ fn update_connection(
         }
     }
     crate::credential_cache::invalidate_all_for_connection(&state.credential_cache, &connection.id);
-    crate::rds_iam_auth::global_cache().remove_all_sessions(&connection.id);
     if let Some(database) = previous_database.and_then(|previous| {
         crate::models::single_db_before_multi_transition(&previous, &connection.params.database)
     }) {
@@ -1808,11 +1844,20 @@ fn update_managed_connection(
     Ok(connection)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn delete_connection(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     id: &str,
 ) -> Result<(), String> {
+    delete_connection_returning_removed(runtime, state, id).map(|_| ())
+}
+
+fn delete_connection_returning_removed(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    id: &str,
+) -> Result<Option<SavedConnection>, String> {
     let removed = modify_connections_file(runtime, state, |file, _writes| {
         let removed = file
             .connections
@@ -1823,7 +1868,7 @@ fn delete_connection(
         Ok(removed)
     })?;
     clean_up_deleted_connection(runtime, state, id, removed.as_ref());
-    Ok(())
+    Ok(removed)
 }
 
 /// Removes what a deleted connection leaves outside the connections file. The
@@ -2188,11 +2233,11 @@ fn move_group(
     })
 }
 
-fn delete_group(
+fn delete_group_returning_removed(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     id: &str,
-) -> Result<(), String> {
+) -> Result<Vec<SavedConnection>, String> {
     let removed = modify_connections_file(runtime, state, |file, _writes| {
         if !file.groups.iter().any(|group| group.id == id) {
             return Err(format!("Group with ID {id} not found"));
@@ -2213,7 +2258,19 @@ fn delete_group(
     for connection in &removed {
         clean_up_deleted_connection(runtime, state, &connection.id, Some(connection));
     }
-    Ok(())
+    Ok(removed)
+}
+
+/// Closes auto-IAM pools without blocking indefinitely on pinned transactions.
+/// The pools leave the pool registry immediately and finish draining in the
+/// background if any connection is still checked out.
+async fn close_iam_pools_bounded(driver: &str, connection_id: &str) {
+    crate::pool_manager::close_pools_for_connection_id_within(
+        driver,
+        connection_id,
+        crate::application::connection_lifecycle::POOL_CLOSE_TIMEOUT,
+    )
+    .await;
 }
 
 fn move_connection(
@@ -2464,14 +2521,11 @@ async fn open_saved_connection(
     session_id: Option<Uuid>,
     connection_id: String,
 ) -> Result<String, String> {
+    // Capture the cache eviction epoch BEFORE reading the saved settings so a
+    // concurrent update/delete/disconnect during this open rejects publishing
+    // a token generated from stale IAM parameters.
+    let iam_cache_epoch = crate::rds_iam_auth::global_cache().epoch(session_id, &connection_id);
     let saved = find_connection(&load_file(runtime)?, &connection_id)?;
-    if crate::rds_iam_auth::is_auto_generate_enabled(&saved.params) {
-        // Ensure reconnects with a freshly minted 15-minute token never reuse
-        // a pool holding an expired token.
-        crate::rds_iam_auth::global_cache().remove(session_id, &connection_id);
-        crate::pool_manager::close_pools_for_connection_id(&saved.params.driver, &connection_id)
-            .await;
-    }
     let saved_name = saved.name.clone();
     test_connection_inner(
         runtime,
@@ -2483,7 +2537,7 @@ async fn open_saved_connection(
             progress_id: None,
         },
         Some(&saved_name),
-        true,
+        Some(iam_cache_epoch),
     )
     .await
 }
@@ -2520,7 +2574,7 @@ async fn test_connection(
     session_id: Option<Uuid>,
     request: TestConnectionRequest,
 ) -> Result<String, String> {
-    test_connection_inner(runtime, session_id, request, None, false).await
+    test_connection_inner(runtime, session_id, request, None, None).await
 }
 
 async fn test_connection_inner(
@@ -2528,7 +2582,7 @@ async fn test_connection_inner(
     session_id: Option<Uuid>,
     mut request: TestConnectionRequest,
     explicit_name: Option<&str>,
-    cache_iam_token: bool,
+    iam_cache_epoch: Option<u64>,
 ) -> Result<String, String> {
     let progress_id = request.progress_id.clone();
     prepare_connection_request(runtime, &mut request).map_err(|error| {
@@ -2540,15 +2594,6 @@ async fn test_connection_inner(
             error,
         )
     })?;
-
-    let iam_cache_epoch = if cache_iam_token {
-        request
-            .connection_id
-            .as_deref()
-            .map(|id| crate::rds_iam_auth::global_cache().epoch(session_id, id))
-    } else {
-        None
-    };
 
     let generated_iam_token = if crate::rds_iam_auth::is_auto_generate_enabled(&request.params) {
         let display_name = connection_display_name(runtime, &request, explicit_name);
@@ -2747,13 +2792,16 @@ async fn test_connection_inner(
             error,
         )
     })?;
-    if cache_iam_token {
-        if let (Some(conn_id), Some(token), Some(epoch)) = (
-            resolved.connection_id.as_deref(),
-            generated_iam_token,
-            iam_cache_epoch,
-        ) {
-            crate::rds_iam_auth::global_cache().set_if_epoch(session_id, conn_id, epoch, token);
+    if let (Some(conn_id), Some(token), Some(epoch)) = (
+        resolved.connection_id.as_deref(),
+        generated_iam_token,
+        iam_cache_epoch,
+    ) {
+        if !crate::rds_iam_auth::global_cache().set_if_epoch(session_id, conn_id, epoch, token) {
+            return Err(
+                "Connection changed or disconnected while authenticating. Reconnect to try again."
+                    .to_string(),
+            );
         }
     }
     driver
