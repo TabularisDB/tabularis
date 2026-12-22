@@ -662,11 +662,19 @@ pub fn find_connection_by_id<R: Runtime>(
     }
     let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
     crate::plugin_secrets::hydrate_connection(&cache, &mut conn);
-    if crate::rds_iam_auth::is_auto_generate_enabled(&conn.params) {
-        if let Some(token) = crate::rds_iam_auth::global_cache().get(None, id) {
-            conn.params.password = Some(token);
-        }
-    }
+    let runtime = app.state::<crate::runtime::RuntimeContext>();
+    let conn_name = conn.name.clone();
+    // Apply (and silently refresh when expired) the active in-memory RDS IAM
+    // session token. Non-interactive (`allow_mfa_prompt = false`) so desktop
+    // health-check pings never pop up an unsolicited MFA dialog.
+    let _ = crate::rds_iam_auth::apply_active_session_token(
+        &runtime,
+        None,
+        id,
+        &conn_name,
+        &mut conn.params,
+        false,
+    );
     Ok(conn)
 }
 

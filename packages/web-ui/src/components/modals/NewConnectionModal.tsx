@@ -2464,12 +2464,18 @@ export const NewConnectionModal = ({
                 }
 
                 // Auto-load available databases when editing a multi-db connection
-                // with an explicit selection. Skipped in "all databases" mode: there
-                // is nothing to preselect, and the fetch can spawn SSH/K8s tunnels as
-                // a side effect of merely opening the dialog.
+                // with an explicit selection. Skipped in "all databases" mode (no
+                // picker to fill, and the fetch can spawn tunnels) and when AWS RDS
+                // IAM MFA prompting is enabled (opening the editor must not trigger
+                // an MFA dialog).
                 const editHasExplicitSelection =
                     Array.isArray(db) || (typeof db === 'string' && db.trim() !== '');
-                if (editIsMultiDb && editHasExplicitSelection) {
+                const editRequiresIamMfa =
+                    params.driver === 'mysql' &&
+                    params.use_iam_auth === true &&
+                    params.iam_auto_generate_token === true &&
+                    params.iam_prompt_mfa === true;
+                if (editIsMultiDb && editHasExplicitSelection && !editRequiresIamMfa) {
                     void loadDatabases(
                         {
                             ...params,

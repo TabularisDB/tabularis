@@ -274,8 +274,9 @@ pub async fn execute_for_principal(
                 detect_json_in_text_columns,
                 environment,
             )?;
-            if crate::rds_iam_auth::is_auto_generate_enabled(&previous.params)
-                || crate::rds_iam_auth::is_auto_generate_enabled(&updated.params)
+            if (crate::rds_iam_auth::is_auto_generate_enabled(&previous.params)
+                || crate::rds_iam_auth::is_auto_generate_enabled(&updated.params))
+                && crate::rds_iam_auth::iam_token_inputs_changed(&previous.params, &updated.params)
             {
                 close_iam_pools_bounded(&previous_driver, &id).await;
                 if updated.params.driver != previous_driver {
@@ -566,6 +567,7 @@ pub(crate) fn resolve_saved_connection_params(
     if managed {
         crate::managed::resolve_connection_secrets(runtime, &mut saved)?;
     }
+    let saved_name = saved.name.clone();
     let mut params = saved.params;
     super::missing_database::apply_live_selection(runtime, connection_id, &mut params.database);
     super::read_only::prepare_params(&mut params);
@@ -573,14 +575,14 @@ pub(crate) fn resolve_saved_connection_params(
         restore_secrets_for_connect(runtime, connection_id, &mut params)?;
         apply_credential_profile(runtime, &file, &mut params)?;
     }
-    if crate::rds_iam_auth::is_auto_generate_enabled(&params) {
-        let token = crate::rds_iam_auth::global_cache()
-            .get(session_id, connection_id)
-            .ok_or_else(|| {
-                "AWS RDS IAM session token is not active. Reconnect to authenticate.".to_string()
-            })?;
-        params.password = Some(token);
-    }
+    crate::rds_iam_auth::apply_active_session_token(
+        runtime,
+        session_id,
+        connection_id,
+        &saved_name,
+        &mut params,
+        true,
+    )?;
     params.extra.extend(plugin_secrets);
     params.connection_id = Some(connection_id.to_string());
     let mut params =
@@ -1627,7 +1629,7 @@ fn update_connection(
         crate::managed::ManagedKind::Connection,
     )?;
     let typed_params = managed_by.is_some().then(|| params.clone());
-    let (connection, previous_database) = modify_connections_file(
+    let (connection, previous_database, iam_inputs_changed) = modify_connections_file(
         runtime,
         state,
         |file, writes| {
@@ -1669,6 +1671,8 @@ fn update_connection(
                 }
                 _ => {}
             }
+            let iam_inputs_changed =
+                crate::rds_iam_auth::iam_token_inputs_changed(&existing.params, &params);
             if existing.is_managed() {
                 return update_managed_connection(
                     file,
@@ -1680,7 +1684,7 @@ fn update_connection(
                     detect_json_in_text_columns,
                     environment.take(),
                 )
-                .map(|connection| (connection, None));
+                .map(|connection| (connection, None, iam_inputs_changed));
             }
             params.mcp_approval_mode = params
                 .mcp_approval_mode
@@ -1740,10 +1744,12 @@ fn update_connection(
             };
             let previous_database = existing.params.database;
             file.connections[index] = connection.clone();
-            Ok((connection, Some(previous_database)))
+            Ok((connection, Some(previous_database), iam_inputs_changed))
         },
     )?;
-    crate::rds_iam_auth::global_cache().remove_all_sessions(&connection.id);
+    if iam_inputs_changed {
+        crate::rds_iam_auth::global_cache().remove_all_sessions(&connection.id);
+    }
     if connection.is_managed() {
         // The source keeps the credentials just typed; the file never had them.
         crate::managed::notify_managed_change(
@@ -2488,14 +2494,55 @@ async fn list_databases(
     prepare_connection_request(runtime, &mut request)?;
     if crate::rds_iam_auth::is_auto_generate_enabled(&request.params) {
         let display_name = connection_display_name(runtime, &request, None);
-        let token = crate::rds_iam_auth::resolve_fresh_token(
-            runtime,
-            session_id,
-            &display_name,
-            &request.params,
-        )
-        .await?;
-        request.params.password = Some(token);
+        // Reuse (or silently refresh) the active session token when listing
+        // databases for a saved connection whose IAM inputs have not changed,
+        // avoiding an unnecessary MFA prompt when opening/editing the modal.
+        let can_reuse_active = request
+            .connection_id
+            .as_deref()
+            .and_then(|conn_id| {
+                let saved = find_connection(&load_file(runtime).ok()?, conn_id).ok()?;
+                if crate::rds_iam_auth::iam_token_inputs_changed(&saved.params, &request.params) {
+                    return None;
+                }
+                match crate::rds_iam_auth::global_cache().lookup(session_id, conn_id) {
+                    crate::rds_iam_auth::TokenLookup::Missing => None,
+                    _ => Some(conn_id.to_string()),
+                }
+            });
+        if let Some(conn_id) = can_reuse_active {
+            let runtime_for_token = runtime.clone();
+            let mut params_for_token = request.params.clone();
+            let name = display_name.clone();
+            request.params = tokio::task::spawn_blocking(move || {
+                crate::rds_iam_auth::apply_active_session_token(
+                    &runtime_for_token,
+                    session_id,
+                    &conn_id,
+                    &name,
+                    &mut params_for_token,
+                    true,
+                )?;
+                Ok::<_, String>(params_for_token)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+        } else {
+            let runtime_for_token = runtime.clone();
+            let params_for_token = request.params.clone();
+            let token = tokio::task::spawn_blocking(move || {
+                crate::rds_iam_auth::refresh_token_with_silent_first(
+                    &runtime_for_token,
+                    session_id,
+                    &display_name,
+                    &params_for_token,
+                    true,
+                )
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            request.params.password = Some(token);
+        }
     }
     let mut expanded =
         crate::application::tunnels::expand_connection_params(runtime, &request.params)?;
@@ -2797,11 +2844,27 @@ async fn test_connection_inner(
         generated_iam_token,
         iam_cache_epoch,
     ) {
-        if !crate::rds_iam_auth::global_cache().set_if_epoch(session_id, conn_id, epoch, token) {
-            return Err(
-                "Connection changed or disconnected while authenticating. Reconnect to try again."
-                    .to_string(),
-            );
+        match crate::rds_iam_auth::global_cache().set_if_epoch(
+            session_id,
+            conn_id,
+            epoch,
+            token.clone(),
+        ) {
+            crate::rds_iam_auth::PublishOutcome::Published { displaced_token } => {
+                if let Some(old_token) = displaced_token.filter(|old| old != &token) {
+                    let conn_id = conn_id.to_string();
+                    crate::async_rt::spawn(async move {
+                        crate::pool_manager::close_mysql_pools_for_iam_token(&conn_id, &old_token)
+                            .await;
+                    });
+                }
+            }
+            crate::rds_iam_auth::PublishOutcome::Rejected => {
+                return Err(
+                    "Connection changed or disconnected while authenticating. Reconnect to try again."
+                        .to_string(),
+                );
+            }
         }
     }
     driver

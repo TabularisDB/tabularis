@@ -344,11 +344,10 @@ pub(crate) fn build_mysql_options(
         if matches!(ssl_mode, MySqlSslMode::Preferred) {
             ssl_mode = MySqlSslMode::Required;
         }
-        // Empty token is rejected unconditionally: `find_connection_by_id` and
-        // `duplicate_connection` deliberately skip the keychain for IAM
-        // connections (tokens are 15-minute pre-signed RDS auth tokens that
-        // must come from the form on every connect), so there is no path that
-        // injects the password after this builder returns.
+        // Empty token is rejected unconditionally: manual IAM connections
+        // never read from the keychain (tokens are 15-minute pre-signed RDS
+        // auth tokens), while auto-generated IAM connections inject their
+        // in-memory session token before reaching this builder.
         if password.is_empty() {
             return Err(
                 "AWS IAM authentication is enabled but the password field is \
@@ -1208,6 +1207,45 @@ pub async fn close_pools_for_connection_id_within(
     let close =
         tokio::spawn(async move { close_pools_for_connection_id(&driver, &connection_id).await });
     tokio::time::timeout(limit, close).await.is_ok()
+}
+
+/// Closes only the MySQL pools for `connection_id` whose key carries the
+/// SHA-256 digest of `token`. Used when an auto-generated RDS IAM token is
+/// refreshed so expired-token pools do not linger without disturbing other
+/// web sessions that hold their own tokens for the same connection.
+pub async fn close_mysql_pools_for_iam_token(connection_id: &str, token: &str) {
+    if token.is_empty() {
+        return;
+    }
+    let prefix = connection_pool_prefix("mysql", connection_id);
+    let digest = Sha256::digest(token.as_bytes());
+    let token_suffix = format!(":iam_token:{digest:x}");
+    let matches_key = |key: &str| {
+        key.strip_prefix("read_only:")
+            .unwrap_or(key)
+            .starts_with(&prefix)
+            && key.ends_with(&token_suffix)
+    };
+
+    {
+        let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
+        sessions.retain(|k, _| !matches_key(k));
+    }
+    let removed: Vec<(String, Pool<MySql>)> = {
+        let mut pools = MYSQL_POOLS.write().await;
+        let keys: Vec<String> = pools
+            .keys()
+            .filter(|k| matches_key(k))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|k| pools.remove(&k).map(|pool| (k, pool)))
+            .collect()
+    };
+    for (key, pool) in removed {
+        log::info!("Closing expired-token MySQL pool (key: {key})");
+        pool.close().await;
+    }
 }
 
 /// Close all connection pools (useful on app shutdown)
