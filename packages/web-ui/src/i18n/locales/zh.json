@@ -3057,7 +3057,12 @@
       "emptyPickHint": "没有列的名称像坐标。请在上方为每个轴选择一列。",
       "emptyNoPointsTitle": "没有有效的坐标",
       "emptyNoPointsHint": "每个检查的行的值都是空的、非数字或超出范围（纬度 -90 到 90，经度 -180 到 180）。请检查两列是否颠倒。",
-      "loadFailed": "无法加载地图"
+      "loadFailed": "无法加载地图",
+      "exportGeoJson": "导出 GeoJSON",
+      "exportFeatures": "要保存的点：{{count}}",
+      "exportProperties": "属性",
+      "exportPropertiesHint": "选择要随每个点一起保存的列。被遮罩的列不会列出。",
+      "exportFailed": "无法保存文件：{{error}}"
     },
     "resultChart": {
       "viewLabel": "结果视图",

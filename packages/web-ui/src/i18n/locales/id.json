@@ -3133,7 +3133,12 @@
       "emptyPickHint": "Tidak ada kolom yang bernama seperti koordinat. Pilih satu untuk setiap sumbu di atas.",
       "emptyNoPointsTitle": "Tidak ada koordinat yang valid",
       "emptyNoPointsHint": "Setiap baris yang diperiksa berisi nilai kosong, bukan angka, atau di luar rentang (lintang -90 sampai 90, bujur -180 sampai 180). Periksa apakah kedua kolom tertukar.",
-      "loadFailed": "Peta tidak dapat dimuat"
+      "loadFailed": "Peta tidak dapat dimuat",
+      "exportGeoJson": "Ekspor GeoJSON",
+      "exportFeatures": "Titik yang akan disimpan: {{count}}",
+      "exportProperties": "Properti",
+      "exportPropertiesHint": "Pilih kolom yang disimpan bersama setiap titik. Kolom yang disamarkan tidak ditampilkan.",
+      "exportFailed": "File tidak dapat disimpan: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Tampilan hasil",

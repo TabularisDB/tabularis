@@ -1161,7 +1161,13 @@
       "removeProvider": "Remover {{provider}}",
       "removingProvider": "Removendo provedor…",
       "noExternalProviders": "Nenhum provedor externo disponível.",
-      "activeProviderRemoved": "O provedor ativo foi removido. A IA foi desativada. Ative a IA e selecione outro provedor para continuar."
+      "activeProviderRemoved": "O provedor ativo foi removido. A IA foi desativada. Ative a IA e selecione outro provedor para continuar.",
+      "connectionAccess": "Conexão salva",
+      "connection": "Conexão {{provider}}",
+      "connectionPlaceholder": "Escolha uma conexão",
+      "connectionHelp": "As solicitações de IA usam as credenciais salvas com esta conexão.",
+      "noConnections": "Crie primeiro uma conexão {{provider}}.",
+      "connectionNotReady": "Esta conexão ainda não tem credenciais de IA. Adicione-as na conexão e escolha-a novamente."
     },
     "updates": "Atualizações",
     "openSourceLibraries": "Bibliotecas de Código Aberto",
@@ -3152,7 +3158,12 @@
       "emptyPickHint": "Nenhuma coluna tem nome de coordenada. Escolha uma para cada eixo acima.",
       "emptyNoPointsTitle": "Nenhuma coordenada válida",
       "emptyNoPointsHint": "Todas as linhas verificadas têm valor vazio, não numérico ou fora do intervalo (latitude de -90 a 90, longitude de -180 a 180). Verifique se as duas colunas não estão trocadas.",
-      "loadFailed": "Não foi possível carregar o mapa"
+      "loadFailed": "Não foi possível carregar o mapa",
+      "exportGeoJson": "Exportar GeoJSON",
+      "exportFeatures": "Pontos a salvar: {{count}}",
+      "exportProperties": "Propriedades",
+      "exportPropertiesHint": "Escolha as colunas que serão salvas com cada ponto. Colunas mascaradas não aparecem na lista.",
+      "exportFailed": "Não foi possível salvar o arquivo: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Visualização do resultado",

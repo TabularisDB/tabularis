@@ -2229,6 +2229,25 @@ async fn rejects_invalid_payloads_with_a_stable_error_envelope() {
         .contains("unknown field `unknown`"));
 }
 
+#[test]
+fn model_replies_get_a_longer_default_deadline_than_other_commands() {
+    let deadline = |headers: &HeaderMap, name| {
+        request_deadline(headers, RpcCommand::parse(name).unwrap()).unwrap()
+    };
+    let headers = json_headers();
+    assert_eq!(deadline(&headers, "generate_ai_query"), AI_REPLY_DEADLINE);
+    assert_eq!(deadline(&headers, "explain_ai_query"), AI_REPLY_DEADLINE);
+    assert_eq!(deadline(&headers, "get_ai_models"), DEFAULT_DEADLINE);
+    assert_eq!(deadline(&headers, "is_debug_mode"), DEFAULT_DEADLINE);
+
+    let mut explicit = json_headers();
+    explicit.insert(RPC_DEADLINE_HEADER_NAME, HeaderValue::from_static("1500"));
+    assert_eq!(
+        deadline(&explicit, "generate_ai_query"),
+        Duration::from_millis(1500)
+    );
+}
+
 #[tokio::test]
 async fn enforces_deadlines_and_releases_cancellation_identifiers() {
     let application = Arc::new(FixtureApplication::new(Duration::from_millis(40)));

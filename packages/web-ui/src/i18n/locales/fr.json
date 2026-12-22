@@ -1183,7 +1183,13 @@
       "removeProvider": "Supprimer {{provider}}",
       "removingProvider": "Suppression du fournisseur…",
       "noExternalProviders": "Aucun fournisseur externe disponible.",
-      "activeProviderRemoved": "Le fournisseur actif a été supprimé. L’IA a été désactivée. Activez l’IA et sélectionnez un autre fournisseur pour continuer."
+      "activeProviderRemoved": "Le fournisseur actif a été supprimé. L’IA a été désactivée. Activez l’IA et sélectionnez un autre fournisseur pour continuer.",
+      "connectionAccess": "Connexion enregistrée",
+      "connection": "Connexion {{provider}}",
+      "connectionPlaceholder": "Choisissez une connexion",
+      "connectionHelp": "Les requêtes IA utilisent les identifiants enregistrés avec cette connexion.",
+      "noConnections": "Créez d’abord une connexion {{provider}}.",
+      "connectionNotReady": "Cette connexion n’a pas encore d’identifiants IA. Ajoutez-les depuis la connexion, puis sélectionnez-la à nouveau."
     },
     "updates": "Mises à jour",
     "openSourceLibraries": "Bibliothèques open source",
@@ -3173,7 +3179,12 @@
       "emptyPickHint": "Aucune colonne n'a un nom de coordonnée. Choisissez-en une pour chaque axe ci-dessus.",
       "emptyNoPointsTitle": "Aucune coordonnée valide",
       "emptyNoPointsHint": "Chaque ligne vérifiée a une valeur vide, non numérique ou hors plage (latitude de -90 à 90, longitude de -180 à 180). Vérifiez que les deux colonnes ne sont pas inversées.",
-      "loadFailed": "La carte n'a pas pu être chargée"
+      "loadFailed": "La carte n'a pas pu être chargée",
+      "exportGeoJson": "Exporter en GeoJSON",
+      "exportFeatures": "Points à enregistrer : {{count}}",
+      "exportProperties": "Propriétés",
+      "exportPropertiesHint": "Choisissez les colonnes à enregistrer avec chaque point. Les colonnes masquées ne sont pas proposées.",
+      "exportFailed": "Impossible d'enregistrer le fichier : {{error}}"
     },
     "resultChart": {
       "viewLabel": "Vue du résultat",

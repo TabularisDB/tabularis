@@ -60,6 +60,8 @@ pub const RPC_CANCELLATION_HEADER_NAME: &str = "x-tabularis-cancellation-id";
 pub const RPC_WINDOW_HEADER_NAME: &str = "x-tabularis-window-id";
 
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
+/// Room for a model to answer. The configurable AI call timeout ends it earlier.
+const AI_REPLY_DEADLINE: Duration = Duration::from_secs(10 * 60);
 const MAX_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_CANCELLATION_ID_LENGTH: usize = 128;
 const DEFAULT_MAX_CONCURRENT_RPC_REQUESTS: usize = 64;
@@ -1832,7 +1834,7 @@ impl RpcDispatcher {
             );
         }
 
-        let deadline = match request_deadline(headers) {
+        let deadline = match request_deadline(headers, command) {
             Ok(deadline) => deadline,
             Err(message) => {
                 return failure(
@@ -5302,9 +5304,25 @@ fn decode_payload<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, String
     serde_json::from_slice(body).map_err(|error| format!("Invalid command payload: {error}"))
 }
 
-fn request_deadline(headers: &HeaderMap) -> Result<Duration, String> {
+/// Deadline of a request that does not ask for one.
+fn default_deadline(command: RpcCommand) -> Duration {
+    match command {
+        RpcCommand::Ai(
+            AiRpcCommand::GenerateQuery
+            | AiRpcCommand::ExplainQuery
+            | AiRpcCommand::AnalyzeExplainPlan
+            | AiRpcCommand::AnalyzeCrashReport
+            | AiRpcCommand::GenerateCellName
+            | AiRpcCommand::GenerateTabRename
+            | AiRpcCommand::SuggestTableName,
+        ) => AI_REPLY_DEADLINE,
+        _ => DEFAULT_DEADLINE,
+    }
+}
+
+fn request_deadline(headers: &HeaderMap, command: RpcCommand) -> Result<Duration, String> {
     let Some(value) = headers.get(RPC_DEADLINE_HEADER_NAME) else {
-        return Ok(DEFAULT_DEADLINE);
+        return Ok(default_deadline(command));
     };
     let milliseconds = value
         .to_str()
