@@ -485,6 +485,52 @@ describe('ResultMap GeoJSON export', () => {
         expect(screen.getAllByText(/editor.resultMap.showRow/)).toHaveLength(1);
     });
 
+    it('keeps the picked column when a refresh adds one that takes over its export key', async () => {
+        downloadFile.mockResolvedValue(true);
+        const props = {columns: null, onColumnsChange: vi.fn(), onShowRow: vi.fn()};
+        const before = result(['lat', 'lon', 'id', 'id'], [[10, 20, 'first', 'second']]);
+        const {rerender} = render(<ResultMap {...props} result={before} />);
+        const dialog = openExport();
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'id_1'}));
+        const after = result(
+            ['lat', 'lon', 'id', 'id_1', 'id'],
+            [[10, 20, 'first', 'added', 'second']],
+        );
+        rerender(<ResultMap {...props} result={after} />);
+        save();
+        await waitFor(() => expect(downloadFile).toHaveBeenCalled());
+        expect(saved().file.features[0].properties).toEqual({id_2: 'second'});
+    });
+
+    it('names a column without a name by its position', async () => {
+        downloadFile.mockResolvedValue(true);
+        renderMap({result: result(['lat', 'lon', ''], [[10, 20, 'value']])});
+        const name = /columnAt .*"position":3/;
+        fireEvent.click(openExport().getByRole('checkbox', {name}));
+        save();
+        await waitFor(() => expect(downloadFile).toHaveBeenCalled());
+        expect(saved().file.features[0].properties).toEqual({'': 'value'});
+    });
+
+    it('closes on a click outside, but not while it is saving', async () => {
+        renderMap();
+        const backdrop = () => screen.getByRole('dialog').parentElement!;
+        openExport();
+        fireEvent.mouseDown(screen.getByRole('dialog'));
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        fireEvent.mouseDown(backdrop());
+        expect(screen.queryByRole('dialog')).toBeNull();
+
+        let finish = (_saved: boolean) => {};
+        downloadFile.mockReturnValue(new Promise<boolean>((resolve) => (finish = resolve)));
+        openExport();
+        save();
+        fireEvent.mouseDown(backdrop());
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        finish(true);
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
     it('is disabled when no row has valid coordinates', () => {
         renderMap({result: result(['lat', 'lon'], [[100, 200]])});
         expect(exportButton()).toBeDisabled();

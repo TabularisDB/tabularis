@@ -17,6 +17,8 @@ interface ThemeDialogProps {
     /** Width utility; the install dialog matches the plugin install modal. */
     widthClass?: string;
     busy?: boolean;
+    /** Off by default, so a stray click cannot drop what a form holds. */
+    closeOnBackdrop?: boolean;
 }
 
 /** Theme workflows share focus containment and restore the invoking control. */
@@ -30,6 +32,7 @@ export function ThemeDialog({
     footer,
     widthClass = 'w-[600px]',
     busy = false,
+    closeOnBackdrop,
 }: ThemeDialogProps) {
     const {t} = useTranslation();
     const titleId = useId();
@@ -53,6 +56,7 @@ export function ThemeDialog({
             onClose={() => {
                 if (!busy) onClose();
             }}
+            closeOnBackdrop={closeOnBackdrop}
         >
             {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the dialog owns its Tab focus trap; the rule exempts <dialog> but not role="dialog" */}
             <div

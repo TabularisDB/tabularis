@@ -35,17 +35,26 @@ export function ResultMapExportModal({
 }: ResultMapExportModalProps) {
     const {t, i18n} = useTranslation();
     const platform = usePlatformCapabilities();
-    // By name, so a refresh that moves the columns keeps the same ones picked.
+    // By column id, so a refresh that moves the columns keeps the same ones picked.
     const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const options = jsonExportKeys(result.columns)
-        .map((name, column) => ({name, column}))
+    const keys = jsonExportKeys(result.columns);
+    const options = result.columns
+        .map((header, column) => {
+            // Header and occurrence: an export key such as `id_1` can pass to another
+            // column when a refresh adds one.
+            const nth = result.columns.slice(0, column).filter((c) => c === header).length;
+            const label = header.trim()
+                ? keys[column]
+                : t('dataGrid.duplicateKeys.columnAt', {name: '""', position: column + 1});
+            return {id: `${nth}:${header}`, label, column};
+        })
         .filter(({column}) => !masked.has(column));
 
-    const toggle = (name: string) => {
+    const toggle = (id: string) => {
         const next = new Set(picked);
-        if (!next.delete(name)) next.add(name);
+        if (!next.delete(id)) next.add(id);
         setPicked(next);
     };
 
@@ -53,7 +62,7 @@ export function ResultMapExportModal({
         setBusy(true);
         setError('');
         try {
-            const properties = options.filter(({name}) => picked.has(name));
+            const properties = options.filter(({id}) => picked.has(id));
             const saved = await downloadTextFile(platform, {
                 fileName: buildExportFileName({tableName, extension: 'geojson'}),
                 contents: formatMapAsGeoJson(
@@ -77,6 +86,7 @@ export function ResultMapExportModal({
             isOpen
             onClose={onClose}
             busy={busy}
+            closeOnBackdrop
             icon={<Download size={20} aria-hidden="true" />}
             title={t('editor.resultMap.exportGeoJson')}
             footer={
@@ -109,16 +119,16 @@ export function ResultMapExportModal({
                     {t('editor.resultMap.exportProperties')}
                 </legend>
                 <p className="text-xs text-muted">{t('editor.resultMap.exportPropertiesHint')}</p>
-                {options.map(({name, column}, index) => (
+                {options.map(({id, label, column}, index) => (
                     <label key={column} className="flex items-start gap-2 text-sm text-secondary">
                         <input
                             type="checkbox"
                             data-autofocus={index === 0 || undefined}
-                            className="mt-1 shrink-0 accent-accent-primary"
-                            checked={picked.has(name)}
-                            onChange={() => toggle(name)}
+                            className="mt-1 shrink-0 accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            checked={picked.has(id)}
+                            onChange={() => toggle(id)}
                         />
-                        <span className="min-w-0 break-words">{name}</span>
+                        <span className="min-w-0 break-words">{label}</span>
                     </label>
                 ))}
             </fieldset>
