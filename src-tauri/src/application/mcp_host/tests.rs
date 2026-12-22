@@ -62,7 +62,87 @@ args = ["--mcp"]
     )
     .unwrap();
 
-    assert!(is_command_client_installed(&config_path));
+    assert!(is_client_installed("codex", &config_path));
+}
+
+#[test]
+fn detects_codex_single_quoted_and_inline_tables() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("config.toml");
+
+    for config in [
+        "[mcp_servers.'tabularis']\ncommand = \"/app/tabularis\"",
+        "mcp_servers = { tabularis = { command = \"/app/tabularis\" } }",
+    ] {
+        fs::write(&config_path, config).unwrap();
+        assert!(is_client_installed("codex", &config_path), "{config}");
+    }
+}
+
+#[test]
+fn ignores_codex_comments_unrelated_strings_and_non_tables() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("config.toml");
+
+    for config in [
+        "# [mcp_servers.tabularis]\n[mcp_servers]\nother = 'tabularis'",
+        "[mcp_servers]\ntabularis = \"/app/tabularis\"",
+        "[mcp_servers]\ntabularis = [\"tabularis\"]",
+        "[mcp_servers.tabularis",
+    ] {
+        fs::write(&config_path, config).unwrap();
+        assert!(!is_client_installed("codex", &config_path), "{config}");
+    }
+}
+
+#[test]
+fn detects_json_clients_only_at_top_level() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("config.json");
+
+    for client_id in ["claude", "claude_code", "cursor", "windsurf", "antigravity"] {
+        fs::write(&config_path, r#"{"mcpServers": {"tabularis": {}}}"#).unwrap();
+        assert!(is_client_installed(client_id, &config_path), "{client_id}");
+
+        // Nested entries such as Claude Code project-scoped mcpServers must be ignored.
+        fs::write(
+            &config_path,
+            r#"{"projects": {"/tmp/project": {"mcpServers": {"tabularis": {}}}}}"#,
+        )
+        .unwrap();
+        assert!(!is_client_installed(client_id, &config_path), "{client_id}");
+    }
+}
+
+#[test]
+fn rejects_json_comments_strings_non_objects_and_malformed_configs() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_path = temp_dir.path().join("config.json");
+
+    for config in [
+        r#"{"note": "tabularis", "mcpServers": {"other": {}}}"#,
+        r#"{"mcpServers": {"tabularis": "enabled"}}"#,
+        r#"{"mcpServers": {"tabularis": null}}"#,
+        r#"{"mcpServers": []}"#,
+        "[]",
+        "// comment\n{\"mcpServers\": {\"tabularis\": {}}}",
+        r#"{"mcpServers": {"tabularis": {}}"#,
+    ] {
+        fs::write(&config_path, config).unwrap();
+        assert!(
+            !is_client_installed("claude_code", &config_path),
+            "{config}"
+        );
+    }
+}
+
+#[test]
+fn missing_config_files_are_not_installed() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let missing_path = temp_dir.path().join("missing");
+
+    assert!(!is_client_installed("codex", &missing_path));
+    assert!(!is_client_installed("claude_code", &missing_path));
 }
 
 #[test]

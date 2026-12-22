@@ -65,16 +65,10 @@ fn get_status_blocking() -> Result<Vec<McpClientStatus>, String> {
     Ok(get_all_clients()
         .into_iter()
         .map(|client| {
-            let installed = match client.client_type {
-                "command" => client
-                    .config_path
-                    .as_ref()
-                    .is_some_and(is_command_client_installed),
-                _ => client
-                    .config_path
-                    .as_ref()
-                    .is_some_and(is_tabularis_in_mcp_servers),
-            };
+            let installed = client
+                .config_path
+                .as_deref()
+                .is_some_and(|path| is_client_installed(client.id, path));
             McpClientStatus {
                 client_id: client.id.to_string(),
                 client_name: client.name.to_string(),
@@ -229,28 +223,24 @@ fn get_all_clients() -> Vec<McpClient> {
     ]
 }
 
-fn is_tabularis_in_mcp_servers(path: &PathBuf) -> bool {
-    if !path.exists() {
+fn is_client_installed(client_id: &str, path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(path) else {
         return false;
-    }
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|content| serde_json::from_str::<Value>(&content).ok())
-        .and_then(|config| config.get("mcpServers").cloned())
-        .is_some_and(|servers| servers.get("tabularis").is_some())
-}
+    };
 
-fn is_command_client_installed(path: &PathBuf) -> bool {
-    if !path.exists() {
-        return false;
+    match client_id {
+        "codex" => content.parse::<toml::Table>().is_ok_and(|config| {
+            config
+                .get("mcp_servers")
+                .and_then(|servers| servers.get("tabularis"))
+                .is_some_and(toml::Value::is_table)
+        }),
+        _ => serde_json::from_str::<Value>(&content).is_ok_and(|config| {
+            config
+                .pointer("/mcpServers/tabularis")
+                .is_some_and(Value::is_object)
+        }),
     }
-    fs::read_to_string(path)
-        .map(|content| {
-            content.contains("\"tabularis\"")
-                || content.contains("[mcp_servers.tabularis]")
-                || content.contains("[mcp_servers.\"tabularis\"]")
-        })
-        .unwrap_or(false)
 }
 
 fn build_command_client_invocation(
