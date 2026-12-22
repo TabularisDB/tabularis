@@ -9,6 +9,7 @@ pub mod database_objects;
 pub mod database_transfers;
 pub mod delete_impact;
 pub mod dml_preview;
+pub mod explain_summary;
 pub mod file_transfers;
 pub mod generic_exports;
 pub mod host_settings;

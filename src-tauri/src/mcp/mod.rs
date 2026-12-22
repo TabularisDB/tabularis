@@ -31,6 +31,7 @@ mod keychain;
 mod output;
 pub mod preflight;
 pub mod protocol;
+mod query_plan;
 mod termination;
 use approval::{query_approval, QueryApproval};
 use cooldown::{DISABLE_CHECK_COOLDOWN, RELOAD_COOLDOWN};
@@ -860,6 +861,21 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
                 "required": ["connection_id", "query"]
             }),
         },
+        Tool {
+            name: "explain_query".to_string(),
+            description: Some("Get the estimated execution plan of one read query without running it: scans, joins and indexes, with estimated rows and costs where the database reports them. Use it to compare two versions of a slow query.".to_string()),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "connection_id": { "type": "string", "description": "The ID or name of the connection" },
+                    "query": { "type": "string", "description": "One read statement, such as a SELECT, without EXPLAIN in front of it" },
+                    "schema": { "type": "string", "description": "Schema for unqualified table names, on databases that have schemas (optional)" },
+                    "database": { "type": "string", "description": "Database to use on a connection with several databases selected (optional, defaults to the first one)" },
+                    "output_format": output_format_schema(default_output_format)
+                },
+                "required": ["connection_id", "query"]
+            }),
+        },
     ];
 
     Ok(json!({
@@ -1005,6 +1021,11 @@ async fn dispatch_tool(
             let args = require_args(args)?;
             let format = requested_output_format(Some(args), config)?;
             tool_run_query(args, config, session_id, audit, format).await
+        }
+        "explain_query" => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            query_plan::tool_explain_query(args, config, session_id, audit, format).await
         }
         _ => Err(JsonRpcError {
             code: -32601,
@@ -1298,23 +1319,8 @@ async fn tool_run_query(
     let mut reloaded_readonly = false;
 
     if approval == QueryApproval::Required {
-        // Fail fast if the GUI is not running — otherwise we'd queue a
-        // pending approval that nobody can approve and wait the full
-        // `mcp_approval_timeout_seconds` (default 120s) for nothing.
-        if !heartbeat::is_alive() {
-            audit.status = "host_unavailable".to_string();
-            let msg = "Tabularis app is not running — open it to approve writes".to_string();
-            audit.error = Some(msg.clone());
-            return Err(JsonRpcError {
-                code: -32000,
-                message: msg,
-                data: None,
-            });
-        }
+        approval::ensure_host_available(audit)?;
 
-        let timeout_secs = config
-            .mcp_approval_timeout_seconds
-            .unwrap_or(DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS) as u64;
         let want_explain = config
             .mcp_preflight_explain
             .unwrap_or(DEFAULT_MCP_PREFLIGHT_EXPLAIN);
@@ -1336,163 +1342,81 @@ async fn tool_run_query(
             (None, None)
         };
 
-        let approval_id = ai_approval::new_approval_id();
-        audit.approval_id = Some(approval_id.clone());
+        let pending = approval::pending_request(
+            &conn,
+            database,
+            query,
+            kind,
+            session_id,
+            (explain_plan, explain_error),
+        );
+        let decision = approval::wait_for_approval(&pending, config, audit).await?;
 
-        let pending = PendingApproval {
-            id: approval_id.clone(),
-            created_at: ai_activity::now_iso8601(),
-            session_id: session_id.to_string(),
-            connection_id: conn.id.clone(),
-            connection_name: conn.name.clone(),
-            database: database.map(str::to_string),
-            query: query.to_string(),
-            query_kind: kind.to_string(),
-            client_hint: ai_activity::get_client_hint(),
-            explain_plan,
-            explain_error,
-        };
-
-        if let Err(e) = ai_approval::write_pending(&pending) {
+        // Re-verify policy from disk in case the connection was disabled
+        // or flipped read-only while the approval prompt was waiting.
+        // Keep the original `config` as well so re-checking can only
+        // add restrictions and cannot drop in-memory settings.
+        let reloaded_config = config::load_trusted_config_from_disk().map_err(|message| {
             audit.status = "error".to_string();
-            let msg = format!("Failed to enqueue approval request: {}", e);
+            audit.error = Some(message.clone());
+            JsonRpcError {
+                code: -32000,
+                message,
+                data: None,
+            }
+        })?;
+        connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id).map_err(
+            |err| {
+                audit.status = "error".to_string();
+                audit.error = Some(err.message.clone());
+                err
+            },
+        )?;
+        reloaded_readonly = config::is_connection_readonly(&reloaded_config, &conn.id);
+        let is_readonly_after_approval =
+            config::is_connection_readonly(config, &conn.id) || reloaded_readonly;
+
+        if let Some(edited) = decision
+            .edited_query
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            // Re-classify and re-enforce read-only on the edited
+            // query. Without this, an approver can flip a benign
+            // SELECT into a DELETE/DROP (or a multi-statement
+            // payload) and slip past the gate that runs against
+            // the *original* query above.
+            effective_query = edited.to_string();
+            let new_kind = crate::application::read_only::classify_query(
+                driver.as_ref(),
+                &db_params,
+                &effective_query,
+            )
+            .await;
+            effective_kind = new_kind;
+            audit.query = Some(effective_query.clone());
+            audit.query_kind = Some(new_kind.to_string());
+
+            if is_readonly_after_approval && new_kind != "select" {
+                audit.status = "blocked_readonly".to_string();
+                let msg = "Edited query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
+                audit.error = Some(msg.clone());
+                return Err(JsonRpcError {
+                    code: -32000,
+                    message: msg,
+                    data: None,
+                });
+            }
+        } else if is_readonly_after_approval && effective_kind != "select" {
+            audit.status = "blocked_readonly".to_string();
+            let msg = "Query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
             audit.error = Some(msg.clone());
             return Err(JsonRpcError {
                 code: -32000,
                 message: msg,
                 data: None,
             });
-        }
-
-        match ai_approval::poll_decision_with_liveness(
-            &approval_id,
-            timeout_secs,
-            APPROVAL_POLL_INTERVAL_MS,
-            heartbeat::is_alive,
-        )
-        .await
-        {
-            Ok(PollOutcome::Decided(decision)) => {
-                audit.preview_sql = decision.preview_sql;
-                audit.preview_stale = decision.preview_stale;
-                if decision.decision == "approve" {
-                    // Re-verify policy from disk in case the connection was disabled
-                    // or flipped read-only while the approval prompt was waiting.
-                    // Keep the original `config` as well so re-checking can only
-                    // add restrictions and cannot drop in-memory settings.
-                    let reloaded_config =
-                        config::load_trusted_config_from_disk().map_err(|message| {
-                            audit.status = "error".to_string();
-                            audit.error = Some(message.clone());
-                            JsonRpcError {
-                                code: -32000,
-                                message,
-                                data: None,
-                            }
-                        })?;
-                    connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)
-                        .map_err(|err| {
-                            audit.status = "error".to_string();
-                            audit.error = Some(err.message.clone());
-                            err
-                        })?;
-                    reloaded_readonly = config::is_connection_readonly(&reloaded_config, &conn.id);
-                    let is_readonly_after_approval =
-                        config::is_connection_readonly(config, &conn.id) || reloaded_readonly;
-
-                    if let Some(edited) = decision
-                        .edited_query
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        // Re-classify and re-enforce read-only on the edited
-                        // query. Without this, an approver can flip a benign
-                        // SELECT into a DELETE/DROP (or a multi-statement
-                        // payload) and slip past the gate that runs against
-                        // the *original* query above.
-                        effective_query = edited.to_string();
-                        let new_kind = crate::application::read_only::classify_query(
-                            driver.as_ref(),
-                            &db_params,
-                            &effective_query,
-                        )
-                        .await;
-                        effective_kind = new_kind;
-                        audit.query = Some(effective_query.clone());
-                        audit.query_kind = Some(new_kind.to_string());
-
-                        if is_readonly_after_approval && new_kind != "select" {
-                            audit.status = "blocked_readonly".to_string();
-                            let msg = "Edited query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
-                            audit.error = Some(msg.clone());
-                            return Err(JsonRpcError {
-                                code: -32000,
-                                message: msg,
-                                data: None,
-                            });
-                        }
-                    } else if is_readonly_after_approval && effective_kind != "select" {
-                        audit.status = "blocked_readonly".to_string();
-                        let msg = "Query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
-                        audit.error = Some(msg.clone());
-                        return Err(JsonRpcError {
-                            code: -32000,
-                            message: msg,
-                            data: None,
-                        });
-                    }
-                } else {
-                    let reason = decision
-                        .reason
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(|r| format!(": {}", r))
-                        .unwrap_or_default();
-                    audit.status = "denied".to_string();
-                    let msg = format!("Query denied by user{}", reason);
-                    audit.error = Some(msg.clone());
-                    return Err(JsonRpcError {
-                        code: -32000,
-                        message: msg,
-                        data: None,
-                    });
-                }
-            }
-            Ok(PollOutcome::TimedOut) => {
-                audit.status = "timeout".to_string();
-                let msg = format!(
-                    "Approval timed out after {}s — open Tabularis to approve writes",
-                    timeout_secs
-                );
-                audit.error = Some(msg.clone());
-                return Err(JsonRpcError {
-                    code: -32000,
-                    message: msg,
-                    data: None,
-                });
-            }
-            Ok(PollOutcome::HostUnavailable) => {
-                audit.status = "host_unavailable".to_string();
-                let msg =
-                    "Tabularis app closed during approval — open it to approve writes".to_string();
-                audit.error = Some(msg.clone());
-                return Err(JsonRpcError {
-                    code: -32000,
-                    message: msg,
-                    data: None,
-                });
-            }
-            Err(e) => {
-                audit.status = "error".to_string();
-                audit.error = Some(e.clone());
-                return Err(JsonRpcError {
-                    code: -32000,
-                    message: e,
-                    data: None,
-                });
-            }
         }
     }
 

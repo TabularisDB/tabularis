@@ -205,6 +205,7 @@ function FiltersBar({
         'list_tables',
         'describe_table',
         'run_query',
+        'explain_query',
     ];
     const statusOptions = ['', 'success', 'error', 'denied', 'timeout', 'blocked_readonly'];
     const toolLabels = {'': t('aiActivity.allTools')};

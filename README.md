@@ -468,6 +468,7 @@ Once connected, your AI agent can:
 | `list_tables`      | List tables in a connection (with optional schema filter) |
 | `describe_table`   | Get full schema: columns, indexes, foreign keys           |
 | `run_query`        | Run SQL under the connection’s permissions and MCP safety settings |
+| `explain_query`    | Get the estimated plan of a read query without running it |
 
 Every tool accepts an optional `output_format` argument. JSON is the default, preserving the existing response format for all clients. You can choose JSON or [TOON](https://toonformat.dev/) as the default under **Settings → MCP Server Integration**; a tool call's `output_format` argument overrides that preference. TOON is especially compact for tabular query results passed to an LLM. MCP transport remains JSON-RPC in either mode; only the text inside the tool result changes.
 

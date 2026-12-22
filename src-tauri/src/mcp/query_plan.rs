@@ -1,0 +1,133 @@
+//! The `explain_query` tool: the estimated plan of one read, without running it.
+
+use super::*;
+use crate::application::{explain_summary, read_only};
+use crate::drivers::common::check_explainable_statement;
+
+const ONE_READ_ONLY: &str = "explain_query accepts exactly one read statement, such as a SELECT, without EXPLAIN or ANALYZE in front of it. Nothing was sent to the database.";
+const ESTIMATES_ONLY: &str = "explain_query only returns estimates and never runs the query. Remove 'analyze' and try again.";
+const UNSUPPORTED: &str = "This connection's driver does not support EXPLAIN.";
+/// Visual Explain refuses these connections too (`explain_query_plan`).
+const READ_ONLY_CONNECTION: &str = "explain_query is not available on a read-only connection, because drivers do not protect their EXPLAIN call there. Use run_query with the database's own EXPLAIN statement.";
+
+pub(super) async fn tool_explain_query(
+    args: &serde_json::Map<String, Value>,
+    config: &AppConfig,
+    session_id: &str,
+    audit: &mut CallAudit,
+    format: ToolOutputFormat,
+) -> Result<Value, JsonRpcError> {
+    let required = |name: &str| {
+        args.get(name)
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| invalid(&format!("Missing {name}")))
+    };
+    let conn_id = required("connection_id")?;
+    let mut query = trimmed(required("query")?);
+    audit.connection_id = Some(conn_id.to_string());
+    audit.query = Some(query.clone());
+    audit.query_kind = Some(ai_activity::classify_query_kind(&query).to_string());
+    // Unknown arguments are otherwise ignored, and an estimate must not be
+    // taken for a measurement.
+    if args
+        .get("analyze")
+        .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
+    {
+        return Err(invalid(ESTIMATES_ONLY));
+    }
+
+    let database = database_arg(args);
+    audit.database = database.map(str::to_string);
+    let (conn, params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    audit.connection_name = Some(conn.name.clone());
+
+    let capabilities = driver.manifest().capabilities.clone();
+    if !capabilities.explain {
+        return Err(failed(UNSUPPORTED.to_string()));
+    }
+    if params.read_only {
+        return Err(failed(READ_ONLY_CONNECTION.to_string()));
+    }
+    let schema = args.get("schema").and_then(|v| v.as_str());
+    // MySQL reads this argument as a database, which would step around the
+    // databases selected for the connection.
+    if schema.is_some() && !capabilities.schemas {
+        return Err(invalid(
+            "The 'schema' parameter is not supported for this connection",
+        ));
+    }
+    ensure_one_read(driver.as_ref(), &params, &query, audit).await?;
+
+    let approval = query_approval(
+        config.mcp_approval_mode.as_deref(),
+        conn.params.mcp_approval_mode.flatten(),
+        "select",
+    );
+    if approval == QueryApproval::Required {
+        approval::ensure_host_available(audit)?;
+        // No plan in the request: fetching it is what the user decides about.
+        let pending =
+            approval::pending_request(&conn, database, &query, "select", session_id, (None, None));
+        let decision = approval::wait_for_approval(&pending, config, audit).await?;
+        let reloaded_config = config::load_trusted_config_from_disk().map_err(failed)?;
+        connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)?;
+        if let Some(edited) = decision
+            .edited_query
+            .as_deref()
+            .map(trimmed)
+            .filter(|edited| !edited.is_empty())
+        {
+            query = edited;
+            audit.query = Some(query.clone());
+            ensure_one_read(driver.as_ref(), &params, &query, audit).await?;
+        }
+    }
+
+    let output = driver
+        .explain_query(&params, &query, false, schema)
+        .await
+        .map_err(|error| failed(format!("EXPLAIN failed: {error}")))?;
+    tool_result(&explain_summary::summarize(&output), format)
+}
+
+fn trimmed(query: &str) -> String {
+    query.trim().trim_end_matches(';').to_string()
+}
+
+fn invalid(message: &str) -> JsonRpcError {
+    JsonRpcError {
+        code: -32602,
+        message: message.to_string(),
+        data: None,
+    }
+}
+
+fn failed(message: String) -> JsonRpcError {
+    JsonRpcError {
+        code: -32000,
+        message,
+        data: None,
+    }
+}
+
+/// Narrower than the approval preview, which also plans writes. As there, the
+/// verdict of a driver that classifies its own language is the authority.
+async fn ensure_one_read(
+    driver: &dyn DatabaseDriver,
+    params: &ConnectionParams,
+    query: &str,
+    audit: &mut CallAudit,
+) -> Result<(), JsonRpcError> {
+    let kind = read_only::classify_query(driver, params, query).await;
+    audit.query_kind = Some(kind.to_string());
+    let capabilities = &driver.manifest().capabilities;
+    let explainable = capabilities.query_classification
+        || check_explainable_statement(query, capabilities).is_ok();
+    if kind == "select" && explainable {
+        return Ok(());
+    }
+    Err(invalid(ONE_READ_ONLY))
+}
+
+#[cfg(test)]
+mod tests;
