@@ -83,6 +83,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
         crate::ssh_tunnel::stop_all_tunnels();
         crate::proxy::stop_all_forwards();
         crate::ssm_tunnel::stop_all_tunnels();
+        crate::docker_relay::stop_all_relays();
         crate::k8s_tunnel::stop_all_tunnels();
     });
     let run_shutdown_hooks = shutdown_hooks.clone();
@@ -404,6 +405,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::update_ssh_connection,
             commands::delete_ssh_connection,
             commands::test_ssh_connection,
+            commands::list_docker_containers,
             askpass::respond_ssh_askpass,
             // K8s Connections
             commands::get_k8s_connections,

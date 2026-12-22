@@ -480,6 +480,7 @@ async fn write_rows_by_key(
     let strategy = import_row_modes::strategy(
         dialect,
         keys.len() == 1 && import_row_modes::has_one_unique_index(&table_columns, &indexes),
+        import_row_modes::leaves_required_column_out(&names, &table_columns),
     );
     let columns: Vec<String> = names.iter().map(|n| quote_identifier(n, quote)).collect();
 

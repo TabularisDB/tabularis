@@ -223,3 +223,50 @@ async fn reply_layout() {
 
     assert_eq!(written, [5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
 }
+
+/// Plays an OpenSSH `-D` listener: accepts no-auth, records the request and
+/// answers with `reply`.
+async fn fake_proxy(reply: u8) -> (Result<(), String>, Vec<u8>) {
+    let (mut client, mut server) = duplex(1024);
+    let proxy = tokio::spawn(async move {
+        let mut greeting = [0u8; 3];
+        server.read_exact(&mut greeting).await.unwrap();
+        server.write_all(&[5, 0]).await.unwrap();
+        let mut head = [0u8; 5];
+        server.read_exact(&mut head).await.unwrap();
+        let mut rest = vec![0u8; usize::from(head[4]) + 2];
+        server.read_exact(&mut rest).await.unwrap();
+        server
+            .write_all(&[5, reply, 0, 1, 0, 0, 0, 0, 0, 0])
+            .await
+            .unwrap();
+        let mut request = greeting.to_vec();
+        request.extend(head);
+        request.extend(rest);
+        request
+    });
+    let result = connect_without_auth(&mut client, "172.18.0.3", 5432)
+        .await
+        .map_err(|e| e.to_string());
+    (result, proxy.await.unwrap())
+}
+
+#[tokio::test]
+async fn client_connects_by_name_without_auth() {
+    let (result, request) = fake_proxy(0).await;
+
+    result.unwrap();
+    let mut expected = vec![5, 1, 0, 5, 1, 0, 3, 10];
+    expected.extend(b"172.18.0.3");
+    expected.extend(5432u16.to_be_bytes());
+    assert_eq!(request, expected);
+}
+
+#[tokio::test]
+async fn client_reports_an_unreachable_destination() {
+    let (result, _) = fake_proxy(Reply::HostUnreachable as u8).await;
+
+    assert!(result
+        .unwrap_err()
+        .contains("could not reach 172.18.0.3:5432"));
+}

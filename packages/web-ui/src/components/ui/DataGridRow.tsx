@@ -4,6 +4,7 @@ import type {EditSelection} from '@/utils/bulkCellEdit';
 import {getFindMatchState} from '@/utils/gridFind';
 import {DataGridCell, DataGridExpansionRow} from './DataGridCell';
 import type {ForeignKey} from '@/types/editor';
+import type {JoinEditGridBinding} from '@/utils/columnEditability';
 import {
     getFormatGutterClass,
     getFormatRowClass,
@@ -27,6 +28,8 @@ export interface RowCtx {
     booleanTypeMap?: Map<string, string>;
     changeBooleanCell?: (rowIndex: number, colIndex: number, value: unknown) => void;
     tableName?: string | null;
+    /** See `DataGridProps.joinEdit`. */
+    joinEdit?: JoinEditGridBinding;
     generatedColumns?: Set<string> | null;
     columns: string[];
     autoIncrementColumns?: string[];

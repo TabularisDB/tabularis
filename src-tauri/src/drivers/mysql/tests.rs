@@ -715,11 +715,12 @@ mod build_mysql_pk_where_tests {
 }
 
 mod push_pk_condition_tests {
+    use super::super::row_identity::{parse_decimal_precision, DecimalPrecision};
     use super::super::{push_pk_condition, TextProto};
 
     fn render(val: serde_json::Value) -> String {
         let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
-        push_pk_condition(&mut qb, "col", &val, TextProto::PREPARED).unwrap();
+        push_pk_condition(&mut qb, "col", &val, TextProto::PREPARED, None).unwrap();
         qb.sql().to_string()
     }
 
@@ -751,6 +752,7 @@ mod push_pk_condition_tests {
             "col",
             &serde_json::json!(wire_value),
             TextProto::protocol_only(true),
+            None,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`col` = x'007fff'");
@@ -776,6 +778,7 @@ mod push_pk_condition_tests {
             "col",
             &serde_json::json!(true),
             TextProto::protocol_only(true),
+            None,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`col` = TRUE");
@@ -788,7 +791,8 @@ mod push_pk_condition_tests {
             &mut qb,
             "col",
             &serde_json::json!([1, 2]),
-            TextProto::PREPARED
+            TextProto::PREPARED,
+            None
         )
         .is_err());
     }
@@ -801,9 +805,117 @@ mod push_pk_condition_tests {
             "a`b",
             &serde_json::Value::Null,
             TextProto::PREPARED,
+            None,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`a``b` IS NULL");
+    }
+
+    #[test]
+    fn decimal_expected_value_preserves_precision_and_scale_in_text_protocol() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "amount",
+            &serde_json::json!("9007199254740992.01"),
+            TextProto::protocol_only(true),
+            Some(DecimalPrecision {
+                precision: 20,
+                scale: 2,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            qb.sql(),
+            "`amount` = CAST('9007199254740992.01' AS DECIMAL(20,2))"
+        );
+    }
+
+    #[test]
+    fn decimal_expected_value_preserves_60_0_in_prepared_mode() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "big_amount",
+            &serde_json::json!("1234567890123456789012345678901234567890"),
+            TextProto::PREPARED,
+            Some(DecimalPrecision {
+                precision: 60,
+                scale: 0,
+            }),
+        )
+        .unwrap();
+        assert_eq!(qb.sql(), "`big_amount` = CAST(? AS DECIMAL(60,0))");
+    }
+
+    #[test]
+    fn parse_decimal_precision_keeps_declared_or_falls_back_to_max() {
+        assert_eq!(
+            parse_decimal_precision(Some("60"), Some("0")),
+            DecimalPrecision {
+                precision: 60,
+                scale: 0
+            }
+        );
+        assert_eq!(
+            parse_decimal_precision(Some("20"), Some("2")),
+            DecimalPrecision {
+                precision: 20,
+                scale: 2
+            }
+        );
+        assert_eq!(parse_decimal_precision(None, None), DecimalPrecision::MAX);
+    }
+
+    #[test]
+    fn decimal_null_still_renders_is_null() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "amount",
+            &serde_json::Value::Null,
+            TextProto::protocol_only(true),
+            Some(DecimalPrecision::MAX),
+        )
+        .unwrap();
+        assert_eq!(qb.sql(), "`amount` IS NULL");
+    }
+
+    #[test]
+    fn text_expected_condition_converts_column_to_utf8mb4_before_binary_cast() {
+        use super::super::push_expected_condition;
+        use super::super::row_identity::WhereColumnTypes;
+
+        let mut col_types = WhereColumnTypes::default();
+        col_types.text_columns.insert("note".to_string());
+
+        let mut prepared_qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_expected_condition(
+            &mut prepared_qb,
+            "note",
+            &serde_json::json!("café"),
+            TextProto::PREPARED,
+            &col_types,
+        )
+        .unwrap();
+        assert_eq!(
+            prepared_qb.sql(),
+            "CAST(CONVERT(`note` USING utf8mb4) AS BINARY) = CAST(? AS BINARY)"
+        );
+
+        let mut text_qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_expected_condition(
+            &mut text_qb,
+            "note",
+            &serde_json::json!("café"),
+            TextProto::protocol_only(true),
+            &col_types,
+        )
+        .unwrap();
+        assert_eq!(
+            text_qb.sql(),
+            "CAST(CONVERT(`note` USING utf8mb4) AS BINARY) = CAST('café' AS BINARY)"
+        );
     }
 }
 
