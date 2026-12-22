@@ -289,6 +289,41 @@ async fn connection_credentials_only_travel_over_https_or_to_this_computer() {
 }
 
 #[tokio::test]
+async fn stalled_gateways_do_not_hold_back_the_other_model_lists() {
+    let id = "cloud-stalled";
+    let (_temp, runtime) = installed(id, &driver_manifest(id));
+    // Accepts connections and never answers.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let secrets = json!({"GATEWAY_TOKEN":"private","GATEWAY_URL":format!("http://{addr}/v1")});
+    runtime
+        .secrets
+        .set(&secret_key(id, "ready"), &secrets.to_string())
+        .unwrap();
+    choose(&runtime, id, "ready", None);
+    let healthy = super::http_tests::cache_provider(&runtime, "healthy", addr);
+    let stalled = super::http_tests::cache_provider(&runtime, "also-stalled", addr);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    std::fs::write(
+        runtime.paths.config_dir().join("ai_models_cache.json"),
+        json!({"last_updated":now,"models":{"healthy":["cached"]},"fetched_at":{"healthy":now}})
+            .to_string(),
+    )
+    .unwrap();
+    let providers = vec![find_available(&runtime, id).unwrap(), stalled, healthy];
+    let credentials = crate::credential_cache::CredentialCache::default();
+    let start = std::time::Instant::now();
+    let lists = crate::ai::list_models(&runtime, &credentials, providers, false).await;
+    // The limit is 3 seconds in tests: waiting in turn would take 6.
+    assert!(start.elapsed() < std::time::Duration::from_millis(5500));
+    assert_eq!(lists.len(), 3);
+    assert_eq!(lists["healthy"], ["cached"]);
+}
+
+#[tokio::test]
 async fn choosing_a_default_model_does_not_contact_other_gateways() {
     let id = "cloud-bystander";
     let (_temp, runtime) = installed(id, &driver_manifest(id));

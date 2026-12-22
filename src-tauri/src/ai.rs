@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct AiGenerateRequest {
@@ -57,6 +57,9 @@ struct AiModelsCache {
 }
 
 static MODEL_CACHE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Shorter than the default web deadline, so the other lists still arrive.
+const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 20 });
 
 fn get_cache_path(runtime: &RuntimeContext) -> std::path::PathBuf {
     runtime.paths.config_dir().join("ai_models_cache.json")
@@ -156,12 +159,22 @@ pub async fn get_models(
     cache: &CredentialCache,
     force_refresh: bool,
 ) -> Result<HashMap<String, Vec<String>>, String> {
-    let mut models = HashMap::new();
-    for manifest in crate::ai_assistants::list_available(runtime) {
-        let available = get_provider_models(runtime, cache, &manifest, force_refresh).await;
-        models.insert(manifest.id, available);
-    }
-    Ok(models)
+    let providers = crate::ai_assistants::list_available(runtime);
+    Ok(list_models(runtime, cache, providers, force_refresh).await)
+}
+
+/// Asks all providers at once, so a stalled gateway only affects its own list.
+pub(crate) async fn list_models(
+    runtime: &RuntimeContext,
+    cache: &CredentialCache,
+    providers: Vec<crate::ai_assistants::AssistantManifest>,
+    force_refresh: bool,
+) -> HashMap<String, Vec<String>> {
+    let lists = providers.into_iter().map(|manifest| async move {
+        let models = get_provider_models(runtime, cache, &manifest, force_refresh).await;
+        (manifest.id, models)
+    });
+    futures::future::join_all(lists).await.into_iter().collect()
 }
 
 /// Cache entry of a provider. A driver assistant has one per connection, because
@@ -215,14 +228,18 @@ pub(crate) async fn get_provider_models(
             return cached.clone();
         }
     }
-    let refreshed = crate::ai_assistants::call(
-        runtime,
-        cache,
-        &manifest.id,
-        "list_models",
-        serde_json::Value::Null,
+    let refreshed = tokio::time::timeout(
+        MODEL_LIST_TIMEOUT,
+        crate::ai_assistants::call(
+            runtime,
+            cache,
+            &manifest.id,
+            "list_models",
+            serde_json::Value::Null,
+        ),
     )
     .await
+    .unwrap_or_else(|_| Err("AI model discovery timed out".into()))
     .and_then(|value| {
         serde_json::from_value::<Vec<String>>(value).map_err(|error| error.to_string())
     });
