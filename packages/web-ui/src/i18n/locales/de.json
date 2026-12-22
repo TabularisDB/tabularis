@@ -3090,7 +3090,12 @@
       "emptyPickHint": "Keine Spalte hat einen Koordinatennamen. Wählen Sie oben je eine Spalte für jede Achse.",
       "emptyNoPointsTitle": "Keine gültigen Koordinaten",
       "emptyNoPointsHint": "Jede geprüfte Zeile hat einen leeren, nicht numerischen oder ungültigen Wert (Breitengrad -90 bis 90, Längengrad -180 bis 180). Prüfen Sie, ob die beiden Spalten vertauscht sind.",
-      "loadFailed": "Die Karte konnte nicht geladen werden"
+      "loadFailed": "Die Karte konnte nicht geladen werden",
+      "exportGeoJson": "GeoJSON exportieren",
+      "exportFeatures": "Zu speichernde Punkte: {{count}}",
+      "exportProperties": "Eigenschaften",
+      "exportPropertiesHint": "Wähle die Spalten, die mit jedem Punkt gespeichert werden. Maskierte Spalten werden nicht aufgeführt.",
+      "exportFailed": "Die Datei konnte nicht gespeichert werden: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Ergebnisansicht",

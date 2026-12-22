@@ -3164,7 +3164,12 @@
       "emptyPickHint": "Aucune colonne n'a un nom de coordonnée. Choisissez-en une pour chaque axe ci-dessus.",
       "emptyNoPointsTitle": "Aucune coordonnée valide",
       "emptyNoPointsHint": "Chaque ligne vérifiée a une valeur vide, non numérique ou hors plage (latitude de -90 à 90, longitude de -180 à 180). Vérifiez que les deux colonnes ne sont pas inversées.",
-      "loadFailed": "La carte n'a pas pu être chargée"
+      "loadFailed": "La carte n'a pas pu être chargée",
+      "exportGeoJson": "Exporter en GeoJSON",
+      "exportFeatures": "Points à enregistrer : {{count}}",
+      "exportProperties": "Propriétés",
+      "exportPropertiesHint": "Choisissez les colonnes à enregistrer avec chaque point. Les colonnes masquées ne sont pas proposées.",
+      "exportFailed": "Impossible d'enregistrer le fichier : {{error}}"
     },
     "resultChart": {
       "viewLabel": "Vue du résultat",

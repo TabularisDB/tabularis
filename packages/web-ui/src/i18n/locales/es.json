@@ -3234,7 +3234,12 @@
       "emptyPickHint": "Ninguna columna tiene nombre de coordenada. Elige una para cada eje arriba.",
       "emptyNoPointsTitle": "No hay coordenadas válidas",
       "emptyNoPointsHint": "Cada fila comprobada tiene un valor vacío, no numérico o fuera de rango (latitud de -90 a 90, longitud de -180 a 180). Comprueba que las dos columnas no estén intercambiadas.",
-      "loadFailed": "No se pudo cargar el mapa"
+      "loadFailed": "No se pudo cargar el mapa",
+      "exportGeoJson": "Exportar GeoJSON",
+      "exportFeatures": "Puntos que se guardarán: {{count}}",
+      "exportProperties": "Propiedades",
+      "exportPropertiesHint": "Elige las columnas que se guardarán con cada punto. Las columnas enmascaradas no aparecen en la lista.",
+      "exportFailed": "No se pudo guardar el archivo: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Vista del resultado",

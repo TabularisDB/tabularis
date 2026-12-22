@@ -266,6 +266,16 @@ describe('resultMap', () => {
             expect(data.capped).toBe(false);
         });
 
+        it('discloses the earlier pages when the last page is loaded', () => {
+            const data = buildResultMap(
+                result(['lat', 'lon'], [[1, 1]], {
+                    pagination: {page: 2, page_size: 1, total_rows: 2, has_more: false},
+                }),
+                columns,
+            );
+            expect(data.hasMore).toBe(true);
+        });
+
         it('handles a result with no valid coordinates', () => {
             const data = buildResultMap(result(['lat', 'lon'], [[null, null]]), columns);
             expect(data.points).toEqual([]);

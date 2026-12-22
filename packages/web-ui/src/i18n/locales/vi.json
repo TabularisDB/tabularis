@@ -3125,7 +3125,12 @@
       "emptyPickHint": "Không có cột nào đặt tên giống tọa độ. Hãy chọn một cột cho mỗi trục ở trên.",
       "emptyNoPointsTitle": "Không có tọa độ hợp lệ",
       "emptyNoPointsHint": "Mọi hàng đã kiểm tra đều có giá trị trống, không phải số hoặc ngoài phạm vi (vĩ độ -90 đến 90, kinh độ -180 đến 180). Hãy kiểm tra xem hai cột có bị đảo không.",
-      "loadFailed": "Không thể tải bản đồ"
+      "loadFailed": "Không thể tải bản đồ",
+      "exportGeoJson": "Xuất GeoJSON",
+      "exportFeatures": "Số điểm sẽ lưu: {{count}}",
+      "exportProperties": "Thuộc tính",
+      "exportPropertiesHint": "Chọn các cột được lưu cùng mỗi điểm. Các cột bị che không có trong danh sách.",
+      "exportFailed": "Không thể lưu tệp: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Kiểu xem kết quả",

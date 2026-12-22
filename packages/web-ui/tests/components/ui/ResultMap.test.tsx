@@ -1,6 +1,6 @@
 import {afterEach, describe, it, expect, vi} from 'vitest';
 import {chooseOption} from '../../support/select';
-import {fireEvent, render, screen, within} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {ResultMap, type ResultMapProps} from '@/components/ui/ResultMap';
 import type {QueryResult} from '@/types/editor';
 
@@ -24,6 +24,11 @@ vi.mock('@/hooks/useTheme', () => ({
             },
         },
     }),
+}));
+
+const downloadFile = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({downloadFile}),
 }));
 
 const settings = vi.hoisted(() => ({current: {} as Record<string, unknown>}));
@@ -63,6 +68,7 @@ const renderMap = (props: Partial<ResultMapProps> = {}) => {
 
 afterEach(() => {
     settings.current = {};
+    downloadFile.mockReset();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -393,5 +399,95 @@ describe('ResultMap', () => {
         const {container} = renderMap({isRefreshing: true});
         expect(container.firstElementChild).toHaveAttribute('aria-busy', 'true');
         expect(within(container).getByRole('application')).toBeInTheDocument();
+    });
+});
+
+describe('ResultMap GeoJSON export', () => {
+    const exportButton = () => screen.getByRole('button', {name: 'editor.resultMap.exportGeoJson'});
+    const openExport = () => {
+        exportButton().focus();
+        fireEvent.click(exportButton());
+        return within(screen.getByRole('dialog'));
+    };
+    const save = () => fireEvent.click(screen.getByRole('button', {name: 'common.save'}));
+    const saved = () => {
+        const [request] = downloadFile.mock.calls[0];
+        return {request, file: JSON.parse(new TextDecoder().decode(request.contents))};
+    };
+
+    it('saves every plotted row with only the picked columns, whatever the zoom', async () => {
+        downloadFile.mockResolvedValue(true);
+        const {map} = renderMap({tableName: 'warehouses'});
+        for (let i = 0; i < 5; i++) fireEvent.keyDown(map(), {key: '+'});
+        const dialog = openExport();
+        for (const box of dialog.getAllByRole('checkbox')) expect(box).not.toBeChecked();
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'id'}));
+        save();
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        const {request, file} = saved();
+        expect(request.fileName).toMatch(/^warehouses_.*\.geojson$/);
+        expect(request.filters).toEqual([{name: 'GeoJSON', extensions: ['geojson']}]);
+        expect(file.features.map((f: {properties: unknown}) => f.properties)).toEqual(
+            [1, 2, 3, 4, 5].map((id) => ({id})),
+        );
+    });
+
+    it('shows the count, skipped rows, the cap and missing rows before saving', () => {
+        const rows = Array.from({length: 2001}, (_, i) => [i === 0 ? null : 10, 20]);
+        renderMap({
+            result: result(['lat', 'lon'], rows, {truncated: true}),
+        });
+        const text = openExport().getByRole('group').parentElement!.textContent;
+        expect(text).toContain('editor.resultMap.exportFeatures {"count":"1,999"}');
+        expect(text).toContain('editor.resultMap.skipped {"count":"1"}');
+        expect(text).toContain('editor.resultMap.scopeCapped {"max":"2,000"}');
+        expect(text).toContain('editor.resultMap.scopeMore');
+    });
+
+    it('never offers or writes a masked column, even one masked after it was picked', async () => {
+        downloadFile.mockResolvedValue(true);
+        settings.current = {columnMaskingEnabled: false};
+        const source = result(['lat', 'lon', 'secret', 'city'], [[10, 20, 'hunter2', 'Oslo']]);
+        const props = {result: source, columns: null, onColumnsChange: vi.fn(), onShowRow: vi.fn()};
+        const {rerender} = render(<ResultMap {...props} />);
+        const dialog = openExport();
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'secret'}));
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'city'}));
+        settings.current = {columnMaskingEnabled: true, columnMaskingPatterns: ['secret']};
+        rerender(<ResultMap {...props} />);
+        expect(dialog.queryByRole('checkbox', {name: 'secret'})).toBeNull();
+        save();
+        await waitFor(() => expect(downloadFile).toHaveBeenCalled());
+        expect(saved().file.features[0].properties).toEqual({city: 'Oslo'});
+    });
+
+    it('keeps the dialog, the picks and the selected location when saving is cancelled or fails', async () => {
+        const {map} = renderMap();
+        fireEvent.keyDown(map(), {key: 'ArrowRight'});
+        const dialog = openExport();
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'id'}));
+
+        downloadFile.mockResolvedValueOnce(false);
+        save();
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'common.save'})).toBeEnabled(),
+        );
+        expect(dialog.queryByRole('alert')).toBeNull();
+
+        downloadFile.mockRejectedValueOnce(new Error('disk full'));
+        save();
+        expect(await dialog.findByRole('alert')).toHaveTextContent('disk full');
+        expect(dialog.getByRole('checkbox', {name: 'id'})).toBeChecked();
+
+        fireEvent.click(dialog.getByRole('button', {name: 'common.cancel'}));
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(exportButton()).toHaveFocus();
+        expect(screen.getAllByText(/editor.resultMap.showRow/)).toHaveLength(1);
+    });
+
+    it('is disabled when no row has valid coordinates', () => {
+        renderMap({result: result(['lat', 'lon'], [[100, 200]])});
+        expect(exportButton()).toBeDisabled();
+        expect(screen.queryByRole('button', {name: 'editor.resultMap.zoomIn'})).toBeNull();
     });
 });

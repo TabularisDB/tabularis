@@ -3131,7 +3131,12 @@
       "emptyPickHint": "沒有欄位的名稱像座標。請在上方為每個軸選擇一個欄位。",
       "emptyNoPointsTitle": "沒有有效的座標",
       "emptyNoPointsHint": "每一個檢查的列都是空白、非數字或超出範圍的值（緯度 -90 至 90，經度 -180 至 180）。請確認兩個欄位沒有對調。",
-      "loadFailed": "無法載入地圖"
+      "loadFailed": "無法載入地圖",
+      "exportGeoJson": "匯出 GeoJSON",
+      "exportFeatures": "要儲存的點：{{count}}",
+      "exportProperties": "屬性",
+      "exportPropertiesHint": "選擇要隨每個點一起儲存的欄位。已遮罩的欄位不會列出。",
+      "exportFailed": "無法儲存檔案：{{error}}"
     },
     "resultChart": {
       "viewLabel": "結果檢視",

@@ -3152,7 +3152,12 @@
       "emptyPickHint": "Nessuna colonna ha il nome di una coordinata. Scegline una per ogni asse qui sopra.",
       "emptyNoPointsTitle": "Nessuna coordinata valida",
       "emptyNoPointsHint": "Ogni riga controllata ha un valore vuoto, non numerico o fuori intervallo (latitudine da -90 a 90, longitudine da -180 a 180). Controlla che le due colonne non siano scambiate.",
-      "loadFailed": "Impossibile caricare la mappa"
+      "loadFailed": "Impossibile caricare la mappa",
+      "exportGeoJson": "Esporta GeoJSON",
+      "exportFeatures": "Punti da salvare: {{count}}",
+      "exportProperties": "Proprietà",
+      "exportPropertiesHint": "Scegli le colonne da salvare con ogni punto. Le colonne mascherate non sono elencate.",
+      "exportFailed": "Impossibile salvare il file: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Vista del risultato",
