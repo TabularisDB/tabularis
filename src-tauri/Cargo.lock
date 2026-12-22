@@ -6710,6 +6710,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sha2",
+ "shlex",
  "sqlx",
  "sysinfo",
  "tabularium-sdk",

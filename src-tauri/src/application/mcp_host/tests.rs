@@ -48,6 +48,32 @@ fn builds_claude_code_manual_command() {
     );
 }
 
+#[cfg(not(windows))]
+#[test]
+fn unix_manual_command_quotes_executable_for_both_clients() {
+    for client_id in ["codex", "claude_code"] {
+        for executable in [
+            "/Applications/My App/tabularis",
+            "/Applications/Bob's App/tabularis",
+        ] {
+            let (program, args) = build_command_client_invocation(client_id, executable).unwrap();
+            let mut expected = vec![program];
+            expected.extend(args);
+            let command = build_manual_command(client_id, executable).unwrap();
+            assert_eq!(shlex::split(&command), Some(expected), "{command}");
+        }
+    }
+}
+
+#[test]
+fn windows_manual_command_quotes_paths_with_spaces_without_touching_backslashes() {
+    let executable = r"C:\Program Files\Tabularis\tabularis.exe";
+    assert_eq!(
+        quote_manual_arg(executable, true).as_deref(),
+        Some(r#""C:\Program Files\Tabularis\tabularis.exe""#)
+    );
+}
+
 #[test]
 fn detects_codex_toml_config() {
     let temp_dir = tempfile::tempdir().unwrap();

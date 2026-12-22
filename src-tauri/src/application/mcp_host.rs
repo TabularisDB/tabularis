@@ -277,5 +277,22 @@ fn build_command_client_invocation(
 
 fn build_manual_command(client_id: &str, executable: &str) -> Option<String> {
     let (program, args) = build_command_client_invocation(client_id, executable)?;
-    Some(format!("{} {}", program, args.join(" ")))
+    let windows = cfg!(windows);
+    std::iter::once(program)
+        .chain(args)
+        .map(|arg| quote_manual_arg(&arg, windows))
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join(" "))
+}
+
+fn quote_manual_arg(arg: &str, windows: bool) -> Option<String> {
+    if windows {
+        if arg.contains(' ') {
+            Some(format!("\"{arg}\""))
+        } else {
+            Some(arg.to_string())
+        }
+    } else {
+        shlex::try_quote(arg).ok().map(|quoted| quoted.into_owned())
+    }
 }
