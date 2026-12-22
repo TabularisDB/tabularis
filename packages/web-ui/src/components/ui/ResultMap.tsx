@@ -34,12 +34,14 @@ import {
     type MapStep,
     type MapView,
 } from '@/utils/resultMap';
+import {MAX_MAP_VERTICES, buildGeometryMap, getGeometryColumns} from '@/utils/resultMapGeometry';
 import {WORLD_LAND_PATH} from '@/utils/worldLand';
 import type {QueryResult} from '@/types/editor';
+import {ResultMapShapes} from './ResultMapShapes';
 
 export interface ResultMapProps {
     result: QueryResult;
-    /** Latitude and longitude columns the user picked; null means "guess them by name". */
+    /** The columns the user picked, a pair or a geometry; null means "guess them". */
     columns: MapColumns | null;
     onColumnsChange: (columns: MapColumns) => void;
     /** Opens the grid on this record (zero-based row of `result.rows`). */
@@ -53,6 +55,8 @@ export interface ResultMapProps {
     connectionId?: string | null;
 }
 
+/** The value of the "Plot" picker for a latitude and longitude pair. */
+const PAIR = 'pair';
 const FOCUS_RING =
     'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 /** Marker radius on screen, whatever the zoom. */
@@ -77,7 +81,10 @@ function MapMessage({title, hint, children}: {title: string; hint?: string; chil
     );
 }
 
-/** Read-only point map of a result's latitude and longitude columns, drawn over a bundled outline (#1863). */
+/**
+ * Read-only map of a result's latitude and longitude columns (#1863) or of one
+ * geometry column (#2017), drawn over a bundled outline.
+ */
 export function ResultMap({
     result,
     columns,
@@ -95,25 +102,45 @@ export function ResultMap({
     const masked = useMaskedColumns(result.columns, tableName, connectionId);
     const labels = useMemo(() => getChartColumnLabels(result.columns), [result.columns]);
     const candidates = useMemo(() => getCoordinateColumns(result, masked), [result, masked]);
+    const geometryColumns = useMemo(() => getGeometryColumns(result, masked), [result, masked]);
     const picked = useMemo(
         () => (columns ? remapMapColumns(columns, result.columns) : null),
         [columns, result.columns],
     );
     const effective = useMemo<MapColumns | null>(() => {
         if (isValidMapColumns(picked, candidates)) return picked;
-        if (picked && (picked.lat < 0 || picked.lon < 0)) return null;
+        const gone = picked?.geometry !== undefined && !geometryColumns.includes(picked.geometry);
+        if (picked && !gone && (picked.lat < 0 || picked.lon < 0)) return null;
         return guessMapColumns(result.columns, candidates);
-    }, [picked, candidates, result.columns]);
+    }, [picked, candidates, geometryColumns, result.columns]);
+    // A picked geometry column wins; without any pick it is the fallback when no pair is obvious.
+    const geometryColumn = useMemo(() => {
+        if (effective) return null;
+        if (picked?.geometry !== undefined && geometryColumns.includes(picked.geometry)) {
+            return picked.geometry;
+        }
+        // The user chose a pair and still has to pick a column.
+        if (picked && picked.geometry === undefined && candidates.length >= 2) return null;
+        return geometryColumns[0] ?? null;
+    }, [effective, picked, candidates, geometryColumns]);
+    const assumeWgs84 = geometryColumn === picked?.geometry && picked?.wgs84 === true;
     // The pickers show the plotted pair; a half-picked one stays until the other axis is chosen.
     const shownColumns = effective ?? picked;
     const data = useMemo(
         () => (effective ? buildResultMap(result, effective) : null),
         [result, effective],
     );
-    const points = useMemo(() => data?.points ?? [], [data]);
+    const shapes = useMemo(
+        () =>
+            geometryColumn === null ? null : buildGeometryMap(result, geometryColumn, assumeWgs84),
+        [result, geometryColumn, assumeWgs84],
+    );
+    const shown = shapes ?? data;
+    const points = useMemo(() => shown?.points ?? [], [shown]);
 
     const latId = useId();
     const lonId = useId();
+    const plotId = useId();
     const hintId = useId();
     const detailsId = useId();
     const fmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
@@ -144,7 +171,7 @@ export function ResultMap({
         );
         observer.observe(stage);
         return () => observer.disconnect();
-    }, [data]);
+    }, [shown]);
 
     // Pixels per world unit as drawn (the world is letterboxed to fit), and the letterbox offset.
     const geometry = useMemo(() => {
@@ -207,7 +234,7 @@ export function ResultMap({
         };
         stage.addEventListener('wheel', onWheel, {passive: false});
         return () => stage.removeEventListener('wheel', onWheel);
-    }, [data]);
+    }, [shown]);
 
     const drag = useRef<{x: number; y: number; moved: boolean} | null>(null);
     const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -293,7 +320,46 @@ export function ResultMap({
         return <MapMessage title={t('editor.resultMap.emptyNoRowsTitle')} />;
     }
 
-    const pickers = candidates.length >= 2 && (
+    const pickGeometry = (geometry: number, wgs84 = false) =>
+        onColumnsChange(
+            nameMapColumns({lat: -1, lon: -1, geometry, ...(wgs84 && {wgs84})}, result.columns),
+        );
+    const plotPicker = geometryColumns.length > 0 && (
+        <div className="flex items-center gap-1.5">
+            <label htmlFor={plotId} className="text-muted font-medium">
+                {t('editor.resultMap.plot')}
+            </label>
+            <Select
+                id={plotId}
+                ariaLabel={t('editor.resultMap.plot')}
+                variant="micro"
+                value={geometryColumn === null ? PAIR : String(geometryColumn)}
+                onChange={(value) =>
+                    value === PAIR
+                        ? onColumnsChange(
+                              nameMapColumns(
+                                  guessMapColumns(result.columns, candidates) ?? {
+                                      lat: -1,
+                                      lon: -1,
+                                  },
+                                  result.columns,
+                              ),
+                          )
+                        : pickGeometry(Number(value))
+                }
+                options={[
+                    ...(candidates.length >= 2 ? [PAIR] : []),
+                    ...geometryColumns.map(String),
+                ]}
+                labels={{
+                    [PAIR]: t('editor.resultMap.plotPair'),
+                    ...Object.fromEntries(geometryColumns.map((c) => [String(c), labels[c]])),
+                }}
+                className="max-w-[180px]"
+            />
+        </div>
+    );
+    const pickers = candidates.length >= 2 && geometryColumn === null && (
         <div className="flex items-center gap-3 flex-wrap">
             {(
                 [
@@ -336,6 +402,18 @@ export function ResultMap({
         (name, index) => masked.has(index) && isCoordinateName(name),
     );
     const emptyState = (() => {
+        if (shapes) {
+            if (shapes.plotted > 0) return null;
+            return shapes.skipped.unconfirmed > 0
+                ? {
+                      title: 'editor.resultMap.emptyUnconfirmedTitle',
+                      hint: 'editor.resultMap.emptyUnconfirmedHint',
+                  }
+                : {
+                      title: 'editor.resultMap.emptyNoShapesTitle',
+                      hint: 'editor.resultMap.emptyNoShapesHint',
+                  };
+        }
         if (candidates.length < 2) {
             return maskedCoordinate
                 ? {
@@ -362,18 +440,42 @@ export function ResultMap({
         return null;
     })();
 
-    const skippedTotal = data ? countSkipped(data) : 0;
+    const skippedDetail = (() => {
+        if (data) return t('editor.resultMap.skippedDetail', {...data.skipped});
+        if (!shapes) return '';
+        const reasons = {
+            blank: 'editor.resultMap.skipBlank',
+            invalid: 'editor.resultMap.skipInvalid',
+            empty: 'editor.resultMap.skipEmpty',
+            unsupported: 'editor.resultMap.skipUnsupported',
+            otherReference: 'editor.resultMap.skipOtherReference',
+            outOfRange: 'editor.resultMap.skipOutOfRange',
+            unconfirmed: 'editor.resultMap.skipUnconfirmed',
+            overLimit: 'editor.resultMap.skipOverLimit',
+        } as const;
+        return (Object.keys(reasons) as (keyof typeof reasons)[])
+            .filter((reason) => shapes.skipped[reason] > 0)
+            .map((reason) =>
+                t(reasons[reason], {
+                    count: shapes.skipped[reason],
+                    max: fmt.format(MAX_MAP_VERTICES),
+                    systems: shapes.otherReferences.slice(0, 3).join(', '),
+                }),
+            )
+            .join(', ');
+    })();
+    const skippedTotal = shown ? countSkipped(shown) : 0;
     const scope =
-        data &&
+        shown &&
         [
             t('editor.resultMap.scope', {
-                plotted: fmt.format(data.plotted),
-                loaded: fmt.format(data.loaded),
+                plotted: fmt.format(shown.plotted),
+                loaded: fmt.format(shown.loaded),
             }),
             skippedTotal > 0 &&
-                `${t('editor.resultMap.skipped', {count: fmt.format(skippedTotal)})} (${t('editor.resultMap.skippedDetail', {blank: data.skipped.blank, notNumber: data.skipped.notNumber, outOfRange: data.skipped.outOfRange})})`,
-            data.capped && t('editor.resultMap.scopeCapped', {max: fmt.format(MAX_MAP_ROWS)}),
-            data.hasMore && t('editor.resultMap.scopeMore'),
+                `${t('editor.resultMap.skipped', {count: fmt.format(skippedTotal)})} (${skippedDetail})`,
+            shown.capped && t('editor.resultMap.scopeCapped', {max: fmt.format(MAX_MAP_ROWS)}),
+            shown.hasMore && t('editor.resultMap.scopeMore'),
         ]
             .filter(Boolean)
             .join(' · ');
@@ -381,7 +483,11 @@ export function ResultMap({
     const previewColumns = result.columns
         .map((_, index) => index)
         .filter(
-            (index) => !masked.has(index) && index !== effective?.lat && index !== effective?.lon,
+            (index) =>
+                !masked.has(index) &&
+                index !== effective?.lat &&
+                index !== effective?.lon &&
+                index !== geometryColumn,
         )
         .slice(0, 3);
     const radius = MARKER_PX * unit;
@@ -397,13 +503,25 @@ export function ResultMap({
             aria-busy={isRefreshing || undefined}
         >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5 border-b border-default text-xs">
+                {plotPicker}
                 {pickers}
                 {scope && (
                     <p className="text-muted m-0" data-testid="map-scope">
                         {scope}
                     </p>
                 )}
-                {data && (
+                {geometryColumn !== null && shapes && shapes.unknownReference > 0 && (
+                    <label className="flex items-center gap-1.5 text-secondary">
+                        <input
+                            type="checkbox"
+                            className="shrink-0 accent-accent-primary"
+                            checked={assumeWgs84}
+                            onChange={(event) => pickGeometry(geometryColumn, event.target.checked)}
+                        />
+                        {t('editor.resultMap.assumeWgs84')}
+                    </label>
+                )}
+                {shown && (
                     <div className="flex items-center gap-1 ml-auto">
                         {(
                             [
@@ -414,11 +532,15 @@ export function ResultMap({
                                           ['editor.resultMap.zoomIn', Plus, () => zoom(1.5)],
                                           ['editor.resultMap.fit', Expand, fit],
                                       ] as const)),
-                                [
-                                    'editor.resultMap.exportGeoJson',
-                                    Download,
-                                    () => setExporting(true),
-                                ],
+                                ...(data
+                                    ? ([
+                                          [
+                                              'editor.resultMap.exportGeoJson',
+                                              Download,
+                                              () => setExporting(true),
+                                          ],
+                                      ] as const)
+                                    : []),
                             ] as const
                         ).map(([labelKey, Icon, onClick]) => (
                             <button
@@ -427,7 +549,7 @@ export function ResultMap({
                                 aria-label={t(labelKey)}
                                 title={t(labelKey)}
                                 onClick={onClick}
-                                disabled={data.plotted === 0}
+                                disabled={shown.plotted === 0}
                                 className={clsx(
                                     'flex items-center justify-center size-6 pointer-coarse:size-10 rounded border border-strong text-secondary enabled:hover:text-primary enabled:hover:bg-surface-secondary transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
                                     FOCUS_RING,
@@ -467,7 +589,7 @@ export function ResultMap({
                         tabIndex={0}
                         aria-label={t('editor.resultMap.label', {
                             points: fmt.format(points.length),
-                            rows: fmt.format(data?.plotted ?? 0),
+                            rows: fmt.format(shown?.plotted ?? 0),
                         })}
                         aria-describedby={`${hintId} ${detailsId}`}
                         onKeyDown={onKeyDown}
@@ -505,7 +627,9 @@ export function ResultMap({
                                 vectorEffect="non-scaling-stroke"
                                 strokeLinejoin="round"
                             />
+                            <ResultMapShapes points={points} active={active} />
                             {points.map((point, index) => {
+                                if (point.shape) return null;
                                 const isActive = index === active;
                                 const many = point.rows.length > 1;
                                 return (
@@ -554,13 +678,20 @@ export function ResultMap({
                     {/* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
                     <div aria-live="polite" className="sr-only">
                         {activePoint &&
-                            t('editor.resultMap.pointStatus', {
-                                index: (active ?? 0) + 1,
-                                total: points.length,
-                                lat: formatCoordinate(activePoint.lat),
-                                lon: formatCoordinate(activePoint.lon),
-                                count: activePoint.rows.length,
-                            })}
+                            t(
+                                activePoint.shape
+                                    ? 'editor.resultMap.shapeStatus'
+                                    : 'editor.resultMap.pointStatus',
+                                {
+                                    index: (active ?? 0) + 1,
+                                    total: points.length,
+                                    lat: formatCoordinate(activePoint.lat),
+                                    lon: formatCoordinate(activePoint.lon),
+                                    count: activePoint.rows.length,
+                                    kind: activePoint.shape?.kind,
+                                    vertices: activePoint.shape?.vertices,
+                                },
+                            )}
                     </div>
                     <div
                         id={detailsId}
@@ -570,8 +701,13 @@ export function ResultMap({
                         {activePoint ? (
                             <>
                                 <p className="m-0 mb-1 font-medium text-secondary tabular-nums">
-                                    {formatCoordinate(activePoint.lat)},{' '}
-                                    {formatCoordinate(activePoint.lon)} ·{' '}
+                                    {activePoint.shape
+                                        ? t('editor.resultMap.shapeDetail', {
+                                              kind: activePoint.shape.kind,
+                                              vertices: fmt.format(activePoint.shape.vertices),
+                                          })
+                                        : `${formatCoordinate(activePoint.lat)}, ${formatCoordinate(activePoint.lon)}`}{' '}
+                                    ·{' '}
                                     {t('editor.resultMap.rowsAtPoint', {
                                         count: activePoint.rows.length,
                                     })}
