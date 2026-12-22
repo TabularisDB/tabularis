@@ -89,6 +89,7 @@ pub enum AiCommand {
         connection_id: String,
         schema: Option<String>,
         database: Option<String>,
+        references: Vec<crate::ai_schema_context::SchemaReference>,
     },
     GetActivity {
         filter: Option<EventFilter>,
@@ -213,6 +214,7 @@ pub async fn execute(
             connection_id,
             schema,
             database,
+            references,
         } => json(
             crate::application::metadata::get_ai_schema_context(
                 runtime,
@@ -220,6 +222,7 @@ pub async fn execute(
                 &connection_id,
                 schema,
                 database,
+                &references,
             )
             .await?,
         ),

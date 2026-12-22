@@ -648,6 +648,8 @@ struct AiSchemaContextRequest {
     connection_id: String,
     schema: Option<String>,
     database: Option<String>,
+    #[serde(default)]
+    references: Vec<crate::ai_schema_context::SchemaReference>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3364,6 +3366,7 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
                 connection_id: request.connection_id,
                 schema: request.schema,
                 database: request.database,
+                references: request.references,
             }
         }
         AiRpcCommand::GetActivity => {
