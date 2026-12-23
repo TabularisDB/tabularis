@@ -1,6 +1,6 @@
 import type {FormatOptionsWithLanguage} from 'sql-formatter';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
-import {isPostgresDialect, quoteIdentifierIfNeeded} from './identifiers';
+import {isMysqlDialect, isPostgresDialect, quoteIdentifierIfNeeded} from './identifiers';
 import {formatSql} from './sqlFormat';
 import {
     findStatementAtOffset,
@@ -152,14 +152,18 @@ function extractCapabilities(
     return 'capabilities' in capabilities ? capabilities.capabilities : capabilities;
 }
 
-function isOracleDialect(
+type SqlDialectKind = 'postgres' | 'mysql' | 'sqlite' | 'mssql' | 'oracle' | 'generic';
+
+function resolveSqlDialectKind(
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
-): boolean {
+): SqlDialectKind {
+    if (isPostgresDialect(driver)) return 'postgres';
+    if (isMysqlDialect(driver)) return 'mysql';
     const caps = extractCapabilities(driver);
-    if (caps) {
-        return caps.sql_dialect === 'oracle';
-    }
-    return driver === 'oracle';
+    const raw = caps?.sql_dialect ?? (typeof driver === 'string' ? driver : undefined);
+    if (raw === 'mariadb') return 'mysql';
+    if (raw === 'sqlite' || raw === 'mssql' || raw === 'oracle') return raw;
+    return 'generic';
 }
 
 function resolveIdentifierDriver(
@@ -650,10 +654,11 @@ function findTableColumns(
     idDriver?: string | PluginManifest | DriverCapabilities,
 ): string[] | undefined {
     if (!tableColumns) return undefined;
+    const dialectKind = idDriver ? resolveSqlDialectKind(idDriver) : 'generic';
     const preferred =
-        !quoted && idDriver && isPostgresDialect(idDriver)
+        !quoted && dialectKind === 'postgres'
             ? tableName.toLowerCase()
-            : !quoted && idDriver && isOracleDialect(idDriver)
+            : !quoted && dialectKind === 'oracle'
               ? tableName.toUpperCase()
               : tableName;
     const preferredCols = Object.hasOwn(tableColumns, preferred)
@@ -687,11 +692,12 @@ function findColumnName(
     cols: readonly string[],
     idDriver: string | PluginManifest | DriverCapabilities,
 ): string | undefined {
-    if (isPostgresDialect(idDriver)) {
+    const dialectKind = resolveSqlDialectKind(idDriver);
+    if (dialectKind === 'postgres') {
         const target = quoted ? rawName : rawName.toLowerCase();
         return cols.find((c) => c === target);
     }
-    if (isOracleDialect(idDriver)) {
+    if (dialectKind === 'oracle') {
         const target = quoted ? rawName : rawName.toUpperCase();
         return cols.find((c) => c === target);
     }
@@ -836,39 +842,85 @@ const PRE_EXPRESSION_KEYWORDS = new Set([
     'DESC',
 ]);
 
-const SQL_UNQUOTED_VALUE_KEYWORDS = new Set([
-    'NULL',
-    'TRUE',
-    'FALSE',
-    'CURRENT_DATE',
-    'CURRENT_TIME',
-    'CURRENT_TIMESTAMP',
-    'LOCALTIME',
-    'LOCALTIMESTAMP',
-    'CURRENT_USER',
-    'SESSION_USER',
-    'SYSTEM_USER',
-    'CURRENT_ROLE',
-    'CURRENT_CATALOG',
-    'CURRENT_SCHEMA',
-]);
-
-const ORACLE_UNQUOTED_VALUE_KEYWORDS = new Set([
-    'USER',
-    'SYSDATE',
-    'SYSTIMESTAMP',
-    'ROWNUM',
-    'ROWID',
-]);
+const UNQUOTED_VALUE_KEYWORDS_BY_DIALECT: Record<SqlDialectKind, ReadonlySet<string>> = {
+    postgres: new Set([
+        'NULL',
+        'TRUE',
+        'FALSE',
+        'CURRENT_DATE',
+        'CURRENT_TIME',
+        'CURRENT_TIMESTAMP',
+        'LOCALTIME',
+        'LOCALTIMESTAMP',
+        'CURRENT_USER',
+        'SESSION_USER',
+        'SYSTEM_USER',
+        'CURRENT_ROLE',
+        'CURRENT_CATALOG',
+        'CURRENT_SCHEMA',
+        'USER',
+    ]),
+    mysql: new Set([
+        'NULL',
+        'TRUE',
+        'FALSE',
+        'CURRENT_DATE',
+        'CURRENT_TIME',
+        'CURRENT_TIMESTAMP',
+        'LOCALTIME',
+        'LOCALTIMESTAMP',
+        'CURRENT_USER',
+        'CURRENT_ROLE',
+        'UTC_DATE',
+        'UTC_TIME',
+        'UTC_TIMESTAMP',
+    ]),
+    // In SQLite, TRUE/FALSE and CURRENT_USER resolve to real columns when present;
+    // only NULL and CURRENT_DATE/TIME/TIMESTAMP are unconditional value keywords.
+    sqlite: new Set(['NULL', 'CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_TIMESTAMP']),
+    mssql: new Set([
+        'NULL',
+        'CURRENT_TIMESTAMP',
+        'CURRENT_USER',
+        'SESSION_USER',
+        'SYSTEM_USER',
+        'USER',
+    ]),
+    oracle: new Set([
+        'NULL',
+        'CURRENT_DATE',
+        'CURRENT_TIMESTAMP',
+        'LOCALTIMESTAMP',
+        'USER',
+        'SYSDATE',
+        'SYSTIMESTAMP',
+        'ROWNUM',
+        'ROWID',
+        'UID',
+    ]),
+    generic: new Set([
+        'NULL',
+        'TRUE',
+        'FALSE',
+        'CURRENT_DATE',
+        'CURRENT_TIME',
+        'CURRENT_TIMESTAMP',
+        'LOCALTIME',
+        'LOCALTIMESTAMP',
+        'CURRENT_USER',
+        'SESSION_USER',
+        'SYSTEM_USER',
+        'CURRENT_ROLE',
+        'CURRENT_CATALOG',
+        'CURRENT_SCHEMA',
+    ]),
+};
 
 function isUnquotedSqlValueKeyword(
     wordUpper: string,
     idDriver: string | PluginManifest | DriverCapabilities,
 ): boolean {
-    if (SQL_UNQUOTED_VALUE_KEYWORDS.has(wordUpper)) return true;
-    if (wordUpper === 'USER' && isPostgresDialect(idDriver)) return true;
-    if (isOracleDialect(idDriver) && ORACLE_UNQUOTED_VALUE_KEYWORDS.has(wordUpper)) return true;
-    return false;
+    return UNQUOTED_VALUE_KEYWORDS_BY_DIALECT[resolveSqlDialectKind(idDriver)].has(wordUpper);
 }
 
 interface SelectToken {

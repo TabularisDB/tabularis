@@ -651,6 +651,31 @@ describe('sqlFormatStyles', () => {
                     'mysql',
                 ),
             ).toBe('SELECT logs.`user`, logs.id FROM logs');
+            // MySQL UTC_DATE/UTC_TIME/UTC_TIMESTAMP are reserved niladic value keywords on MySQL,
+            // while regular columns of the same name are qualified on PostgreSQL or when quoted.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT UTC_DATE, `utc_date`, id FROM t',
+                    {tableColumns: {t: ['utc_date', 'id']}},
+                    'mysql',
+                ),
+            ).toBe('SELECT UTC_DATE, t.utc_date, t.id FROM t');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT utc_date FROM t',
+                    {tableColumns: {t: ['utc_date']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT t.utc_date FROM t');
+            // SQLite resolves TRUE and CURRENT_USER to real columns when present in metadata,
+            // while keeping genuine value keywords such as CURRENT_DATE unqualified.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT true, current_user, CURRENT_DATE, id FROM flags',
+                    {tableColumns: {flags: ['true', 'current_user', 'current_date', 'id']}},
+                    'sqlite',
+                ),
+            ).toBe('SELECT flags."true", flags."current_user", CURRENT_DATE, flags.id FROM flags');
             expect(
                 qualifySelectIdentifiers(
                     'SELECT u.from, u.select, id FROM users u',
