@@ -197,6 +197,11 @@ pub async fn open_saved_connection<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn respond_iam_mfa_prompt(id: u64, code: Option<String>) -> Result<(), String> {
+    crate::rds_iam_auth::respond_mfa_prompt(id, code)
+}
+
+#[tauri::command]
 pub async fn list_databases<R: Runtime>(
     app: AppHandle<R>,
     request: TestConnectionRequest,
@@ -657,6 +662,19 @@ pub fn find_connection_by_id<R: Runtime>(
     }
     let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
     crate::plugin_secrets::hydrate_connection(&cache, &mut conn);
+    let runtime = app.state::<crate::runtime::RuntimeContext>();
+    let conn_name = conn.name.clone();
+    // Apply (and silently refresh when expired) the active in-memory RDS IAM
+    // session token. Non-interactive (`allow_mfa_prompt = false`) so desktop
+    // health-check pings never pop up an unsolicited MFA dialog.
+    let _ = crate::rds_iam_auth::apply_active_session_token(
+        &runtime,
+        None,
+        id,
+        &conn_name,
+        &mut conn.params,
+        false,
+    );
     Ok(conn)
 }
 

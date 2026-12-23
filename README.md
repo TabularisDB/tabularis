@@ -469,8 +469,12 @@ Once connected, your AI agent can:
 | `describe_table`   | Get full schema: columns, indexes, foreign keys           |
 | `run_query`        | Run SQL under the connection’s permissions and MCP safety settings |
 | `explain_query`    | Get the estimated plan of a read query without running it |
+| `fetch_result_page` | Read another page of a paged `run_query` result          |
+| `close_result`     | Release a paged result before it expires                  |
 
 Every tool accepts an optional `output_format` argument. JSON is the default, preserving the existing response format for all clients. You can choose JSON or [TOON](https://toonformat.dev/) as the default under **Settings → MCP Server Integration**; a tool call's `output_format` argument overrides that preference. TOON is especially compact for tabular query results passed to an LLM. MCP transport remains JSON-RPC in either mode; only the text inside the tool result changes.
+
+To read a large result in pages, pass `page_size` (up to 1,000) to `run_query`. The query runs once and up to `limit` rows (100 by default, at most 10,000 with paging) stay in the memory of the MCP server; if they don't fit on one page, the reply has a `handle` for `fetch_result_page`. `end_of_results` marks the real end, while `truncated_by` says that rows are missing: `limit`, `snapshot_size` (16 MB) or `driver`. A page holds at most 256 KB of text, and a row that is larger on its own is listed under `skipped_rows`. Results are released after 15 minutes, on `close_result`, when newer ones need the room, and when the client disconnects. Access to the connection is checked again on every page, and a change to its parameters or to the approval mode that applies to it releases the result. Paging works for reads only.
 
 #### Example prompts
 

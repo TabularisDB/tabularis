@@ -2,6 +2,7 @@ import type {ConnectionTestProgressPayload} from '@/utils/connectionTest';
 import type {BatchStatementResult} from '@/types/editor';
 import type {AuthorizationLevel, TableTransferStatus} from './contract';
 import type {SshAskpassRequest} from '@/types/askpass';
+import type {IamMfaRequest} from '@/types/iamMfa';
 import type {RequestId} from './errors';
 import type {AiActivityEvent, PendingApproval} from '@/types/ai';
 import type {TeamShareStatus, TeamShareSyncReport} from '@/utils/teamShare';
@@ -96,6 +97,8 @@ export interface EventMap {
     export_progress: EventDefinition<{connection_id: string; rows_processed: number}, 'database'>;
     'ssh-askpass://request': EventDefinition<SshAskpassRequest, 'sensitive'>;
     'ssh-askpass://dismiss': EventDefinition<number, 'sensitive'>;
+    'iam-mfa://request': EventDefinition<IamMfaRequest, 'sensitive'>;
+    'iam-mfa://dismiss': EventDefinition<number, 'sensitive'>;
     'ai://pending_approval': EventDefinition<PendingApproval, 'sensitive'>;
     'ai://activity': EventDefinition<AiActivityEvent, 'sensitive'>;
     'theme-catalog-changed': EventDefinition<null, 'session'>;
@@ -157,6 +160,8 @@ export const EVENT_AUTHORIZATION = {
     export_progress: 'database',
     'ssh-askpass://request': 'sensitive',
     'ssh-askpass://dismiss': 'sensitive',
+    'iam-mfa://request': 'sensitive',
+    'iam-mfa://dismiss': 'sensitive',
     'ai://pending_approval': 'sensitive',
     'ai://activity': 'sensitive',
     'theme-catalog-changed': 'session',

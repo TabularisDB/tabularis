@@ -1009,6 +1009,34 @@
     "formatter_linesBetweenQueriesDesc": "Anzahl der Leerzeilen zwischen separaten SQL-Anweisungen.",
     "formatter_denseOperators": "Kompakte Operatoren",
     "formatter_denseOperatorsDesc": "Leerzeichen um Operatoren entfernen (z.B. a=1 statt a = 1).",
+    "formatter_preset": "Stilvorlage",
+    "formatter_presetDesc": "Wendet eine benannte Formatierungsvorlage an. Einzelne Optionen darunter überschreiben sie.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Kompakt",
+    "formatter_presetVerbose": "Ausführlich",
+    "formatter_preview": "Vorschau",
+    "formatter_postActions": "Aktionen nach der Formatierung",
+    "formatter_postActionsDesc": "Optionale Transformationen nach dem Formatieren. Alle Aktionen sind standardmäßig deaktiviert.",
+    "formatter_insertSemicolons": "Fehlende Semikolons einfügen",
+    "formatter_insertSemicolonsDesc": "Fügt Anweisungen, die noch nicht mit einem Semikolon enden, eines hinzu.",
+    "formatter_qualifyIdentifiers": "Bezeichner qualifizieren",
+    "formatter_qualifyIdentifiersDesc": "Stellt unqualifizierten Spaltennamen den Tabellennamen oder Alias voran, wenn Schemametadaten verfügbar sind.",
+    "formatter_expandStar": "SELECT * erweitern",
+    "formatter_expandStarDesc": "Ersetzt SELECT * durch explizite Spaltennamen, wenn Schemametadaten verfügbar sind.",
+    "formatter_exportStyle": "JSON exportieren",
+    "formatter_importStyle": "JSON importieren",
+    "formatter_styleShare": "Stil teilen",
+    "formatter_styleShareDesc": "Exportiere oder importiere deinen SQL-Formatierungsstil als lokale JSON-Datei.",
+    "formatter_styleImported": "SQL-Formatierungsstil importiert.",
+    "formatter_styleImportError": "Import des SQL-Formatierungsstils fehlgeschlagen: {{error}}",
+    "formatter_styleExportError": "Export des SQL-Formatierungsstils fehlgeschlagen: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Ungültige JSON-Syntax",
+    "formatter_styleImportErr_notAnObject": "Stil-JSON muss ein Objekt sein",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Nicht unterstützte Schemaversion: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Unbekannte Vorlage: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Fehlendes oder ungültiges Optionsobjekt",
+    "formatter_styleImportErr_invalidPostActions": "Ungültiges Nachbearbeitungs-Objekt",
+    "formatter_styleImportErr_invalidField": "Ungültiger Wert für „{{field}}“",
     "autocomplete_title": "Autovervollständigung",
     "autocomplete_keywordCase": "Schlüsselwort-Schreibweise",
     "autocomplete_keywordCaseDesc": "Groß-/Kleinschreibung von SQL-Schlüsselwörtern, die durch die Autovervollständigung eingefügt werden.",
@@ -1122,7 +1150,13 @@
       "removeProvider": "{{provider}} entfernen",
       "removingProvider": "Anbieter wird entfernt…",
       "noExternalProviders": "Keine externen Anbieter verfügbar.",
-      "activeProviderRemoved": "Der aktive Anbieter wurde entfernt. KI wurde deaktiviert. Aktiviere KI und wähle einen anderen Anbieter, um fortzufahren."
+      "activeProviderRemoved": "Der aktive Anbieter wurde entfernt. KI wurde deaktiviert. Aktiviere KI und wähle einen anderen Anbieter, um fortzufahren.",
+      "connectionAccess": "Gespeicherte Verbindung",
+      "connection": "{{provider}}-Verbindung",
+      "connectionPlaceholder": "Verbindung auswählen",
+      "connectionHelp": "KI-Anfragen verwenden die mit dieser Verbindung gespeicherten Zugangsdaten.",
+      "noConnections": "Erstellen Sie zuerst eine {{provider}}-Verbindung.",
+      "connectionNotReady": "Diese Verbindung hat noch keine KI-Zugangsdaten. Fügen Sie sie in der Verbindung hinzu und wählen Sie sie erneut aus."
     },
     "updates": "Updates",
     "openSourceLibraries": "Open-Source-Bibliotheken",
@@ -1838,7 +1872,14 @@
     "defaultDatabase": "Standarddatenbank",
     "defaultDatabaseHint": "Neue Abfrage-Tabs verwenden diese Datenbank. Wenn Sie sie aus der Auswahl entfernen, wird die nächste ausgewählte Datenbank zum Standard.",
     "selectDatabasesHint": "Die Datenbanken auswählen, die diese Verbindung enthalten soll.",
-    "loadDatabasesHint": "Auf „Datenbanken laden“ klicken, um die verfügbaren Datenbanken abzurufen."
+    "loadDatabasesHint": "Auf „Datenbanken laden“ klicken, um die verfügbaren Datenbanken abzurufen.",
+    "iamAutoGenerateToken": "Token automatisch per AWS CLI erzeugen",
+    "iamAutoGenerateTokenHint": "Führt beim Verbinden `aws rds generate-db-auth-token` aus und hält das Token nur im Arbeitsspeicher (niemals im Schlüsselbund).",
+    "iamPromptMfa": "Beim Verbinden nach MFA-/OTP-Code fragen",
+    "iamPromptMfaHint": "Öffnet beim Verbinden eine Eingabe und übergibt den Code per stdin an die AWS CLI.",
+    "iamAutoTokenActiveHint": "Das Passwort wird beim Verbinden automatisch über die AWS CLI (`aws rds generate-db-auth-token`) erzeugt.",
+    "iamAutoTokenActiveMfaHint": "Das Passwort wird beim Verbinden automatisch über die AWS CLI erzeugt (MFA-Code wird abgefragt).",
+    "configureIamAuth": "IAM konfigurieren"
   },
   "sshConnections": {
     "title": "SSH-Verbindungen",
@@ -2490,6 +2531,8 @@
     "paramValuePlaceholder": "Wert (z. B. 'Text' oder 123)",
     "failedCreateRow": "Erstellen einer neuen Zeile fehlgeschlagen: ",
     "failedProcessInsertions": "Verarbeitung von Einfügungen fehlgeschlagen: ",
+    "joinEditsKept": "Einige Änderungen wurden nicht gespeichert und bleiben ausstehend: Ihre Tabelle kann nicht mehr beschrieben werden (die Struktur hat sich geändert oder konnte nicht gelesen werden).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" wurde in derselben Zeile auf unterschiedliche Werte geändert (die Tabelle kommt mehrfach im Ergebnis vor). Ändern Sie es nur an einer Stelle.",
     "fieldRequired": "Dieses Feld ist erforderlich",
     "newNotebook": "Neues Notebook",
     "openSqlFile": "SQL-Datei öffnen…",
@@ -3090,7 +3133,12 @@
       "emptyPickHint": "Keine Spalte hat einen Koordinatennamen. Wählen Sie oben je eine Spalte für jede Achse.",
       "emptyNoPointsTitle": "Keine gültigen Koordinaten",
       "emptyNoPointsHint": "Jede geprüfte Zeile hat einen leeren, nicht numerischen oder ungültigen Wert (Breitengrad -90 bis 90, Längengrad -180 bis 180). Prüfen Sie, ob die beiden Spalten vertauscht sind.",
-      "loadFailed": "Die Karte konnte nicht geladen werden"
+      "loadFailed": "Die Karte konnte nicht geladen werden",
+      "exportGeoJson": "GeoJSON exportieren",
+      "exportFeatures": "Zu speichernde Punkte: {{count}}",
+      "exportProperties": "Eigenschaften",
+      "exportPropertiesHint": "Wähle die Spalten, die mit jedem Punkt gespeichert werden. Maskierte Spalten werden nicht aufgeführt.",
+      "exportFailed": "Die Datei konnte nicht gespeichert werden: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Ergebnisansicht",
@@ -4189,6 +4237,11 @@
         "start": "Verbindung zur Datenbank wird hergestellt",
         "ok": "Datenbankverbindung hergestellt",
         "error": "Datenbankverbindung fehlgeschlagen"
+      },
+      "iamToken": {
+        "start": "AWS-RDS-IAM-Auth-Token wird erzeugt",
+        "ok": "AWS-RDS-IAM-Auth-Token bereit",
+        "error": "AWS-RDS-IAM-Auth-Token konnte nicht erzeugt werden"
       }
     },
     "title": "Protokoll des Verbindungstests",
@@ -4580,5 +4633,13 @@
       "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
       "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
+  },
+  "iamMfa": {
+    "title": "AWS-MFA-Authentifizierung",
+    "description": "Gib den MFA-/TOTP-Code aus deiner Authenticator-App ein, um ein temporäres AWS-RDS-Auth-Token zu erzeugen.",
+    "codeLabel": "MFA-/OTP-Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Wird an den Tabularis-Host gesendet und per stdin an die AWS CLI übergeben. Niemals gespeichert.",
+    "submit": "Authentifizieren"
   }
 }

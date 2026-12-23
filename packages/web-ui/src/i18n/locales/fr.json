@@ -1045,6 +1045,34 @@
     "formatter_linesBetweenQueriesDesc": "Nombre de lignes vides entre les instructions SQL séparées.",
     "formatter_denseOperators": "Opérateurs compacts",
     "formatter_denseOperatorsDesc": "Supprimer les espaces autour des opérateurs (ex. a=1 au lieu de a = 1).",
+    "formatter_preset": "Style prédéfini",
+    "formatter_presetDesc": "Applique un style de formatage nommé. Modifier les options individuelles ci-dessous le remplace.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Compact",
+    "formatter_presetVerbose": "Détaillé",
+    "formatter_preview": "Aperçu",
+    "formatter_postActions": "Actions post-formatage",
+    "formatter_postActionsDesc": "Transformations facultatives appliquées après le formatage. Toutes sont désactivées par défaut.",
+    "formatter_insertSemicolons": "Insérer les points-virgules manquants",
+    "formatter_insertSemicolonsDesc": "Ajoute un point-virgule aux instructions qui ne se terminent pas déjà par un.",
+    "formatter_qualifyIdentifiers": "Qualifier les identifiants",
+    "formatter_qualifyIdentifiersDesc": "Préfixe les noms de colonnes nus avec le nom ou l'alias de table lorsque les métadonnées de schéma sont disponibles.",
+    "formatter_expandStar": "Développer SELECT *",
+    "formatter_expandStarDesc": "Remplace SELECT * par les noms de colonnes explicites lorsque les métadonnées de schéma sont disponibles.",
+    "formatter_exportStyle": "Exporter JSON",
+    "formatter_importStyle": "Importer JSON",
+    "formatter_styleShare": "Partager le style",
+    "formatter_styleShareDesc": "Exportez ou importez votre style de formatage SQL sous forme de fichier JSON local.",
+    "formatter_styleImported": "Style de formatage SQL importé.",
+    "formatter_styleImportError": "Échec de l'importation du style de formatage SQL : {{error}}",
+    "formatter_styleExportError": "Échec de l'exportation du style de formatage SQL : {{error}}",
+    "formatter_styleImportErr_invalidJson": "Syntaxe JSON invalide",
+    "formatter_styleImportErr_notAnObject": "Le JSON de style doit être un objet",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Version de schéma non prise en charge : {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Préréglage inconnu : {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Objet d'options manquant ou invalide",
+    "formatter_styleImportErr_invalidPostActions": "Objet d'actions post-formatage invalide",
+    "formatter_styleImportErr_invalidField": "Valeur invalide pour « {{field}} »",
     "autocomplete_title": "Autocomplétion",
     "autocomplete_keywordCase": "Casse des mots-clés",
     "autocomplete_keywordCaseDesc": "Casse des mots-clés SQL insérés par l’autocomplétion.",
@@ -1183,7 +1211,13 @@
       "removeProvider": "Supprimer {{provider}}",
       "removingProvider": "Suppression du fournisseur…",
       "noExternalProviders": "Aucun fournisseur externe disponible.",
-      "activeProviderRemoved": "Le fournisseur actif a été supprimé. L’IA a été désactivée. Activez l’IA et sélectionnez un autre fournisseur pour continuer."
+      "activeProviderRemoved": "Le fournisseur actif a été supprimé. L’IA a été désactivée. Activez l’IA et sélectionnez un autre fournisseur pour continuer.",
+      "connectionAccess": "Connexion enregistrée",
+      "connection": "Connexion {{provider}}",
+      "connectionPlaceholder": "Choisissez une connexion",
+      "connectionHelp": "Les requêtes IA utilisent les identifiants enregistrés avec cette connexion.",
+      "noConnections": "Créez d’abord une connexion {{provider}}.",
+      "connectionNotReady": "Cette connexion n’a pas encore d’identifiants IA. Ajoutez-les depuis la connexion, puis sélectionnez-la à nouveau."
     },
     "updates": "Mises à jour",
     "openSourceLibraries": "Bibliothèques open source",
@@ -1907,7 +1941,14 @@
     "defaultDatabase": "Base de données par défaut",
     "defaultDatabaseHint": "Les nouveaux onglets de requête utilisent cette base de données. Si vous la retirez de la sélection, la suivante devient la base par défaut.",
     "selectDatabasesHint": "Sélectionnez les bases de données à inclure dans cette connexion.",
-    "loadDatabasesHint": "Cliquez sur Charger les bases de données pour récupérer celles disponibles."
+    "loadDatabasesHint": "Cliquez sur Charger les bases de données pour récupérer celles disponibles.",
+    "iamAutoGenerateToken": "Générer automatiquement le jeton via AWS CLI",
+    "iamAutoGenerateTokenHint": "Exécute `aws rds generate-db-auth-token` à la connexion et conserve le jeton uniquement en mémoire (jamais dans le trousseau).",
+    "iamPromptMfa": "Demander le code MFA / OTP à la connexion",
+    "iamPromptMfaHint": "Affiche une boîte de dialogue à la connexion et transmet le code à AWS CLI via stdin.",
+    "iamAutoTokenActiveHint": "Le mot de passe est généré automatiquement via AWS CLI (`aws rds generate-db-auth-token`) à la connexion.",
+    "iamAutoTokenActiveMfaHint": "Le mot de passe est généré automatiquement via AWS CLI à la connexion (un code MFA sera demandé).",
+    "configureIamAuth": "Configurer IAM"
   },
   "sshConnections": {
     "title": "Connexions SSH",
@@ -2562,6 +2603,8 @@
     "paramValuePlaceholder": "Valeur (ex. 'texte' ou 123)",
     "failedCreateRow": "Échec de création de la nouvelle ligne : ",
     "failedProcessInsertions": "Échec du traitement des insertions : ",
+    "joinEditsKept": "Certaines modifications n'ont pas été enregistrées et restent en attente : leur table n'est plus modifiable (sa structure a changé ou n'a pas pu être lue).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" est modifié avec des valeurs différentes dans la même ligne (la table apparaît plusieurs fois dans le résultat). Modifiez-le à un seul endroit.",
     "statementNotExplainable": "Ce type d’instruction ne peut pas être analysé avec EXPLAIN.",
     "fieldRequired": "Ce champ est requis",
     "newNotebook": "Nouveau notebook",
@@ -3164,7 +3207,12 @@
       "emptyPickHint": "Aucune colonne n'a un nom de coordonnée. Choisissez-en une pour chaque axe ci-dessus.",
       "emptyNoPointsTitle": "Aucune coordonnée valide",
       "emptyNoPointsHint": "Chaque ligne vérifiée a une valeur vide, non numérique ou hors plage (latitude de -90 à 90, longitude de -180 à 180). Vérifiez que les deux colonnes ne sont pas inversées.",
-      "loadFailed": "La carte n'a pas pu être chargée"
+      "loadFailed": "La carte n'a pas pu être chargée",
+      "exportGeoJson": "Exporter en GeoJSON",
+      "exportFeatures": "Points à enregistrer : {{count}}",
+      "exportProperties": "Propriétés",
+      "exportPropertiesHint": "Choisissez les colonnes à enregistrer avec chaque point. Les colonnes masquées ne sont pas proposées.",
+      "exportFailed": "Impossible d'enregistrer le fichier : {{error}}"
     },
     "resultChart": {
       "viewLabel": "Vue du résultat",
@@ -4299,6 +4347,11 @@
         "start": "Connexion à la base de données",
         "ok": "Connexion à la base de données établie",
         "error": "Échec de la connexion à la base de données"
+      },
+      "iamToken": {
+        "start": "Génération du jeton d'authentification AWS RDS IAM",
+        "ok": "Jeton AWS RDS IAM prêt",
+        "error": "Échec de la génération du jeton AWS RDS IAM"
       }
     },
     "title": "Journal du test de connexion",
@@ -4711,5 +4764,13 @@
       "insufficientPrivilegesNotice": "Les métadonnées de chaîne de blocage sont indisponibles avec les privilèges actuels.",
       "unavailableNotice": "Les métadonnées de chaîne de blocage sont actuellement indisponibles sur ce serveur."
     }
+  },
+  "iamMfa": {
+    "title": "Authentification AWS MFA",
+    "description": "Saisissez le code MFA / TOTP de votre application d'authentification pour générer un jeton temporaire AWS RDS.",
+    "codeLabel": "Code MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Envoyé à l'hôte Tabularis et transmis à AWS CLI via stdin. Jamais enregistré.",
+    "submit": "S'authentifier"
   }
 }

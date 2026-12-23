@@ -1,5 +1,6 @@
 import type {QueryResult} from '@/types/editor';
 import {isNumericValue, remapColumn} from '@/utils/resultChart';
+import {hasUnloadedRows} from '@/utils/resultExport';
 
 /** Most loaded rows the map looks at; the map says so when it applies (#1863). */
 export const MAX_MAP_ROWS = 2000;
@@ -144,7 +145,7 @@ export interface ResultMapData {
     loaded: number;
     /** True when `MAX_MAP_ROWS` cut the loaded rows. */
     capped: boolean;
-    /** True when the server has rows that were not loaded. */
+    /** True when the query has rows that are not in the loaded page. */
     hasMore: boolean;
 }
 
@@ -190,7 +191,7 @@ export function buildResultMap(
         examined,
         loaded,
         capped: loaded > maxRows,
-        hasMore: !!result.pagination?.has_more || !!result.truncated,
+        hasMore: hasUnloadedRows(result),
     };
 }
 

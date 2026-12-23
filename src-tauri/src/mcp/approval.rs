@@ -10,7 +10,7 @@ use crate::heartbeat;
 use crate::models::{McpApprovalMode, SavedConnection};
 use serde_json::Value;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QueryApproval {
     Required,
     ProtectedRead,
