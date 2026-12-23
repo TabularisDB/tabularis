@@ -115,11 +115,11 @@ function isName(token: SqlToken | undefined): token is SqlToken {
     return token?.kind === 'ident' || token?.kind === 'word';
 }
 
-/** A `JOIN` word, not the `LEFT(...)` / `RIGHT(...)` functions. */
+/** A `JOIN` word, not the `LEFT(...)` / `RIGHT(...)` functions; `JOIN (subquery)` is one. */
 function isJoinWord(tokens: readonly SqlToken[], idx: number): boolean {
-    return (
-        isWord(tokens[idx]) && JOIN_WORDS.has(tokens[idx].upper) && !isSymbol(tokens[idx + 1], '(')
-    );
+    const token = tokens[idx];
+    if (!isWord(token) || !JOIN_WORDS.has(token.upper)) return false;
+    return !isWord(token, 'LEFT', 'RIGHT') || !isSymbol(tokens[idx + 1], '(');
 }
 
 function endsClause(token: SqlToken, depth: number): boolean {

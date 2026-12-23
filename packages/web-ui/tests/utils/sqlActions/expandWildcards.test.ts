@@ -114,6 +114,8 @@ describe('expandWildcards', () => {
             const unchanged = [
                 'WITH users AS (SELECT 1 AS n) SELECT * FROM users',
                 'SELECT * FROM (SELECT id FROM users) t',
+                'SELECT * FROM users u JOIN (SELECT id FROM orders) o ON o.id = u.id',
+                'SELECT * FROM users u LEFT JOIN (SELECT id FROM orders) o ON o.id = u.id',
                 'SELECT * FROM users NATURAL JOIN orders',
                 'SELECT * FROM users JOIN orders USING (id)',
                 'SELECT x.* FROM users u',
