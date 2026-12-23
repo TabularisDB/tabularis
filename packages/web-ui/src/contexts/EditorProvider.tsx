@@ -56,6 +56,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     const [activeTabIds, setActiveTabIds] = useState<Record<string, string>>({});
     const [isLoading, setIsLoading] = useState(true);
     const loadedConnectionIdRef = useRef<string | null>(null);
+    const [loadedConnectionId, setLoadedConnectionId] = useState<string | null>(null);
     const recentTabs = useRef<Record<string, string[]>>({});
     const previewTabs = useRef<Record<string, string | null>>({});
     const historySnapshot = useRef<{
@@ -207,6 +208,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         let cancelled = false;
         // Invalidate synchronously before the persistence effect sees this connection.
         loadedConnectionIdRef.current = null;
+        setLoadedConnectionId(null);
         if (!activeConnectionId) {
             setTabs([]);
             setIsLoading(false);
@@ -218,6 +220,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         // results of every tab whenever the user switches connections (#292).
         if (tabsRef.current.some((t) => t.connectionId === activeConnectionId)) {
             loadedConnectionIdRef.current = activeConnectionId;
+            setLoadedConnectionId(activeConnectionId);
             setIsLoading(false);
             return;
         }
@@ -295,6 +298,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             } finally {
                 if (!cancelled) {
                     loadedConnectionIdRef.current = activeConnectionId;
+                    setLoadedConnectionId(activeConnectionId);
                     setIsLoading(false);
                 }
             }
@@ -338,6 +342,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     }, [client, tabs, activeTabIds, activeConnectionId, isLoading]);
 
     const activeTabId = activeConnectionId ? activeTabIds[activeConnectionId] || null : null;
+    const tabsLoaded = activeConnectionId !== null && loadedConnectionId === activeConnectionId;
 
     const setActiveTabId = useCallback(
         (id: string, options?: {preview?: boolean}) => {
@@ -748,6 +753,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             updateResultEntry,
             setActiveTabId,
             getRecentTabIds,
+            tabsLoaded,
             reopenClosedTab,
             canReopenClosedTab,
             getSchema,
@@ -766,6 +772,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             updateResultEntry,
             setActiveTabId,
             getRecentTabIds,
+            tabsLoaded,
             reopenClosedTab,
             canReopenClosedTab,
             getSchema,
