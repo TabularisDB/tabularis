@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Make a small Christmas donation to Tabularis",
     "connections": "Connections",
     "settings": "Settings",
     "savedQueries": "Saved Queries",
@@ -911,6 +912,8 @@
     "rowEditorFollowSelection": "Row editor follows selection",
     "rowEditorFollowSelectionDesc": "When the row editor sidebar is open, automatically update it to show the newly selected row.",
     "sidebarSection": "Sidebar",
+    "christmasMode": "Christmas mode",
+    "christmasModeDesc": "Show a Santa hat on the logo and a link to the Christmas page.",
     "groupSidebarConnectionsByFolder": "Group open connections by folder",
     "groupSidebarConnectionsByFolderDesc": "Show open connections in the sidebar inside their connection folders instead of a flat list.",
     "cellDoubleClickAction": "Cell double-click action",

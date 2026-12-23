@@ -224,6 +224,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "크리스마스를 맞아 Tabularis에 작은 기부를 해 주세요",
     "connections": "연결",
     "settings": "설정",
     "savedQueries": "저장된 쿼리",
@@ -830,6 +831,8 @@
     "rowEditorFollowSelection": "행 편집기가 선택을 따라감",
     "rowEditorFollowSelectionDesc": "행 편집기 사이드바가 열려 있을 때 새로 선택한 행을 자동으로 표시합니다.",
     "sidebarSection": "사이드바",
+    "christmasMode": "크리스마스 모드",
+    "christmasModeDesc": "로고에 산타 모자를 씌우고 크리스마스 페이지 링크를 표시합니다.",
     "groupSidebarConnectionsByFolder": "열린 연결을 폴더별로 묶기",
     "groupSidebarConnectionsByFolderDesc": "사이드바에서 열린 연결을 단일 목록 대신 연결 폴더별로 표시합니다.",
     "cellDoubleClickAction": "셀 더블클릭 동작",

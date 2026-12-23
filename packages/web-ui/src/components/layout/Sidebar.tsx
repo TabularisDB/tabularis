@@ -22,6 +22,7 @@ import {SlotAnchor} from '@/components/ui/SlotAnchor';
 
 // Sub-components
 import {NavItem} from './sidebar/NavItem';
+import {HolidaySupport} from './sidebar/HolidaySupport';
 import {AvailableUpdateButton} from './sidebar/AvailableUpdateButton';
 import {RailIndicator} from './sidebar/RailIndicator';
 import {OpenConnectionItem} from './sidebar/OpenConnectionItem';
@@ -59,7 +60,7 @@ export const Sidebar = () => {
     const {currentTheme} = useTheme();
     const isDarkTheme = !currentTheme?.id?.includes('-light');
     const {activeConnectionId, activeDriver, connections, connectionGroups} = useDatabase();
-    const {settings} = useSettings();
+    const {settings, isLoading: settingsLoading} = useSettings();
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -336,10 +337,11 @@ export const Sidebar = () => {
         <div className="flex h-full">
             {/* Primary Navigation Bar (Narrow) */}
             <aside className="w-16 bg-elevated border-r border-default flex flex-col items-center py-4 z-20">
-                <div className="mb-8" title="tabularis">
+                <div className="relative mb-8">
                     <img
                         src={webPath('/logo.svg')}
                         alt="tabularis"
+                        title="tabularis"
                         className="w-12 h-12 p-1.5 rounded-2xl mx-auto mb-4 shadow-lg shadow-accent-primary/30"
                         style={{
                             backgroundColor: isDarkTheme
@@ -347,6 +349,7 @@ export const Sidebar = () => {
                                 : currentTheme?.colors?.bg?.elevated || '#f8fafc',
                         }}
                     />
+                    {!settingsLoading && settings.christmasMode !== false && <HolidaySupport />}
                 </div>
 
                 <nav className="flex-1 w-full flex flex-col items-center">
