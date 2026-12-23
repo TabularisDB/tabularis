@@ -283,23 +283,38 @@ describe('cellValueFilter', () => {
         const added = '"status" = \'active\'';
 
         it('returns the added clause when there is no existing one', () => {
-            expect(combineFilterClauses(undefined, added)).toBe(added);
-            expect(combineFilterClauses(null, added)).toBe(added);
-            expect(combineFilterClauses('', added)).toBe(added);
+            expect(combineFilterClauses(undefined, added, 'postgres')).toBe(added);
+            expect(combineFilterClauses(null, added, 'postgres')).toBe(added);
+            expect(combineFilterClauses('', added, 'postgres')).toBe(added);
         });
 
         it('treats whitespace-only existing clauses as empty', () => {
-            expect(combineFilterClauses('   ', added)).toBe(added);
+            expect(combineFilterClauses('   ', added, 'postgres')).toBe(added);
         });
 
         it('ANDs and parenthesises an existing clause', () => {
-            expect(combineFilterClauses(`"a" = 1 OR "b" = 2`, added)).toBe(
+            expect(combineFilterClauses(`"a" = 1 OR "b" = 2`, added, 'postgres')).toBe(
                 `("a" = 1 OR "b" = 2) AND ${added}`,
             );
         });
 
+        it('ends a trailing line comment before the added clause', () => {
+            const capabilities = {
+                sql_dialect: 'mysql',
+                identifier_quote: '`',
+            } as DriverCapabilities;
+            expect(combineFilterClauses('`a` = 1 -- note', added, capabilities)).toBe(
+                `(\`a\` = 1 -- note\n) AND ${added}`,
+            );
+            expect(combineFilterClauses('"a" = 1 --note', added, 'sqlite')).toBe(
+                `("a" = 1 --note\n) AND ${added}`,
+            );
+        });
+
         it('trims the existing clause', () => {
-            expect(combineFilterClauses('  "a" = 1  ', added)).toBe(`("a" = 1) AND ${added}`);
+            expect(combineFilterClauses('  "a" = 1  ', added, 'postgres')).toBe(
+                `("a" = 1) AND ${added}`,
+            );
         });
     });
 

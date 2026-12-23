@@ -5,6 +5,7 @@ import {buildLiteralLikeClause} from './filterBar';
 import {getDateInputMode} from './dateInput';
 import {isGeometricType} from './geometry';
 import {isTextColumn} from './text';
+import {breakTrailingLineComment} from './sqlSyntax';
 
 export type CellValueFilterOperator =
     | '='
@@ -128,10 +129,14 @@ export function buildCellValueFilterClause(
  * existing clause is parenthesised so a filter that already contains OR keeps
  * its meaning when AND-ed with the new condition.
  */
-export function combineFilterClauses(existing: string | undefined | null, added: string): string {
+export function combineFilterClauses(
+    existing: string | undefined | null,
+    added: string,
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): string {
     const trimmed = existing?.trim();
     if (!trimmed) return added;
-    return `(${trimmed}) AND ${added}`;
+    return `(${breakTrailingLineComment(trimmed, driver)}) AND ${added}`;
 }
 
 /**
