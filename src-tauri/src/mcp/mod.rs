@@ -23,6 +23,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 
 pub(crate) mod approval;
+mod background_queries;
 mod connection_access;
 mod cooldown;
 mod database_scope;
@@ -55,6 +56,7 @@ mod tests;
 const APPROVAL_POLL_INTERVAL_MS: u64 = 500;
 
 /// Async-friendly mirror of the data we want to record on every tool call.
+#[derive(Clone)]
 struct CallAudit {
     tool: String,
     connection_id: Option<String>,
@@ -68,6 +70,9 @@ struct CallAudit {
     approval_id: Option<String>,
     preview_sql: Option<String>,
     preview_stale: Option<bool>,
+    /// Leave the call out of the activity log: a background query is logged
+    /// when it ends, and asking how it is doing is not worth an entry.
+    unlogged: bool,
 }
 
 impl CallAudit {
@@ -85,6 +90,19 @@ impl CallAudit {
             approval_id: None,
             preview_sql: None,
             preview_stale: None,
+            unlogged: false,
+        }
+    }
+
+    fn set_failed(&mut self, error: &str) {
+        // Inner code may have already set a more specific status (e.g.
+        // blocked_readonly, denied, timeout). Only fall back to "error"
+        // when nothing was set.
+        if self.status == "success" {
+            self.status = "error".to_string();
+        }
+        if self.error.is_none() {
+            self.error = Some(error.to_string());
         }
     }
 }
@@ -720,6 +738,7 @@ pub async fn run_mcp_server() {
         }
     }
 
+    background_queries::stop_all().await;
     result_pages::release_all();
     eprintln!("[MCP] Shutting down, stopping tunnels");
     termination::stop_tunnels();
@@ -776,7 +795,9 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
 }
 
 fn handle_initialize(params: Option<Value>) -> Result<Value, JsonRpcError> {
-    // A new session starts without the handles of the one before it.
+    // A new session starts without the queries and handles of the one before
+    // it. The queries first, so that none of them leaves a result behind.
+    background_queries::forget_all();
     result_pages::release_all();
 
     // Capture client name for the audit log session metadata. Best-effort:
@@ -972,6 +993,7 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
             }),
         },
     ];
+    tools.extend(background_queries::tools(default_output_format));
     tools.extend(result_pages::tools(default_output_format));
 
     Ok(json!({
@@ -980,21 +1002,14 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
 }
 
 async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> {
-    let start = std::time::Instant::now();
     let trusted_config = config::load_trusted_config_from_disk();
     let app_config = trusted_config.as_ref().cloned().unwrap_or_default();
-    let audit_enabled = app_config
-        .ai_audit_enabled
-        .unwrap_or(DEFAULT_AI_AUDIT_ENABLED);
-    let max_entries = app_config
-        .ai_audit_max_entries
-        .unwrap_or(DEFAULT_AI_AUDIT_MAX_ENTRIES) as usize;
     let gap_minutes = app_config
         .ai_session_gap_minutes
         .unwrap_or(DEFAULT_AI_SESSION_GAP_MINUTES);
 
     let session_id = ai_activity::compute_or_rotate_session_id(gap_minutes);
-    let client_hint = ai_activity::get_client_hint();
+    let activity = ActivityLog::new(&app_config, &session_id);
 
     let params_value = match params {
         Some(p) => p,
@@ -1004,12 +1019,9 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
                 message: "Missing params".to_string(),
                 data: None,
             };
-            if audit_enabled {
-                let mut audit = CallAudit::for_tool("unknown");
-                audit.status = "error".to_string();
-                audit.error = Some(err.message.clone());
-                emit_audit(&session_id, &client_hint, &audit, start, max_entries);
-            }
+            let mut audit = CallAudit::for_tool("unknown");
+            audit.set_failed(&err.message);
+            activity.write(&audit);
             return Err(err);
         }
     };
@@ -1029,60 +1041,63 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
         }),
     };
 
-    match &result {
-        Ok(_) => {
-            if audit.status == "success" {
-                audit.status = "success".to_string();
-            }
-        }
-        Err(e) => {
-            // Inner code may have already set a more specific status (e.g.
-            // blocked_readonly, denied, timeout). Only fall back to "error"
-            // when nothing was set.
-            if audit.status == "success" {
-                audit.status = "error".to_string();
-            }
-            if audit.error.is_none() {
-                audit.error = Some(e.message.clone());
-            }
-        }
+    if let Err(e) = &result {
+        audit.set_failed(&e.message);
     }
-
-    if audit_enabled {
-        emit_audit(&session_id, &client_hint, &audit, start, max_entries);
-    }
+    activity.write(&audit);
 
     result
 }
 
-fn emit_audit(
-    session_id: &str,
-    client_hint: &Option<String>,
-    audit: &CallAudit,
-    start: std::time::Instant,
+/// Where a tool call is recorded: the settings and the session it started in.
+struct ActivityLog {
+    enabled: bool,
     max_entries: usize,
-) {
-    let event = AiActivityEvent {
-        id: ai_activity::new_uuid(),
-        session_id: session_id.to_string(),
-        timestamp: ai_activity::now_iso8601(),
-        tool: audit.tool.clone(),
-        connection_id: audit.connection_id.clone(),
-        connection_name: audit.connection_name.clone(),
-        database: audit.database.clone(),
-        query: audit.query.clone(),
-        query_kind: audit.query_kind.clone(),
-        duration_ms: start.elapsed().as_millis() as u64,
-        status: audit.status.clone(),
-        rows: audit.rows,
-        error: audit.error.clone(),
-        client_hint: client_hint.clone(),
-        approval_id: audit.approval_id.clone(),
-        preview_sql: audit.preview_sql.clone(),
-        preview_stale: audit.preview_stale,
-    };
-    if let Err(e) = ai_activity::append_and_rotate(&event, max_entries) {
-        eprintln!("[MCP] Failed to write audit log: {}", e);
+    session_id: String,
+    client_hint: Option<String>,
+    start: std::time::Instant,
+}
+
+impl ActivityLog {
+    /// The call is timed from here.
+    fn new(config: &AppConfig, session_id: &str) -> Self {
+        Self {
+            enabled: config.ai_audit_enabled.unwrap_or(DEFAULT_AI_AUDIT_ENABLED),
+            max_entries: config
+                .ai_audit_max_entries
+                .unwrap_or(DEFAULT_AI_AUDIT_MAX_ENTRIES) as usize,
+            session_id: session_id.to_string(),
+            client_hint: ai_activity::get_client_hint(),
+            start: std::time::Instant::now(),
+        }
+    }
+
+    fn write(&self, audit: &CallAudit) {
+        if !self.enabled || audit.unlogged {
+            return;
+        }
+        let event = AiActivityEvent {
+            id: ai_activity::new_uuid(),
+            session_id: self.session_id.clone(),
+            timestamp: ai_activity::now_iso8601(),
+            tool: audit.tool.clone(),
+            connection_id: audit.connection_id.clone(),
+            connection_name: audit.connection_name.clone(),
+            database: audit.database.clone(),
+            query: audit.query.clone(),
+            query_kind: audit.query_kind.clone(),
+            duration_ms: self.start.elapsed().as_millis() as u64,
+            status: audit.status.clone(),
+            rows: audit.rows,
+            error: audit.error.clone(),
+            client_hint: self.client_hint.clone(),
+            approval_id: audit.approval_id.clone(),
+            preview_sql: audit.preview_sql.clone(),
+            preview_stale: audit.preview_stale,
+        };
+        if let Err(e) = ai_activity::append_and_rotate(&event, self.max_entries) {
+            eprintln!("[MCP] Failed to write audit log: {}", e);
+        }
     }
 }
 
@@ -1117,6 +1132,21 @@ async fn dispatch_tool(
             let args = require_args(args)?;
             let format = requested_output_format(Some(args), config)?;
             tool_run_query(args, config, session_id, audit, format).await
+        }
+        background_queries::START_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            background_queries::tool_start_query(args, config, session_id, audit, format).await
+        }
+        background_queries::STATUS_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            background_queries::tool_query_status(args, config, audit, format)
+        }
+        background_queries::CANCEL_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            background_queries::tool_cancel_query(args, config, audit, format).await
         }
         result_pages::FETCH_TOOL => {
             let args = require_args(args)?;
@@ -1615,6 +1645,8 @@ async fn approve_query(
 
         let approval_id = ai_approval::new_approval_id();
         audit.approval_id = Some(approval_id.clone());
+        // A background query can be cancelled while it waits here.
+        let _withdraw = ai_approval::WithdrawOnDrop::new(&approval_id);
 
         let pending = PendingApproval {
             id: approval_id.clone(),

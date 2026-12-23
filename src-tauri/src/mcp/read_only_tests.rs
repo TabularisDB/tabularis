@@ -534,13 +534,7 @@ async fn approval_preview_audit(plugin: &Plugin) {
         reviewed.await.unwrap();
         assert_eq!(run.audit.status, status, "{decision}");
 
-        emit_audit(
-            "audit-test",
-            &None,
-            &run.audit,
-            std::time::Instant::now(),
-            100,
-        );
+        ActivityLog::new(&config, "audit-test").write(&run.audit);
         let event = ai_activity::read_events(&ai_activity::EventFilter::default())
             .unwrap()
             .pop()

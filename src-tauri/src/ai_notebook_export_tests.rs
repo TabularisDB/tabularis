@@ -63,6 +63,22 @@ mod tests {
     }
 
     #[test]
+    fn background_queries_are_exported_too() {
+        let tmp = TempDir::new().unwrap();
+        for (id, tool) in [("1", "start_query"), ("2", "query_status")] {
+            let query = (tool == "start_query").then_some("SELECT 1");
+            append(
+                tmp.path(),
+                ev(id, "s", tool, "2026-04-24T10:00:00Z", query, "dev"),
+            );
+        }
+        let nb = export_session_in(tmp.path(), "s", None).unwrap();
+        let sql: Vec<_> = nb.cells.iter().filter(|c| c.cell_type == "sql").collect();
+        assert_eq!(sql.len(), 1);
+        assert_eq!(sql[0].content, "SELECT 1");
+    }
+
+    #[test]
     fn header_renders_started_ended_in_requested_timezone() {
         let tmp = TempDir::new().unwrap();
         append(
