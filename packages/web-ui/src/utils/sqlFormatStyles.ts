@@ -514,7 +514,7 @@ export function resolveSqlFormatOptions(
  * Optional `excludedCtes` carries enclosing-statement CTE names when formatting
  * a partial selection from a larger SQL buffer.
  */
-export function createCteScopeChecker(
+function createCteScopeChecker(
     sql: string,
     normDialect: DialectInput,
     protectedSpans: readonly NonCodeSpan[],

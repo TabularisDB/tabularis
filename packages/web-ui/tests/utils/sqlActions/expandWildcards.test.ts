@@ -155,6 +155,31 @@ describe('expandWildcards', () => {
             }
         });
 
+        it('leaves * alone over MATERIALIZED CTEs and CTEs with a comment before the body', () => {
+            const unchanged = [
+                'WITH users AS MATERIALIZED (SELECT 1 AS n) SELECT * FROM users',
+                'WITH x AS (SELECT 1), users AS NOT MATERIALIZED (SELECT 1 AS n) SELECT * FROM users',
+                'WITH users AS /* cached */ (SELECT 1 AS n) SELECT * FROM users',
+                'WITH users (n) AS -- one row\n(SELECT 1) SELECT * FROM users',
+            ];
+            for (const sql of unchanged) {
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'postgres')).toBe(sql);
+                expect(findWildcardTables(sql, 'postgres')).toEqual([]);
+            }
+        });
+
+        it('leaves * alone over a table the script creates before the statement', () => {
+            const sql = 'CREATE TEMPORARY TABLE users (n INT);\nSELECT * FROM users';
+            expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(sql);
+            expect(findWildcardTables(sql, 'mysql')).toEqual([]);
+            // Before the CREATE, and inside its own AS SELECT, the existing table is read.
+            const before =
+                'SELECT * FROM users;\nCREATE TEMPORARY TABLE IF NOT EXISTS users AS SELECT * FROM users';
+            expect(expandWildcards(before, {tableColumns: COLUMNS}, 'mysql')).toBe(
+                'SELECT id, email FROM users;\nCREATE TEMPORARY TABLE IF NOT EXISTS users AS SELECT id, email FROM users',
+            );
+        });
+
         it('only reads own entries of tableColumns', () => {
             for (const name of ['constructor', 'hasOwnProperty', 'toString', '__proto__']) {
                 const sql = `SELECT * FROM ${name}`;

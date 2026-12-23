@@ -2,7 +2,6 @@ import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {RelationRequest} from '@/utils/sqlDiagnostics';
 import {
     buildProtectedSpans,
-    createCteScopeChecker,
     effectiveIdentifierQuoteRules,
     formatIdentifierForSql,
     normalizeScanDialect,
@@ -11,6 +10,7 @@ import {
 } from '@/utils/sqlFormatStyles';
 import {splitStatements, type DialectInput, type QuoteRule} from '@/utils/sqlSplitter';
 import type {SqlSyntax} from '@/utils/sqlSyntax';
+import {createLocalTableChecker, type LocalTableChecker} from './scriptTables';
 import {applyTextEdits, isWithinRange, type SqlTextEdit, type TextRange} from './textEdits';
 import {findClosingParen, isSymbol, isWord, tokenName, tokenizeSql, type SqlToken} from './tokens';
 
@@ -279,7 +279,7 @@ function findWildcardSelects(
 interface ScanResult {
     selects: WildcardSelect[];
     rules: QuoteRule[];
-    isCteAtOffset: (name: string, offset: number) => boolean;
+    isLocalTable: LocalTableChecker;
 }
 
 /** What expanding one item needs besides the item itself. */
@@ -297,17 +297,13 @@ function scanWildcards(
     const normDialect = normalizeScanDialect(dialect);
     const rules = effectiveIdentifierQuoteRules(normDialect, context?.capabilities);
     const spans = buildProtectedSpans(sql, normDialect, rules);
-    const isCteAtOffset = createCteScopeChecker(
-        sql,
-        normDialect,
-        spans,
-        rules,
-        context?.excludedCtes,
-    );
-    const selects = splitStatements(sql, normDialect).flatMap(({range}) =>
-        findWildcardSelects(tokenizeSql(sql, range.start, range.end, spans, rules), rules),
-    );
-    return {selects, rules, isCteAtOffset};
+    const statements = splitStatements(sql, normDialect).map(({range}) => ({
+        range,
+        tokens: tokenizeSql(sql, range.start, range.end, spans, rules),
+    }));
+    const isLocalTable = createLocalTableChecker(statements, rules, context?.excludedCtes);
+    const selects = statements.flatMap(({tokens}) => findWildcardSelects(tokens, rules));
+    return {selects, rules, isLocalTable};
 }
 
 /** The metadata key of a table: `name`, or `schema.name` when it is qualified. */
@@ -327,8 +323,7 @@ function findLoadedColumns(
 
 function sourceColumns(source: WildcardSource, env: ExpandEnv): string[] | undefined {
     const {table, qualifier} = source;
-    if (!table || !qualifier) return undefined;
-    if (!table.schema && env.scan.isCteAtOffset(table.name, qualifier.start)) return undefined;
+    if (!table || !qualifier || env.scan.isLocalTable(table, qualifier.start)) return undefined;
     return findLoadedColumns(table, env.tableColumns);
 }
 
@@ -389,8 +384,8 @@ function expandBareItem(select: WildcardSelect, env: ExpandEnv): string | null {
 /**
  * Edits that replace `SELECT *` and `SELECT t.*` with column lists from
  * `context.tableColumns`. A bare `*` over several tables is qualified per table.
- * Items whose tables have no metadata, CTEs, derived tables and text inside
- * strings or comments are left unchanged.
+ * Items whose tables have no metadata, CTEs, tables the script creates, derived
+ * tables and text inside strings or comments are left unchanged.
  */
 export function findWildcardEdits(
     sql: string,
@@ -428,7 +423,7 @@ export function expandWildcards(
 
 /**
  * Tables whose columns `findWildcardEdits` needs for the `*` items in `range`
- * (the whole text when omitted). CTE names are left out.
+ * (the whole text when omitted). CTEs and tables the script creates are left out.
  */
 export function findWildcardTables(
     sql: string,
@@ -442,8 +437,7 @@ export function findWildcardTables(
     for (const select of scan.selects) {
         if (range && !select.items.some((item) => isWithinRange(item, range))) continue;
         for (const {table, qualifier} of select.sources) {
-            if (!table || !qualifier) continue;
-            if (!table.schema && scan.isCteAtOffset(table.name, qualifier.start)) continue;
+            if (!table || !qualifier || scan.isLocalTable(table, qualifier.start)) continue;
             tables.set(wildcardTableKey(table), table);
         }
     }
