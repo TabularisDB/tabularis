@@ -188,12 +188,24 @@ describe('statement checks', () => {
         expect(listed('SELECT * FROM orders AS `order source`', 'order source')).toBe(true);
         expect(listed('SELECT * FROM orders AS `order source`', 'order')).toBe(false);
         expect(listed('SELECT * FROM orders `it``s`', 'it`s')).toBe(true);
-        expect(listed('SELECT * FROM orders "my alias"', 'my alias')).toBe(true);
+        expect(listed('SELECT * FROM orders "my_alias"', 'my_alias')).toBe(true);
+        // MySQL reads a double-quoted text with a space as a string.
+        expect(listed('SELECT * FROM orders "my alias"', 'my alias')).toBe(false);
         expect(listed('SELECT * FROM orders [my alias]', 'my alias')).toBe(true);
         // A quoted clause word is a real alias.
         expect(listed('SELECT * FROM orders `where`', 'where')).toBe(true);
         expect(listed('SELECT * FROM `my-shop`.orders o', 'o', 'my-shop')).toBe(true);
         expect(listed('SELECT * FROM `my-shop`.orders o', 'o', 'shop')).toBe(false);
+    });
+
+    it('does not read a listing inside a string', () => {
+        const listed = (sql: string) => listsTableAs(sql, {table: 'orders', alias: 'v'});
+        expect(listed('SELECT v.id, "FROM orders v" FROM v_swap_d v')).toBe(false);
+        expect(listed("SELECT v.id, 'FROM orders v' FROM v_swap_d v")).toBe(false);
+        // Only the reading without backslash escapes ends the string early.
+        expect(listed("SELECT 'a\\', orders v, \\'' FROM v_swap_d v")).toBe(false);
+        expect(listed('SELECT v.id FROM "orders" v')).toBe(true);
+        expect(listed('SELECT v.id FROM orders v WHERE v.note = "FROM x y"')).toBe(true);
     });
 
     it('counts how often a table is listed', () => {

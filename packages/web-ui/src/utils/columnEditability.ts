@@ -179,13 +179,14 @@ const SQL_NOISE_RE = {
  */
 export function stripSqlNoise(
     sql: string,
-    {blankQuotedNames = false, backslashEscapes = true} = {},
+    {blankQuotedNames = false, backslashEscapes = true, spacedDoubleQuotesAreStrings = false} = {},
 ): string {
     // One pass, so a quote inside a comment, or a dash pair inside a string
     // or a quoted name (`AS "a--"`), doesn't start the wrong token.
     const pattern = backslashEscapes ? SQL_NOISE_RE.backslash : SQL_NOISE_RE.standard;
     return sql.replace(pattern, (token) => {
         if (token.startsWith("'")) return "''";
+        if (spacedDoubleQuotesAreStrings && isSpacedDoubleQuoted(token)) return "''";
         if (token.startsWith('"') || token.startsWith('`')) {
             return blankQuotedNames ? ' ' : token;
         }
@@ -203,10 +204,21 @@ export function isSelectStatement(sql: string): boolean {
  * locks columns tries both, so `'C:\'` read the MySQL way can't hide a
  * keyword from a driver that reads it the standard way, or the reverse.
  */
-function noiseFreeReadings(sql: string, {blankQuotedNames = false} = {}): string[] {
+function noiseFreeReadings(
+    sql: string,
+    {blankQuotedNames = false, spacedDoubleQuotesAreStrings = false} = {},
+): string[] {
     return [true, false].map((backslashEscapes) =>
-        stripSqlNoise(sql, {blankQuotedNames, backslashEscapes}),
+        stripSqlNoise(sql, {blankQuotedNames, backslashEscapes, spacedDoubleQuotesAreStrings}),
     );
+}
+
+/**
+ * A double-quoted token with a space, comma or dot: in MySQL a string, so text
+ * like "FROM orders v" in it can't list a table.
+ */
+function isSpacedDoubleQuoted(token: string): boolean {
+    return token.startsWith('"') && /[\s,.]/.test(token);
 }
 
 /** UNION, INTERSECT or EXCEPT anywhere in the statement. */
@@ -312,7 +324,8 @@ export function listsTableAs(
         `${tableReference(ref.table)}(?:\\s+(?:AS\\s+)?(${IDENTIFIER}))?`,
         'gi',
     );
-    return noiseFreeReadings(sql).some((stripped) =>
+    // Every reading must list it, so no string can fake a listing.
+    return noiseFreeReadings(sql, {spacedDoubleQuotesAreStrings: true}).every((stripped) =>
         [...stripped.matchAll(pattern)].some(([, outer, inner, written]) => {
             const schema = inner ?? outer;
             return (
