@@ -2536,6 +2536,9 @@
     "exportLoadedNdjson": "Xuất các dòng đã tải ra NDJSON…",
     "queryParameters": "Tham số truy vấn",
     "formatSql": "Định dạng SQL",
+    "expandWildcards": "Mở rộng SELECT *",
+    "insertSemicolons": "Chèn dấu chấm phẩy còn thiếu",
+    "sqlActions": "Thêm thao tác SQL",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
     "statementOutline": {
       "title": "Câu lệnh",

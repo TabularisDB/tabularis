@@ -13,17 +13,24 @@ export interface ThemeMenuItem {
     separatorBefore?: boolean;
 }
 
-/** Small anchored menu shared by theme cards and the import/maintenance toolbar. */
+/**
+ * Small anchored menu shared by theme cards, the import/maintenance toolbar
+ * and the SQL editor's Format SQL button. Arrow keys, Home and End move,
+ * Escape closes and returns focus to the trigger.
+ */
 export function ThemeActionsMenu({
     label,
     items,
     children,
     disabled = false,
+    triggerClassName,
 }: {
     label: string;
     items: ThemeMenuItem[];
     children?: ReactNode;
     disabled?: boolean;
+    /** Replaces the trigger's default look, for a trigger inside another control. */
+    triggerClassName?: string;
 }) {
     const [position, setPosition] = useState<{top: number; left: number}>();
     const trigger = useRef<HTMLButtonElement>(null);
@@ -102,10 +109,13 @@ export function ThemeActionsMenu({
                         open();
                     }
                 }}
-                className={clsx(
-                    'inline-flex items-center justify-center gap-1.5 rounded-lg text-muted transition-colors hover:bg-surface-secondary hover:text-primary focus-visible:outline focus-visible:outline-focus disabled:opacity-40 disabled:cursor-not-allowed',
-                    children ? 'border border-default px-3 py-2 text-xs' : 'p-1.5',
-                )}
+                className={
+                    triggerClassName ??
+                    clsx(
+                        'inline-flex items-center justify-center gap-1.5 rounded-lg text-muted transition-colors hover:bg-surface-secondary hover:text-primary focus-visible:outline focus-visible:outline-focus disabled:opacity-40 disabled:cursor-not-allowed',
+                        children ? 'border border-default px-3 py-2 text-xs' : 'p-1.5',
+                    )
+                }
             >
                 {children ?? <MoreHorizontal size={16} />}
             </button>

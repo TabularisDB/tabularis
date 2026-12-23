@@ -2578,6 +2578,9 @@
     "exportLoadedRowsWarningUnknownTotal": "Only {{loaded}} loaded rows were exported. The result has more rows than were loaded. Page through the result or run a narrower query before exporting if you need more rows.",
     "queryParameters": "Query Parameters",
     "formatSql": "Format SQL",
+    "expandWildcards": "Expand SELECT *",
+    "insertSemicolons": "Insert missing semicolons",
+    "sqlActions": "More SQL actions",
     "selectCurrentStatement": "Select current statement",
     "statementOutline": {
       "title": "Statements",

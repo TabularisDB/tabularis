@@ -2506,6 +2506,9 @@
     "exportLoadedRowsWarningUnknownTotal": "読み込み済みの {{loaded}} 行のみをエクスポートしました。結果には読み込まれた行より多くの行があります。さらに多くの行が必要な場合は、結果をページ送りするか、より絞り込んだクエリを実行してからエクスポートしてください。",
     "queryParameters": "クエリパラメータ",
     "formatSql": "SQLをフォーマット",
+    "expandWildcards": "SELECT * を展開",
+    "insertSemicolons": "不足しているセミコロンを挿入",
+    "sqlActions": "その他の SQL 操作",
     "selectCurrentStatement": "現在のステートメントを選択",
     "statementOutline": {
       "title": "ステートメント",

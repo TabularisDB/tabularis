@@ -2535,6 +2535,9 @@
     "exportLoadedRowsWarningUnknownTotal": "Hanya {{loaded}} baris yang dimuat yang diekspor. Hasil memiliki lebih banyak baris daripada yang dimuat. Telusuri hasil per halaman atau jalankan kueri yang lebih sempit sebelum mengekspor jika Anda memerlukan lebih banyak baris.",
     "queryParameters": "Parameter Kueri",
     "formatSql": "Format SQL",
+    "expandWildcards": "Perluas SELECT *",
+    "insertSemicolons": "Sisipkan titik koma yang hilang",
+    "sqlActions": "Aksi SQL lainnya",
     "selectCurrentStatement": "Pilih pernyataan saat ini",
     "statementOutline": {
       "title": "Pernyataan",

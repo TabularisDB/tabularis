@@ -2444,6 +2444,9 @@
     "exportLoadedRowsWarningUnknownTotal": "로드된 {{loaded}}개 행만 내보냈습니다. 결과에는 로드된 행보다 더 많은 행이 있습니다. 더 많은 행이 필요하면 결과 페이지를 넘기거나 더 좁은 쿼리를 실행한 뒤 내보내세요.",
     "queryParameters": "쿼리 매개변수",
     "formatSql": "SQL 포맷",
+    "expandWildcards": "SELECT * 펼치기",
+    "insertSemicolons": "누락된 세미콜론 삽입",
+    "sqlActions": "기타 SQL 작업",
     "selectCurrentStatement": "현재 문 선택",
     "statementOutline": {
       "title": "SQL 문",

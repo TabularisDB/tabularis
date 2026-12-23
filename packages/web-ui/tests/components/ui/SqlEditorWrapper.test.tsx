@@ -756,6 +756,52 @@ describe('SqlEditorWrapper', () => {
         expect(ed.executeEdits).not.toHaveBeenCalled();
     });
 
+    it('registers the SQL actions, which do nothing without metadata or missing semicolons', async () => {
+        render(
+            <SqlEditorWrapper
+                initialValue=""
+                onChange={mockOnChange}
+                onRun={mockOnRun}
+                dialect="mysql"
+            />,
+            {wrapper},
+        );
+        const {addAction} = mountCapturedEditor();
+        const actions = addAction.mock.calls.map(
+            ([descriptor]) =>
+                descriptor as {id: string; label: string; run: (ed: unknown) => unknown},
+        );
+        const expand = actions.find((a) => a.id === 'tabularis.expandWildcards');
+        const insert = actions.find((a) => a.id === 'tabularis.insertSemicolons');
+        expect(expand?.label).toBe('editor.expandWildcards');
+        expect(insert?.label).toBe('editor.insertSemicolons');
+        if (!expand || !insert) throw new Error('SQL actions were not registered');
+
+        const sql = 'SELECT 1;\nSELECT * FROM users';
+        const executeEdits = vi.fn();
+        const ed = {
+            getModel: () => ({
+                getValue: () => sql,
+                getVersionId: () => 1,
+                getPositionAt: (offset: number) => ({lineNumber: 1, column: offset + 1}),
+            }),
+            getSelection: () => null,
+            pushUndoStop: vi.fn(),
+            executeEdits,
+        };
+        // No connection metadata: the expand action leaves the text alone.
+        await expand.run(ed);
+        expect(executeEdits).not.toHaveBeenCalled();
+
+        insert.run(ed);
+        expect(executeEdits).toHaveBeenCalledWith('tabularis.insertSemicolons', [
+            {
+                range: {startLineNumber: 1, startColumn: 30, endLineNumber: 1, endColumn: 30},
+                text: ';',
+            },
+        ]);
+    });
+
     it('renders with initial value', () => {
         render(
             <SqlEditorWrapper

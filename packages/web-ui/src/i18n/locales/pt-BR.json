@@ -2559,6 +2559,9 @@
     "exportLoadedRowsWarningUnknownTotal": "Apenas {{loaded}} linhas carregadas foram exportadas. O resultado tem mais linhas do que as carregadas. Navegue pelas páginas do resultado ou execute uma consulta mais restrita antes de exportar se precisar de mais linhas.",
     "queryParameters": "Parâmetros da Consulta",
     "formatSql": "Formatar SQL",
+    "expandWildcards": "Expandir SELECT *",
+    "insertSemicolons": "Inserir pontos e vírgulas ausentes",
+    "sqlActions": "Mais ações SQL",
     "selectCurrentStatement": "Selecionar a instrução atual",
     "statementOutline": {
       "title": "Instruções",

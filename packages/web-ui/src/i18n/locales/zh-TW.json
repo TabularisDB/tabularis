@@ -2545,6 +2545,9 @@
     "exportLoadedNdjson": "將已載入的列匯出為 NDJSON…",
     "queryParameters": "查詢引數",
     "formatSql": "格式化 SQL",
+    "expandWildcards": "展開 SELECT *",
+    "insertSemicolons": "插入缺少的分號",
+    "sqlActions": "更多 SQL 動作",
     "selectCurrentStatement": "選擇目前語句",
     "statementOutline": {
       "title": "語句",
