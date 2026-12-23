@@ -1290,7 +1290,7 @@ async fn tool_run_query(
     // Copied before resolving, which adds secrets to the saved settings, and
     // from the same load, so the pages are tied to the connection the query
     // runs on. An edit made from here on is noticed on the next fetch.
-    let paging = paging.map(|paging| (paging, conn.params.clone()));
+    let paging = paging.map(|paging| (paging, result_pages::Source::new(&conn, database, config)));
     let (conn, db_params, driver) =
         resolve_loaded_db_driver(conn, conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
@@ -1584,8 +1584,8 @@ async fn tool_run_query(
         data: None,
     })?;
 
-    if let Some((paging, saved)) = paging {
-        return paging.first_page(&conn, saved, database, result, audit, format);
+    if let Some((paging, source)) = paging {
+        return paging.first_page(source, result, audit, format);
     }
     audit.rows = Some(result.rows.len());
 

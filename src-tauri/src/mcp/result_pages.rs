@@ -6,6 +6,7 @@
 //! this one. They must not reach stderr either, which clients save to files:
 //! see [`log_text`].
 
+use super::approval::{query_approval, QueryApproval};
 use super::output::ToolOutputFormat;
 use super::protocol::{JsonRpcError, JsonRpcRequest, JsonRpcResponse, Tool};
 use super::{connection_access, find_connection, output_format_schema, tool_result, CallAudit};
@@ -48,19 +49,37 @@ fn results() -> &'static SnapshotStore<Source> {
 /// Where a snapshot was read, to check on every fetch that the client may
 /// still read it.
 #[derive(Clone)]
-struct Source {
+pub(super) struct Source {
     connection_id: String,
     connection_name: String,
     /// The connection as saved on disk when the query ran.
     params: ConnectionParams,
+    /// The approval a read needed then, by the connection's own mode or the
+    /// global one.
+    approval: QueryApproval,
     /// Database the caller picked, if any.
     database: Option<String>,
 }
 
 impl Source {
-    fn record(&self, audit: &mut CallAudit) {
+    /// `conn` is the connection as read before its secrets were added.
+    pub(super) fn new(conn: &SavedConnection, database: Option<&str>, config: &AppConfig) -> Self {
+        Self {
+            connection_id: conn.id.clone(),
+            connection_name: conn.name.clone(),
+            params: conn.params.clone(),
+            approval: read_approval(conn, config),
+            database: database.map(str::to_string),
+        }
+    }
+
+    /// `conn` is the connection as saved now, which may have a new name.
+    fn record(&self, conn: Option<&SavedConnection>, audit: &mut CallAudit) {
+        let name = conn
+            .filter(|conn| conn.id == self.connection_id)
+            .map_or(&self.connection_name, |conn| &conn.name);
         audit.connection_id = Some(self.connection_id.clone());
-        audit.connection_name = Some(self.connection_name.clone());
+        audit.connection_name = Some(name.clone());
         audit.database = self.database.clone();
     }
 
@@ -68,15 +87,31 @@ impl Source {
     /// settings the query ran with. Those include the selected databases, so
     /// one that was removed from the selection can't be read any more. An
     /// edited host or login may point to other data: that needs a new query.
-    fn ensure_accessible(&self, config: &AppConfig) -> Result<(), JsonRpcError> {
-        let conn = find_connection(&self.connection_id)?;
-        connection_access::ensure_connection_enabled(&conn, config, &self.connection_id)?;
-        if conn.id != self.connection_id || conn.managed_by.is_some() || conn.params != self.params
+    /// So does another approval mode, whether it was changed on the connection
+    /// or globally.
+    fn ensure_accessible(
+        &self,
+        conn: &SavedConnection,
+        config: &AppConfig,
+    ) -> Result<(), JsonRpcError> {
+        connection_access::ensure_connection_enabled(conn, config, &self.connection_id)?;
+        if conn.id != self.connection_id
+            || conn.managed_by.is_some()
+            || conn.params != self.params
+            || read_approval(conn, config) != self.approval
         {
             return Err(handle_error(HandleError::Ended(Ended::Revoked)));
         }
         Ok(())
     }
+}
+
+fn read_approval(conn: &SavedConnection, config: &AppConfig) -> QueryApproval {
+    query_approval(
+        config.mcp_approval_mode.as_deref(),
+        conn.params.mcp_approval_mode.flatten(),
+        "select",
+    )
 }
 
 /// A `run_query` call with `page_size`.
@@ -113,13 +148,9 @@ impl Paging {
     }
 
     /// Answers with the first page, and keeps the rows if there are more.
-    ///
-    /// `saved` is the connection as read before its secrets were added.
     pub(super) fn first_page(
         &self,
-        conn: &SavedConnection,
-        saved: ConnectionParams,
-        database: Option<&str>,
+        source: Source,
         result: QueryResult,
         audit: &mut CallAudit,
         format: ToolOutputFormat,
@@ -142,12 +173,6 @@ impl Paging {
         if snapshot.total_pages() == 1 {
             return page_reply(None, &snapshot, 1, audit, format);
         }
-        let source = Source {
-            connection_id: conn.id.clone(),
-            connection_name: conn.name.clone(),
-            params: saved,
-            database: database.map(str::to_string),
-        };
         let (handle, held) = results().insert(source, snapshot);
         page_reply(Some((handle, &held)), &held.snapshot, 1, audit, format)
     }
@@ -197,8 +222,9 @@ pub(super) fn tool_fetch_result_page(
         count_argument(args, "page", usize::MAX)?.ok_or_else(|| invalid_params("Missing page"))?;
 
     let held = results().get(handle).map_err(handle_error)?;
-    held.source.record(audit);
-    if let Err(error) = held.source.ensure_accessible(config) {
+    let conn = find_connection(&held.source.connection_id);
+    held.source.record(conn.as_ref().ok(), audit);
+    if let Err(error) = conn.and_then(|conn| held.source.ensure_accessible(&conn, config)) {
         // Gone for good: giving access back does not bring old rows back.
         let _ = results().end(handle, Ended::Revoked);
         return Err(error);
@@ -213,7 +239,8 @@ pub(super) fn tool_close_result(
 ) -> Result<Value, JsonRpcError> {
     let handle = handle_argument(args)?;
     let held = results().end(handle, Ended::Closed).map_err(handle_error)?;
-    held.source.record(audit);
+    let conn = find_connection(&held.source.connection_id).ok();
+    held.source.record(conn.as_ref(), audit);
     tool_result(&json!({ "closed": true }), format)
 }
 

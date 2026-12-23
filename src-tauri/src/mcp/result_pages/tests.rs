@@ -507,6 +507,58 @@ async fn access_is_checked_on_every_fetch() {
     assert!(fetch(&handle, 3).await.is_err());
 }
 
+#[tokio::test]
+async fn a_new_global_approval_mode_ends_the_result() {
+    if !isolated("a_new_global_approval_mode_ends_the_result").await {
+        return;
+    }
+    Reports::register(30).await;
+    let global = |mode: &str| save_settings(json!({ "mcpApprovalMode": mode }));
+
+    // Spelling out the default changes nothing.
+    let inherited = handle(&run(json!({ "page_size": 10 })).await);
+    global("writes_only");
+    assert_eq!(ids(&fetch(&inherited, 2).await.unwrap()), range(11, 20));
+
+    global("all");
+    let error = fetch(&inherited, 2).await.unwrap_err();
+    assert!(error.contains("access to its connection"), "{error}");
+    global("writes_only");
+    let error = fetch(&inherited, 2).await.unwrap_err();
+    assert!(error.contains("access to its connection"), "{error}");
+
+    // A connection with its own mode doesn't follow the global one.
+    let file = paths::get_app_config_dir().join("connections.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    saved[0]["params"]["mcp_approval_mode"] = json!("off");
+    write("connections.json", &saved);
+    let own = handle(&run(json!({ "page_size": 10 })).await);
+    global("all");
+    assert_eq!(ids(&fetch(&own, 2).await.unwrap()), range(11, 20));
+}
+
+#[tokio::test]
+async fn a_renamed_connection_is_logged_by_its_new_name() {
+    if !isolated("a_renamed_connection_is_logged_by_its_new_name").await {
+        return;
+    }
+    Reports::register(30).await;
+    let handle = handle(&run(json!({ "page_size": 10 })).await);
+    let (id, _, driver, databases) = reports_connection();
+    save_connections(&[(id, "Renamed", driver, databases)]);
+    fetch(&handle, 2).await.unwrap();
+    call(CLOSE_TOOL, json!({ "handle": handle })).await.unwrap();
+
+    let events = activity();
+    let logged = |tool: &str| {
+        let event = events.iter().find(|event| event.tool == tool).unwrap();
+        event.connection_name.clone().unwrap()
+    };
+    assert_eq!(logged("run_query"), "Reports");
+    assert_eq!(logged(FETCH_TOOL), "Renamed");
+    assert_eq!(logged(CLOSE_TOOL), "Renamed");
+}
+
 /// The connection is edited right after `run_query` read it, and changed back
 /// before the next fetch. The rows must come from the settings that are checked.
 #[cfg(unix)]
