@@ -83,7 +83,8 @@ fn connection_access(command: ConnectionRpcCommand) -> ManagedAccess {
         | ConnectionRpcCommand::RegisterActiveConnection
         | ConnectionRpcCommand::DisconnectConnection
         // Takes only a saved connection's id, so it cannot probe a new target.
-        | ConnectionRpcCommand::OpenSavedConnection => Unrestricted,
+        | ConnectionRpcCommand::OpenSavedConnection
+        | ConnectionRpcCommand::RespondIamMfaPrompt => Unrestricted,
         ConnectionRpcCommand::SaveConnection => Action(A::Create),
         ConnectionRpcCommand::UpdateConnection => Action(A::Update),
         ConnectionRpcCommand::DeleteConnection => Action(A::Delete),

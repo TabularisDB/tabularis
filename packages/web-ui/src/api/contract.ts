@@ -211,6 +211,10 @@ export interface ConnectionParameters {
     enable_cleartext_plugin?: boolean;
     pipes_as_concat?: boolean;
     use_iam_auth?: boolean;
+    iam_auto_generate_token?: boolean;
+    iam_aws_profile?: string;
+    iam_aws_region?: string;
+    iam_prompt_mfa?: boolean;
     credential_profile_id?: string;
     ssh_enabled?: boolean;
     ssh_connection_id?: string;
@@ -1174,6 +1178,7 @@ export interface CommandMap {
 
     test_connection: CommandDefinition<{request: TestConnectionRequest}, string, 'database'>;
     open_saved_connection: CommandDefinition<ConnectionIdRequest, string, 'database'>;
+    respond_iam_mfa_prompt: CommandDefinition<{id: number; code: string | null}, void, 'sensitive'>;
     disconnect_connection: CommandDefinition<ConnectionIdRequest, void, 'database'>;
 
     export_connections_file: CommandDefinition<

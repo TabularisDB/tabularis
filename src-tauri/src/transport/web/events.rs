@@ -259,7 +259,9 @@ impl WebEventBus {
             "ai://pending_approval"
             | "ai://activity"
             | "ssh-askpass://request"
-            | "ssh-askpass://dismiss" => Some(AuthorizationLevel::Sensitive),
+            | "ssh-askpass://dismiss"
+            | "iam-mfa://request"
+            | "iam-mfa://dismiss" => Some(AuthorizationLevel::Sensitive),
             // Desktop-only today: emitted when the system hands files to the app.
             "update-progress"
             | "update-installing"

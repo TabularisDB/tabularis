@@ -322,6 +322,21 @@ pub struct ConnectionParams {
     // Requires TLS; only meaningful for the `mysql` driver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_iam_auth: Option<bool>,
+    /// When true (alongside `use_iam_auth`), Tabularis runs
+    /// `aws rds generate-db-auth-token` at connect time and holds the
+    /// resulting token only in memory instead of expecting a manual paste.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_auto_generate_token: Option<bool>,
+    /// Optional AWS CLI `--profile` for RDS IAM token generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_aws_profile: Option<String>,
+    /// Optional AWS CLI `--region` for RDS IAM token generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_aws_region: Option<String>,
+    /// When true, prompt the user for an MFA/TOTP code before running
+    /// `aws rds generate-db-auth-token` and pass it via stdin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_prompt_mfa: Option<bool>,
     // SSH Tunnel
     pub ssh_enabled: Option<bool>,
     pub ssh_connection_id: Option<String>,
@@ -471,6 +486,10 @@ impl ConnectionParams {
         self.mcp_approval_mode = None;
         self.transaction_mode = None;
         self.mcp_skip_read_only_transaction = None;
+        self.iam_auto_generate_token = None;
+        self.iam_aws_profile = None;
+        self.iam_aws_region = None;
+        self.iam_prompt_mfa = None;
     }
 
     pub(crate) fn normalize_saved_approval(&mut self) {

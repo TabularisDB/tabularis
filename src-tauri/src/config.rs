@@ -225,6 +225,14 @@ pub struct AppConfig {
     pub formatter_function_case: Option<String>,
     pub formatter_lines_between_queries: Option<u32>,
     pub formatter_dense_operators: Option<bool>,
+    /// Named SQL format style preset: `"tabularis-default"` | `"compact"` | `"verbose"`.
+    pub formatter_preset: Option<String>,
+    /// Post-format action: append missing statement semicolons. Default: false.
+    pub formatter_insert_semicolons: Option<bool>,
+    /// Post-format action: qualify bare column names using cached metadata. Default: false.
+    pub formatter_qualify_identifiers: Option<bool>,
+    /// Post-format action: expand `SELECT *` using cached metadata. Default: false.
+    pub formatter_expand_star: Option<bool>,
     /// Case of SQL keywords inserted by autocomplete: "match" | "upper" | "lower"
     pub autocomplete_keyword_case: Option<String>,
     /// Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false.
