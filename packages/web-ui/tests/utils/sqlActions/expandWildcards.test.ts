@@ -1,0 +1,175 @@
+import {describe, expect, it} from 'vitest';
+import type {DriverCapabilities} from '@/types/plugins';
+import {
+    expandWildcards,
+    findWildcardEdits,
+    findWildcardTables,
+    wildcardTableKey,
+} from '@/utils/sqlActions/expandWildcards';
+
+const COLUMNS = {
+    users: ['id', 'email'],
+    orders: ['id', 'user_id', 'total'],
+    'sales.invoices': ['id', 'amount'],
+};
+
+describe('expandWildcards', () => {
+    describe('expandWildcards', () => {
+        it('expands a bare * over one table without qualifiers', () => {
+            expect(
+                expandWildcards('SELECT * FROM users WHERE id = 1', {tableColumns: COLUMNS}),
+            ).toBe('SELECT id, email FROM users WHERE id = 1');
+        });
+
+        it('qualifies a bare * over joined tables with their aliases (Postgres)', () => {
+            const sql = 'SELECT * FROM users u JOIN orders AS o ON o.user_id = u.id';
+            expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'postgres')).toBe(
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u JOIN orders AS o ON o.user_id = u.id',
+            );
+        });
+
+        it('expands t.* with only that table and keeps the other items (MySQL)', () => {
+            const sql = 'SELECT o.*, u.email FROM `users` u LEFT JOIN orders o ON o.user_id = u.id';
+            expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(
+                'SELECT o.id, o.user_id, o.total, u.email FROM `users` u LEFT JOIN orders o ON o.user_id = u.id',
+            );
+        });
+
+        it('qualifies by table name when a joined table has no alias (SQLite)', () => {
+            const sql = 'SELECT * FROM users, orders WHERE orders.user_id = users.id';
+            expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'sqlite')).toBe(
+                'SELECT users.id, users.email, orders.id, orders.user_id, orders.total FROM users, orders WHERE orders.user_id = users.id',
+            );
+        });
+
+        it('quotes columns per dialect and plugin identifier_quote', () => {
+            const tableColumns = {users: ['id', 'First Name', 'order']};
+            expect(expandWildcards('SELECT * FROM users', {tableColumns}, 'postgres')).toBe(
+                'SELECT id, "First Name", "order" FROM users',
+            );
+            expect(expandWildcards('SELECT * FROM users', {tableColumns}, 'mysql')).toBe(
+                'SELECT id, `First Name`, `order` FROM users',
+            );
+            const capabilities: DriverCapabilities = {
+                schemas: false,
+                views: true,
+                routines: false,
+                file_based: false,
+                folder_based: false,
+                identifier_quote: '[',
+                alter_primary_key: false,
+                sql_dialect: 'generic',
+            };
+            expect(
+                expandWildcards('SELECT * FROM users', {tableColumns, capabilities}, 'generic'),
+            ).toBe('SELECT id, [First Name], [order] FROM users');
+        });
+
+        it('expands each statement and subquery on its own', () => {
+            const sql =
+                'SELECT * FROM users;\nSELECT id FROM orders WHERE user_id IN (SELECT u.* FROM users u)';
+            expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'postgres')).toBe(
+                'SELECT id, email FROM users;\nSELECT id FROM orders WHERE user_id IN (SELECT u.id, u.email FROM users u)',
+            );
+        });
+
+        it('parses statements written without a semicolon between them on their own', () => {
+            const sql =
+                'SELECT * FROM orders o JOIN users u ON u.id = o.user_id\nSELECT u.* FROM users u';
+            expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(
+                'SELECT o.id, o.user_id, o.total, u.id, u.email FROM orders o JOIN users u ON u.id = o.user_id\nSELECT u.id, u.email FROM users u',
+            );
+        });
+
+        it('uses the schema.table key for schema-qualified tables', () => {
+            expect(
+                expandWildcards('SELECT DISTINCT * FROM sales.invoices', {tableColumns: COLUMNS}),
+            ).toBe('SELECT DISTINCT id, amount FROM sales.invoices');
+        });
+
+        it('never rewrites a * inside strings or comments', () => {
+            const sql =
+                "SELECT 'SELECT * FROM users' AS q FROM users -- SELECT * FROM users\n/* SELECT * FROM orders */";
+            expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'postgres')).toBe(sql);
+            const mysql = 'SELECT "SELECT * FROM users" FROM users # SELECT * FROM users';
+            expect(expandWildcards(mysql, {tableColumns: COLUMNS}, 'mysql')).toBe(mysql);
+        });
+
+        it('leaves * alone when a table has no metadata', () => {
+            expect(expandWildcards('SELECT * FROM users')).toBe('SELECT * FROM users');
+            expect(expandWildcards('SELECT * FROM users', {tableColumns: {}})).toBe(
+                'SELECT * FROM users',
+            );
+            const joined = 'SELECT * FROM users u JOIN audit a ON a.user_id = u.id';
+            expect(expandWildcards(joined, {tableColumns: COLUMNS})).toBe(joined);
+            // `u.*` still expands: only its own table needs metadata.
+            expect(
+                expandWildcards('SELECT u.*, a.* FROM users u JOIN audit a ON a.user_id = u.id', {
+                    tableColumns: COLUMNS,
+                }),
+            ).toBe('SELECT u.id, u.email, a.* FROM users u JOIN audit a ON a.user_id = u.id');
+        });
+
+        it('leaves * alone over CTEs, derived tables, NATURAL and USING joins', () => {
+            const unchanged = [
+                'WITH users AS (SELECT 1 AS n) SELECT * FROM users',
+                'SELECT * FROM (SELECT id FROM users) t',
+                'SELECT * FROM users NATURAL JOIN orders',
+                'SELECT * FROM users JOIN orders USING (id)',
+                'SELECT x.* FROM users u',
+                'SELECT count(*) FROM users',
+                'SELECT 2 * 3 FROM users',
+            ];
+            for (const sql of unchanged) {
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'postgres')).toBe(sql);
+            }
+        });
+    });
+
+    describe('findWildcardEdits', () => {
+        it('returns edits only for items inside the range', () => {
+            const sql = 'SELECT * FROM users;\nSELECT * FROM orders';
+            const second = sql.indexOf('SELECT * FROM orders');
+            expect(
+                findWildcardEdits(sql, {tableColumns: COLUMNS}, 'postgres', {
+                    range: {start: second, end: sql.length},
+                }),
+            ).toEqual([{start: second + 7, end: second + 8, text: 'id, user_id, total'}]);
+        });
+
+        it('returns no edits without metadata', () => {
+            expect(findWildcardEdits('SELECT * FROM users', undefined)).toEqual([]);
+        });
+    });
+
+    describe('findWildcardTables', () => {
+        it('lists the tables of selects with * items, without CTEs', () => {
+            const sql =
+                'WITH recent AS (SELECT 1) SELECT * FROM users u JOIN sales.invoices i ON true JOIN recent r ON true;\nSELECT id FROM orders';
+            expect(findWildcardTables(sql, 'postgres')).toEqual([
+                {name: 'users'},
+                {name: 'invoices', schema: 'sales'},
+            ]);
+        });
+
+        it('limits the tables to the * items inside the range', () => {
+            const sql = 'SELECT * FROM users;\nSELECT * FROM orders';
+            expect(findWildcardTables(sql, 'mysql', null, {start: 0, end: 20})).toEqual([
+                {name: 'users'},
+            ]);
+        });
+
+        it('unquotes quoted table names', () => {
+            expect(findWildcardTables('SELECT * FROM `user list`', 'mysql')).toEqual([
+                {name: 'user list'},
+            ]);
+        });
+    });
+
+    describe('wildcardTableKey', () => {
+        it('prefixes the schema when there is one', () => {
+            expect(wildcardTableKey({name: 'users'})).toBe('users');
+            expect(wildcardTableKey({name: 'users', schema: 'public'})).toBe('public.users');
+        });
+    });
+});

@@ -1,0 +1,430 @@
+import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
+import type {RelationRequest} from '@/utils/sqlDiagnostics';
+import {
+    buildProtectedSpans,
+    createCteScopeChecker,
+    effectiveIdentifierQuoteRules,
+    findTableColumns,
+    formatIdentifierForSql,
+    normalizeScanDialect,
+    resolveIdentifierDriver,
+    type SqlFormatContext,
+} from '@/utils/sqlFormatStyles';
+import {splitStatements, type DialectInput, type QuoteRule} from '@/utils/sqlSplitter';
+import type {SqlSyntax} from '@/utils/sqlSyntax';
+import {applyTextEdits, isWithinRange, type SqlTextEdit, type TextRange} from './textEdits';
+import {findClosingParen, isSymbol, isWord, tokenName, tokenizeSql, type SqlToken} from './tokens';
+
+/** A table in a `FROM` clause, or a derived table / table function (`table` unset). */
+interface WildcardSource {
+    table?: RelationRequest;
+    /** The alias, or the table name, as written; qualifies expanded columns. */
+    qualifier: SqlToken | null;
+    /** `qualifier` without quotes, compared case-insensitively. */
+    name: string | null;
+}
+
+/** A `*` or `q.*` item of one select list. */
+interface WildcardItem {
+    start: number;
+    end: number;
+    qualifier: SqlToken | null;
+}
+
+interface WildcardSelect {
+    items: WildcardItem[];
+    sources: WildcardSource[];
+    /** The `FROM` clause held a construct that was not understood, or `NATURAL`/`USING`. */
+    partial: boolean;
+}
+
+interface ExpandOptions {
+    /** Only rewrite items inside this range of `sql`. */
+    range?: TextRange;
+}
+
+// Words before the first select item that are not part of it.
+const SELECT_MODIFIERS = new Set([
+    'ALL',
+    'DISTINCT',
+    'DISTINCTROW',
+    'HIGH_PRIORITY',
+    'STRAIGHT_JOIN',
+    'SQL_SMALL_RESULT',
+    'SQL_BIG_RESULT',
+    'SQL_BUFFER_RESULT',
+    'SQL_NO_CACHE',
+    'SQL_CALC_FOUND_ROWS',
+]);
+
+// Clauses that end a select list or a `FROM` clause at the same depth.
+const CLAUSE_END_WORDS = new Set([
+    'WHERE',
+    'GROUP',
+    'HAVING',
+    'WINDOW',
+    'ORDER',
+    'LIMIT',
+    'OFFSET',
+    'FETCH',
+    'FOR',
+    'UNION',
+    'INTERSECT',
+    'EXCEPT',
+    'MINUS',
+    'RETURNING',
+    'INTO',
+    'QUALIFY',
+    'START',
+    'CONNECT',
+    'LOCK',
+]);
+
+const JOIN_WORDS = new Set([
+    'JOIN',
+    'INNER',
+    'LEFT',
+    'RIGHT',
+    'FULL',
+    'CROSS',
+    'NATURAL',
+    'OUTER',
+    'STRAIGHT_JOIN',
+    'APPLY',
+]);
+
+// Words after a table that are never its alias.
+const NON_ALIAS_WORDS = new Set([
+    ...CLAUSE_END_WORDS,
+    ...JOIN_WORDS,
+    'ON',
+    'USING',
+    'LATERAL',
+    'USE',
+    'FORCE',
+    'IGNORE',
+    'WITH',
+    'TABLESAMPLE',
+    'PARTITION',
+    'PIVOT',
+    'UNPIVOT',
+    'SET',
+]);
+
+function isName(token: SqlToken | undefined): token is SqlToken {
+    return token?.kind === 'ident' || token?.kind === 'word';
+}
+
+/** A `JOIN` word, not the `LEFT(...)` / `RIGHT(...)` functions. */
+function isJoinWord(tokens: readonly SqlToken[], idx: number): boolean {
+    return (
+        isWord(tokens[idx]) && JOIN_WORDS.has(tokens[idx].upper) && !isSymbol(tokens[idx + 1], '(')
+    );
+}
+
+function endsClause(token: SqlToken, depth: number): boolean {
+    if (token.depth < depth) return true;
+    if (token.depth > depth) return false;
+    return isSymbol(token, ';') || (isWord(token) && CLAUSE_END_WORDS.has(token.upper));
+}
+
+/** Index of the `FROM` that closes the select list starting after `selectIdx`, or -1. */
+function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): number {
+    const depth = tokens[selectIdx].depth;
+    for (let k = selectIdx + 1; k < tokens.length; k += 1) {
+        const token = tokens[k];
+        if (token.depth === depth && isWord(token, 'FROM')) return k;
+        if (endsClause(token, depth)) return -1;
+    }
+    return -1;
+}
+
+/** Recognizes `*` and `q.*` items, skipping `DISTINCT`-like words before the first item. */
+function toWildcardItem(item: readonly SqlToken[], first: boolean): WildcardItem | null {
+    let from = 0;
+    while (first && from < item.length && SELECT_MODIFIERS.has(item[from].upper)) from += 1;
+    const rest = item.slice(from);
+    const star = rest[rest.length - 1];
+    if (!isSymbol(star, '*')) return null;
+    if (rest.length === 1) return {start: star.start, end: star.end, qualifier: null};
+    if (rest.length === 3 && isName(rest[0]) && isSymbol(rest[1], '.')) {
+        return {start: rest[0].start, end: star.end, qualifier: rest[0]};
+    }
+    return null;
+}
+
+function findWildcardItems(tokens: readonly SqlToken[], selectIdx: number, fromIdx: number) {
+    const depth = tokens[selectIdx].depth;
+    const groups: SqlToken[][] = [[]];
+    for (let k = selectIdx + 1; k < fromIdx; k += 1) {
+        if (tokens[k].depth === depth && isSymbol(tokens[k], ',')) groups.push([]);
+        else groups[groups.length - 1].push(tokens[k]);
+    }
+    return groups.flatMap((group, idx) => toWildcardItem(group, idx === 0) ?? []);
+}
+
+/** Reads an optional `[AS] alias` at `k`; returns the alias token and the next index. */
+function readAlias(tokens: readonly SqlToken[], k: number): [SqlToken | null, number] {
+    const hasAs = isWord(tokens[k], 'AS');
+    const candidate = tokens[hasAs ? k + 1 : k];
+    if (!isName(candidate)) return [null, k];
+    if (candidate.kind === 'word' && NON_ALIAS_WORDS.has(candidate.upper) && !hasAs) {
+        return [null, k];
+    }
+    return [candidate, hasAs ? k + 2 : k + 1];
+}
+
+/** Parses one `FROM` item at `k`; returns it with the index after it, or null when unknown. */
+function readSource(
+    tokens: readonly SqlToken[],
+    k: number,
+    rules: readonly QuoteRule[],
+): [WildcardSource, number] | null {
+    let idx = k;
+    while (isWord(tokens[idx], 'LATERAL', 'ONLY')) idx += 1;
+    let table: RelationRequest | undefined;
+    let tableToken: SqlToken | null = null;
+    if (isSymbol(tokens[idx], '(')) {
+        idx = findClosingParen(tokens, idx) + 1;
+    } else if (isName(tokens[idx])) {
+        const parts = [tokens[idx]];
+        idx += 1;
+        while (isSymbol(tokens[idx], '.') && isName(tokens[idx + 1])) {
+            parts.push(tokens[idx + 1]);
+            idx += 2;
+        }
+        tableToken = parts[parts.length - 1];
+        const schema = parts.length > 1 ? tokenName(parts[parts.length - 2], rules) : undefined;
+        table = {name: tokenName(tableToken, rules), ...(schema ? {schema} : {})};
+        // A table function such as `generate_series(1, 3)` has no known columns.
+        if (isSymbol(tokens[idx], '(')) {
+            table = undefined;
+            idx = findClosingParen(tokens, idx) + 1;
+        }
+    } else {
+        return null;
+    }
+    const [alias, next] = readAlias(tokens, idx);
+    // A column alias list renames the columns: treat the source as unknown.
+    if (isSymbol(tokens[next], '(') && alias) {
+        table = undefined;
+    }
+    const qualifier = alias ?? tableToken;
+    return [
+        {table, qualifier, name: qualifier ? tokenName(qualifier, rules) : null},
+        isSymbol(tokens[next], '(') && alias ? findClosingParen(tokens, next) + 1 : next,
+    ];
+}
+
+/** Parses the `FROM` clause after `fromIdx`: its sources and whether it was fully understood. */
+function readFromClause(
+    tokens: readonly SqlToken[],
+    fromIdx: number,
+    rules: readonly QuoteRule[],
+): Pick<WildcardSelect, 'sources' | 'partial'> {
+    const depth = tokens[fromIdx].depth;
+    const sources: WildcardSource[] = [];
+    let partial = false;
+    let k = fromIdx + 1;
+    while (k < tokens.length && !endsClause(tokens[k], depth)) {
+        const read = readSource(tokens, k, rules);
+        if (!read) return {sources, partial: true};
+        sources.push(read[0]);
+        k = read[1];
+        // Skip join conditions and hints up to the next `,` or `JOIN`.
+        while (k < tokens.length && !endsClause(tokens[k], depth)) {
+            const token = tokens[k];
+            if (token.depth === depth && isSymbol(token, ',')) {
+                k += 1;
+                break;
+            }
+            if (token.depth === depth && isJoinWord(tokens, k)) {
+                while (isJoinWord(tokens, k)) {
+                    const word = tokens[k].upper;
+                    if (word === 'NATURAL') partial = true;
+                    k += 1;
+                    if (word === 'JOIN' || word === 'STRAIGHT_JOIN' || word === 'APPLY') break;
+                }
+                break;
+            }
+            // `USING (...)` merges columns, so a bare `*` no longer lists each table's columns.
+            if (token.depth === depth && isWord(token, 'USING')) partial = true;
+            k += 1;
+        }
+    }
+    return {sources, partial};
+}
+
+/** Every `SELECT` of one statement that has `*` items, with its `FROM` sources. */
+function findWildcardSelects(
+    tokens: readonly SqlToken[],
+    rules: readonly QuoteRule[],
+): WildcardSelect[] {
+    const selects: WildcardSelect[] = [];
+    tokens.forEach((token, idx) => {
+        if (!isWord(token, 'SELECT')) return;
+        const fromIdx = findFromIndex(tokens, idx);
+        if (fromIdx === -1) return;
+        const items = findWildcardItems(tokens, idx, fromIdx);
+        if (items.length > 0) selects.push({items, ...readFromClause(tokens, fromIdx, rules)});
+    });
+    return selects;
+}
+
+interface ScanResult {
+    selects: WildcardSelect[];
+    rules: QuoteRule[];
+    isCteAtOffset: (name: string, offset: number) => boolean;
+}
+
+/** What expanding one item needs besides the item itself. */
+interface ExpandEnv {
+    scan: ScanResult;
+    tableColumns: Record<string, string[]>;
+    idDriver: string | PluginManifest | DriverCapabilities;
+}
+
+function scanWildcards(
+    sql: string,
+    dialect: DialectInput | SqlSyntax | undefined,
+    context: SqlFormatContext | undefined,
+): ScanResult {
+    const normDialect = normalizeScanDialect(dialect);
+    const rules = effectiveIdentifierQuoteRules(normDialect, context?.capabilities);
+    const spans = buildProtectedSpans(sql, normDialect, rules);
+    const isCteAtOffset = createCteScopeChecker(
+        sql,
+        normDialect,
+        spans,
+        rules,
+        context?.excludedCtes,
+    );
+    const selects = splitStatements(sql, normDialect).flatMap(({range}) =>
+        findWildcardSelects(tokenizeSql(sql, range.start, range.end, spans, rules), rules),
+    );
+    return {selects, rules, isCteAtOffset};
+}
+
+/** The metadata key of a table: `name`, or `schema.name` when it is qualified. */
+export function wildcardTableKey(table: RelationRequest): string {
+    return table.schema ? `${table.schema}.${table.name}` : table.name;
+}
+
+function sourceColumns(source: WildcardSource, env: ExpandEnv): string[] | undefined {
+    const {table, qualifier} = source;
+    if (!table || !qualifier) return undefined;
+    if (!table.schema && env.scan.isCteAtOffset(table.name, qualifier.start)) return undefined;
+    return findTableColumns(wildcardTableKey(table), env.tableColumns);
+}
+
+/** Quoted column names, each prefixed with `qualifier.` when one is given. */
+function formatColumns(
+    columns: readonly string[],
+    env: ExpandEnv,
+    qualifier: string | null,
+): string[] | null {
+    const formatted = columns.map((column) => formatIdentifierForSql(column, env.idDriver));
+    if (formatted.some((column) => column === null)) return null;
+    return formatted.map((column) => (qualifier ? `${qualifier}.${column}` : `${column}`));
+}
+
+/** Qualifier text for expanded columns: a quoted name is re-quoted only if it needs it. */
+function qualifierText(token: SqlToken, env: ExpandEnv): string | null {
+    if (token.kind !== 'ident') return token.text;
+    return formatIdentifierForSql(tokenName(token, env.scan.rules), env.idDriver);
+}
+
+/** `q.*`: the columns of the one source named `q`. */
+function expandQualifiedItem(
+    qualifier: SqlToken,
+    select: WildcardSelect,
+    env: ExpandEnv,
+): string | null {
+    const wanted = tokenName(qualifier, env.scan.rules).toLowerCase();
+    const matches = select.sources.filter((source) => source.name?.toLowerCase() === wanted);
+    const columns = matches.length === 1 ? sourceColumns(matches[0], env) : undefined;
+    const prefix = qualifierText(qualifier, env);
+    if (!columns || !prefix) return null;
+    return formatColumns(columns, env, prefix)?.join(', ') ?? null;
+}
+
+/** Bare `*`: every source's columns, qualified when there is more than one source. */
+function expandBareItem(select: WildcardSelect, env: ExpandEnv): string | null {
+    const {sources} = select;
+    if (select.partial || sources.length === 0) return null;
+    const parts: string[] = [];
+    for (const source of sources) {
+        const columns = sourceColumns(source, env);
+        if (!columns || !source.qualifier) return null;
+        const prefix = sources.length > 1 ? qualifierText(source.qualifier, env) : null;
+        if (sources.length > 1 && !prefix) return null;
+        const formatted = formatColumns(columns, env, prefix);
+        if (!formatted) return null;
+        parts.push(...formatted);
+    }
+    return parts.join(', ');
+}
+
+/**
+ * Edits that replace `SELECT *` and `SELECT t.*` with column lists from
+ * `context.tableColumns`. A bare `*` over several tables is qualified per table.
+ * Items whose tables have no metadata, CTEs, derived tables and text inside
+ * strings or comments are left unchanged.
+ */
+export function findWildcardEdits(
+    sql: string,
+    context: SqlFormatContext | undefined,
+    dialect?: DialectInput | SqlSyntax,
+    options: ExpandOptions = {},
+): SqlTextEdit[] {
+    if (!context?.tableColumns || !sql.trim()) return [];
+    const env: ExpandEnv = {
+        scan: scanWildcards(sql, dialect, context),
+        tableColumns: context.tableColumns,
+        idDriver: resolveIdentifierDriver(context, dialect),
+    };
+    return env.scan.selects.flatMap((select) =>
+        select.items
+            .filter((item) => !options.range || isWithinRange(item, options.range))
+            .flatMap((item) => {
+                const text = item.qualifier
+                    ? expandQualifiedItem(item.qualifier, select, env)
+                    : expandBareItem(select, env);
+                return text === null ? [] : [{start: item.start, end: item.end, text}];
+            }),
+    );
+}
+
+/** `findWildcardEdits` applied to `sql`. */
+export function expandWildcards(
+    sql: string,
+    context?: SqlFormatContext,
+    dialect?: DialectInput | SqlSyntax,
+    options?: ExpandOptions,
+): string {
+    return applyTextEdits(sql, findWildcardEdits(sql, context, dialect, options));
+}
+
+/**
+ * Tables whose columns `findWildcardEdits` needs for the `*` items in `range`
+ * (the whole text when omitted). CTE names are left out.
+ */
+export function findWildcardTables(
+    sql: string,
+    dialect?: DialectInput | SqlSyntax,
+    capabilities?: SqlFormatContext['capabilities'],
+    range?: TextRange,
+): RelationRequest[] {
+    if (!sql.trim()) return [];
+    const scan = scanWildcards(sql, dialect, {capabilities});
+    const tables = new Map<string, RelationRequest>();
+    for (const select of scan.selects) {
+        if (range && !select.items.some((item) => isWithinRange(item, range))) continue;
+        for (const {table, qualifier} of select.sources) {
+            if (!table || !qualifier) continue;
+            if (!table.schema && scan.isCteAtOffset(table.name, qualifier.start)) continue;
+            tables.set(wildcardTableKey(table).toLowerCase(), table);
+        }
+    }
+    return [...tables.values()];
+}
