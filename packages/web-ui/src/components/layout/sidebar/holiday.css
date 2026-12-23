@@ -1,0 +1,19 @@
+.holiday-glow {
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--accent-warning) 60%, transparent),
+        0 0 9px 1px var(--accent-warning);
+    filter: brightness(1.25);
+    opacity: 0.28;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .holiday-glow {
+        animation: holiday-glow 4s ease-in-out;
+    }
+}
+
+@keyframes holiday-glow {
+    50% {
+        opacity: 0.8;
+    }
+}
