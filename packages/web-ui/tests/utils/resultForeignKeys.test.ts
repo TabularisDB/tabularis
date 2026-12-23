@@ -98,6 +98,14 @@ describe('followableSources', () => {
         ]);
     });
 
+    it('drops a source listed only by a comma outside the FROM list', () => {
+        const viewColumn = {...orders, table_alias: 'v'};
+        const sql = 'SELECT v.user_id, "a\\", orders v, \\"" AS s FROM v_swap_d v';
+        expect(follow(sql, [viewColumn])).toEqual([null]);
+        const commaJoin = 'SELECT v.user_id FROM users u, orders v WHERE v.user_id = u.id';
+        expect(follow(commaJoin, [viewColumn])).toEqual([viewColumn]);
+    });
+
     it('falls back to the table name when the driver reports no alias', () => {
         const noAlias = {...orders, table_alias: undefined};
         expect(follow('SELECT user_id FROM orders', [noAlias])).toEqual([noAlias]);

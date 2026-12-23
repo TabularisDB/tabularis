@@ -208,6 +208,39 @@ describe('statement checks', () => {
         expect(listed('SELECT v.id FROM orders v WHERE v.note = "FROM x y"')).toBe(true);
     });
 
+    it('reads a comma as a table separator only in a FROM list', () => {
+        const listed = (sql: string, schema?: string) =>
+            listsTableAs(sql, {table: 'orders', alias: 'v', schema}, 'shop');
+        // MySQL: "a\", orders v, \"" is one string.
+        expect(listed('SELECT "a\\", orders v, \\"" FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT "a\\"", orders v FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT "a"", orders v" FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT "x\\"FROM", orders v FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT v.id, orders v FROM v_swap_d v')).toBe(false);
+        expect(listed("SELECT 'x', orders v FROM v_swap_d v")).toBe(false);
+        expect(listed('SELECT (SELECT 1 FROM t), orders v FROM v_swap_d v')).toBe(false);
+        expect(listed('SELECT * FROM v_swap_d v ORDER BY v.id, orders v')).toBe(false);
+        expect(listed('WITH x AS (SELECT a, orders v FROM t) SELECT * FROM x')).toBe(false);
+        expect(listed('SELECT * FROM t WHERE t.id IN (1, orders v)')).toBe(false);
+
+        expect(listed('SELECT * FROM customers c, orders v')).toBe(true);
+        expect(listed('SELECT * FROM customers c, rpt.orders v', 'rpt')).toBe(true);
+        expect(listed('SELECT * FROM customers c, rpt.orders v', 'shop')).toBe(false);
+        expect(listed('SELECT * FROM a JOIN b ON f(a.x, b.y), orders v')).toBe(true);
+        expect(listed('SELECT * FROM (SELECT a, b FROM c) d, orders v')).toBe(true);
+        expect(listed('SELECT (SELECT 1 FROM t) AS n FROM `a,b` x, orders v')).toBe(true);
+        expect(listed('SELECT * FROM "a"",b" x, orders v')).toBe(true);
+        expect(listed('SELECT * FROM [a, b] x, orders AS v')).toBe(true);
+    });
+
+    it('does not count a column named like the table', () => {
+        expect(countTableReferences('SELECT id, orders FROM t', 'orders')).toBe(0);
+        expect(countTableReferences('SELECT orders FROM t', 'orders')).toBe(0);
+        expect(listsTableAs('SELECT id, orders FROM t', {table: 'orders', alias: 'orders'})).toBe(
+            false,
+        );
+    });
+
     it('counts how often a table is listed', () => {
         expect(countTableReferences('SELECT * FROM t a JOIN t b ON a.id = b.pid', 't')).toBe(2);
         expect(countTableReferences('SELECT t.id FROM t WHERE t.x = 1', 't')).toBe(1);

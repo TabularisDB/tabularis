@@ -165,10 +165,11 @@ export function uniqueColumnLabels(columns: readonly string[]): string[] {
 }
 
 // Comments, string literals and quoted names. MySQL reads a backslash in a
-// string as an escape and standard SQL doesn't, so there is one pattern for
-// each reading.
+// string (also a double-quoted one) as an escape and standard SQL doesn't, so
+// there is one pattern for each reading.
 const SQL_NOISE_RE = {
-    backslash: /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g,
+    backslash:
+        /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`(?:[^`]|``)*`/g,
     standard: /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g,
 };
 
@@ -302,8 +303,40 @@ function tableReference(table: string): string {
 export function countTableReferences(sql: string, table: string): number {
     const pattern = new RegExp(tableReference(table), 'gi');
     return Math.max(
-        ...noiseFreeReadings(sql).map((stripped) => (stripped.match(pattern) ?? []).length),
+        ...noiseFreeReadings(sql).map((stripped) => listings(stripped, pattern).length),
     );
+}
+
+/** The matches of a `tableReference` pattern, less commas outside a FROM list. */
+function listings(code: string, pattern: RegExp): RegExpExecArray[] {
+    return [...code.matchAll(pattern)].filter(
+        (match) => !match[0].startsWith(',') || isInFromList(code, match.index),
+    );
+}
+
+/** Words that start a clause, so a FROM list ends before them. */
+const CLAUSE_START =
+    /^(?:SELECT|FROM|WHERE|GROUP|HAVING|ORDER|LIMIT|OFFSET|FETCH|WINDOW|QUALIFY|UNION|INTERSECT|EXCEPT|INTO|RETURNING|FOR|LOCK)$/i;
+
+/**
+ * True when the clause around `index`, not counting parenthesised parts, is
+ * FROM: a comma there separates tables, not columns or arguments.
+ */
+function isInFromList(code: string, index: number): boolean {
+    // Quoted names are single tokens; a backslash escapes a double quote, as in MySQL.
+    const tokens = code
+        .slice(0, index)
+        .match(/`(?:[^`]|``)*`|"(?:[^"\\]|\\.|"")*"|\[[^\]]*\]|[()]|[\w$]+/g);
+    let depth = 0;
+    for (const token of (tokens ?? []).reverse()) {
+        if (token === ')') depth++;
+        else if (token === '(') {
+            // The comma is inside a subquery or a function call that opens here.
+            if (depth === 0) return false;
+            depth--;
+        } else if (depth === 0 && CLAUSE_START.test(token)) return /^FROM$/i.test(token);
+    }
+    return false;
 }
 
 /** Words that can follow a listed table without being its alias. */
@@ -326,7 +359,7 @@ export function listsTableAs(
     );
     // Every reading must list it, so no string can fake a listing.
     return noiseFreeReadings(sql, {spacedDoubleQuotesAreStrings: true}).every((stripped) =>
-        [...stripped.matchAll(pattern)].some(([, outer, inner, written]) => {
+        listings(stripped, pattern).some(([, outer, inner, written]) => {
             const schema = inner ?? outer;
             return (
                 sameName(declaredName(written, ref.table), ref.alias) &&
