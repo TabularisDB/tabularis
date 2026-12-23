@@ -517,7 +517,7 @@ describe('sqlFormatStyles', () => {
                 ),
             ).toBe('SELECT people.USERID, people.USERID, people."userId" FROM people');
 
-            // Non-folding dialects (MySQL, MSSQL, SQLite) keep case-insensitive matching.
+            // Non-folding dialects (MySQL, MSSQL, SQLite, generic) keep exact-first / case-insensitive matching.
             expect(
                 qualifySelectIdentifiers(
                     'SELECT userid, userId FROM people',
@@ -525,6 +525,29 @@ describe('sqlFormatStyles', () => {
                     'mysql',
                 ),
             ).toBe('SELECT people.userId, people.userId FROM people');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT userId FROM people',
+                    {tableColumns: {people: ['userId']}},
+                    'generic',
+                ),
+            ).toBe('SELECT people.userId FROM people');
+
+            // Own-property check prevents prototype collisions (e.g. `Constructor` folding to `constructor`).
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id FROM Constructor',
+                    {tableColumns: {Constructor: ['id']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT Constructor.id FROM Constructor');
+            expect(
+                expandSelectStar(
+                    'SELECT * FROM Constructor',
+                    {tableColumns: {Constructor: ['id']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT id FROM Constructor');
         });
 
         it('scopes SELECT ... FROM qualification per statement without spanning FROM-less queries', () => {
@@ -592,14 +615,24 @@ describe('sqlFormatStyles', () => {
             ).toBe('WITH a AS (SELECT 1) SELECT users.id, users.email FROM users');
 
             // Parenthesized FROM (e.g. EXTRACT), dotted member names, schema-qualified tables,
-            // and WHERE subqueries remain safe.
+            // and WHERE subqueries remain safe; EXTRACT field tokens are never qualified even when
+            // the table has a column of the same name.
             expect(
                 qualifySelectIdentifiers(
                     'SELECT EXTRACT(YEAR FROM created_at), id FROM users',
-                    {tableColumns: {users: ['created_at', 'id']}},
+                    {tableColumns: {users: ['year', 'created_at', 'id']}},
                     'postgres',
                 ),
             ).toBe('SELECT EXTRACT(YEAR FROM users.created_at), users.id FROM users');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT EXTRACT(YEAR FROM EXTRACT(EPOCH FROM created_at)) AS year FROM users',
+                    {tableColumns: {users: ['year', 'epoch', 'created_at']}},
+                    'postgres',
+                ),
+            ).toBe(
+                'SELECT EXTRACT(YEAR FROM EXTRACT(EPOCH FROM users.created_at)) AS year FROM users',
+            );
             expect(
                 qualifySelectIdentifiers(
                     'SELECT u.from, u.select, id FROM users u',

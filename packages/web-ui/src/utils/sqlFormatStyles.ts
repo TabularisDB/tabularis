@@ -200,7 +200,10 @@ function resolveIdentifierDriver(
     if (dialectId === 'sqlite') {
         return 'sqlite';
     }
-    return 'postgres';
+    if (dialectId === 'postgres' || dialectId === 'postgresql') {
+        return 'postgres';
+    }
+    return 'generic';
 }
 
 function effectiveIdentifierQuoteRules(
@@ -653,10 +656,12 @@ function findTableColumns(
             : !quoted && idDriver && isOracleDialect(idDriver)
               ? tableName.toUpperCase()
               : tableName;
-    const preferredCols = tableColumns[preferred];
-    if (preferredCols && preferredCols.length > 0) return preferredCols;
-    const direct = tableColumns[tableName];
-    if (direct && direct.length > 0) return direct;
+    const preferredCols = Object.hasOwn(tableColumns, preferred)
+        ? tableColumns[preferred]
+        : undefined;
+    if (Array.isArray(preferredCols) && preferredCols.length > 0) return preferredCols;
+    const direct = Object.hasOwn(tableColumns, tableName) ? tableColumns[tableName] : undefined;
+    if (Array.isArray(direct) && direct.length > 0) return direct;
     const lower = tableName.toLowerCase();
     for (const [key, cols] of Object.entries(tableColumns)) {
         if (key.toLowerCase() === lower && cols.length > 0) {
@@ -946,6 +951,7 @@ function qualifySingleProjectionItem(
 
     const skipTokenIndices = new Set<number>();
     let castTypeDepth: number | null = null;
+    const extractFieldDepths: number[] = [];
     for (let idx = 0; idx < tokens.length; idx += 1) {
         const tok = tokens[idx];
         if (castTypeDepth !== null) {
@@ -956,8 +962,35 @@ function qualifySingleProjectionItem(
                 continue;
             }
         }
+        if (extractFieldDepths.length > 0) {
+            const targetDepth = extractFieldDepths[extractFieldDepths.length - 1];
+            if (tok.kind === 'closeParen' && tok.parenDepth < targetDepth) {
+                extractFieldDepths.pop();
+            } else if (
+                tok.parenDepth === targetDepth &&
+                tok.kind === 'word' &&
+                tok.text.toUpperCase() === 'FROM'
+            ) {
+                skipTokenIndices.add(idx);
+                extractFieldDepths.pop();
+                continue;
+            } else {
+                skipTokenIndices.add(idx);
+                continue;
+            }
+        }
         if (tok.kind !== 'word' && tok.kind !== 'quotedIdent') continue;
         const prev = idx > 0 ? tokens[idx - 1] : undefined;
+        const next = idx + 1 < tokens.length ? tokens[idx + 1] : undefined;
+        // Protect `EXTRACT(<field> FROM <expr>)` field tokens while still qualifying `<expr>`.
+        if (
+            tok.kind === 'word' &&
+            tok.text.toUpperCase() === 'EXTRACT' &&
+            next?.kind === 'openParen'
+        ) {
+            extractFieldDepths.push(tok.parenDepth + 1);
+            continue;
+        }
         // Explicit `AS <alias>` at depth 0, or `CAST(expr AS <type...>)` target type inside parens
         if (prev && prev.kind === 'word' && prev.text.toUpperCase() === 'AS') {
             skipTokenIndices.add(idx);
