@@ -8,13 +8,16 @@ vi.mock('@/hooks/useSettings', () => ({useSettings: vi.fn()}));
 
 describe('PluginCallTimeoutSection shutdown grace', () => {
     const updateSetting = vi.fn().mockResolvedValue(undefined);
+    const updateSettings = vi.fn().mockResolvedValue(undefined);
 
     beforeEach(() => {
         vi.clearAllMocks();
         updateSetting.mockResolvedValue(undefined);
+        updateSettings.mockResolvedValue(undefined);
         vi.mocked(useSettings).mockReturnValue({
             settings: {},
             updateSetting,
+            updateSettings,
             isLoading: false,
             isLanguageReady: true,
             isLanguageSettled: true,
@@ -38,6 +41,7 @@ describe('PluginCallTimeoutSection shutdown grace', () => {
         vi.mocked(useSettings).mockReturnValue({
             settings: {pluginShutdownGraceSeconds: 12},
             updateSetting,
+            updateSettings,
             isLoading: false,
             isLanguageReady: true,
             isLanguageSettled: true,
@@ -59,6 +63,7 @@ describe('PluginCallTimeoutSection shutdown grace', () => {
             vi.mocked(useSettings).mockReturnValue({
                 settings,
                 updateSetting,
+                updateSettings,
                 isLoading: false,
                 isLanguageReady: true,
                 isLanguageSettled: true,

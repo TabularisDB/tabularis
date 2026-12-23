@@ -1253,8 +1253,7 @@ pub async fn count_query(
     let (driver, params, _admitted) =
         driver_and_params(runtime, session_id, &connection_id, database).await?;
 
-    let sanitized = query.trim().trim_end_matches(';');
-    let count_query = format!("SELECT COUNT(*) FROM ({sanitized}) as count_wrapper");
+    let count_query = crate::drivers::common::build_count_query(&query);
     let result = if params.read_only {
         super::read_only::execute_query(
             driver.as_ref(),

@@ -131,6 +131,8 @@ pub struct AppConfig {
     /// Keep the row editor sidebar in sync with the selected grid row. Default: true.
     pub row_editor_follow_selection: Option<bool>,
     pub group_sidebar_connections_by_folder: Option<bool>,
+    /// Show the seasonal sidebar decoration and holiday link unless explicitly disabled.
+    pub christmas_mode: Option<bool>,
     /// What double-clicking a grid cell does: `"inline"` (default), `"sidebar"`
     /// or `"both"`.
     pub cell_double_click_action: Option<String>,
