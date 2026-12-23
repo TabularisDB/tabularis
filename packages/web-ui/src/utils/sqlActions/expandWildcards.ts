@@ -194,8 +194,12 @@ function readSource(
             idx += 2;
         }
         tableToken = parts[parts.length - 1];
-        const schema = parts.length > 1 ? tokenName(parts[parts.length - 2], rules) : undefined;
-        table = {name: tokenName(tableToken, rules), ...(schema ? {schema} : {})};
+        const schema = parts.length === 2 ? tokenName(parts[0], rules) : undefined;
+        // `db.schema.table` names another database, whose columns are not loaded.
+        table =
+            parts.length > 2
+                ? undefined
+                : {name: tokenName(tableToken, rules), ...(schema ? {schema} : {})};
         // A table function such as `generate_series(1, 3)` has no known columns.
         if (isSymbol(tokens[idx], '(')) {
             table = undefined;
@@ -249,6 +253,8 @@ function readFromClause(
             }
             // `USING (...)` merges columns, so a bare `*` no longer lists each table's columns.
             if (token.depth === depth && isWord(token, 'USING')) partial = true;
+            // `PIVOT` / `UNPIVOT` replace the source's columns with their own.
+            if (token.depth === depth && isWord(token, 'PIVOT', 'UNPIVOT')) partial = true;
             k += 1;
         }
     }
@@ -348,10 +354,16 @@ function expandQualifiedItem(
     return formatColumns(columns, env, prefix)?.join(', ') ?? null;
 }
 
+/** Two sources with one qualifier (`a.users JOIN b.users`) would make `users.id` ambiguous. */
+function hasSharedQualifier(sources: readonly WildcardSource[]): boolean {
+    const names = sources.map((source) => source.name?.toLowerCase());
+    return new Set(names).size < names.length;
+}
+
 /** Bare `*`: every source's columns, qualified when there is more than one source. */
 function expandBareItem(select: WildcardSelect, env: ExpandEnv): string | null {
     const {sources} = select;
-    if (select.partial || sources.length === 0) return null;
+    if (select.partial || sources.length === 0 || hasSharedQualifier(sources)) return null;
     const parts: string[] = [];
     for (const source of sources) {
         const columns = sourceColumns(source, env);

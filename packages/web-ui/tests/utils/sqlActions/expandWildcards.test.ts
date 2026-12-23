@@ -126,6 +126,35 @@ describe('expandWildcards', () => {
                 expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'postgres')).toBe(sql);
             }
         });
+        it('leaves * alone over a three-part name, whose database it cannot load', () => {
+            const sql = 'SELECT * FROM otherdb.dbo.users';
+            const tableColumns = {'dbo.users': ['id', 'email']};
+            expect(expandWildcards(sql, {tableColumns}, 'mssql')).toBe(sql);
+            expect(findWildcardTables(sql, 'mssql')).toEqual([]);
+        });
+
+        it('leaves a bare * alone when two joined tables share a qualifier', () => {
+            const tableColumns = {'a.users': ['id'], 'b.users': ['id', 'email']};
+            const sql = 'SELECT * FROM a.users JOIN b.users ON a.users.id = b.users.id';
+            expect(expandWildcards(sql, {tableColumns}, 'mysql')).toBe(sql);
+            expect(
+                expandWildcards('SELECT * FROM a.users x JOIN b.users y ON x.id = y.id', {
+                    tableColumns,
+                }),
+            ).toBe('SELECT x.id, y.id, y.email FROM a.users x JOIN b.users y ON x.id = y.id');
+        });
+
+        it('leaves a bare * alone over PIVOT and UNPIVOT', () => {
+            const tableColumns = {sales: ['month', 'amount']};
+            const unchanged = [
+                'SELECT * FROM sales PIVOT (SUM(amount) FOR month IN ([1], [2])) AS p',
+                'SELECT * FROM sales UNPIVOT (amount FOR month IN ([1], [2])) AS u',
+            ];
+            for (const sql of unchanged) {
+                expect(expandWildcards(sql, {tableColumns}, 'mssql')).toBe(sql);
+            }
+        });
+
     });
 
     describe('findWildcardEdits', () => {
