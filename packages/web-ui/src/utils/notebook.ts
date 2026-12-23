@@ -154,6 +154,13 @@ function displayedEntry(cell: Pick<NotebookCell, 'result' | 'error' | 'history'>
     return shown || history?.[0];
 }
 
+/** The connection the output of a cell came from, when its history knows it. */
+export function outputConnectionId(
+    cell: Pick<NotebookCell, 'result' | 'error' | 'history'>,
+): string | undefined {
+    return displayedEntry(cell)?.connectionId;
+}
+
 /**
  * Whether the output a cell shows came from a connection other than
  * `connectionId`, the connection the cell runs on now. An entry without a connection is from
@@ -163,7 +170,7 @@ export function ranOnOtherConnection(
     cell: Pick<NotebookCell, 'result' | 'error' | 'history'>,
     connectionId: string | undefined,
 ): boolean {
-    const ranOn = displayedEntry(cell)?.connectionId;
+    const ranOn = outputConnectionId(cell);
     return !!connectionId && !!ranOn && ranOn !== connectionId;
 }
 

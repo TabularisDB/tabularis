@@ -3,17 +3,17 @@ import {useTranslation} from 'react-i18next';
 import {AlertTriangle, ChevronDown, GitBranch, PowerOff, RefreshCw} from 'lucide-react';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 import {Select} from '@/components/ui/Select';
-import type {DialectInput} from '@/utils/sqlSplitter';
 import {
     inspectCellDependencies,
     type CellDependency,
+    type CellDialect,
     type CellIdentity,
 } from '@/utils/notebookDependencies';
 
 interface NotebookDependenciesProps {
     cells: NotebookCell[];
     params: NotebookParam[];
-    dialect?: DialectInput;
+    dialect?: CellDialect;
     /** Expand the cell if collapsed and scroll to it. Must not execute it. */
     onRevealCell: (cellId: string) => void;
 }

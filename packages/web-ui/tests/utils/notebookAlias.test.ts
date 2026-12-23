@@ -88,6 +88,26 @@ describe('notebookAlias', () => {
         });
     });
 
+    it('reads each cell in the dialect of its own connection', () => {
+        // `#` starts a comment in MySQL and is an operator in PostgreSQL.
+        const content = 'SELECT 1 # 2 FROM {{sales}}';
+        const cells = [
+            makeCell({id: 'a', alias: 'sales'}),
+            makeCell({id: 'mysql', content}),
+            makeCell({id: 'postgres', content}),
+        ];
+        const params: NotebookParam[] = [{name: 'src', value: '1 # {{sales}}'}];
+        const dialect = (cell: NotebookCell) => (cell.id === 'postgres' ? 'postgres' : 'mysql');
+        expect(findAliasUsages(cells, params, 'sales', dialect)).toEqual({
+            cellIndices: [2],
+            params: ['src'],
+        });
+        expect(findAliasUsages(cells, params, 'sales', 'mysql')).toEqual({
+            cellIndices: [],
+            params: [],
+        });
+    });
+
     describe('alias usage built from a parameter', () => {
         const cells = [
             makeCell({id: 'a', alias: 'sales'}),

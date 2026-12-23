@@ -121,39 +121,87 @@ export function otherConnectionTarget(
     });
 }
 
+// Settings that do not change which data a connection reads.
+const POLICY_PARAMS: ReadonlySet<string> = new Set([
+    'read_only',
+    'transaction_mode',
+    'mcp_approval_mode',
+    'mcp_skip_read_only_transaction',
+    'save_in_keychain',
+    'password',
+    'has_inline_password',
+]);
+
+/**
+ * The settings of a saved connection that decide which data it reads, such as
+ * host and database. A connection keeps its id when these change.
+ */
+export function connectionSettings(params: SavedConnection['params'] | undefined): string {
+    return JSON.stringify(
+        Object.entries(params ?? {})
+            .filter(([name, value]) => value !== undefined && !POLICY_PARAMS.has(name))
+            .sort(([a], [b]) => (a < b ? -1 : 1)),
+    );
+}
+
 /** What a result was built from: its connection and the results it read. */
 export interface ResultOrigin {
     connectionId: string;
-    prerequisites: ReadonlyArray<{id: string; result?: QueryResult | null}>;
+    /** `connectionSettings` of that connection when the result was read. */
+    settings?: string;
+    prerequisites: ReadonlyArray<{
+        id: string;
+        result?: QueryResult | null;
+        /** Where the input came from, for a restored result that has no origin. */
+        connectionId?: string;
+    }>;
 }
 
 /**
  * The cells as a reference may read them: a SQL cell whose output came from a
  * connection other than the one it runs on now has no result. The same applies
- * to an output built from such a result, at any level. A reference to it is
- * then unresolved, and the user must run the cell again first.
+ * to an output built from such a result, at any level, and to rows read before
+ * the settings of their connection changed. A reference to it is then
+ * unresolved, and the user must run the cell again first.
  */
 export function withoutOutputFromOtherConnections(
     cells: NotebookCell[],
     connectionIdFor: (cell: NotebookCell) => string,
     originOf: (result: QueryResult) => ResultOrigin | undefined = () => undefined,
+    settingsOf?: (connectionId: string) => string,
 ): NotebookCell[] {
     const byId = new Map(cells.map((cell) => [cell.id, cell]));
     // Results that no other connection contributed to.
     const clean = new Set<QueryResult>();
     const builtElsewhere = (start: NotebookCell, result: QueryResult): boolean => {
-        const pending = [{cell: start, result}];
+        const pending: Array<{result: QueryResult; runsOn: string; recorded?: string}> = [
+            {result, runsOn: connectionIdFor(start)},
+        ];
         const seen = new Set<QueryResult>();
         while (pending.length) {
-            const {cell, result: current} = pending.pop()!;
+            const {result: current, runsOn, recorded} = pending.pop()!;
+            const origin = originOf(current);
+            const ranOn = origin?.connectionId ?? recorded;
+            if (ranOn && ranOn !== runsOn) return true;
             if (clean.has(current) || seen.has(current)) continue;
             seen.add(current);
-            const origin = originOf(current);
             if (!origin) continue;
-            if (origin.connectionId !== connectionIdFor(cell)) return true;
+            if (
+                settingsOf &&
+                origin.settings !== undefined &&
+                origin.settings !== settingsOf(origin.connectionId)
+            )
+                return true;
             for (const input of origin.prerequisites) {
+                if (!input.result) continue;
                 const source = byId.get(input.id);
-                if (source && input.result) pending.push({cell: source, result: input.result});
+                pending.push({
+                    result: input.result,
+                    // A deleted cell runs nowhere now. Its rows count only when
+                    // they came from the connection of the cell that read them.
+                    runsOn: source ? connectionIdFor(source) : origin.connectionId,
+                    recorded: input.connectionId,
+                });
             }
         }
         for (const checked of seen) clean.add(checked);

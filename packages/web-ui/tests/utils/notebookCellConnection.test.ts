@@ -6,6 +6,8 @@ import {
     createConnectionTarget,
     otherConnectionTarget,
     withoutOutputFromOtherConnections,
+    connectionSettings,
+    type ResultOrigin,
 } from '@/utils/notebookCellConnection';
 import type {NotebookCell} from '@/types/notebook';
 
@@ -137,6 +139,14 @@ describe('notebookCellConnection', () => {
         });
     });
 
+    it('compares the settings that decide which data a connection reads', () => {
+        const params = {driver: 'mysql', database: 'w', host: 'a'};
+        const settings = connectionSettings(params);
+        expect(connectionSettings({...params, read_only: true, password: 'x'})).toBe(settings);
+        expect(connectionSettings({...params, host: 'b'})).not.toBe(settings);
+        expect(connectionSettings({...params, database: 'v'})).not.toBe(settings);
+    });
+
     describe('withoutOutputFromOtherConnections', () => {
         const result = {columns: ['id'], rows: [[111]], affected_rows: 0};
         const ran = (connectionId?: string) => [
@@ -186,6 +196,76 @@ describe('notebookCellConnection', () => {
                 origins.get(result),
             );
             expect(out.map((cell) => cell.result)).toEqual([newSource, null, null]);
+        });
+
+        const rows = (id: number) => ({columns: ['id'], rows: [[id]], affected_rows: 0});
+
+        it.each([
+            ['another connection', 'warehouse', null],
+            ['the same connection', 'home', 'kept'],
+        ])('checks the rows of a deleted cell that ran on %s', (_, sourceRanOn, kept) => {
+            const [source, middle] = [1, 2].map(rows);
+            const origins = new Map<unknown, ResultOrigin>([
+                [source, {connectionId: sourceRanOn, prerequisites: []}],
+                [middle, {connectionId: 'home', prerequisites: [{id: 'gone', result: source}]}],
+            ]);
+            const out = withoutOutputFromOtherConnections(
+                [sql('middle', {result: middle})],
+                connectionFor,
+                (result) => origins.get(result),
+            );
+            expect(out[0].result).toBe(kept && middle);
+        });
+
+        it('drops a result built from a restored result after its source moved', () => {
+            const [restored, newSource, middle] = [1, 2, 3].map(rows);
+            // A result restored from a file has no origin: only the reader knows its connection.
+            const originOf = (result: unknown): ResultOrigin | undefined =>
+                result === middle
+                    ? {
+                          connectionId: 'home',
+                          prerequisites: [{id: 'source', result: restored, connectionId: 'home'}],
+                      }
+                    : undefined;
+            const run = (connectionId?: string) =>
+                withoutOutputFromOtherConnections(
+                    [
+                        sql('source', {connectionId, result: newSource}),
+                        sql('middle', {result: middle}),
+                    ],
+                    connectionFor,
+                    originOf,
+                ).map((cell) => cell.result);
+            expect(run('warehouse')).toEqual([newSource, null]);
+            expect(run()).toEqual([newSource, middle]);
+        });
+
+        it('drops rows read before the settings of their connection changed', () => {
+            const [source, middle] = [1, 2].map(rows);
+            const origins = new Map<unknown, ResultOrigin>([
+                [source, {connectionId: 'warehouse', settings: 'old', prerequisites: []}],
+                [
+                    middle,
+                    {
+                        connectionId: 'home',
+                        settings: 'home',
+                        prerequisites: [{id: 'source', result: source}],
+                    },
+                ],
+            ]);
+            const cells = [
+                sql('source', {connectionId: 'warehouse', result: source}),
+                sql('middle', {result: middle}),
+            ];
+            const run = (warehouse: string) =>
+                withoutOutputFromOtherConnections(
+                    cells,
+                    connectionFor,
+                    (result) => origins.get(result),
+                    (id) => (id === 'warehouse' ? warehouse : id),
+                ).map((cell) => cell.result);
+            expect(run('old')).toEqual([source, middle]);
+            expect(run('new')).toEqual([null, null]);
         });
 
         it('keeps markdown cells and cells without a result', () => {

@@ -3760,6 +3760,74 @@ describe('NotebookView', () => {
             expect(explainFor('use')).toEqual({sql: withId(222, '"'), unresolvedRefs: []});
         });
 
+        it('does not reuse rows after the server of their connection changed', async () => {
+            openWarehouse({host: 'old'});
+            const view = renderNotebook({
+                cells: [
+                    sqlCell('source', people, {connectionId: warehouse}),
+                    sqlCell('use', 'SELECT * FROM {{cell_1}}'),
+                ],
+            });
+            const change = (partial: Partial<SavedConnection['params']>) => {
+                const [saved] = fixtures.database.connections;
+                fixtures.database.connections = [{...saved, params: {...saved.params, ...partial}}];
+                view.rerender(notebookView());
+            };
+            mockInvoke.mockResolvedValueOnce(sourceResult);
+            await click('Run source');
+            await click('Toggle plan use');
+            expect(explainFor('use')?.unresolvedRefs).toEqual([]);
+
+            // A policy setting reads the same rows.
+            change({read_only: true});
+            expect(explainFor('use')?.unresolvedRefs).toEqual([]);
+            mockInvoke.mockClear();
+            await click('Run use');
+            expect(mockInvoke).toHaveBeenCalledTimes(1);
+
+            change({host: 'new'});
+            expect(explainFor('use')?.unresolvedRefs).toHaveLength(1);
+            mockInvoke.mockClear();
+            mockInvoke.mockResolvedValueOnce(sourceResult);
+            await click('Run use');
+            expect(mockInvoke.mock.calls.map(([, args]) => args)).toEqual([
+                {connectionId: warehouse, query: people, limit: 37, page: 1},
+                expect.objectContaining({connectionId}),
+            ]);
+            expect(explainFor('use')?.unresolvedRefs).toEqual([]);
+        });
+
+        it('reads references in the syntax of each cell for the alias check and dependencies', () => {
+            openWarehouse();
+            fixtures.database.activeDriver = 'mysql';
+            fixtures.database.activeCapabilities = mysqlLayout;
+            fixtures.database.connectionDataMap![warehouse].driver = 'postgres';
+            fixtures.database.connectionDataMap![warehouse].capabilities = {
+                sql_dialect: 'postgres',
+                identifier_quote: '"',
+            } as DriverCapabilities;
+            // `#` starts a comment in MySQL and is an operator in PostgreSQL.
+            renderNotebook({
+                cells: [
+                    sqlCell('source', people, {alias: 'people'}),
+                    sqlCell('remote', 'SELECT 1 # 2 FROM {{people}}', {connectionId: warehouse}),
+                    sqlCell('home', 'SELECT 1 # 2 FROM {{people}}'),
+                ],
+            });
+            expect(fixtures.checkAlias.get('source')?.('humans')).toEqual({
+                ok: false,
+                issue: 'inUse',
+                usage: {cellIndices: [1], params: []},
+            });
+            fireEvent.click(
+                screen.getByRole('button', {name: 'editor.notebook.dependencies.title'}),
+            );
+            const usedBy = screen.getByRole('region', {
+                name: 'editor.notebook.dependencies.usedBy',
+            });
+            expect(within(usedBy).getAllByRole('button')).toHaveLength(1);
+        });
+
         it('registers autocomplete for the connection of the focused cell', () => {
             openWarehouse();
             renderNotebook({

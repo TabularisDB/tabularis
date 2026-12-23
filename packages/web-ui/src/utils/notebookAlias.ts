@@ -1,4 +1,5 @@
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
+import type {CellDialect} from './notebookDependencies';
 import type {DialectInput} from './sqlSplitter';
 import {extractCellReferences} from './notebookVariables';
 import {resolveParams} from './notebookParams';
@@ -50,7 +51,8 @@ export function aliasReference(alias: string): string {
 /**
  * Where a name is referenced as `{{name}}`: SQL cells (0-based) and raw
  * parameters. With `dialect`, a `{{name}}` inside a string literal or comment
- * is text and does not count.
+ * is text and does not count. Each cell is read in its own dialect, and a
+ * parameter in the dialect of every SQL cell, because any of them can use it.
  */
 export interface AliasUsage {
     cellIndices: number[];
@@ -61,19 +63,25 @@ export function findAliasUsages(
     cells: NotebookCell[],
     params: NotebookParam[] | undefined,
     alias: string,
-    dialect?: DialectInput,
+    dialect?: CellDialect,
 ): AliasUsage {
-    const uses = (sql: string) =>
-        extractCellReferences(sql, dialect).some((ref) => ref.alias === alias);
+    const uses = (sql: string, syntax: DialectInput | undefined) =>
+        extractCellReferences(sql, syntax).some((ref) => ref.alias === alias);
+    const syntaxes = new Set<DialectInput | undefined>();
     const cellIndices: number[] = [];
     cells.forEach((cell, index) => {
         if (cell.type !== 'sql') return;
+        const syntax = typeof dialect === 'function' ? dialect(cell) : dialect;
+        syntaxes.add(syntax);
         // `{{@src}}` with the raw parameter `src = sales` runs as `{{sales}}`.
-        const expanded = params?.length ? resolveParams(cell.content, params, dialect).sql : '';
-        if (uses(cell.content) || (expanded && uses(expanded))) cellIndices.push(index);
+        const expanded = params?.length ? resolveParams(cell.content, params, syntax).sql : '';
+        if (uses(cell.content, syntax) || (expanded && uses(expanded, syntax)))
+            cellIndices.push(index);
     });
     // A raw parameter's text is pasted into the SQL before references resolve.
-    const paramNames = (params ?? []).filter((p) => !p.type && uses(p.value)).map((p) => p.name);
+    const paramNames = (params ?? [])
+        .filter((p) => !p.type && [...syntaxes].some((syntax) => uses(p.value, syntax)))
+        .map((p) => p.name);
     return {cellIndices, params: paramNames};
 }
 
@@ -94,7 +102,7 @@ export function checkAliasChange(
     params: NotebookParam[] | undefined,
     cellId: string,
     nextAlias: string,
-    dialect?: DialectInput,
+    dialect?: CellDialect,
 ): AliasChangeCheck {
     const cell = cells.find((c) => c.id === cellId);
     if (!cell) return {ok: false, issue: 'invalid'};

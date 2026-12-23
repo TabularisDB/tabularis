@@ -28,6 +28,7 @@ import {
     clearCellOutputs,
     hasCellOutputs,
     isCellOutputOutdated,
+    outputConnectionId,
 } from '@/utils/notebook';
 import {
     findCellsWithOutdatedInputs,
@@ -68,6 +69,7 @@ import {extractCellReferences, resolveQueryVariables} from '@/utils/notebookVari
 import {checkAliasChange, referenceSuggestions} from '@/utils/notebookAlias';
 import {
     cellConnectionId,
+    connectionSettings,
     createConnectionTarget,
     otherConnectionTarget,
     withoutOutputFromOtherConnections,
@@ -143,7 +145,9 @@ interface CachedRunInputs {
     schema: string | null | undefined;
     dialectFingerprint: string;
     limit: number;
-    prerequisites: Array<{id: string; result: NotebookCell['result']}>;
+    /** `connectionSettings` of the connection when the cell ran. */
+    settings: string;
+    prerequisites: Array<{id: string; result: NotebookCell['result']; connectionId?: string}>;
 }
 
 // The notebook store keeps results in memory across tab remounts.
@@ -425,6 +429,11 @@ function NotebookContent({
         },
         [connections, resolveTarget],
     );
+    // A result is reused only while its connection still reads the same data.
+    const settingsOf = useCallback(
+        (id: string) => connectionSettings(connections?.find((saved) => saved.id === id)?.params),
+        [connections],
+    );
     // The current connection state, for checks made after an await in a run.
     const liveConnections = useRef({resolveTarget, connectionState});
     useEffect(() => {
@@ -536,6 +545,7 @@ function NotebookContent({
             const ran = cell.result && cachedRunInputs.get(cell.result);
             if (!ran) return false;
             if (ran.sql !== prepareCheckedSql(cell.content.trim(), cell)) return true;
+            if (ran.settings !== settingsOf(ran.connectionId)) return true;
             // `{{cell_N}}` binds by position, so the order counts: swapped inputs differ.
             const ids = referencedCellIds(all, all.indexOf(cell), cellSyntaxOf, prepareCheckedSql);
             return (
@@ -567,7 +577,14 @@ function NotebookContent({
             .filter((cell) => cell.rowCountCheck && builtFromOtherInputs(cell))
             .map((cell) => cell.id);
         return new Set([...outdatedCellIds, ...upstream, ...rebound]);
-    }, [notebookCells, outdatedCellIds, cellSyntaxOf, prepareCheckedSql, resolveTarget]);
+    }, [
+        notebookCells,
+        outdatedCellIds,
+        cellSyntaxOf,
+        prepareCheckedSql,
+        resolveTarget,
+        settingsOf,
+    ]);
     const inputPartialCellIds = useMemo(() => {
         const all = notebookCells ?? [];
         const checked = all.filter((cell) => cell.rowCountCheck).map((cell) => cell.id);
@@ -789,6 +806,7 @@ function NotebookContent({
                             node.cell.id === prior.cellId &&
                             node.cell.content === prior.sourceSql &&
                             node.connectionId === prior.connectionId &&
+                            settingsOf(prior.connectionId) === prior.settings &&
                             node.schema === prior.schema &&
                             node.sql === prior.sql &&
                             target.dialectFingerprint === prior.dialectFingerprint &&
@@ -1005,6 +1023,7 @@ function NotebookContent({
                                         cellId: id,
                                         sourceSql: cell.content,
                                         connectionId: cellConnection,
+                                        settings: settingsOf(cellConnection),
                                         schema,
                                         sql,
                                         dialectFingerprint: target.dialectFingerprint,
@@ -1012,6 +1031,7 @@ function NotebookContent({
                                         prerequisites: node.prerequisites.map((index) => ({
                                             id: inputs[index].id,
                                             result: inputs[index].result,
+                                            connectionId: outputConnectionId(inputs[index]),
                                         })),
                                     });
                                 }
@@ -1085,6 +1105,7 @@ function NotebookContent({
             readNotebook,
             readNotebookCells,
             resolveTarget,
+            settingsOf,
             settings.resultPageSize,
             showAlert,
             t,
@@ -1522,6 +1543,7 @@ function NotebookContent({
                     cells,
                     (source) => resolveTarget(source).connectionId,
                     (result) => cachedRunInputs.get(result),
+                    settingsOf,
                 ),
                 target.variableOptions,
             ),
@@ -1738,7 +1760,7 @@ function NotebookContent({
                         <NotebookDependencies
                             cells={cells}
                             params={params}
-                            dialect={sqlDialect}
+                            dialect={cellSyntaxOf}
                             onRevealCell={revealCell}
                         />
 
@@ -1820,7 +1842,7 @@ function NotebookContent({
                                             readNotebook()?.params,
                                             cell.id,
                                             alias,
-                                            sqlDialect,
+                                            cellSyntaxOf,
                                         );
                                     }}
                                     getReferenceSuggestions={() =>
