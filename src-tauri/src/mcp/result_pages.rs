@@ -31,6 +31,10 @@ pub(super) const CLOSE_TOOL: &str = "close_result";
 
 /// Same default as `run_query` without paging.
 const DEFAULT_LIMIT: usize = 100;
+/// A page has no place for affected rows, and a write must not run just to
+/// find that out.
+pub(super) const READS_ONLY: &str =
+    "page_size only works with read queries. Run this statement without it.";
 pub(super) const MAX_PAGE_ROWS: usize = 1_000;
 pub(super) const MAX_SNAPSHOT_ROWS: usize = 10_000;
 const MAX_PAGE_BYTES: usize = 256 * 1024;
@@ -134,17 +138,6 @@ impl Paging {
     /// off by it from one that ends there, whatever the driver reports.
     pub(super) fn rows_to_read(&self) -> u32 {
         self.limit as u32 + 1
-    }
-
-    /// A page has no place for affected rows, and a write must not run just to
-    /// find that out.
-    pub(super) fn ensure_read(&self, kind: &str) -> Result<(), JsonRpcError> {
-        if kind == "select" {
-            return Ok(());
-        }
-        Err(invalid_params(
-            "page_size only works with read queries. Run this statement without it.",
-        ))
     }
 
     /// Answers with the first page, and keeps the rows if there are more.
