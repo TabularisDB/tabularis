@@ -836,6 +836,41 @@ const PRE_EXPRESSION_KEYWORDS = new Set([
     'DESC',
 ]);
 
+const SQL_UNQUOTED_VALUE_KEYWORDS = new Set([
+    'NULL',
+    'TRUE',
+    'FALSE',
+    'CURRENT_DATE',
+    'CURRENT_TIME',
+    'CURRENT_TIMESTAMP',
+    'LOCALTIME',
+    'LOCALTIMESTAMP',
+    'CURRENT_USER',
+    'SESSION_USER',
+    'SYSTEM_USER',
+    'CURRENT_ROLE',
+    'CURRENT_CATALOG',
+    'CURRENT_SCHEMA',
+]);
+
+const ORACLE_UNQUOTED_VALUE_KEYWORDS = new Set([
+    'USER',
+    'SYSDATE',
+    'SYSTIMESTAMP',
+    'ROWNUM',
+    'ROWID',
+]);
+
+function isUnquotedSqlValueKeyword(
+    wordUpper: string,
+    idDriver: string | PluginManifest | DriverCapabilities,
+): boolean {
+    if (SQL_UNQUOTED_VALUE_KEYWORDS.has(wordUpper)) return true;
+    if (wordUpper === 'USER' && isPostgresDialect(idDriver)) return true;
+    if (isOracleDialect(idDriver) && ORACLE_UNQUOTED_VALUE_KEYWORDS.has(wordUpper)) return true;
+    return false;
+}
+
 interface SelectToken {
     kind: 'word' | 'quotedIdent' | 'string' | 'openParen' | 'closeParen' | 'operator' | 'other';
     start: number;
@@ -1017,6 +1052,7 @@ function qualifySingleProjectionItem(
         if (skipTokenIndices.has(idx)) continue;
 
         const isQuoted = tok.kind === 'quotedIdent';
+        if (!isQuoted && isUnquotedSqlValueKeyword(tok.text.toUpperCase(), idDriver)) continue;
         const lookupName = isQuoted ? (tok.unquoted ?? '') : tok.text;
         const matchedCol = findColumnName(lookupName, isQuoted, cols, idDriver);
         if (!matchedCol) continue;

@@ -633,6 +633,24 @@ describe('sqlFormatStyles', () => {
             ).toBe(
                 'SELECT EXTRACT(YEAR FROM EXTRACT(EPOCH FROM users.created_at)) AS year FROM users',
             );
+            // Unquoted SQL value keywords (e.g. CURRENT_DATE, USER on PostgreSQL) stay unqualified,
+            // while explicitly quoted columns of the same name are still qualified.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT EXTRACT(YEAR FROM CURRENT_DATE), EXTRACT(YEAR FROM "current_date"), user, "user", created_at FROM users',
+                    {tableColumns: {users: ['current_date', 'user', 'created_at']}},
+                    'postgres',
+                ),
+            ).toBe(
+                'SELECT EXTRACT(YEAR FROM CURRENT_DATE), EXTRACT(YEAR FROM users."current_date"), user, users."user", users.created_at FROM users',
+            );
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT user, id FROM logs',
+                    {tableColumns: {logs: ['user', 'id']}},
+                    'mysql',
+                ),
+            ).toBe('SELECT logs.`user`, logs.id FROM logs');
             expect(
                 qualifySelectIdentifiers(
                     'SELECT u.from, u.select, id FROM users u',
