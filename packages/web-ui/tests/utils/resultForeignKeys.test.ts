@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import type {ColumnSource} from '@/types/plugins';
 import type {ForeignKey} from '@/types/schema';
-import {canFollowResultForeignKeys, pickResultForeignKeys} from '@/utils/resultForeignKeys';
+import {followableSources, pickResultForeignKeys} from '@/utils/resultForeignKeys';
 import {getSourceTableKey} from '@/utils/columnEditability';
 
 const userFk: ForeignKey = {
@@ -23,9 +23,12 @@ describe('pickResultForeignKeys', () => {
         expect([...picked]).toEqual([['buyer', userFk]]);
     });
 
-    it('matches the source column and schema without regard to case', () => {
-        const source = {...orders, schema: 'SHOP', column: 'USER_ID'};
-        expect(pickResultForeignKeys(['USER_ID'], [source], keys).get('USER_ID')).toBe(userFk);
+    it('matches the schema without regard to case and the column exactly', () => {
+        const source = {...orders, schema: 'SHOP'};
+        expect(pickResultForeignKeys(['user_id'], [source], keys).get('user_id')).toBe(userFk);
+        // "UserId" and userid are two columns on a case-sensitive engine.
+        const other = {...orders, column: 'USER_ID'};
+        expect(pickResultForeignKeys(['USER_ID'], [other], keys).size).toBe(0);
     });
 
     it('skips computed columns, results without sources and unloaded tables', () => {
@@ -58,29 +61,50 @@ describe('pickResultForeignKeys', () => {
     });
 });
 
-describe('canFollowResultForeignKeys', () => {
-    it('follows named columns of joins and grouped queries', () => {
-        expect(
-            canFollowResultForeignKeys(
-                'SELECT o.id, o.user_id, u.name FROM orders o JOIN users u ON u.id = o.user_id',
-            ),
-        ).toBe(true);
-        expect(
-            canFollowResultForeignKeys(
-                '-- per user\nselect user_id, count(*) as n from orders group by user_id;',
-            ),
-        ).toBe(true);
+describe('followableSources', () => {
+    const users: ColumnSource = {schema: 'shop', table: 'users', column: 'name', table_alias: 'u'};
+    const follow = (sql: string, sources = [orders, users]) => followableSources(sql, sources);
+
+    it('keeps sources whose table the statement lists under the reported alias', () => {
+        const join = 'FROM orders o JOIN users u ON u.id = o.user_id';
+        expect(follow(`SELECT o.user_id, u.name ${join}`)).toEqual([orders, users]);
+        expect(follow(`SELECT * ${join}`)).toEqual([orders, users]);
+        expect(follow('select * from `shop`.`orders` as o, users u group by 1;')).toEqual([
+            orders,
+            users,
+        ]);
+        const unaliased = {...orders, table_alias: 'orders'};
+        expect(follow('SELECT user_id FROM orders WHERE id > 1', [unaliased])).toEqual([unaliased]);
     });
 
-    it('skips wildcards, which MySQL reports by base table for a view or subquery', () => {
-        expect(
-            canFollowResultForeignKeys('SELECT v.* FROM recent_orders v JOIN orders o ON 1'),
-        ).toBe(false);
-        expect(canFollowResultForeignKeys('SELECT * FROM orders o JOIN users u ON 1')).toBe(false);
+    it('drops a view column that MySQL reports by its base table', () => {
+        // MySQL 5.7 reports v.user_id as orders.user_id, though it holds orders.id.
+        const viewColumn = {...orders, table_alias: 'v'};
+        const sql = 'SELECT v.user_id, u.name FROM v_swap_d v JOIN users u ON u.id = v.user_id';
+        expect(follow(sql, [viewColumn, users])).toEqual([null, users]);
+        const unaliased = {...orders, table_alias: 'v_swap_d'};
+        expect(follow('SELECT * FROM v_swap_d', [unaliased])).toEqual([null]);
     });
 
-    it('skips subqueries, CTEs and set operations, even behind a comment', () => {
-        // MySQL reports the outer user_id here as orders.user_id.
+    it('drops a source listed in another schema than the one reported', () => {
+        // MySQL 5.7 reports rpt.orders, a view, as shop.orders under alias o.
+        const sql = 'SELECT o.user_id, u.name FROM rpt.orders o JOIN users u ON 1';
+        expect(followableSources(sql, [orders, users], 'shop')).toEqual([null, users]);
+        expect(followableSources('SELECT o.user_id FROM orders o', [orders], 'rpt')).toEqual([
+            null,
+        ]);
+        expect(followableSources('SELECT o.user_id FROM orders o', [orders], 'shop')).toEqual([
+            orders,
+        ]);
+    });
+
+    it('falls back to the table name when the driver reports no alias', () => {
+        const noAlias = {...orders, table_alias: undefined};
+        expect(follow('SELECT user_id FROM orders', [noAlias])).toEqual([noAlias]);
+        expect(follow('SELECT user_id FROM recent_orders', [noAlias])).toEqual([null]);
+    });
+
+    it('gives none for subqueries, CTEs and set operations, even behind a comment', () => {
         for (const sql of [
             'SELECT t.user_id FROM (SELECT id AS user_id FROM orders) t',
             'SELECT t.user_id FROM(SELECT id AS user_id FROM orders)t',
@@ -89,13 +113,13 @@ describe('canFollowResultForeignKeys', () => {
             'SELECT o.total FROM orders o /*!, (SELECT 1) t */',
             'SELECT user_id FROM orders UNION SELECT id FROM users',
         ]) {
-            expect(canFollowResultForeignKeys(sql), sql).toBe(false);
+            expect(follow(sql), sql).toBeUndefined();
         }
     });
 
-    it('skips statements that are not a SELECT', () => {
-        expect(canFollowResultForeignKeys('CALL recent_orders()')).toBe(false);
-        expect(canFollowResultForeignKeys('TABLE orders')).toBe(false);
-        expect(canFollowResultForeignKeys('')).toBe(false);
+    it('gives none for statements that are not a SELECT', () => {
+        expect(follow('CALL recent_orders()')).toBeUndefined();
+        expect(follow('TABLE orders')).toBeUndefined();
+        expect(followableSources('SELECT * FROM orders o', undefined)).toBeUndefined();
     });
 });

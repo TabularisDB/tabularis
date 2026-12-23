@@ -6,6 +6,7 @@ import {
     collectSourceTables,
     countTableInstances,
     countTableReferences,
+    listsTableAs,
     findSiblingRowIdentities,
     getSourceTableKey,
     hasDerivedTable,
@@ -162,6 +163,23 @@ describe('statement checks', () => {
         expect(
             hasDerivedTable('SELECT * FROM a WHERE a.id IN (SELECT id FROM b) ORDER BY a.id'),
         ).toBe(false);
+    });
+
+    it('tells which alias and schema a table is listed under', () => {
+        const sql = 'SELECT * FROM `shop`.`orders` AS o JOIN users ON 1 LEFT JOIN v_orders v ON 1';
+        const listed = (table: string, alias: string, schema?: string) =>
+            listsTableAs(sql, {table, alias, schema}, 'shop');
+        expect(listed('orders', 'o', 'shop')).toBe(true);
+        expect(listed('orders', 'v')).toBe(false);
+        expect(listed('users', 'users', 'shop')).toBe(true);
+        expect(listed('v_orders', 'v')).toBe(true);
+        // A same-named view elsewhere is reported with the base table's schema.
+        expect(listed('orders', 'o', 'crm')).toBe(false);
+        expect(listed('users', 'users', 'crm')).toBe(false);
+        expect(listsTableAs('SELECT * FROM orders', {table: 'orders', alias: 'orders'})).toBe(true);
+        expect(listsTableAs('SELECT * FROM orders o', {table: 'orders', alias: 'orders'})).toBe(
+            false,
+        );
     });
 
     it('counts how often a table is listed', () => {

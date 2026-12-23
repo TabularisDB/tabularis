@@ -316,7 +316,7 @@ import {
     type SqlBookmarkCommand,
 } from '@/utils/sqlEditorBookmarks';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
-import {canFollowResultForeignKeys, pickResultForeignKeys} from '@/utils/resultForeignKeys';
+import {followableSources, pickResultForeignKeys} from '@/utils/resultForeignKeys';
 import {
     buildCellValueFilterClause,
     combineFilterClauses,
@@ -1336,6 +1336,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Last executed SQL per tab — used to preserve the loaded row count across
     // pagination of the SAME query while resetting it when the query changes.
     const lastRunQueryRef = useRef<Record<string, string>>({});
+    // Database/schema each tab's last executed SQL ran in.
+    const lastRunSchemaRef = useRef<Record<string, string | null | undefined>>({});
     // Database/schema the tab's foreign keys were last loaded for.
     const fkNamespaceRef = useRef<Record<string, string>>({});
     // Bumped on every runQuery call per tab so a slower, earlier run's async
@@ -1592,6 +1594,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const activeTabResultSql = activeTab
         ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query)
         : null;
+    const activeTabResultSchema = activeTab
+        ? (lastRunSchemaRef.current[activeTab.id] ?? activeTabQuerySchema)
+        : null;
     const joinEdit = useJoinEditModel({
         client,
         connectionId: activeConnectionId,
@@ -1644,17 +1649,26 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     // A result with no single table (a JOIN, a grouped query) follows each
     // column's own source table for the FK actions.
+    const resultSources = useMemo(
+        () =>
+            followableSources(
+                activeTabResultSql ?? '',
+                activeTab?.result?.column_sources,
+                activeTabResultSchema,
+            ),
+        [activeTabResultSql, activeTab?.result?.column_sources, activeTabResultSchema],
+    );
     const resultForeignKeysEnabled =
         !!activeTab &&
         (activeTab.type === 'console' || activeTab.type === 'query_builder') &&
         !activeTab.activeTable &&
         !activeTab.materialized &&
-        canFollowResultForeignKeys(activeTabResultSql ?? '');
+        !!resultSources;
     const resultForeignKeys = useResultForeignKeys({
         client,
         connectionId: activeConnectionId,
         enabled: resultForeignKeysEnabled,
-        sources: activeTab?.result?.column_sources,
+        sources: resultSources,
         contextSchemas: joinEditContextSchemas,
         schema: activeTabQuerySchema,
         database: activeTab?.database,
@@ -1662,18 +1676,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const columnForeignKeys = useMemo(
         () =>
             resultForeignKeysEnabled
-                ? pickResultForeignKeys(
-                      gridColumnNames ?? [],
-                      activeTab?.result?.column_sources,
-                      resultForeignKeys,
-                  )
+                ? pickResultForeignKeys(gridColumnNames ?? [], resultSources, resultForeignKeys)
                 : undefined,
-        [
-            resultForeignKeysEnabled,
-            gridColumnNames,
-            activeTab?.result?.column_sources,
-            resultForeignKeys,
-        ],
+        [resultForeignKeysEnabled, gridColumnNames, resultSources, resultForeignKeys],
     );
 
     const joinEditNullableColumns = useMemo(
@@ -2356,7 +2361,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     // and export on the statement that is shown.
                     const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
                     const isSameQuery = lastRunQueryRef.current[targetTabId] === textToRun;
-                    if (!isStaleRun) lastRunQueryRef.current[targetTabId] = textToRun;
+                    if (!isStaleRun) {
+                        lastRunQueryRef.current[targetTabId] = textToRun;
+                        lastRunSchemaRef.current[targetTabId] = schema;
+                    }
                     const resultWithCount =
                         res.pagination &&
                         res.pagination.total_rows === null &&

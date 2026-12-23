@@ -261,6 +261,16 @@ function escapeRegExp(text: string): string {
 }
 
 /**
+ * `table` after FROM, JOIN or a comma, with up to two qualifiers and ONLY, as a
+ * pattern. Its two groups are the qualifiers, outermost first.
+ */
+function tableReference(table: string): string {
+    const part = `[\`"\\[]?([\\w$]+)[\`"\\]]?\\s*\\.\\s*`;
+    const qualifiers = `(?:${part})?(?:${part})?`;
+    return `(?:\\bFROM|\\bJOIN|,)\\s*(?:ONLY\\s+)?${qualifiers}[\`"\\[]?${escapeRegExp(table)}[\`"\\]]?(?![\\w$.\`"(\\]])`;
+}
+
+/**
  * How many times the statement lists `table` after FROM, JOIN or a comma,
  * with or without a schema or database qualifier (up to two parts, as in
  * `db.dbo.orders`) and `ONLY` (PostgreSQL). Used when the driver doesn't
@@ -268,15 +278,46 @@ function escapeRegExp(text: string): string {
  * self-join whose columns can't be told apart.
  */
 export function countTableReferences(sql: string, table: string): number {
-    const name = escapeRegExp(table);
-    const qualifier = `(?:[\`"\\[]?[\\w$]+[\`"\\]]?\\s*\\.\\s*){0,2}`;
-    const pattern = new RegExp(
-        `(?:\\bFROM|\\bJOIN|,)\\s*(?:ONLY\\s+)?${qualifier}[\`"\\[]?${name}[\`"\\]]?(?![\\w$.\`"(\\]])`,
-        'gi',
-    );
+    const pattern = new RegExp(tableReference(table), 'gi');
     return Math.max(
         ...noiseFreeReadings(sql).map((stripped) => (stripped.match(pattern) ?? []).length),
     );
+}
+
+/** Words that can follow a listed table without being its alias. */
+const CLAUSE_WORD =
+    /^(?:ON|USING|WHERE|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|CROSS|NATURAL|STRAIGHT_JOIN|GROUP|ORDER|LIMIT|HAVING|WINDOW|FOR|LOCK|PARTITION|USE|IGNORE|FORCE|INTO|UNION|EXCEPT|INTERSECT)$/i;
+
+/**
+ * True when the statement lists `ref.table` under `ref.alias` (or under its own
+ * name, when that is the alias) and in `ref.schema`. MySQL reports a view column
+ * by its base table, under the view's alias, which this tells apart.
+ */
+export function listsTableAs(
+    sql: string,
+    ref: {table: string; alias: string; schema?: string | null},
+    defaultSchema?: string | null,
+): boolean {
+    const pattern = new RegExp(
+        `${tableReference(ref.table)}(?:\\s+(?:AS\\s+)?[\`"\\[]?([\\w$]+)[\`"\\]]?)?`,
+        'gi',
+    );
+    return noiseFreeReadings(sql).some((stripped) =>
+        [...stripped.matchAll(pattern)].some(([, outer, inner, written]) => {
+            const declared = written && !CLAUSE_WORD.test(written) ? written : ref.table;
+            const schema = inner ?? outer ?? defaultSchema;
+            return sameName(declared, ref.alias) && isSameSchema(schema, ref.schema);
+        }),
+    );
+}
+
+function sameName(a: string, b: string): boolean {
+    return a.toLowerCase() === b.toLowerCase();
+}
+
+/** True unless both schemas are known and differ. */
+function isSameSchema(listed: string | null | undefined, reported: string | null | undefined) {
+    return !listed || !reported || sameName(listed, reported);
 }
 
 /** The distinct tables an editable column could come from, to fetch their structure. */

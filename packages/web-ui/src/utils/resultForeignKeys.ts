@@ -1,25 +1,49 @@
 import type {ColumnSource} from '@/types/plugins';
 import type {ForeignKey} from '@/types/schema';
-import {getSourceTableKey, stripSqlNoise} from './columnEditability';
+import {
+    countTableReferences,
+    getSourceTableKey,
+    listsTableAs,
+    stripSqlNoise,
+} from './columnEditability';
 import {pickPrimaryForeignKeyByColumn} from './foreignKeys';
 
 /**
- * True for a SELECT of named columns from tables and joins. MySQL reports a
- * subquery, CTE or `view.*` column by its base table, even after a rename.
- * Checked on the raw text, so no comment or string can hide those.
+ * The column sources a plain SELECT can follow, with null for a source whose
+ * table the statement doesn't list under the reported alias and schema (an
+ * unqualified table is in `defaultSchema`): MySQL reports a view column by its
+ * base table, even after a rename. Undefined for any other
+ * statement, as a subquery or CTE column is reported the same way.
  */
-export function canFollowResultForeignKeys(sql: string): boolean {
-    return (
-        /^[\s(]*SELECT\b/i.test(stripSqlNoise(sql)) &&
-        (sql.match(/\bSELECT\b/gi) ?? []).length === 1 &&
-        !/\b(?:UNION|INTERSECT|EXCEPT|TABLE)\b/i.test(sql) &&
-        !hasWildcard(sql)
+export function followableSources(
+    sql: string,
+    sources: readonly (ColumnSource | null)[] | undefined,
+    defaultSchema?: string | null,
+): (ColumnSource | null)[] | undefined {
+    if (!sources || !isPlainSelect(sql)) return undefined;
+    return sources.map((source) =>
+        source && isListedSource(sql, source, defaultSchema) ? source : null,
     );
 }
 
-/** A `*` other than `COUNT(*)`. */
-function hasWildcard(sql: string): boolean {
-    return sql.replace(/\(\s*\*\s*\)/g, '()').includes('*');
+/** One SELECT with no set operation, checked on the raw text so no comment hides one. */
+function isPlainSelect(sql: string): boolean {
+    return (
+        /^[\s(]*SELECT\b/i.test(stripSqlNoise(sql)) &&
+        (sql.match(/\bSELECT\b/gi) ?? []).length === 1 &&
+        !/\b(?:UNION|INTERSECT|EXCEPT|TABLE)\b/i.test(sql)
+    );
+}
+
+function isListedSource(
+    sql: string,
+    source: ColumnSource,
+    defaultSchema: string | null | undefined,
+): boolean {
+    const {table, table_alias: alias, schema} = source;
+    return alias
+        ? listsTableAs(sql, {table, alias, schema}, defaultSchema)
+        : countTableReferences(sql, table) > 0;
 }
 
 /**
@@ -38,15 +62,13 @@ export function pickResultForeignKeys(
     labels.forEach((label, index) => {
         const source = sources[index];
         if (!source || sharedLabels.has(label)) return;
-        const fk = tableKeysByColumn(keysByTable, source, foreignKeys).get(
-            source.column.toLowerCase(),
-        );
+        const fk = tableKeysByColumn(keysByTable, source, foreignKeys).get(source.column);
         if (fk) result.set(label, fk);
     });
     return result;
 }
 
-/** A source table's single-column foreign keys by lowercased column name, built once. */
+/** A source table's single-column foreign keys by column name, built once. */
 function tableKeysByColumn(
     keysByTable: Map<string, Map<string, ForeignKey>>,
     source: ColumnSource,
@@ -55,8 +77,7 @@ function tableKeysByColumn(
     const tableKey = getSourceTableKey(source);
     let byColumn = keysByTable.get(tableKey);
     if (!byColumn) {
-        const picked = pickPrimaryForeignKeyByColumn(foreignKeys.get(tableKey));
-        byColumn = new Map([...picked].map(([column, fk]) => [column.toLowerCase(), fk]));
+        byColumn = pickPrimaryForeignKeyByColumn(foreignKeys.get(tableKey));
         keysByTable.set(tableKey, byColumn);
     }
     return byColumn;
