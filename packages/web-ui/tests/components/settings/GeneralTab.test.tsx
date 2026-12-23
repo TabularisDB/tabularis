@@ -1,10 +1,11 @@
 import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent} from '@testing-library/react';
 import {GeneralTab} from '@/components/settings/GeneralTab';
+import type {Settings} from '@/contexts/SettingsContext';
 
 const {updateSetting, settingsState} = vi.hoisted(() => ({
     updateSetting: vi.fn(),
-    settingsState: {} as {nullDisplay?: 'default' | 'parenthesized' | 'emptySet' | 'empty'},
+    settingsState: {} as Partial<Settings>,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -19,7 +20,20 @@ describe('GeneralTab', () => {
     beforeEach(() => {
         updateSetting.mockClear();
         delete settingsState.nullDisplay;
+        delete settingsState.christmasMode;
     });
+
+    it.each([undefined, true, false])(
+        'uses the saved Christmas mode (%s) and toggles it',
+        (mode) => {
+            settingsState.christmasMode = mode;
+            render(<GeneralTab />);
+            const toggle = screen.getByRole('checkbox', {name: 'settings.christmasMode'});
+            expect(toggle).toHaveProperty('checked', mode !== false);
+            fireEvent.click(toggle);
+            expect(updateSetting).toHaveBeenCalledExactlyOnceWith('christmasMode', mode === false);
+        },
+    );
 
     describe('NULL display (#1300)', () => {
         it('selects the default NULL label when nothing is saved', () => {

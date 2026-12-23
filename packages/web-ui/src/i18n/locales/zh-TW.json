@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "聖誕節為 Tabularis 小額捐款",
     "connections": "連線",
     "settings": "設定",
     "savedQueries": "已儲存查詢",
@@ -905,6 +906,8 @@
     "rowEditorFollowSelection": "列編輯器跟隨選擇",
     "rowEditorFollowSelectionDesc": "當列編輯器側邊欄開啟時，自動更新以顯示新選擇的列。",
     "sidebarSection": "側邊欄",
+    "christmasMode": "聖誕模式",
+    "christmasModeDesc": "在標誌上顯示聖誕帽及聖誕專頁的連結。",
     "groupSidebarConnectionsByFolder": "按資料夾群組已開啟的連線",
     "groupSidebarConnectionsByFolderDesc": "在側邊欄中按連線資料夾顯示已開啟的連線，而不是平鋪清單。",
     "cellDoubleClickAction": "儲存格雙擊操作",
