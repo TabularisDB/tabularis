@@ -3,7 +3,9 @@
 //!
 //! A page starts after the last item of the one before it, not at an offset,
 //! so nothing is repeated or skipped when objects are created or dropped
-//! between two pages.
+//! between two pages. The exception is a group of routines that the driver
+//! reports with equal keys, as overloads without a signature: nothing tells
+//! them apart, so dropping one between two pages can skip another.
 
 use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities, SqlDialect};
 use crate::dump_utils::DumpDialect;
@@ -94,7 +96,8 @@ impl From<RoutineInfo> for ObjectKey {
 }
 
 /// The last item of a page. `repeat` counts the equal keys before it: a driver
-/// that reports overloads without a signature lists the same key twice.
+/// that reports overloads without a signature lists the same key twice. It is
+/// a position in the group, not an identity.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Position {
     pub key: ObjectKey,
