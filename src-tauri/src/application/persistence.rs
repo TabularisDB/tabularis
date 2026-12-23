@@ -357,6 +357,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         connection_color_bar,
         row_editor_follow_selection,
         group_sidebar_connections_by_folder,
+        christmas_mode,
         sticky_column_headers,
         default_sort_direction,
         remember_table_layout,
