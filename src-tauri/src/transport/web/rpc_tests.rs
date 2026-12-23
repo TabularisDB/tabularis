@@ -2229,6 +2229,25 @@ async fn rejects_invalid_payloads_with_a_stable_error_envelope() {
         .contains("unknown field `unknown`"));
 }
 
+#[test]
+fn model_replies_get_a_longer_default_deadline_than_other_commands() {
+    let deadline = |headers: &HeaderMap, name| {
+        request_deadline(headers, RpcCommand::parse(name).unwrap()).unwrap()
+    };
+    let headers = json_headers();
+    assert_eq!(deadline(&headers, "generate_ai_query"), AI_REPLY_DEADLINE);
+    assert_eq!(deadline(&headers, "explain_ai_query"), AI_REPLY_DEADLINE);
+    assert_eq!(deadline(&headers, "get_ai_models"), DEFAULT_DEADLINE);
+    assert_eq!(deadline(&headers, "is_debug_mode"), DEFAULT_DEADLINE);
+
+    let mut explicit = json_headers();
+    explicit.insert(RPC_DEADLINE_HEADER_NAME, HeaderValue::from_static("1500"));
+    assert_eq!(
+        deadline(&explicit, "generate_ai_query"),
+        Duration::from_millis(1500)
+    );
+}
+
 #[tokio::test]
 async fn enforces_deadlines_and_releases_cancellation_identifiers() {
     let application = Arc::new(FixtureApplication::new(Duration::from_millis(40)));
@@ -3753,6 +3772,74 @@ async fn connection_policy_preserves_same_target_metadata_and_credentials_edits(
             Some(Uuid::new_v4()), AuthorizationLevel::Database).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
+}
+
+#[tokio::test]
+async fn connection_policy_preserves_omitted_saved_iam_settings_for_non_admins() {
+    let saved = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some("rds.example.com".into()),
+        port: Some(3306),
+        username: Some("iam_user".into()),
+        database: DatabaseSelection::Single("app".into()),
+        ssl_mode: Some("required".into()),
+        use_iam_auth: Some(true),
+        iam_auto_generate_token: Some(true),
+        iam_aws_profile: Some("rds".into()),
+        iam_aws_region: Some("eu-central-1".into()),
+        iam_prompt_mfa: Some(true),
+        ..Default::default()
+    };
+    let mut application = FixtureApplication::new(Duration::ZERO);
+    application.saved_params.insert("saved-iam".into(), saved);
+    let dispatcher = RpcDispatcher::new(Arc::new(application));
+
+    // Non-admin metadata edit omits admin-only iam_* fields: allowed and preserved.
+    let response = dispatch_json(
+        &dispatcher,
+        "update_connection",
+        serde_json::json!({
+            "id": "saved-iam",
+            "name": "Renamed RDS",
+            "params": {
+                "driver": "mysql",
+                "host": "rds.example.com",
+                "port": 3306,
+                "username": "iam_user",
+                "database": "app",
+                "ssl_mode": "required",
+                "use_iam_auth": true
+            }
+        }),
+        Some(Uuid::new_v4()),
+        AuthorizationLevel::Database,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Non-admin attempting to alter an iam_* field is rejected.
+    let rejected = dispatch_json(
+        &dispatcher,
+        "update_connection",
+        serde_json::json!({
+            "id": "saved-iam",
+            "name": "Renamed RDS",
+            "params": {
+                "driver": "mysql",
+                "host": "rds.example.com",
+                "port": 3306,
+                "username": "iam_user",
+                "database": "app",
+                "ssl_mode": "required",
+                "use_iam_auth": true,
+                "iam_aws_profile": "other"
+            }
+        }),
+        Some(Uuid::new_v4()),
+        AuthorizationLevel::Database,
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

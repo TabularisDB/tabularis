@@ -1,4 +1,5 @@
 import {describe, it, expect, vi, beforeEach} from 'vitest';
+import {invoke} from '@tauri-apps/api/core';
 import {render, screen, fireEvent} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import React from 'react';
@@ -73,10 +74,13 @@ vi.mock('@/components/settings/ResultColorsSection', () => ({
 }));
 
 import {AppearanceTab} from '@/components/settings/AppearanceTab';
+import {exportSqlFormatStyleJson, SQL_FORMAT_PRESETS} from '@/utils/sqlFormatStyles';
+import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 
 describe('AppearanceTab theme mode', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        localStorage.clear();
         themeSettings = {...themeSettings, followSystemTheme: false};
         loading = false;
         appearanceSettings = {};
@@ -318,5 +322,118 @@ describe('AppearanceTab theme mode', () => {
         expect(updateSettings).toHaveBeenCalledWith({
             lightThemeId: 'tabularis-light',
         });
+    });
+
+    it('renders SQL format style preset Select, live preview, and off-by-default post-actions', async () => {
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+
+        expect(screen.getByTestId('sql-format-preview')).toBeInTheDocument();
+        expect(
+            screen.getByRole('checkbox', {name: 'settings.formatter_insertSemicolons'}),
+        ).not.toBeChecked();
+        expect(
+            screen.getByRole('checkbox', {name: 'settings.formatter_qualifyIdentifiers'}),
+        ).not.toBeChecked();
+        expect(
+            screen.getByRole('checkbox', {name: 'settings.formatter_expandStar'}),
+        ).not.toBeChecked();
+
+        const presetTrigger = screen.getByRole('button', {name: 'settings.formatter_preset'});
+        await user.click(presetTrigger);
+        await user.click(screen.getByRole('option', {name: 'settings.formatter_presetCompact'}));
+
+        expect(updateSetting).toHaveBeenCalledWith('formatterPreset', 'compact');
+        expect(updateSetting).toHaveBeenCalledWith('formatterDenseOperators', true);
+        expect(updateSetting).toHaveBeenCalledWith('formatterKeywordCase', 'lower');
+    });
+
+    it('persists post-format semicolons in AppSettings and reflects it in the live preview', async () => {
+        const user = userEvent.setup();
+        const {rerender} = render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+
+        expect(screen.getByTestId('sql-format-preview').textContent?.trimEnd().endsWith(';')).toBe(
+            false,
+        );
+        const toggle = screen.getByRole('checkbox', {name: 'settings.formatter_insertSemicolons'});
+        await user.click(toggle);
+        expect(updateSetting).toHaveBeenCalledWith('formatterInsertSemicolons', true);
+
+        appearanceSettings = {formatterInsertSemicolons: true};
+        rerender(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        expect(screen.getByTestId('sql-format-preview').textContent?.trimEnd().endsWith(';')).toBe(
+            true,
+        );
+    });
+
+    it('exports SQL format style via the platform downloadFile capability', async () => {
+        const platform = usePlatformCapabilities();
+        const downloadSpy = vi.spyOn(platform, 'downloadFile').mockResolvedValueOnce(true);
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        await user.click(screen.getByRole('button', {name: 'settings.formatter_exportStyle'}));
+
+        expect(downloadSpy).toHaveBeenCalledTimes(1);
+        const req = downloadSpy.mock.calls[0][0];
+        expect(req.fileName).toBe('tabularis-sql-format-style.json');
+        expect(req.mimeType).toBe('application/json');
+        const exported = JSON.parse(new TextDecoder().decode(req.contents));
+        expect(exported.preset).toBe('tabularis-default');
+        downloadSpy.mockRestore();
+    });
+
+    it('imports SQL format style via platform.chooseInputFile and reports persistence errors', async () => {
+        const platform = usePlatformCapabilities();
+        const json = exportSqlFormatStyleJson({
+            preset: 'compact',
+            options: SQL_FORMAT_PRESETS.compact,
+            postActions: {
+                insertSemicolons: true,
+                qualifyIdentifiers: false,
+                expandStar: true,
+            },
+        });
+        const chooseSpy = vi
+            .spyOn(platform, 'chooseInputFile')
+            .mockResolvedValueOnce({name: 'style.json', reference: 'ref-1'});
+        const readSpy = vi
+            .spyOn(platform, 'readInputFile')
+            .mockResolvedValueOnce(new TextEncoder().encode(json));
+        vi.mocked(invoke).mockRejectedValueOnce(new Error('disk full'));
+
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        await user.click(screen.getByRole('button', {name: 'settings.formatter_importStyle'}));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'settings.formatter_styleImportError',
+        );
+        expect(updateSetting).not.toHaveBeenCalled();
+        chooseSpy.mockRestore();
+        readSpy.mockRestore();
     });
 });

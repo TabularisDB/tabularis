@@ -146,6 +146,16 @@ pub fn request_url(template: &str, append: &str, variables: &Value) -> Result<ur
     Ok(url)
 }
 
+/// Whether an endpoint is on this computer.
+pub fn is_local(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
 pub fn matches(value: &Value, filter: &JsonFilter) -> bool {
     let Some(field) = value.pointer(&filter.path) else {
         return filter.missing_matches;
@@ -201,18 +211,22 @@ pub fn response_text(value: &Value, response: &ResponseRecipe) -> Result<String,
         Some(Value::Array(blocks)) => text_blocks(blocks)?,
         _ => return Err("AI assistant response is not text".into()),
     };
+    Ok(plain_text(&text))
+}
+
+/// Trims a reply and unwraps it when it is a fenced code block.
+pub fn plain_text(text: &str) -> String {
     let text = text.trim();
     if text.starts_with("```") {
-        Ok(text
-            .lines()
+        text.lines()
             .skip(1)
             // Joined blocks can put a closing and an opening fence on one line.
             .take_while(|line| line.trim() != "```" && !line.trim().starts_with("``````"))
             .collect::<Vec<_>>()
             .join("\n")
             .trim()
-            .into())
+            .into()
     } else {
-        Ok(text.to_string())
+        text.to_string()
     }
 }
