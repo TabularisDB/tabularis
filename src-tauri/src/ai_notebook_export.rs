@@ -68,7 +68,9 @@ fn build_notebook(
                         cell_type: "sql".to_string(),
                         content: query.to_string(),
                         name: Some(name),
-                        schema: ev.connection_name.clone(),
+                        // The cell's database override. The connection isn't
+                        // one: its name is in the header.
+                        schema: ev.database.clone(),
                     });
                     query_index += 1;
                 }

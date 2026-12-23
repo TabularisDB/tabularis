@@ -59,7 +59,32 @@ mod tests {
         assert!(nb.cells[0].content.contains("AI Session s"));
         assert_eq!(nb.cells[1].cell_type, "sql");
         assert_eq!(nb.cells[1].content, "SELECT 1");
-        assert_eq!(nb.cells[1].schema.as_deref(), Some("dev"));
+        assert_eq!(nb.cells[1].schema, None);
+    }
+
+    #[test]
+    fn a_cell_runs_on_the_database_the_query_ran_on() {
+        let tmp = TempDir::new().unwrap();
+        for (id, tool, database) in [
+            ("1", "run_query", Some("reporting")),
+            ("2", "start_query", Some("archive")),
+            ("3", "start_query", None),
+        ] {
+            let mut event = ev(
+                id,
+                "s",
+                tool,
+                &format!("2026-04-24T10:0{id}:00Z"),
+                Some("SELECT 1"),
+                "Production",
+            );
+            event.database = database.map(str::to_string);
+            append(tmp.path(), event);
+        }
+        let nb = export_session_in(tmp.path(), "s", None).unwrap();
+        let databases: Vec<_> = nb.cells[1..].iter().map(|c| c.schema.as_deref()).collect();
+        assert_eq!(databases, [Some("reporting"), Some("archive"), None]);
+        assert!(nb.cells[0].content.contains("Production"));
     }
 
     #[test]
