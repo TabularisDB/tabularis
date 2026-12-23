@@ -11,7 +11,7 @@ fn every_tool_advertises_optional_json_or_toon_output() {
     let tools = result["tools"].as_array().expect("tools must be an array");
 
     let desktop = cfg!(feature = "desktop");
-    assert_eq!(tools.len(), if desktop { 11 } else { 10 });
+    assert_eq!(tools.len(), if desktop { 13 } else { 12 });
     assert_eq!(
         tools
             .iter()
@@ -232,7 +232,13 @@ fn data_tools_advertise_an_optional_database() {
     let result = handle_list_tools(&AppConfig::default()).expect("tool discovery should succeed");
     let tools = result["tools"].as_array().expect("tools must be an array");
 
-    for name in ["list_tables", "describe_table", "run_query"] {
+    for name in [
+        "list_schemas",
+        "list_objects",
+        "list_tables",
+        "describe_table",
+        "run_query",
+    ] {
         let tool = tools
             .iter()
             .find(|tool| tool["name"] == name)
@@ -419,7 +425,7 @@ async fn database_scope_is_enforced_before_driver_access() {
             active_external_drivers: Some(vec![]),
             ..Default::default()
         };
-        for tool in ["list_tables", "describe_table", "run_query"] {
+        for tool in ["list_objects", "list_tables", "describe_table", "run_query"] {
             for (connection_id, database) in [
                 ("saved-file", private_path.to_str().unwrap()),
                 ("saved-file", "../private.sqlite"),
@@ -430,6 +436,7 @@ async fn database_scope_is_enforced_before_driver_access() {
                 let args = json!({
                     "connection_id": connection_id,
                     "database": database,
+                    "kind": "table",
                     "table_name": "secret_records",
                     "query": "SELECT value FROM secret_records",
                 });
@@ -459,6 +466,7 @@ async fn database_scope_is_enforced_before_driver_access() {
 
             let args = json!({
                 "connection_id": "saved-file",
+                "kind": "table",
                 "table_name": "visible",
                 "query": "SELECT value FROM visible",
             });
