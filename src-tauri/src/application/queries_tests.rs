@@ -1596,3 +1596,54 @@ async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
         .unwrap();
     }
 }
+
+async fn run_read_only(runtime: &RuntimeContext, sql: &str) -> Result<QueryResult, String> {
+    run_single_query(
+        runtime,
+        &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        Some("read-only-tab".to_string()),
+        false,
+        true,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_read_only_run_accepts_a_single_read_on_a_writable_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE items(id INTEGER)")
+        .await
+        .unwrap();
+    run(&runtime, "INSERT INTO items VALUES (1)").await.unwrap();
+
+    let read = run_read_only(&runtime, "SELECT id FROM items")
+        .await
+        .unwrap();
+    assert_eq!(read.rows.len(), 1);
+
+    for sql in ["DELETE FROM items", "SELECT 1; DELETE FROM items"] {
+        let error = run_read_only(&runtime, sql).await.unwrap_err();
+        assert!(error.contains("single read"), "{sql}: {error}");
+    }
+    assert_eq!(
+        run(&runtime, "SELECT id FROM items")
+            .await
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+}
