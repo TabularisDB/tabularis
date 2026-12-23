@@ -43,7 +43,7 @@ fn formats_columns_relationships_and_truncation() {
         total_table_count: 3,
     };
 
-    let prompt = format_for_prompt(&context, "\"");
+    let prompt = format_for_prompt(&context, "\"", None);
 
     assert!(prompt.contains("Table: \"users\""));
     assert!(prompt.contains("  - id bigint PK NOT NULL"));
@@ -62,5 +62,42 @@ fn uses_double_quotes_when_driver_quote_is_empty() {
         total_table_count: 1,
     };
 
-    assert_eq!(format_for_prompt(&context, ""), "Table: \"events\"");
+    assert_eq!(format_for_prompt(&context, "", None), "Table: \"events\"");
+}
+
+fn customer_reference_prompt(ref_schema: Option<&str>, schema: Option<&str>) -> String {
+    let context = AiSchemaContext {
+        tables: vec![TableSchema {
+            name: "orders".to_string(),
+            columns: Vec::new(),
+            foreign_keys: vec![ForeignKey {
+                name: "fk_customer".to_string(),
+                column_name: "customer_id".to_string(),
+                ref_table: "customers".to_string(),
+                ref_column: "id".to_string(),
+                ref_schema: ref_schema.map(str::to_string),
+                on_delete: None,
+                on_update: None,
+                seq_in_fk: None,
+            }],
+        }],
+        total_table_count: 1,
+    };
+    format_for_prompt(&context, "`", schema)
+}
+
+#[test]
+fn qualifies_foreign_keys_to_another_schema_or_database() {
+    for schema in [Some("shop"), None] {
+        let prompt = customer_reference_prompt(Some("crm"), schema);
+        assert!(prompt.contains("FK: customer_id -> crm.customers.id"));
+    }
+}
+
+#[test]
+fn keeps_foreign_keys_within_the_schema_unqualified() {
+    for ref_schema in [Some("shop"), Some(""), None] {
+        let prompt = customer_reference_prompt(ref_schema, Some("shop"));
+        assert!(prompt.contains("FK: customer_id -> customers.id"));
+    }
 }
