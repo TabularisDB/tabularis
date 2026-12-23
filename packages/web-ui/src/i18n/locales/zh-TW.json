@@ -2417,6 +2417,7 @@
     "pageOf": "第 {{current}} 頁，共 {{total}} 頁",
     "page": "第 {{current}} 頁",
     "loadRowCount": "載入列數",
+    "rowCountFailed": "無法計算列數：{{error}}",
     "rowCount": "{{total}} 列",
     "executePrompt": "執行查詢以檢視結果",
     "tableRunPrompt": "按執行（Ctrl/Command+F5）載入資料表資料",

@@ -2396,6 +2396,7 @@
     "pageOf": "{{current}} / {{total}} ページ",
     "page": "{{current}} ページ",
     "loadRowCount": "行数を読み込む",
+    "rowCountFailed": "行数を取得できませんでした: {{error}}",
     "rowCount": "{{total}} 行",
     "executePrompt": "クエリを実行すると結果が表示されます",
     "results": {

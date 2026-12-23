@@ -2510,6 +2510,7 @@
     "pageOf": "الصفحة {{current}} من {{total}}",
     "page": "الصفحة {{current}}",
     "loadRowCount": "تحميل عدد الصفوف",
+    "rowCountFailed": "تعذّر عدّ الصفوف: {{error}}",
     "rowCount": "الصفوف: {{total}}",
     "executePrompt": "نفِّذ استعلامًا لعرض النتائج",
     "tableRunPrompt": "اضغط \"تشغيل\" (Ctrl/Command+F5) لتحميل بيانات الجدول",

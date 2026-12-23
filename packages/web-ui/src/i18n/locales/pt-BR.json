@@ -2427,6 +2427,7 @@
     "pageOf": "Página {{current}} de {{total}}",
     "page": "Página {{current}}",
     "loadRowCount": "Carregar contagem de linhas",
+    "rowCountFailed": "Não foi possível contar as linhas: {{error}}",
     "rowCount": "{{total}} linhas",
     "executePrompt": "Execute uma consulta para ver os resultados",
     "tableRunPrompt": "Pressione Executar (Ctrl/Command+F5) para carregar os dados da tabela",

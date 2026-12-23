@@ -2315,6 +2315,7 @@
     "pageOf": "{{total}}페이지 중 {{current}}",
     "page": "{{current}}페이지",
     "loadRowCount": "행 개수 불러오기",
+    "rowCountFailed": "행 개수를 셀 수 없습니다: {{error}}",
     "rowCount": "{{total}}행",
     "executePrompt": "쿼리를 실행하여 결과를 확인하세요",
     "tableRunPrompt": "Run(Ctrl/Cmd+F5)을 눌러 테이블 데이터를 불러오세요",
