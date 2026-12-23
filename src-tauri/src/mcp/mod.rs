@@ -336,6 +336,73 @@ fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, Json
         .ok_or_else(|| connection_not_found_error(conn_id))
 }
 
+/// Process-local RDS IAM token cache for MCP requests. RDS IAM tokens expire
+/// after 15 minutes; reusing them for 10 minutes avoids invoking the AWS CLI
+/// on every sequential query while invalidating automatically whenever the
+/// connection's host, port, username, region, or profile changes.
+const MCP_IAM_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+struct CachedMcpIamToken {
+    params: crate::rds_iam_auth::TokenCommandParams,
+    token: String,
+    issued_at: std::time::Instant,
+}
+
+fn mcp_iam_token_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, CachedMcpIamToken>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, CachedMcpIamToken>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+async fn get_or_generate_mcp_iam_token(
+    conn_id: &str,
+    cmd_params: crate::rds_iam_auth::TokenCommandParams,
+) -> Result<String, JsonRpcError> {
+    {
+        let guard = mcp_iam_token_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get(conn_id) {
+            if entry.params == cmd_params && entry.issued_at.elapsed() < MCP_IAM_TOKEN_TTL {
+                return Ok(entry.token.clone());
+            }
+        }
+    }
+    let params_for_cli = cmd_params.clone();
+    let token = tokio::task::spawn_blocking(move || {
+        crate::rds_iam_auth::generate_rds_auth_token(
+            &params_for_cli,
+            None,
+            std::time::Duration::from_secs(30),
+        )
+    })
+    .await
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e.to_string(),
+        data: None,
+    })?
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e,
+        data: None,
+    })?;
+    mcp_iam_token_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            conn_id.to_string(),
+            CachedMcpIamToken {
+                params: cmd_params,
+                token: token.clone(),
+                issued_at: std::time::Instant::now(),
+            },
+        );
+    Ok(token)
+}
+
 /// Full connection resolution for MCP: DB password + SSH expansion + tunnel setup.
 async fn resolve_db_params(
     conn_id: &str,
@@ -409,6 +476,23 @@ async fn resolve_db_params(
                 conn.params.password = Some(p);
             }
         }
+    } else if iam_auth && crate::rds_iam_auth::is_auto_generate_enabled(&conn.params) {
+        if conn.params.iam_prompt_mfa.unwrap_or(false) {
+            return Err(JsonRpcError {
+                code: -32000,
+                message: "AWS RDS IAM connection requires an interactive MFA code and cannot be opened headlessly by MCP.".to_string(),
+                data: None,
+            });
+        }
+        let cmd_params = crate::rds_iam_auth::TokenCommandParams {
+            host: conn.params.host.clone().unwrap_or_default(),
+            port: conn.params.port.unwrap_or(3306),
+            username: conn.params.username.clone().unwrap_or_default(),
+            region: conn.params.iam_aws_region.clone(),
+            profile: conn.params.iam_aws_profile.clone(),
+        };
+        let token = get_or_generate_mcp_iam_token(&conn.id, cmd_params).await?;
+        conn.params.password = Some(token);
     } else if iam_auth && conn.params.save_in_keychain.unwrap_or(false) {
         log::warn!(
             "MCP: connection {} has use_iam_auth=true; ignoring any password stored in the keychain. A fresh RDS auth token must be supplied on every connect.",

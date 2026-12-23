@@ -2,7 +2,8 @@ import {useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode
 import type {KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent} from 'react';
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
-import {Expand, MapPin, Minus, Plus} from 'lucide-react';
+import {Download, Expand, MapPin, Minus, Plus} from 'lucide-react';
+import {ResultMapExportModal} from '@/components/modals/ResultMapExportModal';
 import {Select} from '@/components/ui/Select';
 import {useMaskedColumns} from '@/hooks/useMaskedColumns';
 import {useTheme} from '@/hooks/useTheme';
@@ -127,6 +128,9 @@ export function ResultMap({
         setView(fitMapView(points));
         setActive(null);
     }
+    const [exporting, setExporting] = useState(false);
+    // Without a plottable pair the dialog is gone; picking one later must not reopen it.
+    if (exporting && !data) setExporting(false);
     const stageRef = useRef<HTMLDivElement>(null);
     const detailsRef = useRef<HTMLDivElement>(null);
     const [size, setSize] = useState({width: 0, height: 0});
@@ -359,6 +363,20 @@ export function ResultMap({
     })();
 
     const skippedTotal = data ? countSkipped(data) : 0;
+    const scope =
+        data &&
+        [
+            t('editor.resultMap.scope', {
+                plotted: fmt.format(data.plotted),
+                loaded: fmt.format(data.loaded),
+            }),
+            skippedTotal > 0 &&
+                `${t('editor.resultMap.skipped', {count: fmt.format(skippedTotal)})} (${t('editor.resultMap.skippedDetail', {blank: data.skipped.blank, notNumber: data.skipped.notNumber, outOfRange: data.skipped.outOfRange})})`,
+            data.capped && t('editor.resultMap.scopeCapped', {max: fmt.format(MAX_MAP_ROWS)}),
+            data.hasMore && t('editor.resultMap.scopeMore'),
+        ]
+            .filter(Boolean)
+            .join(' · ');
     const activePoint: MapPoint | undefined = active === null ? undefined : points[active];
     const previewColumns = result.columns
         .map((_, index) => index)
@@ -380,26 +398,27 @@ export function ResultMap({
         >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5 border-b border-default text-xs">
                 {pickers}
-                {data && effective && (
+                {scope && (
                     <p className="text-muted m-0" data-testid="map-scope">
-                        {t('editor.resultMap.scope', {
-                            plotted: fmt.format(data.plotted),
-                            loaded: fmt.format(data.loaded),
-                        })}
-                        {skippedTotal > 0 &&
-                            ` · ${t('editor.resultMap.skipped', {count: fmt.format(skippedTotal)})} (${t('editor.resultMap.skippedDetail', {blank: data.skipped.blank, notNumber: data.skipped.notNumber, outOfRange: data.skipped.outOfRange})})`}
-                        {data.capped &&
-                            ` · ${t('editor.resultMap.scopeCapped', {max: fmt.format(MAX_MAP_ROWS)})}`}
-                        {data.hasMore && ` · ${t('editor.resultMap.scopeMore')}`}
+                        {scope}
                     </p>
                 )}
-                {!emptyState && (
+                {data && (
                     <div className="flex items-center gap-1 ml-auto">
                         {(
                             [
-                                ['editor.resultMap.zoomOut', Minus, () => zoom(1 / 1.5)],
-                                ['editor.resultMap.zoomIn', Plus, () => zoom(1.5)],
-                                ['editor.resultMap.fit', Expand, fit],
+                                ...(emptyState
+                                    ? []
+                                    : ([
+                                          ['editor.resultMap.zoomOut', Minus, () => zoom(1 / 1.5)],
+                                          ['editor.resultMap.zoomIn', Plus, () => zoom(1.5)],
+                                          ['editor.resultMap.fit', Expand, fit],
+                                      ] as const)),
+                                [
+                                    'editor.resultMap.exportGeoJson',
+                                    Download,
+                                    () => setExporting(true),
+                                ],
                             ] as const
                         ).map(([labelKey, Icon, onClick]) => (
                             <button
@@ -408,8 +427,9 @@ export function ResultMap({
                                 aria-label={t(labelKey)}
                                 title={t(labelKey)}
                                 onClick={onClick}
+                                disabled={data.plotted === 0}
                                 className={clsx(
-                                    'flex items-center justify-center size-6 pointer-coarse:size-10 rounded border border-strong text-secondary hover:text-primary hover:bg-surface-secondary transition-colors',
+                                    'flex items-center justify-center size-6 pointer-coarse:size-10 rounded border border-strong text-secondary enabled:hover:text-primary enabled:hover:bg-surface-secondary transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
                                     FOCUS_RING,
                                 )}
                             >
@@ -595,6 +615,16 @@ export function ResultMap({
                         )}
                     </div>
                 </>
+            )}
+            {exporting && data && scope && (
+                <ResultMapExportModal
+                    onClose={() => setExporting(false)}
+                    result={result}
+                    data={data}
+                    masked={masked}
+                    scope={scope}
+                    tableName={tableName}
+                />
             )}
         </div>
     );
