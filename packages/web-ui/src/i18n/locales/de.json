@@ -2397,6 +2397,7 @@
     "pageOf": "Seite {{current}} von {{total}}",
     "page": "Seite {{current}}",
     "loadRowCount": "Zeilenanzahl laden",
+    "rowCountFailed": "Die Zeilen konnten nicht gezählt werden: {{error}}",
     "rowCount": "{{total}} Zeilen",
     "executePrompt": "Führe eine Abfrage aus, um Ergebnisse zu sehen",
     "results": {

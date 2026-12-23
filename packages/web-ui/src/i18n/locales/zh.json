@@ -2362,6 +2362,7 @@
     "pageOf": "第 {{current}} 页，共 {{total}} 页",
     "page": "第 {{current}} 页",
     "loadRowCount": "加载行数",
+    "rowCountFailed": "无法统计行数：{{error}}",
     "rowCount": "{{total}} 行",
     "executePrompt": "执行查询以查看结果",
     "results": {

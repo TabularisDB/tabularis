@@ -2410,6 +2410,7 @@
     "pageOf": "Страница {{current}} из {{total}}",
     "page": "Страница {{current}}",
     "loadRowCount": "Загрузить количество строк",
+    "rowCountFailed": "Не удалось подсчитать строки: {{error}}",
     "rowCount": "{{total}} строк",
     "executePrompt": "Выполните запрос, чтобы увидеть результаты",
     "results": {
