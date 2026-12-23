@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "クリスマスに Tabularis へ少額の寄付をしませんか",
     "connections": "接続",
     "settings": "設定",
     "savedQueries": "保存済みクエリ",
@@ -906,6 +907,8 @@
     "rowEditorFollowSelection": "行エディターが選択に追従",
     "rowEditorFollowSelectionDesc": "行エディターのサイドバーが開いているとき、新しく選択された行を自動的に表示します。",
     "sidebarSection": "サイドバー",
+    "christmasMode": "クリスマスモード",
+    "christmasModeDesc": "ロゴにサンタ帽を付け、クリスマスページへのリンクを表示します。",
     "groupSidebarConnectionsByFolder": "開いている接続をフォルダーごとにまとめる",
     "groupSidebarConnectionsByFolderDesc": "サイドバーで開いている接続を、フラットな一覧ではなく接続フォルダーごとに表示します。",
     "cellDoubleClickAction": "セルのダブルクリック動作",

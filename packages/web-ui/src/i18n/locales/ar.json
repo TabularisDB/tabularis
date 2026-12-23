@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "قدّم تبرعًا صغيرًا إلى Tabularis بمناسبة عيد الميلاد",
     "connections": "الاتصالات",
     "settings": "الإعدادات",
     "savedQueries": "الاستعلامات المحفوظة",
@@ -927,6 +928,8 @@
     "rowEditorFollowSelection": "محرر الصفوف يتبع التحديد",
     "rowEditorFollowSelectionDesc": "عندما يكون الشريط الجانبي لمحرر الصفوف مفتوحًا، يتم تحديثه تلقائيًا لعرض الصف المحدد حديثًا.",
     "sidebarSection": "الشريط الجانبي",
+    "christmasMode": "وضع عيد الميلاد",
+    "christmasModeDesc": "إظهار قبعة بابا نويل على الشعار ورابط صفحة عيد الميلاد.",
     "groupSidebarConnectionsByFolder": "تجميع الاتصالات المفتوحة حسب المجلد",
     "groupSidebarConnectionsByFolderDesc": "عرض الاتصالات المفتوحة في الشريط الجانبي داخل مجلدات الاتصالات الخاصة بها بدلًا من قائمة مسطحة.",
     "cellDoubleClickAction": "إجراء النقر المزدوج على الخلية",

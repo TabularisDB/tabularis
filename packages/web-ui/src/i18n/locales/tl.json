@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Magbigay ng munting donasyon sa Tabularis ngayong Pasko",
     "connections": "Mga Koneksyon",
     "settings": "Mga Setting",
     "savedQueries": "Mga Nai-save na Query",
@@ -911,6 +912,8 @@
     "rowEditorFollowSelection": "Ang row editor ay sumusunod sa pinili",
     "rowEditorFollowSelectionDesc": "Kapag bukas ang sidebar ng row editor, awtomatiko itong mag-a-update upang ipakita ang bagong napiling row.",
     "sidebarSection": "Sidebar",
+    "christmasMode": "Christmas mode",
+    "christmasModeDesc": "Ipakita ang sumbrero ni Santa sa logo at ang link sa pahina ng Pasko.",
     "groupSidebarConnectionsByFolder": "Igrupo ang mga bukas na koneksyon ayon sa folder",
     "groupSidebarConnectionsByFolderDesc": "Ipakita ang mga bukas na koneksyon sa sidebar sa loob ng kanilang mga folder sa halip na isang patag na listahan.",
     "cellDoubleClickAction": "Aksyon sa double-click ng cell",

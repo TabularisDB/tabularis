@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Unterstütze Tabularis zu Weihnachten mit einer kleinen Spende",
     "historyViewList": "Einträge",
     "historyViewInsights": "Statistiken",
     "historyInsightsWindowFilter": "Vergleichszeitraum",
@@ -896,6 +897,8 @@
     "rowEditorFollowSelection": "Zeileneditor folgt der Auswahl",
     "rowEditorFollowSelectionDesc": "Wenn die Zeileneditor-Seitenleiste geöffnet ist, wird sie automatisch aktualisiert, um die neu ausgewählte Zeile anzuzeigen.",
     "sidebarSection": "Seitenleiste",
+    "christmasMode": "Weihnachtsmodus",
+    "christmasModeDesc": "Zeigt eine Weihnachtsmütze auf dem Logo und einen Link zur Weihnachtsseite.",
     "groupSidebarConnectionsByFolder": "Offene Verbindungen nach Ordner gruppieren",
     "groupSidebarConnectionsByFolderDesc": "Zeigt offene Verbindungen in der Seitenleiste in ihren Verbindungsordnern statt in einer flachen Liste.",
     "cellDoubleClickAction": "Doppelklick-Aktion für Zellen",

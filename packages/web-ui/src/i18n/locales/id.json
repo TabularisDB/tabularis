@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Berikan donasi kecil untuk Tabularis di hari Natal",
     "connections": "Koneksi",
     "settings": "Pengaturan",
     "savedQueries": "Kueri Tersimpan",
@@ -910,6 +911,8 @@
     "rowEditorFollowSelection": "Editor baris mengikuti pilihan",
     "rowEditorFollowSelectionDesc": "Saat sidebar editor baris terbuka, perbarui otomatis untuk menampilkan baris yang baru dipilih.",
     "sidebarSection": "Sidebar",
+    "christmasMode": "Mode Natal",
+    "christmasModeDesc": "Tampilkan topi Santa di logo dan tautan ke halaman Natal.",
     "groupSidebarConnectionsByFolder": "Kelompokkan koneksi terbuka berdasarkan folder",
     "groupSidebarConnectionsByFolderDesc": "Tampilkan koneksi terbuka di sidebar di dalam folder koneksinya, bukan sebagai daftar datar.",
     "cellDoubleClickAction": "Aksi klik ganda sel",

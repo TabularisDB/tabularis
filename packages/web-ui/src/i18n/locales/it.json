@@ -281,6 +281,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Fai una piccola donazione a Tabularis per Natale",
     "historyViewList": "Voci",
     "historyViewInsights": "Statistiche",
     "historyInsightsWindowFilter": "Intervallo di confronto",
@@ -932,6 +933,8 @@
     "rowEditorFollowSelection": "L'editor di riga segue la selezione",
     "rowEditorFollowSelectionDesc": "Quando la barra laterale dell'editor di riga è aperta, si aggiorna automaticamente per mostrare la riga appena selezionata.",
     "sidebarSection": "Barra laterale",
+    "christmasMode": "Modalità natalizia",
+    "christmasModeDesc": "Mostra il cappellino di Babbo Natale sul logo e il link alla pagina di Natale.",
     "groupSidebarConnectionsByFolder": "Raggruppa le connessioni aperte per cartella",
     "groupSidebarConnectionsByFolderDesc": "Mostra le connessioni aperte nella barra laterale dentro le loro cartelle invece che in un elenco unico.",
     "cellDoubleClickAction": "Azione doppio clic sulla cella",
