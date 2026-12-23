@@ -477,6 +477,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeSchema,
         activeCapabilities,
         selectedDatabases,
+        connectionDataMap,
         activeConnectionName,
         activeDatabaseName,
         tables,
@@ -935,8 +936,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (tab.type !== 'console') return undefined;
         if (isMultiDb) return resolveFlatMultiDbTabDatabase(tab, selectedDatabases);
         if (!activeCapabilities?.schemas) return undefined;
+        const allDatabasesMode =
+            activeConnectionId && connectionDataMap?.[activeConnectionId]?.allDatabasesMode;
         return [
-            tab.database ?? activeDatabaseName,
+            tab.database ??
+                (allDatabasesMode ? undefined : selectedDatabases[0]) ??
+                activeDatabaseName,
             resolveTabQuerySchema(tab, isMultiDb, selectedDatabases, activeSchema),
         ]
             .filter(Boolean)

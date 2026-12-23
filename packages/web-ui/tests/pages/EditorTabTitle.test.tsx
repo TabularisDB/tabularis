@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
         unknown
     >,
     selectedDatabases: [] as string[],
+    allDatabasesMode: false,
     database: 'testdb' as string | null,
     schema: 'public' as string | null,
     t: (key: string) => key,
@@ -41,6 +42,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => ({
         activeConnectionId: 'connection-1',
+        connectionDataMap: {'connection-1': {allDatabasesMode: mocks.allDatabasesMode}},
         activeDriver: 'postgres',
         activeSchema: mocks.schema,
         activeCapabilities: mocks.capabilities,
@@ -169,6 +171,7 @@ describe('Editor tab strip full titles (#1132)', () => {
     beforeEach(() => {
         mocks.capabilities = {schemas: true, sql_dialect: 'postgres', identifier_quote: '"'};
         mocks.selectedDatabases = [];
+        mocks.allDatabasesMode = false;
         mocks.database = 'testdb';
         mocks.schema = 'public';
         vi.mocked(invoke).mockReset();
@@ -227,6 +230,28 @@ describe('Editor tab strip full titles (#1132)', () => {
             expect(tab).toHaveTextContent(`(${target})`);
             expect(tab).toHaveAttribute('title', name);
         }
+    });
+
+    it.each([
+        [false, 'sales'],
+        [true, 'testdb'],
+    ] as const)('resolves console targets after reordering databases (all=%s)', (all, expected) => {
+        mocks.allDatabasesMode = all;
+        mocks.selectedDatabases = ['sales', 'testdb'];
+        render(
+            <Harness
+                initialTabs={[
+                    baseTab({id: 'c1', title: 'Console'}),
+                    baseTab({id: 'c2', title: 'Report', database: 'testdb'}),
+                ]}
+            />,
+        );
+
+        const name = `Console (${expected} / public)`;
+        const tab = screen.getByRole('button', {name});
+        expect(tab).toHaveAttribute('title', name);
+        expect(tab).toHaveTextContent(`(${expected} / public)`);
+        expect(screen.getByRole('button', {name: 'Report (testdb / public)'})).toBeInTheDocument();
     });
 
     it.each([
