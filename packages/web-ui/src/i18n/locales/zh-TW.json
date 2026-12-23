@@ -3956,7 +3956,8 @@
       "blocked_pending_approval": "待核准",
       "denied": "已拒絕",
       "error": "錯誤",
-      "timeout": "超時"
+      "timeout": "超時",
+      "cancelled": "已取消"
     },
     "queryKind": {
       "select": "讀取",

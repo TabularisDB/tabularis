@@ -3984,7 +3984,8 @@
       "blocked_pending_approval": "Naghihintay ng approval",
       "denied": "Tinanggihan",
       "error": "Error",
-      "timeout": "Timeout"
+      "timeout": "Timeout",
+      "cancelled": "Kinansela"
     },
     "queryKind": {
       "select": "Select",

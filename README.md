@@ -468,12 +468,17 @@ Once connected, your AI agent can:
 | `list_tables`      | List tables in a connection (with optional schema filter) |
 | `describe_table`   | Get full schema: columns, indexes, foreign keys           |
 | `run_query`        | Run SQL under the connection’s permissions and MCP safety settings |
-| `fetch_result_page` | Read another page of a paged `run_query` result          |
+| `start_query`      | Start a read query in the background and get a job ID     |
+| `query_status`     | Get the state of a background query, and its result       |
+| `cancel_query`     | Stop a background query                                   |
+| `fetch_result_page` | Read another page of a paged query result                |
 | `close_result`     | Release a paged result before it expires                  |
 
 Every tool accepts an optional `output_format` argument. JSON is the default, preserving the existing response format for all clients. You can choose JSON or [TOON](https://toonformat.dev/) as the default under **Settings → MCP Server Integration**; a tool call's `output_format` argument overrides that preference. TOON is especially compact for tabular query results passed to an LLM. MCP transport remains JSON-RPC in either mode; only the text inside the tool result changes.
 
 To read a large result in pages, pass `page_size` (up to 1,000) to `run_query`. The query runs once and up to `limit` rows (100 by default, at most 10,000 with paging) stay in the memory of the MCP server; if they don't fit on one page, the reply has a `handle` for `fetch_result_page`. `end_of_results` marks the real end, while `truncated_by` says that rows are missing: `limit`, `snapshot_size` (16 MB) or `driver`. A page holds at most 256 KB of text, and a row that is larger on its own is listed under `skipped_rows`. Results are released after 15 minutes, on `close_result`, when newer ones need the room, and when the client disconnects. Access to the connection is checked again on every page, and a change to its parameters or to the approval mode that applies to it releases the result. Paging works for reads only.
+
+For a query that takes long, `start_query` returns a `job_id` at once and the client can use other tools meanwhile. It runs reads only, under the same access, read-only and approval settings as `run_query`. `query_status` returns the state: `waiting_for_approval`, `running`, `cancel_requested`, `completed`, `failed`, `cancelled` or `cancel_unconfirmed`. A completed query comes with the first page of its rows and a `handle` for the others, with the limits described above; polling never runs the query again. `cancel_query` reports `cancelled` only when the query never started or the database confirmed that it stopped. MySQL, MariaDB and SQLite confirm; plugin drivers, such as PostgreSQL, are asked to stop but can't confirm it, so their state becomes `cancel_unconfirmed` and the query may still be running. Up to 4 background queries can wait or run at a time, each for up to 30 minutes. A job ID works only in the session that started it, for 15 minutes after the query ended, and all background queries are stopped when the client disconnects.
 
 #### Example prompts
 

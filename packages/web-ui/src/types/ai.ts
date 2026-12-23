@@ -75,7 +75,13 @@ export interface AiTableNameRequest {
 }
 
 export type AiActivityStatus =
-    'success' | 'blocked_readonly' | 'blocked_pending_approval' | 'denied' | 'error' | 'timeout';
+    | 'success'
+    | 'blocked_readonly'
+    | 'blocked_pending_approval'
+    | 'denied'
+    | 'error'
+    | 'timeout'
+    | 'cancelled';
 
 export type AiToolName =
     | 'list_connections'
@@ -83,6 +89,9 @@ export type AiToolName =
     | 'list_tables'
     | 'describe_table'
     | 'run_query'
+    | 'start_query'
+    | 'query_status'
+    | 'cancel_query'
     | 'fetch_result_page'
     | 'close_result'
     | (string & {});

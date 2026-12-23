@@ -4117,7 +4117,8 @@
       "blocked_pending_approval": "بانتظار الموافقة",
       "denied": "مرفوض",
       "error": "خطأ",
-      "timeout": "انتهت المهلة"
+      "timeout": "انتهت المهلة",
+      "cancelled": "ملغى"
     },
     "queryKind": {
       "select": "SELECT",

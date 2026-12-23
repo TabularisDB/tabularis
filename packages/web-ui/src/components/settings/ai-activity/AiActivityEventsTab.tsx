@@ -205,10 +205,21 @@ function FiltersBar({
         'list_tables',
         'describe_table',
         'run_query',
+        'start_query',
+        'query_status',
+        'cancel_query',
         'fetch_result_page',
         'close_result',
     ];
-    const statusOptions = ['', 'success', 'error', 'denied', 'timeout', 'blocked_readonly'];
+    const statusOptions = [
+        '',
+        'success',
+        'error',
+        'denied',
+        'timeout',
+        'cancelled',
+        'blocked_readonly',
+    ];
     const toolLabels = {'': t('aiActivity.allTools')};
     const statusLabels = {
         '': t('aiActivity.allStatuses'),
@@ -216,6 +227,7 @@ function FiltersBar({
         error: t('aiActivity.status.error'),
         denied: t('aiActivity.status.denied'),
         timeout: t('aiActivity.status.timeout'),
+        cancelled: t('aiActivity.status.cancelled'),
         blocked_readonly: t('aiActivity.status.blocked_readonly'),
     };
 
@@ -454,15 +466,17 @@ function EventsTable({
                                                 <Copy size={12} />
                                             </button>
                                         )}
-                                        {ev.tool === 'run_query' && ev.query && ev.connectionId && (
-                                            <button
-                                                onClick={() => onOpenInVisualExplain(ev)}
-                                                className="rounded p-1 text-muted hover:bg-accent-success/10 hover:text-accent-success"
-                                                title={t('aiActivity.openVisualExplain')}
-                                            >
-                                                <GitGraph size={12} />
-                                            </button>
-                                        )}
+                                        {['run_query', 'start_query'].includes(ev.tool) &&
+                                            ev.query &&
+                                            ev.connectionId && (
+                                                <button
+                                                    onClick={() => onOpenInVisualExplain(ev)}
+                                                    className="rounded p-1 text-muted hover:bg-accent-success/10 hover:text-accent-success"
+                                                    title={t('aiActivity.openVisualExplain')}
+                                                >
+                                                    <GitGraph size={12} />
+                                                </button>
+                                            )}
                                     </div>
                                 </td>
                             </tr>

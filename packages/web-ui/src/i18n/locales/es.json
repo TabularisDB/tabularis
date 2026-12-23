@@ -4039,7 +4039,8 @@
       "blocked_pending_approval": "Pendiente",
       "denied": "Denegada",
       "error": "Error",
-      "timeout": "Tiempo agotado"
+      "timeout": "Tiempo agotado",
+      "cancelled": "Cancelada"
     },
     "queryKind": {
       "select": "Lectura",

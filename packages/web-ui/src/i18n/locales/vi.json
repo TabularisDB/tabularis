@@ -3989,7 +3989,8 @@
       "blocked_pending_approval": "Đang chờ phê duyệt",
       "denied": "Bị từ chối",
       "error": "Lỗi",
-      "timeout": "Hết thời gian chờ"
+      "timeout": "Hết thời gian chờ",
+      "cancelled": "Đã hủy"
     },
     "queryKind": {
       "select": "Đọc",
