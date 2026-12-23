@@ -613,6 +613,15 @@ describe('sqlFormatStyles', () => {
                     'postgres',
                 ),
             ).toBe('WITH a AS (SELECT 1) SELECT users.id, users.email FROM users');
+            expect(
+                qualifySelectIdentifiers(
+                    'WITH a AS (SELECT id FROM users), b AS (SELECT email FROM users) SELECT * FROM a',
+                    {tableColumns: {users: ['id', 'email']}},
+                    'postgres',
+                ),
+            ).toBe(
+                'WITH a AS (SELECT users.id FROM users), b AS (SELECT users.email FROM users) SELECT * FROM a',
+            );
 
             // Parenthesized FROM (e.g. EXTRACT), dotted member names, schema-qualified tables,
             // and WHERE subqueries remain safe; EXTRACT field tokens are never qualified even when
@@ -692,11 +701,18 @@ describe('sqlFormatStyles', () => {
             ).toBe('SELECT id FROM public.users');
             expect(
                 qualifySelectIdentifiers(
+                    'SELECT id FROM users WHERE id IN (SELECT user_id FROM orders)',
+                    {tableColumns: {users: ['id'], orders: ['user_id']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT users.id FROM users WHERE id IN (SELECT orders.user_id FROM orders)');
+            expect(
+                qualifySelectIdentifiers(
                     'SELECT id FROM users WHERE id IN (SELECT id FROM orders)',
                     {tableColumns: {users: ['id'], orders: ['id']}},
                     'postgres',
                 ),
-            ).toBe('SELECT users.id FROM users WHERE id IN (SELECT id FROM orders)');
+            ).toBe('SELECT users.id FROM users WHERE id IN (SELECT orders.id FROM orders)');
         });
 
         it('applies insertSemicolons inside formatSqlWithStyle only when enabled', () => {

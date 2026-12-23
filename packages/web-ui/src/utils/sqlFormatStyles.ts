@@ -651,10 +651,9 @@ function findTableColumns(
     tableName: string,
     tableColumns?: Record<string, string[]>,
     quoted = false,
-    idDriver?: string | PluginManifest | DriverCapabilities,
+    dialectKind: SqlDialectKind = 'generic',
 ): string[] | undefined {
     if (!tableColumns) return undefined;
-    const dialectKind = idDriver ? resolveSqlDialectKind(idDriver) : 'generic';
     const preferred =
         !quoted && dialectKind === 'postgres'
             ? tableName.toLowerCase()
@@ -690,9 +689,8 @@ function findColumnName(
     rawName: string,
     quoted: boolean,
     cols: readonly string[],
-    idDriver: string | PluginManifest | DriverCapabilities,
+    dialectKind: SqlDialectKind,
 ): string | undefined {
-    const dialectKind = resolveSqlDialectKind(idDriver);
     if (dialectKind === 'postgres') {
         const target = quoted ? rawName : rawName.toLowerCase();
         return cols.find((c) => c === target);
@@ -721,6 +719,7 @@ export function expandSelectStar(
     if (!context?.tableColumns) return sql;
     const normDialect = normalizeScanDialect(dialect);
     const idDriver = resolveIdentifierDriver(context, dialect);
+    const dialectKind = resolveSqlDialectKind(idDriver);
     const identifierRules = effectiveIdentifierQuoteRules(normDialect, context.capabilities);
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect, identifierRules);
@@ -767,7 +766,7 @@ export function expandSelectStar(
                     parsedTable.name,
                     context.tableColumns,
                     parsedTable.quoted,
-                    idDriver,
+                    dialectKind,
                 );
                 if (!cols) return match;
                 const formattedCols = cols.map((c) => formatIdentifierForSql(c, idDriver));
@@ -799,7 +798,7 @@ export function expandSelectStar(
                     parsedTable.name,
                     context.tableColumns,
                     parsedTable.quoted,
-                    idDriver,
+                    dialectKind,
                 );
                 if (!cols) return match;
                 const formattedQualifier = parsedStarAlias.quoted
@@ -916,11 +915,8 @@ const UNQUOTED_VALUE_KEYWORDS_BY_DIALECT: Record<SqlDialectKind, ReadonlySet<str
     ]),
 };
 
-function isUnquotedSqlValueKeyword(
-    wordUpper: string,
-    idDriver: string | PluginManifest | DriverCapabilities,
-): boolean {
-    return UNQUOTED_VALUE_KEYWORDS_BY_DIALECT[resolveSqlDialectKind(idDriver)].has(wordUpper);
+function isUnquotedSqlValueKeyword(wordUpper: string, dialectKind: SqlDialectKind): boolean {
+    return UNQUOTED_VALUE_KEYWORDS_BY_DIALECT[dialectKind].has(wordUpper);
 }
 
 interface SelectToken {
@@ -940,6 +936,7 @@ function qualifySingleProjectionItem(
     cols: readonly string[],
     formattedQualifier: string,
     idDriver: string | PluginManifest | DriverCapabilities,
+    dialectKind: SqlDialectKind,
 ): string {
     const tokens: SelectToken[] = [];
     let i = 0;
@@ -1104,9 +1101,9 @@ function qualifySingleProjectionItem(
         if (skipTokenIndices.has(idx)) continue;
 
         const isQuoted = tok.kind === 'quotedIdent';
-        if (!isQuoted && isUnquotedSqlValueKeyword(tok.text.toUpperCase(), idDriver)) continue;
+        if (!isQuoted && isUnquotedSqlValueKeyword(tok.text.toUpperCase(), dialectKind)) continue;
         const lookupName = isQuoted ? (tok.unquoted ?? '') : tok.text;
-        const matchedCol = findColumnName(lookupName, isQuoted, cols, idDriver);
+        const matchedCol = findColumnName(lookupName, isQuoted, cols, dialectKind);
         if (!matchedCol) continue;
 
         const prev = idx > 0 ? tokens[idx - 1] : undefined;
@@ -1130,12 +1127,14 @@ function qualifySingleProjectionItem(
     }
 
     if (replacements.length === 0) return item;
-    let out = item;
-    for (let r = replacements.length - 1; r >= 0; r -= 1) {
-        const rep = replacements[r];
-        out = `${out.slice(0, rep.start)}${rep.value}${out.slice(rep.end)}`;
+    const chunks: string[] = [];
+    let cursor = 0;
+    for (const rep of replacements) {
+        chunks.push(item.slice(cursor, rep.start), rep.value);
+        cursor = rep.end;
     }
-    return out;
+    chunks.push(item.slice(cursor));
+    return chunks.join('');
 }
 
 const SELECT_CLAUSE_ABORT_KEYWORDS = new Set(['SELECT', 'UNION', 'INTERSECT', 'EXCEPT']);
@@ -1165,12 +1164,14 @@ function readIdentifierTokenAt(
 
 /**
  * Qualifies bare column names in simple single-table `SELECT ... FROM table`
- * statements when column metadata is provided. Quotes qualifiers and column
- * names via `quoteIdentifierIfNeeded` according to the active capabilities/dialect,
- * folds unquoted column names per dialect before matching, scopes scanning per
- * statement so `FROM`-less `SELECT` clauses cannot span into subsequent statements,
- * and leaves string literals, comments, output aliases, already-qualified columns,
- * multi-table joins, nested subqueries, CTEs, and unknown metadata untouched.
+ * clauses (including CTE bodies, `WHERE` subqueries, derived tables, and
+ * parenthesized set-op branches) when column metadata is provided. Quotes
+ * qualifiers and column names via `quoteIdentifierIfNeeded` according to the
+ * active capabilities/dialect, folds unquoted column names per dialect before
+ * matching, scopes scanning per statement so `FROM`-less `SELECT` clauses cannot
+ * span into subsequent statements, and leaves string literals, comments, output
+ * aliases, already-qualified columns, multi-table joins, scalar subqueries inside
+ * projection lists, CTE references, and unknown metadata untouched.
  */
 export function qualifySelectIdentifiers(
     sql: string,
@@ -1180,6 +1181,7 @@ export function qualifySelectIdentifiers(
     if (!context?.tableColumns) return sql;
     const normDialect = normalizeScanDialect(dialect);
     const idDriver = resolveIdentifierDriver(context, dialect);
+    const dialectKind = resolveSqlDialectKind(idDriver);
     const identifierRules = effectiveIdentifierQuoteRules(normDialect, context.capabilities);
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
     const protectedSpans = buildProtectedSpans(sql, normDialect, identifierRules);
@@ -1198,7 +1200,6 @@ export function qualifySelectIdentifiers(
         const stmtStart = stmt.range.start;
         const stmtEnd = stmt.range.end;
         let pos = stmtStart;
-        let depth = 0;
 
         while (pos < stmtEnd) {
             const span = findSpanContaining(pos, protectedSpans);
@@ -1207,16 +1208,6 @@ export function qualifySelectIdentifiers(
                 continue;
             }
             const ch = sql[pos];
-            if (ch === '(') {
-                depth += 1;
-                pos += 1;
-                continue;
-            }
-            if (ch === ')') {
-                if (depth > 0) depth -= 1;
-                pos += 1;
-                continue;
-            }
             if (!/[A-Za-z_]/.test(ch)) {
                 pos += 1;
                 continue;
@@ -1230,7 +1221,6 @@ export function qualifySelectIdentifiers(
             pos = wordEnd;
 
             if (
-                depth !== 0 ||
                 wordUpper !== 'SELECT' ||
                 prevCh === '.' ||
                 prevCh === ':' ||
@@ -1413,7 +1403,7 @@ export function qualifySelectIdentifiers(
                 parsedTable.name,
                 context.tableColumns,
                 parsedTable.quoted,
-                idDriver,
+                dialectKind,
             );
             if (!cols) {
                 continue;
@@ -1449,6 +1439,7 @@ export function qualifySelectIdentifiers(
                             cols,
                             formattedQualifier,
                             idDriver,
+                            dialectKind,
                         ),
                     );
                     partStart = p + 1;
@@ -1463,6 +1454,7 @@ export function qualifySelectIdentifiers(
                     cols,
                     formattedQualifier,
                     idDriver,
+                    dialectKind,
                 ),
             );
 
@@ -1475,12 +1467,14 @@ export function qualifySelectIdentifiers(
     }
 
     if (replacements.length === 0) return sql;
-    let out = sql;
-    for (let i = replacements.length - 1; i >= 0; i -= 1) {
-        const rep = replacements[i];
-        out = `${out.slice(0, rep.start)}${rep.value}${out.slice(rep.end)}`;
+    const chunks: string[] = [];
+    let cursor = 0;
+    for (const rep of replacements) {
+        chunks.push(sql.slice(cursor, rep.start), rep.value);
+        cursor = rep.end;
     }
-    return out;
+    chunks.push(sql.slice(cursor));
+    return chunks.join('');
 }
 
 /**
@@ -1619,12 +1613,14 @@ export function insertMissingSemicolons(sql: string, dialect?: DialectInput | Sq
         return sql;
     }
 
-    let result = sql;
-    for (let idx = insertions.length - 1; idx >= 0; idx -= 1) {
-        const pos = insertions[idx];
-        result = `${result.slice(0, pos)};${result.slice(pos)}`;
+    const chunks: string[] = [];
+    let cursor = 0;
+    for (const pos of insertions) {
+        chunks.push(sql.slice(cursor, pos), ';');
+        cursor = pos;
     }
-    return result;
+    chunks.push(sql.slice(cursor));
+    return chunks.join('');
 }
 
 /**
