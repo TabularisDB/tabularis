@@ -446,6 +446,7 @@ impl ApplicationApi for RuntimeApplicationApi {
 
     fn clear_session(&self, session_id: Uuid) {
         self.state.import_envelope_cache.clear_session(session_id);
+        crate::rds_iam_auth::global_cache().remove_session(session_id);
         queries::cancel_session_queries(&self.state.query_cancellation, session_id);
         super::query_sessions::clear_owner(session_id);
         crate::async_rt::spawn(super::routine_debug::release(Some(session_id), None));
@@ -579,6 +580,14 @@ impl ApplicationApi for RuntimeApplicationApi {
         context: ApplicationRequestContext,
         command: connections::ConnectionCommand,
     ) -> Result<Value, ApplicationError> {
+        // MFA prompt responses must bypass `provisioning_lock`: an active
+        // `open_saved_connection` / `test_connection` / `list_databases` holds
+        // that lock while awaiting the user's MFA response.
+        if let connections::ConnectionCommand::RespondIamMfaPrompt { id, code } = command {
+            crate::rds_iam_auth::respond_mfa_prompt_for_session(context.session_id, id, code)
+                .map_err(ApplicationError::new)?;
+            return Ok(Value::Null);
+        }
         let _guard = self.state.provisioning_lock.lock().await;
         connections::execute_for_principal(
             &self.runtime,

@@ -27,6 +27,12 @@ fn classifies_core_command_categories() {
         TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
     );
     assert_eq!(
+        access(RpcCommand::Connection(
+            ConnectionRpcCommand::RespondIamMfaPrompt
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
+    );
+    assert_eq!(
         access(RpcCommand::DatabaseTransfer(
             DatabaseTransferRpcCommand::PlanTableTransfer
         )),

@@ -413,6 +413,27 @@ pub async fn get_schemas(_params: &ConnectionParams) -> Result<Vec<String>, Stri
 }
 
 pub async fn get_databases(params: &ConnectionParams) -> Result<Vec<String>, String> {
+    // Ad-hoc discovery with an auto-generated IAM token uses a one-shot
+    // connection so throwaway token digests never accumulate in `MYSQL_POOLS`.
+    if params.connection_id.is_none() && crate::rds_iam_auth::is_auto_generate_enabled(params) {
+        use sqlx::Connection as _;
+        let options = crate::pool_manager::build_mysql_options(params, None)?;
+        let timeout = crate::pool_manager::mysql_connect_timeout(params);
+        let mut conn = tokio::time::timeout(timeout, sqlx::MySqlConnection::connect_with(&options))
+            .await
+            .map_err(|_| {
+                format!(
+                    "Timed out connecting to MySQL after {} ms",
+                    timeout.as_millis()
+                )
+            })?
+            .map_err(|e| e.to_string())?;
+        let rows = sqlx::Executor::fetch_all(&mut conn, sqlx::raw_sql("SHOW DATABASES"))
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = conn.close().await;
+        return Ok(rows.iter().map(|r| mysql_row_str(r, 0)).collect());
+    }
     let pool = get_mysql_pool(params).await?;
     // Some MySQL-compatible servers reject SHOW DATABASES as a prepared statement.
     let rows = sqlx::raw_sql("SHOW DATABASES")

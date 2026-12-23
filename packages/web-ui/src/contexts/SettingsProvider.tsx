@@ -463,11 +463,21 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
         return persistPromise;
     };
 
+    const updateSettings = useCallback(
+        async (patch: Partial<Settings>): Promise<void> => {
+            const persistedPatch = stripSessionFields(patch);
+            await client.call('save_config', {config: persistedPatch});
+            setSettings((prev) => ({...prev, ...patch}));
+        },
+        [client],
+    );
+
     return (
         <SettingsContext.Provider
             value={{
                 settings,
                 updateSetting,
+                updateSettings,
                 isLoading,
                 isLanguageReady,
                 isLanguageSettled,

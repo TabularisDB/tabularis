@@ -1045,6 +1045,34 @@
     "formatter_linesBetweenQueriesDesc": "Number of blank lines inserted between separate SQL statements.",
     "formatter_denseOperators": "Dense Operators",
     "formatter_denseOperatorsDesc": "Remove spaces around operators (e.g. a=1 instead of a = 1).",
+    "formatter_preset": "Style Preset",
+    "formatter_presetDesc": "Apply a named formatting preset. Changing individual options below overrides it.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Compact",
+    "formatter_presetVerbose": "Verbose",
+    "formatter_preview": "Preview",
+    "formatter_postActions": "Post-format Actions",
+    "formatter_postActionsDesc": "Optional transformations applied after formatting. All actions are off by default.",
+    "formatter_insertSemicolons": "Insert missing semicolons",
+    "formatter_insertSemicolonsDesc": "Append a semicolon to statements that do not already end with one.",
+    "formatter_qualifyIdentifiers": "Qualify identifiers",
+    "formatter_qualifyIdentifiersDesc": "Prefix bare column names with the table name or alias when schema metadata is available.",
+    "formatter_expandStar": "Expand SELECT *",
+    "formatter_expandStarDesc": "Replace SELECT * with explicit column names when schema metadata is available.",
+    "formatter_exportStyle": "Export JSON",
+    "formatter_importStyle": "Import JSON",
+    "formatter_styleShare": "Share Style",
+    "formatter_styleShareDesc": "Export or import your SQL format style as a local JSON file.",
+    "formatter_styleImported": "SQL format style imported.",
+    "formatter_styleImportError": "Failed to import SQL format style: {{error}}",
+    "formatter_styleExportError": "Failed to export SQL format style: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Invalid JSON syntax",
+    "formatter_styleImportErr_notAnObject": "Style JSON must be an object",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Unsupported schema version: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Unknown preset: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Missing or invalid options object",
+    "formatter_styleImportErr_invalidPostActions": "Invalid post-actions object",
+    "formatter_styleImportErr_invalidField": "Invalid value for \"{{field}}\"",
     "autocomplete_title": "Autocomplete",
     "autocomplete_keywordCase": "Keyword case",
     "autocomplete_keywordCaseDesc": "Case of SQL keywords inserted by autocomplete",
@@ -1911,7 +1939,14 @@
     "defaultDatabaseHint": "New query tabs use this database. If you remove it from the selection, the next selected database becomes the default.",
     "selectDatabasesHint": "Select the databases to include in this connection.",
     "loadDatabasesHint": "Click Load Databases to fetch available databases.",
-    "sshKeyFileVarsHint": "Environment variables are resolved when connecting: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Use ~ to keep the path working on every machine."
+    "sshKeyFileVarsHint": "Environment variables are resolved when connecting: %USERPROFILE%\\keys\\id_ed25519, $HOME/.ssh/id_rsa, ~/.ssh/id_rsa. Use ~ to keep the path working on every machine.",
+    "iamAutoGenerateToken": "Auto-generate token via AWS CLI",
+    "iamAutoGenerateTokenHint": "Runs `aws rds generate-db-auth-token` on connect and keeps the token in memory only (never saved to keychain).",
+    "iamPromptMfa": "Prompt for MFA / OTP code on connect",
+    "iamPromptMfaHint": "Opens a prompt on connect and passes your code to the AWS CLI via stdin.",
+    "iamAutoTokenActiveHint": "Password is automatically generated via AWS CLI (`aws rds generate-db-auth-token`) on connect.",
+    "iamAutoTokenActiveMfaHint": "Password is automatically generated via AWS CLI on connect (you will be prompted for an MFA code).",
+    "configureIamAuth": "Configure IAM"
   },
   "sshConnections": {
     "title": "SSH Connections",
@@ -4309,6 +4344,11 @@
         "start": "Connecting to the database",
         "ok": "Database connection established",
         "error": "Database connection failed"
+      },
+      "iamToken": {
+        "start": "Generating AWS RDS IAM auth token",
+        "ok": "AWS RDS IAM auth token ready",
+        "error": "Failed to generate AWS RDS IAM auth token"
       }
     },
     "title": "Connection test log",
@@ -4727,5 +4767,13 @@
       "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
       "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA Authentication",
+    "description": "Enter the MFA / TOTP code from your authenticator app to generate a temporary AWS RDS auth token.",
+    "codeLabel": "MFA / OTP Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Sent to the Tabularis host and passed to the AWS CLI via stdin. Never stored.",
+    "submit": "Authenticate"
   }
 }

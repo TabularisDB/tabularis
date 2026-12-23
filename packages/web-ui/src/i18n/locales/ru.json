@@ -1006,6 +1006,34 @@
     "formatter_linesBetweenQueriesDesc": "Количество пустых строк между отдельными SQL-операторами.",
     "formatter_denseOperators": "Компактные операторы",
     "formatter_denseOperatorsDesc": "Убрать пробелы вокруг операторов (например, a=1 вместо a = 1).",
+    "formatter_preset": "Пресет стиля",
+    "formatter_presetDesc": "Применяет именованный пресет форматирования. Изменение отдельных параметров ниже переопределяет его.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Компактный",
+    "formatter_presetVerbose": "Подробный",
+    "formatter_preview": "Предпросмотр",
+    "formatter_postActions": "Действия после форматирования",
+    "formatter_postActionsDesc": "Необязательные преобразования, применяемые после форматирования. По умолчанию все отключены.",
+    "formatter_insertSemicolons": "Вставлять пропущенные точки с запятой",
+    "formatter_insertSemicolonsDesc": "Добавляет точку с запятой к запросам, которые ещё не заканчиваются ею.",
+    "formatter_qualifyIdentifiers": "Квалифицировать идентификаторы",
+    "formatter_qualifyIdentifiersDesc": "Добавляет имя таблицы или псевдоним перед именами столбцов, когда доступны метаданные схемы.",
+    "formatter_expandStar": "Раскрывать SELECT *",
+    "formatter_expandStarDesc": "Заменяет SELECT * явным списком столбцов, когда доступны метаданные схемы.",
+    "formatter_exportStyle": "Экспорт JSON",
+    "formatter_importStyle": "Импорт JSON",
+    "formatter_styleShare": "Поделиться стилем",
+    "formatter_styleShareDesc": "Экспортируйте или импортируйте стиль форматирования SQL как локальный JSON-файл.",
+    "formatter_styleImported": "Стиль форматирования SQL импортирован.",
+    "formatter_styleImportError": "Не удалось импортировать стиль форматирования SQL: {{error}}",
+    "formatter_styleExportError": "Не удалось экспортировать стиль форматирования SQL: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Недопустимый синтаксис JSON",
+    "formatter_styleImportErr_notAnObject": "JSON стиля должен быть объектом",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Неподдерживаемая версия схемы: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Неизвестный пресет: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Отсутствует или недопустим объект параметров",
+    "formatter_styleImportErr_invalidPostActions": "Недопустимый объект действий после форматирования",
+    "formatter_styleImportErr_invalidField": "Недопустимое значение для «{{field}}»",
     "autocomplete_title": "Автодополнение",
     "autocomplete_keywordCase": "Регистр ключевых слов",
     "autocomplete_keywordCaseDesc": "Регистр ключевых слов SQL, вставляемых автодополнением.",
@@ -1841,7 +1869,14 @@
     "defaultDatabase": "База данных по умолчанию",
     "defaultDatabaseHint": "Новые вкладки запросов используют эту базу данных. Если убрать её из выбора, следующая выбранная база станет базой по умолчанию.",
     "selectDatabasesHint": "Выберите базы данных для этого подключения.",
-    "loadDatabasesHint": "Нажмите «Загрузить базы данных», чтобы получить список доступных."
+    "loadDatabasesHint": "Нажмите «Загрузить базы данных», чтобы получить список доступных.",
+    "iamAutoGenerateToken": "Автоматически генерировать токен через AWS CLI",
+    "iamAutoGenerateTokenHint": "Запускает `aws rds generate-db-auth-token` при подключении и хранит токен только в памяти (никогда в связке ключей).",
+    "iamPromptMfa": "Запрашивать код MFA / OTP при подключении",
+    "iamPromptMfaHint": "Открывает окно ввода при подключении и передаёт код в AWS CLI через stdin.",
+    "iamAutoTokenActiveHint": "Пароль автоматически генерируется через AWS CLI (`aws rds generate-db-auth-token`) при подключении.",
+    "iamAutoTokenActiveMfaHint": "Пароль автоматически генерируется через AWS CLI при подключении (будет запрошен код MFA).",
+    "configureIamAuth": "Настроить IAM"
   },
   "sshConnections": {
     "title": "SSH-подключения",
@@ -4244,6 +4279,11 @@
         "start": "Подключение к базе данных",
         "ok": "Подключение к базе данных установлено",
         "error": "Сбой подключения к базе данных"
+      },
+      "iamToken": {
+        "start": "Генерация токена AWS RDS IAM",
+        "ok": "Токен AWS RDS IAM готов",
+        "error": "Не удалось сгенерировать токен AWS RDS IAM"
       }
     },
     "title": "Журнал теста подключения",
@@ -4639,5 +4679,13 @@
       "insufficientPrivilegesNotice": "Метаданные цепочек блокировок недоступны при текущих правах базы данных.",
       "unavailableNotice": "Метаданные цепочек блокировок сейчас недоступны на этом сервере."
     }
+  },
+  "iamMfa": {
+    "title": "Аутентификация AWS MFA",
+    "description": "Введите код MFA / TOTP из приложения-аутентификатора, чтобы сгенерировать временный токен AWS RDS.",
+    "codeLabel": "Код MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Отправляется хосту Tabularis и передаётся в AWS CLI через stdin. Никогда не сохраняется.",
+    "submit": "Подтвердить"
   }
 }
