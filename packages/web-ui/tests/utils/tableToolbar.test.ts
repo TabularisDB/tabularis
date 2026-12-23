@@ -1,4 +1,4 @@
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
 import {
     haveToolbarValuesChanged,
     parseLimitInput,
@@ -10,6 +10,8 @@ import {
     formatSortClause,
     getNextSortClause,
     getSortButtonAction,
+    flattenPastedFilter,
+    insertIntoInput,
 } from '@/utils/tableToolbar';
 import type {DriverCapabilities} from '@/types/plugins';
 
@@ -341,6 +343,121 @@ describe('tableToolbar utils', () => {
             expect(getSortButtonAction('none', 'desc')).toBe('desc');
             expect(getSortButtonAction('desc', 'desc')).toBe('asc');
             expect(getSortButtonAction('asc', 'desc')).toBe('clear');
+        });
+    });
+
+    describe('flattenPastedFilter', () => {
+        it('drops a line comment that would hide the next lines', () => {
+            expect(
+                flattenPastedFilter("status = 'paid' -- settled only\nAND id > 5", 'mysql'),
+            ).toBe("status = 'paid' AND id > 5");
+            expect(
+                flattenPastedFilter('id > 5 -- a\r\n  OR id < 2 -- b\n  OR id = 3', 'postgres'),
+            ).toBe('id > 5 OR id < 2 OR id = 3');
+        });
+
+        it('drops a commented-out condition line', () => {
+            expect(flattenPastedFilter('id > 5\n-- AND id < 9\nAND id < 20', 'sqlite')).toBe(
+                'id > 5 AND id < 20',
+            );
+        });
+
+        it('reads # as a comment on MySQL only', () => {
+            expect(flattenPastedFilter('id > 5 # note\nAND id < 9', 'mysql')).toBe(
+                'id > 5 AND id < 9',
+            );
+            expect(flattenPastedFilter('id > 5 # note\nAND id < 9', 'postgres')).toBeNull();
+        });
+
+        it('follows the dialect of driver capabilities', () => {
+            const capabilities: DriverCapabilities = {
+                schemas: false,
+                views: true,
+                routines: true,
+                file_based: false,
+                folder_based: false,
+                identifier_quote: '`',
+                alter_primary_key: true,
+                sql_dialect: 'mysql',
+            };
+            expect(flattenPastedFilter('id > 5 # note\nAND id < 9', capabilities)).toBe(
+                'id > 5 AND id < 9',
+            );
+        });
+
+        it('leaves text the browser can paste as it is', () => {
+            expect(flattenPastedFilter('id > 5\nAND id < 9', 'mysql')).toBeNull();
+            expect(flattenPastedFilter('id > 5 -- note', 'mysql')).toBeNull();
+            expect(flattenPastedFilter('id > 5 /* a\nb */ AND id < 9', 'mysql')).toBeNull();
+        });
+
+        it('turns each line break run into one space and keeps the ends', () => {
+            expect(flattenPastedFilter("\nOR name = 'ann' -- x\nOR id = 2", 'mysql')).toBe(
+                " OR name = 'ann' OR id = 2",
+            );
+            expect(flattenPastedFilter('id > 5 -- x\r\n\r\n', 'mysql')).toBe('id > 5 ');
+        });
+
+        it('reads only -- and a space as a comment on an unknown dialect', () => {
+            expect(flattenPastedFilter('id = 3--1 -- x\nAND id > 1', 'acme')).toBe(
+                'id = 3--1 AND id > 1',
+            );
+            const noDialect: DriverCapabilities = {
+                schemas: false,
+                views: true,
+                routines: true,
+                file_based: false,
+                folder_based: false,
+                identifier_quote: '"',
+                alter_primary_key: true,
+            };
+            expect(flattenPastedFilter('id = 3--1 -- x\nAND id > 1', noDialect)).toBe(
+                'id = 3--1 AND id > 1',
+            );
+            expect(flattenPastedFilter('id = 3--1\nAND id > 1', 'acme')).toBeNull();
+            expect(flattenPastedFilter('id = 3--1 -- x\nAND id > 1', 'postgres')).toBe(
+                'id = 3 AND id > 1',
+            );
+        });
+
+        it('keeps comment markers inside strings and MySQL --1', () => {
+            expect(flattenPastedFilter("name = 'a -- b'\nAND id > 1", 'mysql')).toBeNull();
+            expect(flattenPastedFilter('id = 3--1\nAND id > 1', 'mysql')).toBeNull();
+        });
+    });
+
+    describe('insertIntoInput', () => {
+        const inputWith = (value: string, start: number, end = start) => {
+            const input = document.createElement('input');
+            input.value = value;
+            input.setSelectionRange(start, end);
+            return input;
+        };
+
+        it('inserts through the undoable insertText command', () => {
+            vi.mocked(document.execCommand).mockReturnValueOnce(true);
+            const input = inputWith('id > 5', 6);
+            const select = vi.spyOn(input, 'setSelectionRange');
+            insertIntoInput(input, ' OR id = 2');
+            expect(document.execCommand).toHaveBeenCalledWith('insertText', false, ' OR id = 2');
+            expect(input.value).toBe('id > 5');
+            // The selection is set first so the paste gets its own undo step.
+            expect(select).toHaveBeenCalledWith(6, 6);
+            expect(select.mock.invocationCallOrder[0]).toBeLessThan(
+                vi.mocked(document.execCommand).mock.invocationCallOrder.at(-1) ?? 0,
+            );
+        });
+
+        it('replaces the selection and fires input when the command is not run', () => {
+            vi.mocked(document.execCommand).mockReturnValueOnce(false);
+            const input = inputWith('id > 5 AND x', 3, 4);
+            const onInput = vi.fn();
+            input.addEventListener('input', onInput);
+            insertIntoInput(input, '>=');
+            expect(input.value).toBe('id >= 5 AND x');
+            expect(input.selectionStart).toBe(5);
+            expect(input.selectionEnd).toBe(5);
+            expect(onInput).toHaveBeenCalledTimes(1);
         });
     });
 });

@@ -4,6 +4,11 @@
  */
 
 import {formatSqlIdentifier, shouldQuoteIdentifiers} from './identifiers';
+import {isDialect, optionsFor} from './sqlSplitter';
+import type {DialectOptions} from './sqlSplitter';
+import {maskSqlComments} from './sqlSplitter/comments';
+import type {SqlCommentSpan} from './sqlSplitter/comments';
+import {resolveSqlSyntax} from './sqlSyntax';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {DefaultSortDirection} from '@/contexts/SettingsContext';
 
@@ -192,4 +197,64 @@ export function getSortButtonAction(
         return defaultSortDirection === 'asc' ? 'desc' : 'asc';
     }
     return 'clear';
+}
+
+/**
+ * Comment rules for a pasted filter. An unknown dialect reads only `--` and
+ * whitespace as a comment, the form every engine agrees on, so MySQL's
+ * `3--1` (3 minus -1) stays code.
+ */
+function pastedFilterRules(
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): DialectOptions {
+    const syntax = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);
+    const known =
+        typeof syntax === 'string' ? isDialect(syntax) : syntax.declared || !!syntax.dialect;
+    const rules = optionsFor(syntax);
+    return known ? rules : {...rules, lineCommentRequiresSpace: true};
+}
+
+/** `text` without its line comments. */
+function dropLineComments(text: string, comments: readonly SqlCommentSpan[]): string {
+    let code = '';
+    let start = 0;
+    for (const comment of comments) {
+        code += text.slice(start, comment.start);
+        start = comment.end;
+    }
+    return code + text.slice(start);
+}
+
+/**
+ * Pasted multi-line filter SQL as the one line the WHERE input can hold. The
+ * input turns line breaks into spaces, so a line comment would hide the code
+ * after it, in the paste or after the caret: line comments are dropped first.
+ * Null when there is no line comment or no line break, so the browser pastes
+ * the text as it is.
+ */
+export function flattenPastedFilter(
+    text: string,
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): string | null {
+    const comments = maskSqlComments(text, pastedFilterRules(driver)).lineCommentSpans;
+    if (comments.length === 0 || !/[\r\n]/.test(text)) return null;
+    // One space per line break run, ends kept so the paste does not stick to
+    // the text around the caret.
+    return dropLineComments(text, comments).replace(/\s*[\r\n]+\s*/g, ' ');
+}
+
+/**
+ * Types `text` over the input's selection. `insertText` keeps the browser's
+ * undo history; where it does not run, the value is set and `input` fired so
+ * React still sees the change.
+ */
+export function insertIntoInput(input: HTMLInputElement, text: string): void {
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    // Setting the selection ends the typing run, so undo takes back only the
+    // paste and not the words typed just before it.
+    input.setSelectionRange(start, end);
+    if (document.execCommand('insertText', false, text)) return;
+    input.setRangeText(text, start, end, 'end');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
 }

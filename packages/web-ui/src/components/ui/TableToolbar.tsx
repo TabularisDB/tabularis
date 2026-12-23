@@ -27,7 +27,7 @@ import {
 } from '@/utils/filterBar';
 import type {StructuredFilter, FilterCombinator, DistinctValue} from '@/utils/filterBar';
 import {formatSqlIdentifier} from '@/utils/identifiers';
-import {formatSortClause} from '@/utils/tableToolbar';
+import {flattenPastedFilter, formatSortClause, insertIntoInput} from '@/utils/tableToolbar';
 import {FilterRow} from './FilterRow';
 import {FilterHistoryPopover} from './FilterHistoryPopover';
 import {StyledSelect} from './StyledSelect';
@@ -584,6 +584,15 @@ const TableToolbarInternal = ({
         }
     };
 
+    // The input turns pasted line breaks into spaces, so a line comment in a
+    // multi-line paste would hide the code after it.
+    const handleWherePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+        const pasted = flattenPastedFilter(e.clipboardData.getData('text/plain'), quotingDriver);
+        if (pasted === null) return;
+        e.preventDefault();
+        insertIntoInput(e.currentTarget, pasted);
+    };
+
     const acceptSuggestion = (col: TableColumn) => {
         const input = filterInputRef.current;
         const cursorPos = input?.selectionStart ?? filterInput.length;
@@ -870,6 +879,7 @@ const TableToolbarInternal = ({
                             onChange={handleWhereChange}
                             onBlur={handleWhereBlur}
                             onKeyDown={handleWhereKeyDown}
+                            onPaste={handleWherePaste}
                             aria-label={t('toolbar.filters')}
                             role="combobox"
                             aria-autocomplete="list"
