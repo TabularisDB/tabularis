@@ -234,7 +234,11 @@ export function generatePrimaryKeyConstraint(
  * input row order) emits one multi-column `CONSTRAINT` clause per unique name,
  * instead of one duplicate-named single-column clause per row (#840).
  */
-export function generateForeignKeyConstraints(foreignKeys: ForeignKey[], quote: string): string[] {
+export function generateForeignKeyConstraints(
+    foreignKeys: ForeignKey[],
+    quote: string,
+    tableSchema?: string | null,
+): string[] {
     const grouped = new Map<
         string,
         {
@@ -245,6 +249,7 @@ export function generateForeignKeyConstraints(foreignKeys: ForeignKey[], quote: 
                 position: number;
             }>;
             ref_table: string;
+            ref_schema?: string | null;
         }
     >();
 
@@ -261,6 +266,7 @@ export function generateForeignKeyConstraints(foreignKeys: ForeignKey[], quote: 
         }
         grouped.set(fk.name, {
             ref_table: fk.ref_table,
+            ref_schema: fk.ref_schema,
             columns: [
                 {
                     name: fk.column_name,
@@ -286,9 +292,20 @@ export function generateForeignKeyConstraints(foreignKeys: ForeignKey[], quote: 
         const refColumns = renderIdentifiers(ordered.map((c) => c.ref_column));
         return (
             `  CONSTRAINT ${quoteIdentifierWith(name, quote)} FOREIGN KEY (${columns}) ` +
-            `REFERENCES ${quoteIdentifierWith(group.ref_table, quote)} (${refColumns})`
+            `REFERENCES ${referencedTable(group, quote, tableSchema)} (${refColumns})`
         );
     });
+}
+
+/** The referenced table, qualified when it lives in another schema or database. */
+function referencedTable(
+    fk: {ref_table: string; ref_schema?: string | null},
+    quote: string,
+    tableSchema: string | null | undefined,
+): string {
+    const table = quoteIdentifierWith(fk.ref_table, quote);
+    if (!fk.ref_schema || fk.ref_schema === tableSchema) return table;
+    return `${quoteIdentifierWith(fk.ref_schema, quote)}.${table}`;
 }
 
 /**
@@ -393,6 +410,7 @@ export function generateCreateTableSQL(
     indexes: Index[],
     driver: DriverCapabilities | DatabaseDriver,
     tableComment?: string | null,
+    tableSchema?: string | null,
 ): string {
     const caps = resolveSqlCapabilities(driver);
     const quote = caps.quote;
@@ -411,7 +429,7 @@ export function generateCreateTableSQL(
     }
 
     // Foreign key constraints
-    const fkConstraints = generateForeignKeyConstraints(foreignKeys, quote);
+    const fkConstraints = generateForeignKeyConstraints(foreignKeys, quote, tableSchema);
     columnDefs.push(...fkConstraints);
 
     // Close column definitions
