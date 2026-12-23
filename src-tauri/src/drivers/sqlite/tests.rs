@@ -1441,3 +1441,84 @@ async fn explain_still_plans_a_single_statement() {
     // A planned DELETE/UPDATE is not executed.
     assert_eq!(count_users(&params).await, 2);
 }
+
+mod cancellable_query {
+    use super::setup_test_db;
+    use crate::commands::TransactionalCancelSignal;
+    use crate::drivers::cancellable::{Cancellable, CancellableQuery};
+    use crate::models::{ConnectionParams, QueryResult};
+    use std::time::Duration;
+
+    const SLOW_COUNT: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 300000000) SELECT count(*) FROM c";
+
+    async fn run(
+        params: &ConnectionParams,
+        query: &str,
+        read_only: bool,
+        cancel: &TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        let query = CancellableQuery {
+            params,
+            query,
+            limit: Some(10),
+            schema: None,
+            read_only,
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            super::super::execute_cancellable(query, cancel),
+        )
+        .await
+        .expect("the query ends")
+    }
+
+    #[tokio::test]
+    async fn a_stopped_query_leaves_a_usable_connection() {
+        let (params, _file) = setup_test_db().await;
+        for read_only in [true, false] {
+            let cancel = TransactionalCancelSignal::new();
+            let (outcome, ()) = tokio::join!(run(&params, SLOW_COUNT, read_only, &cancel), async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                cancel.cancel();
+            });
+            assert!(matches!(outcome, Ok(Cancellable::Stopped)), "{outcome:?}");
+            for _ in 0..6 {
+                super::super::execute_query(
+                    &params,
+                    "INSERT INTO users (name) VALUES ('Carol')",
+                    None,
+                    1,
+                )
+                .await
+                .expect("the pool still takes writes");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_query_cancelled_before_it_starts_is_stopped() {
+        let (params, _file) = setup_test_db().await;
+        let cancel = TransactionalCancelSignal::new();
+        cancel.cancel();
+        let outcome = run(&params, "SELECT * FROM missing", true, &cancel).await;
+        assert!(matches!(outcome, Ok(Cancellable::Stopped)), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn a_query_left_alone_returns_its_rows_or_its_error() {
+        let (params, _file) = setup_test_db().await;
+        let cancel = TransactionalCancelSignal::new();
+        let outcome = run(&params, "SELECT name FROM users", true, &cancel).await;
+        match outcome.unwrap() {
+            Cancellable::Finished(result) => assert_eq!(result.rows.len(), 2),
+            other => panic!("{other:?}"),
+        }
+        let error = run(&params, "SELECT * FROM missing", true, &cancel).await;
+        assert!(error.unwrap_err().contains("no such table"));
+
+        // Read-only is enforced by SQLite, not only by who calls this.
+        let write = "INSERT INTO users (name) VALUES ('Dave') RETURNING id";
+        let refused = run(&params, write, true, &cancel).await;
+        assert!(refused.unwrap_err().contains("readonly"));
+    }
+}

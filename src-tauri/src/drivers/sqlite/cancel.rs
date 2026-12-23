@@ -11,6 +11,8 @@ use std::time::Duration;
 use sqlx::pool::PoolConnection;
 use sqlx::{Sqlite, SqliteConnection};
 
+use crate::commands::TransactionalCancelSignal;
+use crate::drivers::cancellable::Cancellable;
 use crate::models::{ConnectionParams, QueryResult};
 
 use super::exec_on_sqlite_conn;
@@ -137,6 +139,55 @@ impl InFlight {
             Err(_) => Err(format!(
                 "{stopped}. SQLite did not end it, so the connection was closed."
             )),
+        }
+    }
+
+    /// [`Self::exec_within_query_timeout`] that also ends when `cancel` is
+    /// signalled: the statement is interrupted and gets [`CANCEL_GRACE`] to end.
+    ///
+    /// The flag says whether the statement has ended. If not, drop this run
+    /// without releasing it, so the connection is closed.
+    pub(super) async fn exec_until_cancelled(
+        &mut self,
+        params: &ConnectionParams,
+        query: &str,
+        limit: Option<u32>,
+        cancel: &TransactionalCancelSignal,
+    ) -> (Result<Cancellable<QueryResult>, String>, bool) {
+        let stop = Arc::clone(&self.stop);
+        let run = self.exec_within_query_timeout(params, query, limit, 1);
+        tokio::pin!(run);
+        let ended = tokio::select! {
+            biased;
+            ended = &mut run => ended,
+            _ = cancel.notified() => {
+                stop.store(true, Ordering::Relaxed);
+                match tokio::time::timeout(CANCEL_GRACE, run).await {
+                    Ok(Ok(Err(e))) if is_interrupted(&e) => {
+                        // The next statement on this connection must run.
+                        stop.store(false, Ordering::Relaxed);
+                        return (Ok(Cancellable::Stopped), true);
+                    }
+                    Ok(Err(e)) => return (Ok(Cancellable::Unconfirmed(e)), false),
+                    // Finished, or failed for its own reason, before the
+                    // interrupt landed.
+                    Ok(ended) => {
+                        stop.store(false, Ordering::Relaxed);
+                        ended
+                    }
+                    Err(_) => {
+                        let reason = format!(
+                            "SQLite did not end the statement within {} s, so the connection was closed",
+                            CANCEL_GRACE.as_secs()
+                        );
+                        return (Ok(Cancellable::Unconfirmed(reason)), false);
+                    }
+                }
+            }
+        };
+        match ended {
+            Ok(outcome) => (outcome.map(Cancellable::Finished), true),
+            Err(e) => (Err(e), false),
         }
     }
 }

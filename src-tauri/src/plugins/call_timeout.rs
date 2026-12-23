@@ -90,9 +90,10 @@ pub fn for_plugin(plugin_id: &str) -> Option<Duration> {
         })
 }
 
-/// Whole-database transfers can exceed the ordinary RPC default. Explicit user
-/// limits still apply; dropping the transfer future retains RPC cancellation.
-pub fn for_database_transfer(plugin_id: &str) -> Option<Duration> {
+/// Whole-database transfers and background queries can exceed the ordinary RPC
+/// default. Explicit user limits still apply; dropping the call's future
+/// retains RPC cancellation.
+pub fn without_default(plugin_id: &str) -> Option<Duration> {
     CURRENT
         .read()
         .ok()

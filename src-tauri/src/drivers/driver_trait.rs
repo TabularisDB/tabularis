@@ -6,6 +6,7 @@ use sqlx::any::AnyConnectOptions;
 use sqlx::{AnyConnection, Connection};
 use std::str::FromStr;
 
+use super::cancellable::{drop_on_cancel, Cancellable, CancellableQuery};
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
@@ -1106,6 +1107,36 @@ pub trait DatabaseDriver: Send + Sync {
         schema: Option<&str>,
     ) -> Result<QueryResult, String> {
         self.execute_query(params, query, limit, page, schema).await
+    }
+
+    /// Runs a read that `cancel` can stop, and reports whether it stopped.
+    ///
+    /// [`Cancellable::Stopped`] is a promise that the statement is no longer
+    /// running (or never started), so return it only when the database said
+    /// so. A driver stops its own statement here, on the connection it runs
+    /// on: [`Self::cancel_server_session`] acts on any session of the server
+    /// and is not a way to do this.
+    ///
+    /// The default drops the query, which every driver answers by asking its
+    /// database to stop, and reports [`Cancellable::Unconfirmed`].
+    async fn execute_cancellable(
+        &self,
+        query: CancellableQuery<'_>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        let CancellableQuery {
+            params,
+            query,
+            limit,
+            schema,
+            read_only,
+        } = query;
+        let run = if read_only {
+            self.execute_read_only_query(params, query, limit, 1, schema)
+        } else {
+            self.execute_query(params, query, limit, 1, schema)
+        };
+        drop_on_cancel(cancel, run).await
     }
 
     /// Optional: classify `query` in the driver's own query language, for the

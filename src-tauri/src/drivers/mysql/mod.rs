@@ -26,6 +26,8 @@ mod stmt_classify_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::commands::TransactionalCancelSignal;
+use crate::drivers::cancellable::{Cancellable, CancellableQuery};
 use crate::drivers::common::parse_unsafe_bigint_string;
 use crate::models::{
     ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo, RoutineParameter,
@@ -2006,19 +2008,67 @@ pub async fn execute_read_only_query(
     page: u32,
     schema: Option<&str>,
 ) -> Result<QueryResult, String> {
+    let mut run = begin_read_only(params, schema).await?;
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    let outcome = run
+        .exec_within_query_timeout(params, query, limit, page, text)
+        .await?;
+    end_read_only(run).await;
+    outcome
+}
+
+async fn begin_read_only(
+    params: &ConnectionParams,
+    schema: Option<&str>,
+) -> Result<cancel::InFlight, String> {
     use sqlx::Executor as _;
     let mut run = acquire_mysql_conn(params, schema).await?;
     run.conn()
         .execute(sqlx::raw_sql("START TRANSACTION READ ONLY"))
         .await
         .map_err(|e| e.to_string())?;
-    let text = TextProto::protocol_only(force_text_protocol(params));
-    let outcome = run
-        .exec_within_query_timeout(params, query, limit, page, text)
-        .await?;
+    Ok(run)
+}
+
+async fn end_read_only(mut run: cancel::InFlight) {
+    use sqlx::Executor as _;
     match run.conn().execute(sqlx::raw_sql("ROLLBACK")).await {
         Ok(_) => run.release(),
         Err(e) => log::warn!("MySQL: ROLLBACK after a read-only query failed: {e}"),
+    }
+}
+
+/// Runs a query until it ends or `cancel` is signalled. A stopped statement
+/// is reported only once the server has ended it. The stop is a `KILL QUERY`
+/// for the connection this query runs on, never for another session.
+pub async fn execute_cancellable(
+    query: CancellableQuery<'_>,
+    cancel: &TransactionalCancelSignal,
+) -> Result<Cancellable<QueryResult>, String> {
+    let params = query.params;
+    let start = async {
+        if query.read_only {
+            begin_read_only(params, query.schema).await
+        } else {
+            acquire_mysql_conn(params, query.schema).await
+        }
+    };
+    let mut run = tokio::select! {
+        biased;
+        // The query has not been sent yet.
+        _ = cancel.notified() => return Ok(Cancellable::Stopped),
+        run = start => run?,
+    };
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    let (outcome, ended) = run
+        .exec_until_cancelled(params, query.query, query.limit, text, cancel)
+        .await;
+    if ended {
+        if query.read_only {
+            end_read_only(run).await;
+        } else {
+            run.release();
+        }
     }
     outcome
 }
@@ -3384,6 +3434,14 @@ impl DatabaseDriver for MysqlDriver {
         schema: Option<&str>,
     ) -> Result<crate::models::QueryResult, String> {
         execute_read_only_query(params, query, limit, page, schema).await
+    }
+
+    async fn execute_cancellable(
+        &self,
+        query: CancellableQuery<'_>,
+        cancel: &TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        execute_cancellable(query, cancel).await
     }
 
     async fn execute_batch(
