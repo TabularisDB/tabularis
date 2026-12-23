@@ -12,6 +12,26 @@ export function hasReceivedEditorRequest(): boolean {
     return received;
 }
 
+let current: {id: string; deadline: number} | null = null;
+
+/** Sets the one request the editor may open now, until `deadline`; `null` for none. */
+export function setCurrentEditorRequest(request: {id: string; deadline: number} | null): void {
+    current = request;
+}
+
+/**
+ * What the editor does with a navigation sent for a request. One that expired
+ * is dropped, because its client was told that it failed. One that comes while
+ * the saved tabs are loading waits, because loading them replaces the tabs.
+ */
+export function editorRequestStep(
+    requestId: string,
+    tabsLoaded: boolean,
+): 'open' | 'wait' | 'drop' {
+    if (current?.id !== requestId || Date.now() >= current.deadline) return 'drop';
+    return tabsLoaded ? 'open' : 'wait';
+}
+
 export function confirmEditorRequest(requestId: string): void {
     window.dispatchEvent(new CustomEvent<string>(EDITOR_REQUEST_OPENED_EVENT, {detail: requestId}));
 }

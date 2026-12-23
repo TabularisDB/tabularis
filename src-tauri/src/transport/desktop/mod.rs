@@ -16,11 +16,11 @@ pub mod connection_window;
 #[cfg(test)]
 mod connection_window_tests;
 pub mod data_files;
-pub mod editor_requests;
 pub mod database_backup;
 pub mod dump_commands;
 #[cfg(feature = "e2e-testing")]
 pub mod e2e_dialog_mock;
+pub mod editor_requests;
 pub mod explain_import;
 pub mod export;
 pub mod external_url;
@@ -794,7 +794,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             }
             if let tauri::RunEvent::Exit = event {
                 app_handle.state::<crate::heartbeat::HeartbeatTask>().stop();
-                editor_requests::stop();
+                editor_requests::stop(app_handle);
                 // Back up the freshest state before the process ends (no-op
                 // unless backups are enabled and due).
                 backup::run_exit_backup(app_handle);

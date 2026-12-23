@@ -455,7 +455,8 @@ pub async fn execute_query(
 
 /// [`execute_query`], with `read_only` for a query the user did not start:
 /// it has to be a single read, and the driver runs it with its read-only
-/// protection even on a writable connection, as MCP's `run_query` does.
+/// protection even on a writable connection, as MCP's `run_query` does. It
+/// stays out of the tab's session, whose open transaction it must not end.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_single_query(
     runtime: &RuntimeContext,
@@ -491,6 +492,8 @@ pub async fn run_single_query(
     {
         return Err("Only a single read query can run in read-only mode".to_string());
     }
+    let query_session_id = query_session_id.filter(|_| !read_only);
+    let manual_commit = manual_commit && !read_only;
     // Count the run only after the grant check. A run registered earlier would
     // look busy and keep an expired grant alive.
     let _connection_run = query_session_id

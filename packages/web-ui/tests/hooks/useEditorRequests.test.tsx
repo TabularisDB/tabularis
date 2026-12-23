@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useReducer, useState} from 'react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {act, render, waitFor} from '@testing-library/react';
 import {MemoryRouter, useLocation, useNavigate} from 'react-router-dom';
@@ -11,8 +11,10 @@ const mocks = vi.hoisted(() => ({
     switchConnection: vi.fn(),
     loadConnections: vi.fn(),
     open: [] as string[],
+    connecting: [] as string[],
     active: null as string | null,
     setActive: (() => undefined) as (id: string) => void,
+    rerender: (() => undefined) as () => void,
     environment: 'tauri' as 'tauri' | 'browser',
     pending: [] as unknown[],
     layout: {
@@ -38,12 +40,17 @@ vi.mock('@/hooks/useDatabase', () => ({
         connect: mocks.connect,
         switchConnection: mocks.switchConnection,
         loadConnections: mocks.loadConnections,
-        isConnectionOpen: (id: string) => mocks.open.includes(id),
+        getConnectionData: (id: string) =>
+            mocks.open.includes(id)
+                ? {isConnected: true, isConnecting: false}
+                : mocks.connecting.includes(id)
+                  ? {isConnected: false, isConnecting: true}
+                  : undefined,
     }),
 }));
 
 import {useEditorRequests} from '@/hooks/useEditorRequests';
-import {confirmEditorRequest} from '@/utils/editorRequests';
+import {confirmEditorRequest, editorRequestStep} from '@/utils/editorRequests';
 
 let location: ReturnType<typeof useLocation>;
 let navigate: ReturnType<typeof useNavigate>;
@@ -63,6 +70,8 @@ function Harness() {
     const [active, setActive] = useState(mocks.active);
     mocks.active = active;
     mocks.setActive = setActive;
+    const [, render] = useReducer((count: number) => count + 1, 0);
+    mocks.rerender = render;
     location = useLocation();
     navigate = useNavigate();
     useEditorRequests();
@@ -101,6 +110,7 @@ describe('useEditorRequests', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.open = [];
+        mocks.connecting = [];
         mocks.active = null;
         mocks.pending = [];
         mocks.environment = 'tauri';
@@ -252,6 +262,107 @@ describe('useEditorRequests', () => {
         await waitFor(() => expect(location.pathname).toBe('/connections/c2/editor'));
         await consume();
         expect(answers()).toEqual([{id: 'r1'}, {id: 'r2'}]);
+    });
+
+    it('never opens a request that expired in the queue', async () => {
+        mocks.open = ['c1'];
+        mocks.pending = [request({remainingMs: 0}), request({id: 'r2', query: 'SELECT 2'})];
+        show();
+        await waitFor(() => expect(location.state).toMatchObject({requestId: 'r2'}));
+        expect(answers()).toEqual([{id: 'r1', error: expect.any(String)}]);
+        expect(editorRequestStep('r1', true)).toBe('drop');
+        expect(editorRequestStep('r2', true)).toBe('open');
+    });
+
+    it('lets the editor drop a query that was sent but expired before it opened', async () => {
+        vi.useFakeTimers();
+        try {
+            mocks.open = ['c1'];
+            mocks.pending = [request()];
+            show();
+            await act(async () => vi.advanceTimersByTimeAsync(0));
+            expect(location.state).toMatchObject({requestId: 'r1'});
+            expect(editorRequestStep('r1', false)).toBe('wait');
+            expect(editorRequestStep('r1', true)).toBe('open');
+
+            // The deadline counts even if the timer is late, as after a sleep.
+            vi.setSystemTime(Date.now() + 50_000);
+            expect(editorRequestStep('r1', true)).toBe('drop');
+
+            await act(async () => vi.advanceTimersByTimeAsync(50_000));
+            expect(answers()).toEqual([{id: 'r1', error: expect.any(String)}]);
+            expect(editorRequestStep('r1', true)).toBe('drop');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('waits for a connection that something else is opening', async () => {
+        mocks.connecting = ['c1'];
+        mocks.pending = [request()];
+        show();
+        await waitFor(() => expect(mocks.switchConnection).toHaveBeenCalledWith('c1'));
+        expect(mocks.connect).not.toHaveBeenCalled();
+        expect(location.state).toBeNull();
+
+        await act(async () => {
+            mocks.connecting = [];
+            mocks.open = ['c1'];
+            mocks.rerender();
+        });
+        expect(location.state).toMatchObject({requestId: 'r1'});
+    });
+
+    it('reports the failure of a connection that something else was opening', async () => {
+        mocks.connecting = ['c1'];
+        mocks.pending = [request()];
+        show();
+        await waitFor(() => expect(mocks.switchConnection).toHaveBeenCalled());
+        expect(answers()).toEqual([]);
+
+        await act(async () => {
+            mocks.connecting = [];
+            mocks.rerender();
+        });
+        expect(answers()).toEqual([{id: 'r1', error: expect.any(String)}]);
+        expect(location.state).toBeNull();
+    });
+
+    it('is not disturbed by a connection that opens after its request expired', async () => {
+        vi.useFakeTimers();
+        try {
+            let connected: () => void = () => undefined;
+            mocks.connect.mockImplementation(
+                () => new Promise<void>((resolve) => (connected = resolve)),
+            );
+            mocks.connecting = ['c2'];
+            mocks.pending = [
+                request({remainingMs: 1_000}),
+                request({id: 'r2', connectionId: 'c2'}),
+            ];
+            show();
+            await act(async () => vi.advanceTimersByTimeAsync(1_000));
+            expect(answers()).toEqual([{id: 'r1', error: expect.any(String)}]);
+
+            await act(async () => connected());
+            await act(async () => {
+                mocks.connecting = [];
+                mocks.open = ['c2'];
+                mocks.rerender();
+            });
+            expect(location.state).toMatchObject({requestId: 'r2'});
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('collects a request that arrived before it was listening', async () => {
+        mocks.subscribe.mockImplementation(async () => {
+            mocks.pending = [request()];
+            return () => undefined;
+        });
+        show();
+        await waitFor(() => expect(location.state).toMatchObject({requestId: 'r1'}));
     });
 
     it('stays idle in the browser', () => {

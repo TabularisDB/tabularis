@@ -974,7 +974,10 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
         },
     ];
     tools.extend(result_pages::tools(default_output_format));
-    tools.push(open_in_editor::tool(default_output_format));
+    // Without the desktop app there is nothing to open the query in.
+    if cfg!(feature = "desktop") {
+        tools.push(open_in_editor::tool(default_output_format));
+    }
 
     Ok(json!({
         "tools": tools

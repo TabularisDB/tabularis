@@ -154,7 +154,8 @@ pub fn app_is_alive_in(base: &Path) -> bool {
 }
 
 /// Waits for the app to answer. Withdraws the request when it gives up, so it
-/// cannot open afterwards.
+/// cannot open afterwards. A request the app has already taken cannot be
+/// withdrawn: the app answers it, or drops it before `timeout`.
 pub async fn wait_for_outcome_in<F: Fn() -> bool>(
     base: &Path,
     id: &str,
@@ -174,16 +175,14 @@ pub async fn wait_for_outcome_in<F: Fn() -> bool>(
                 Err(error) => WaitOutcome::Failed(error.to_string()),
             };
         }
-        let gave_up = if !is_alive() {
-            Some(WaitOutcome::HostUnavailable)
-        } else if std::time::Instant::now() >= deadline {
-            Some(WaitOutcome::TimedOut)
-        } else {
-            None
-        };
-        if let Some(outcome) = gave_up {
-            let _ = fs::remove_file(file_in(base, id, REQUEST_SUFFIX));
-            return outcome;
+        let request_path = file_in(base, id, REQUEST_SUFFIX);
+        // Whoever removes the file has the request: this, or the app's claim.
+        if !is_alive() && fs::remove_file(&request_path).is_ok() {
+            return WaitOutcome::HostUnavailable;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = fs::remove_file(&request_path);
+            return WaitOutcome::TimedOut;
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }

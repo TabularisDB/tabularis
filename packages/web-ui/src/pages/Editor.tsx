@@ -305,7 +305,7 @@ import type {
     EditorNavigationRequest,
 } from '@/types/editor';
 import {createEditorNavigationIntent, parseEditorNavigationIntent} from '@/utils/editorNavigation';
-import {confirmEditorRequest} from '@/utils/editorRequests';
+import {confirmEditorRequest, editorRequestStep} from '@/utils/editorRequests';
 import {CommandPaletteScopeBridge} from '@/components/layout/CommandPaletteScopeBridge';
 import type {CommandScope} from '@/types/commands';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
@@ -509,6 +509,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         closeTabsToRight,
         getAutoRefreshSchedule,
         getRecentTabIds,
+        tabsLoaded,
         reopenClosedTab,
         canReopenClosedTab,
     } = useEditor();
@@ -6711,6 +6712,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     }
                     return;
                 }
+                if (intent.requestId) {
+                    const step = editorRequestStep(intent.requestId, tabsLoaded);
+                    if (step === 'wait') return;
+                    if (step === 'drop') {
+                        navigate(location.pathname, {replace: true, state: {}});
+                        return;
+                    }
+                }
                 processingRef.current = intent.key;
 
                 executeEditorNavigationIntent(intent);
@@ -6729,6 +6738,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         updateTab,
         navigate,
         executeEditorNavigationIntent,
+        tabsLoaded,
         t,
     ]);
 

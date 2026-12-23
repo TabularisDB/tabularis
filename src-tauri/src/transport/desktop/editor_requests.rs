@@ -10,6 +10,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 pub const EDITOR_REQUESTS_EVENT: &str = "tabularis://editor-requests";
 const MAIN_WINDOW: &str = "main";
 
+/// Kept by the app, so that [`stop`] can end it.
+struct EditorHeartbeat(crate::heartbeat::HeartbeatTask);
+
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     crate::async_rt::spawn_blocking(move || {
         if let Err(error) = watch(&app) {
@@ -28,24 +31,27 @@ fn watch<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
 
     // Tells the MCP side that requests are being watched.
-    let _heartbeat = crate::heartbeat::spawn_in(dir);
+    app.manage(EditorHeartbeat(crate::heartbeat::spawn_in(dir)));
 
+    // A request written before the watch began raises no event. The window also
+    // collects once it listens, so one of the two finds it.
+    announce(app);
     for event in receiver {
         match event {
-            Ok(event) if announces_request(&event) => {
-                if app.get_webview_window(MAIN_WINDOW).is_none() {
-                    refuse_waiting_requests();
-                    continue;
-                }
-                if let Err(error) = app.emit_to(MAIN_WINDOW, EDITOR_REQUESTS_EVENT, ()) {
-                    log::warn!("Failed to emit {EDITOR_REQUESTS_EVENT}: {error}");
-                }
-            }
+            Ok(event) if announces_request(&event) => announce(app),
             Ok(_) => {}
             Err(error) => log::warn!("Editor request watcher error: {error}"),
         }
     }
     Ok(())
+}
+
+fn announce<R: Runtime>(app: &AppHandle<R>) {
+    if app.get_webview_window(MAIN_WINDOW).is_none() {
+        refuse_waiting_requests();
+    } else if let Err(error) = app.emit_to(MAIN_WINDOW, EDITOR_REQUESTS_EVENT, ()) {
+        log::warn!("Failed to emit {EDITOR_REQUESTS_EVENT}: {error}");
+    }
 }
 
 /// Only the main window opens requests; the app can outlive it while another
@@ -65,8 +71,12 @@ fn refuse_waiting_requests() {
 }
 
 /// The app is quitting: the next request must start it again at once instead
-/// of waiting for the heartbeat to go stale.
-pub fn stop() {
+/// of waiting for the heartbeat to go stale. The exit itself can take a while
+/// (a backup on close), so the task must not write the file again.
+pub fn stop<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(heartbeat) = app.try_state::<EditorHeartbeat>() {
+        heartbeat.0.stop();
+    }
     let dir = editor_requests::requests_dir_in(&get_app_config_dir());
     if let Err(error) = crate::heartbeat::clear_in(&dir) {
         log::warn!("Failed to clear the editor heartbeat: {error}");

@@ -1097,6 +1097,9 @@ mod fake_postgres {
                             );
                         }
                         let in_transaction = state_of(sql);
+                        if session.is_none() {
+                            return Ok(empty_result());
+                        }
                         Ok(serde_json::json!({
                             "result": empty_result(),
                             "in_transaction": in_transaction
@@ -1597,7 +1600,11 @@ async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
     }
 }
 
-async fn run_read_only(runtime: &RuntimeContext, sql: &str) -> Result<QueryResult, String> {
+async fn run_read_only(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    sql: &str,
+) -> Result<QueryResult, String> {
     run_single_query(
         runtime,
         &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
@@ -1607,7 +1614,7 @@ async fn run_read_only(runtime: &RuntimeContext, sql: &str) -> Result<QueryResul
             request_id: None,
         },
         QueryResponsePolicy::Unbounded,
-        "conn-1".to_string(),
+        connection_id.to_string(),
         sql.to_string(),
         None,
         None,
@@ -1629,13 +1636,13 @@ async fn a_read_only_run_accepts_a_single_read_on_a_writable_connection() {
         .unwrap();
     run(&runtime, "INSERT INTO items VALUES (1)").await.unwrap();
 
-    let read = run_read_only(&runtime, "SELECT id FROM items")
+    let read = run_read_only(&runtime, "conn-1", "SELECT id FROM items")
         .await
         .unwrap();
     assert_eq!(read.rows.len(), 1);
 
     for sql in ["DELETE FROM items", "SELECT 1; DELETE FROM items"] {
-        let error = run_read_only(&runtime, sql).await.unwrap_err();
+        let error = run_read_only(&runtime, "conn-1", sql).await.unwrap_err();
         assert!(error.contains("single read"), "{sql}: {error}");
     }
     assert_eq!(
@@ -1646,4 +1653,27 @@ async fn a_read_only_run_accepts_a_single_read_on_a_writable_connection() {
             .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn a_read_only_run_leaves_the_transaction_of_its_tab_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _, registered) = fake_postgres::runtime(dir.path(), "pg-fake-read-only").await;
+    // The tab that `run_read_only` uses.
+    let tab = "read-only-tab";
+    fake_postgres::run(&runtime, tab, "BEGIN").await.unwrap();
+    fake_postgres::run(&runtime, tab, "DELETE FROM items")
+        .await
+        .unwrap();
+    let open = || super::super::query_sessions::open_transactions(None, "pg-fake");
+    let before = open();
+    assert_eq!(before.len(), 1);
+
+    run_read_only(&runtime, "pg-fake", "SELECT 1")
+        .await
+        .unwrap();
+
+    assert_eq!(open(), before, "the changes still wait for their commit");
+    fake_postgres::run(&runtime, tab, "ROLLBACK").await.unwrap();
+    registered.release().await;
 }

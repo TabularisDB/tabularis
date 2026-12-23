@@ -1,6 +1,6 @@
 //! Starts the desktop app from the MCP subprocess, which is the same binary.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[cfg(test)]
@@ -10,11 +10,11 @@ pub(super) fn start_app() -> Result<(), String> {
     if !cfg!(feature = "desktop") {
         return Err("this build has no desktop app".to_string());
     }
-    // An AppImage runs from a mount that goes away with this process.
-    let executable = match std::env::var_os("APPIMAGE") {
-        Some(image) => image.into(),
-        None => std::env::current_exe().map_err(|error| error.to_string())?,
-    };
+    let executable = app_executable(
+        std::env::current_exe().map_err(|error| error.to_string())?,
+        std::env::var_os("APPIMAGE").map(PathBuf::from),
+        std::env::var_os("APPDIR").map(PathBuf::from),
+    );
     let data_dir = std::env::var(crate::storage_location::ENV_VAR).ok();
     let mut command = launch_command(&executable, data_dir.as_deref());
     // The MCP client owns our pipes: the app must neither read nor hold them.
@@ -39,6 +39,21 @@ pub(super) fn start_app() -> Result<(), String> {
     // Reaps the child when it exits.
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+/// An AppImage runs from a mount that goes away with this process, so the image
+/// itself has to be started. Its variables are inherited by every child: they
+/// are ours only if we run from that mount, and otherwise belong to an MCP
+/// client that is an AppImage too.
+fn app_executable(current: PathBuf, image: Option<PathBuf>, mount: Option<PathBuf>) -> PathBuf {
+    match (image, mount) {
+        (Some(image), Some(mount))
+            if !mount.as_os_str().is_empty() && current.starts_with(&mount) =>
+        {
+            image
+        }
+        _ => current,
+    }
 }
 
 /// Bundled macOS apps start through Launch Services, so that the app and not

@@ -110,3 +110,27 @@ async fn withdraws_the_request_when_it_gives_up() {
             .is_empty());
     }
 }
+
+#[tokio::test]
+async fn keeps_waiting_for_a_request_the_app_already_took() {
+    let base = tempdir().unwrap();
+    let sent = request("SELECT 1");
+    write_request_in(base.path(), &sent).unwrap();
+    assert_eq!(
+        claim_requests_in(base.path(), REQUEST_TTL).unwrap().len(),
+        1
+    );
+
+    // The app looks gone, but it could still open the query.
+    let wait = wait_for_outcome_in(base.path(), &sent.id, REQUEST_TTL, || false);
+    let answer = async {
+        tokio::time::sleep(POLL_INTERVAL * 2).await;
+        let outcome = EditorRequestOutcome {
+            id: sent.id.clone(),
+            error: None,
+        };
+        write_outcome_in(base.path(), &outcome).unwrap();
+    };
+    let (result, ()) = tokio::join!(wait, answer);
+    assert_eq!(result, WaitOutcome::Opened);
+}

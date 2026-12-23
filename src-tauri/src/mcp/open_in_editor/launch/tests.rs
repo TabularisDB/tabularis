@@ -31,3 +31,29 @@ fn opens_a_macos_bundle_with_the_same_data_folder() {
         ]
     );
 }
+
+#[test]
+fn starts_the_appimage_only_when_it_is_our_own() {
+    let image = || Some(PathBuf::from("/home/me/App.AppImage"));
+    let mount = || Some(PathBuf::from("/tmp/.mount_App1"));
+    let inside = PathBuf::from("/tmp/.mount_App1/usr/bin/tabularis");
+    let installed = PathBuf::from("/usr/bin/tabularis");
+
+    assert_eq!(
+        app_executable(inside.clone(), image(), mount()),
+        PathBuf::from("/home/me/App.AppImage")
+    );
+    // Inherited from an MCP client that is itself an AppImage.
+    assert_eq!(
+        app_executable(installed.clone(), image(), mount()),
+        installed
+    );
+    // A mount whose name only begins like ours.
+    let other = PathBuf::from("/tmp/.mount_App12/usr/bin/tabularis");
+    assert_eq!(app_executable(other.clone(), image(), mount()), other);
+    // Without a usable mount nothing shows that the image is ours.
+    for unknown in [None, Some(PathBuf::new())] {
+        assert_eq!(app_executable(inside.clone(), image(), unknown), inside);
+    }
+    assert_eq!(app_executable(installed.clone(), None, None), installed);
+}
