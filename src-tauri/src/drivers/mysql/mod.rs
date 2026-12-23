@@ -8,6 +8,7 @@ mod explain;
 mod helpers;
 mod multi_result;
 mod routines;
+mod row_count;
 mod row_identity;
 mod sessions;
 mod stmt_classify;
@@ -3384,6 +3385,16 @@ impl DatabaseDriver for MysqlDriver {
         schema: Option<&str>,
     ) -> Result<crate::models::QueryResult, String> {
         execute_read_only_query(params, query, limit, page, schema).await
+    }
+
+    async fn count_rows_by_reading(
+        &self,
+        params: &crate::models::ConnectionParams,
+        query: &str,
+        schema: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        row_count::count_rows(params, query, schema, session_id).await
     }
 
     async fn execute_batch(

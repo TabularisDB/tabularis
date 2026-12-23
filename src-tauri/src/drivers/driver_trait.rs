@@ -1108,6 +1108,21 @@ pub trait DatabaseDriver: Send + Sync {
         self.execute_query(params, query, limit, page, schema).await
     }
 
+    /// Counts the rows `query` returns by reading them, when the database
+    /// refuses `SELECT COUNT(*) FROM (<query>)` for repeated column names
+    /// (MySQL error 1060). `None` when the wrapper fails for another reason.
+    /// Runs where a read of `query` would: on the connection pinned to
+    /// `session_id`, or read-only on a read-only connection.
+    async fn count_rows_by_reading(
+        &self,
+        _params: &ConnectionParams,
+        _query: &str,
+        _schema: Option<&str>,
+        _session_id: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+
     /// Optional: classify `query` in the driver's own query language, for the
     /// read-only policies: the MCP read-only mode, the MCP approval gate and
     /// saved read-only connections.

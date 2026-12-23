@@ -508,8 +508,12 @@ pub(super) async fn read(session_id: &str, database: &str) -> Result<PinnedRead,
 impl PinnedRead {
     /// The pinned connection, or `None` when the tab holds no transaction.
     pub(super) fn connection(&mut self) -> Option<&mut sqlx::MySqlConnection> {
-        let conn = self.0.as_mut()?.conn_mut()?;
-        Some(conn.run.conn())
+        Some(self.run()?.conn())
+    }
+
+    /// The pinned connection's run, which can stop its statement.
+    pub(super) fn run(&mut self) -> Option<&mut InFlight> {
+        Some(&mut self.0.as_mut()?.conn_mut()?.run)
     }
 
     /// End the read. `completed` is whether every row was read. The

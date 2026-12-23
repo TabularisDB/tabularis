@@ -1448,7 +1448,13 @@ async fn a_postgres_script_that_commits_and_begins_again_announces_what_it_commi
 ///   TABULARIS_TEST_MYSQL=1 cargo test --lib -- --ignored live_mysql_
 ///
 /// `TABULARIS_TEST_MYSQL_{HOST,PORT,USER,PASSWORD,DB}` override the defaults.
-async fn live_mysql_runtime(dir: &std::path::Path) -> Option<(RuntimeContext, Arc<Recorded>)> {
+///
+/// Saves connection `id`, plus `{id}-ro` (read-only) and `{id}-1s` (1 s query
+/// timeout). Give each test its own `id`: a pool outlives the runtime that made it.
+async fn live_mysql_runtime(
+    dir: &std::path::Path,
+    id: &str,
+) -> Option<(RuntimeContext, Arc<Recorded>)> {
     if std::env::var("TABULARIS_TEST_MYSQL").is_err() {
         eprintln!("skipping: set TABULARIS_TEST_MYSQL=1 to run this test");
         return None;
@@ -1458,20 +1464,25 @@ async fn live_mysql_runtime(dir: &std::path::Path) -> Option<(RuntimeContext, Ar
             .unwrap_or_else(|_| default.to_string())
     };
     crate::drivers::registry::register_driver(crate::drivers::mysql::MysqlDriver::new()).await;
+    let params = serde_json::json!({
+        "driver": "mysql",
+        "host": var("HOST", "127.0.0.1"),
+        "port": var("PORT", "33060").parse::<u16>().unwrap(),
+        "username": var("USER", "root"),
+        "password": var("PASSWORD", "password"),
+        "database": var("DB", "testdb")
+    });
+    let mut read_only = params.clone();
+    read_only["read_only"] = true.into();
+    let mut timed = params.clone();
+    timed["query_timeout_secs"] = 1.into();
     let saved = serde_json::json!({
         "groups": [],
-        "connections": [{
-            "id": "my-1",
-            "name": "scratch",
-            "params": {
-                "driver": "mysql",
-                "host": var("HOST", "127.0.0.1"),
-                "port": var("PORT", "33060").parse::<u16>().unwrap(),
-                "username": var("USER", "root"),
-                "password": var("PASSWORD", "password"),
-                "database": var("DB", "testdb")
-            }
-        }]
+        "connections": [
+            { "id": id, "name": "scratch", "params": params },
+            { "id": format!("{id}-ro"), "name": "scratch (read-only)", "params": read_only },
+            { "id": format!("{id}-1s"), "name": "scratch (1 s timeout)", "params": timed }
+        ]
     });
     let paths = crate::runtime::paths::FixedRuntimePaths::new(dir.to_path_buf(), dir.to_path_buf());
     std::fs::write(
@@ -1489,6 +1500,36 @@ async fn live_mysql_runtime(dir: &std::path::Path) -> Option<(RuntimeContext, Ar
 }
 
 async fn my_run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResult, String> {
+    my_run_on(runtime, "my-1", tab, sql).await
+}
+
+/// [`my_run`] on `connection`.
+async fn my_run_on(
+    runtime: &RuntimeContext,
+    connection: &str,
+    tab: &str,
+    sql: &str,
+) -> Result<QueryResult, String> {
+    my_run_in(runtime, connection, tab, sql, false).await
+}
+
+/// [`my_run`] on `connection`, in a Manual commit tab.
+async fn my_run_manual(
+    runtime: &RuntimeContext,
+    connection: &str,
+    tab: &str,
+    sql: &str,
+) -> Result<QueryResult, String> {
+    my_run_in(runtime, connection, tab, sql, true).await
+}
+
+async fn my_run_in(
+    runtime: &RuntimeContext,
+    connection: &str,
+    tab: &str,
+    sql: &str,
+    manual_commit: bool,
+) -> Result<QueryResult, String> {
     execute_query(
         runtime,
         &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
@@ -1498,13 +1539,13 @@ async fn my_run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryR
             request_id: None,
         },
         QueryResponsePolicy::Unbounded,
-        "my-1".to_string(),
+        connection.to_string(),
         sql.to_string(),
         None,
         None,
         None,
         Some(tab.to_string()),
-        false,
+        manual_commit,
         None,
     )
     .await
@@ -1608,7 +1649,7 @@ async fn a_read_only_run_leaves_the_transaction_of_its_tab_open() {
 #[ignore]
 async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
     let dir = tempfile::tempdir().unwrap();
-    let Some((runtime, events)) = live_mysql_runtime(dir.path()).await else {
+    let Some((runtime, events)) = live_mysql_runtime(dir.path(), "my-1").await else {
         return;
     };
     let tab = "tab-mysql";
@@ -1707,4 +1748,221 @@ async fn count_query_counts_queries_ending_in_a_comment() {
         .unwrap_or_else(|error| panic!("{query:?}: {error}"));
         assert_eq!(count, 3, "{query:?}");
     }
+}
+
+/// A failed count is read again only for a plain read whose error may be
+/// 1060. A 1064 error quotes the query, so a write that quotes "1060 (42S21)"
+/// looks like one and must still never run.
+#[tokio::test]
+async fn only_a_plain_read_is_counted_by_reading() {
+    let driver = crate::drivers::mysql::MysqlDriver::new();
+    let params = crate::models::ConnectionParams::default();
+    let duplicate = "error returned from database: 1060 (42S21): Duplicate column name 'id'";
+    let quoting = |sql: &str| {
+        format!(
+            "error returned from database: 1064 (42000): You have an error in your SQL \
+             syntax; check the manual near '{sql}) count_wrapper' at line 1"
+        )
+    };
+    let read = "SELECT a.id, b.id FROM a JOIN b ON b.a_id = a.id";
+    assert!(may_count_by_reading(&driver, &params, read, duplicate).await);
+    for sql in [
+        "DELETE FROM t WHERE 'x' <> '1060 (42S21)'",
+        "CREATE TABLE t2 (id INT) COMMENT '1060 (42S21)'",
+        "SELECT * FROM t WHERE '1060 (42S21)' <> '' FOR UPDATE",
+        "SELECT 1 INTO @x FROM t WHERE '1060 (42S21)' <> ''",
+    ] {
+        assert!(
+            !may_count_by_reading(&driver, &params, sql, &quoting(sql)).await,
+            "{sql}"
+        );
+    }
+    let missing = "error returned from database: 1146 (42S02): Table 'shop.t' doesn't exist";
+    assert!(!may_count_by_reading(&driver, &params, read, missing).await);
+}
+
+/// MySQL rejects `SELECT COUNT(*) FROM (...)` over columns that repeat a name,
+/// so those results are counted by reading them once, in the tab's
+/// transaction and on a read-only connection too.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_count_query_counts_results_with_repeated_column_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-count").await else {
+        return;
+    };
+    let count_on = |connection: &str, query: &str, tab: Option<&str>| {
+        count_query(
+            &runtime,
+            None,
+            connection.into(),
+            query.into(),
+            None,
+            tab.map(String::from),
+            None,
+        )
+    };
+    let count = |query: &'static str, tab: Option<&'static str>| count_on("my-count", query, tab);
+    for sql in [
+        "DROP TABLE IF EXISTS tabularis_count_a, tabularis_count_b",
+        "CREATE TABLE tabularis_count_a (id INT PRIMARY KEY)",
+        "CREATE TABLE tabularis_count_b (id INT PRIMARY KEY, a_id INT)",
+        "INSERT INTO tabularis_count_a VALUES (1), (2), (3)",
+        "INSERT INTO tabularis_count_b VALUES (10, 1), (11, 1), (12, 2), (13, 3)",
+    ] {
+        my_run_on(&runtime, "my-count", "setup", sql).await.unwrap();
+    }
+    let joined = "SELECT a.id, b.id FROM tabularis_count_a a \
+                  JOIN tabularis_count_b b ON b.a_id = a.id";
+
+    for query in [
+        joined,
+        "SELECT * FROM tabularis_count_a a JOIN tabularis_count_b b ON b.a_id = a.id",
+        "SELECT 1, 1 FROM tabularis_count_b",
+        "SELECT a.id, b.id FROM tabularis_count_a a JOIN tabularis_count_b b \
+         ON b.a_id = a.id -- newest first",
+        "SELECT a.id, b.id FROM tabularis_count_a a JOIN tabularis_count_b b ON b.a_id = a.id;",
+    ] {
+        assert_eq!(count(query, None).await, Ok(4), "{query}");
+        assert_eq!(
+            count_on("my-count-ro", query, None).await,
+            Ok(4),
+            "read-only: {query}"
+        );
+    }
+    // Uncommitted rows are counted in their own Manual commit tab only.
+    let tab = "tab-count";
+    my_run_manual(
+        &runtime,
+        "my-count",
+        tab,
+        "INSERT INTO tabularis_count_b VALUES (14, 3)",
+    )
+    .await
+    .unwrap();
+    assert_eq!(count(joined, Some(tab)).await, Ok(5));
+    assert_eq!(count(joined, None).await, Ok(4));
+    // The count leaves the tab's transaction open, with its row.
+    assert_eq!(count(joined, Some(tab)).await, Ok(5));
+    my_run_on(&runtime, "my-count", tab, "ROLLBACK")
+        .await
+        .unwrap();
+    assert_eq!(count(joined, Some(tab)).await, Ok(4));
+
+    // Many rows: 4 doubled 15 times. The query's own LIMIT still caps the count.
+    for _ in 0..15 {
+        my_run_on(
+            &runtime,
+            "my-count",
+            "setup",
+            "INSERT INTO tabularis_count_b \
+             SELECT id + (SELECT MAX(id) FROM tabularis_count_b x), a_id FROM tabularis_count_b",
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(count(joined, None).await, Ok(4 << 15));
+    for (query, expected) in [
+        (
+            "SELECT a.id, b.id FROM tabularis_count_a a JOIN tabularis_count_b b \
+             ON b.a_id = a.id ORDER BY b.id LIMIT 12000",
+            12_000,
+        ),
+        (
+            "SELECT a.id, b.id FROM tabularis_count_a a JOIN tabularis_count_b b \
+             ON b.a_id = a.id ORDER BY b.id LIMIT 5 OFFSET 3",
+            5,
+        ),
+    ] {
+        assert_eq!(count(query, None).await, Ok(expected), "{query}");
+    }
+
+    my_run_on(
+        &runtime,
+        "my-count",
+        "cleanup",
+        "DROP TABLE IF EXISTS tabularis_count_a, tabularis_count_b",
+    )
+    .await
+    .unwrap();
+}
+
+/// A failed count is read again only for a plain read that MySQL refused with
+/// error 1060, read from the error number: a write or DDL that quotes
+/// "1060 (42S21)" in its 1064 error never runs. The read obeys the timeout.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_count_query_never_runs_a_write_that_quotes_1060() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-count-w").await else {
+        return;
+    };
+    let count = |connection: &'static str, query: &'static str, tab: Option<&'static str>| {
+        count_query(
+            &runtime,
+            None,
+            connection.into(),
+            query.into(),
+            None,
+            tab.map(String::from),
+            None,
+        )
+    };
+    let rows = || count("my-count-w", "SELECT id FROM tabularis_count_w", None);
+    for sql in [
+        "DROP TABLE IF EXISTS tabularis_count_w, tabularis_count_ddl",
+        "CREATE TABLE tabularis_count_w (id INT PRIMARY KEY)",
+        "INSERT INTO tabularis_count_w VALUES (1), (2), (3)",
+    ] {
+        my_run_on(&runtime, "my-count-w", "setup", sql)
+            .await
+            .unwrap();
+    }
+
+    let delete = "DELETE FROM tabularis_count_w WHERE 'x' <> '1060 (42S21)'";
+    let error = count("my-count-w", delete, None).await.unwrap_err();
+    assert!(error.contains("1064"), "{error}");
+    assert_eq!(rows().await, Ok(3));
+
+    // DDL would commit the Manual commit tab's open transaction.
+    let tab = "tab-count-ddl";
+    my_run_manual(
+        &runtime,
+        "my-count-w",
+        tab,
+        "INSERT INTO tabularis_count_w VALUES (4)",
+    )
+    .await
+    .unwrap();
+    let ddl = "CREATE TABLE tabularis_count_ddl (id INT) COMMENT '1060 (42S21)'";
+    assert!(count("my-count-w", ddl, Some(tab)).await.is_err());
+    my_run_on(&runtime, "my-count-w", tab, "ROLLBACK")
+        .await
+        .unwrap();
+    assert_eq!(rows().await, Ok(3));
+    let ddl_table = "SELECT 1 FROM information_schema.tables \
+                     WHERE table_schema = DATABASE() AND table_name = 'tabularis_count_ddl'";
+    assert_eq!(count("my-count-w", ddl_table, None).await, Ok(0));
+
+    // A read whose wrapper fails for another reason keeps its own error.
+    let broken = "SELECT w.id, v.id FROM tabularis_count_w w, tabularis_count_w v \
+                  WHERE '1060 (42S21)' <> '' ORDER BY";
+    let error = count("my-count-w", broken, None).await.unwrap_err();
+    assert!(error.contains("1064"), "{error}");
+
+    // 3 rows of two 1 s sleeps: stopped by the 1 s query timeout.
+    let slow = "SELECT SLEEP(1) s, SLEEP(1) s FROM tabularis_count_w";
+    let started = std::time::Instant::now();
+    let error = count("my-count-w-1s", slow, None).await.unwrap_err();
+    assert!(error.contains("query timeout"), "{error}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+
+    my_run_on(
+        &runtime,
+        "my-count-w",
+        "cleanup",
+        "DROP TABLE IF EXISTS tabularis_count_w, tabularis_count_ddl",
+    )
+    .await
+    .unwrap();
 }

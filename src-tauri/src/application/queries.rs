@@ -1253,49 +1253,85 @@ pub async fn count_query(
     let (driver, params, _admitted) =
         driver_and_params(runtime, session_id, &connection_id, database).await?;
 
-    let count_query = crate::drivers::common::build_count_query(&query);
-    let result = if params.read_only {
-        super::read_only::execute_query(
-            driver.as_ref(),
-            &params,
-            &count_query,
-            None,
-            1,
-            schema.as_deref(),
-        )
-        .await?
-    } else {
-        match query_session_id.as_deref() {
-            Some(tab_id) => {
-                // Held until the count returns, so an idle rollback waits.
-                let _read =
-                    super::query_sessions::hold_for_read(session_id, &connection_id, tab_id)?;
-                let id = super::query_sessions::key(session_id, &connection_id, tab_id);
-                crate::commands::read_in_open_transaction(
-                    driver.as_ref(),
-                    &params,
-                    &count_query,
-                    None,
-                    1,
-                    schema.as_deref(),
-                    &id,
-                )
-                .await?
-            }
-            None => {
-                driver
-                    .execute_query(&params, &count_query, None, 1, schema.as_deref())
-                    .await?
-            }
-        }
+    // Held until the count returns, so an idle rollback waits.
+    let (_read, session_key) = match query_session_id.as_deref() {
+        Some(tab_id) if !params.read_only => (
+            super::query_sessions::hold_for_read(session_id, &connection_id, tab_id)?,
+            Some(super::query_sessions::key(
+                session_id,
+                &connection_id,
+                tab_id,
+            )),
+        ),
+        _ => (None, None),
     };
-    Ok(result
+    let count_query = crate::drivers::common::build_count_query(&query);
+    let schema = schema.as_deref();
+    let session_key = session_key.as_deref();
+    let error =
+        match read_for_count(driver.as_ref(), &params, &count_query, schema, session_key).await {
+            Ok(result) => return Ok(first_count(&result)),
+            Err(error) => error,
+        };
+    if !may_count_by_reading(driver.as_ref(), &params, &query, &error).await {
+        return Err(error);
+    }
+    driver
+        .count_rows_by_reading(&params, &query, schema, session_key)
+        .await?
+        .ok_or(error)
+}
+
+/// Whether a failed count of `query` may be retried by reading its rows
+/// once: only a plain read, and only when MySQL may have refused the
+/// wrapper for repeated column names. The driver confirms the error.
+async fn may_count_by_reading(
+    driver: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    query: &str,
+    error: &str,
+) -> bool {
+    may_be_duplicate_column_error(error)
+        && super::read_only::classify_query(driver, params, query).await == "select"
+}
+
+/// The count in the first cell of a `SELECT COUNT(*)` result, or 0.
+fn first_count(result: &QueryResult) -> u64 {
+    result
         .rows
         .first()
         .and_then(|row| row.first())
         .and_then(Value::as_i64)
         .map(|count| count as u64)
-        .unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// A hint that MySQL refused a derived table whose columns repeat a name
+/// (error 1060), so other failures (a timeout) are not run again. Only a
+/// hint: the message can quote the query, so the driver checks the number.
+fn may_be_duplicate_column_error(error: &str) -> bool {
+    error.contains("1060 (42S21)")
+}
+
+/// Runs `sql` for a row count: through the read-only check on a read-only
+/// connection, or inside the tab's open transaction when `session_key` is set.
+async fn read_for_count(
+    driver: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    sql: &str,
+    schema: Option<&str>,
+    session_key: Option<&str>,
+) -> Result<QueryResult, String> {
+    if params.read_only {
+        return super::read_only::execute_query(driver, params, sql, None, 1, schema).await;
+    }
+    match session_key {
+        Some(id) => {
+            crate::commands::read_in_open_transaction(driver, params, sql, None, 1, schema, id)
+                .await
+        }
+        None => driver.execute_query(params, sql, None, 1, schema).await,
+    }
 }
 
 pub async fn get_server_now(
