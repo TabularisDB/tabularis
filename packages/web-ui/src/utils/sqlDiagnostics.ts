@@ -334,7 +334,7 @@ export interface ParsedSelect {
 const words = (list: string): ReadonlySet<string> => new Set(list.trim().split(/\s+/));
 
 // Words that never start a column reference inside an expression.
-const NON_REFERENCE_WORDS = words(`
+export const NON_REFERENCE_WORDS = words(`
     and or not null true false is isnull notnull in between like ilike similar to case when then
     else end as distinct cast interval exists any all some over partition by filter within group
     order asc desc nulls first last collate escape at time zone from for placing both leading
@@ -347,7 +347,7 @@ const NON_REFERENCE_WORDS = words(`
 `);
 
 // Keywords that complete an operand, so a word right after them is an alias.
-const OPERAND_END_WORDS = words(`
+export const OPERAND_END_WORDS = words(`
     null true false end current_date current_time current_timestamp localtime localtimestamp
     current_user session_user user
 `);

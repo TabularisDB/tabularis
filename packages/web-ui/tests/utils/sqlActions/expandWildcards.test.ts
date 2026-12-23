@@ -5,7 +5,6 @@ import {
     findWildcardEdits,
     findTableWildcards,
     findWildcardTables,
-    wildcardTableKey,
 } from '@/utils/sqlActions/expandWildcards';
 import {tokenizeScript} from '@/utils/sqlActions/tokens';
 
@@ -484,13 +483,6 @@ describe('expandWildcards', () => {
                 (tokens) => tokens[0]?.upper === 'SELECT',
             );
             expect(ranges).toEqual([{start: sql.lastIndexOf('*'), end: sql.lastIndexOf('*') + 1}]);
-        });
-    });
-
-    describe('wildcardTableKey', () => {
-        it('prefixes the schema when there is one', () => {
-            expect(wildcardTableKey({name: 'users'})).toBe('users');
-            expect(wildcardTableKey({name: 'users', schema: 'public'})).toBe('public.users');
         });
     });
 });

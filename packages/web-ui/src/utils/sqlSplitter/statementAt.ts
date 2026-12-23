@@ -12,10 +12,10 @@ import {stripLeadingComments, type LeadingCommentOptions} from './classify';
  * this resolution being total. Only an empty statement list returns
  * undefined.
  */
-export function findStatementAtOffset(
-    statements: readonly Statement[],
+export function findStatementAtOffset<T extends Pick<Statement, 'range'>>(
+    statements: readonly T[],
     offset: number,
-): Statement | undefined {
+): T | undefined {
     if (statements.length === 0) {
         return undefined;
     }

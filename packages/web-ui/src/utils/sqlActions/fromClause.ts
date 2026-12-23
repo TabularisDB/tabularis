@@ -1,0 +1,275 @@
+import type {RelationRequest} from '@/utils/sqlDiagnostics';
+import type {QuoteRule} from '@/utils/sqlSplitter';
+import {findClosingParen, isSymbol, isWord, tokenName, type SqlToken} from './tokens';
+
+/** A table in a `FROM` clause, or a derived table / table function (`table` unset). */
+export interface FromSource {
+    table?: RelationRequest;
+    /** The alias, or the table name, as written; it qualifies the source's columns. */
+    qualifier: SqlToken | null;
+    /** `qualifier` without quotes, compared case-insensitively. */
+    name: string | null;
+    /** The explicit alias, when there is one. */
+    alias: SqlToken | null;
+    /** The tokens of the table name (`schema`, `.`, `name`); empty for a derived table. */
+    nameTokens: SqlToken[];
+    /** Token index where the source starts. */
+    index: number;
+}
+
+/** How a dialect reads names: its quote rules, and the stored name of a table-name token. */
+export interface NameRules {
+    rules: readonly QuoteRule[];
+    fold: (token: SqlToken) => string;
+}
+
+export interface FromClause {
+    sources: FromSource[];
+    /** The clause held a construct that was not understood, or `NATURAL`/`USING`. */
+    partial: boolean;
+}
+
+// Clauses that end a select list or a `FROM` clause at the same depth; a
+// `SELECT` there starts the next statement of a script written without `;`.
+export const CLAUSE_END_WORDS = new Set([
+    'SELECT',
+    'WHERE',
+    'GROUP',
+    'HAVING',
+    'WINDOW',
+    'ORDER',
+    'LIMIT',
+    'OFFSET',
+    'FETCH',
+    'FOR',
+    'UNION',
+    'INTERSECT',
+    'EXCEPT',
+    'MINUS',
+    'RETURNING',
+    'INTO',
+    'QUALIFY',
+    'START',
+    'CONNECT',
+    'LOCK',
+]);
+
+const JOIN_WORDS = new Set([
+    'JOIN',
+    'INNER',
+    'LEFT',
+    'RIGHT',
+    'FULL',
+    'CROSS',
+    'NATURAL',
+    'OUTER',
+    'STRAIGHT_JOIN',
+    'APPLY',
+]);
+
+// Words after a table that are never its alias.
+const NON_ALIAS_WORDS = new Set([
+    ...CLAUSE_END_WORDS,
+    ...JOIN_WORDS,
+    'ON',
+    'USING',
+    'LATERAL',
+    'USE',
+    'FORCE',
+    'IGNORE',
+    'WITH',
+    'TABLESAMPLE',
+    'PARTITION',
+    'PIVOT',
+    'UNPIVOT',
+    'SET',
+]);
+
+export function isName(token: SqlToken | undefined): token is SqlToken {
+    return token?.kind === 'ident' || token?.kind === 'word';
+}
+
+/** A `JOIN` word, not the `LEFT(...)` / `RIGHT(...)` functions; `JOIN (subquery)` is one. */
+export function isJoinWord(tokens: readonly SqlToken[], idx: number): boolean {
+    const token = tokens[idx];
+    if (!isWord(token) || !JOIN_WORDS.has(token.upper)) return false;
+    return !isWord(token, 'LEFT', 'RIGHT') || !isSymbol(tokens[idx + 1], '(');
+}
+
+export function endsClause(token: SqlToken, depth: number): boolean {
+    if (token.depth < depth) return true;
+    if (token.depth > depth) return false;
+    return isSymbol(token, ';') || (isWord(token) && CLAUSE_END_WORDS.has(token.upper));
+}
+
+/** Index of the `FROM` that closes the select list starting after `selectIdx`, or -1. */
+export function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): number {
+    const depth = tokens[selectIdx].depth;
+    for (let k = selectIdx + 1; k < tokens.length; k += 1) {
+        const token = tokens[k];
+        if (token.depth === depth && isWord(token, 'FROM')) return k;
+        if (endsClause(token, depth)) return -1;
+    }
+    return -1;
+}
+
+/** Reads an optional `[AS] alias` at `k`; returns the alias token and the next index. */
+function readAlias(tokens: readonly SqlToken[], k: number): [SqlToken | null, number] {
+    const hasAs = isWord(tokens[k], 'AS');
+    const candidate = tokens[hasAs ? k + 1 : k];
+    if (!isName(candidate)) return [null, k];
+    if (candidate.kind === 'word' && NON_ALIAS_WORDS.has(candidate.upper) && !hasAs) {
+        return [null, k];
+    }
+    return [candidate, hasAs ? k + 2 : k + 1];
+}
+
+/** Parses one `FROM` item at `k`; returns it with the index after it, or null when unknown. */
+function readSource(
+    tokens: readonly SqlToken[],
+    k: number,
+    {rules, fold}: NameRules,
+): [FromSource, number] | null {
+    let idx = k;
+    while (isWord(tokens[idx], 'LATERAL', 'ONLY')) idx += 1;
+    let table: RelationRequest | undefined;
+    let tableToken: SqlToken | null = null;
+    let nameTokens: SqlToken[] = [];
+    if (isSymbol(tokens[idx], '(')) {
+        idx = findClosingParen(tokens, idx) + 1;
+    } else if (isName(tokens[idx])) {
+        const parts = [tokens[idx]];
+        nameTokens = [tokens[idx]];
+        idx += 1;
+        while (isSymbol(tokens[idx], '.') && isName(tokens[idx + 1])) {
+            parts.push(tokens[idx + 1]);
+            nameTokens.push(tokens[idx], tokens[idx + 1]);
+            idx += 2;
+        }
+        tableToken = parts[parts.length - 1];
+        const schema = parts.length === 2 ? fold(parts[0]) : undefined;
+        // `db.schema.table` names another database, whose columns are not loaded.
+        table =
+            parts.length > 2 ? undefined : {name: fold(tableToken), ...(schema ? {schema} : {})};
+        // A table function such as `generate_series(1, 3)` has no known columns.
+        if (isSymbol(tokens[idx], '(')) {
+            table = undefined;
+            idx = findClosingParen(tokens, idx) + 1;
+        }
+    } else {
+        return null;
+    }
+    // MySQL `t PARTITION (p0, p1) [AS] alias`: the partition list comes before the alias.
+    if (table && isWord(tokens[idx], 'PARTITION') && isSymbol(tokens[idx + 1], '(')) {
+        idx = findClosingParen(tokens, idx + 1) + 1;
+    }
+    const [alias, next] = readAlias(tokens, idx);
+    // A column alias list renames the columns: treat the source as unknown.
+    if (isSymbol(tokens[next], '(') && alias) {
+        table = undefined;
+    }
+    const qualifier = alias ?? tableToken;
+    return [
+        {
+            table,
+            qualifier,
+            name: qualifier ? tokenName(qualifier, rules) : null,
+            alias,
+            nameTokens,
+            index: k,
+        },
+        isSymbol(tokens[next], '(') && alias ? findClosingParen(tokens, next) + 1 : next,
+    ];
+}
+
+/**
+ * Skips the hints that may follow a table and its alias: MySQL index hints
+ * (`USE INDEX (...)`), SQL Server `WITH (NOLOCK)` and `TABLESAMPLE ... (...)`.
+ */
+function skipTableHints(tokens: readonly SqlToken[], k: number): number {
+    let idx = k;
+    for (;;) {
+        if (
+            isWord(tokens[idx], 'USE', 'FORCE', 'IGNORE') &&
+            isWord(tokens[idx + 1], 'INDEX', 'KEY')
+        ) {
+            idx += 2;
+            if (isWord(tokens[idx], 'FOR')) {
+                idx += isWord(tokens[idx + 1], 'JOIN') ? 2 : 3;
+            }
+        } else if (isWord(tokens[idx], 'WITH') && isSymbol(tokens[idx + 1], '(')) {
+            idx += 1;
+        } else if (isWord(tokens[idx], 'TABLESAMPLE', 'REPEATABLE')) {
+            idx += 1;
+            if (isName(tokens[idx]) && isSymbol(tokens[idx + 1], '(')) idx += 1;
+        } else {
+            return idx;
+        }
+        if (!isSymbol(tokens[idx], '(')) return idx;
+        idx = findClosingParen(tokens, idx) + 1;
+    }
+}
+
+/**
+ * Parses the `FROM` clause after `fromIdx`: its sources and whether it was
+ * fully understood. Anything after a source other than a hint, `ON ...`, a
+ * comma or a join (a `PIVOT`, `FOR SYSTEM_TIME`, a nested `ON`) marks it
+ * partial, so no alias can hide in skipped text.
+ */
+export function readFromClause(
+    tokens: readonly SqlToken[],
+    fromIdx: number,
+    names: NameRules,
+): FromClause {
+    const depth = tokens[fromIdx].depth;
+    const sources: FromSource[] = [];
+    let partial = false;
+    let k = fromIdx + 1;
+    const atDepth = (idx: number) => tokens[idx].depth === depth;
+    // `INSERT ... SELECT ... ON DUPLICATE KEY UPDATE` / `ON CONFLICT` belong to the INSERT.
+    const stops = (idx: number) =>
+        endsClause(tokens[idx], depth) ||
+        (atDepth(idx) &&
+            isWord(tokens[idx], 'ON') &&
+            isWord(tokens[idx + 1], 'DUPLICATE', 'CONFLICT'));
+    while (k < tokens.length && !stops(k)) {
+        const read = readSource(tokens, k, names);
+        if (!read) return {sources, partial: true};
+        sources.push(read[0]);
+        k = skipTableHints(tokens, read[1]);
+        let inCondition = false;
+        // Skip the join condition up to the next `,` or `JOIN`.
+        while (k < tokens.length && !stops(k)) {
+            const token = tokens[k];
+            if (atDepth(k) && isSymbol(token, ',')) {
+                k += 1;
+                break;
+            }
+            if (atDepth(k) && isJoinWord(tokens, k)) {
+                while (isJoinWord(tokens, k)) {
+                    const word = tokens[k].upper;
+                    if (word === 'NATURAL') partial = true;
+                    k += 1;
+                    if (word === 'JOIN' || word === 'STRAIGHT_JOIN' || word === 'APPLY') break;
+                }
+                break;
+            }
+            if (atDepth(k) && isWord(token, 'ON')) {
+                // `a JOIN b JOIN c ON x ON y`: nested joins see fewer tables than the clause.
+                if (inCondition) partial = true;
+                inCondition = true;
+            } else if (!inCondition && !(atDepth(k) && isWord(token, 'USING'))) {
+                // Text after a source that is neither a hint nor a condition.
+                partial = true;
+            }
+            // `USING (...)` merges columns, so a bare `*` no longer lists each table's columns.
+            if (atDepth(k) && isWord(token, 'USING')) partial = true;
+            // `PIVOT` / `UNPIVOT` replace the source's columns, also after a join condition.
+            if (atDepth(k) && isWord(token, 'PIVOT', 'UNPIVOT')) partial = true;
+            k += 1;
+        }
+    }
+    // `FROM t FOR SYSTEM_TIME AS OF ...`: a temporal clause, not a locking `FOR UPDATE`.
+    if (isWord(tokens[k], 'FOR') && isWord(tokens[k + 1], 'SYSTEM_TIME')) partial = true;
+    return {sources, partial};
+}
