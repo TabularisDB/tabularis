@@ -11,7 +11,7 @@ import {
 type Position = {lineNumber: number; column: number};
 
 /** A Monaco-like editor over `text`; edits rewrite it, `selection` is in offsets. */
-function createEditor(text: string, selection?: {start: number; end: number}) {
+function createEditor(text: string, selection?: {start: number; end: number}, readOnly = false) {
     const state = {text, version: 1, disposed: false};
     const offsetAt = ({lineNumber, column}: Position) => {
         const lines = state.text.split('\n');
@@ -57,6 +57,8 @@ function createEditor(text: string, selection?: {start: number; end: number}) {
             }>,
         ) => {
             steps.push('edit');
+            // Monaco refuses edits in a read-only editor and returns false.
+            if (readOnly) return false;
             const offsets = edits.map(({range, text: value}) => ({
                 start: offsetAt({lineNumber: range.startLineNumber, column: range.startColumn}),
                 end: offsetAt({lineNumber: range.endLineNumber, column: range.endColumn}),
@@ -95,6 +97,12 @@ describe('sqlEditorActions', () => {
             const done = createEditor('SELECT 1;');
             expect(insertSemicolonsInEditor(done.editor, 'mysql')).toBe(false);
             expect(done.steps).toEqual([]);
+        });
+
+        it('returns false when the editor refuses the edit', () => {
+            const {editor, state} = createEditor('SELECT 1', undefined, true);
+            expect(insertSemicolonsInEditor(editor, 'mysql')).toBe(false);
+            expect(state.text).toBe('SELECT 1');
         });
 
         it('never splits one statement written over several lines', () => {

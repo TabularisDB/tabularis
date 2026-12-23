@@ -37,7 +37,7 @@ function getSelectedRange(editor: Editor, model: Monaco.editor.ITextModel): Text
     };
 }
 
-/** Applies offset edits as one undo step; returns false when there was nothing to do. */
+/** Applies offset edits as one undo step; false when there was nothing to do or Monaco refused. */
 function applyEdits(
     editor: Editor,
     model: Monaco.editor.ITextModel,
@@ -59,9 +59,9 @@ function applyEdits(
         };
     });
     editor.pushUndoStop();
-    editor.executeEdits(source, monacoEdits);
+    const applied = editor.executeEdits(source, monacoEdits);
     editor.pushUndoStop();
-    return true;
+    return applied;
 }
 
 /**
