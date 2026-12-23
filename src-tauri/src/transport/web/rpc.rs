@@ -557,6 +557,7 @@ enum ConnectionRpcCommand {
     TestConnection,
     ListDatabases,
     OpenSavedConnection,
+    RespondIamMfaPrompt,
 }
 
 #[derive(Clone, Copy)]
@@ -1603,6 +1604,13 @@ struct ListDockerContainersRequest {
 struct AskpassResponseRequest {
     id: u64,
     response: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IamMfaResponseRequest {
+    id: u64,
+    code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3247,6 +3255,7 @@ impl ConnectionRpcCommand {
             "test_connection" => Self::TestConnection,
             "list_databases" => Self::ListDatabases,
             "open_saved_connection" => Self::OpenSavedConnection,
+            "respond_iam_mfa_prompt" => Self::RespondIamMfaPrompt,
             _ => return None,
         })
     }
@@ -3257,6 +3266,7 @@ impl ConnectionRpcCommand {
             | Self::CreateCredentialProfile
             | Self::UpdateCredentialProfile
             | Self::DeleteCredentialProfile => AuthorizationLevel::LocalAdmin,
+            Self::RespondIamMfaPrompt => AuthorizationLevel::Sensitive,
             _ => AuthorizationLevel::Database,
         }
     }
@@ -5257,6 +5267,13 @@ fn decode_connection_command(
             let request: ConnectionIdRequest = decode_payload(body)?;
             ConnectionCommand::OpenSavedConnection {
                 connection_id: request.connection_id,
+            }
+        }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            let request: IamMfaResponseRequest = decode_payload(body)?;
+            ConnectionCommand::RespondIamMfaPrompt {
+                id: request.id,
+                code: request.code,
             }
         }
     })

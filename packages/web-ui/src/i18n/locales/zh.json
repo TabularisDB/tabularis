@@ -988,6 +988,34 @@
     "formatter_linesBetweenQueriesDesc": "SQL 语句之间插入的空行数。",
     "formatter_denseOperators": "紧凑运算符",
     "formatter_denseOperatorsDesc": "移除运算符周围的空格（例如 a=1 而非 a = 1）。",
+    "formatter_preset": "样式预设",
+    "formatter_presetDesc": "应用命名格式化预设。修改下方单项设置将覆盖预设。",
+    "formatter_presetDefault": "Tabularis 默认",
+    "formatter_presetCompact": "紧凑",
+    "formatter_presetVerbose": "展开",
+    "formatter_preview": "预览",
+    "formatter_postActions": "格式化后操作",
+    "formatter_postActionsDesc": "格式化后可选执行的转换。默认全部关闭。",
+    "formatter_insertSemicolons": "补全缺失的分号",
+    "formatter_insertSemicolonsDesc": "为末尾缺少分号的语句自动添加分号。",
+    "formatter_qualifyIdentifiers": "限定标识符",
+    "formatter_qualifyIdentifiersDesc": "当存在元数据信息时，为裸列名添加表名或别名前缀。",
+    "formatter_expandStar": "展开 SELECT *",
+    "formatter_expandStarDesc": "当存在元数据信息时，将 SELECT * 替换为显式列名。",
+    "formatter_exportStyle": "导出 JSON",
+    "formatter_importStyle": "导入 JSON",
+    "formatter_styleShare": "共享样式",
+    "formatter_styleShareDesc": "将 SQL 格式化样式导出或导入为本地 JSON 文件。",
+    "formatter_styleImported": "已导入 SQL 格式化样式。",
+    "formatter_styleImportError": "导入 SQL 格式化样式失败：{{error}}",
+    "formatter_styleExportError": "导出 SQL 格式化样式失败：{{error}}",
+    "formatter_styleImportErr_invalidJson": "无效的 JSON 语法",
+    "formatter_styleImportErr_notAnObject": "样式 JSON 必须是一个对象",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "不支持的架构版本：{{value}}",
+    "formatter_styleImportErr_unknownPreset": "未知预设：{{value}}",
+    "formatter_styleImportErr_invalidOptions": "缺少或无效的选项对象",
+    "formatter_styleImportErr_invalidPostActions": "无效的后处理动作对象",
+    "formatter_styleImportErr_invalidField": "字段 \"{{field}}\" 的值无效",
     "autocomplete_title": "自动补全",
     "autocomplete_keywordCase": "关键字大小写",
     "autocomplete_keywordCaseDesc": "自动补全插入的 SQL 关键字的大小写。",
@@ -1810,7 +1838,14 @@
     "defaultDatabase": "默认数据库",
     "defaultDatabaseHint": "新查询标签页使用此数据库。如果将其从选择中移除，下一个已选数据库将成为默认数据库。",
     "selectDatabasesHint": "选择要包含在此连接中的数据库。",
-    "loadDatabasesHint": "点击“加载数据库”以获取可用的数据库。"
+    "loadDatabasesHint": "点击“加载数据库”以获取可用的数据库。",
+    "iamAutoGenerateToken": "通过 AWS CLI 自动生成令牌",
+    "iamAutoGenerateTokenHint": "连接时运行 `aws rds generate-db-auth-token`，令牌仅保存在内存中（不会写入钥匙串）。",
+    "iamPromptMfa": "连接时提示输入 MFA / OTP 验证码",
+    "iamPromptMfaHint": "连接时弹出输入框，并通过 stdin 将验证码传递给 AWS CLI。",
+    "iamAutoTokenActiveHint": "密码将在连接时通过 AWS CLI（`aws rds generate-db-auth-token`）自动生成。",
+    "iamAutoTokenActiveMfaHint": "密码将在连接时通过 AWS CLI 自动生成（将提示输入 MFA 验证码）。",
+    "configureIamAuth": "配置 IAM"
   },
   "sshConnections": {
     "title": "SSH 连接",
@@ -4127,6 +4162,11 @@
         "start": "正在连接数据库",
         "ok": "数据库连接已建立",
         "error": "数据库连接失败"
+      },
+      "iamToken": {
+        "start": "正在生成 AWS RDS IAM 认证令牌",
+        "ok": "AWS RDS IAM 认证令牌已就绪",
+        "error": "生成 AWS RDS IAM 认证令牌失败"
       }
     },
     "title": "连接测试日志",
@@ -4518,5 +4558,13 @@
       "insufficientPrivilegesNotice": "当前数据库权限无法读取阻塞链元数据。",
       "unavailableNotice": "此服务器当前无法获取阻塞链元数据。"
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA 认证",
+    "description": "请输入身份验证器应用中的 MFA / TOTP 验证码以生成临时 AWS RDS 认证令牌。",
+    "codeLabel": "MFA / OTP 验证码",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "发送到 Tabularis 主机并通过 stdin 传递给 AWS CLI，绝不会保存。",
+    "submit": "验证"
   }
 }

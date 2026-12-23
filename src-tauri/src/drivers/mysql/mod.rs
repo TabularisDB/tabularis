@@ -2,6 +2,7 @@ pub mod export;
 pub mod extract;
 pub mod types;
 
+mod bit_values;
 mod cancel;
 mod explain;
 mod helpers;
@@ -13,6 +14,8 @@ mod stmt_classify;
 pub mod tab_session;
 mod users;
 
+#[cfg(test)]
+mod bit_values_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
@@ -29,6 +32,7 @@ use crate::models::{
     TableColumn, TableInfo, TriggerInfo, ViewInfo,
 };
 use crate::pool_manager::get_mysql_pool;
+use bit_values::{bit_number_for_column, bit_numbers_for_columns, typed_bit_number};
 pub use explain::explain_query;
 use extract::extract_value;
 use helpers::{
@@ -413,6 +417,27 @@ pub async fn get_schemas(_params: &ConnectionParams) -> Result<Vec<String>, Stri
 }
 
 pub async fn get_databases(params: &ConnectionParams) -> Result<Vec<String>, String> {
+    // Ad-hoc discovery with an auto-generated IAM token uses a one-shot
+    // connection so throwaway token digests never accumulate in `MYSQL_POOLS`.
+    if params.connection_id.is_none() && crate::rds_iam_auth::is_auto_generate_enabled(params) {
+        use sqlx::Connection as _;
+        let options = crate::pool_manager::build_mysql_options(params, None)?;
+        let timeout = crate::pool_manager::mysql_connect_timeout(params);
+        let mut conn = tokio::time::timeout(timeout, sqlx::MySqlConnection::connect_with(&options))
+            .await
+            .map_err(|_| {
+                format!(
+                    "Timed out connecting to MySQL after {} ms",
+                    timeout.as_millis()
+                )
+            })?
+            .map_err(|e| e.to_string())?;
+        let rows = sqlx::Executor::fetch_all(&mut conn, sqlx::raw_sql("SHOW DATABASES"))
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = conn.close().await;
+        return Ok(rows.iter().map(|r| mysql_row_str(r, 0)).collect());
+    }
     let pool = get_mysql_pool(params).await?;
     // Some MySQL-compatible servers reject SHOW DATABASES as a prepared statement.
     let rows = sqlx::raw_sql("SHOW DATABASES")
@@ -574,7 +599,9 @@ pub async fn get_foreign_keys(
             kcu.REFERENCED_COLUMN_NAME,
             rc.UPDATE_RULE,
             rc.DELETE_RULE,
-            CAST(kcu.ORDINAL_POSITION AS SIGNED)
+            CAST(kcu.ORDINAL_POSITION AS SIGNED),
+            -- Only another database; the server applies its own name case rule.
+            NULLIF(kcu.REFERENCED_TABLE_SCHEMA, kcu.TABLE_SCHEMA)
         FROM information_schema.KEY_COLUMN_USAGE kcu
         JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
         ON kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
@@ -601,7 +628,7 @@ pub async fn get_foreign_keys(
             column_name: mysql_row_str(r, 1),
             ref_table: mysql_row_str(r, 2),
             ref_column: mysql_row_str(r, 3),
-            ref_schema: None,
+            ref_schema: mysql_row_str_opt(r, 7),
             on_update: mysql_row_str_opt(r, 4),
             on_delete: mysql_row_str_opt(r, 5),
             // ORDINAL_POSITION is 1-based position within the key (#840).
@@ -731,7 +758,9 @@ pub async fn get_all_foreign_keys_batch(
             kcu.REFERENCED_COLUMN_NAME,
             rc.UPDATE_RULE,
             rc.DELETE_RULE,
-            CAST(kcu.ORDINAL_POSITION AS SIGNED)
+            CAST(kcu.ORDINAL_POSITION AS SIGNED),
+            -- Only another database; the server applies its own name case rule.
+            NULLIF(kcu.REFERENCED_TABLE_SCHEMA, kcu.TABLE_SCHEMA)
         FROM information_schema.KEY_COLUMN_USAGE kcu
         JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
         ON kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
@@ -754,7 +783,7 @@ pub async fn get_all_foreign_keys_batch(
             column_name: mysql_row_str(row, 2),
             ref_table: mysql_row_str(row, 3),
             ref_column: mysql_row_str(row, 4),
-            ref_schema: None,
+            ref_schema: mysql_row_str_opt(row, 8),
             on_update: mysql_row_str_opt(row, 5),
             on_delete: mysql_row_str_opt(row, 6),
             seq_in_fk: row
@@ -962,7 +991,7 @@ async fn mysql_fetch_one_with_pk(
 ) -> Result<sqlx::mysql::MySqlRow, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let col_types = get_where_column_types(&pool, text, table, pk_map, None).await?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map, None, false).await?;
     let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut first = true;
     let mut qb3 = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", select_from));
@@ -1002,7 +1031,7 @@ async fn mysql_execute_with_pk(
 ) -> Result<u64, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let col_types = get_where_column_types(&pool, text, table, pk_map, None).await?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map, None, false).await?;
     let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", prefix));
     let mut first = true;
@@ -1061,6 +1090,8 @@ fn push_mysql_update_value(
                 }
             } else if text.enabled {
                 qb.push(n.to_string());
+            } else if let Some(unsigned) = n.as_u64() {
+                qb.push_bind(unsigned);
             } else {
                 qb.push_bind(n.as_f64());
             }
@@ -1162,7 +1193,17 @@ pub async fn update_record_with_expected(
     // Behind a prepared-statement-less bastion every value is inlined as an
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
-    let col_types = get_where_column_types(&pool, text, table, pk_map, expected_values).await?;
+    let writes_bit_number = typed_bit_number(&new_val).is_some();
+    let col_types = get_where_column_types(
+        &pool,
+        text,
+        table,
+        pk_map,
+        expected_values,
+        writes_bit_number,
+    )
+    .await?;
+    let new_val = bit_number_for_column(&col_types.bit_columns, col_name, new_val);
     let pk_pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let expected_pairs = expected_values
         .map(|expected| {
@@ -1225,6 +1266,7 @@ pub async fn insert_record(
     // Behind a prepared-statement-less bastion every value is inlined as an
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
+    let data = bit_numbers_for_columns(&pool, text, table, data).await?;
 
     let mut cols = Vec::new();
     let mut vals = Vec::new();
@@ -1256,6 +1298,8 @@ pub async fn insert_record(
                         }
                     } else if text.enabled {
                         separated.push(n.to_string());
+                    } else if let Some(unsigned) = n.as_u64() {
+                        separated.push_bind(unsigned);
                     } else {
                         separated.push_bind(n.as_f64());
                     }

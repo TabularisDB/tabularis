@@ -63,6 +63,13 @@ fn new_arrivals_import(add_columns: Vec<ColumnDefinition>) -> ClipboardImportReq
     }
 }
 
+fn booleans(flags: &[bool]) -> LiteralColumns {
+    LiteralColumns {
+        boolean: flags.to_vec(),
+        bit: Vec::new(),
+    }
+}
+
 #[test]
 fn mysql_import_sends_booleans_in_created_columns_as_literals() {
     // MySQL creates `in_stock` as TINYINT(1) and, in strict mode, rejects 'true' (#904).
@@ -84,7 +91,7 @@ fn mysql_import_sends_booleans_in_created_columns_as_literals() {
     assert_eq!(
         row_to_values_clause(
             &row,
-            &boolean_columns,
+            &booleans(&boolean_columns),
             BooleanLiterals::Keywords,
             LiteralStyle::Standard
         ),
@@ -106,7 +113,7 @@ fn boolean_literals_cover_the_values_the_parser_accepts() {
     assert_eq!(
         row_to_values_clause(
             &row,
-            &[true; 6],
+            &booleans(&[true; 6]),
             BooleanLiterals::Keywords,
             LiteralStyle::Standard
         ),
@@ -200,6 +207,64 @@ fn existing_tinyint_columns_are_found_by_type() {
 }
 
 #[test]
+fn mysql_appends_send_numbers_into_existing_bit_columns_unquoted() {
+    // MySQL stores '1' in a BIT(1) column as the byte 0x31: "Data too long".
+    let existing_bit = HashSet::from(["in_stock".to_string()]);
+    let columns = LiteralColumns {
+        boolean: vec![false; 5],
+        bit: bit_number_columns(&new_arrivals_import(Vec::new()), &existing_bit),
+    };
+    assert_eq!(columns.bit, [false, false, false, true, false]);
+    let literal = |value: &str| {
+        let row = vec![None, None, None, Some(value.to_string()), None];
+        row_literals(
+            &row,
+            &columns,
+            BooleanLiterals::Keywords,
+            LiteralStyle::Standard,
+        )[3]
+        .clone()
+    };
+    assert_eq!(literal("1"), "1");
+    assert_eq!(literal("0"), "0");
+    assert_eq!(literal("12"), "12");
+    assert_eq!(literal("true"), "TRUE");
+    assert_eq!(literal("b'1'"), "'b''1'''");
+    assert_eq!(literal("-1"), "'-1'");
+    assert_eq!(literal("+1"), "'+1'");
+    assert_eq!(literal("184467440737095516160"), "'184467440737095516160'");
+}
+
+#[test]
+fn existing_bit_columns_are_found_by_type() {
+    let columns = [
+        table_column("in_stock", "bit"),
+        table_column("Flags", "BIT"),
+        table_column("quantity", "int"),
+    ];
+    assert_eq!(
+        column_names_of_type(&columns, "bit"),
+        HashSet::from(["in_stock".to_string(), "flags".to_string()])
+    );
+}
+
+#[test]
+fn existing_columns_match_import_headers_in_any_case() {
+    // The parser lowercases headers; the table may spell them In_Stock.
+    let req = new_arrivals_import(Vec::new());
+    let bit = column_names_of_type(&[table_column("In_Stock", "bit")], "bit");
+    assert_eq!(
+        bit_number_columns(&req, &bit),
+        [false, false, false, true, false]
+    );
+    let tinyint = tinyint_column_names(&[table_column("In_Stock", "TINYINT")]);
+    assert_eq!(
+        boolean_literal_columns(&req, "mysql", false, &tinyint),
+        [false, false, false, true, false]
+    );
+}
+
+#[test]
 fn string_literals_follow_the_resolved_literal_style() {
     let value = "O'Brien \\ a\nb";
     let style_of = |caps: &DriverCapabilities| SqlSyntax::resolve(caps).string_escape;
@@ -226,7 +291,7 @@ fn string_literals_follow_the_resolved_literal_style() {
     assert_eq!(
         row_to_values_clause(
             &row,
-            &[false, false],
+            &booleans(&[false, false]),
             BooleanLiterals::Keywords,
             LiteralStyle::Backslash
         ),
@@ -260,7 +325,7 @@ fn declared_boolean_literals_cover_columns_the_import_created() {
     assert_eq!(
         row_to_values_clause(
             &row,
-            &created,
+            &booleans(&created),
             BooleanLiterals::Keywords,
             LiteralStyle::Backslash
         ),
@@ -269,7 +334,7 @@ fn declared_boolean_literals_cover_columns_the_import_created() {
     assert_eq!(
         row_to_values_clause(
             &row,
-            &created,
+            &booleans(&created),
             BooleanLiterals::Numeric,
             LiteralStyle::Standard
         ),
