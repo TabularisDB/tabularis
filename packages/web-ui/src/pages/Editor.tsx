@@ -477,6 +477,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeSchema,
         activeCapabilities,
         selectedDatabases,
+        connectionDataMap,
         activeConnectionName,
         activeDatabaseName,
         tables,
@@ -931,13 +932,22 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     };
     const isMultiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
     const tabStripId = useId();
-    // Full name behind a truncated tab title (tooltip and accessible name).
-    const tabFullTitle = (tab: Tab) =>
-        getTabFullTitle(
-            tab,
-            tabs,
-            tab.type === 'console' && isMultiDb ? tab.schema || selectedDatabases[0] : undefined,
-        );
+    const consoleTarget = (tab: Tab) => {
+        if (tab.type !== 'console') return undefined;
+        if (isMultiDb) return resolveFlatMultiDbTabDatabase(tab, selectedDatabases);
+        if (!activeCapabilities?.schemas) return undefined;
+        const allDatabasesMode =
+            activeConnectionId && connectionDataMap?.[activeConnectionId]?.allDatabasesMode;
+        return [
+            tab.database ??
+                (allDatabasesMode ? undefined : selectedDatabases[0]) ??
+                activeDatabaseName,
+            resolveTabQuerySchema(tab, isMultiDb, selectedDatabases, activeSchema),
+        ]
+            .filter(Boolean)
+            .join(' / ');
+    };
+    const tabFullTitle = (tab: Tab) => getTabFullTitle(tab, tabs, consoleTarget(tab));
 
     const handleOpenSqlFile = useCallback(async () => {
         try {
@@ -7356,10 +7366,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             </>
                                         )}
                                     </span>
-                                    {tab.type === 'console' && isMultiDb && (
-                                        <span className="text-muted shrink-0">
-                                            ({resolveFlatMultiDbTabDatabase(tab, selectedDatabases)}
-                                            )
+                                    {consoleTarget(tab) && (
+                                        <span className="text-muted truncate max-w-[65%] shrink-0">
+                                            ({consoleTarget(tab)})
                                         </span>
                                     )}
                                     {tabTransactions.has(tab.id) && (
