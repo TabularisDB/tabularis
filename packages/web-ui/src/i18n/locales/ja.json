@@ -1422,6 +1422,7 @@
       "editorZoomOut": "エディタ: フォントを縮小",
       "editorZoomReset": "エディタ: フォントサイズをリセット",
       "formatSql": "SQLをフォーマット",
+      "renameAlias": "エイリアスの名前を変更",
       "refreshTable": "テーブルを更新",
       "extendCellRange": "セル範囲を拡張",
       "jumpToEdge": "グリッドの端へ移動",
@@ -2525,6 +2526,12 @@
       "fixAddWhere": "WHERE 句を追加"
     },
     "sqlActions": "その他の SQL 操作",
+    "qualifyObjectNames": "オブジェクト名を修飾",
+    "renameAlias": "エイリアスの名前を変更",
+    "renameAliasNotAlias": "テーブルエイリアス、列エイリアス、または CTE 名にカーソルを置いてください。",
+    "renameAliasUnsafe": "ここでこの名前を変更すると、クエリの意味が変わる可能性があります。",
+    "renameAliasNameTaken": "このクエリではその名前がすでに使われています。",
+    "renameAliasInvalidName": "有効な名前を入力してください。",
     "selectCurrentStatement": "現在のステートメントを選択",
     "statementOutline": {
       "title": "ステートメント",

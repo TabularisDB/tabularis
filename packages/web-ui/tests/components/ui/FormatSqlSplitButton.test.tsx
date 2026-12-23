@@ -7,6 +7,8 @@ vi.mock('lucide-react', () => ({
     ChevronDown: () => null,
     ListEnd: () => null,
     MoreHorizontal: () => null,
+    SquareDot: () => null,
+    TextCursorInput: () => null,
     WrapText: () => null,
 }));
 
@@ -17,8 +19,7 @@ vi.mock('react-i18next', () => ({
 function renderButton(disabled = false) {
     const handlers = {
         onFormat: vi.fn(),
-        onExpandWildcards: vi.fn(),
-        onInsertSemicolons: vi.fn(),
+        onSqlAction: vi.fn(),
     };
     render(<FormatSqlSplitButton disabled={disabled} formatShortcut="Shift+Alt+F" {...handlers} />);
     return handlers;
@@ -38,12 +39,20 @@ describe('FormatSqlSplitButton', () => {
         fireEvent.click(toggle);
         expect(toggle).toHaveAttribute('aria-expanded', 'true');
         fireEvent.click(screen.getByRole('menuitem', {name: 'editor.expandWildcards'}));
-        expect(handlers.onExpandWildcards).toHaveBeenCalledOnce();
+        expect(handlers.onSqlAction).toHaveBeenLastCalledWith('tabularis.expandWildcards');
         expect(screen.queryByRole('menu')).toBeNull();
 
-        fireEvent.click(toggle);
-        fireEvent.click(screen.getByRole('menuitem', {name: 'editor.insertSemicolons'}));
-        expect(handlers.onInsertSemicolons).toHaveBeenCalledOnce();
+        const items: Array<[string, string]> = [
+            ['editor.insertSemicolons', 'tabularis.insertSemicolons'],
+            ['editor.qualifyObjectNames', 'tabularis.qualifyObjectNames'],
+            ['editor.renameAlias', 'tabularis.renameAlias'],
+        ];
+        for (const [label, actionId] of items) {
+            fireEvent.click(toggle);
+            fireEvent.click(screen.getByRole('menuitem', {name: label}));
+            expect(handlers.onSqlAction).toHaveBeenLastCalledWith(actionId);
+        }
+        expect(handlers.onSqlAction).toHaveBeenCalledTimes(4);
     });
 
     it('works from the keyboard and gives focus back on Escape', () => {
@@ -52,18 +61,20 @@ describe('FormatSqlSplitButton', () => {
         fireEvent.keyDown(toggle, {key: 'ArrowDown'});
         const expand = screen.getByRole('menuitem', {name: 'editor.expandWildcards'});
         const semicolons = screen.getByRole('menuitem', {name: 'editor.insertSemicolons'});
+        const rename = screen.getByRole('menuitem', {name: 'editor.renameAlias'});
         expect(expand).toHaveFocus();
         fireEvent.keyDown(expand, {key: 'ArrowDown'});
         expect(semicolons).toHaveFocus();
-        fireEvent.keyDown(semicolons, {key: 'ArrowDown'});
+        fireEvent.keyDown(semicolons, {key: 'End'});
+        expect(rename).toHaveFocus();
+        fireEvent.keyDown(rename, {key: 'ArrowDown'});
         expect(expand).toHaveFocus();
-        fireEvent.keyDown(expand, {key: 'End'});
-        expect(semicolons).toHaveFocus();
-        fireEvent.keyDown(semicolons, {key: 'Escape'});
+        fireEvent.keyDown(expand, {key: 'ArrowUp'});
+        expect(rename).toHaveFocus();
+        fireEvent.keyDown(rename, {key: 'Escape'});
         expect(screen.queryByRole('menu')).toBeNull();
         expect(toggle).toHaveFocus();
-        expect(handlers.onExpandWildcards).not.toHaveBeenCalled();
-        expect(handlers.onInsertSemicolons).not.toHaveBeenCalled();
+        expect(handlers.onSqlAction).not.toHaveBeenCalled();
     });
 
     it('disables both buttons without SQL', () => {

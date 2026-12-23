@@ -2,7 +2,10 @@ import {describe, expect, it, vi} from 'vitest';
 import type * as Monaco from 'monaco-editor';
 import {
     expandWildcardsInEditor,
+    hideBuiltInRename,
     insertSemicolonsInEditor,
+    qualifyObjectNamesInEditor,
+    registerAliasRenameProvider,
     runSqlEditorAction,
     SQL_EDITOR_ACTIONS,
     type SqlActionMetadata,
@@ -208,6 +211,142 @@ describe('sqlEditorActions', () => {
             ).resolves.toBe('cancelled');
             expect(state.text).toBe('SELECT * FROM users');
             expect(steps).toEqual([]);
+        });
+    });
+
+    describe('qualifyObjectNamesInEditor', () => {
+        it('qualifies columns from the loaded columns, across schemas, in one undo step', async () => {
+            const {editor, state, steps} = createEditor(
+                'SELECT name, amount FROM rpt.orders r JOIN shop.customers c ON customer_id = c.id',
+            );
+            const resolveRelation = vi.fn(
+                async ({schema, name}: {schema?: string; name: string}) =>
+                    schema === 'rpt' && name === 'orders'
+                        ? {status: 'found' as const, columns: ['id', 'customer_id', 'amount']}
+                        : {status: 'found' as const, columns: ['id', 'name']},
+            );
+            await expect(
+                qualifyObjectNamesInEditor(editor, 'mysql', () => ({
+                    contextKey: 'c',
+                    resolveRelation,
+                })),
+            ).resolves.toBe(true);
+            expect(state.text).toBe(
+                'SELECT c.name, r.amount FROM rpt.orders r JOIN shop.customers c ON r.customer_id = c.id',
+            );
+            expect(resolveRelation).toHaveBeenCalledWith({schema: 'shop', name: 'customers'});
+            expect(steps).toEqual(['undo-stop', 'edit', 'undo-stop']);
+        });
+
+        it('does nothing without metadata, and only touches the selection', async () => {
+            const sql = 'SELECT email FROM users;\nSELECT email FROM users';
+            const bare = createEditor(sql);
+            await expect(
+                qualifyObjectNamesInEditor(bare.editor, 'mysql', () => undefined),
+            ).resolves.toBe(false);
+            await expect(
+                qualifyObjectNamesInEditor(bare.editor, 'mysql', () => metadata({})),
+            ).resolves.toBe(false);
+            expect(bare.state.text).toBe(sql);
+
+            const selected = createEditor(sql, {start: sql.indexOf('\n') + 1, end: sql.length});
+            await qualifyObjectNamesInEditor(selected.editor, 'mysql', () =>
+                metadata({users: ['id', 'email']}),
+            );
+            expect(selected.state.text).toBe(
+                'SELECT email FROM users;\nSELECT users.email FROM users',
+            );
+        });
+    });
+
+    describe('hideBuiltInRename', () => {
+        it("drops Monaco's Rename Symbol from the F1 palette and keeps the rest", () => {
+            const editor = {
+                getSupportedActions: () => [
+                    {id: 'editor.action.rename'},
+                    {id: 'tabularis.renameAlias'},
+                ],
+            } as unknown as Monaco.editor.ICodeEditor;
+            hideBuiltInRename(editor);
+            expect(editor.getSupportedActions().map((action) => action.id)).toEqual([
+                'tabularis.renameAlias',
+            ]);
+            expect(() => hideBuiltInRename({} as Monaco.editor.ICodeEditor)).not.toThrow();
+        });
+    });
+
+    describe('registerAliasRenameProvider', () => {
+        const messages = {
+            notAlias: 'not an alias',
+            unsafe: 'unsafe',
+            nameTaken: 'taken',
+            invalidName: 'invalid',
+        };
+
+        /** Registers the provider on a fake Monaco and returns it with the editor. */
+        function setup(sql: string) {
+            const {editor} = createEditor(sql);
+            const model = Object.assign(editor.getModel()!, {uri: {path: 'inmemory://1'}});
+            let provider: Monaco.languages.RenameProvider | undefined;
+            const disposable = {dispose: vi.fn()};
+            const monaco = {
+                languages: {
+                    registerRenameProvider: vi.fn((_language: string, registered) => {
+                        provider = registered;
+                        return disposable;
+                    }),
+                },
+            };
+            const result = registerAliasRenameProvider(monaco as unknown as typeof Monaco, editor, {
+                getDialect: () => 'postgres',
+                getCapabilities: () => null,
+                messages,
+            });
+            if (!provider) throw new Error('no provider');
+            const at = (column: number) => ({lineNumber: 1, column}) as Monaco.Position;
+            const token = {} as Monaco.CancellationToken;
+            return {provider, model, monaco, result, disposable, at, token};
+        }
+
+        it('resolves the alias under the cursor and renames it in the statement', () => {
+            const sql = 'SELECT o.id FROM orders o';
+            const {provider, model, monaco, result, disposable, at, token} = setup(sql);
+            expect(monaco.languages.registerRenameProvider).toHaveBeenCalledWith('sql', provider);
+            const textModel = model as unknown as Monaco.editor.ITextModel;
+            expect(provider.resolveRenameLocation?.(textModel, at(8), token)).toEqual({
+                range: {startLineNumber: 1, startColumn: 8, endLineNumber: 1, endColumn: 9},
+                text: 'o',
+            });
+            const edits = provider.provideRenameEdits(
+                textModel,
+                at(8),
+                'ord',
+                token,
+            ) as Monaco.languages.WorkspaceEdit;
+            expect(
+                edits.edits.map((edit) =>
+                    'textEdit' in edit ? edit.textEdit.range.startColumn : 0,
+                ),
+            ).toEqual([8, 25]);
+            result.dispose();
+            expect(disposable.dispose).toHaveBeenCalled();
+        });
+
+        it('explains why it refuses, and ignores other models', () => {
+            const {provider, model, at, token} = setup(
+                'SELECT o.id FROM orders o JOIN users u ON true',
+            );
+            const textModel = model as unknown as Monaco.editor.ITextModel;
+            expect(provider.resolveRenameLocation?.(textModel, at(15), token)).toMatchObject({
+                rejectReason: 'not an alias',
+            });
+            expect(provider.provideRenameEdits(textModel, at(8), 'u', token)).toEqual({
+                edits: [],
+                rejectReason: 'taken',
+            });
+            const other = {} as Monaco.editor.ITextModel;
+            expect(provider.resolveRenameLocation?.(other, at(8), token)).toBeNull();
+            expect(provider.provideRenameEdits(other, at(8), 'x', token)).toBeNull();
         });
     });
 

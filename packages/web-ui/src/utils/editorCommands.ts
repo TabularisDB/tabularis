@@ -12,7 +12,7 @@ interface CreateActiveEditorCommandsOptions {
     aiEnabled: boolean;
     /** The tab's editor has line bookmarks (#1868); they work in read-only tabs too. */
     hasBookmarks?: boolean;
-    /** The tab's editor has the SQL actions (#1777): expand `*`, insert missing `;`. */
+    /** The tab's editor has the SQL actions (#1777): expand `*`, `;`, qualify, rename alias. */
     hasSqlActions?: boolean;
     labels: {
         run: string;
@@ -28,6 +28,8 @@ interface CreateActiveEditorCommandsOptions {
         clearBookmarks?: string;
         expandWildcards?: string;
         insertSemicolons?: string;
+        qualifyObjectNames?: string;
+        renameAlias?: string;
     };
     actions: {
         run: () => void | Promise<void>;
@@ -43,6 +45,8 @@ interface CreateActiveEditorCommandsOptions {
         clearBookmarks?: () => void;
         expandWildcards?: () => void;
         insertSemicolons?: () => void;
+        qualifyObjectNames?: () => void;
+        renameAlias?: () => void;
     };
 }
 
@@ -98,7 +102,13 @@ export function createActiveEditorCommands({
     // They rewrite the SQL text, so only an editable console with text gets them.
     const sqlActionCommands: EditorCommands = {};
     if (hasSqlActions && tabType === 'console' && !isReadOnly && hasRunnableQuery) {
-        for (const key of ['expandWildcards', 'insertSemicolons'] as const) {
+        const keys = [
+            'expandWildcards',
+            'insertSemicolons',
+            'qualifyObjectNames',
+            'renameAlias',
+        ] as const;
+        for (const key of keys) {
             const label = labels[key];
             const execute = actions[key];
             if (label && execute) sqlActionCommands[key] = {label, execute};

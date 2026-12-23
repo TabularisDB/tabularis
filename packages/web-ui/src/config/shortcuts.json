@@ -410,6 +410,16 @@
     "overridable": false
   },
   {
+    "id": "rename_alias",
+    "category": "editor",
+    "defaultMac": "F2",
+    "defaultWin": "F2",
+    "macMatch": {"key": "F2"},
+    "winMatch": {"key": "F2"},
+    "i18nKey": "settings.shortcuts.renameAlias",
+    "overridable": false
+  },
+  {
     "id": "editor_zoom_in",
     "category": "editor",
     "defaultMac": "⌘+=",

@@ -1458,6 +1458,7 @@
       "editorZoomOut": "Editor: diminuir fonte",
       "editorZoomReset": "Editor: redefinir tamanho da fonte",
       "formatSql": "Formatar SQL",
+      "renameAlias": "Renomear alias",
       "refreshTable": "Atualizar tabela",
       "extendCellRange": "Estender intervalo de células",
       "jumpToEdge": "Ir para a borda da grade",
@@ -2578,6 +2579,12 @@
       "fixAddWhere": "Adicionar cláusula WHERE"
     },
     "sqlActions": "Mais ações SQL",
+    "qualifyObjectNames": "Qualificar nomes de objetos",
+    "renameAlias": "Renomear alias",
+    "renameAliasNotAlias": "Posicione o cursor em um alias de tabela, um alias de coluna ou um nome de CTE.",
+    "renameAliasUnsafe": "Renomear este nome aqui pode mudar o significado da consulta.",
+    "renameAliasNameTaken": "Esta consulta já usa esse nome.",
+    "renameAliasInvalidName": "Digite um nome válido.",
     "selectCurrentStatement": "Selecionar a instrução atual",
     "statementOutline": {
       "title": "Instruções",

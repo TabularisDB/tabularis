@@ -1353,6 +1353,7 @@
       "pasteImportClipboard": "데이터 가져오기",
       "quickNavigator": "빠른 탐색기",
       "formatSql": "SQL 포맷",
+      "renameAlias": "별칭 이름 바꾸기",
       "extendCellRange": "셀 범위 확장",
       "jumpToEdge": "그리드 가장자리로 이동",
       "jumpToColumn": "열로 이동",
@@ -2463,6 +2464,12 @@
       "fixAddWhere": "WHERE 절 추가"
     },
     "sqlActions": "기타 SQL 작업",
+    "qualifyObjectNames": "개체 이름 한정",
+    "renameAlias": "별칭 이름 바꾸기",
+    "renameAliasNotAlias": "테이블 별칭, 열 별칭 또는 CTE 이름에 커서를 놓으세요.",
+    "renameAliasUnsafe": "여기서 이 이름을 바꾸면 쿼리의 의미가 달라질 수 있습니다.",
+    "renameAliasNameTaken": "이 쿼리에서 이미 그 이름을 사용하고 있습니다.",
+    "renameAliasInvalidName": "올바른 이름을 입력하세요.",
     "selectCurrentStatement": "현재 문 선택",
     "statementOutline": {
       "title": "SQL 문",

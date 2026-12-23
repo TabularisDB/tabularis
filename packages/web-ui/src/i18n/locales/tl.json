@@ -1434,6 +1434,7 @@
       "pasteImportClipboard": "Mag-import ng data",
       "quickNavigator": "Quick Navigator",
       "formatSql": "I-format ang SQL",
+      "renameAlias": "Palitan ang pangalan ng alias",
       "extendCellRange": "Palawakin ang cell range",
       "jumpToEdge": "Tumalon sa gilid ng grid",
       "jumpToColumn": "Pumunta sa kolum",
@@ -2546,6 +2547,12 @@
       "fixAddWhere": "Magdagdag ng WHERE clause"
     },
     "sqlActions": "Iba pang aksyon sa SQL",
+    "qualifyObjectNames": "I-qualify ang mga pangalan ng object",
+    "renameAlias": "Palitan ang pangalan ng alias",
+    "renameAliasNotAlias": "Ilagay ang cursor sa isang table alias, column alias, o pangalan ng CTE.",
+    "renameAliasUnsafe": "Maaaring mabago ang kahulugan ng query kung papalitan ang pangalang ito rito.",
+    "renameAliasNameTaken": "Ginagamit na ng query na ito ang pangalang iyon.",
+    "renameAliasInvalidName": "Maglagay ng wastong pangalan.",
     "selectCurrentStatement": "Piliin ang kasalukuyang statement",
     "statementOutline": {
       "title": "Mga statement",
