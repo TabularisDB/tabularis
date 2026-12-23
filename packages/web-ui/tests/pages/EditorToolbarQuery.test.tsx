@@ -2055,7 +2055,10 @@ describe('plugin workspace editor isolation', () => {
                 value={{
                     settings: {...DEFAULT_SETTINGS, activeExternalDrivers: ['custom']},
                     updateSetting: mocks.noop,
+                    updateSettings: mocks.noop,
                     isLoading: false,
+                    isLanguageReady: true,
+                    isLanguageSettled: true,
                 }}
             >
                 <PluginSlotContext.Provider value={registry}>

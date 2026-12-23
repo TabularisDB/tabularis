@@ -1,6 +1,6 @@
 import type {FormatOptionsWithLanguage} from 'sql-formatter';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
-import {quoteIdentifierIfNeeded} from './identifiers';
+import {isPostgresDialect, quoteIdentifierIfNeeded} from './identifiers';
 import {formatSql} from './sqlFormat';
 import {
     findStatementAtOffset,
@@ -150,6 +150,16 @@ function extractCapabilities(
 ): DriverCapabilities | null {
     if (!capabilities || typeof capabilities !== 'object') return null;
     return 'capabilities' in capabilities ? capabilities.capabilities : capabilities;
+}
+
+function isOracleDialect(
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): boolean {
+    const caps = extractCapabilities(driver);
+    if (caps) {
+        return caps.sql_dialect === 'oracle';
+    }
+    return driver === 'oracle';
 }
 
 function resolveIdentifierDriver(
@@ -352,9 +362,10 @@ function skipWhitespaceAndComments(
     sql: string,
     startOffset: number,
     nonCodeSpans: readonly NonCodeSpan[],
+    endOffset = sql.length,
 ): number {
     let i = startOffset;
-    while (i < sql.length) {
+    while (i < endOffset) {
         const ch = sql[i];
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
             i += 1;
@@ -362,7 +373,7 @@ function skipWhitespaceAndComments(
         }
         const span = findSpanContaining(i, nonCodeSpans);
         if (span && isCommentSpan(sql.slice(span.start, span.end))) {
-            i = span.end;
+            i = Math.min(endOffset, span.end);
             continue;
         }
         break;
@@ -411,40 +422,41 @@ function isSingleTableFromClause(
     afterMatchOffset: number,
     nonCodeSpans: readonly NonCodeSpan[],
     aliasAlreadyCaptured: boolean,
+    endOffset = sql.length,
 ): boolean {
-    let pos = skipWhitespaceAndComments(sql, afterMatchOffset, nonCodeSpans);
-    if (pos >= sql.length) return true;
+    let pos = skipWhitespaceAndComments(sql, afterMatchOffset, nonCodeSpans, endOffset);
+    if (pos >= endOffset) return true;
     const ch = sql[pos];
     if (ch === ';' || ch === ')') return true;
     if (ch === ',') return false;
 
     const readWord = (at: number): {word: string; end: number} | null => {
-        if (at >= sql.length || !/[A-Za-z_]/.test(sql[at])) return null;
+        if (at >= endOffset || !/[A-Za-z_]/.test(sql[at])) return null;
         let end = at + 1;
-        while (end < sql.length && /[\w$]/.test(sql[end])) end += 1;
+        while (end < endOffset && /[\w$]/.test(sql[end])) end += 1;
         return {word: sql.slice(at, end).toUpperCase(), end};
     };
 
     const first = readWord(pos);
     if (!first) return false;
     if (JOIN_START_KEYWORDS.has(first.word)) return false;
-    if (POST_FROM_CLAUSE_KEYWORDS.has(first.word)) return true;
+    if (POST_FROM_CLAUSE_KEYWORDS.has(first.word) || first.word === 'SELECT') return true;
 
-    // If the regex did not already consume an optional alias (e.g. `FROM users u ...`),
+    // If the caller did not already consume an optional alias (e.g. `FROM users u ...`),
     // inspect the token right after `AS <alias>` or `<alias>`.
     if (!aliasAlreadyCaptured) {
-        pos = skipWhitespaceAndComments(sql, first.end, nonCodeSpans);
+        pos = skipWhitespaceAndComments(sql, first.end, nonCodeSpans, endOffset);
         if (first.word === 'AS') {
             const aliasWord = readWord(pos);
             if (!aliasWord) return false;
-            pos = skipWhitespaceAndComments(sql, aliasWord.end, nonCodeSpans);
+            pos = skipWhitespaceAndComments(sql, aliasWord.end, nonCodeSpans, endOffset);
         }
-        if (pos >= sql.length || sql[pos] === ';' || sql[pos] === ')') return true;
+        if (pos >= endOffset || sql[pos] === ';' || sql[pos] === ')') return true;
         if (sql[pos] === ',') return false;
         const next = readWord(pos);
         if (!next) return true;
         if (JOIN_START_KEYWORDS.has(next.word)) return false;
-        return POST_FROM_CLAUSE_KEYWORDS.has(next.word);
+        return POST_FROM_CLAUSE_KEYWORDS.has(next.word) || next.word === 'SELECT';
     }
 
     return false;
@@ -631,8 +643,18 @@ export function extractSimpleFromTableNames(
 function findTableColumns(
     tableName: string,
     tableColumns?: Record<string, string[]>,
+    quoted = false,
+    idDriver?: string | PluginManifest | DriverCapabilities,
 ): string[] | undefined {
     if (!tableColumns) return undefined;
+    const preferred =
+        !quoted && idDriver && isPostgresDialect(idDriver)
+            ? tableName.toLowerCase()
+            : !quoted && idDriver && isOracleDialect(idDriver)
+              ? tableName.toUpperCase()
+              : tableName;
+    const preferredCols = tableColumns[preferred];
+    if (preferredCols && preferredCols.length > 0) return preferredCols;
     const direct = tableColumns[tableName];
     if (direct && direct.length > 0) return direct;
     const lower = tableName.toLowerCase();
@@ -644,7 +666,30 @@ function findTableColumns(
     return undefined;
 }
 
-function findColumnName(rawName: string, cols: readonly string[]): string | undefined {
+/**
+ * Resolves a projection token against a table's column list using dialect-aware
+ * identifier folding:
+ * - PostgreSQL folds unquoted identifiers to lowercase and matches quoted ones
+ *   case-sensitively (exact match after folding so `userId` never silently
+ *   switches from `userid` to `"userId"`).
+ * - Oracle folds unquoted identifiers to uppercase and matches quoted ones
+ *   case-sensitively.
+ * - Other dialects prefer an exact match and fall back to case-insensitive match.
+ */
+function findColumnName(
+    rawName: string,
+    quoted: boolean,
+    cols: readonly string[],
+    idDriver: string | PluginManifest | DriverCapabilities,
+): string | undefined {
+    if (isPostgresDialect(idDriver)) {
+        const target = quoted ? rawName : rawName.toLowerCase();
+        return cols.find((c) => c === target);
+    }
+    if (isOracleDialect(idDriver)) {
+        const target = quoted ? rawName : rawName.toUpperCase();
+        return cols.find((c) => c === target);
+    }
     const exact = cols.find((c) => c === rawName);
     if (exact !== undefined) return exact;
     const lower = rawName.toLowerCase();
@@ -707,7 +752,12 @@ export function expandSelectStar(
                 if (!isSingleTableFromClause(sql, afterMatch, nonCodeSpans, false)) {
                     return match;
                 }
-                const cols = findTableColumns(parsedTable.name, context.tableColumns);
+                const cols = findTableColumns(
+                    parsedTable.name,
+                    context.tableColumns,
+                    parsedTable.quoted,
+                    idDriver,
+                );
                 if (!cols) return match;
                 const formattedCols = cols.map((c) => formatIdentifierForSql(c, idDriver));
                 if (formattedCols.some((c) => c === null)) return match;
@@ -734,7 +784,12 @@ export function expandSelectStar(
                 if (effectiveAlias.name.toLowerCase() !== parsedStarAlias.name.toLowerCase()) {
                     return match;
                 }
-                const cols = findTableColumns(parsedTable.name, context.tableColumns);
+                const cols = findTableColumns(
+                    parsedTable.name,
+                    context.tableColumns,
+                    parsedTable.quoted,
+                    idDriver,
+                );
                 if (!cols) return match;
                 const formattedQualifier = parsedStarAlias.quoted
                     ? formatIdentifierForSql(parsedStarAlias.name, idDriver)
@@ -928,8 +983,9 @@ function qualifySingleProjectionItem(
         if (tok.kind !== 'word' && tok.kind !== 'quotedIdent') continue;
         if (skipTokenIndices.has(idx)) continue;
 
-        const lookupName = tok.kind === 'quotedIdent' ? (tok.unquoted ?? '') : tok.text;
-        const matchedCol = findColumnName(lookupName, cols);
+        const isQuoted = tok.kind === 'quotedIdent';
+        const lookupName = isQuoted ? (tok.unquoted ?? '') : tok.text;
+        const matchedCol = findColumnName(lookupName, isQuoted, cols, idDriver);
         if (!matchedCol) continue;
 
         const prev = idx > 0 ? tokens[idx - 1] : undefined;
@@ -961,12 +1017,39 @@ function qualifySingleProjectionItem(
     return out;
 }
 
+const SELECT_CLAUSE_ABORT_KEYWORDS = new Set(['SELECT', 'UNION', 'INTERSECT', 'EXCEPT']);
+
+function readIdentifierTokenAt(
+    sql: string,
+    pos: number,
+    endOffset: number,
+    protectedSpans: readonly NonCodeSpan[],
+    identifierRules: readonly QuoteRule[],
+): {token: {name: string; quoted: boolean}; end: number} | null {
+    if (pos >= endOffset) return null;
+    const span = findSpanContaining(pos, protectedSpans);
+    if (span) {
+        if (span.start !== pos || span.end > endOffset) return null;
+        const raw = sql.slice(span.start, span.end);
+        if (isCommentSpan(raw)) return null;
+        const unquoted = unquoteQuotedIdentifier(raw, identifierRules);
+        if (unquoted === null) return null;
+        return {token: {name: unquoted, quoted: true}, end: span.end};
+    }
+    if (!/[A-Za-z_]/.test(sql[pos])) return null;
+    let end = pos + 1;
+    while (end < endOffset && /[\w$]/.test(sql[end])) end += 1;
+    return {token: {name: sql.slice(pos, end), quoted: false}, end};
+}
+
 /**
  * Qualifies bare column names in simple single-table `SELECT ... FROM table`
  * statements when column metadata is provided. Quotes qualifiers and column
  * names via `quoteIdentifierIfNeeded` according to the active capabilities/dialect,
- * while leaving string literals, comments, output aliases, already-qualified
- * columns, multi-table joins, CTEs, and unknown metadata untouched.
+ * folds unquoted column names per dialect before matching, scopes scanning per
+ * statement so `FROM`-less `SELECT` clauses cannot span into subsequent statements,
+ * and leaves string literals, comments, output aliases, already-qualified columns,
+ * multi-table joins, nested subqueries, CTEs, and unknown metadata untouched.
  */
 export function qualifySelectIdentifiers(
     sql: string,
@@ -987,92 +1070,259 @@ export function qualifySelectIdentifiers(
         context.excludedCtes,
     );
 
-    const regex = new RegExp(
-        `\\b(SELECT\\s+)([\\s\\S]+?)(\\s+FROM\\s+(${IDENT_ATOM})(?:\\s+(?:AS\\s+)?(${IDENT_ATOM}))?)`,
-        'gi',
-    );
+    const statements = splitStatements(sql, normDialect);
+    const replacements: Array<{start: number; end: number; value: string}> = [];
 
-    return sql.replace(
-        regex,
-        (
-            match,
-            selectPrefix: string,
-            selectList: string,
-            fromClause: string,
-            tableNameRaw: string,
-            tableAliasRaw: string | undefined,
-            offset: number,
-        ) => {
-            if (isOffsetInSpans(offset, protectedSpans)) {
-                return match;
+    for (const stmt of statements) {
+        const stmtStart = stmt.range.start;
+        const stmtEnd = stmt.range.end;
+        let pos = stmtStart;
+        let depth = 0;
+
+        while (pos < stmtEnd) {
+            const span = findSpanContaining(pos, protectedSpans);
+            if (span) {
+                pos = Math.min(stmtEnd, span.end);
+                continue;
             }
-            const parsedTable = parseIdentifierToken(tableNameRaw, identifierRules);
-            if (!parsedTable) return match;
-            if (isCteAtOffset(parsedTable.name, offset)) {
-                return match;
+            const ch = sql[pos];
+            if (ch === '(') {
+                depth += 1;
+                pos += 1;
+                continue;
             }
-            const listBaseOffset = offset + selectPrefix.length;
-            // Ensure `SELECT` and `FROM` are at the same nesting depth and skip nested subqueries.
-            let checkDepth = 0;
-            for (let pos = 0; pos < selectList.length; pos += 1) {
-                if (isOffsetInSpans(listBaseOffset + pos, protectedSpans)) continue;
-                const ch = selectList[pos];
-                if (ch === '(') {
-                    checkDepth += 1;
-                } else if (ch === ')') {
-                    checkDepth -= 1;
-                    if (checkDepth < 0) return match;
-                }
+            if (ch === ')') {
+                if (depth > 0) depth -= 1;
+                pos += 1;
+                continue;
             }
-            if (checkDepth !== 0) {
-                return match;
-            }
-            const parsedAlias = tableAliasRaw
-                ? parseIdentifierToken(tableAliasRaw, identifierRules)
-                : null;
-            const aliasUpper =
-                parsedAlias && !parsedAlias.quoted ? parsedAlias.name.toUpperCase() : undefined;
-            const isClauseOrJoin =
-                aliasUpper !== undefined &&
-                (JOIN_START_KEYWORDS.has(aliasUpper) || POST_FROM_CLAUSE_KEYWORDS.has(aliasUpper));
-            if (aliasUpper !== undefined && JOIN_START_KEYWORDS.has(aliasUpper)) {
-                return match;
-            }
-            const effectiveAlias = parsedAlias && !isClauseOrJoin ? parsedAlias : null;
-            const afterMatch = offset + match.length;
-            if (!isSingleTableFromClause(sql, afterMatch, nonCodeSpans, effectiveAlias !== null)) {
-                // If `tableAlias` captured a post-FROM clause keyword like `WHERE`, that's still single-table.
-                if (!(aliasUpper !== undefined && POST_FROM_CLAUSE_KEYWORDS.has(aliasUpper))) {
-                    return match;
-                }
+            if (!/[A-Za-z_]/.test(ch)) {
+                pos += 1;
+                continue;
             }
 
-            const cols = findTableColumns(parsedTable.name, context.tableColumns);
-            if (!cols) return match;
+            const wordStart = pos;
+            let wordEnd = pos + 1;
+            while (wordEnd < stmtEnd && /[\w$]/.test(sql[wordEnd])) wordEnd += 1;
+            const prevCh = wordStart > stmtStart ? sql[wordStart - 1] : '';
+            const wordUpper = sql.slice(wordStart, wordEnd).toUpperCase();
+            pos = wordEnd;
+
+            if (
+                depth !== 0 ||
+                wordUpper !== 'SELECT' ||
+                prevCh === '.' ||
+                prevCh === ':' ||
+                prevCh === '@' ||
+                prevCh === '$'
+            ) {
+                continue;
+            }
+
+            const listStart = wordEnd;
+            let scan = wordEnd;
+            let relDepth = 0;
+            let hasNestedSelect = false;
+            let fromStart = -1;
+            let fromEnd = -1;
+            let resumeAt = -1;
+
+            while (scan < stmtEnd) {
+                const scanSpan = findSpanContaining(scan, protectedSpans);
+                if (scanSpan) {
+                    scan = Math.min(stmtEnd, scanSpan.end);
+                    continue;
+                }
+                const sc = sql[scan];
+                if (sc === '(') {
+                    relDepth += 1;
+                    scan += 1;
+                    continue;
+                }
+                if (sc === ')') {
+                    if (relDepth === 0) {
+                        resumeAt = scan + 1;
+                        break;
+                    }
+                    relDepth -= 1;
+                    scan += 1;
+                    continue;
+                }
+                if (sc === ';' && relDepth === 0) {
+                    resumeAt = scan + 1;
+                    break;
+                }
+                if (/[A-Za-z_]/.test(sc)) {
+                    const wStart = scan;
+                    let wEnd = scan + 1;
+                    while (wEnd < stmtEnd && /[\w$]/.test(sql[wEnd])) wEnd += 1;
+                    const wPrev = wStart > stmtStart ? sql[wStart - 1] : '';
+                    if (wPrev === '.' || wPrev === ':' || wPrev === '@' || wPrev === '$') {
+                        scan = wEnd;
+                        continue;
+                    }
+                    const wUpper = sql.slice(wStart, wEnd).toUpperCase();
+                    if (relDepth > 0) {
+                        if (wUpper === 'SELECT') {
+                            hasNestedSelect = true;
+                        }
+                        scan = wEnd;
+                        continue;
+                    }
+                    if (wUpper === 'FROM') {
+                        fromStart = wStart;
+                        fromEnd = wEnd;
+                        break;
+                    }
+                    if (SELECT_CLAUSE_ABORT_KEYWORDS.has(wUpper)) {
+                        resumeAt = wUpper === 'SELECT' ? wStart : wEnd;
+                        break;
+                    }
+                    scan = wEnd;
+                    continue;
+                }
+                scan += 1;
+            }
+
+            if (fromStart === -1) {
+                pos = resumeAt !== -1 ? resumeAt : stmtEnd;
+                continue;
+            }
+
+            pos = fromEnd;
+            if (hasNestedSelect) {
+                continue;
+            }
+
+            const selectList = sql.slice(listStart, fromStart);
+            if (!selectList.trim()) {
+                continue;
+            }
+
+            const tablePos = skipWhitespaceAndComments(sql, fromEnd, nonCodeSpans, stmtEnd);
+            const tableRead = readIdentifierTokenAt(
+                sql,
+                tablePos,
+                stmtEnd,
+                protectedSpans,
+                identifierRules,
+            );
+            if (!tableRead) {
+                continue;
+            }
+            const parsedTable = tableRead.token;
+            if (isCteAtOffset(parsedTable.name, wordStart)) {
+                continue;
+            }
+
+            const afterTablePos = skipWhitespaceAndComments(
+                sql,
+                tableRead.end,
+                nonCodeSpans,
+                stmtEnd,
+            );
+            if (afterTablePos < stmtEnd && sql[afterTablePos] === '.') {
+                continue;
+            }
+
+            let effectiveAlias: {name: string; quoted: boolean} | null = null;
+            let afterFromEnd = tableRead.end;
+            let aliasCaptured = false;
+
+            const nextTokenRead = readIdentifierTokenAt(
+                sql,
+                afterTablePos,
+                stmtEnd,
+                protectedSpans,
+                identifierRules,
+            );
+            if (nextTokenRead) {
+                const nextUpper = !nextTokenRead.token.quoted
+                    ? nextTokenRead.token.name.toUpperCase()
+                    : undefined;
+                if (nextUpper !== undefined && JOIN_START_KEYWORDS.has(nextUpper)) {
+                    continue;
+                }
+                if (nextUpper === 'AS') {
+                    const aliasPos = skipWhitespaceAndComments(
+                        sql,
+                        nextTokenRead.end,
+                        nonCodeSpans,
+                        stmtEnd,
+                    );
+                    const aliasRead = readIdentifierTokenAt(
+                        sql,
+                        aliasPos,
+                        stmtEnd,
+                        protectedSpans,
+                        identifierRules,
+                    );
+                    if (!aliasRead) {
+                        continue;
+                    }
+                    const aliasUpper = !aliasRead.token.quoted
+                        ? aliasRead.token.name.toUpperCase()
+                        : undefined;
+                    if (
+                        aliasUpper !== undefined &&
+                        (JOIN_START_KEYWORDS.has(aliasUpper) ||
+                            POST_FROM_CLAUSE_KEYWORDS.has(aliasUpper) ||
+                            aliasUpper === 'SELECT')
+                    ) {
+                        continue;
+                    }
+                    effectiveAlias = aliasRead.token;
+                    afterFromEnd = aliasRead.end;
+                    aliasCaptured = true;
+                } else if (
+                    nextUpper === undefined ||
+                    (!POST_FROM_CLAUSE_KEYWORDS.has(nextUpper) && nextUpper !== 'SELECT')
+                ) {
+                    effectiveAlias = nextTokenRead.token;
+                    afterFromEnd = nextTokenRead.end;
+                    aliasCaptured = true;
+                }
+            }
+
+            if (!isSingleTableFromClause(sql, afterFromEnd, nonCodeSpans, aliasCaptured, stmtEnd)) {
+                continue;
+            }
+
+            const cols = findTableColumns(
+                parsedTable.name,
+                context.tableColumns,
+                parsedTable.quoted,
+                idDriver,
+            );
+            if (!cols) {
+                continue;
+            }
 
             const qualifierToken = effectiveAlias ?? parsedTable;
             const formattedQualifier = qualifierToken.quoted
                 ? formatIdentifierForSql(qualifierToken.name, idDriver)
                 : qualifierToken.name;
-            if (!formattedQualifier) return match;
+            if (!formattedQualifier) {
+                continue;
+            }
 
             // Split selectList at top-level commas outside parens and protected spans.
             const parts: string[] = [];
             let partStart = 0;
-            let depth = 0;
-            for (let pos = 0; pos < selectList.length; pos += 1) {
-                const abs = listBaseOffset + pos;
+            let listDepth = 0;
+            for (let p = 0; p < selectList.length; p += 1) {
+                const abs = listStart + p;
                 if (isOffsetInSpans(abs, protectedSpans)) continue;
-                const ch = selectList[pos];
-                if (ch === '(') {
-                    depth += 1;
-                } else if (ch === ')' && depth > 0) {
-                    depth -= 1;
-                } else if (ch === ',' && depth === 0) {
+                const lc = selectList[p];
+                if (lc === '(') {
+                    listDepth += 1;
+                } else if (lc === ')' && listDepth > 0) {
+                    listDepth -= 1;
+                } else if (lc === ',' && listDepth === 0) {
                     parts.push(
                         qualifySingleProjectionItem(
-                            selectList.slice(partStart, pos),
-                            listBaseOffset + partStart,
+                            selectList.slice(partStart, p),
+                            listStart + partStart,
                             protectedSpans,
                             identifierRules,
                             cols,
@@ -1080,13 +1330,13 @@ export function qualifySelectIdentifiers(
                             idDriver,
                         ),
                     );
-                    partStart = pos + 1;
+                    partStart = p + 1;
                 }
             }
             parts.push(
                 qualifySingleProjectionItem(
                     selectList.slice(partStart),
-                    listBaseOffset + partStart,
+                    listStart + partStart,
                     protectedSpans,
                     identifierRules,
                     cols,
@@ -1095,9 +1345,21 @@ export function qualifySelectIdentifiers(
                 ),
             );
 
-            return `${selectPrefix}${parts.join(',')}${fromClause}`;
-        },
-    );
+            const qualifiedList = parts.join(',');
+            if (qualifiedList !== selectList) {
+                replacements.push({start: listStart, end: fromStart, value: qualifiedList});
+            }
+            pos = afterFromEnd;
+        }
+    }
+
+    if (replacements.length === 0) return sql;
+    let out = sql;
+    for (let i = replacements.length - 1; i >= 0; i -= 1) {
+        const rep = replacements[i];
+        out = `${out.slice(0, rep.start)}${rep.value}${out.slice(rep.end)}`;
+    }
+    return out;
 }
 
 /**

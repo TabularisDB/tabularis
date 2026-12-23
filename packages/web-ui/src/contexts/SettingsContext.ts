@@ -252,7 +252,7 @@ export interface SettingsContextType {
     };
     /** Atomically persists a partial batch of settings via a single `save_config` call,
      * updating local state only after persistence succeeds and rejecting on failure. */
-    updateSettings?: (patch: Partial<Settings>) => Promise<void>;
+    updateSettings: (patch: Partial<Settings>) => Promise<void>;
     isLoading: boolean;
     isLanguageReady: boolean;
     isLanguageSettled: boolean;

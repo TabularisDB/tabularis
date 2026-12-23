@@ -378,7 +378,7 @@ describe('sqlFormatStyles', () => {
             // Quotes column names and qualifiers requiring quotes on PostgreSQL, MySQL, and plugin capabilities.
             expect(
                 qualifySelectIdentifiers(
-                    'SELECT id, "First Name", "order", userId FROM "User Accounts"',
+                    'SELECT id, "First Name", "order", "userId" FROM "User Accounts"',
                     {
                         tableColumns: {
                             'User Accounts': ['id', 'First Name', 'order', 'userId'],
@@ -457,6 +457,170 @@ describe('sqlFormatStyles', () => {
             ).toBe(
                 'WITH users AS (SELECT id FROM roles) SELECT id FROM users; SELECT users.id FROM users;',
             );
+        });
+
+        it('folds unquoted column identifiers per dialect before exact matching', () => {
+            // PostgreSQL folds unquoted identifiers to lowercase and matches quoted ones
+            // case-sensitively, so `userId` stays bound to `userid` instead of switching to `"userId"`.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT userid, userId, "userId" FROM people',
+                    {tableColumns: {people: ['userId', 'userid']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT people.userid, people.userid, people."userId" FROM people');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT userId, "userId" FROM people',
+                    {tableColumns: {people: ['userId']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT userId, people."userId" FROM people');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT ID, "ID", EMAIL FROM people',
+                    {tableColumns: {people: ['id', 'email']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT people.id, "ID", people.email FROM people');
+
+            // Oracle folds unquoted identifiers to uppercase and matches quoted ones case-sensitively.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT userid, userId, "userId" FROM people',
+                    {tableColumns: {people: ['USERID', 'userId']}},
+                    'oracle',
+                ),
+            ).toBe('SELECT people.USERID, people.USERID, people."userId" FROM people');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT userId, "userId" FROM people',
+                    {tableColumns: {people: ['userId']}},
+                    'oracle',
+                ),
+            ).toBe('SELECT userId, people."userId" FROM people');
+
+            // Plugin drivers follow `capabilities.sql_dialect` rather than hardcoded driver names.
+            const oraclePluginCaps: DriverCapabilities = {
+                ...BASE_CAPABILITIES,
+                identifier_quote: '"',
+                sql_dialect: 'oracle',
+            };
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT userid, userId, "userId" FROM people',
+                    {
+                        tableColumns: {people: ['USERID', 'userId']},
+                        capabilities: oraclePluginCaps,
+                    },
+                    'generic',
+                ),
+            ).toBe('SELECT people.USERID, people.USERID, people."userId" FROM people');
+
+            // Non-folding dialects (MySQL, MSSQL, SQLite) keep case-insensitive matching.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT userid, userId FROM people',
+                    {tableColumns: {people: ['userId']}},
+                    'mysql',
+                ),
+            ).toBe('SELECT people.userId, people.userId FROM people');
+        });
+
+        it('scopes SELECT ... FROM qualification per statement without spanning FROM-less queries', () => {
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT 1, 2;\nSELECT id, userid FROM people',
+                    {tableColumns: {people: ['id', 'userid']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT 1, 2;\nSELECT people.id, people.userid FROM people');
+
+            // A FROM-less SELECT before another SELECT must never have its own tokens qualified.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id;\nSELECT email FROM users',
+                    {tableColumns: {users: ['id', 'email']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT id;\nSELECT users.email FROM users');
+
+            // MSSQL semicolon-separated, semicolon-less, and GO-separated statements.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT 1, 2; SELECT id, userid FROM people;',
+                    {tableColumns: {people: ['id', 'userid']}},
+                    'mssql',
+                ),
+            ).toBe('SELECT 1, 2; SELECT people.id, people.userid FROM people;');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT 1, 2\nSELECT id, userid FROM people',
+                    {tableColumns: {people: ['id', 'userid']}},
+                    'mssql',
+                ),
+            ).toBe('SELECT 1, 2\nSELECT people.id, people.userid FROM people');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id FROM users\nGO\nSELECT email FROM orders',
+                    {tableColumns: {users: ['id'], orders: ['email']}},
+                    'mssql',
+                ),
+            ).toBe('SELECT users.id FROM users\nGO\nSELECT orders.email FROM orders');
+
+            // Set operations and CTE bodies do not cause SELECT scanning to swallow later SELECTs.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT 1, 2\nUNION\nSELECT id, email FROM users',
+                    {tableColumns: {users: ['id', 'email']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT 1, 2\nUNION\nSELECT users.id, users.email FROM users');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id FROM users\nUNION ALL\nSELECT id FROM orders',
+                    {tableColumns: {users: ['id'], orders: ['id']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT users.id FROM users\nUNION ALL\nSELECT orders.id FROM orders');
+            expect(
+                qualifySelectIdentifiers(
+                    'WITH a AS (SELECT 1) SELECT id, email FROM users',
+                    {tableColumns: {users: ['id', 'email']}},
+                    'postgres',
+                ),
+            ).toBe('WITH a AS (SELECT 1) SELECT users.id, users.email FROM users');
+
+            // Parenthesized FROM (e.g. EXTRACT), dotted member names, schema-qualified tables,
+            // and WHERE subqueries remain safe.
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT EXTRACT(YEAR FROM created_at), id FROM users',
+                    {tableColumns: {users: ['created_at', 'id']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT EXTRACT(YEAR FROM users.created_at), users.id FROM users');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT u.from, u.select, id FROM users u',
+                    {tableColumns: {users: ['id', 'from', 'select']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT u.from, u.select, u.id FROM users u');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id FROM public.users',
+                    {tableColumns: {users: ['id'], public: ['id']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT id FROM public.users');
+            expect(
+                qualifySelectIdentifiers(
+                    'SELECT id FROM users WHERE id IN (SELECT id FROM orders)',
+                    {tableColumns: {users: ['id'], orders: ['id']}},
+                    'postgres',
+                ),
+            ).toBe('SELECT users.id FROM users WHERE id IN (SELECT id FROM orders)');
         });
 
         it('applies insertSemicolons inside formatSqlWithStyle only when enabled', () => {

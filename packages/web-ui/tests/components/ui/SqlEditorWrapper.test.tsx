@@ -152,7 +152,10 @@ vi.mock('monaco-editor', () => ({
 const settingsValue = {
     settings: DEFAULT_SETTINGS,
     updateSetting: vi.fn(),
+    updateSettings: vi.fn(),
     isLoading: false,
+    isLanguageReady: true,
+    isLanguageSettled: true,
 };
 
 const wrapper = ({children}: {children: ReactNode}) => (
@@ -1347,7 +1350,10 @@ describe('SqlEditorWrapper', () => {
             const ctx = {
                 settings: {...DEFAULT_SETTINGS, editorVimMode},
                 updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             };
             const localWrapper = ({children}: {children: ReactNode}) => (
                 <SettingsContext.Provider value={ctx}>
@@ -1392,7 +1398,10 @@ describe('SqlEditorWrapper', () => {
                     value={{
                         settings: {...DEFAULT_SETTINGS, editorVimMode: false},
                         updateSetting: vi.fn(),
+                        updateSettings: vi.fn(),
                         isLoading: false,
+                        isLanguageReady: true,
+                        isLanguageSettled: true,
                     }}
                 >
                     <SqlEditorWrapper
@@ -1458,7 +1467,10 @@ describe('SqlEditorWrapper', () => {
             const ctx = {
                 settings: {...DEFAULT_SETTINGS, editorAcceptSuggestionOnEnter},
                 updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             };
             const localWrapper = ({children}: {children: ReactNode}) => (
                 <SettingsContext.Provider value={ctx}>
@@ -2293,6 +2305,7 @@ describe('SqlEditorWrapper Format SQL with AppSettings and formatMetadata', () =
                         formatterInsertSemicolons: true,
                     },
                     updateSetting: vi.fn(),
+                    updateSettings: vi.fn(),
                     isLoading: false,
                     isLanguageReady: true,
                     isLanguageSettled: true,
