@@ -199,6 +199,29 @@ describe('expandWildcards', () => {
                 'SELECT "Id" FROM "Users"',
             );
         });
+
+        it('folds unquoted table names as the dialect stores them', () => {
+            const tableColumns = {
+                users: ['id'],
+                Users: ['Id'],
+                USERS: ['ID'],
+                'sales.invoices': ['amount'],
+            };
+            // PostgreSQL folds unquoted names to lower case, Oracle to upper case.
+            expect(expandWildcards('SELECT * FROM Users', {tableColumns}, 'postgres')).toBe(
+                'SELECT id FROM Users',
+            );
+            expect(
+                expandWildcards('SELECT * FROM Sales.Invoices', {tableColumns}, 'postgres'),
+            ).toBe('SELECT amount FROM Sales.Invoices');
+            expect(expandWildcards('SELECT * FROM users', {tableColumns}, 'oracle')).toBe(
+                'SELECT ID FROM users',
+            );
+            // MySQL keeps the name as written.
+            expect(expandWildcards('SELECT * FROM Users', {tableColumns}, 'mysql')).toBe(
+                'SELECT Id FROM Users',
+            );
+        });
     });
 
     describe('findWildcardEdits', () => {
@@ -237,6 +260,16 @@ describe('expandWildcards', () => {
         it('lists names that differ only in case once each', () => {
             const sql = 'SELECT * FROM "Users" a JOIN users b ON true';
             expect(findWildcardTables(sql, 'postgres')).toEqual([{name: 'Users'}, {name: 'users'}]);
+        });
+
+        it('folds unquoted names per dialect, so one table is listed once', () => {
+            const sql = 'SELECT * FROM Users a JOIN users b ON true JOIN "Users" c ON true';
+            expect(findWildcardTables(sql, 'postgres')).toEqual([{name: 'users'}, {name: 'Users'}]);
+            expect(findWildcardTables('SELECT * FROM Sales.Invoices', 'postgres')).toEqual([
+                {name: 'invoices', schema: 'sales'},
+            ]);
+            expect(findWildcardTables('SELECT * FROM users', 'oracle')).toEqual([{name: 'USERS'}]);
+            expect(findWildcardTables('SELECT * FROM Users', 'mysql')).toEqual([{name: 'Users'}]);
         });
 
         it('unquotes quoted table names', () => {

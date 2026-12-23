@@ -137,6 +137,12 @@ describe('sqlEditorActions', () => {
             );
         });
 
+        it('loads an unquoted name as PostgreSQL folds it', async () => {
+            const {editor, state} = createEditor('SELECT * FROM Users');
+            await expandWildcardsInEditor(editor, 'postgres', () => metadata({users: ['id']}));
+            expect(state.text).toBe('SELECT id FROM Users');
+        });
+
         it('does nothing without metadata or columns', async () => {
             const {editor, state, steps} = createEditor('SELECT * FROM users');
             await expect(expandWildcardsInEditor(editor, 'mysql', () => undefined)).resolves.toBe(

@@ -152,9 +152,9 @@ function extractCapabilities(
     return 'capabilities' in capabilities ? capabilities.capabilities : capabilities;
 }
 
-type SqlDialectKind = 'postgres' | 'mysql' | 'sqlite' | 'mssql' | 'oracle' | 'generic';
+export type SqlDialectKind = 'postgres' | 'mysql' | 'sqlite' | 'mssql' | 'oracle' | 'generic';
 
-function resolveSqlDialectKind(
+export function resolveSqlDialectKind(
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
 ): SqlDialectKind {
     if (isPostgresDialect(driver)) return 'postgres';
@@ -164,6 +164,18 @@ function resolveSqlDialectKind(
     if (raw === 'mariadb') return 'mysql';
     if (raw === 'sqlite' || raw === 'mssql' || raw === 'oracle') return raw;
     return 'generic';
+}
+
+/**
+ * The name a dialect stores for an identifier: PostgreSQL folds an unquoted
+ * name to lower case and Oracle to upper case. Quoted names, and names in
+ * other dialects, are kept as written.
+ */
+export function foldIdentifier(name: string, quoted: boolean, dialectKind: SqlDialectKind): string {
+    if (quoted) return name;
+    if (dialectKind === 'postgres') return name.toLowerCase();
+    if (dialectKind === 'oracle') return name.toUpperCase();
+    return name;
 }
 
 export function resolveIdentifierDriver(
@@ -654,12 +666,7 @@ function findTableColumns(
     dialectKind: SqlDialectKind = 'generic',
 ): string[] | undefined {
     if (!tableColumns) return undefined;
-    const preferred =
-        !quoted && dialectKind === 'postgres'
-            ? tableName.toLowerCase()
-            : !quoted && dialectKind === 'oracle'
-              ? tableName.toUpperCase()
-              : tableName;
+    const preferred = foldIdentifier(tableName, quoted, dialectKind);
     const preferredCols = Object.hasOwn(tableColumns, preferred)
         ? tableColumns[preferred]
         : undefined;
@@ -691,12 +698,8 @@ function findColumnName(
     cols: readonly string[],
     dialectKind: SqlDialectKind,
 ): string | undefined {
-    if (dialectKind === 'postgres') {
-        const target = quoted ? rawName : rawName.toLowerCase();
-        return cols.find((c) => c === target);
-    }
-    if (dialectKind === 'oracle') {
-        const target = quoted ? rawName : rawName.toUpperCase();
+    if (dialectKind === 'postgres' || dialectKind === 'oracle') {
+        const target = foldIdentifier(rawName, quoted, dialectKind);
         return cols.find((c) => c === target);
     }
     const exact = cols.find((c) => c === rawName);

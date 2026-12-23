@@ -3,9 +3,11 @@ import type {RelationRequest} from '@/utils/sqlDiagnostics';
 import {
     buildProtectedSpans,
     effectiveIdentifierQuoteRules,
+    foldIdentifier,
     formatIdentifierForSql,
     normalizeScanDialect,
     resolveIdentifierDriver,
+    resolveSqlDialectKind,
     type SqlFormatContext,
 } from '@/utils/sqlFormatStyles';
 import {splitStatements, type DialectInput, type QuoteRule} from '@/utils/sqlSplitter';
@@ -35,6 +37,12 @@ interface WildcardSelect {
     sources: WildcardSource[];
     /** The `FROM` clause held a construct that was not understood, or `NATURAL`/`USING`. */
     partial: boolean;
+}
+
+/** How a dialect reads names: its quote rules, and the stored name of a table-name token. */
+interface NameRules {
+    rules: readonly QuoteRule[];
+    fold: (token: SqlToken) => string;
 }
 
 interface ExpandOptions {
@@ -177,7 +185,7 @@ function readAlias(tokens: readonly SqlToken[], k: number): [SqlToken | null, nu
 function readSource(
     tokens: readonly SqlToken[],
     k: number,
-    rules: readonly QuoteRule[],
+    {rules, fold}: NameRules,
 ): [WildcardSource, number] | null {
     let idx = k;
     while (isWord(tokens[idx], 'LATERAL', 'ONLY')) idx += 1;
@@ -193,12 +201,10 @@ function readSource(
             idx += 2;
         }
         tableToken = parts[parts.length - 1];
-        const schema = parts.length === 2 ? tokenName(parts[0], rules) : undefined;
+        const schema = parts.length === 2 ? fold(parts[0]) : undefined;
         // `db.schema.table` names another database, whose columns are not loaded.
         table =
-            parts.length > 2
-                ? undefined
-                : {name: tokenName(tableToken, rules), ...(schema ? {schema} : {})};
+            parts.length > 2 ? undefined : {name: fold(tableToken), ...(schema ? {schema} : {})};
         // A table function such as `generate_series(1, 3)` has no known columns.
         if (isSymbol(tokens[idx], '(')) {
             table = undefined;
@@ -223,14 +229,14 @@ function readSource(
 function readFromClause(
     tokens: readonly SqlToken[],
     fromIdx: number,
-    rules: readonly QuoteRule[],
+    names: NameRules,
 ): Pick<WildcardSelect, 'sources' | 'partial'> {
     const depth = tokens[fromIdx].depth;
     const sources: WildcardSource[] = [];
     let partial = false;
     let k = fromIdx + 1;
     while (k < tokens.length && !endsClause(tokens[k], depth)) {
-        const read = readSource(tokens, k, rules);
+        const read = readSource(tokens, k, names);
         if (!read) return {sources, partial: true};
         sources.push(read[0]);
         k = read[1];
@@ -261,17 +267,14 @@ function readFromClause(
 }
 
 /** Every `SELECT` of one statement that has `*` items, with its `FROM` sources. */
-function findWildcardSelects(
-    tokens: readonly SqlToken[],
-    rules: readonly QuoteRule[],
-): WildcardSelect[] {
+function findWildcardSelects(tokens: readonly SqlToken[], names: NameRules): WildcardSelect[] {
     const selects: WildcardSelect[] = [];
     tokens.forEach((token, idx) => {
         if (!isWord(token, 'SELECT')) return;
         const fromIdx = findFromIndex(tokens, idx);
         if (fromIdx === -1) return;
         const items = findWildcardItems(tokens, idx, fromIdx);
-        if (items.length > 0) selects.push({items, ...readFromClause(tokens, fromIdx, rules)});
+        if (items.length > 0) selects.push({items, ...readFromClause(tokens, fromIdx, names)});
     });
     return selects;
 }
@@ -296,13 +299,21 @@ function scanWildcards(
 ): ScanResult {
     const normDialect = normalizeScanDialect(dialect);
     const rules = effectiveIdentifierQuoteRules(normDialect, context?.capabilities);
+    // Table names are folded as the database stores them (#2044), so `Users` in
+    // PostgreSQL is looked up as `users` and `"Users"` as written.
+    const dialectKind = resolveSqlDialectKind(resolveIdentifierDriver(context, dialect));
+    const names: NameRules = {
+        rules,
+        fold: (token) =>
+            foldIdentifier(tokenName(token, rules), token.kind === 'ident', dialectKind),
+    };
     const spans = buildProtectedSpans(sql, normDialect, rules);
     const statements = splitStatements(sql, normDialect).map(({range}) => ({
         range,
         tokens: tokenizeSql(sql, range.start, range.end, spans, rules),
     }));
     const isLocalTable = createLocalTableChecker(statements, rules, context?.excludedCtes);
-    const selects = statements.flatMap(({tokens}) => findWildcardSelects(tokens, rules));
+    const selects = statements.flatMap(({tokens}) => findWildcardSelects(tokens, names));
     return {selects, rules, isLocalTable};
 }
 
@@ -311,7 +322,10 @@ export function wildcardTableKey(table: RelationRequest): string {
     return table.schema ? `${table.schema}.${table.name}` : table.name;
 }
 
-/** The loaded columns of `table`, by exact own key: `"Users"` is not `users`. */
+/**
+ * The loaded columns of `table`, by exact own key. The key holds the folded
+ * name, so in PostgreSQL `"Users"` is not `users`.
+ */
 function findLoadedColumns(
     table: RelationRequest,
     tableColumns: Record<string, string[]>,
