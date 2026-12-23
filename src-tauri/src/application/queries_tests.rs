@@ -1524,82 +1524,6 @@ async fn my_visible(runtime: &RuntimeContext, table: &str) -> bool {
     result.rows[0][0] != serde_json::json!(0) && result.rows[0][0] != serde_json::json!("0")
 }
 
-/// MySQL does not report transaction state, so DDL is announced at once (it
-/// commits implicitly there anyway) and a transaction end announces again.
-#[tokio::test]
-#[ignore]
-async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
-    let dir = tempfile::tempdir().unwrap();
-    let Some((runtime, events)) = live_mysql_runtime(dir.path()).await else {
-        return;
-    };
-    let tab = "tab-mysql";
-    let count = || events.schema_changes().len();
-    for table in [
-        "tabularis_1787_a",
-        "tabularis_1787_b",
-        "tabularis_1787_rows",
-    ] {
-        my_run(
-            &runtime,
-            "cleanup",
-            &format!("DROP TABLE IF EXISTS {table}"),
-        )
-        .await
-        .unwrap();
-    }
-    let baseline = count();
-
-    my_run(&runtime, tab, "CREATE TABLE tabularis_1787_a (id INT)")
-        .await
-        .unwrap();
-    assert_eq!(count(), baseline + 1, "DDL announces at once");
-    assert!(my_visible(&runtime, "tabularis_1787_a").await);
-
-    my_run(&runtime, tab, "SELECT 1").await.unwrap();
-    assert_eq!(count(), baseline + 1, "a read announces nothing");
-
-    my_run(&runtime, tab, "CREATE TABLE tabularis_1787_rows (id INT)")
-        .await
-        .unwrap();
-    assert_eq!(count(), baseline + 2);
-    my_run(&runtime, tab, "INSERT INTO tabularis_1787_rows VALUES (1)")
-        .await
-        .unwrap();
-    assert_eq!(count(), baseline + 2, "a plain write announces nothing");
-
-    // A transaction end announces, because the driver cannot say whether DDL ran in it.
-    my_run(&runtime, tab, "COMMIT").await.unwrap();
-    assert_eq!(count(), baseline + 3, "COMMIT announces");
-    my_run(&runtime, tab, "ROLLBACK").await.unwrap();
-    assert_eq!(count(), baseline + 4, "ROLLBACK announces");
-
-    // A failed statement announces nothing.
-    let failed = my_run(&runtime, tab, "CREATE TABLE tabularis_1787_a (id INT)").await;
-    assert!(failed.is_err(), "the table already exists");
-    assert_eq!(count(), baseline + 4, "failed DDL announces nothing");
-
-    my_run(&runtime, tab, "DROP TABLE tabularis_1787_a")
-        .await
-        .unwrap();
-    assert_eq!(count(), baseline + 5, "DROP announces");
-    assert!(!my_visible(&runtime, "tabularis_1787_a").await);
-
-    for table in [
-        "tabularis_1787_a",
-        "tabularis_1787_b",
-        "tabularis_1787_rows",
-    ] {
-        my_run(
-            &runtime,
-            "cleanup",
-            &format!("DROP TABLE IF EXISTS {table}"),
-        )
-        .await
-        .unwrap();
-    }
-}
-
 async fn run_read_only(
     runtime: &RuntimeContext,
     connection_id: &str,
@@ -1676,4 +1600,80 @@ async fn a_read_only_run_leaves_the_transaction_of_its_tab_open() {
     assert_eq!(open(), before, "the changes still wait for their commit");
     fake_postgres::run(&runtime, tab, "ROLLBACK").await.unwrap();
     registered.release().await;
+}
+
+/// MySQL does not report transaction state, so DDL is announced at once (it
+/// commits implicitly there anyway) and a transaction end announces again.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, events)) = live_mysql_runtime(dir.path()).await else {
+        return;
+    };
+    let tab = "tab-mysql";
+    let count = || events.schema_changes().len();
+    for table in [
+        "tabularis_1787_a",
+        "tabularis_1787_b",
+        "tabularis_1787_rows",
+    ] {
+        my_run(
+            &runtime,
+            "cleanup",
+            &format!("DROP TABLE IF EXISTS {table}"),
+        )
+        .await
+        .unwrap();
+    }
+    let baseline = count();
+
+    my_run(&runtime, tab, "CREATE TABLE tabularis_1787_a (id INT)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 1, "DDL announces at once");
+    assert!(my_visible(&runtime, "tabularis_1787_a").await);
+
+    my_run(&runtime, tab, "SELECT 1").await.unwrap();
+    assert_eq!(count(), baseline + 1, "a read announces nothing");
+
+    my_run(&runtime, tab, "CREATE TABLE tabularis_1787_rows (id INT)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 2);
+    my_run(&runtime, tab, "INSERT INTO tabularis_1787_rows VALUES (1)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 2, "a plain write announces nothing");
+
+    // A transaction end announces, because the driver cannot say whether DDL ran in it.
+    my_run(&runtime, tab, "COMMIT").await.unwrap();
+    assert_eq!(count(), baseline + 3, "COMMIT announces");
+    my_run(&runtime, tab, "ROLLBACK").await.unwrap();
+    assert_eq!(count(), baseline + 4, "ROLLBACK announces");
+
+    // A failed statement announces nothing.
+    let failed = my_run(&runtime, tab, "CREATE TABLE tabularis_1787_a (id INT)").await;
+    assert!(failed.is_err(), "the table already exists");
+    assert_eq!(count(), baseline + 4, "failed DDL announces nothing");
+
+    my_run(&runtime, tab, "DROP TABLE tabularis_1787_a")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 5, "DROP announces");
+    assert!(!my_visible(&runtime, "tabularis_1787_a").await);
+
+    for table in [
+        "tabularis_1787_a",
+        "tabularis_1787_b",
+        "tabularis_1787_rows",
+    ] {
+        my_run(
+            &runtime,
+            "cleanup",
+            &format!("DROP TABLE IF EXISTS {table}"),
+        )
+        .await
+        .unwrap();
+    }
 }

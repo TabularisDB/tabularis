@@ -50,7 +50,7 @@ vi.mock('@/hooks/useDatabase', () => ({
 }));
 
 import {useEditorRequests} from '@/hooks/useEditorRequests';
-import {confirmEditorRequest, editorRequestStep} from '@/utils/editorRequests';
+import {confirmEditorRequest, editorRequestStep, takeEditorRequest} from '@/utils/editorRequests';
 
 let location: ReturnType<typeof useLocation>;
 let navigate: ReturnType<typeof useNavigate>;
@@ -363,6 +363,45 @@ describe('useEditorRequests', () => {
         });
         show();
         await waitFor(() => expect(location.state).toMatchObject({requestId: 'r1'}));
+    });
+
+    it('counts the deadline from before the claim was answered', async () => {
+        vi.useFakeTimers();
+        try {
+            mocks.open = ['c1'];
+            const claimed = [request({remainingMs: 1_000})];
+            mocks.call.mockImplementation(async (name: string) => {
+                if (name !== 'claim_editor_requests') return undefined;
+                await new Promise((resolve) => setTimeout(resolve, 2_000));
+                return claimed.splice(0);
+            });
+            show();
+            await act(async () => vi.advanceTimersByTimeAsync(2_000));
+            expect(answers()).toEqual([{id: 'r1', error: expect.any(String)}]);
+            expect(location.state).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('waits for the run to start before it opens the next request', async () => {
+        mocks.open = ['c1', 'c2'];
+        mocks.pending = [request(), request({id: 'r2', connectionId: 'c2'})];
+        show();
+        await waitFor(() => expect(location.state).toMatchObject({requestId: 'r1'}));
+
+        // The editor has opened the tab, and has not started the run yet.
+        await act(async () => {
+            takeEditorRequest('r1');
+            await navigate(location.pathname, {replace: true, state: {}});
+        });
+        expect(location.state).toEqual({});
+        expect(mocks.switchConnection).not.toHaveBeenCalledWith('c2');
+        expect(answers()).toEqual([]);
+
+        await act(async () => confirmEditorRequest('r1'));
+        expect(answers()).toEqual([{id: 'r1'}]);
+        await waitFor(() => expect(location.state).toMatchObject({requestId: 'r2'}));
     });
 
     it('stays idle in the browser', () => {

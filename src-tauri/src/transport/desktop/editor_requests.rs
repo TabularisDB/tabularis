@@ -1,17 +1,51 @@
 //! Passes queries sent by the `open_in_editor` MCP tool to the main window.
 
 use crate::editor_requests::{self, ClaimedRequest, EditorRequestOutcome, REQUEST_SUFFIX};
+use crate::heartbeat::HeartbeatTask;
 use crate::paths::get_app_config_dir;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
-use std::sync::mpsc;
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
+
+#[cfg(test)]
+mod tests;
 
 /// Tells the frontend to call [`claim_editor_requests`].
 pub const EDITOR_REQUESTS_EVENT: &str = "tabularis://editor-requests";
 const MAIN_WINDOW: &str = "main";
 
-/// Kept by the app, so that [`stop`] can end it.
-struct EditorHeartbeat(crate::heartbeat::HeartbeatTask);
+/// The heartbeat of this app. The watcher starts it from its own thread, which
+/// can happen while the app is already quitting: then it must not start.
+#[derive(Default)]
+struct EditorHeartbeat {
+    task: Option<HeartbeatTask>,
+    stopped: bool,
+}
+
+static HEARTBEAT: Mutex<EditorHeartbeat> = Mutex::new(EditorHeartbeat {
+    task: None,
+    stopped: false,
+});
+
+impl EditorHeartbeat {
+    fn start(&mut self, dir: PathBuf) {
+        if !self.stopped {
+            self.task = Some(crate::heartbeat::spawn_in(dir));
+        }
+    }
+
+    fn stop(&mut self, dir: &Path) -> Result<(), String> {
+        self.stopped = true;
+        // Dropping the task ends its writes.
+        self.task = None;
+        crate::heartbeat::clear_in(dir)
+    }
+}
+
+fn heartbeat() -> MutexGuard<'static, EditorHeartbeat> {
+    HEARTBEAT.lock().unwrap_or_else(|error| error.into_inner())
+}
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     crate::async_rt::spawn_blocking(move || {
@@ -31,7 +65,7 @@ fn watch<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
 
     // Tells the MCP side that requests are being watched.
-    app.manage(EditorHeartbeat(crate::heartbeat::spawn_in(dir)));
+    heartbeat().start(dir);
 
     // A request written before the watch began raises no event. The window also
     // collects once it listens, so one of the two finds it.
@@ -73,12 +107,9 @@ fn refuse_waiting_requests() {
 /// The app is quitting: the next request must start it again at once instead
 /// of waiting for the heartbeat to go stale. The exit itself can take a while
 /// (a backup on close), so the task must not write the file again.
-pub fn stop<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(heartbeat) = app.try_state::<EditorHeartbeat>() {
-        heartbeat.0.stop();
-    }
+pub fn stop() {
     let dir = editor_requests::requests_dir_in(&get_app_config_dir());
-    if let Err(error) = crate::heartbeat::clear_in(&dir) {
+    if let Err(error) = heartbeat().stop(&dir) {
         log::warn!("Failed to clear the editor heartbeat: {error}");
     }
 }

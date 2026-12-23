@@ -38,3 +38,11 @@ fn requires_a_connection_and_a_query() {
         "Missing query"
     );
 }
+
+#[test]
+fn the_mysql_opt_out_does_not_lift_a_read_only_policy() {
+    assert!(needs_read_only_run(false, false));
+    assert!(!needs_read_only_run(false, true));
+    assert!(needs_read_only_run(true, true));
+    assert!(needs_read_only_run(true, false));
+}

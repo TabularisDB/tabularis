@@ -9,7 +9,8 @@ use super::{
     database_arg, find_connection, output_format_schema, resolve_loaded_db_driver, tool_result,
     CallAudit, ToolOutputFormat,
 };
-use crate::config::AppConfig;
+use crate::application::read_only::connection_is_read_only;
+use crate::config::{is_connection_readonly, AppConfig};
 use crate::editor_requests::{self, EditorRequest, WaitOutcome};
 use crate::paths;
 use std::time::{Duration, Instant};
@@ -27,7 +28,7 @@ pub(super) fn tool(default_output_format: &str) -> Tool {
     Tool {
         name: TOOL.to_string(),
         description: Some(
-            "Open a SQL query in a new editor tab of the Tabularis desktop app, so the user can see it. Starts the app if it is closed. With 'run', a single read query also runs there and the user sees its rows; they are not returned here. Other statements are opened without running."
+            "Open a SQL query in a new editor tab of the Tabularis desktop app, so the user can see it. Starts the app if it is closed. With 'run', the app is also asked to run a single read query and the user sees its rows; they are not returned here. The app may first ask the user for parameter values. Other statements are opened without running."
                 .to_string(),
         ),
         input_schema: json!({
@@ -48,8 +49,9 @@ pub(super) fn tool(default_output_format: &str) -> Tool {
 #[derive(Serialize)]
 struct OpenedInEditor {
     opened: bool,
-    /// The app was asked to run the query. Its result stays in the app.
-    run_started: bool,
+    /// The app was asked to run the query. It may ask the user for parameter
+    /// values first, and the result, or an error, stays in the app.
+    run_requested: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     not_run_reason: Option<&'static str>,
 }
@@ -66,6 +68,13 @@ fn not_run_reason(run: bool, kind: &str, approval: QueryApproval) -> Option<&'st
     } else {
         None
     }
+}
+
+/// Whether the app must run the query with the driver's read-only protection.
+/// The opt-out is for MySQL servers that cannot start a read-only transaction.
+/// As with `run_query`, it does not lift the read-only policy of a connection.
+fn needs_read_only_run(policy_is_read_only: bool, skips_read_only_transaction: bool) -> bool {
+    policy_is_read_only || !skips_read_only_transaction
 }
 
 fn required_text<'a>(
@@ -147,10 +156,12 @@ pub(super) async fn tool_open_in_editor(
             .filter(|title| !title.is_empty())
             .map(str::to_string),
         run: not_run_reason.is_none(),
-        // The same opt-out `run_query` honours for MySQL servers that cannot
-        // start a read-only transaction.
-        read_only: !(conn.params.driver == "mysql"
-            && conn.params.mcp_skip_read_only_transaction.unwrap_or(false)),
+        read_only: needs_read_only_run(
+            connection_is_read_only(&db_params, &driver.manifest().capabilities)
+                || is_connection_readonly(config, &conn.id),
+            conn.params.driver == "mysql"
+                && conn.params.mcp_skip_read_only_transaction.unwrap_or(false),
+        ),
     };
     editor_requests::write_request_in(&base, &request)
         .map_err(|error| failure(audit, "error", format!("Failed to reach the app: {error}")))?;
@@ -166,7 +177,7 @@ pub(super) async fn tool_open_in_editor(
         WaitOutcome::Opened => tool_result(
             &OpenedInEditor {
                 opened: true,
-                run_started: request.run,
+                run_requested: request.run,
                 not_run_reason,
             },
             format,

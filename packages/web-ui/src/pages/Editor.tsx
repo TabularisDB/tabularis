@@ -305,7 +305,7 @@ import type {
     EditorNavigationRequest,
 } from '@/types/editor';
 import {createEditorNavigationIntent, parseEditorNavigationIntent} from '@/utils/editorNavigation';
-import {confirmEditorRequest, editorRequestStep} from '@/utils/editorRequests';
+import {confirmEditorRequest, editorRequestStep, takeEditorRequest} from '@/utils/editorRequests';
 import {CommandPaletteScopeBridge} from '@/components/layout/CommandPaletteScopeBridge';
 import type {CommandScope} from '@/types/commands';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
@@ -1547,7 +1547,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const processingRef = useRef<string | null>(null);
     const pendingExecutionsRef = useRef<
-        Record<string, {sql: string; page: number; readOnly?: boolean}>
+        Record<string, {sql: string; page: number; readOnly?: boolean; requestId?: string}>
     >({});
 
     // A result that spans several tables (a JOIN) has no single table. The
@@ -2952,7 +2952,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
 
             const {readOnlyRun} = intent.execution;
-            pendingExecutionsRef.current[tabId] = {sql, page: 1, readOnly: readOnlyRun};
+            pendingExecutionsRef.current[tabId] = {
+                sql,
+                page: 1,
+                readOnly: readOnlyRun,
+                requestId: intent.requestId,
+            };
             if (existingTab) {
                 runAutoQuery(sql, 1, tabId, readOnlyRun);
                 delete pendingExecutionsRef.current[tabId];
@@ -6719,13 +6724,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         navigate(location.pathname, {replace: true, state: {}});
                         return;
                     }
+                    takeEditorRequest(intent.requestId);
                 }
                 processingRef.current = intent.key;
 
                 executeEditorNavigationIntent(intent);
 
                 navigate(location.pathname, {replace: true, state: {}});
-                if (intent.requestId) confirmEditorRequest(intent.requestId);
+                // Confirming lets the next request switch connection, which would
+                // hold back a run that has not been started yet.
+                const {requestId} = intent;
+                const runs = Object.values(pendingExecutionsRef.current);
+                if (requestId && !runs.some((run) => run.requestId === requestId)) {
+                    confirmEditorRequest(requestId);
+                }
                 setTimeout(() => {
                     processingRef.current = null;
                 }, 500);
@@ -6747,9 +6759,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         Object.keys(pendingExecutionsRef.current).forEach((tabId) => {
             const tab = tabs.find((t) => t.id === tabId);
             if (tab) {
-                const {sql, page, readOnly} = pendingExecutionsRef.current[tabId];
+                const {sql, page, readOnly, requestId} = pendingExecutionsRef.current[tabId];
                 runAutoQuery(sql, page, tabId, readOnly);
                 delete pendingExecutionsRef.current[tabId];
+                if (requestId) confirmEditorRequest(requestId);
             }
         });
     }, [tabs, runAutoQuery]);

@@ -5,6 +5,7 @@ import type {ConsoleEditorNavigationRequest} from '@/types/editor';
 import type {EditorRequest} from '@/types/editorRequests';
 import {
     EDITOR_REQUEST_OPENED_EVENT,
+    isEditorRequestTaken,
     markEditorRequestReceived,
     setCurrentEditorRequest,
 } from '@/utils/editorRequests';
@@ -97,7 +98,7 @@ export function useEditorRequests(): void {
     // still get in between. Until the editor confirms, which it does as it opens
     // the tab, the request has not been opened and is safe to send again.
     useEffect(() => {
-        if (!ready || ready !== current.current) return;
+        if (!ready || ready !== current.current || isEditorRequestTaken(ready.id)) return;
         // The user, or the session restore, may have started this connection.
         const connection = getConnectionData(ready.connectionId);
         if (!connection?.isConnected) {
@@ -162,15 +163,16 @@ export function useEditorRequests(): void {
         let disposed = false;
         let unlisten: (() => void) | undefined;
         const collect = () => {
+            // `remainingMs` counts from the claim, which a slow answer must not extend.
+            const asked = Date.now();
             client
                 .call('claim_editor_requests', undefined)
                 .then((requests) => {
                     if (requests.length > 0) markEditorRequestReceived();
-                    const now = Date.now();
                     waiting.current.push(
                         ...requests.map((request) => ({
                             request,
-                            deadline: now + request.remainingMs,
+                            deadline: asked + request.remainingMs,
                         })),
                     );
                     openNextRef.current();
