@@ -1,4 +1,54 @@
 use super::*;
+
+#[test]
+fn oracle_editor_preserves_plsql_terminators() {
+    use crate::drivers::driver_trait::SqlDialect;
+    use crate::drivers::sql_syntax::SqlSyntaxDescriptor;
+
+    let oracle = DriverCapabilities {
+        sql_syntax: Some(SqlSyntaxDescriptor {
+            extends: Some(SqlDialect::Oracle),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    for query in [
+        "/* header */ CREATE OR REPLACE\n package p AS PROCEDURE f; END p;",
+        "-- header\ncreate noneditionable package body p as procedure f as begin null; end; end;",
+        "<<outer_block>> DECLARE n NUMBER; BEGIN n := 1; END outer_block;",
+        "CREATE TYPE BODY t AS MEMBER PROCEDURE f AS BEGIN NULL; END; END;",
+        "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON p BEGIN NULL; END;",
+    ] {
+        assert_eq!(sanitize_execution_query(query, &oracle), query);
+    }
+
+    for query in [
+        "SELECT q'[BEGIN; END;]' FROM dual;",
+        "CREATE TABLE t (x NUMBER);",
+        "WITH function AS (SELECT 1 FROM dual) SELECT * FROM function;",
+        "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f() FROM dual;",
+    ] {
+        assert_eq!(
+            sanitize_execution_query(query, &oracle),
+            query.trim_end_matches(';')
+        );
+    }
+    assert_eq!(
+        sanitize_execution_query("BEGIN NULL; END;", &DriverCapabilities::default()),
+        "BEGIN NULL; END"
+    );
+    assert_eq!(
+        sanitize_execution_query("BEGIN NULL; END; -- note", &oracle),
+        "BEGIN NULL; END; -- note"
+    );
+    assert_eq!(
+        sanitize_execution_query(
+            "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f() FROM dual; -- note;",
+            &oracle
+        ),
+        "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f() FROM dual -- note;"
+    );
+}
 use crate::commands::{register_abort_handle, QueryCancellationState};
 use std::time::Duration;
 

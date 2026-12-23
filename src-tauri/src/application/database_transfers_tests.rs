@@ -504,6 +504,83 @@ fn streams_sql_statements_and_ignores_line_comments() {
 }
 
 #[test]
+fn streams_oracle_packages_and_mixed_sql_without_client_delimiters() {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),
+        ..Default::default()
+    };
+    let package = "/* exported package */\r\nCREATE OR REPLACE\r\nPACKAGE p AS\r\n  FUNCTION f RETURN NUMBER;\r\nEND p;";
+    let body = "CREATE OR REPLACE PACKAGE BODY p AS\n FUNCTION f RETURN NUMBER IS\n BEGIN\n  RETURN 42;\n END;\nEND p;";
+    let anonymous = "<<last_block>>\nBEGIN NULL; END last_block;";
+    let input = format!(
+        "{package}\r\n / \r\n{body}\n/\nCREATE TABLE t (n NUMBER); INSERT INTO t VALUES (1);\n{anonymous}"
+    );
+    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+
+    for expected in [
+        package,
+        body,
+        "CREATE TABLE t (n NUMBER)",
+        "INSERT INTO t VALUES (1)",
+        anonymous,
+    ] {
+        assert_eq!(stream.next_statement().unwrap().as_deref(), Some(expected));
+    }
+    assert_eq!(stream.next_statement().unwrap(), None);
+}
+
+#[test]
+fn oracle_stream_ignores_delimiters_inside_multiline_literals_and_comments() {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),
+        ..Default::default()
+    };
+    let block = "BEGIN\n  /* comment;\n/\n  */ NULL;\n  p(nq'🦀It's text;\n/\n🦀', 'line one'';\n/\nline two');\nEND; -- finished";
+    let query = "SELECT q'[;\n/\n-- text]' AS \"A;\" FROM dual";
+    let with_routine =
+        "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f() FROM dual";
+    let input = format!(
+        "{block}\n/\n{query};\n/\n{with_routine}; -- trailing comment;\n/\n-- trailing line\n/* trailing block */\n/"
+    );
+    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+
+    for expected in [
+        block,
+        query,
+        &format!("{with_routine} -- trailing comment;"),
+    ] {
+        assert_eq!(stream.next_statement().unwrap().as_deref(), Some(expected));
+    }
+    assert_eq!(stream.next_statement().unwrap(), None);
+}
+
+#[test]
+fn finishing_a_statement_reuses_its_buffer() {
+    let mut stream = SqlStatementStream::new(Cursor::new(b""));
+    stream.current_statement = "\u{2003} SELECT 'é'; \n".to_owned();
+    let old_buffer = stream.current_statement.as_ptr();
+
+    let statement = stream.finish_statement().unwrap();
+    assert_eq!(statement, "SELECT 'é';");
+    assert_eq!(statement.as_ptr(), old_buffer);
+}
+
+#[test]
+fn bounds_the_entire_oracle_unit_even_with_inner_semicolons() {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),
+        ..Default::default()
+    };
+    let input = "BEGIN\n NULL;\n NULL;\nEND;\n/\n";
+    let mut stream =
+        SqlStatementStream::with_limit(Cursor::new(input), 18).with_capabilities(&capabilities);
+    assert!(stream
+        .next_statement()
+        .unwrap_err()
+        .contains("exceeds the 18 byte import limit"));
+}
+
+#[test]
 fn bounds_each_statement_and_line_but_not_the_whole_script() {
     // Each statement is 10 bytes plus a newline; the script is far over the limit.
     let script = "SELECT 01;\n".repeat(50);
