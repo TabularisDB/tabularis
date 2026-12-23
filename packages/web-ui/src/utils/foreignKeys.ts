@@ -68,6 +68,14 @@ export function getReferencedSchema(
     return fk.ref_schema || sourceSchema || undefined;
 }
 
+/** Whether the FK points to a table outside the source table's schema or database. */
+export function isCrossSchemaForeignKey(
+    fk: Pick<ForeignKey, 'ref_schema'>,
+    sourceSchema?: string | null,
+): boolean {
+    return !!fk.ref_schema && fk.ref_schema !== sourceSchema;
+}
+
 /**
  * Text for the column header tooltip: `schema.table.column`, with the schema
  * only when the driver reports one, followed by the constraint name.
