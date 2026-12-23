@@ -18,7 +18,8 @@ use std::time::Duration;
 const CHILD_ENV: &str = "TABULARIS_MCP_OBJECT_BROWSER_TEST_CHILD";
 /// PostgreSQL dialect, with everything but materialized views.
 const WAREHOUSE: &str = "test-mcp-browse-warehouse";
-/// Neither schemas nor views nor routines.
+/// Neither schemas nor views nor routines. Its tables are named after the
+/// database it is asked for.
 const FLAT: &str = "test-mcp-browse-flat";
 const DEFINITION: &str = "SELECT secret_logic";
 
@@ -56,7 +57,13 @@ async fn register_plugins() {
     manifest.id = FLAT.to_string();
     register_driver(test_driver_with_manifest(manifest, |rpc| {
         match rpc.method.as_str() {
-            "get_tables" => Ok(json!([])),
+            "get_tables" => Ok(match rpc.params["params"]["database"].as_str() {
+                Some("app") => json!([]),
+                database => json!([
+                    { "name": format!("{}_a", database.unwrap_or("none")) },
+                    { "name": format!("{}_b", database.unwrap_or("none")) }
+                ]),
+            }),
             method => Err(format!("unexpected method {method}")),
         }
     }))
@@ -69,7 +76,7 @@ fn write(file: &str, content: &Value) {
     std::fs::write(paths::get_app_config_dir().join(file), content.to_string()).unwrap();
 }
 
-fn save_connections() {
+fn save_connections(flat_databases: &[&str]) {
     let sqlite = paths::get_app_config_dir().join("shop.sqlite");
     let multiple = DatabaseSelection::Multiple(vec!["app".into(), "archive".into()]);
     let connections: Vec<Value> = [
@@ -81,6 +88,11 @@ fn save_connections() {
             DatabaseSelection::Single(sqlite.to_str().unwrap().into()),
         ),
         ("mysql", "mysql", multiple),
+        (
+            "flat-multiple",
+            FLAT,
+            DatabaseSelection::Multiple(flat_databases.iter().map(|d| d.to_string()).collect()),
+        ),
     ]
     .into_iter()
     .map(|(id, driver, database)| {
@@ -105,7 +117,7 @@ fn save_connections() {
 async fn isolated(test: &str) -> bool {
     if std::env::var_os(CHILD_ENV).is_some() {
         register_plugins().await;
-        save_connections();
+        save_connections(&["sales", "archive"]);
         write("config.json", &json!({}));
         return true;
     }
@@ -404,6 +416,38 @@ async fn a_cursor_does_not_outlive_access_to_the_connection() {
         let (_, message) = call(tool, arguments.clone()).await.unwrap_err();
         assert!(message.contains("Connection not found"), "{message}");
     }
+}
+
+#[tokio::test]
+async fn the_first_selected_database_is_the_default() {
+    if !isolated("the_first_selected_database_is_the_default").await {
+        return;
+    }
+    let mut arguments =
+        json!({ "connection_id": "flat-multiple", "kind": "table", "page_size": 1 });
+    let first = read(OBJECTS_TOOL, arguments.clone()).await;
+    assert_eq!(names(&first), ["sales_a"]);
+
+    // Naming the default database continues the same list.
+    arguments["cursor"] = first["next_cursor"].clone();
+    assert_eq!(
+        names(&read(OBJECTS_TOOL, arguments.clone()).await),
+        ["sales_b"]
+    );
+    arguments["database"] = json!("sales");
+    assert_eq!(
+        names(&read(OBJECTS_TOOL, arguments.clone()).await),
+        ["sales_b"]
+    );
+    arguments["database"] = json!("archive");
+    refused(OBJECTS_TOOL, arguments.clone(), "another list").await;
+
+    // Another database becomes the default between two pages.
+    save_connections(&["archive", "sales"]);
+    arguments["database"] = Value::Null;
+    refused(OBJECTS_TOOL, arguments.clone(), "another list").await;
+    arguments["cursor"] = Value::Null;
+    assert_eq!(names(&read(OBJECTS_TOOL, arguments).await), ["archive_a"]);
 }
 
 #[tokio::test]

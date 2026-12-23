@@ -7,15 +7,20 @@
 
 use super::output::ToolOutputFormat;
 use super::protocol::{JsonRpcError, Tool};
-use super::{output_format_schema, resolve_db_driver, tool_result, CallAudit};
+use super::{
+    find_connection, output_format_schema, resolve_loaded_db_driver, tool_result, CallAudit,
+};
 use crate::application::object_catalog::{
     self, CatalogError, CatalogPage, ObjectKey, ObjectKind, Position,
 };
 use crate::config::AppConfig;
+use crate::drivers::driver_trait::DatabaseDriver;
+use crate::models::{ConnectionParams, DatabaseSelection, SavedConnection};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
@@ -30,7 +35,9 @@ const MAX_PAGE_SIZE: usize = 500;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Scope {
     connection: String,
-    database: Option<String>,
+    /// The database that was read, also when the client left it out: another
+    /// one can become the default between two pages.
+    database: String,
     schema: Option<String>,
     /// `None` for the list of schemas.
     kind: Option<ObjectKind>,
@@ -102,6 +109,24 @@ impl Paging {
     }
 }
 
+/// [`super::resolve_db_driver`], with the first selected database made explicit
+/// when the client names none. A plugin without schemas would otherwise get
+/// the whole selection, and may read none of it.
+async fn resolve_browsed_driver(
+    conn_id: &str,
+    database: Option<&str>,
+    config: &AppConfig,
+) -> Result<(SavedConnection, ConnectionParams, Arc<dyn DatabaseDriver>), JsonRpcError> {
+    let mut conn = find_connection(conn_id)?;
+    if database.is_none() {
+        if let DatabaseSelection::Multiple(selected) = &conn.params.database {
+            let first = selected.first().cloned().unwrap_or_default();
+            conn.params.database = DatabaseSelection::Single(first);
+        }
+    }
+    resolve_loaded_db_driver(conn, conn_id, database, config).await
+}
+
 pub(super) async fn tool_list_schemas(
     args: &Map<String, Value>,
     config: &AppConfig,
@@ -114,7 +139,7 @@ pub(super) async fn tool_list_schemas(
     audit.database = database.map(str::to_string);
     let paging = Paging::from_arguments(args)?;
 
-    let (conn, params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    let (conn, params, driver) = resolve_browsed_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let keys = object_catalog::list_schemas(driver.as_ref(), &params)
@@ -122,7 +147,7 @@ pub(super) async fn tool_list_schemas(
         .map_err(catalog_error)?;
     let scope = Scope {
         connection: conn.id,
-        database: database.map(str::to_string),
+        database: params.database.primary().to_string(),
         schema: None,
         kind: None,
     };
@@ -174,7 +199,7 @@ pub(super) async fn tool_list_objects(
     let requested_schema = string_argument(args, "schema")?;
     let paging = Paging::from_arguments(args)?;
 
-    let (conn, params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    let (conn, params, driver) = resolve_browsed_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let capabilities = &driver.manifest().capabilities;
@@ -192,7 +217,7 @@ pub(super) async fn tool_list_objects(
         })?;
     let scope = Scope {
         connection: conn.id,
-        database: database.map(str::to_string),
+        database: params.database.primary().to_string(),
         schema: schema.clone(),
         kind: Some(kind),
     };
