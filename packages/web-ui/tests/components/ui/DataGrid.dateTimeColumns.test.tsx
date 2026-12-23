@@ -481,6 +481,57 @@ describe('DataGrid date/time columns (#693)', () => {
     });
 });
 
+describe('date/time columns with repeated names (#693)', () => {
+    afterEach(() => resetDateTimeColumns());
+
+    const rows: unknown[][] = [[createdAt, updatedAt]];
+
+    // Keeps the set in the store, like the editor does.
+    function StoredGrid({cols, columnOrder}: {cols: string[]; columnOrder?: ColumnOrder}) {
+        const {dateTime, setDateTime} = useDateTimeColumns('tab-1', cols);
+        return (
+            <OrderedDataGrid
+                columns={cols}
+                data={rows}
+                columnOrder={columnOrder}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+                dateTimeColumns={dateTime}
+                onDateTimeColumnsChange={setDateTime}
+            />
+        );
+    }
+    const raw = ['id', 'id'];
+    const labelled = ['id', 'id (2)'];
+
+    it('changes only the second column, before and after the labels load', () => {
+        const {container, rerender} = render(<StoredGrid cols={raw} />);
+        fireEvent.contextMenu(headerOf(container, 1));
+        fireEvent.click(toggleItem()!);
+        const updatedText = '2024-01-15 11:30:45';
+        expect(cellAt(container, 0, 0).textContent).toBe(String(createdAt));
+        expect(cellAt(container, 0, 1).textContent).toBe(updatedText);
+
+        rerender(<StoredGrid cols={labelled} />);
+        expect(cellAt(container, 0, 0).textContent).toBe(String(createdAt));
+        expect(cellAt(container, 0, 1).textContent).toBe(updatedText);
+    });
+
+    it('keeps the choice on a moved column', () => {
+        const {container, rerender} = render(<StoredGrid cols={raw} columnOrder={[1, 0]} />);
+        // Screen position 1 is the first result column.
+        fireEvent.contextMenu(headerOf(container, 1));
+        fireEvent.click(toggleItem()!);
+        expect(cellAt(container, 0, 0).textContent).toBe(String(updatedAt));
+        expect(cellAt(container, 0, 1).textContent).toBe(createdText);
+
+        rerender(<StoredGrid cols={labelled} columnOrder={[1, 0]} />);
+        expect(cellAt(container, 0, 0).textContent).toBe(String(updatedAt));
+        expect(cellAt(container, 0, 1).textContent).toBe(createdText);
+    });
+});
+
 describe('useDateTimeColumns (#693)', () => {
     afterEach(() => resetDateTimeColumns());
 

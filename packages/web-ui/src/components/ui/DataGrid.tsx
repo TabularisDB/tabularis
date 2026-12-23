@@ -211,6 +211,7 @@ import {
     visibleColumnsInRange,
     withoutHiddenColumns,
 } from '@/utils/hiddenColumns';
+import {uniqueColumnLabels} from '@/utils/columnEditability';
 import type {PendingInsertion, TableColumn, ForeignKey} from '@/types/editor';
 import type {ResultCommands} from '@/types/commands';
 import {MemoRow, type EditorOpenReason, type RowCtx} from './DataGridRow';
@@ -399,10 +400,16 @@ interface DataGridProps {
      */
     onMoveColumnTo?: (colIndex: number, position: number) => void;
     /**
-     * Names of the integer columns shown as date/time (#693).
+     * Labels of the integer columns shown as date/time (#693).
      * Display only: editing, copy, export and filters keep the raw integer.
      */
     dateTimeColumns?: ReadonlySet<string>;
+    /**
+     * Unique label of each column in `columns`, which `dateTimeColumns` uses.
+     * Needed only when `columns` is not in result order: repeated names are
+     * numbered in result order. Made from `columns` by default.
+     */
+    columnLabels?: readonly string[];
     /** Changes the date/time columns. The header menu offers the toggle only with it. */
     onDateTimeColumnsChange?: (dateTime: ReadonlySet<string>) => void;
     /**
@@ -573,6 +580,7 @@ export const DataGrid = React.memo(function DataGrid({
     onResetColumnOrder,
     onMoveColumnTo,
     dateTimeColumns = NO_DATE_TIME_COLUMNS,
+    columnLabels: columnLabelsProp,
     onDateTimeColumnsChange,
     transposed = false,
     conditionalFormatting = false,
@@ -640,6 +648,20 @@ export const DataGrid = React.memo(function DataGrid({
     // Hidden columns (#1299) are a view over the result: `colIndex` keeps
     // pointing into `columns` everywhere, and only rendering, navigation,
     // selection, paste and selection copy/export skip the hidden ones.
+    // Repeated names such as `id`, `id` have one label each, so the date/time
+    // toggle changes one column only (#693).
+    const columnLabels = useMemo(
+        () => columnLabelsProp ?? uniqueColumnLabels(columns),
+        [columnLabelsProp, columns],
+    );
+    const dateTimeColIndices = useMemo<ReadonlySet<number>>(() => {
+        const indices = new Set<number>();
+        if (dateTimeColumns.size === 0) return indices;
+        columnLabels.forEach((label, index) => {
+            if (dateTimeColumns.has(label)) indices.add(index);
+        });
+        return indices;
+    }, [dateTimeColumns, columnLabels]);
     const {hiddenColIndices, visibleColIndices} = useMemo(() => {
         const hidden = hiddenColumnsProp ?? NO_HIDDEN_COLUMNS;
         const visible = getVisibleColumnIndices(columns.length, hidden);
@@ -2930,7 +2952,7 @@ export const DataGrid = React.memo(function DataGrid({
                 : FIT_COLUMN_PADDING;
             const colType = columnTypeMap?.get(colName);
             const colLength = columnLengthMap?.get(colName);
-            const asDateTime = dateTimeColumns.has(colName);
+            const asDateTime = dateTimeColIndices.has(colIndex);
             const textWidths = mergedRows.map((row) => {
                 const value = row.rowData[colIndex];
                 const text =
@@ -2962,7 +2984,7 @@ export const DataGrid = React.memo(function DataGrid({
             resizeColumn,
             renderedWidthIndices,
             nullLabel,
-            dateTimeColumns,
+            dateTimeColIndices,
         ],
     );
     // Don't let the full-width table distribute extra space across locked
@@ -5511,7 +5533,7 @@ export const DataGrid = React.memo(function DataGrid({
             frozenOffsets,
             frozenBoundaryColIndex,
             visibleColIndices,
-            dateTimeColumns,
+            dateTimeColIndices,
         }),
         [
             booleanTypeMap,
@@ -5567,7 +5589,7 @@ export const DataGrid = React.memo(function DataGrid({
             frozenOffsets,
             frozenBoundaryColIndex,
             visibleColIndices,
-            dateTimeColumns,
+            dateTimeColIndices,
         ],
     );
 
@@ -5812,7 +5834,7 @@ export const DataGrid = React.memo(function DataGrid({
         if (!onDateTimeColumnsChange) return [];
         const colName = columns[colIndex];
         if (colName === undefined) return [];
-        const checked = dateTimeColumns.has(colName);
+        const checked = dateTimeColIndices.has(colIndex);
         const colType = columnTypeMap?.get(colName);
         const isInteger = colType
             ? isIntegerColumnType(colType)
@@ -5824,7 +5846,9 @@ export const DataGrid = React.memo(function DataGrid({
                 icon: Clock,
                 checked,
                 action: () => {
-                    onDateTimeColumnsChange(toggleSetValue(dateTimeColumns, colName));
+                    onDateTimeColumnsChange(
+                        toggleSetValue(dateTimeColumns, columnLabels[colIndex]),
+                    );
                     close();
                 },
             },

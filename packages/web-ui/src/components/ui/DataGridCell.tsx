@@ -281,7 +281,7 @@ export function DataGridCell({
 
     // An integer column shown as date/time (#693) renders the date and keeps
     // the raw integer in the tooltip. Null and non-integer values fall through.
-    const dateTimeText = ctx.dateTimeColumns.has(colName)
+    const dateTimeText = ctx.dateTimeColIndices.has(colIndex)
         ? formatEpochDateTime(displayValue)
         : null;
     // Format once and reuse for both the title tooltip and

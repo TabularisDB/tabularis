@@ -3,7 +3,7 @@ import {resultEntryIdPrefix} from '@/utils/multiResult';
 import {getColumnSetKey} from '@/utils/hiddenColumns';
 import {uniqueColumnLabels} from '@/utils/columnEditability';
 
-/** Names of integer columns shown as date/time, tied to the column list they were set in. */
+/** Unique labels of integer columns shown as date/time, tied to the column list they were set in. */
 interface DateTimeColumnsState {
     columnSetKey: string;
     names: readonly string[];
@@ -18,7 +18,8 @@ const states = new Map<string, DateTimeColumnsState>();
 const listeners = new Set<() => void>();
 
 // A join result gets unique labels (`id`, `id (2)`) after its tables are read.
-// The key uses those labels from the start, so the choice survives that load.
+// The key and the names use those labels from the start, so the choice survives
+// that load.
 const columnListKey = (columns: string[]) => getColumnSetKey(uniqueColumnLabels(columns));
 
 function subscribe(listener: () => void) {
@@ -54,8 +55,8 @@ export function resetDateTimeColumns() {
 
 /**
  * Integer columns of one result shown as date/time (#693), identified by
- * `key` (a tab or result entry id). They are keyed by column name so a
- * moved column keeps its state, and apply while the result has the same
+ * `key` (a tab or result entry id). They are keyed by unique
+ * column label, so repeated names stay apart and a moved column keeps its state, and apply while the result has the same
  * columns. A null key shows none and ignores writes.
  */
 export function useDateTimeColumns(key: string | null, columns: string[]) {
@@ -66,7 +67,7 @@ export function useDateTimeColumns(key: string | null, columns: string[]) {
         if (!state || state.columnSetKey !== columnListKey(columns)) {
             return NO_DATE_TIME_COLUMNS;
         }
-        const columnSet = new Set(columns);
+        const columnSet = new Set(uniqueColumnLabels(columns));
         const names = state.names.filter((name) => columnSet.has(name));
         return names.length > 0 ? new Set(names) : NO_DATE_TIME_COLUMNS;
     }, [state, columns]);
