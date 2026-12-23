@@ -3168,6 +3168,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             pagination: {...latest.result.pagination, total_rows: total},
                         },
                     });
+                } catch (error) {
+                    showAlert(t('editor.rowCountFailed', {error: toErrorMessage(error)}), {
+                        kind: 'error',
+                    });
                 } finally {
                     if (!isDetached) setIsCountLoading(false);
                     if (tab.type === 'table') schedule.complete();
@@ -3186,6 +3190,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             updateTab,
             client,
             getAutoRefreshSchedule,
+            showAlert,
+            t,
         ],
     );
 

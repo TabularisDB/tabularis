@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
     guard: vi.fn().mockResolvedValue(true),
     noop: vi.fn(),
+    showAlert: vi.fn(),
     addHistory: vi.fn(),
     batchEvents: [] as Array<(payload: unknown) => void>,
     location: {state: null, pathname: '/editor', key: 'test'},
@@ -69,7 +70,9 @@ const mocks = vi.hoisted(() => ({
     driver: 'postgres',
     drivers: [{id: 'postgres', is_builtin: true}] as {id: string; is_builtin?: boolean}[],
     t: (key: string, options?: Record<string, unknown>) =>
-        key === 'toolbar.autoRefresh.failed' ? String(options?.error) : key,
+        key === 'toolbar.autoRefresh.failed' || key === 'editor.rowCountFailed'
+            ? String(options?.error)
+            : key,
     notify: vi.fn().mockResolvedValue(undefined),
     sqlOnChange: new Map<string, (value: string) => void>(),
 }));
@@ -113,7 +116,7 @@ vi.mock('@/hooks/useQueryHistory', () => ({
 vi.mock('@/hooks/useKeybindings', () => ({
     useKeybindings: () => ({matchesShortcut: mocks.noop, isMac: false}),
 }));
-vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.noop})}));
+vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.showAlert})}));
 vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: mocks.noop})}));
 vi.mock('@/hooks/useProductionGuard', () => ({useProductionGuard: () => mocks.guard}));
 vi.mock('@/hooks/useQueryGuards', () => ({
@@ -642,6 +645,30 @@ describe('statement run buttons in the editor', () => {
         });
         await answer(pending, 'COUNT SELECT 2 AS b', 7 as unknown as QueryResult);
         expect(latestTabs[0].result?.pagination?.total_rows).toBe(7);
+    });
+
+    it('shows the error when the row count fails', async () => {
+        const pending = deferQueries();
+        const answerQuery = vi.mocked(invoke).getMockImplementation()!;
+        vi.mocked(invoke).mockImplementation((command, args) =>
+            command === 'count_query'
+                ? Promise.reject('You have an error in your SQL syntax')
+                : answerQuery(command, args),
+        );
+        mocks.showAlert.mockClear();
+        render(<Harness initialTabs={[consoleTab()]} />);
+        await runStatement('SELECT 1 AS a -- note');
+        await answer(pending, 'SELECT 1 AS a -- note', pageResult('a'));
+
+        await act(async () => {
+            screen.getByTitle('editor.loadRowCount').click();
+        });
+
+        expect(mocks.showAlert).toHaveBeenCalledWith('You have an error in your SQL syntax', {
+            kind: 'error',
+        });
+        expect(latestTabs[0].result?.pagination?.total_rows).toBeNull();
+        expect(screen.getByTitle('editor.loadRowCount')).toBeEnabled();
     });
 
     it('counts and exports the statement that produced the result, not the whole script', async () => {

@@ -1596,3 +1596,34 @@ async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
         .unwrap();
     }
 }
+
+#[tokio::test]
+async fn count_query_counts_queries_ending_in_a_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE t (id INTEGER)").await.unwrap();
+    run(&runtime, "INSERT INTO t VALUES (1), (2), (3)")
+        .await
+        .unwrap();
+
+    for query in [
+        "SELECT * FROM t -- newest first",
+        "SELECT * FROM t -- note (a)",
+        "SELECT * FROM t /* newest ) */",
+        "SELECT * FROM t;",
+        "WITH r AS (\n  SELECT * FROM t -- all\n)\nSELECT * FROM r --x",
+    ] {
+        let count = count_query(
+            &runtime,
+            None,
+            "conn-1".into(),
+            query.into(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{query:?}: {error}"));
+        assert_eq!(count, 3, "{query:?}");
+    }
+}
