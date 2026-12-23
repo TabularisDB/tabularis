@@ -234,12 +234,16 @@ describe('SqlEditorWrapper', () => {
             {wrapper},
         );
         const {addAction, addCommand, onDidDispose} = mountCapturedEditor();
-        const bindings = [1 | 64, 1 | 2 | 64];
+        const bindings = [
+            {binding: 1 | 64, label: 'sidebar.runQuery'},
+            {binding: 1 | 2 | 64, label: 'editor.runAll'},
+        ];
         const actions = addAction.mock.calls.map(([action]) => action);
-        const indices = bindings.map((binding) => {
+        const indices = bindings.map(({binding, label}) => {
             expect(addCommand.mock.calls.some(([key]) => key === binding)).toBe(false);
             const index = actions.findIndex((action) => action.keybindings?.includes(binding));
             expect(index).toBeGreaterThanOrEqual(0);
+            expect(actions[index].label).toBe(label);
             actions[index].run();
             return index;
         });

@@ -757,13 +757,13 @@ const SqlEditorInternal = ({
         // across editors, even after the registering editor has been closed.
         const runAction = editor.addAction({
             id: 'tabularis.runQuery',
-            label: 'Run Query',
+            label: t('sidebar.runQuery'),
             keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
             run: () => onRunRef.current(),
         });
         const runAllAction = editor.addAction({
             id: 'tabularis.runAll',
-            label: 'Run All',
+            label: t('editor.runAll'),
             keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter],
             run: () => onRunAllRef.current?.(),
         });
