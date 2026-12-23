@@ -486,6 +486,23 @@ describe('sqlGenerator utils', () => {
             expect(result[0]).toContain('`user_profile_id`');
             expect(result[0]).toContain('`user_profiles`');
         });
+
+        it('qualifies a table referenced in another schema or database', () => {
+            const fk: ForeignKey = {
+                name: 'fk_crm_customer',
+                column_name: 'crm_customer_id',
+                ref_table: 'customers',
+                ref_column: 'id',
+                ref_schema: 'crm',
+            };
+            expect(generateForeignKeyConstraints([fk], '`', 'shop')[0]).toContain(
+                'REFERENCES `crm`.`customers` (`id`)',
+            );
+            expect(generateForeignKeyConstraints([fk], '`')[0]).toContain('`crm`.`customers`');
+            expect(generateForeignKeyConstraints([fk], '"', 'crm')[0]).toContain(
+                'REFERENCES "customers" ("id")',
+            );
+        });
     });
 
     describe('generateIndexStatements', () => {
@@ -716,6 +733,20 @@ describe('sqlGenerator utils', () => {
                 default_value: null,
             },
         ];
+
+        it("qualifies foreign keys to another schema than the table's", () => {
+            const fk: ForeignKey = {
+                name: 'bills_cat_fk',
+                column_name: 'name',
+                ref_table: 'cats',
+                ref_column: 'name',
+                ref_schema: 'public',
+            };
+            const sql = (schema: string) =>
+                generateCreateTableSQL('bills', columns, [fk], [], 'postgres', null, schema);
+            expect(sql('billing')).toContain('REFERENCES "public"."cats" ("name")');
+            expect(sql('public')).toContain('REFERENCES "cats" ("name")');
+        });
 
         it('should generate complete CREATE TABLE for MySQL', () => {
             const result = generateCreateTableSQL('users', columns, [], [], 'mysql');

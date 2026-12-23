@@ -508,6 +508,27 @@ fn saves_all_grid_preferences_and_preserves_them_on_partial_updates() {
 }
 
 #[test]
+fn christmas_mode_opt_out_survives_partial_config_updates() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    assert_eq!(load_config(&runtime).christmas_mode, None);
+    save_config(
+        &runtime,
+        serde_json::from_value(serde_json::json!({"christmasMode": false})).unwrap(),
+    )
+    .unwrap();
+    save_config(
+        &runtime,
+        AppConfig {
+            language: Some("it".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(load_config(&runtime).christmas_mode, Some(false));
+}
+
+#[test]
 fn database_backup_plan_survives_unrelated_config_updates() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime(temp.path());
