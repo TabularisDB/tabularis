@@ -29,6 +29,7 @@ mod cooldown;
 mod database_scope;
 pub mod install;
 mod keychain;
+mod object_browser;
 mod open_in_editor;
 mod output;
 pub mod preflight;
@@ -995,6 +996,7 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
         },
     ];
     tools.extend(background_queries::tools(default_output_format));
+    tools.extend(object_browser::tools(default_output_format));
     tools.extend(result_pages::tools(default_output_format));
     // Without the desktop app there is nothing to open the query in.
     if cfg!(feature = "desktop") {
@@ -1127,6 +1129,16 @@ async fn dispatch_tool(
             let args = require_args(args)?;
             let format = requested_output_format(Some(args), config)?;
             tool_list_tables(args, config, audit, format).await
+        }
+        object_browser::SCHEMAS_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            object_browser::tool_list_schemas(args, config, audit, format).await
+        }
+        object_browser::OBJECTS_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            object_browser::tool_list_objects(args, config, audit, format).await
         }
         "describe_table" => {
             let args = require_args(args)?;
