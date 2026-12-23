@@ -91,6 +91,9 @@ struct State<S, R> {
     /// Tickets that still exist. A job that ended may have work left to do.
     tickets: usize,
     closing: bool,
+    /// A driver was asked to stop and didn't confirm it. Kept apart from the
+    /// jobs, which are dropped: the request may not have been sent yet.
+    unconfirmed: bool,
 }
 
 struct Shared<S, R> {
@@ -115,6 +118,7 @@ impl<S: Clone, R: Clone> QueryJobs<S, R> {
                     jobs: Vec::new(),
                     tickets: 0,
                     closing: false,
+                    unconfirmed: false,
                 }),
                 changed: watch::Sender::new(()),
                 abandon: TransactionalCancelSignal::new(),
@@ -205,7 +209,7 @@ impl<S: Clone, R: Clone> QueryJobs<S, R> {
     /// Asks every job to stop and waits for their tasks. Only for the end of
     /// the process: jobs that take longer than `within` are given up, and
     /// get `last_words` to record that. `true` if no job had to be given up
-    /// and all confirmed that they stopped.
+    /// and every stop was confirmed, also those from before this call.
     pub async fn stop_all(&self, within: Duration, last_words: Duration) -> bool {
         self.shared.lock().closing = true;
         self.stop_active(false);
@@ -217,9 +221,7 @@ impl<S: Clone, R: Clone> QueryJobs<S, R> {
             .wait_until(last_words, |state| state.tickets == 0)
             .await;
         let state = self.shared.lock();
-        state.jobs.iter().all(|job| {
-            job.ended.is_some() && !matches!(job.view.state, JobState::CancelUnconfirmed(_))
-        })
+        !state.unconfirmed && state.jobs.iter().all(|job| job.ended.is_some())
     }
 }
 
@@ -315,6 +317,7 @@ impl<S: Clone, R: Clone> JobTicket<S, R> {
         keep: impl FnOnce(T) -> R,
     ) -> JobState<R> {
         let mut state = self.shared.lock();
+        state.unconfirmed |= matches!(outcome, Ok(Cancellable::Unconfirmed(_)));
         let Some(job) = state.find(self.id).filter(|job| job.ended.is_none()) else {
             return JobState::Failed("The job is gone".to_string());
         };

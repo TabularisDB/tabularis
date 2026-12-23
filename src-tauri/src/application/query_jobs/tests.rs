@@ -273,6 +273,31 @@ async fn stopping_waits_for_tasks_to_say_what_happened() {
 }
 
 #[tokio::test]
+async fn stopping_remembers_a_cancel_that_was_not_confirmed_before() {
+    let run_time = Duration::from_millis(20);
+    for (timed_out, outcome, confirmed) in [
+        (false, Cancellable::Finished(7), true),
+        (false, Cancellable::Stopped, true),
+        (false, unconfirmed(), false),
+        (true, unconfirmed(), false),
+    ] {
+        let jobs: Jobs = QueryJobs::new(JobLimits { run_time, ..LIMITS });
+        let ticket = jobs.start("sales", false).unwrap();
+        if !timed_out {
+            jobs.cancel(ticket.id());
+        }
+        let outcome = supervise(&ticket, async {
+            ticket.cancel_signal().notified().await;
+            Ok(outcome)
+        })
+        .await;
+        ticket.finish(outcome, |rows| rows);
+        drop(ticket);
+        assert_eq!(jobs.stop_all(SOON, SOON).await, confirmed);
+    }
+}
+
+#[tokio::test]
 async fn stopping_gives_up_on_a_driver_that_does_not_answer() {
     let jobs = jobs();
     let ticket = jobs.start("sales", false).unwrap();
