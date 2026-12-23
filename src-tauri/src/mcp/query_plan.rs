@@ -9,6 +9,8 @@ const ESTIMATES_ONLY: &str = "explain_query only returns estimates and never run
 const UNSUPPORTED: &str = "This connection's driver does not support EXPLAIN.";
 /// Visual Explain refuses these connections too (`explain_query_plan`).
 const READ_ONLY_CONNECTION: &str = "explain_query is not available on a read-only connection, like Visual Explain. Use run_query with the database's own EXPLAIN statement.";
+const STARTUP_SCRIPT: &str = "explain_query would skip this connection's startup script, so the plan could differ from what its queries can read. Use run_query with the database's own EXPLAIN statement.";
+const CONNECTION_CHANGED: &str = "The settings of this connection changed while the request was waiting for approval. Ask for the plan again.";
 
 pub(super) async fn tool_explain_query(
     args: &serde_json::Map<String, Value>,
@@ -38,7 +40,11 @@ pub(super) async fn tool_explain_query(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    let (conn, mut params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    let conn = find_connection(conn_id)?;
+    // Copied before resolving, which adds secrets to the saved settings.
+    let saved_params = conn.params.clone();
+    let (conn, mut params, driver) =
+        resolve_loaded_db_driver(conn, conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let capabilities = driver.manifest().capabilities.clone();
@@ -62,6 +68,7 @@ pub(super) async fn tool_explain_query(
     params.read_only = capabilities.read_only_queries
         && (conn.params.mcp_skip_read_only_transaction != Some(true)
             || config::is_connection_readonly(config, &conn.id));
+    ensure_startup_script_runs(&params)?;
     ensure_one_read(driver.as_ref(), &params, &query, audit).await?;
 
     let approval = query_approval(
@@ -91,11 +98,22 @@ pub(super) async fn tool_explain_query(
         // because classifying an edited query can wait for a plugin.
         let reloaded_config = config::load_trusted_config_from_disk().map_err(failed)?;
         connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)?;
-        if find_connection(&conn.id)?.params.read_only {
+        // By id only: another connection may have this id as its name.
+        let saved = load_saved_connections()?
+            .into_iter()
+            .find(|saved| saved.id == conn.id)
+            .ok_or_else(|| connection_not_found_error(conn_id))?;
+        if saved.params.read_only {
             return Err(failed(READ_ONLY_CONNECTION.to_string()));
+        }
+        // The user approved a plan from the connection as it was. Another
+        // database, server or login needs a new request.
+        if saved.params != saved_params {
+            return Err(failed(CONNECTION_CHANGED.to_string()));
         }
         params.read_only |= capabilities.read_only_queries
             && config::is_connection_readonly(&reloaded_config, &conn.id);
+        ensure_startup_script_runs(&params)?;
     }
 
     let output = driver
@@ -123,6 +141,16 @@ fn failed(message: String) -> JsonRpcError {
         message,
         data: None,
     }
+}
+
+/// A read-only session skips the startup script, which can take rights away
+/// (`SET ROLE`) or add tables (`ATTACH`). `run_query` keeps it.
+fn ensure_startup_script_runs(params: &ConnectionParams) -> Result<(), JsonRpcError> {
+    let script = params.startup_script.as_deref().unwrap_or_default();
+    if params.read_only && !script.trim().is_empty() {
+        return Err(failed(STARTUP_SCRIPT.to_string()));
+    }
+    Ok(())
 }
 
 /// Narrower than the approval preview, which also plans writes. As there, the

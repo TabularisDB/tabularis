@@ -326,15 +326,17 @@ pub(super) fn connection_not_found_error(conn_id: &str) -> JsonRpcError {
     }
 }
 
-fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, JsonRpcError> {
+fn load_saved_connections() -> Result<Vec<crate::models::SavedConnection>, JsonRpcError> {
     let config_path = paths::resolve_connections_path(&paths::get_app_config_dir());
-    let connections = persistence::load_connections(&config_path).map_err(|e| JsonRpcError {
+    persistence::load_connections(&config_path).map_err(|e| JsonRpcError {
         code: -32000,
         message: e,
         data: None,
-    })?;
+    })
+}
 
-    connections
+fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, JsonRpcError> {
+    load_saved_connections()?
         .into_iter()
         .find(|c| c.id == conn_id || c.name.eq_ignore_ascii_case(conn_id))
         .ok_or_else(|| connection_not_found_error(conn_id))

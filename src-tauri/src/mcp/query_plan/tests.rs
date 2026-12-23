@@ -16,6 +16,7 @@ const READ: &str = "SELECT * FROM users WHERE id = 42";
 const EDITED: &str = "SELECT id FROM users";
 
 type Calls = Arc<Mutex<Vec<Value>>>;
+type Edit = fn(&mut Vec<Value>);
 
 async fn register_plugin(id: &str, explain: bool, calls: &Calls) {
     let log = calls.clone();
@@ -243,7 +244,18 @@ async fn plans_one_read_and_never_runs_it() {
     client.config.mcp_readonly_default = Some(true);
     let (_, _, calls) = client.ask(ask("opted-out", READ)).await;
     assert_eq!(calls, protected);
+
+    // Those sessions skip the startup script, which may decide what the plan
+    // can see. Without the read-only session the script runs, so a plan is fine.
+    for id in ["scripted", "scripted-opted-out"] {
+        client.assert_refused(ask(id, READ), STARTUP_SCRIPT).await;
+    }
     client.config.mcp_readonly_default = Some(false);
+    client
+        .assert_refused(ask("scripted", READ), STARTUP_SCRIPT)
+        .await;
+    let (_, _, calls) = client.ask(ask("scripted-opted-out", READ)).await;
+    assert_eq!(calls, [json!(["explain_query", READ, false, null])]);
 
     // What the database says is passed on, and nothing else is tried.
     let (denied, _, calls) = client.ask(ask("plans", "SELECT * FROM secrets")).await;
@@ -312,21 +324,70 @@ async fn approvals(client: &mut Client, request: &Value) {
         ])]
     );
     save_settings(json!({}));
+    let user = decide_after("approve", None, |_| {
+        save_settings(json!({ "mcpReadonlyDefault": true }));
+    });
+    let scripted = json!({ "connection_id": "scripted-opted-out", "query": READ });
+    client.assert_refused(scripted, STARTUP_SCRIPT).await;
+    user.await.unwrap();
+    save_settings(json!({}));
 
-    // The connection was saved as read-only while the request was waiting.
+    // The saved connection was changed while the request was waiting.
     let path = paths::get_app_config_dir().join("connections.json");
     let before = std::fs::read_to_string(&path).unwrap();
-    let mut connections: Value = serde_json::from_str(&before).unwrap();
-    connections[0]["params"]["read_only"] = json!(true);
-    let target = path.clone();
-    let user = decide_after("approve", None, move |_| {
-        std::fs::write(target, connections.to_string()).unwrap();
-    });
-    client
-        .assert_refused(request.clone(), READ_ONLY_CONNECTION)
-        .await;
+    let approve_after_edit = |edit: Edit| {
+        let mut connections: Vec<Value> = serde_json::from_str(&before).unwrap();
+        edit(&mut connections);
+        let path = path.clone();
+        decide_after("approve", None, move |_| {
+            std::fs::write(path, json!(connections).to_string()).unwrap();
+        })
+    };
+    let refused_edits: [(Edit, &str); 6] = [
+        // It became read-only, and a writable one listed first took its id as name.
+        (
+            |connections| {
+                let mut other = connections[0].clone();
+                connections[0]["params"]["read_only"] = json!(true);
+                other["id"] = json!("other");
+                connections.insert(0, other);
+            },
+            READ_ONLY_CONNECTION,
+        ),
+        (
+            |connections| drop(connections.remove(0)),
+            "Connection not found: plans",
+        ),
+        // The plan was approved for the connection as it was.
+        (
+            |connections| connections[0]["params"]["database"] = json!("other.sqlite"),
+            CONNECTION_CHANGED,
+        ),
+        (
+            |connections| connections[0]["params"]["host"] = json!("other.example"),
+            CONNECTION_CHANGED,
+        ),
+        (
+            |connections| connections[0]["params"]["username"] = json!("other"),
+            CONNECTION_CHANGED,
+        ),
+        (
+            |connections| connections[0]["params"]["mcp_skip_read_only_transaction"] = json!(true),
+            CONNECTION_CHANGED,
+        ),
+    ];
+    for (edit, message) in refused_edits {
+        let user = approve_after_edit(edit);
+        client.assert_refused(request.clone(), message).await;
+        user.await.unwrap();
+        std::fs::write(&path, &before).unwrap();
+    }
+    // A new name changes nothing about what is read.
+    let user = approve_after_edit(|connections| connections[0]["name"] = json!("renamed"));
+    let (plan, _, _) = client.ask(request.clone()).await;
     user.await.unwrap();
-    std::fs::write(&path, before).unwrap();
+    assert!(plan.is_ok(), "{plan:?}");
+    std::fs::write(&path, &before).unwrap();
 
     // The connection was hidden from MCP while the request was waiting.
     save_settings(json!({ "mcpDisabledConnections": ["plans"] }));
@@ -381,6 +442,8 @@ async fn run_in_isolated_storage() {
         ("schemas", "schemas", false),
         ("protected", "protected", false),
         ("opted-out", "protected", false),
+        ("scripted", "protected", false),
+        ("scripted-opted-out", "protected", false),
         ("no-explain", "no-explain", false),
         ("sqlite", "sqlite", false),
     ]
@@ -393,7 +456,8 @@ async fn run_in_isolated_storage() {
                 driver: driver.to_string(),
                 database: DatabaseSelection::Single(database.to_string_lossy().into_owned()),
                 read_only,
-                mcp_skip_read_only_transaction: (id == "opted-out").then_some(true),
+                mcp_skip_read_only_transaction: id.ends_with("opted-out").then_some(true),
+                startup_script: id.starts_with("scripted").then(|| "SET ROLE x".into()),
                 ..Default::default()
             }
         })
