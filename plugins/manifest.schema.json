@@ -113,7 +113,7 @@
         "routine_debug": {
           "type": "integer",
           "minimum": 1,
-          "description": "Native routine debugger protocol version. Omit when unsupported. Hosts currently support version 1 only. Requires routine_debug RPC; there is no SQL fallback."
+          "description": "Native routine debugger protocol version. Omit when unsupported. Hosts currently support version 1 only. Requires routine_debug RPC; there is no SQL fallback. Connection metadata may disable this capability on hosts that advertise support for the override."
         },
         "triggers": {
           "type": "boolean",

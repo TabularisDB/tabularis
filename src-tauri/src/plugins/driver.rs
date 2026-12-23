@@ -851,8 +851,12 @@ impl DatabaseDriver for RpcDriver {
         }
         let cell = self.metadata_cache.entry(params).await?;
         let metadata = cell.get_or_try_init(|| async {
+            let mut request = json!({ "params": self.with_primary_database(params) });
+            if self.manifest.capabilities.routine_debug.is_some() {
+                request["supported_capability_overrides"] = json!(["routine_debug"]);
+            }
             let overrides = match self.process.call_detailed(
-                "get_connection_metadata", json!({ "params": self.with_primary_database(params) }),
+                "get_connection_metadata", request,
             ).await {
                 Ok(value) => serde_json::from_value::<ConnectionMetadataOverrides>(value)
                     .map_err(|e| format!("Invalid connection metadata: {}", e))?,
