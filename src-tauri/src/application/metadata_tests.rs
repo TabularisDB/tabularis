@@ -87,6 +87,13 @@ fn persists_schema_preferences_per_connection() {
         get_schema_preference(&runtime, "connection-2", None).as_deref(),
         Some("analytics")
     );
+
+    set_schema_preference(&runtime, "connection-1".into(), "   ".into(), None).unwrap();
+    assert_eq!(get_schema_preference(&runtime, "connection-1", None), None);
+    assert_eq!(
+        get_schema_preference(&runtime, "connection-2", None).as_deref(),
+        Some("analytics")
+    );
 }
 
 #[test]
@@ -108,6 +115,21 @@ fn schema_selection_and_preferences_are_scoped_to_database() {
     assert_eq!(
         get_schema_preference(&runtime, "connection", Some("one".into())),
         Some("analytics".into())
+    );
+    assert_eq!(
+        get_schema_preference(&runtime, "connection", Some("two".into())),
+        Some("legacy".into())
+    );
+    set_schema_preference(
+        &runtime,
+        "connection".into(),
+        String::new(),
+        Some("one".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        get_schema_preference(&runtime, "connection", Some("one".into())),
+        None
     );
     assert_eq!(
         get_schema_preference(&runtime, "connection", Some("two".into())),

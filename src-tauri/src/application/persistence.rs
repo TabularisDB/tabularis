@@ -217,10 +217,22 @@ pub fn set_schema_preference(
     schema: String,
 ) -> Result<(), String> {
     update_config(runtime, |config| {
-        config
+        let preferences = config
             .schema_preferences
-            .get_or_insert_with(std::collections::HashMap::new)
-            .insert(connection_id, schema);
+            .get_or_insert_with(std::collections::HashMap::new);
+        // An empty schema clears the default. Manage Databases can drop the
+        // database the connection was still resolving unqualified names against.
+        // A database-scoped key stores a blank instead of disappearing, so the
+        // lookup does not fall back to the legacy connection-level preference.
+        if schema.trim().is_empty() {
+            if connection_id.contains("::") {
+                preferences.insert(connection_id, String::new());
+            } else {
+                preferences.remove(&connection_id);
+            }
+        } else {
+            preferences.insert(connection_id, schema);
+        }
     })
     .map(|_| ())
 }
