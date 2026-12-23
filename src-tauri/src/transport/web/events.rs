@@ -267,6 +267,7 @@ impl WebEventBus {
             | "update-installing"
             | "server://lifecycle"
             | "tabularis://open-data-files"
+            | "tabularis://editor-requests"
             | "team-share-synced"
             | "team-share-locked"
             | "team-share-status" => Some(AuthorizationLevel::LocalAdmin),
