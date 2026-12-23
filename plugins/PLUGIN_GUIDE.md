@@ -2023,6 +2023,12 @@ per-table calls with a database-specific batch query. Return JSON-RPC error
 `-32601` when the method is not implemented; Tabularis then uses the standard
 metadata fallback automatically.
 
+When the user edits existing SQL, Tabularis also describes the tables and views
+that SQL names, even if they are not in the result below. It reads them through
+the standard methods (`get_tables`, `get_views`, `get_materialized_views`,
+`get_schemas`, and the matching column and foreign key methods), according to the
+`views`, `materialized_views` and `schemas` capabilities. Plugins need no change.
+
 **Params:**
 ```json
 {

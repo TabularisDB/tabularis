@@ -1,11 +1,13 @@
-import {useCallback, useState} from 'react';
+import {useCallback, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Sparkles, BookOpen, ChevronUp} from 'lucide-react';
+import {Sparkles, BookOpen, ChevronUp, WandSparkles} from 'lucide-react';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 
 interface AiDropdownButtonProps {
     onGenerate: () => void;
     onExplain: () => void;
+    onEditSelection?: () => void;
+    hasSelection?: boolean;
     disableAll?: boolean;
     disableExplain?: boolean;
     compact?: boolean;
@@ -14,14 +16,20 @@ interface AiDropdownButtonProps {
 export function AiDropdownButton({
     onGenerate,
     onExplain,
+    onEditSelection,
+    hasSelection,
     disableAll,
     disableExplain,
     compact,
 }: AiDropdownButtonProps) {
     const {t} = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
     const close = useCallback(() => setIsOpen(false), []);
-    useEscapeKey(isOpen, close);
+    useEscapeKey(isOpen, () => {
+        close();
+        trigger.current?.focus();
+    });
 
     const iconSize = compact ? 10 : 12;
     const btnClass = compact
@@ -31,6 +39,7 @@ export function AiDropdownButton({
     return (
         <div className="relative">
             <button
+                ref={trigger}
                 type="button"
                 onClick={() => setIsOpen(!isOpen)}
                 disabled={disableAll}
@@ -49,7 +58,7 @@ export function AiDropdownButton({
             {isOpen && (
                 <>
                     <div role="presentation" className="fixed inset-0 z-10" onClick={close} />
-                    <div className="absolute bottom-full mb-1 right-0 z-20 bg-elevated border border-default rounded-lg shadow-lg overflow-hidden min-w-[160px]">
+                    <div className="absolute bottom-full mb-1 right-0 z-20 bg-elevated border border-default rounded-lg shadow-lg overflow-hidden min-w-[160px] [&>button:focus-visible]:outline [&>button:focus-visible]:outline-2 [&>button:focus-visible]:-outline-offset-2 [&>button:focus-visible]:outline-focus pointer-coarse:[&>button]:min-h-touch">
                         <button
                             type="button"
                             onClick={() => {
@@ -61,6 +70,21 @@ export function AiDropdownButton({
                             <Sparkles size={12} className="text-accent-secondary" />
                             {t('ai.generateSql')}
                         </button>
+                        {onEditSelection && (
+                            <button
+                                type="button"
+                                disabled={!hasSelection}
+                                title={hasSelection ? undefined : t('ai.selectSql')}
+                                onClick={() => {
+                                    close();
+                                    onEditSelection();
+                                }}
+                                className="flex items-center gap-2 px-3 py-1.5 text-xs text-secondary enabled:hover:bg-accent-primary/10 enabled:hover:text-primary w-full text-left disabled:opacity-50"
+                            >
+                                <WandSparkles size={12} className="shrink-0 text-accent" />
+                                {t('ai.editSelection')}
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={() => {

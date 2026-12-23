@@ -166,7 +166,7 @@ fn session_ipc_never_contains_credentials_or_host_identity() {
 
 #[test]
 fn inference_uses_required_responses_flags() {
-    let body = request_body("account-model", "user prompt", "instructions");
+    let body = request_body("account-model", "user prompt", "instructions", None);
     assert_eq!(body["store"], false);
     assert_eq!(body["stream"], true);
     assert_eq!(body["model"], "account-model");
@@ -304,6 +304,7 @@ async fn model_requests_and_response_streams_release_session_lock_after_authoriz
                     "model",
                     "prompt",
                     "instructions",
+                    None,
                     async {
                         assert!(super::SESSION_LOCK.try_lock().is_err());
                         Ok("fixture-token".into())
@@ -357,8 +358,37 @@ async fn live_chatgpt_inference_completes() {
         &model,
         "Reply with exactly: OK.",
         "You are testing the Tabularis ChatGPT integration.",
+        None,
     )
     .await
     .expect("ChatGPT inference must reach response.completed.");
     assert!(!text.trim().is_empty());
+}
+
+#[test]
+fn reasoning_levels_round_trip_from_catalog_to_request() {
+    let model: super::inference::ChatGptModel = serde_json::from_value(json!({
+        "slug":"test","display_name":"Test","visibility":"list",
+        "default_reasoning_level":"medium",
+        "supported_reasoning_levels":[{"effort":"medium"},{"effort":"high","description":"More"}]
+    }))
+    .unwrap();
+    let catalog = serde_json::to_value(model).unwrap();
+    assert_eq!(catalog["defaultReasoningLevel"], "medium");
+    assert_eq!(
+        catalog["supportedReasoningLevels"],
+        json!([{"effort":"medium"},{"effort":"high"}])
+    );
+    let req: crate::ai::AiGenerateRequest = serde_json::from_value(json!({
+        "provider":"chatgpt","model":"test","prompt":"edit","schema":"",
+        "reasoningEffort":catalog["supportedReasoningLevels"][1]["effort"]
+    }))
+    .unwrap();
+    let body = request_body(
+        &req.model,
+        &req.prompt,
+        "instructions",
+        req.reasoning_effort.as_deref(),
+    );
+    assert_eq!(body["reasoning"], json!({"effort":"high"}));
 }

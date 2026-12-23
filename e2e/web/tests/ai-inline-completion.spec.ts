@@ -8,6 +8,16 @@ interface InlineTestEditor {
     focus(): void;
     updateOptions(options: {quickSuggestions: boolean; suggestOnTriggerCharacters: boolean}): void;
     trigger(source: string, action: string, payload: unknown): void;
+    setSelection(range: TestRange): void;
+    executeEdits(source: string, edits: Array<{range: TestRange; text: string}>): boolean;
+    pushUndoStop(): boolean;
+}
+
+interface TestRange {
+    startLineNumber: number;
+    startColumn: number;
+    endLineNumber: number;
+    endColumn: number;
 }
 
 declare global {

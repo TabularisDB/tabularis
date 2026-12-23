@@ -82,6 +82,7 @@ pub async fn get_ai_schema_context(
     connection_id: String,
     schema: Option<String>,
     database: Option<String>,
+    references: Option<Vec<crate::ai_schema_context::SchemaReference>>,
 ) -> Result<Value, String> {
     execute(
         &app,
@@ -89,6 +90,7 @@ pub async fn get_ai_schema_context(
             connection_id,
             schema,
             database,
+            references: references.unwrap_or_default(),
         },
     )
     .await

@@ -118,6 +118,9 @@ import {
 import {AiQueryModal} from '@/components/modals/AiQueryModal';
 import {AiExplainModal} from '@/components/modals/AiExplainModal';
 import {AiDropdownButton} from '@/components/ui/AiDropdownButton';
+import {AiSqlEditPanel} from '@/components/ui/AiSqlEditPanel';
+import {useAiPanelDocking} from '@/hooks/useAiPanelDocking';
+import {captureSqlSelection, type SqlSelection} from '@/utils/aiSqlEdit';
 import {VisualExplainModal} from '@/components/modals/VisualExplainModal';
 import {
     Play,
@@ -782,6 +785,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // selection and content change.
     const [runContext, setRunContext] = useState<RunContext>({
         hasSelection: false,
+        hasSingleSelection: false,
         statementCount: 0,
     });
     // The label only distinguishes ≤1 from >1 statements, so bail out of count
@@ -790,6 +794,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleRunContextChange = useCallback((context: RunContext) => {
         setRunContext((previous) =>
             previous.hasSelection === context.hasSelection &&
+            previous.hasSingleSelection === context.hasSingleSelection &&
             previous.statementCount > 1 === context.statementCount > 1
                 ? previous
                 : context,
@@ -1103,6 +1108,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 : undefined,
         [activeTab?.activeResultId, activeTab?.results],
     );
+    const entryChart = useResultChartState(activeResultEntry?.id ?? null);
+    const showResultTabs = useRef<(() => void) | null>(null);
+    const chartSource = activeResultEntry ?? activeTab;
+    const aiChartResult =
+        activeTab &&
+        !pinnedResult?.showing &&
+        !detachedTabIds.has(activeTab.id) &&
+        !chartSource?.error &&
+        !chartSource?.isLoading
+            ? chartSource?.result
+            : null;
     // Export writes what is shown: the pinned copy's rows, never a re-run of its query.
     const pinnedExportResult = useMemo<QueryResult | undefined>(
         () =>
@@ -1145,6 +1161,33 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         selectedDatabases,
         activeSchema,
     );
+
+    const aiEditDatabase = activeTab?.database ?? activeDatabaseName ?? undefined;
+    const aiEditScope =
+        settings.aiEnabled &&
+        activeConnectionId &&
+        activeTab?.type === 'console' &&
+        !activeTab.readOnly &&
+        isEditorOpen
+            ? JSON.stringify([
+                  activeConnectionId,
+                  activeTab.id,
+                  activeTabFlatDatabase ?? aiEditDatabase,
+                  settings.aiProvider,
+                  settings.aiModel,
+              ])
+            : null;
+    const [aiSelection, setAiSelection] = useState<SqlSelection | null>(null);
+    // A selection and its conversation belong to one console, database and provider.
+    // Not to a schema: browsing the Explorer changes the active one, and the next
+    // request reads its context from there.
+    if (aiSelection && aiSelection.scope !== aiEditScope) setAiSelection(null);
+    const editSelectionWithAi = useCallback(() => {
+        if (!aiEditScope || !activeTabId) return;
+        const selection = captureSqlSelection(editorsRef.current[activeTabId], aiEditScope);
+        if (selection) setAiSelection(selection);
+        else showToast(t('ai.selectSql'), {kind: 'info'});
+    }, [activeTabId, aiEditScope, showToast, t]);
 
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
@@ -1369,6 +1412,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const tabScrollRef = useRef<HTMLDivElement>(null);
     // Tabs run along the top by default, or down the left side when set to vertical.
     const verticalTabs = resolveTabLayout(settings.tabLayout) === 'vertical';
+    const dockAiPanel = useAiPanelDocking(editorRootRef, !!aiSelection, verticalTabs);
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -7140,7 +7184,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     return (
         <div
             ref={editorRootRef}
-            className={clsx('relative flex flex-col h-full bg-base', verticalTabs && 'pl-56')}
+            className={clsx(
+                'relative flex flex-col h-full bg-base',
+                verticalTabs && 'pl-56',
+                dockAiPanel && 'pr-96',
+            )}
         >
             {commandPaletteScopeBridge}
             {/* Tab Bar — tinted with the active connection's accent color */}
@@ -8070,6 +8118,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         : undefined
                                 }
                                 onRunContextChange={isActive ? handleRunContextChange : undefined}
+                                onEditSelectionWithAi={
+                                    isActive && aiEditScope ? editSelectionWithAi : undefined
+                                }
                                 onMount={(editor, monaco) =>
                                     handleEditorMount(editor, monaco, tab.id)
                                 }
@@ -8103,6 +8154,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             setIsAiModalOpen(true);
                                         }}
                                         onExplain={() => setIsAiExplainModalOpen(true)}
+                                        onEditSelection={
+                                            isActive && aiEditScope
+                                                ? editSelectionWithAi
+                                                : undefined
+                                        }
+                                        hasSelection={runContext.hasSingleSelection}
                                         disableAll={!activeConnectionId}
                                         disableExplain={!tab.query?.trim()}
                                     />
@@ -8284,6 +8341,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             </div>
                         ) : activeTab.results && activeTab.results.length > 0 ? (
                             <MultiResultPanel
+                                showTabsRef={showResultTabs}
                                 commandTargetRef={dataGridCommandTargetRef}
                                 getInitialScrollTop={(entryId) =>
                                     scrollTopByEntryKeyRef.current.get(`${activeTab.id}:${entryId}`)
@@ -9182,6 +9240,26 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         )
                     }
                     title={t('editor.saveQuery')}
+                />
+            )}
+            {aiSelection && activeConnectionId && (
+                <AiSqlEditPanel
+                    key={aiSelection.id}
+                    selection={aiSelection}
+                    result={aiChartResult}
+                    onShowChart={(config) => {
+                        const chart = activeResultEntry ? entryChart : resultChart;
+                        chart.setConfig(config);
+                        chart.setView('chart');
+                        showResultTabs.current?.();
+                        setIsResultsCollapsed(false);
+                    }}
+                    docked={dockAiPanel}
+                    connectionId={activeConnectionId}
+                    database={aiEditDatabase}
+                    schema={activeTabQuerySchema ?? undefined}
+                    syntax={activeDialect}
+                    onClose={() => setAiSelection(null)}
                 />
             )}
             <AiQueryModal

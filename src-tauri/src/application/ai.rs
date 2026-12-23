@@ -15,6 +15,30 @@ use serde_json::Value;
 use uuid::Uuid;
 
 const AI_KEY_PREFIX: &str = "ai_key:";
+static GENERATIONS: std::sync::LazyLock<crate::ai::requests::Requests> =
+    std::sync::LazyLock::new(Default::default);
+
+pub async fn generate_query(
+    runtime: &RuntimeContext,
+    cache: &CredentialCache,
+    owner: Option<Uuid>,
+    request: AiGenerateRequest,
+    request_id: Option<String>,
+) -> Result<String, String> {
+    let work = crate::ai::generate_query(runtime, cache, request);
+    match request_id {
+        Some(id) => GENERATIONS.run(runtime, owner, id, work).await,
+        None => work.await,
+    }
+}
+
+pub fn cancel_generation(
+    runtime: &RuntimeContext,
+    owner: Option<Uuid>,
+    request_id: String,
+) -> Result<(), String> {
+    GENERATIONS.stop(runtime, owner, request_id)
+}
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +72,13 @@ pub enum AiCommand {
         request_id: String,
     },
     GenerateQuery(AiGenerateRequest),
+    GenerateCancellable {
+        request: AiGenerateRequest,
+        request_id: String,
+    },
+    CancelGeneration {
+        request_id: String,
+    },
     ExplainQuery(AiExplainRequest),
     AnalyzeExplainPlan(AiExplainRequest),
     AnalyzeCrashReport(AiExplainRequest),
@@ -58,6 +89,7 @@ pub enum AiCommand {
         connection_id: String,
         schema: Option<String>,
         database: Option<String>,
+        references: Vec<crate::ai_schema_context::SchemaReference>,
     },
     GetActivity {
         filter: Option<EventFilter>,
@@ -132,8 +164,32 @@ pub async fn execute(
             crate::ai::inline::cancel(runtime, web_session_id, request_id)?;
             Ok(Value::Null)
         }
-        AiCommand::GenerateQuery(request) => {
-            json(crate::ai::generate_query(runtime, &state.credential_cache, request).await?)
+        AiCommand::GenerateQuery(request) => json(
+            generate_query(
+                runtime,
+                &state.credential_cache,
+                web_session_id,
+                request,
+                None,
+            )
+            .await?,
+        ),
+        AiCommand::GenerateCancellable {
+            request,
+            request_id,
+        } => json(
+            generate_query(
+                runtime,
+                &state.credential_cache,
+                web_session_id,
+                request,
+                Some(request_id),
+            )
+            .await?,
+        ),
+        AiCommand::CancelGeneration { request_id } => {
+            cancel_generation(runtime, web_session_id, request_id)?;
+            Ok(Value::Null)
         }
         AiCommand::ExplainQuery(request) => {
             json(crate::ai::explain_query(runtime, &state.credential_cache, request).await?)
@@ -158,6 +214,7 @@ pub async fn execute(
             connection_id,
             schema,
             database,
+            references,
         } => json(
             crate::application::metadata::get_ai_schema_context(
                 runtime,
@@ -165,6 +222,7 @@ pub async fn execute(
                 &connection_id,
                 schema,
                 database,
+                &references,
             )
             .await?,
         ),

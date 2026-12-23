@@ -337,7 +337,8 @@ impl ApplicationApi for FixtureApplication {
             crate::application::ai::AiCommand::GetModels { .. } => {
                 serde_json::json!({"openai": ["gpt-contract"]})
             }
-            crate::application::ai::AiCommand::GenerateQuery(_) => {
+            crate::application::ai::AiCommand::GenerateQuery(_)
+            | crate::application::ai::AiCommand::GenerateCancellable { .. } => {
                 serde_json::json!("SELECT 1")
             }
             crate::application::ai::AiCommand::GetActivity { .. }
@@ -834,6 +835,7 @@ fn registers_ai_commands_with_explicit_authorization() {
         "get_ai_models",
         "get_ai_providers",
         "generate_ai_query",
+        "cancel_ai_generation",
         "explain_ai_query",
         "analyze_ai_explain_plan",
         "analyze_ai_crash_report",
@@ -1815,7 +1817,15 @@ async fn routes_ai_commands_through_the_shared_application_api() {
             serde_json::json!({"provider": "openai"}),
         ),
         ("get_ai_models", serde_json::json!({"forceRefresh": false})),
-        ("generate_ai_query", generate),
+        ("generate_ai_query", generate.clone()),
+        (
+            "generate_ai_query",
+            serde_json::json!({"req": generate["req"], "requestId": "edit-1"}),
+        ),
+        (
+            "cancel_ai_generation",
+            serde_json::json!({"requestId": "edit-1"}),
+        ),
         (
             "complete_ai_inline",
             serde_json::json!({"req": {

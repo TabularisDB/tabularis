@@ -1,3 +1,4 @@
+import remarkGfm from 'remark-gfm';
 import Markdown, {type Components} from 'react-markdown';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 
@@ -16,6 +17,15 @@ function safeUrl(url: string): string {
 export function AiMarkdown({text}: {text: string}) {
     const platform = usePlatformCapabilities();
     const components: Components = {
+        table: ({children}) => (
+            <div className="my-2 overflow-x-auto">
+                <table className="border-collapse text-left text-sm">{children}</table>
+            </div>
+        ),
+        th: ({children}) => (
+            <th className="border border-default px-2 py-1 font-semibold">{children}</th>
+        ),
+        td: ({children}) => <td className="border border-default px-2 py-1">{children}</td>,
         p: ({children}) => <p className="my-1.5 whitespace-pre-line">{children}</p>,
         h1: ({children}) => (
             <h4 className="mt-3 mb-1 text-sm font-semibold text-primary">{children}</h4>
@@ -80,7 +90,12 @@ export function AiMarkdown({text}: {text: string}) {
     };
 
     return (
-        <Markdown skipHtml urlTransform={safeUrl} components={components}>
+        <Markdown
+            remarkPlugins={[remarkGfm]}
+            skipHtml
+            urlTransform={safeUrl}
+            components={components}
+        >
             {text}
         </Markdown>
     );

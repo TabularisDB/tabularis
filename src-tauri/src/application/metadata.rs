@@ -399,19 +399,27 @@ pub async fn get_ai_schema_context(
     connection_id: &str,
     schema: Option<String>,
     database: Option<String>,
+    references: &[crate::ai_schema_context::SchemaReference],
 ) -> Result<String, String> {
+    use crate::ai_schema_context::{add_referenced, format_for_prompt, DEFAULT_MAX_TABLES};
+
     let (driver, params) =
         driver_and_params(runtime, session_id, connection_id, database.clone()).await?;
 
     let identifier_quote = driver.manifest().capabilities.identifier_quote.as_str();
-    let context = driver
-        .get_ai_schema_context(
-            &params,
-            schema.as_deref(),
-            crate::ai_schema_context::DEFAULT_MAX_TABLES,
-        )
+    let mut context = driver
+        .get_ai_schema_context(&params, schema.as_deref(), DEFAULT_MAX_TABLES)
         .await?;
-    let mut prompt = crate::ai_schema_context::format_for_prompt(&context, identifier_quote);
+    let other_schemas = add_referenced(
+        driver.as_ref(),
+        &params,
+        schema.as_deref(),
+        DEFAULT_MAX_TABLES,
+        references,
+        &mut context,
+    )
+    .await;
+    let mut prompt = format_for_prompt(&context, &other_schemas, identifier_quote);
     let tables: Vec<String> = context
         .tables
         .iter()

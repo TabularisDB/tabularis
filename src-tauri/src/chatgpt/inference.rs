@@ -9,10 +9,31 @@ struct ModelList {
 }
 
 #[derive(Deserialize, Serialize)]
+struct ReasoningLevel {
+    effort: String,
+}
+
+#[derive(Deserialize, Serialize)]
 pub struct ChatGptModel {
     pub slug: String,
     #[serde(rename(deserialize = "display_name", serialize = "displayName"))]
     pub display_name: String,
+    #[serde(
+        default,
+        rename(
+            deserialize = "supported_reasoning_levels",
+            serialize = "supportedReasoningLevels"
+        )
+    )]
+    supported_reasoning_levels: Option<Vec<ReasoningLevel>>,
+    #[serde(
+        default,
+        rename(
+            deserialize = "default_reasoning_level",
+            serialize = "defaultReasoningLevel"
+        )
+    )]
+    default_reasoning_level: Option<String>,
     #[serde(skip_serializing)]
     visibility: String,
 }
@@ -71,9 +92,14 @@ pub(super) async fn list_models_with_token(
         .collect())
 }
 
-pub(super) fn request_body(model: &str, prompt: &str, instructions: &str) -> Value {
+pub(super) fn request_body(
+    model: &str,
+    prompt: &str,
+    instructions: &str,
+    reasoning_effort: Option<&str>,
+) -> Value {
     // ChatGPT plan usage requires an input array even for a single text prompt.
-    json!({
+    let mut body = json!({
         "model": model,
         "input": [{
             "type": "message",
@@ -83,16 +109,26 @@ pub(super) fn request_body(model: &str, prompt: &str, instructions: &str) -> Val
         "instructions": instructions,
         "store": false,
         "stream": true,
-    })
+    });
+    if let Some(effort) = reasoning_effort.filter(|s| !s.is_empty()) {
+        body["reasoning"] = json!({"effort": effort});
+    }
+    body
 }
 
-pub async fn generate(model: &str, prompt: &str, instructions: &str) -> Result<String, String> {
+pub async fn generate(
+    model: &str,
+    prompt: &str,
+    instructions: &str,
+    reasoning_effort: Option<&str>,
+) -> Result<String, String> {
     generate_with_token(
         &super::http_client()?,
         &format!("{RESOURCE}/responses"),
         model,
         prompt,
         instructions,
+        reasoning_effort,
         async {
             let disk = LockedStore::open()?;
             let mut store = disk.load()?;
@@ -108,6 +144,7 @@ pub(super) async fn generate_with_token(
     model: &str,
     prompt: &str,
     instructions: &str,
+    reasoning_effort: Option<&str>,
     authorize: impl Future<Output = Result<String, String>>,
 ) -> Result<String, String> {
     let token = {
@@ -117,7 +154,7 @@ pub(super) async fn generate_with_token(
     let mut response = client
         .post(url)
         .bearer_auth(token)
-        .json(&request_body(model, prompt, instructions))
+        .json(&request_body(model, prompt, instructions, reasoning_effort))
         .timeout(std::time::Duration::from_secs(180))
         .send()
         .await

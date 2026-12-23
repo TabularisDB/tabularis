@@ -1,5 +1,8 @@
-use crate::ai_schema_context::format_for_prompt;
-use crate::models::{AiSchemaContext, ForeignKey, TableColumn, TableSchema};
+use crate::ai_schema_context::{add_referenced, format_for_prompt, SchemaReference};
+use crate::drivers::driver_trait::DatabaseDriver;
+use crate::models::{AiSchemaContext, ConnectionParams, ForeignKey, TableColumn, TableSchema};
+use crate::plugins::driver::{test_driver_result, test_driver_with_manifest};
+use serde_json::{json, Value};
 
 fn column(name: &str, data_type: &str, is_pk: bool, is_nullable: bool) -> TableColumn {
     TableColumn {
@@ -43,7 +46,7 @@ fn formats_columns_relationships_and_truncation() {
         total_table_count: 3,
     };
 
-    let prompt = format_for_prompt(&context, "\"");
+    let prompt = format_for_prompt(&context, &[], "\"");
 
     assert!(prompt.contains("Table: \"users\""));
     assert!(prompt.contains("  - id bigint PK NOT NULL"));
@@ -62,5 +65,111 @@ fn uses_double_quotes_when_driver_quote_is_empty() {
         total_table_count: 1,
     };
 
-    assert_eq!(format_for_prompt(&context, ""), "Table: \"events\"");
+    assert_eq!(format_for_prompt(&context, &[], ""), "Table: \"events\"");
+}
+
+fn reference(schema: Option<&str>, name: &str) -> SchemaReference {
+    SchemaReference {
+        schema: schema.map(str::to_string),
+        name: name.to_string(),
+    }
+}
+
+/// A plugin with 30 tables and a view in `public`, and one table in `sales`.
+fn large_schema(method: &str, params: &Value) -> Result<Value, String> {
+    let sales = params["schema"] == "sales";
+    match method {
+        "get_ai_schema_context" => Err("Method not found (-32601)".into()),
+        "get_schemas" => Ok(json!(["public", "sales"])),
+        "get_tables" if sales => Ok(json!([{"name": "Invoices"}])),
+        "get_tables" => Ok((1..=30)
+            .map(|n| json!({"name": format!("t{n:02}")}))
+            .collect()),
+        "get_views" if sales => Ok(json!([])),
+        "get_views" => Ok(json!([{"name": "active_users", "definition": null}])),
+        "get_foreign_keys" => Ok(json!([])),
+        "get_columns" if params["table"] == "t29" => Err("permission denied".into()),
+        "get_columns" | "get_view_columns" => Ok(json!([{
+            "name": "id", "data_type": "bigint", "is_pk": false,
+            "is_nullable": true, "is_auto_increment": false
+        }])),
+        method => Err(format!("Unexpected method: {method}")),
+    }
+}
+
+async fn prompt(references: &[SchemaReference]) -> String {
+    let mut manifest = test_driver_result(|_| Ok(Value::Null)).manifest().clone();
+    manifest.capabilities.schemas = true;
+    manifest.capabilities.views = true;
+    let driver = test_driver_with_manifest(manifest, |request| {
+        large_schema(&request.method, &request.params)
+    });
+    let params = ConnectionParams::default();
+    let mut context = driver
+        .get_ai_schema_context(&params, Some("public"), 20)
+        .await
+        .expect("driver context");
+    let others = add_referenced(
+        &driver,
+        &params,
+        Some("public"),
+        20,
+        references,
+        &mut context,
+    )
+    .await;
+    assert!(context.tables.len() + others.len() <= 20);
+    format_for_prompt(&context, &others, "\"")
+}
+
+#[tokio::test]
+async fn keeps_the_driver_context_when_the_sql_names_nothing_else() {
+    let plain = prompt(&[]).await;
+    assert!(plain.starts_with("Table: \"t01\""));
+    assert!(!plain.contains("t25"));
+    assert!(plain.ends_with("... and 10 more tables (not shown)"));
+    // Columns and aliases are not relations.
+    assert_eq!(
+        prompt(&[reference(None, "id"), reference(Some("o"), "id")]).await,
+        plain
+    );
+}
+
+#[tokio::test]
+async fn puts_referenced_tables_and_views_of_a_large_schema_first() {
+    let prompt = prompt(&[
+        reference(None, "T25"),
+        reference(None, "t05"),
+        reference(None, "active_users"),
+    ])
+    .await;
+    let tables: Vec<_> = prompt
+        .lines()
+        .filter(|line| line.starts_with("Table:"))
+        .collect();
+    assert_eq!(
+        tables[..4],
+        [
+            "Table: \"t25\"",
+            "Table: \"active_users\"",
+            "Table: \"t05\"",
+            "Table: \"t01\"",
+        ]
+    );
+    assert_eq!(tables.len(), 20);
+    // 19 of the 30 base tables are shown: the view does not count as one.
+    assert!(prompt.ends_with("... and 11 more tables (not shown)"));
+}
+
+#[tokio::test]
+async fn describes_tables_of_another_schema_with_their_qualifier() {
+    let prompt = prompt(&[reference(Some("SALES"), "invoices")]).await;
+    assert!(prompt.starts_with("Table: \"sales\".\"Invoices\"\n  - id bigint"));
+}
+
+#[tokio::test]
+async fn leaves_out_a_referenced_table_that_cannot_be_read() {
+    let prompt = prompt(&[reference(None, "t29"), reference(None, "t30")]).await;
+    assert!(prompt.starts_with("Table: \"t30\""));
+    assert!(!prompt.contains("t29"));
 }
