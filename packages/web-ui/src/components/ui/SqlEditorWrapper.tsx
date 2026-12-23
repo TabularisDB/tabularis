@@ -753,18 +753,24 @@ const SqlEditorInternal = ({
             }
         }
 
-        // Bind Ctrl+Enter to Run — use ref so the closure never goes stale
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-            onRunRef.current();
+        // Scope run shortcuts to this editor. Monaco shares addCommand bindings
+        // across editors, even after the registering editor has been closed.
+        const runAction = editor.addAction({
+            id: 'tabularis.runQuery',
+            label: 'Run Query',
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
+            run: () => onRunRef.current(),
         });
-
-        // Bind Ctrl+Shift+Enter to Run All
-        editor.addCommand(
-            monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter,
-            () => {
-                onRunAllRef.current?.();
-            },
-        );
+        const runAllAction = editor.addAction({
+            id: 'tabularis.runAll',
+            label: 'Run All',
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter],
+            run: () => onRunAllRef.current?.(),
+        });
+        editor.onDidDispose(() => {
+            runAction.dispose();
+            runAllAction.dispose();
+        });
 
         // Format SQL action (Shift+Alt+F) — uses the existing formatSql utility
         editor.addAction({
