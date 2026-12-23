@@ -1495,6 +1495,52 @@ mod cancellable_query {
         }
     }
 
+    /// `LIMIT 2+1` is run as written, so reading stops at the limit of the
+    /// call while SQLite goes on to the third row, which takes long.
+    #[tokio::test]
+    async fn a_result_does_not_wait_for_the_row_after_the_limit() {
+        let (params, _file) = setup_test_db().await;
+        let query = format!(
+            "SELECT x FROM (SELECT 1 AS x UNION ALL SELECT 2 UNION ALL SELECT ({SLOW_COUNT})) LIMIT 2+1"
+        );
+        for read_only in [true, false] {
+            let query = CancellableQuery {
+                params: &params,
+                query: &query,
+                limit: Some(1),
+                schema: None,
+                read_only,
+            };
+            let cancel = TransactionalCancelSignal::new();
+            let (outcome, ()) = tokio::join!(
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    super::super::execute_cancellable(query, &cancel),
+                ),
+                async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    cancel.cancel();
+                }
+            );
+            let outcome = outcome.expect("neither the limit nor the cancel ended the statement");
+            match outcome.unwrap() {
+                Cancellable::Finished(result) => {
+                    assert_eq!(result.rows, [[serde_json::json!(1)]]);
+                    assert!(result.truncated);
+                }
+                other => panic!("{other:?}"),
+            }
+            super::super::execute_query(
+                &params,
+                "INSERT INTO users (name) VALUES ('Carol')",
+                None,
+                1,
+            )
+            .await
+            .expect("the connection still takes writes");
+        }
+    }
+
     #[tokio::test]
     async fn a_query_cancelled_before_it_starts_is_stopped() {
         let (params, _file) = setup_test_db().await;

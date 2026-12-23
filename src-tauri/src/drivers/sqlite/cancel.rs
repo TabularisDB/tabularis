@@ -155,40 +155,58 @@ impl InFlight {
         cancel: &TransactionalCancelSignal,
     ) -> (Result<Cancellable<QueryResult>, String>, bool) {
         let stop = Arc::clone(&self.stop);
-        let run = self.exec_within_query_timeout(params, query, limit, 1);
-        tokio::pin!(run);
-        let ended = tokio::select! {
-            biased;
-            ended = &mut run => ended,
-            _ = cancel.notified() => {
-                stop.store(true, Ordering::Relaxed);
-                match tokio::time::timeout(CANCEL_GRACE, run).await {
-                    Ok(Ok(Err(e))) if is_interrupted(&e) => {
-                        // The next statement on this connection must run.
-                        stop.store(false, Ordering::Relaxed);
-                        return (Ok(Cancellable::Stopped), true);
-                    }
-                    Ok(Err(e)) => return (Ok(Cancellable::Unconfirmed(e)), false),
-                    // Finished, or failed for its own reason, before the
-                    // interrupt landed.
-                    Ok(ended) => {
-                        stop.store(false, Ordering::Relaxed);
-                        ended
-                    }
-                    Err(_) => {
-                        let reason = format!(
-                            "SQLite did not end the statement within {} s, so the connection was closed",
-                            CANCEL_GRACE.as_secs()
-                        );
-                        return (Ok(Cancellable::Unconfirmed(reason)), false);
+        let ended = {
+            let run = self.exec_within_query_timeout(params, query, limit, 1);
+            tokio::pin!(run);
+            tokio::select! {
+                biased;
+                ended = &mut run => ended,
+                _ = cancel.notified() => {
+                    stop.store(true, Ordering::Relaxed);
+                    match tokio::time::timeout(CANCEL_GRACE, run).await {
+                        Ok(Ok(Err(e))) if is_interrupted(&e) => {
+                            // The next statement on this connection must run.
+                            stop.store(false, Ordering::Relaxed);
+                            return (Ok(Cancellable::Stopped), true);
+                        }
+                        Ok(Err(e)) => return (Ok(Cancellable::Unconfirmed(e)), false),
+                        // Finished, or failed for its own reason, before the
+                        // interrupt landed.
+                        Ok(ended) => ended,
+                        Err(_) => {
+                            let reason = format!(
+                                "SQLite did not end the statement within {} s, so the connection was closed",
+                                CANCEL_GRACE.as_secs()
+                            );
+                            return (Ok(Cancellable::Unconfirmed(reason)), false);
+                        }
                     }
                 }
             }
         };
         match ended {
-            Ok(outcome) => (outcome.map(Cancellable::Finished), true),
+            Ok(outcome) => (outcome.map(Cancellable::Finished), self.settle().await),
             Err(e) => (Err(e), false),
         }
+    }
+
+    /// Ends what is left of a statement whose result is complete, and says
+    /// whether it has ended.
+    ///
+    /// Reading stops at the row limit, but SQLite's worker thread may already
+    /// be computing the next row. Nobody needs that row, and the connection
+    /// can't be used, not even to clean up, until the worker is done with it.
+    async fn settle(&mut self) -> bool {
+        self.stop.store(true, Ordering::Relaxed);
+        // The worker hands out its lock between two commands.
+        let idle = tokio::time::timeout(CANCEL_GRACE, self.conn().lock_handle()).await;
+        let ended = matches!(idle, Ok(Ok(_)));
+        drop(idle);
+        if ended {
+            // The next statement on this connection must run.
+            self.stop.store(false, Ordering::Relaxed);
+        }
+        ended
     }
 }
 
