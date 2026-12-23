@@ -346,7 +346,14 @@ describe.each([
 
         render(
             <SettingsContext.Provider
-                value={{settings: DEFAULT_SETTINGS, updateSetting: vi.fn(), isLoading: false}}
+                value={{
+                    settings: DEFAULT_SETTINGS,
+                    updateSetting: vi.fn(),
+                    updateSettings: vi.fn(),
+                    isLoading: false,
+                    isLanguageReady: true,
+                    isLanguageSettled: true,
+                }}
             >
                 <RightSidebarProvider>
                     <OpenRecord />
