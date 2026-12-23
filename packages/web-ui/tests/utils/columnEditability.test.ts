@@ -182,6 +182,20 @@ describe('statement checks', () => {
         );
     });
 
+    it('reads quoted aliases and qualifiers whole', () => {
+        const listed = (sql: string, alias: string, schema?: string) =>
+            listsTableAs(sql, {table: 'orders', alias, schema}, 'shop');
+        expect(listed('SELECT * FROM orders AS `order source`', 'order source')).toBe(true);
+        expect(listed('SELECT * FROM orders AS `order source`', 'order')).toBe(false);
+        expect(listed('SELECT * FROM orders `it``s`', 'it`s')).toBe(true);
+        expect(listed('SELECT * FROM orders "my alias"', 'my alias')).toBe(true);
+        expect(listed('SELECT * FROM orders [my alias]', 'my alias')).toBe(true);
+        // A quoted clause word is a real alias.
+        expect(listed('SELECT * FROM orders `where`', 'where')).toBe(true);
+        expect(listed('SELECT * FROM `my-shop`.orders o', 'o', 'my-shop')).toBe(true);
+        expect(listed('SELECT * FROM `my-shop`.orders o', 'o', 'shop')).toBe(false);
+    });
+
     it('counts how often a table is listed', () => {
         expect(countTableReferences('SELECT * FROM t a JOIN t b ON a.id = b.pid', 't')).toBe(2);
         expect(countTableReferences('SELECT t.id FROM t WHERE t.x = 1', 't')).toBe(1);

@@ -1664,13 +1664,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         !activeTab.activeTable &&
         !activeTab.materialized &&
         !!resultSources;
+    // Read keys where the shown result ran, not where the selector points now.
+    const resultContextSchemas = useMemo(
+        () => (activeTabResultSchema ? [activeTabResultSchema] : joinEditContextSchemas),
+        [activeTabResultSchema, joinEditContextSchemas],
+    );
     const resultForeignKeys = useResultForeignKeys({
         client,
         connectionId: activeConnectionId,
         enabled: resultForeignKeysEnabled,
         sources: resultSources,
-        contextSchemas: joinEditContextSchemas,
-        schema: activeTabQuerySchema,
+        contextSchemas: resultContextSchemas,
+        schema: activeTabResultSchema,
         database: activeTab?.database,
     });
     const columnForeignKeys = useMemo(
@@ -4463,11 +4468,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 sourceType,
             );
 
-            // In the flat multi-database layout (MySQL) the source tab's
-            // database is its schema: keep it, or the new tab would fall back
-            // to the first selected database (#1674).
+            // In the flat multi-database layout (MySQL) the source is the
+            // database the shown result ran in: keep it, or the new tab would
+            // fall back to the first selected database (#1674).
             const sourceSchema = isMultiDb
-                ? resolveTabQuerySchema(currentTab, isMultiDb, selectedDatabases, activeSchema)
+                ? (lastRunSchemaRef.current[currentTab.id] ??
+                  resolveTabQuerySchema(currentTab, isMultiDb, selectedDatabases, activeSchema))
                 : currentTab.schema;
             const targetSchema =
                 activeCapabilities?.schemas || isMultiDb
@@ -9121,7 +9127,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             connectionId={activeConnectionId}
                                             driver={activeDriver}
                                             capabilities={activeCapabilities}
-                                            schema={activeTabQuerySchema}
+                                            schema={activeTabResultSchema}
                                             database={
                                                 activeTab?.database ??
                                                 activeDatabaseName ??

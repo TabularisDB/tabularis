@@ -260,12 +260,22 @@ function escapeRegExp(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** One identifier, bare or quoted with backticks, double quotes or brackets. */
+const IDENTIFIER = '(?:`(?:[^`]|``)+`|"(?:[^"]|"")+"|\\[[^\\][]+\\]|[\\w$]+)';
+
+/** `name` without its quotes, with doubled quote characters made single. */
+function unquoteIdentifier(name: string): string {
+    const quote = name[0];
+    if (quote === '`' || quote === '"') return name.slice(1, -1).replaceAll(quote + quote, quote);
+    return quote === '[' ? name.slice(1, -1) : name;
+}
+
 /**
  * `table` after FROM, JOIN or a comma, with up to two qualifiers and ONLY, as a
  * pattern. Its two groups are the qualifiers, outermost first.
  */
 function tableReference(table: string): string {
-    const part = `[\`"\\[]?([\\w$]+)[\`"\\]]?\\s*\\.\\s*`;
+    const part = `(${IDENTIFIER})\\s*\\.\\s*`;
     const qualifiers = `(?:${part})?(?:${part})?`;
     return `(?:\\bFROM|\\bJOIN|,)\\s*(?:ONLY\\s+)?${qualifiers}[\`"\\[]?${escapeRegExp(table)}[\`"\\]]?(?![\\w$.\`"(\\]])`;
 }
@@ -299,16 +309,24 @@ export function listsTableAs(
     defaultSchema?: string | null,
 ): boolean {
     const pattern = new RegExp(
-        `${tableReference(ref.table)}(?:\\s+(?:AS\\s+)?[\`"\\[]?([\\w$]+)[\`"\\]]?)?`,
+        `${tableReference(ref.table)}(?:\\s+(?:AS\\s+)?(${IDENTIFIER}))?`,
         'gi',
     );
     return noiseFreeReadings(sql).some((stripped) =>
         [...stripped.matchAll(pattern)].some(([, outer, inner, written]) => {
-            const declared = written && !CLAUSE_WORD.test(written) ? written : ref.table;
-            const schema = inner ?? outer ?? defaultSchema;
-            return sameName(declared, ref.alias) && isSameSchema(schema, ref.schema);
+            const schema = inner ?? outer;
+            return (
+                sameName(declaredName(written, ref.table), ref.alias) &&
+                isSameSchema(schema ? unquoteIdentifier(schema) : defaultSchema, ref.schema)
+            );
         }),
     );
+}
+
+/** The name a listed table goes by: its alias, or its own name without one. */
+function declaredName(written: string | undefined, table: string): string {
+    if (!written || CLAUSE_WORD.test(written)) return table;
+    return unquoteIdentifier(written);
 }
 
 function sameName(a: string, b: string): boolean {
