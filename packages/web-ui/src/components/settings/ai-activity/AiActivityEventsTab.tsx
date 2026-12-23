@@ -44,6 +44,7 @@ interface ExplainTarget {
     query: string;
     connectionId: string;
     connectionName: string | null;
+    database: string | undefined;
 }
 
 export function AiActivityEventsTab() {
@@ -109,6 +110,7 @@ export function AiActivityEventsTab() {
             query: ev.query,
             connectionId: ev.connectionId,
             connectionName: ev.connectionName,
+            database: ev.database ?? undefined,
         });
     };
 
@@ -166,6 +168,7 @@ export function AiActivityEventsTab() {
                 onClose={() => setExplainTarget(null)}
                 query={explainTarget?.query ?? ''}
                 connectionId={explainTarget?.connectionId ?? ''}
+                database={explainTarget?.database}
                 connectionLabel={explainTarget?.connectionName ?? undefined}
             />
         </div>
