@@ -1026,6 +1026,12 @@
     "diagnostics_title": "SQL 诊断",
     "diagnostics_enabled": "高亮未解析的引用",
     "diagnostics_enabledDesc": "使用连接已加载的元数据，标出 PostgreSQL SELECT 语句中未知的表、列和别名。最终以服务器为准，且不会执行任何 SQL。",
+    "smells_enabled": "标记 SQL 坏味道",
+    "smells_enabledDesc": "在输入时提示有风险或易出错的 SQL，例如 SELECT * 或没有 WHERE 的 DELETE。请在下方选择规则。部分提示提供快速修复。不会执行任何内容。",
+    "smells_rule_selectStar": "查询中的 SELECT *",
+    "smells_rule_missingSemicolon": "未以分号结尾的语句",
+    "smells_rule_deleteUpdateWithoutWhere": "没有 WHERE 的 DELETE 或 UPDATE",
+    "smells_rule_leadingWildcard": "以 % 开头的 LIKE 模式",
     "projectStatus": "项目状态",
     "roadmapDesc": "此项目是正在进行的工作 (WIP)。核心功能已稳定，但我们有更大的计划。",
     "support": "支持开发",
@@ -2473,6 +2479,14 @@
     "insertSemicolons": "插入缺失的分号",
     "expandWildcardsNothing": "没有可按已知列展开的 SELECT *",
     "insertSemicolonsNothing": "没有缺失的分号",
+    "smells": {
+      "selectStar": "SELECT * 会读取所有列。请列出查询需要的列。",
+      "missingSemicolon": "此语句未以分号结尾。",
+      "deleteUpdateWithoutWhere": "此语句没有 WHERE 子句，不会筛选要修改的行。",
+      "leadingWildcard": "以 % 开头的 LIKE 模式无法使用该列上的索引。",
+      "fixInsertSemicolon": "插入分号",
+      "fixAddWhere": "添加 WHERE 子句"
+    },
     "sqlActions": "更多 SQL 操作",
     "selectCurrentStatement": "选择当前语句",
     "statementOutline": {

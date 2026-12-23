@@ -3,9 +3,11 @@ import type {DriverCapabilities} from '@/types/plugins';
 import {
     expandWildcards,
     findWildcardEdits,
+    findTableWildcards,
     findWildcardTables,
     wildcardTableKey,
 } from '@/utils/sqlActions/expandWildcards';
+import {tokenizeScript} from '@/utils/sqlActions/tokens';
 
 const COLUMNS = {
     users: ['id', 'email'],
@@ -362,6 +364,24 @@ describe('expandWildcards', () => {
         });
     });
 
+    describe('TOP', () => {
+        it('expands * after TOP n, TOP (n) PERCENT and WITH TIES (mssql)', () => {
+            const ctx = {tableColumns: COLUMNS};
+            expect(expandWildcards('SELECT TOP 5 * FROM users', ctx, 'mssql')).toBe(
+                'SELECT TOP 5 id, email FROM users',
+            );
+            expect(
+                expandWildcards('SELECT TOP (10) PERCENT WITH TIES * FROM users', ctx, 'mssql'),
+            ).toBe('SELECT TOP (10) PERCENT WITH TIES id, email FROM users');
+        });
+
+        it('reads top.* as the columns of a table or alias named top', () => {
+            expect(
+                expandWildcards('SELECT top.* FROM users top', {tableColumns: COLUMNS}, 'postgres'),
+            ).toBe('SELECT top.id, top.email FROM users top');
+        });
+    });
+
     describe('findWildcardEdits', () => {
         it('returns edits only for items inside the range', () => {
             const sql = 'SELECT * FROM users;\nSELECT * FROM orders';
@@ -425,6 +445,41 @@ describe('expandWildcards', () => {
             expect(findWildcardTables('SELECT * FROM `user list`', 'mysql')).toEqual([
                 {name: 'user list'},
             ]);
+        });
+    });
+
+    describe('findTableWildcards', () => {
+        const find = (sql: string, dialect = 'postgres') =>
+            findTableWildcards(sql, dialect, tokenizeScript(sql, dialect)).map(({start, end}) =>
+                sql.slice(start, end),
+            );
+
+        it('lists * items that read a database table', () => {
+            expect(find('SELECT *, u.* FROM users u JOIN (SELECT 1 AS n) d ON true')).toEqual([
+                '*',
+                'u.*',
+            ]);
+        });
+
+        it('leaves out items over CTEs, derived tables, script tables and EXISTS tests', () => {
+            expect(find('WITH c AS (SELECT 1) SELECT * FROM c')).toEqual([]);
+            expect(find('SELECT d.* FROM (SELECT 1 AS n) d')).toEqual([]);
+            expect(find('CREATE TABLE t (n INT);\nSELECT * FROM t')).toEqual([]);
+            expect(find('SELECT id FROM users WHERE NOT EXISTS (SELECT * FROM orders)')).toEqual(
+                [],
+            );
+        });
+
+        it('only reads the statements the filter accepts', () => {
+            const sql = 'INSERT INTO t SELECT * FROM users;\nSELECT * FROM orders';
+            const script = tokenizeScript(sql, 'postgres');
+            const ranges = findTableWildcards(
+                sql,
+                'postgres',
+                script,
+                (tokens) => tokens[0]?.upper === 'SELECT',
+            );
+            expect(ranges).toEqual([{start: sql.lastIndexOf('*'), end: sql.lastIndexOf('*') + 1}]);
         });
     });
 

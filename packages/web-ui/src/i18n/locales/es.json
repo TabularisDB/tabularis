@@ -1109,6 +1109,12 @@
     "diagnostics_title": "Diagnósticos SQL",
     "diagnostics_enabled": "Resaltar referencias sin resolver",
     "diagnostics_enabledDesc": "Marca tablas, columnas y alias desconocidos en sentencias SELECT de PostgreSQL usando los metadatos ya cargados de la conexión. El servidor sigue siendo la autoridad y no se ejecuta nada.",
+    "smells_enabled": "Marcar malos olores de SQL",
+    "smells_enabledDesc": "Avisa de SQL arriesgado o frágil mientras escribes, como SELECT * o DELETE sin WHERE. Elige las reglas abajo. Algunos avisos ofrecen una corrección rápida. No se ejecuta nada.",
+    "smells_rule_selectStar": "SELECT * en una consulta",
+    "smells_rule_missingSemicolon": "Sentencia sin punto y coma final",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE o UPDATE sin WHERE",
+    "smells_rule_leadingWildcard": "Patrón LIKE que empieza por %",
     "editConfigJson": "Editar config.json",
     "editConfigJsonDesc": "Edita directamente el archivo de configuración en bruto. Se requiere reinicio para aplicar los cambios.",
     "configJsonModal": {
@@ -2655,6 +2661,14 @@
     "insertSemicolons": "Insertar los puntos y coma que faltan",
     "expandWildcardsNothing": "No hay ningún SELECT * que expandir con columnas conocidas",
     "insertSemicolonsNothing": "No falta ningún punto y coma",
+    "smells": {
+      "selectStar": "SELECT * lee todas las columnas. Enumera las columnas que necesita la consulta.",
+      "missingSemicolon": "Esta sentencia no termina con punto y coma.",
+      "deleteUpdateWithoutWhere": "Esta sentencia no tiene cláusula WHERE, así que no filtra las filas que cambia.",
+      "leadingWildcard": "Un patrón LIKE que empieza por % no puede usar un índice sobre la columna.",
+      "fixInsertSemicolon": "Insertar punto y coma",
+      "fixAddWhere": "Añadir cláusula WHERE"
+    },
     "sqlActions": "Más acciones SQL",
     "selectCurrentStatement": "Seleccionar la instrucción actual",
     "statementOutline": {

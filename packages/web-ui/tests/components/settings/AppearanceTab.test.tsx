@@ -290,6 +290,45 @@ describe('AppearanceTab theme mode', () => {
         },
     );
 
+    it('hides the smell rules until SQL smells are on', async () => {
+        appearanceSettings = {sqlSmellsEnabled: false};
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        await user.click(screen.getByRole('checkbox', {name: 'settings.smells_enabled'}));
+        expect(updateSetting).toHaveBeenCalledWith('sqlSmellsEnabled', true);
+        expect(
+            screen.queryByRole('checkbox', {name: 'settings.smells_rule_selectStar'}),
+        ).toBeNull();
+    });
+
+    it('turns single smell rules on and off', async () => {
+        // A config saved before the setting existed comes back as null.
+        appearanceSettings = {sqlSmellsEnabled: true, sqlSmellsDisabledRules: null};
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AppearanceTab />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', {name: 'settings.appearance_sqlEditor'}));
+        const semicolon = screen.getByRole('checkbox', {
+            name: 'settings.smells_rule_missingSemicolon',
+        });
+        expect(semicolon).toHaveProperty('checked', false);
+        await user.click(semicolon);
+        expect(updateSetting).toHaveBeenLastCalledWith('sqlSmellsDisabledRules', []);
+        await user.click(screen.getByRole('checkbox', {name: 'settings.smells_rule_selectStar'}));
+        expect(updateSetting).toHaveBeenLastCalledWith('sqlSmellsDisabledRules', [
+            'selectStar',
+            'missingSemicolon',
+        ]);
+    });
+
     it('shows filtered light/dark pickers in follow-system mode', () => {
         themeSettings = {...themeSettings, followSystemTheme: true};
         render(

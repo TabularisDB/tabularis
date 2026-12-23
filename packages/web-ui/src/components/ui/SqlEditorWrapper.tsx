@@ -1,6 +1,6 @@
 import {useMonacoVimMode} from '@/hooks/useMonacoVimMode';
 import {VIM_STATUS_LINE_HEIGHT} from '@/utils/editorLayout';
-import React, {useRef, useCallback, useContext, useEffect, useState} from 'react';
+import React, {useRef, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import type {OnMount, BeforeMount} from '@monaco-editor/react';
 import {MonacoEditor} from './LazyMonaco';
@@ -68,6 +68,8 @@ import {
     type SqlDiagnosticsOptions,
     type SqlDiagnosticsTarget,
 } from '@/hooks/useSqlDiagnostics';
+import {useSqlSmells, type SqlSmellsOptions} from '@/hooks/useSqlSmells';
+import {disabledSmellRules} from '@/utils/sqlSmells/analyze';
 import {
     getEditorCursorStatus,
     isSameEditorCursorStatus,
@@ -134,6 +136,11 @@ interface SqlEditorWrapperProps {
      * aliases) as editor markers. Omit to leave the editor without them.
      */
     diagnostics?: SqlDiagnosticsOptions;
+    /**
+     * Marks advisory SQL smells, with quick-fixes, while the `sqlSmellsEnabled`
+     * setting is on. Omit to leave the editor without them.
+     */
+    smells?: boolean;
     /**
      * Authoritative relation metadata resolver and driver capabilities bound to
      * the consumer's exact connection/database/schema target for Format SQL
@@ -205,6 +212,7 @@ const SqlEditorInternal = ({
     bookmarks = false,
     cursorStatus = false,
     diagnostics,
+    smells = false,
     formatMetadata,
     inlineCompletion,
     editorKey,
@@ -396,6 +404,22 @@ const SqlEditorInternal = ({
     const togglePaletteRef = useRef(commandPaletteDispatch?.togglePalette);
     togglePaletteRef.current = commandPaletteDispatch?.togglePalette;
     const vimEnabled = settings.editorVimMode ?? false;
+    const smellsEnabled = smells && settings.sqlSmellsEnabled === true;
+    const smellCapabilities = formatMetadata?.capabilities;
+    const smellRulesSetting = settings.sqlSmellsDisabledRules;
+    const smellsOptions = useMemo<SqlSmellsOptions | undefined>(
+        () =>
+            smellsEnabled
+                ? {
+                      dialect,
+                      capabilities: smellCapabilities,
+                      disabledRules: disabledSmellRules(smellRulesSetting),
+                      getMetadata: () => formatMetadataRef.current ?? diagnosticsRef.current,
+                  }
+                : undefined,
+        [smellsEnabled, dialect, smellCapabilities, smellRulesSetting],
+    );
+    useSqlSmells(diagnosticsTarget, smellsOptions);
     const isRunShortcut = useCallback(
         (event: KeyboardEvent) =>
             ['run_query', 'run_query_editor', 'run_all', 'run_all_editor'].some((id) =>

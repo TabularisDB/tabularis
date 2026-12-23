@@ -1096,6 +1096,12 @@
     "diagnostics_title": "تشخيصات SQL",
     "diagnostics_enabled": "تمييز المراجع غير المحلولة",
     "diagnostics_enabledDesc": "تمييز الجداول والأعمدة والأسماء المستعارة غير المعروفة في عبارات SELECT في PostgreSQL باستخدام بيانات التعريف المحمَّلة بالفعل للاتصال. يبقى الخادم هو المرجع، ولا يتم تنفيذ أي شيء.",
+    "smells_enabled": "تمييز روائح SQL",
+    "smells_enabledDesc": "ينبّه أثناء الكتابة إلى SQL خطِر أو هشّ، مثل SELECT * أو DELETE بدون WHERE. اختر القواعد أدناه. تقدّم بعض التنبيهات إصلاحًا سريعًا. لا يُنفَّذ أي شيء.",
+    "smells_rule_selectStar": "SELECT * في استعلام",
+    "smells_rule_missingSemicolon": "عبارة بدون فاصلة منقوطة في نهايتها",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE أو UPDATE بدون WHERE",
+    "smells_rule_leadingWildcard": "نمط LIKE يبدأ بـ %",
     "editConfigJson": "تعديل config.json",
     "editConfigJsonDesc": "تعديل ملف التكوين الخام مباشرةً. يلزم إعادة التشغيل لتطبيق التغييرات.",
     "configJsonModal": {
@@ -2633,6 +2639,14 @@
     "insertSemicolons": "إدراج الفواصل المنقوطة الناقصة",
     "expandWildcardsNothing": "لا يوجد SELECT * يمكن توسيعه بأعمدة معروفة",
     "insertSemicolonsNothing": "لا توجد فواصل منقوطة ناقصة",
+    "smells": {
+      "selectStar": "يقرأ SELECT * كل الأعمدة. اذكر الأعمدة التي يحتاجها الاستعلام.",
+      "missingSemicolon": "لا تنتهي هذه العبارة بفاصلة منقوطة.",
+      "deleteUpdateWithoutWhere": "لا تحتوي هذه العبارة على شرط WHERE، لذا لا تُصفّي الصفوف التي تغيّرها.",
+      "leadingWildcard": "لا يمكن لنمط LIKE يبدأ بـ % استخدام فهرس على العمود.",
+      "fixInsertSemicolon": "إدراج فاصلة منقوطة",
+      "fixAddWhere": "إضافة شرط WHERE"
+    },
     "sqlActions": "إجراءات SQL أخرى",
     "selectCurrentStatement": "تحديد العبارة الحالية",
     "statementOutline": {

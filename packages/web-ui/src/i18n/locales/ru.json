@@ -1044,6 +1044,12 @@
     "diagnostics_title": "Диагностика SQL",
     "diagnostics_enabled": "Подсвечивать неразрешённые ссылки",
     "diagnostics_enabledDesc": "Отмечает неизвестные таблицы, столбцы и псевдонимы в операторах SELECT для PostgreSQL по уже загруженным метаданным подключения. Решающее слово остаётся за сервером, SQL не выполняется.",
+    "smells_enabled": "Отмечать проблемный SQL",
+    "smells_enabledDesc": "Предупреждает при вводе о рискованном или хрупком SQL, например SELECT * или DELETE без WHERE. Выберите правила ниже. Для некоторых предупреждений есть быстрое исправление. Ничего не выполняется.",
+    "smells_rule_selectStar": "SELECT * в запросе",
+    "smells_rule_missingSemicolon": "Запрос без завершающей точки с запятой",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE или UPDATE без WHERE",
+    "smells_rule_leadingWildcard": "Шаблон LIKE, начинающийся с %",
     "editConfigJson": "Изменить config.json",
     "editConfigJsonDesc": "Прямое редактирование файла конфигурации. Изменения вступят в силу после перезапуска.",
     "configJsonModal": {
@@ -2528,6 +2534,14 @@
     "insertSemicolons": "Вставить недостающие точки с запятой",
     "expandWildcardsNothing": "Нет SELECT *, который можно развернуть по известным столбцам",
     "insertSemicolonsNothing": "Недостающих точек с запятой нет",
+    "smells": {
+      "selectStar": "SELECT * читает все столбцы. Перечислите столбцы, нужные запросу.",
+      "missingSemicolon": "Этот запрос не заканчивается точкой с запятой.",
+      "deleteUpdateWithoutWhere": "В этом запросе нет условия WHERE, поэтому он не отбирает строки, которые изменяет.",
+      "leadingWildcard": "Шаблон LIKE, начинающийся с %, не может использовать индекс по столбцу.",
+      "fixInsertSemicolon": "Вставить точку с запятой",
+      "fixAddWhere": "Добавить условие WHERE"
+    },
     "sqlActions": "Другие действия SQL",
     "selectCurrentStatement": "Выбрать текущий оператор",
     "statementOutline": {

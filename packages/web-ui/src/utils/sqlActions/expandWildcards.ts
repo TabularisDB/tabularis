@@ -1,20 +1,25 @@
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {RelationRequest} from '@/utils/sqlDiagnostics';
 import {
-    buildProtectedSpans,
-    effectiveIdentifierQuoteRules,
     foldIdentifier,
     formatIdentifierForSql,
-    normalizeScanDialect,
     resolveIdentifierDriver,
     resolveSqlDialectKind,
     type SqlFormatContext,
 } from '@/utils/sqlFormatStyles';
-import {splitStatements, type DialectInput, type QuoteRule} from '@/utils/sqlSplitter';
+import type {DialectInput, QuoteRule} from '@/utils/sqlSplitter';
 import type {SqlSyntax} from '@/utils/sqlSyntax';
 import {createLocalTableChecker, type LocalTableChecker} from './scriptTables';
 import {applyTextEdits, isWithinRange, type SqlTextEdit, type TextRange} from './textEdits';
-import {findClosingParen, isSymbol, isWord, tokenName, tokenizeSql, type SqlToken} from './tokens';
+import {
+    findClosingParen,
+    isSymbol,
+    isWord,
+    tokenizeScript,
+    tokenName,
+    type SqlToken,
+    type TokenizedScript,
+} from './tokens';
 
 /** A table in a `FROM` clause, or a derived table / table function (`table` unset). */
 interface WildcardSource {
@@ -37,6 +42,8 @@ interface WildcardSelect {
     sources: WildcardSource[];
     /** The `FROM` clause held a construct that was not understood, or `NATURAL`/`USING`. */
     partial: boolean;
+    /** The select is an `EXISTS (...)` test, where `*` reads no column. */
+    inExists: boolean;
 }
 
 /** How a dialect reads names: its quote rules, and the stored name of a table-name token. */
@@ -172,9 +179,19 @@ function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): number {
     return -1;
 }
 
+/** Index after a T-SQL `TOP n` / `TOP (n)` `[PERCENT] [WITH TIES]` at `k`, or `k`. */
+function skipTop(item: readonly SqlToken[], k: number): number {
+    // `top.*` names a table or alias called `top`.
+    if (!isWord(item[k], 'TOP') || isSymbol(item[k + 1], '.')) return k;
+    let next = isSymbol(item[k + 1], '(') ? findClosingParen(item, k + 1) + 1 : k + 2;
+    if (isWord(item[next], 'PERCENT')) next += 1;
+    if (isWord(item[next], 'WITH') && isWord(item[next + 1], 'TIES')) next += 2;
+    return next;
+}
+
 /**
- * Recognizes `*` and `q.*` items, skipping `DISTINCT`-like words before the
- * first item. A `q.*` with a comment inside is skipped, so the edit keeps it.
+ * Recognizes `*` and `q.*` items, skipping `DISTINCT`-like words and `TOP`
+ * before the first item. A `q.*` with a comment inside is skipped, so the edit keeps it.
  */
 function toWildcardItem(
     sql: string,
@@ -182,7 +199,11 @@ function toWildcardItem(
     first: boolean,
 ): WildcardItem | null {
     let from = 0;
-    while (first && from < item.length && SELECT_MODIFIERS.has(item[from].upper)) from += 1;
+    while (first && from < item.length) {
+        const next = SELECT_MODIFIERS.has(item[from].upper) ? from + 1 : skipTop(item, from);
+        if (next === from) break;
+        from = next;
+    }
     const rest = item.slice(from);
     const star = rest[rest.length - 1];
     if (!isSymbol(star, '*')) return null;
@@ -332,7 +353,9 @@ function findWildcardSelects(
         const fromIdx = findFromIndex(tokens, idx);
         if (fromIdx === -1) return;
         const items = findWildcardItems(sql, tokens, idx, fromIdx);
-        if (items.length > 0) selects.push({items, ...readFromClause(tokens, fromIdx, names)});
+        if (items.length === 0) return;
+        const inExists = isSymbol(tokens[idx - 1], '(') && isWord(tokens[idx - 2], 'EXISTS');
+        selects.push({items, inExists, ...readFromClause(tokens, fromIdx, names)});
     });
     return selects;
 }
@@ -350,13 +373,17 @@ interface ExpandEnv {
     idDriver: string | PluginManifest | DriverCapabilities;
 }
 
+/** Statements whose selects are read; the others still define CTEs and tables. */
+type StatementFilter = (tokens: readonly SqlToken[]) => boolean;
+
 function scanWildcards(
     sql: string,
     dialect: DialectInput | SqlSyntax | undefined,
     context: SqlFormatContext | undefined,
+    script = tokenizeScript(sql, dialect, context?.capabilities),
+    readStatement: StatementFilter = () => true,
 ): ScanResult {
-    const normDialect = normalizeScanDialect(dialect);
-    const rules = effectiveIdentifierQuoteRules(normDialect, context?.capabilities);
+    const {rules, statements} = script;
     // Table names are folded as the database stores them (#2044), so `Users` in
     // PostgreSQL is looked up as `users` and `"Users"` as written.
     const dialectKind = resolveSqlDialectKind(resolveIdentifierDriver(context, dialect));
@@ -365,13 +392,10 @@ function scanWildcards(
         fold: (token) =>
             foldIdentifier(tokenName(token, rules), token.kind === 'ident', dialectKind),
     };
-    const spans = buildProtectedSpans(sql, normDialect, rules);
-    const statements = splitStatements(sql, normDialect).map(({range}) => ({
-        range,
-        tokens: tokenizeSql(sql, range.start, range.end, spans, rules),
-    }));
     const isLocalTable = createLocalTableChecker(statements, rules, context?.excludedCtes);
-    const selects = statements.flatMap(({tokens}) => findWildcardSelects(sql, tokens, names));
+    const selects = statements.flatMap(({tokens}) =>
+        readStatement(tokens) ? findWildcardSelects(sql, tokens, names) : [],
+    );
     return {selects, rules, isLocalTable};
 }
 
@@ -393,10 +417,24 @@ function findLoadedColumns(
     return columns?.length ? columns : undefined;
 }
 
-function sourceColumns(source: WildcardSource, env: ExpandEnv): string[] | undefined {
+/** A table the database stores: not a CTE, derived table, table function or script table. */
+function isDatabaseTable(
+    source: WildcardSource,
+    scan: ScanResult,
+): source is WildcardSource & {table: RelationRequest; qualifier: SqlToken} {
     const {table, qualifier} = source;
-    if (!table || !qualifier || env.scan.isLocalTable(table, qualifier.start)) return undefined;
-    return findLoadedColumns(table, env.tableColumns);
+    return Boolean(table && qualifier && !scan.isLocalTable(table, qualifier.start));
+}
+
+function sourceColumns(source: WildcardSource, env: ExpandEnv): string[] | undefined {
+    if (!isDatabaseTable(source, env.scan)) return undefined;
+    return findLoadedColumns(source.table, env.tableColumns);
+}
+
+/** The sources a `q.*` item can name, compared case-insensitively. */
+function sourcesNamed(qualifier: SqlToken, select: WildcardSelect, rules: readonly QuoteRule[]) {
+    const wanted = tokenName(qualifier, rules).toLowerCase();
+    return select.sources.filter((source) => source.name?.toLowerCase() === wanted);
 }
 
 /** Quoted column names, each prefixed with `qualifier.` when one is given. */
@@ -422,8 +460,7 @@ function expandQualifiedItem(
     select: WildcardSelect,
     env: ExpandEnv,
 ): string | null {
-    const wanted = tokenName(qualifier, env.scan.rules).toLowerCase();
-    const matches = select.sources.filter((source) => source.name?.toLowerCase() === wanted);
+    const matches = sourcesNamed(qualifier, select, env.scan.rules);
     const columns = matches.length === 1 ? sourceColumns(matches[0], env) : undefined;
     const prefix = qualifierText(qualifier, env);
     if (!columns || !prefix) return null;
@@ -525,4 +562,30 @@ function itemNeedsSource(
 ): boolean {
     if (!item.qualifier) return true;
     return tokenName(item.qualifier, rules).toLowerCase() === sourceName?.toLowerCase();
+}
+
+/**
+ * `*` and `q.*` items that read every column of a database table, in the
+ * statements `readStatement` accepts. Items over CTEs, derived tables, tables
+ * the script creates and `EXISTS (...)` tests are left out: their columns are
+ * listed elsewhere or not read.
+ */
+export function findTableWildcards(
+    sql: string,
+    dialect: DialectInput | SqlSyntax | undefined,
+    script: TokenizedScript,
+    readStatement?: StatementFilter,
+): TextRange[] {
+    const scan = scanWildcards(sql, dialect, undefined, script, readStatement);
+    return scan.selects
+        .filter((select) => !select.inExists)
+        .flatMap((select) =>
+            select.items.filter((item) => {
+                const sources = item.qualifier
+                    ? sourcesNamed(item.qualifier, select, scan.rules)
+                    : select.sources;
+                return sources.some((source) => isDatabaseTable(source, scan));
+            }),
+        )
+        .map(({start, end}) => ({start, end}));
 }
