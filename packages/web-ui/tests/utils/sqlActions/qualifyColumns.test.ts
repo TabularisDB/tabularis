@@ -14,8 +14,8 @@ const COLUMNS = {
     'Order Items': ['id', 'Qty'],
 };
 
-const qualify = (sql: string, dialect = 'postgres') =>
-    qualifyColumns(sql, {tableColumns: COLUMNS}, dialect);
+const qualify = (sql: string, dialect = 'postgres', tableColumns = COLUMNS) =>
+    qualifyColumns(sql, {tableColumns}, dialect);
 
 const bracketCapabilities: DriverCapabilities = {
     schemas: false,
@@ -209,9 +209,19 @@ describe('qualifyColumns', () => {
             expect(qualify('SELECT QTY, Email FROM `Order Items` oi, users u', 'mysql')).toBe(
                 'SELECT oi.QTY, u.Email FROM `Order Items` oi, users u',
             );
-            // An unknown dialect needs the exact name.
+            // As in the formatter, other dialects try the exact name, then any case;
+            // a quoted name is folded nowhere.
             expect(qualify('SELECT Email, email FROM users', 'generic')).toBe(
-                'SELECT Email, users.email FROM users',
+                'SELECT users.Email, users.email FROM users',
+            );
+            expect(qualify('SELECT `EMAIL` FROM users', 'mysql')).toBe(
+                'SELECT users.`EMAIL` FROM users',
+            );
+            expect(qualify('SELECT qty, "QTY" FROM t', 'oracle', {T: ['QTY']})).toBe(
+                'SELECT t.qty, t."QTY" FROM t',
+            );
+            expect(qualify('SELECT "qty" FROM t', 'oracle', {T: ['QTY']})).toBe(
+                'SELECT "qty" FROM t',
             );
         });
 
@@ -314,6 +324,17 @@ describe('qualifyColumns', () => {
                 {schema: 'shop', name: 'customers'},
                 {name: 'Users'},
             ]);
+        });
+
+        it('folds unquoted table names as the dialect stores them', () => {
+            const sql = 'SELECT email FROM Users u JOIN users v ON true JOIN "Users" w ON true';
+            expect(findQualifyTables(sql, 'postgres')).toEqual([{name: 'users'}, {name: 'Users'}]);
+            expect(findQualifyTables('SELECT email FROM Rpt.Orders', 'postgres')).toEqual([
+                {schema: 'rpt', name: 'orders'},
+            ]);
+            expect(qualify('SELECT email FROM Users WHERE Name = 1')).toBe(
+                'SELECT Users.email FROM Users WHERE Users.Name = 1',
+            );
         });
 
         it('only lists the blocks that overlap the range', () => {

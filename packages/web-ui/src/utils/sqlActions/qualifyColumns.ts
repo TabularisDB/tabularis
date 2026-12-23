@@ -1,11 +1,10 @@
 import {NON_REFERENCE_WORDS, OPERAND_END_WORDS, type RelationRequest} from '@/utils/sqlDiagnostics';
-import type {SqlFormatContext} from '@/utils/sqlFormatStyles';
-import type {Dialect, DialectInput, QuoteRule} from '@/utils/sqlSplitter';
+import {findColumnName, type SqlFormatContext} from '@/utils/sqlFormatStyles';
+import type {DialectInput, QuoteRule} from '@/utils/sqlSplitter';
 import type {SqlSyntax} from '@/utils/sqlSyntax';
 import type {FromSource} from './fromClause';
 import {
     aliasName,
-    dialectName,
     findSelectScopes,
     findTokenOwners,
     labelScopeRegions,
@@ -24,14 +23,10 @@ interface QualifyOptions {
     range?: TextRange;
 }
 
-/** How the dialect matches an unquoted column name against the stored one. */
-type CaseRule = 'insensitive' | 'lower' | 'upper' | 'exact';
-
 /** What qualifying one statement needs besides its tokens. */
 interface QualifyEnv {
     scan: SqlScan;
     tableColumns: Record<string, string[]>;
-    caseRule: CaseRule;
     range?: TextRange;
 }
 
@@ -111,13 +106,6 @@ const QUALIFIED_REGIONS = new Set<ScopeRegion>(['where', 'condition']);
 // Words after which a name is not a column: an alias, a type, a collation, a charset or a window.
 const NOT_BEFORE_COLUMN = new Set(['as', 'interval', 'collate', 'using', 'over', 'returning']);
 
-function caseRuleOf(dialect: Dialect): CaseRule {
-    if (dialect === 'mysql' || dialect === 'sqlite' || dialect === 'mssql') return 'insensitive';
-    if (dialect === 'postgres') return 'lower';
-    if (dialect === 'oracle') return 'upper';
-    return 'exact';
-}
-
 /** A token after which a column reference can start (an operator, `(`, `,`, `WHERE`, `AND`...). */
 function startsOperand(prev: SqlToken | undefined): boolean {
     if (!prev) return false;
@@ -151,14 +139,6 @@ function isColumnPosition(tokens: readonly SqlToken[], k: number, scope: SelectS
     if (assigns && isSymbol(tokens[k + 2], isSymbol(next, '=') ? '>' : '=')) return false;
     // `SUBSTRING(s FROM 2)`: a name before `FROM` inside parentheses.
     return !(token.depth > scope.depth && isWord(next, 'FROM'));
-}
-
-/** Whether `token` names one of `columns`, as the dialect compares names. */
-function namesColumn(columns: readonly string[], token: SqlToken, name: string, rule: CaseRule) {
-    if (token.kind === 'ident' || rule === 'exact') return columns.includes(name);
-    if (rule === 'lower') return columns.includes(name.toLowerCase());
-    if (rule === 'upper') return columns.includes(name.toUpperCase());
-    return mayNameColumn(columns, name);
 }
 
 /** Whether any of `columns` has the name in any case: a match under some dialect's rule. */
@@ -266,7 +246,9 @@ function qualifyScope(statement: ParsedStatement, scope: SelectScope, env: Quali
         const matches = sources.filter((known) => mayNameColumn(known.columns, name));
         if (matches.length !== 1) continue;
         const [match] = matches;
-        if (!namesColumn(match.columns, token, name, env.caseRule)) continue;
+        // The formatter's rule: PostgreSQL and Oracle fold an unquoted name, then match it exactly.
+        const quoted = token.kind === 'ident';
+        if (!findColumnName(name, quoted, match.columns, env.scan.dialectKind)) continue;
         // A join condition only sees the tables joined so far, after the last comma.
         const visible =
             region !== 'condition' ||
@@ -314,7 +296,6 @@ export function findQualifyEdits(
     const env: QualifyEnv = {
         scan: scanSqlStatements(sql, dialect, context),
         tableColumns: context.tableColumns,
-        caseRule: caseRuleOf(dialectName(dialect, context.capabilities)),
         range: options.range,
     };
     return parseStatements(env.scan).flatMap((statement) =>

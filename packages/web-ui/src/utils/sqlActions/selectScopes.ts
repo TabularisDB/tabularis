@@ -6,6 +6,7 @@ import {
     normalizeScanDialect,
     resolveIdentifierDriver,
     resolveSqlDialectKind,
+    type SqlDialectKind,
     type SqlFormatContext,
 } from '@/utils/sqlFormatStyles';
 import type {Dialect, DialectInput, QuoteRule} from '@/utils/sqlSplitter';
@@ -63,6 +64,8 @@ export interface SqlScan {
     rules: QuoteRule[];
     /** `rules`, and table names folded as the database stores them (#2044). */
     names: NameRules;
+    /** How the dialect folds and compares names (#2044). */
+    dialectKind: SqlDialectKind;
     isLocalTable: LocalTableChecker;
     statements: TokenizedStatement[];
 }
@@ -126,7 +129,7 @@ export function scanSqlStatements(
             foldIdentifier(tokenName(token, rules), token.kind === 'ident', dialectKind),
     };
     const isLocalTable = createLocalTableChecker(statements, rules, context?.excludedCtes);
-    return {rules, names, isLocalTable, statements};
+    return {rules, names, dialectKind, isLocalTable, statements};
 }
 
 /** Index after a T-SQL `TOP n` / `TOP (n)` `[PERCENT] [WITH TIES]` at `k`, or `k`. */

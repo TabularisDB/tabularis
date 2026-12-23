@@ -692,7 +692,7 @@ function findTableColumns(
  *   case-sensitively.
  * - Other dialects prefer an exact match and fall back to case-insensitive match.
  */
-function findColumnName(
+export function findColumnName(
     rawName: string,
     quoted: boolean,
     cols: readonly string[],
