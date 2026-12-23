@@ -4,7 +4,6 @@ import {
     buildProtectedSpans,
     createCteScopeChecker,
     effectiveIdentifierQuoteRules,
-    findTableColumns,
     formatIdentifierForSql,
     normalizeScanDialect,
     resolveIdentifierDriver,
@@ -316,11 +315,21 @@ export function wildcardTableKey(table: RelationRequest): string {
     return table.schema ? `${table.schema}.${table.name}` : table.name;
 }
 
+/** The loaded columns of `table`, by exact own key: `"Users"` is not `users`. */
+function findLoadedColumns(
+    table: RelationRequest,
+    tableColumns: Record<string, string[]>,
+): string[] | undefined {
+    const key = wildcardTableKey(table);
+    const columns = Object.hasOwn(tableColumns, key) ? tableColumns[key] : undefined;
+    return columns?.length ? columns : undefined;
+}
+
 function sourceColumns(source: WildcardSource, env: ExpandEnv): string[] | undefined {
     const {table, qualifier} = source;
     if (!table || !qualifier) return undefined;
     if (!table.schema && env.scan.isCteAtOffset(table.name, qualifier.start)) return undefined;
-    return findTableColumns(wildcardTableKey(table), env.tableColumns);
+    return findLoadedColumns(table, env.tableColumns);
 }
 
 /** Quoted column names, each prefixed with `qualifier.` when one is given. */
@@ -435,7 +444,7 @@ export function findWildcardTables(
         for (const {table, qualifier} of select.sources) {
             if (!table || !qualifier) continue;
             if (!table.schema && scan.isCteAtOffset(table.name, qualifier.start)) continue;
-            tables.set(wildcardTableKey(table).toLowerCase(), table);
+            tables.set(wildcardTableKey(table), table);
         }
     }
     return [...tables.values()];

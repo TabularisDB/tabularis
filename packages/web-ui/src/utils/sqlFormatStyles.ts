@@ -647,7 +647,7 @@ export function extractSimpleFromTableNames(
     return names;
 }
 
-export function findTableColumns(
+function findTableColumns(
     tableName: string,
     tableColumns?: Record<string, string[]>,
     quoted = false,

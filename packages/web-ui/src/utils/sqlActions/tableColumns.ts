@@ -12,13 +12,14 @@ export async function loadTableColumns(
     const results = await Promise.allSettled(
         tables.map(async (table) => ({table, lookup: await resolveRelation(table)})),
     );
-    const tableColumns: Record<string, string[]> = {};
+    const entries: Array<[string, string[]]> = [];
     for (const result of results) {
         if (result.status !== 'fulfilled') continue;
         const {table, lookup} = result.value;
         if (lookup.status === 'found' && lookup.columns.length > 0) {
-            tableColumns[wildcardTableKey(table)] = [...lookup.columns];
+            entries.push([wildcardTableKey(table), [...lookup.columns]]);
         }
     }
-    return tableColumns;
+    // `fromEntries` keeps a table named `__proto__` as an own key.
+    return Object.fromEntries(entries);
 }

@@ -120,6 +120,15 @@ describe('sqlEditorActions', () => {
             );
         });
 
+        it('loads "Users" and users apart (Postgres)', async () => {
+            const {editor, state} = createEditor('SELECT * FROM "Users" a JOIN users b ON true');
+            const columns = {Users: ['Id'], users: ['id', 'email']};
+            await expandWildcardsInEditor(editor, 'postgres', () => metadata(columns));
+            expect(state.text).toBe(
+                'SELECT a."Id", b.id, b.email FROM "Users" a JOIN users b ON true',
+            );
+        });
+
         it('does nothing without metadata or columns', async () => {
             const {editor, state, steps} = createEditor('SELECT * FROM users');
             await expect(expandWildcardsInEditor(editor, 'mysql', () => undefined)).resolves.toBe(

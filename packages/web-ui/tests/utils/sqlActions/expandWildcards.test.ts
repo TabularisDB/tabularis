@@ -155,6 +155,25 @@ describe('expandWildcards', () => {
             }
         });
 
+        it('only reads own entries of tableColumns', () => {
+            for (const name of ['constructor', 'hasOwnProperty', 'toString', '__proto__']) {
+                const sql = `SELECT * FROM ${name}`;
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(sql);
+            }
+            expect(
+                expandWildcards('SELECT * FROM constructor', {tableColumns: {constructor: ['id']}}),
+            ).toBe('SELECT id FROM constructor');
+        });
+
+        it('keeps a quoted name apart from the same name in another case (Postgres)', () => {
+            const tableColumns = {Users: ['Id']};
+            expect(expandWildcards('SELECT * FROM users', {tableColumns}, 'postgres')).toBe(
+                'SELECT * FROM users',
+            );
+            expect(expandWildcards('SELECT * FROM "Users"', {tableColumns}, 'postgres')).toBe(
+                'SELECT "Id" FROM "Users"',
+            );
+        });
     });
 
     describe('findWildcardEdits', () => {
@@ -188,6 +207,11 @@ describe('expandWildcards', () => {
             expect(findWildcardTables(sql, 'mysql', null, {start: 0, end: 20})).toEqual([
                 {name: 'users'},
             ]);
+        });
+
+        it('lists names that differ only in case once each', () => {
+            const sql = 'SELECT * FROM "Users" a JOIN users b ON true';
+            expect(findWildcardTables(sql, 'postgres')).toEqual([{name: 'Users'}, {name: 'users'}]);
         });
 
         it('unquotes quoted table names', () => {

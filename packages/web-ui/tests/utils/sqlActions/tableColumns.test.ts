@@ -16,6 +16,13 @@ describe('tableColumns', () => {
             expect(resolve).toHaveBeenCalledWith({name: 'invoices', schema: 'sales'});
         });
 
+        it('keeps a table named __proto__ as its own entry', async () => {
+            const resolve: RelationResolver = async () => ({status: 'found', columns: ['id']});
+            const tableColumns = await loadTableColumns(resolve, [{name: '__proto__'}]);
+            expect(Object.hasOwn(tableColumns, '__proto__')).toBe(true);
+            expect(Object.getPrototypeOf(tableColumns)).toBe(Object.prototype);
+        });
+
         it('leaves out unknown, empty and failing tables', async () => {
             const resolve: RelationResolver = async ({name}) => {
                 if (name === 'broken') throw new Error('offline');
