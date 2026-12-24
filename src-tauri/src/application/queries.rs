@@ -1322,7 +1322,8 @@ fn in_open_transaction(owner: Option<Uuid>, connection_id: &str, tab_id: Option<
 
 /// Counts `query` by reading its rows once when its count failed with what
 /// may be MySQL's 1060 (repeated column names) and it is a plain read.
-/// Otherwise, or when the driver cannot count it, keeps `error`.
+/// Otherwise, or when the driver cannot count it, keeps `error`; a read the
+/// query timeout stops returns the timeout's error.
 async fn count_by_reading(
     driver: &dyn DatabaseDriver,
     params: &crate::models::ConnectionParams,
@@ -1335,7 +1336,7 @@ async fn count_by_reading(
     }
     driver
         .count_rows_by_reading(params, query, schema)
-        .await
+        .await?
         .ok_or(error)
 }
 

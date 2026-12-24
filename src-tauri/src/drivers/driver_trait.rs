@@ -1110,14 +1110,15 @@ pub trait DatabaseDriver: Send + Sync {
 
     /// Counts the rows `query` returns by reading them, when the database
     /// refuses `SELECT COUNT(*) FROM (<query>)` for repeated column names
-    /// (MySQL error 1060). `None` when it cannot count them that way.
+    /// (MySQL error 1060). `Ok(None)` when it cannot count them that way;
+    /// `Err` when the query timeout stops the read.
     async fn count_rows_by_reading(
         &self,
         _params: &ConnectionParams,
         _query: &str,
         _schema: Option<&str>,
-    ) -> Option<u64> {
-        None
+    ) -> Result<Option<u64>, String> {
+        Ok(None)
     }
 
     /// Optional: classify `query` in the driver's own query language, for the

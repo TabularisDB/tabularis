@@ -1898,7 +1898,8 @@ async fn live_mysql_count_query_counts_results_with_repeated_column_names() {
 
 /// A failed count is read again only for a plain read that MySQL refused with
 /// error 1060, read from the error number: a write that quotes "1060 (42S21)"
-/// in its 1064 error never runs. A read past the timeout closes its connection.
+/// in its 1064 error never runs. A read past the timeout returns the timeout's
+/// error and closes its connection.
 #[tokio::test]
 #[ignore]
 async fn live_mysql_count_query_never_runs_a_write_that_quotes_1060() {
@@ -1932,11 +1933,11 @@ async fn live_mysql_count_query_never_runs_a_write_that_quotes_1060() {
     assert!(error.contains("1064"), "{error}");
 
     // 3 rows of two 1 s sleeps: stopped by the 1 s query timeout, which
-    // keeps the 1060 error. The pool still serves the next count.
+    // returns its own error. The pool still serves the next count.
     let slow = "SELECT SLEEP(1) s, SLEEP(1) s FROM tabularis_count_w";
     let started = std::time::Instant::now();
     let error = count("my-count-w-1s", slow).await.unwrap_err();
-    assert!(error.contains("1060"), "{error}");
+    assert!(error.contains("stopped after 1 s"), "{error}");
     assert!(started.elapsed() < std::time::Duration::from_secs(4));
     assert_eq!(count("my-count-w-1s", rows).await, Ok(3));
 

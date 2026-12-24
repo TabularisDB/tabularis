@@ -6,7 +6,7 @@ use futures::TryStreamExt as _;
 use sqlx::mysql::MySqlDatabaseError;
 use sqlx::{Executor as _, MySqlConnection};
 
-use super::cancel::within_query_timeout;
+use super::cancel::{is_stopped, within_query_timeout};
 use super::stmt_classify::is_single_statement;
 use super::{acquire_mysql_conn, force_text_protocol};
 use crate::drivers::common::build_count_query;
@@ -17,25 +17,32 @@ const DUPLICATE_COLUMN_NAME: u16 = 1060;
 
 /// Counts the rows `query` returns when MySQL refuses its `COUNT(*)` wrapper
 /// for repeated column names, on a pooled connection, under the query
-/// timeout. `None` otherwise, or when any step fails or times out: that
-/// connection is then closed rather than returned to the pool.
+/// timeout. `Ok(None)` otherwise, or when any step fails; `Err` when the
+/// timeout stops it. On a failure that connection is closed rather than
+/// returned to the pool.
 pub async fn count_rows(
     params: &ConnectionParams,
     query: &str,
     schema: Option<&str>,
-) -> Option<u64> {
-    let mut run = acquire_mysql_conn(params, schema).await.ok()?;
+) -> Result<Option<u64>, String> {
+    let Ok(mut run) = acquire_mysql_conn(params, schema).await else {
+        return Ok(None);
+    };
     let killer = run.killer();
     let counted = count_read_only(run.conn(), query, params);
     match within_query_timeout(params, killer, counted).await {
         Ok(Ok(count)) => {
             run.release();
-            count
+            Ok(count)
         }
         Ok(Err(e)) | Err(e) => {
             log::warn!("MySQL: counting a result by reading it failed: {e}");
             run.detach();
-            None
+            if is_stopped(&e) {
+                Err(e)
+            } else {
+                Ok(None)
+            }
         }
     }
 }

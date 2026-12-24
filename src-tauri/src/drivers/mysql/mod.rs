@@ -3392,7 +3392,7 @@ impl DatabaseDriver for MysqlDriver {
         params: &crate::models::ConnectionParams,
         query: &str,
         schema: Option<&str>,
-    ) -> Option<u64> {
+    ) -> Result<Option<u64>, String> {
         row_count::count_rows(params, query, schema).await
     }
 
