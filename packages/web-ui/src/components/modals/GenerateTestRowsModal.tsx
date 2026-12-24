@@ -16,6 +16,7 @@ import {
     findUniqueKeys,
     generateTestRows,
     groupForeignKeys,
+    markSqliteRowidColumn,
     RepeatedUniqueKeyError,
     suggestColumnGenerator,
     type ColumnGeneratorConfig,
@@ -215,9 +216,10 @@ export const GenerateTestRowsModal = ({
             if (!mountedRef.current || sessionTokenRef.current !== requestToken) return;
             setFkSampleErrors(sampleErrors);
             setSampledFkColumns(okColumns);
-            setUniqueKeys(findUniqueKeys(cols, indexes ?? []));
+            const tableColumns = markSqliteRowidColumn(cols, indexes ?? [], driverRef);
+            setUniqueKeys(findUniqueKeys(tableColumns, indexes ?? []));
             setColumnConfigs(
-                cols.map((col) =>
+                tableColumns.map((col) =>
                     suggestColumnGenerator(col, fks, fkValuesByColumn, fkTuplesByGroup),
                 ),
             );

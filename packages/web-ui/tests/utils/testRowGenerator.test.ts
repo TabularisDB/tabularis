@@ -8,6 +8,7 @@ import {
     findUniqueKeys,
     generateTestRows,
     groupForeignKeys,
+    markSqliteRowidColumn,
     parseEnumValues,
     RepeatedUniqueKeyError,
     suggestColumnGenerator,
@@ -376,6 +377,53 @@ describe('testRowGenerator', () => {
                     }),
                 ),
             ).toEqual(['username']);
+        });
+    });
+
+    describe('SQLite rowid column', () => {
+        const column = (name: string, data_type: string, extra: Partial<TableColumn> = {}) => ({
+            name,
+            data_type,
+            is_pk: false,
+            is_nullable: true,
+            is_auto_increment: false,
+            ...extra,
+        });
+        // SQLite lists this index for a DESC key and for a WITHOUT ROWID table.
+        const pkIndex: Index = {
+            name: 'sqlite_autoindex_items_1',
+            column_name: 'id',
+            is_unique: true,
+            is_primary: true,
+        };
+        const kinds = (columns: TableColumn[], driver: string, indexes: Index[] = []) =>
+            markSqliteRowidColumn(columns, indexes, driver).map(
+                (col) => suggestColumnGenerator(col).kind,
+            );
+
+        it('leaves a lone INTEGER PRIMARY KEY to SQLite, NOT NULL or not', () => {
+            const columns = [column('id', 'INTEGER', {is_pk: true}), column('sku', 'TEXT')];
+            expect(kinds(columns, 'sqlite')).toEqual(['skip', 'text']);
+            expect(kinds([column('id', 'integer', {is_pk: true})], 'sqlite')).toEqual(['skip']);
+            const notNull = column('id', 'INTEGER', {is_pk: true, is_nullable: false});
+            expect(kinds([notNull], 'sqlite')).toEqual(['skip']);
+        });
+
+        it('keeps generating keys SQLite does not fill in', () => {
+            const notRowid: Array<[TableColumn[], Index[]]> = [
+                [[column('id', 'INT', {is_pk: true})], []],
+                [[column('id', 'INTEGER', {is_pk: true})], [pkIndex]],
+                [
+                    [column('a', 'INTEGER', {is_pk: true}), column('b', 'INTEGER', {is_pk: true})],
+                    [],
+                ],
+            ];
+            for (const [columns, indexes] of notRowid) {
+                expect(kinds(columns, 'sqlite', indexes)).not.toContain('skip');
+            }
+            expect(kinds([column('id', 'integer', {is_pk: true})], 'postgres')).toEqual([
+                'integer',
+            ]);
         });
     });
 

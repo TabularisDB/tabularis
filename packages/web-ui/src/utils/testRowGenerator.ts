@@ -407,6 +407,34 @@ export function findUniqueKeys(
     return keys;
 }
 
+/**
+ * A lone `INTEGER PRIMARY KEY` is SQLite's rowid. A DESC key or a WITHOUT ROWID
+ * table is no rowid alias, and then SQLite lists an index for the primary key.
+ */
+function isRowidColumn(
+    col: TableColumn | undefined,
+    indexes: readonly Index[],
+): col is TableColumn {
+    return (
+        col?.data_type.trim().toUpperCase() === 'INTEGER' &&
+        !indexes.some((index) => index.is_primary)
+    );
+}
+
+/** Marks SQLite's rowid column as auto-increment: SQLite numbers it when the INSERT leaves it out. */
+export function markSqliteRowidColumn(
+    columns: readonly TableColumn[],
+    indexes: readonly Index[],
+    driver: DriverRef,
+): readonly TableColumn[] {
+    const pkColumns = columns.filter((col) => col.is_pk);
+    const rowidColumn = pkColumns.length === 1 ? pkColumns[0] : undefined;
+    if (resolveDeclaredDialect(driver) !== 'sqlite' || !isRowidColumn(rowidColumn, indexes)) {
+        return columns;
+    }
+    return columns.map((col) => (col === rowidColumn ? {...col, is_auto_increment: true} : col));
+}
+
 const MAX_UNIQUE_ATTEMPTS = 100;
 
 /** The row's value for a key, or null when a key column is NULL (NULLs may repeat). */
