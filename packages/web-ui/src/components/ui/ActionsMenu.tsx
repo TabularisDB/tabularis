@@ -4,7 +4,7 @@ import {MoreHorizontal, type LucideIcon} from 'lucide-react';
 import clsx from 'clsx';
 import {calculateContextMenuPosition} from '@/utils/contextMenu';
 
-export interface ThemeMenuItem {
+export interface ActionsMenuItem {
     label: string;
     icon: LucideIcon;
     onSelect: () => void;
@@ -18,7 +18,7 @@ export interface ThemeMenuItem {
  * and the SQL editor's Format SQL button. Arrow keys, Home and End move,
  * Escape closes and returns focus to the trigger.
  */
-export function ThemeActionsMenu({
+export function ActionsMenu({
     label,
     items,
     children,
@@ -26,7 +26,7 @@ export function ThemeActionsMenu({
     triggerClassName,
 }: {
     label: string;
-    items: ThemeMenuItem[];
+    items: ActionsMenuItem[];
     children?: ReactNode;
     disabled?: boolean;
     /** Replaces the trigger's default look, for a trigger inside another control. */

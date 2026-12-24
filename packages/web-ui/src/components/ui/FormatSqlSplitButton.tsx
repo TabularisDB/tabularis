@@ -1,7 +1,7 @@
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
 import {Asterisk, ChevronDown, ListEnd, WrapText} from 'lucide-react';
-import {ThemeActionsMenu} from '@/components/settings/ThemeActionsMenu';
+import {ActionsMenu} from './ActionsMenu';
 
 interface FormatSqlSplitButtonProps {
     disabled: boolean;
@@ -42,7 +42,7 @@ export function FormatSqlSplitButton({
                 </span>
             </button>
             <div className="h-5 w-px bg-strong" />
-            <ThemeActionsMenu
+            <ActionsMenu
                 label={t('editor.sqlActions')}
                 disabled={disabled}
                 triggerClassName={clsx('px-1.5 rounded-r', SEGMENT)}
@@ -60,7 +60,7 @@ export function FormatSqlSplitButton({
                 ]}
             >
                 <ChevronDown size={14} className="opacity-70" />
-            </ThemeActionsMenu>
+            </ActionsMenu>
         </div>
     );
 }
