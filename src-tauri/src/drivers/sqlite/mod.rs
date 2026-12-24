@@ -49,6 +49,7 @@ fn sqlite_column_from_row(row: &sqlx::sqlite::SqliteRow) -> Option<TableColumn> 
         is_nullable: notnull == 0,
         is_auto_increment: false,
         is_generated: hidden == 2 || hidden == 3,
+        is_invisible: false,
         // PRAGMA reports the default as SQL already.
         default_sql: dflt_value.clone(),
         default_value: dflt_value,

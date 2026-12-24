@@ -2527,6 +2527,11 @@
     "exportLoadedRowsWarningUnknownTotal": "{{loaded}} lang na na-load na row ang na-export. Mas marami ang row ng resulta kaysa sa na-load. Mag-page sa resulta o magpatakbo ng mas makitid na query bago mag-export kung kailangan mo ng mas maraming row.",
     "queryParameters": "Mga Parameter ng Query",
     "formatSql": "I-format ang SQL",
+    "expandWildcards": "Palawakin ang SELECT *",
+    "insertSemicolons": "Ilagay ang mga nawawalang semicolon",
+    "expandWildcardsNothing": "Walang SELECT * na mapapalawak gamit ang mga kilalang column",
+    "insertSemicolonsNothing": "Walang nawawalang semicolon",
+    "sqlActions": "Iba pang aksyon sa SQL",
     "selectCurrentStatement": "Piliin ang kasalukuyang statement",
     "statementOutline": {
       "title": "Mga statement",

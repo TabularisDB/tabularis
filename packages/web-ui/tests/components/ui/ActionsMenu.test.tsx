@@ -1,14 +1,14 @@
 import {fireEvent, render, screen} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {Copy, Eye, Trash2} from 'lucide-react';
-import {ThemeActionsMenu} from '@/components/settings/ThemeActionsMenu';
+import {ActionsMenu} from '@/components/ui/ActionsMenu';
 
 vi.mock('lucide-react', async () => await vi.importActual('lucide-react'));
 
 function renderMenu() {
     const select = vi.fn();
     render(
-        <ThemeActionsMenu
+        <ActionsMenu
             label="Theme actions"
             items={[
                 {label: 'Preview', icon: Eye, onSelect: select},
@@ -26,7 +26,7 @@ function renderMenu() {
     return {select, trigger: screen.getByRole('button', {name: 'Theme actions'})};
 }
 
-describe('ThemeActionsMenu', () => {
+describe('ActionsMenu', () => {
     it('supports keyboard navigation, skips disabled items and restores focus on Escape', () => {
         const {trigger, select} = renderMenu();
         fireEvent.keyDown(trigger, {key: 'ArrowDown'});

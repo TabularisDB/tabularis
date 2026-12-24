@@ -2569,6 +2569,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Sono state esportate solo {{loaded}} righe caricate. Il risultato contiene più righe di quelle caricate. Scorri le pagine del risultato o esegui una query più mirata prima di esportare se ti servono più righe.",
     "queryParameters": "Parametri Query",
     "formatSql": "Formatta SQL",
+    "expandWildcards": "Espandi SELECT *",
+    "insertSemicolons": "Inserisci i punti e virgola mancanti",
+    "expandWildcardsNothing": "Nessun SELECT * da espandere con colonne note",
+    "insertSemicolonsNothing": "Nessun punto e virgola mancante",
+    "sqlActions": "Altre azioni SQL",
     "selectCurrentStatement": "Seleziona istruzione corrente",
     "statementOutline": {
       "title": "Istruzioni",

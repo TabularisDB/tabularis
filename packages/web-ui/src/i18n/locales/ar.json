@@ -2629,6 +2629,11 @@
     "exportLoadedRowsWarningUnknownTotal": "تم تصدير الصفوف المحمَّلة فقط ({{loaded}}). تحتوي النتيجة على صفوف أكثر مما تم تحميله. تنقَّل بين صفحات النتيجة أو شغِّل استعلامًا أضيق قبل التصدير إذا احتجت إلى مزيد من الصفوف.",
     "queryParameters": "معلمات الاستعلام",
     "formatSql": "تنسيق SQL",
+    "expandWildcards": "توسيع SELECT *",
+    "insertSemicolons": "إدراج الفواصل المنقوطة الناقصة",
+    "expandWildcardsNothing": "لا يوجد SELECT * يمكن توسيعه بأعمدة معروفة",
+    "insertSemicolonsNothing": "لا توجد فواصل منقوطة ناقصة",
+    "sqlActions": "إجراءات SQL أخرى",
     "selectCurrentStatement": "تحديد العبارة الحالية",
     "statementOutline": {
       "title": "العبارات",
