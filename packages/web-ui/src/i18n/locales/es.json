@@ -2540,6 +2540,7 @@
     "pageOf": "Página {{current}} de {{total}}",
     "page": "Página {{current}}",
     "loadRowCount": "Cargar conteo de filas",
+    "rowCountFailed": "No se pudieron contar las filas: {{error}}",
     "rowCount": "{{total}} filas",
     "executePrompt": "Ejecuta una consulta para ver resultados",
     "tableRunPrompt": "Pulsa Ejecutar (Ctrl/Command+F5) para cargar los datos de la tabla",

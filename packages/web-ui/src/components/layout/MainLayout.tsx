@@ -9,6 +9,7 @@ import {useAppMenu} from '@/hooks/useAppMenu';
 import {useAutoConnectFromUrl} from '@/hooks/useAutoConnectFromUrl';
 import {useConnectionLayoutContext} from '@/hooks/useConnectionLayoutContext';
 import {useConnectionWindowLifecycle} from '@/hooks/useConnectionWindowLifecycle';
+import {useEditorRequests} from '@/hooks/useEditorRequests';
 import {useGlobalShortcuts} from '@/hooks/useGlobalShortcuts';
 import {isEditorRoute} from '@/routing';
 import {resolveRenderedSplitLayout} from '@/utils/connectionLayout';
@@ -33,6 +34,7 @@ const MainLayoutContent = () => {
     useAppMenu();
     useAutoConnectFromUrl();
     useConnectionWindowLifecycle();
+    useEditorRequests();
 
     const renderedSplit = resolveRenderedSplitLayout({
         splitView,

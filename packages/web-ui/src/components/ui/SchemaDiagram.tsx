@@ -45,6 +45,7 @@ import type {TableSchema} from '@/types/editor';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {applyEdgeHighlight, isSameRelationship} from '@/utils/schemaDiagramHighlight';
 import {formatColumnType} from '@/utils/columnType';
+import {isCrossSchemaForeignKey} from '@/utils/foreignKeys';
 import {useAlert} from '@/hooks/useAlert';
 import {toErrorMessage} from '@/utils/errors';
 import {useTranslation} from 'react-i18next';
@@ -485,7 +486,8 @@ const SchemaDiagramContent = ({
                     });
 
                     table.foreign_keys.forEach((fk) => {
-                        if (tableSet.has(fk.ref_table)) {
+                        // A same-named table here is not the target of a cross-schema key.
+                        if (tableSet.has(fk.ref_table) && !isCrossSchemaForeignKey(fk, schema)) {
                             initialEdges.push({
                                 id: `e-${table.name}-${fk.column_name}-${fk.ref_table}-${fk.ref_column}`,
                                 source: table.name,

@@ -13,8 +13,11 @@ vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({installedPlugins: []})
 
 const settingsValue = {
     settings: DEFAULT_SETTINGS,
-    updateSetting: () => {},
+    updateSetting: async () => {},
+    updateSettings: async () => {},
     isLoading: false,
+    isLanguageReady: true,
+    isLanguageSettled: true,
 };
 
 const GoodPlugin = ({pluginId}: SlotComponentProps) => (

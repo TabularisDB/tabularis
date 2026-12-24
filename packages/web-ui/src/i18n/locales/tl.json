@@ -2401,6 +2401,7 @@
     "pageOf": "Pahina {{current}} ng {{total}}",
     "page": "Pahina {{current}}",
     "loadRowCount": "I-load ang bilang ng row",
+    "rowCountFailed": "Hindi mabilang ang mga row: {{error}}",
     "rowCount": "{{total}} row",
     "executePrompt": "Magpatupad ng query para makita ang mga resulta",
     "tableRunPrompt": "Pindutin ang Run (Ctrl/Command+F5) para i-load ang data ng table",

@@ -2427,6 +2427,7 @@
     "pageOf": "Halaman {{current}} dari {{total}}",
     "page": "Halaman {{current}}",
     "loadRowCount": "Muat jumlah baris",
+    "rowCountFailed": "Tidak dapat menghitung baris: {{error}}",
     "rowCount": "{{total}} baris",
     "executePrompt": "Jalankan kueri untuk melihat hasil",
     "tableRunPrompt": "Tekan Jalankan (Ctrl/Command+F5) untuk memuat data tabel",

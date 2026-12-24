@@ -2411,6 +2411,7 @@
     "page": "Trang {{current}}",
     "jumpToPage": "Bấm để nhảy tới trang",
     "loadRowCount": "Đếm số dòng",
+    "rowCountFailed": "Không thể đếm số dòng: {{error}}",
     "rowCount": "{{total}} dòng",
     "executePrompt": "Chạy một truy vấn để xem kết quả",
     "tableRunPrompt": "Bấm Chạy (Ctrl/Command+F5) để tải dữ liệu bảng",

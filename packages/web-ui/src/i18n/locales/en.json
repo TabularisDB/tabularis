@@ -2449,6 +2449,7 @@
     "pageOf": "Page {{current}} of {{total}}",
     "page": "Page {{current}}",
     "loadRowCount": "Load row count",
+    "rowCountFailed": "Could not count the rows: {{error}}",
     "rowCount": "{{total}} rows",
     "executePrompt": "Execute a query to see results",
     "tableRunPrompt": "Press Run (Ctrl/Command+F5) to load table data",
