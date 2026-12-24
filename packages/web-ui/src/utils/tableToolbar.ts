@@ -8,6 +8,7 @@ import {isDialect, optionsFor} from './sqlSplitter';
 import type {DialectOptions} from './sqlSplitter';
 import {maskSqlComments} from './sqlSplitter/comments';
 import type {SqlCommentSpan} from './sqlSplitter/comments';
+import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {resolveSqlSyntax} from './sqlSyntax';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {DefaultSortDirection} from '@/contexts/SettingsContext';
@@ -269,15 +270,31 @@ function joinLines(text: string): string {
 }
 
 /**
- * A filter clause as one line without line comments, so it reads the same
- * after a round trip through the WHERE input, which drops line breaks.
+ * `text` with each line break outside strings, quoted identifiers and
+ * comments turned into one space.
+ */
+function joinCodeLines(text: string, rules: DialectOptions): string {
+    let joined = '';
+    let start = 0;
+    for (const span of collectNonCodeSpans(text, rules)) {
+        joined += joinLines(text.slice(start, span.start)) + text.slice(span.start, span.end);
+        start = span.end;
+    }
+    return joined + joinLines(text.slice(start));
+}
+
+/**
+ * A filter clause without line comments, its code on one line, so it reads
+ * the same after a round trip through the WHERE input, which drops line
+ * breaks. A line break inside a string is data and stays.
  */
 export function flattenFilterClause(
     clause: string,
     driver?: string | PluginManifest | DriverCapabilities | null,
 ): string {
-    const comments = pastedLineComments(clause, '', pastedFilterRules(driver));
-    return joinLines(dropLineComments(clause, comments)).trim();
+    const rules = pastedFilterRules(driver);
+    const comments = pastedLineComments(clause, '', rules);
+    return joinCodeLines(dropLineComments(clause, comments), rules).trim();
 }
 
 /**

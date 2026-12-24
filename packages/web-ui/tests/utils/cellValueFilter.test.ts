@@ -317,6 +317,12 @@ describe('cellValueFilter', () => {
             );
         });
 
+        it('keeps a line break inside a string of the existing clause', () => {
+            expect(combineFilterClauses("`name` = 'a\nb'", added, 'mysql')).toBe(
+                `(\`name\` = 'a\nb') AND ${added}`,
+            );
+        });
+
         it('keeps comment markers inside strings', () => {
             expect(combineFilterClauses("note = 'x -- y # z'", added, 'mysql')).toBe(
                 `(note = 'x -- y # z') AND ${added}`,

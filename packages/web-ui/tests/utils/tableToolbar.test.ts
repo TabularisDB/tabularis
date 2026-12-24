@@ -519,6 +519,16 @@ describe('tableToolbar utils', () => {
         it('is empty for a clause that is only a comment', () => {
             expect(flattenFilterClause('  -- nothing', 'sqlite')).toBe('');
         });
+
+        it('keeps line breaks inside strings and quoted identifiers', () => {
+            expect(flattenFilterClause("name = 'a\nb'", 'mysql')).toBe("name = 'a\nb'");
+            expect(flattenFilterClause("name = 'a\r\nb' -- x\nAND id = 1", 'sqlite')).toBe(
+                "name = 'a\r\nb' AND id = 1",
+            );
+            expect(flattenFilterClause('`a\nb` = 1 # x\nOR id = 2', 'mysql')).toBe(
+                '`a\nb` = 1 OR id = 2',
+            );
+        });
     });
 
     describe('insertIntoInput', () => {
