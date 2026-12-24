@@ -27,6 +27,23 @@ function renderMenu() {
 }
 
 describe('ActionsMenu', () => {
+    it('opens along the trigger, toward the inside of the page, in both directions', () => {
+        const {trigger} = renderMenu();
+        vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+            left: 400,
+            right: 430,
+            bottom: 20,
+        } as DOMRect);
+        fireEvent.click(trigger);
+        expect(screen.getByRole('menu')).toHaveStyle({left: '174px'});
+        fireEvent.click(trigger);
+
+        document.documentElement.style.direction = 'rtl';
+        fireEvent.click(trigger);
+        expect(screen.getByRole('menu')).toHaveStyle({left: '400px'});
+        document.documentElement.style.direction = '';
+    });
+
     it('supports keyboard navigation, skips disabled items and restores focus on Escape', () => {
         const {trigger, select} = renderMenu();
         fireEvent.keyDown(trigger, {key: 'ArrowDown'});

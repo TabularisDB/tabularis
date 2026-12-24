@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {MoreHorizontal, type LucideIcon} from 'lucide-react';
 import clsx from 'clsx';
 import {calculateContextMenuPosition} from '@/utils/contextMenu';
+import {isRtl} from '@/utils/direction';
 
 export interface ActionsMenuItem {
     label: string;
@@ -46,7 +47,7 @@ export function ActionsMenu({
         const width = Math.min(256, window.innerWidth - 16);
         setPosition(
             calculateContextMenuPosition({
-                clickX: rect.right - width,
+                clickX: isRtl() ? rect.left : rect.right - width,
                 clickY: rect.bottom + 6,
                 menuWidth: width,
                 menuHeight:
