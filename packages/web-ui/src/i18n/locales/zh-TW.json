@@ -2566,6 +2566,7 @@
     },
     "sqlActions": "更多 SQL 動作",
     "qualifyObjectNames": "限定物件名稱",
+    "qualifyObjectNamesNothing": "沒有可依已知欄位限定的欄位名稱",
     "renameAlias": "重新命名別名",
     "renameAliasNotAlias": "請將游標放在資料表別名、欄位別名或 CTE 名稱上。",
     "renameAliasUnsafe": "在此處重新命名可能會改變查詢的意義。",

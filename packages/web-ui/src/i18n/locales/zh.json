@@ -2490,6 +2490,7 @@
     },
     "sqlActions": "更多 SQL 操作",
     "qualifyObjectNames": "限定对象名称",
+    "qualifyObjectNamesNothing": "没有可按已知列限定的列名",
     "renameAlias": "重命名别名",
     "renameAliasNotAlias": "请将光标放在表别名、列别名或 CTE 名称上。",
     "renameAliasUnsafe": "在此处重命名可能会改变查询的含义。",

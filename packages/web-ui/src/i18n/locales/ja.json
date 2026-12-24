@@ -2527,6 +2527,7 @@
     },
     "sqlActions": "その他の SQL 操作",
     "qualifyObjectNames": "オブジェクト名を修飾",
+    "qualifyObjectNamesNothing": "既知の列で修飾できる列名はありません",
     "renameAlias": "エイリアスの名前を変更",
     "renameAliasNotAlias": "テーブルエイリアス、列エイリアス、または CTE 名にカーソルを置いてください。",
     "renameAliasUnsafe": "ここでこの名前を変更すると、クエリの意味が変わる可能性があります。",

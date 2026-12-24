@@ -2650,6 +2650,7 @@
     },
     "sqlActions": "إجراءات SQL أخرى",
     "qualifyObjectNames": "تأهيل أسماء الكائنات",
+    "qualifyObjectNamesNothing": "لا توجد أسماء أعمدة يمكن تأهيلها بأعمدة معروفة",
     "renameAlias": "إعادة تسمية الاسم المستعار",
     "renameAliasNotAlias": "ضع المؤشر على اسم مستعار لجدول أو لعمود أو على اسم CTE.",
     "renameAliasUnsafe": "قد تؤدي إعادة تسمية هذا الاسم هنا إلى تغيير معنى الاستعلام.",

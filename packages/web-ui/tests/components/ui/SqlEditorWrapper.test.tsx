@@ -814,13 +814,16 @@ describe('SqlEditorWrapper', () => {
     });
 
     it('registers qualify and rename alias, with F2 running Monaco rename on its own model', async () => {
+        const showToast = vi.fn();
         render(
-            <SqlEditorWrapper
-                initialValue=""
-                onChange={mockOnChange}
-                onRun={mockOnRun}
-                dialect="mysql"
-            />,
+            <ToastContext.Provider value={{showToast}}>
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="mysql"
+                />
+            </ToastContext.Provider>,
             {wrapper},
         );
         const {addAction, editor, monaco} = mountCapturedEditor();
@@ -847,6 +850,7 @@ describe('SqlEditorWrapper', () => {
             executeEdits,
         });
         expect(executeEdits).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('editor.qualifyObjectNamesNothing');
 
         const run = vi.fn();
         const getAction = vi.fn(() => ({run}));

@@ -230,7 +230,7 @@ describe('sqlEditorActions', () => {
                     contextKey: 'c',
                     resolveRelation,
                 })),
-            ).resolves.toBe(true);
+            ).resolves.toBe('changed');
             expect(state.text).toBe(
                 'SELECT c.name, r.amount FROM rpt.orders r JOIN shop.customers c ON r.customer_id = c.id',
             );
@@ -243,10 +243,10 @@ describe('sqlEditorActions', () => {
             const bare = createEditor(sql);
             await expect(
                 qualifyObjectNamesInEditor(bare.editor, 'mysql', () => undefined),
-            ).resolves.toBe(false);
+            ).resolves.toBe('unchanged');
             await expect(
                 qualifyObjectNamesInEditor(bare.editor, 'mysql', () => metadata({})),
-            ).resolves.toBe(false);
+            ).resolves.toBe('unchanged');
             expect(bare.state.text).toBe(sql);
 
             const selected = createEditor(sql, {start: sql.indexOf('\n') + 1, end: sql.length});

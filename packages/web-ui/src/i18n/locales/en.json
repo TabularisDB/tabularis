@@ -2599,6 +2599,7 @@
     },
     "sqlActions": "More SQL actions",
     "qualifyObjectNames": "Qualify object names",
+    "qualifyObjectNamesNothing": "No column names to qualify with known columns",
     "renameAlias": "Rename alias",
     "renameAliasNotAlias": "Place the cursor on a table alias, a column alias or a CTE name.",
     "renameAliasUnsafe": "Renaming this name here could change what the query means.",

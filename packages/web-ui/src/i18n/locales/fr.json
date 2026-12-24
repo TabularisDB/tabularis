@@ -2601,6 +2601,7 @@
     },
     "sqlActions": "Autres actions SQL",
     "qualifyObjectNames": "Qualifier les noms d’objets",
+    "qualifyObjectNamesNothing": "Aucun nom de colonne à qualifier avec des colonnes connues",
     "renameAlias": "Renommer l’alias",
     "renameAliasNotAlias": "Placez le curseur sur un alias de table, un alias de colonne ou un nom de CTE.",
     "renameAliasUnsafe": "Renommer ce nom ici pourrait changer le sens de la requête.",

@@ -2529,6 +2529,7 @@
     },
     "sqlActions": "Weitere SQL-Aktionen",
     "qualifyObjectNames": "Objektnamen qualifizieren",
+    "qualifyObjectNamesNothing": "Keine Spaltennamen mit bekannten Spalten zu qualifizieren",
     "renameAlias": "Alias umbenennen",
     "renameAliasNotAlias": "Setzen Sie den Cursor auf einen Tabellenalias, einen Spaltenalias oder einen CTE-Namen.",
     "renameAliasUnsafe": "Eine Umbenennung an dieser Stelle könnte die Bedeutung der Abfrage ändern.",

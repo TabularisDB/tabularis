@@ -156,21 +156,18 @@ describe('expandWildcards', () => {
             }
         });
 
-        it('never drops a table joined after a FOR hint (MySQL index hints)', () => {
-            const unchanged = [
-                'SELECT * FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
-                'SELECT * FROM users u FORCE INDEX FOR ORDER BY (PRIMARY) JOIN orders o ON o.user_id = u.id',
-                'SELECT * FROM users u IGNORE INDEX FOR GROUP BY (PRIMARY) JOIN orders o ON o.user_id = u.id',
+        it('keeps the tables joined after a MySQL index hint with FOR', () => {
+            const hints = [
+                'USE INDEX FOR JOIN (PRIMARY)',
+                'FORCE INDEX FOR ORDER BY (PRIMARY)',
+                'IGNORE INDEX FOR GROUP BY (PRIMARY)',
             ];
-            for (const sql of unchanged) {
-                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(sql);
+            for (const hint of hints) {
+                const sql = `SELECT * FROM users u ${hint} JOIN orders o ON o.user_id = u.id`;
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(
+                    `SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u ${hint} JOIN orders o ON o.user_id = u.id`,
+                );
             }
-            // `o.*` still expands: the table after the hint is still read.
-            const qualified =
-                'SELECT o.* FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id';
-            expect(expandWildcards(qualified, {tableColumns: COLUMNS}, 'mysql')).toBe(
-                'SELECT o.id, o.user_id, o.total FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
-            );
         });
 
         it('never drops a table joined after FOR SYSTEM_TIME (SQL Server)', () => {

@@ -134,8 +134,23 @@ describe('fromClause', () => {
             const {tokens} = tokensOf('SELECT (SELECT 1 FROM t) WHERE x');
             expect(findFromIndex(tokens, 0)).toBe(-1);
             expect(findFromIndex(tokens, 2)).toBe(4);
-            expect(endsClause(tokens[tokens.length - 2], 0)).toBe(true);
-            expect(endsClause(tokens[6], 1)).toBe(true);
+            expect(endsClause(tokens, tokens.length - 2, 0)).toBe(true);
+            expect(endsClause(tokens, 6, 1)).toBe(true);
+        });
+
+        it('ends a clause at FOR only before a locking or output clause', () => {
+            const at = (sql: string) => {
+                const {tokens} = tokensOf(sql, 'mssql');
+                return endsClause(
+                    tokens,
+                    tokens.findIndex((t) => t.upper === 'FOR'),
+                    0,
+                );
+            };
+            expect(at('SELECT * FROM t FOR UPDATE')).toBe(true);
+            expect(at('SELECT * FROM t FOR NO KEY UPDATE')).toBe(true);
+            expect(at('SELECT * FROM t FOR XML PATH')).toBe(true);
+            expect(at('SELECT * FROM t FOR SYSTEM_TIME ALL')).toBe(false);
         });
     });
 });

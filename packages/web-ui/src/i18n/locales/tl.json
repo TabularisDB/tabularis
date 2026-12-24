@@ -2548,6 +2548,7 @@
     },
     "sqlActions": "Iba pang aksyon sa SQL",
     "qualifyObjectNames": "I-qualify ang mga pangalan ng object",
+    "qualifyObjectNamesNothing": "Walang pangalan ng column na maku-qualify gamit ang mga kilalang column",
     "renameAlias": "Palitan ang pangalan ng alias",
     "renameAliasNotAlias": "Ilagay ang cursor sa isang table alias, column alias, o pangalan ng CTE.",
     "renameAliasUnsafe": "Maaaring mabago ang kahulugan ng query kung papalitan ang pangalang ito rito.",

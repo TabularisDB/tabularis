@@ -49,10 +49,14 @@ export const CLAUSE_END_WORDS = new Set([
     'RETURNING',
     'INTO',
     'QUALIFY',
+    'PREWHERE',
     'START',
     'CONNECT',
     'LOCK',
 ]);
+
+// Words after `FOR` that start a locking or output clause, which ends the query.
+const FOR_CLAUSE_WORDS = new Set(['UPDATE', 'SHARE', 'NO', 'KEY', 'READ', 'XML', 'JSON', 'BROWSE']);
 
 const JOIN_WORDS = new Set([
     'JOIN',
@@ -71,6 +75,8 @@ const JOIN_WORDS = new Set([
 const NON_ALIAS_WORDS = new Set([
     ...CLAUSE_END_WORDS,
     ...JOIN_WORDS,
+    'FINAL',
+    'SAMPLE',
     'ON',
     'USING',
     'LATERAL',
@@ -96,9 +102,17 @@ export function isJoinWord(tokens: readonly SqlToken[], idx: number): boolean {
     return !isWord(token, 'LEFT', 'RIGHT') || !isSymbol(tokens[idx + 1], '(');
 }
 
-export function endsClause(token: SqlToken, depth: number): boolean {
+/** `FOR UPDATE`, `FOR XML …` and the like; not a table hint such as `FOR SYSTEM_TIME`. */
+function isForClause(tokens: readonly SqlToken[], idx: number): boolean {
+    const next = tokens[idx + 1];
+    return isWord(tokens[idx], 'FOR') && isWord(next) && FOR_CLAUSE_WORDS.has(next.upper);
+}
+
+export function endsClause(tokens: readonly SqlToken[], idx: number, depth: number): boolean {
+    const token = tokens[idx];
     if (token.depth < depth) return true;
     if (token.depth > depth) return false;
+    if (isWord(token, 'FOR')) return isForClause(tokens, idx);
     return isSymbol(token, ';') || (isWord(token) && CLAUSE_END_WORDS.has(token.upper));
 }
 
@@ -108,7 +122,7 @@ export function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): n
     for (let k = selectIdx + 1; k < tokens.length; k += 1) {
         const token = tokens[k];
         if (token.depth === depth && isWord(token, 'FROM')) return k;
-        if (endsClause(token, depth)) return -1;
+        if (endsClause(tokens, k, depth)) return -1;
     }
     return -1;
 }
@@ -224,11 +238,12 @@ export function readFromClause(
     const depth = tokens[fromIdx].depth;
     const sources: FromSource[] = [];
     let partial = false;
+    let sawFinal = false;
     let k = fromIdx + 1;
     const atDepth = (idx: number) => tokens[idx].depth === depth;
     // `INSERT ... SELECT ... ON DUPLICATE KEY UPDATE` / `ON CONFLICT` belong to the INSERT.
     const stops = (idx: number) =>
-        endsClause(tokens[idx], depth) ||
+        endsClause(tokens, idx, depth) ||
         (atDepth(idx) &&
             isWord(tokens[idx], 'ON') &&
             isWord(tokens[idx + 1], 'DUPLICATE', 'CONFLICT'));
@@ -237,6 +252,11 @@ export function readFromClause(
         if (!read) return {sources, partial: true};
         sources.push(read[0]);
         k = skipTableHints(tokens, read[1]);
+        // ClickHouse `t FINAL`; elsewhere `final` may be the alias.
+        if (isWord(tokens[k], 'FINAL')) {
+            sawFinal = true;
+            k += 1;
+        }
         let inCondition = false;
         // Skip the join condition up to the next `,` or `JOIN`.
         while (k < tokens.length && !stops(k)) {
@@ -269,7 +289,6 @@ export function readFromClause(
             k += 1;
         }
     }
-    // `FROM t FOR SYSTEM_TIME AS OF ...`: a temporal clause, not a locking `FOR UPDATE`.
-    if (isWord(tokens[k], 'FOR') && isWord(tokens[k + 1], 'SYSTEM_TIME')) partial = true;
-    return {sources, partial};
+    // Either reading of `FINAL` is safe while no qualifier is written.
+    return {sources, partial: partial || (sawFinal && sources.length > 1)};
 }

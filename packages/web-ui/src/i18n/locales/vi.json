@@ -2557,6 +2557,7 @@
     },
     "sqlActions": "Thêm thao tác SQL",
     "qualifyObjectNames": "Định danh đầy đủ tên đối tượng",
+    "qualifyObjectNamesNothing": "Không có tên cột nào để định danh bằng các cột đã biết",
     "renameAlias": "Đổi tên bí danh",
     "renameAliasNotAlias": "Đặt con trỏ vào bí danh bảng, bí danh cột hoặc tên CTE.",
     "renameAliasUnsafe": "Đổi tên này tại đây có thể làm thay đổi ý nghĩa của truy vấn.",

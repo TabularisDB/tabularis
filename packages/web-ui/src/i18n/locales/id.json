@@ -2556,6 +2556,7 @@
     },
     "sqlActions": "Aksi SQL lainnya",
     "qualifyObjectNames": "Kualifikasi nama objek",
+    "qualifyObjectNamesNothing": "Tidak ada nama kolom yang dapat dikualifikasi dengan kolom yang diketahui",
     "renameAlias": "Ganti nama alias",
     "renameAliasNotAlias": "Letakkan kursor pada alias tabel, alias kolom, atau nama CTE.",
     "renameAliasUnsafe": "Mengganti nama ini di sini dapat mengubah arti kueri.",

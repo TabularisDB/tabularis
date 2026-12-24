@@ -993,11 +993,12 @@ const SqlEditorInternal = ({
             contextMenuGroupId: '1_modification',
             contextMenuOrder: 1.53,
             run: async (ed) => {
-                await qualifyObjectNamesInEditor(
+                const result = await qualifyObjectNamesInEditor(
                     ed,
                     dialectRef.current,
                     () => formatMetadataRef.current ?? diagnosticsRef.current,
                 );
+                if (result === 'unchanged') showToast(t('editor.qualifyObjectNamesNothing'));
             },
         });
 
