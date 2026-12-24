@@ -482,11 +482,12 @@ export function SandboxedPluginFrame({pluginId, module, context}: Props) {
                 if (contextRef.current.__tabularisSlot === 'editor.workspace.content') return;
                 const requested = typeof value === 'number' && Number.isFinite(value) ? value : 0;
                 setContentHeight(Math.min(MAX_HEIGHT, Math.max(0, requested)));
+                // Only slots that size to their content. `explorer.connection.actions` fills the
+                // Explorer column, where a wider minimum pushes the frame over the editor.
                 if (
                     [
                         'connections.actions',
                         'sidebar.footer.actions',
-                        'explorer.connection.actions',
                         'data-grid.toolbar.actions',
                     ].includes(String(contextRef.current.__tabularisSlot)) &&
                     typeof width === 'number' &&
