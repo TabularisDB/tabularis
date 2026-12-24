@@ -205,6 +205,7 @@ function FiltersBar({
         'list_tables',
         'describe_table',
         'run_query',
+        'explain_query',
         'fetch_result_page',
         'close_result',
         'open_in_editor',

@@ -468,6 +468,7 @@ Once connected, your AI agent can:
 | `list_tables`      | List tables in a connection (with optional schema filter) |
 | `describe_table`   | Get full schema: columns, indexes, foreign keys           |
 | `run_query`        | Run SQL under the connection’s permissions and MCP safety settings |
+| `explain_query`    | Get the estimated plan of a read query without running it |
 | `fetch_result_page` | Read another page of a paged `run_query` result          |
 | `close_result`     | Release a paged result before it expires                  |
 | `open_in_editor`   | Open a query in the desktop app; with `run`, also run it there if it is a single read that needs no approval |

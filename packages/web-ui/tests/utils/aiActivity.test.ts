@@ -405,6 +405,7 @@ describe('approvalConnectionLabel', () => {
 
     it('appends the database the MCP caller picked', () => {
         expect(approvalConnectionLabel({...base, database: 'analytics'})).toBe('dev / analytics');
+        expect(approvalConnectionLabel({...base, schema: 'sales'})).toBe('dev / sales');
     });
 });
 
