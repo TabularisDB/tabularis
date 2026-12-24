@@ -19,6 +19,7 @@ on:
       - 'docs/web/**'
       - 'docs/architecture/decisions/**'
       - 'e2e/web/**'
+      - 'scripts/compare-windows-benchmarks*.mjs'
       - 'scripts/web/**'
       - 'tests/web/**'
       - '.github/workflows/**'
@@ -36,6 +37,7 @@ on:
       - 'docs/web/**'
       - 'docs/architecture/decisions/**'
       - 'e2e/web/**'
+      - 'scripts/compare-windows-benchmarks*.mjs'
       - 'scripts/web/**'
       - 'tests/web/**'
       - '.github/workflows/**'
@@ -84,6 +86,9 @@ jobs:
 
       - name: Check Web UI documentation
         run: pnpm run web:docs
+
+      - name: Test the offline Windows benchmark comparator
+        run: pnpm run test:benchmark-comparator
 
       - name: Check signed Web UI parity audit
         run: pnpm run web:manual-parity
