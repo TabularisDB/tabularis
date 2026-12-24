@@ -1,6 +1,8 @@
 import type {TableColumn} from '@/types/editor';
 import type {ColumnSource} from '@/types/plugins';
 import {buildPkMap, serializePkKey} from './dataGrid';
+import {optionsFor, type DialectInput} from './sqlSplitter';
+import {maskSqlComments} from './sqlSplitter/comments';
 
 /**
  * Per-column editability of a result that spans several tables (a JOIN) or
@@ -347,18 +349,24 @@ const CLAUSE_WORD =
  * True when the statement lists `ref.table` under `ref.alias` (or under its own
  * name, when that is the alias) and in `ref.schema`. MySQL reports a view column
  * by its base table, under the view's alias, which this tells apart.
+ * `dialect` gives the comment rules.
  */
 export function listsTableAs(
     sql: string,
     ref: {table: string; alias: string; schema?: string | null},
     defaultSchema?: string | null,
+    dialect?: DialectInput,
 ): boolean {
     const pattern = new RegExp(
         `${tableReference(ref.table)}(?:\\s+(?:AS\\s+)?(${IDENTIFIER}))?`,
         'gi',
     );
-    // Every reading must list it, so no string can fake a listing.
-    return noiseFreeReadings(sql, {spacedDoubleQuotesAreStrings: true}).every((stripped) =>
+    // The dialect's own comments (MySQL `#`) are blanked in one more reading.
+    const readings = [sql, maskSqlComments(sql, optionsFor(dialect)).text].flatMap((text) =>
+        noiseFreeReadings(text, {spacedDoubleQuotesAreStrings: true}),
+    );
+    // Every reading must list it, so no string or comment can fake a listing.
+    return readings.every((stripped) =>
         listings(stripped, pattern).some(([, outer, inner, written]) => {
             const schema = inner ?? outer;
             return (

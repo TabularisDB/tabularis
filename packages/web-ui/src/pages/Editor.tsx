@@ -1655,8 +1655,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 activeTabResultSql ?? '',
                 activeTab?.result?.column_sources,
                 activeTabResultSchema,
+                activeDialect,
             ),
-        [activeTabResultSql, activeTab?.result?.column_sources, activeTabResultSchema],
+        [
+            activeTabResultSql,
+            activeTab?.result?.column_sources,
+            activeTabResultSchema,
+            activeDialect,
+        ],
     );
     const resultForeignKeysEnabled =
         !!activeTab &&

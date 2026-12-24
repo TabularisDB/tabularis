@@ -7,22 +7,25 @@ import {
     stripSqlNoise,
 } from './columnEditability';
 import {pickPrimaryForeignKeyByColumn} from './foreignKeys';
+import type {DialectInput} from './sqlSplitter';
 
 /**
  * The column sources a plain SELECT can follow, with null for a source whose
  * table the statement doesn't list under the reported alias and schema (an
  * unqualified table is in `defaultSchema`): MySQL reports a view column by its
  * base table, even after a rename. Undefined for any other
- * statement, as a subquery or CTE column is reported the same way.
+ * statement, as a subquery or CTE column is reported the same way. `dialect`
+ * gives the comment rules, so a table in a MySQL `#` comment isn't listed.
  */
 export function followableSources(
     sql: string,
     sources: readonly (ColumnSource | null)[] | undefined,
     defaultSchema?: string | null,
+    dialect?: DialectInput,
 ): (ColumnSource | null)[] | undefined {
     if (!sources || !isPlainSelect(sql)) return undefined;
     return sources.map((source) =>
-        source && isListedSource(sql, source, defaultSchema) ? source : null,
+        source && isListedSource(sql, source, defaultSchema, dialect) ? source : null,
     );
 }
 
@@ -39,10 +42,11 @@ function isListedSource(
     sql: string,
     source: ColumnSource,
     defaultSchema: string | null | undefined,
+    dialect: DialectInput,
 ): boolean {
     const {table, table_alias: alias, schema} = source;
     return alias
-        ? listsTableAs(sql, {table, alias, schema}, defaultSchema)
+        ? listsTableAs(sql, {table, alias, schema}, defaultSchema, dialect)
         : countTableReferences(sql, table) > 0;
 }
 
@@ -58,6 +62,7 @@ export function pickResultForeignKeys(
     const keysByTable = new Map<string, Map<string, ForeignKey>>();
     const result = new Map<string, ForeignKey>();
     if (sources?.length !== labels.length) return result;
+    // The grid finds a column's key by its label, so a label two columns share gets none.
     const sharedLabels = findSharedLabels(labels);
     labels.forEach((label, index) => {
         const source = sources[index];

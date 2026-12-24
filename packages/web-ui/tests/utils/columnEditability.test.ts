@@ -208,6 +208,27 @@ describe('statement checks', () => {
         expect(listed('SELECT v.id FROM orders v WHERE v.note = "FROM x y"')).toBe(true);
     });
 
+    it('does not read a listing inside a comment', () => {
+        const listed = (sql: string, dialect = 'mysql') =>
+            listsTableAs(sql, {table: 'orders', alias: 'v'}, null, dialect);
+        const join = 'FROM v_swap_d v JOIN users u ON u.id = v.user_id';
+        expect(listed(`SELECT v.user_id, u.name\n# FROM orders v\n${join}`)).toBe(false);
+        expect(listed(`SELECT v.user_id, u.name ${join} # , orders v`)).toBe(false);
+        expect(listed(`SELECT v.user_id, u.name\n-- FROM orders v\n${join}`)).toBe(false);
+        expect(listed(`SELECT v.user_id, u.name /* FROM orders v */ ${join}`)).toBe(false);
+        // PostgreSQL allows a nested comment.
+        expect(listed('SELECT 1 /* /* */ FROM orders v */ FROM t', 'postgres')).toBe(false);
+
+        // A # in a string or a quoted name doesn't start a comment.
+        expect(listed("SELECT '#', v.id FROM orders v")).toBe(true);
+        expect(listed('SELECT "#", v.id FROM orders v')).toBe(true);
+        expect(listed('SELECT v.id AS `#` FROM orders v')).toBe(true);
+        expect(listed("SELECT v.id FROM orders v WHERE v.note = '# x'")).toBe(true);
+        // In PostgreSQL # is an operator.
+        expect(listed('SELECT 1 # 2 FROM orders v', 'postgres')).toBe(true);
+        expect(listed('SELECT 1 # 2 FROM orders v')).toBe(false);
+    });
+
     it('reads a comma as a table separator only in a FROM list', () => {
         const listed = (sql: string, schema?: string) =>
             listsTableAs(sql, {table: 'orders', alias: 'v', schema}, 'shop');
