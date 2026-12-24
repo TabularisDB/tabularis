@@ -512,6 +512,42 @@ fn oracle_import_preserves_statement_boundaries() {
     let cases: &[(&str, &[&str])] = &[
         ("UPDATE t SET n = 8\n/\n2;", &["UPDATE t SET n = 8\n/\n2"]),
         (
+            "UPDATE t SET n = 8\n/\n-- divisor\nCASE WHEN n = 0 THEN 2 ELSE n END;",
+            &["UPDATE t SET n = 8\n/\n-- divisor\nCASE WHEN n = 0 THEN 2 ELSE n END"],
+        ),
+        (
+            "INSERT INTO t VALUES (1)\n / \n-- next\nINSERT INTO t VALUES (2)\r/\r",
+            &["INSERT INTO t VALUES (1)", "-- next\nINSERT INTO t VALUES (2)"],
+        ),
+        (
+            "INSERT INTO t VALUES (1)\n/\n/* next\n*/ INSERT INTO t VALUES (2);",
+            &["INSERT INTO t VALUES (1)", "/* next\n*/ INSERT INTO t VALUES (2)"],
+        ),
+        (
+            "CREATE AND COMPILE JAVA SOURCE NAMED \"Demo\" AS\npublic class Demo {}\n/\nSELECT 1 FROM dual;",
+            &["CREATE AND COMPILE JAVA SOURCE NAMED \"Demo\" AS\npublic class Demo {}", "SELECT 1 FROM dual"],
+        ),
+        (
+            "CREATE JAVA RESOURCE NAMED \"resource\" USING BFILE (dir, 'name')\n/\nANALYZE TABLE t COMPUTE STATISTICS;",
+            &["CREATE JAVA RESOURCE NAMED \"resource\" USING BFILE (dir, 'name')", "ANALYZE TABLE t COMPUTE STATISTICS"],
+        ),
+        (
+            "CREATE OR REPLACE AND RESOLVE JAVA CLASS USING BFILE (dir, 'Demo.class')\n/\nSELECT 1 FROM dual;",
+            &["CREATE OR REPLACE AND RESOLVE JAVA CLASS USING BFILE (dir, 'Demo.class')", "SELECT 1 FROM dual"],
+        ),
+        (
+            "DECLARE n NUMBER := CASE WHEN 1=1 THEN 1 ELSE 2 END; BEGIN NULL; END;\nBEGIN NULL; END;",
+            &["DECLARE n NUMBER := CASE WHEN 1=1 THEN 1 ELSE 2 END; BEGIN NULL; END;", "BEGIN NULL; END;"],
+        ),
+        (
+            "DECLARE PROCEDURE p IS BEGIN NULL; END; BEGIN p; END;\nBEGIN NULL; END;",
+            &["DECLARE PROCEDURE p IS BEGIN NULL; END; BEGIN p; END;", "BEGIN NULL; END;"],
+        ),
+        (
+            "<<outer_block>> DECLARE PROCEDURE p; PROCEDURE p IS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END f; BEGIN IF f = 1 THEN NULL; END IF; END p; BEGIN p; END outer_block; SELECT 1 FROM dual;",
+            &["<<outer_block>> DECLARE PROCEDURE p; PROCEDURE p IS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END f; BEGIN IF f = 1 THEN NULL; END IF; END p; BEGIN p; END outer_block;", "SELECT 1 FROM dual"],
+        ),
+        (
             "BEGIN NULL; END;\nBEGIN NULL; END;",
             &["BEGIN NULL; END;", "BEGIN NULL; END;"],
         ),
@@ -559,6 +595,30 @@ fn oracle_import_preserves_statement_boundaries() {
         }
         assert_eq!(stream.next_statement().unwrap(), None, "{input:?}");
     }
+}
+
+#[test]
+fn oracle_import_respects_plugin_quote_and_comment_rules() {
+    let capabilities = DriverCapabilities {
+        sql_syntax: crate::drivers::sql_syntax::SqlSyntaxDescriptor::from_value(
+            &serde_json::json!({
+                "extends": "oracle",
+                "quotes": [{"open": "`", "kind": "identifier"}, {"open": "'", "kind": "string", "escape": "backslash"}],
+                "nested_block_comments": true,
+                "hash_comments": true
+            }),
+        ),
+        ..Default::default()
+    };
+    let first = "SELECT `semi;colon`, 'it\\'s;ok' /* outer /* inner */ ; */ FROM t";
+    let input = format!("{first};\n# comment;\nSELECT 2;");
+    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+    assert_eq!(stream.next_statement().unwrap().as_deref(), Some(first));
+    assert_eq!(
+        stream.next_statement().unwrap().as_deref(),
+        Some("# comment;\nSELECT 2")
+    );
+    assert_eq!(stream.next_statement().unwrap(), None);
 }
 
 #[test]

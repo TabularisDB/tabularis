@@ -1,4 +1,6 @@
 use super::*;
+use crate::commands::{register_abort_handle, QueryCancellationState};
+use std::time::Duration;
 
 #[test]
 fn oracle_editor_preserves_plsql_terminators() {
@@ -41,6 +43,19 @@ fn oracle_editor_preserves_plsql_terminators() {
         sanitize_execution_query("BEGIN NULL; END; -- note", &oracle),
         "BEGIN NULL; END; -- note"
     );
+    for (input, expected) in [
+        ("SELECT 1 FROM dual; -- note", "SELECT 1 FROM dual -- note"),
+        (
+            "SELECT q'[;]' FROM dual; /* ; */",
+            "SELECT q'[;]' FROM dual /* ; */",
+        ),
+        (
+            "SELECT ';' FROM dual -- note;",
+            "SELECT ';' FROM dual -- note;",
+        ),
+    ] {
+        assert_eq!(sanitize_execution_query(input, &oracle), expected);
+    }
     assert_eq!(
         sanitize_execution_query(
             "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f() FROM dual; -- note;",
@@ -49,8 +64,6 @@ fn oracle_editor_preserves_plsql_terminators() {
         "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f() FROM dual -- note;"
     );
 }
-use crate::commands::{register_abort_handle, QueryCancellationState};
-use std::time::Duration;
 
 #[tokio::test]
 async fn sandbox_query_rejects_incomplete_results() {

@@ -1324,8 +1324,8 @@ impl<R: BufRead> SqlStatementStream<R> {
     }
 
     fn with_capabilities(mut self, capabilities: &DriverCapabilities) -> Self {
-        self.oracle =
-            oracle_statements::uses_oracle_syntax(capabilities).then(OracleScript::default);
+        self.oracle = oracle_statements::uses_oracle_syntax(capabilities)
+            .then(|| OracleScript::new(capabilities));
         self
     }
 
@@ -1389,10 +1389,9 @@ impl<R: BufRead> SqlStatementStream<R> {
     }
 
     fn finish_statement(&mut self) -> Option<String> {
-        let statement = std::mem::take(&mut self.current_statement);
         let mut statement = match &mut self.oracle {
-            Some(oracle) => oracle.finish(statement)?,
-            None => statement,
+            Some(oracle) => oracle.finish(&mut self.current_statement)?,
+            None => std::mem::take(&mut self.current_statement),
         };
         let without_leading = statement.trim_start();
         let start = statement.len() - without_leading.len();

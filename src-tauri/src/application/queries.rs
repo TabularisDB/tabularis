@@ -1707,7 +1707,7 @@ pub(super) fn sanitize_user_query(query: &str) -> String {
 fn sanitize_execution_query(query: &str, capabilities: &DriverCapabilities) -> String {
     if oracle_statements::uses_oracle_syntax(capabilities) {
         let mut query = normalize_query_quotes(query.trim());
-        oracle_statements::prepare_for_execution(&mut query);
+        oracle_statements::prepare_for_execution(&mut query, capabilities);
         query
     } else {
         sanitize_user_query(query)
