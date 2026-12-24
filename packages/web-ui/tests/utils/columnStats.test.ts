@@ -208,6 +208,20 @@ describe('columnStats', () => {
             );
         });
 
+        it('closes the parentheses after a filter that ends in a line comment', () => {
+            expect(
+                buildColumnStatsQuery({
+                    table: 'orders',
+                    column: 'status',
+                    driver: 'mysql',
+                    where: 'id > 0 # all rows',
+                    support: COUNTS_ONLY,
+                }),
+            ).toBe(
+                'SELECT COUNT(*), COUNT(*) - COUNT(`status`) FROM `orders` WHERE (id > 0 # all rows\n)',
+            );
+        });
+
         it('ignores a blank filter', () => {
             expect(
                 buildColumnStatsQuery({

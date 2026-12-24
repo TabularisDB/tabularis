@@ -7,7 +7,7 @@ use crate::config::{
     DEFAULT_MCP_PREFLIGHT_EXPLAIN,
 };
 use crate::credential_cache;
-use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
+use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities, SqlDialect};
 use crate::drivers::registry as driver_registry;
 #[cfg(test)]
 use crate::drivers::{mysql, sqlite};
@@ -23,6 +23,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 
 pub(crate) mod approval;
+mod background_queries;
 mod connection_access;
 mod cooldown;
 mod database_scope;
@@ -56,6 +57,7 @@ mod tests;
 const APPROVAL_POLL_INTERVAL_MS: u64 = 500;
 
 /// Async-friendly mirror of the data we want to record on every tool call.
+#[derive(Clone)]
 struct CallAudit {
     tool: String,
     connection_id: Option<String>,
@@ -69,6 +71,9 @@ struct CallAudit {
     approval_id: Option<String>,
     preview_sql: Option<String>,
     preview_stale: Option<bool>,
+    /// Leave the call out of the activity log: a background query is logged
+    /// when it ends, and asking how it is doing is not worth an entry.
+    unlogged: bool,
 }
 
 impl CallAudit {
@@ -86,6 +91,19 @@ impl CallAudit {
             approval_id: None,
             preview_sql: None,
             preview_stale: None,
+            unlogged: false,
+        }
+    }
+
+    fn set_failed(&mut self, error: &str) {
+        // Inner code may have already set a more specific status (e.g.
+        // blocked_readonly, denied, timeout). Only fall back to "error"
+        // when nothing was set.
+        if self.status == "success" {
+            self.status = "error".to_string();
+        }
+        if self.error.is_none() {
+            self.error = Some(error.to_string());
         }
     }
 }
@@ -721,6 +739,7 @@ pub async fn run_mcp_server() {
         }
     }
 
+    background_queries::stop_all().await;
     result_pages::release_all();
     eprintln!("[MCP] Shutting down, stopping tunnels");
     termination::stop_tunnels();
@@ -777,7 +796,9 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
 }
 
 fn handle_initialize(params: Option<Value>) -> Result<Value, JsonRpcError> {
-    // A new session starts without the handles of the one before it.
+    // A new session starts without the queries and handles of the one before
+    // it. The queries first, so that none of them leaves a result behind.
+    background_queries::forget_all();
     result_pages::release_all();
 
     // Capture client name for the audit log session metadata. Best-effort:
@@ -973,6 +994,7 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
             }),
         },
     ];
+    tools.extend(background_queries::tools(default_output_format));
     tools.extend(result_pages::tools(default_output_format));
     // Without the desktop app there is nothing to open the query in.
     if cfg!(feature = "desktop") {
@@ -985,21 +1007,14 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
 }
 
 async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> {
-    let start = std::time::Instant::now();
     let trusted_config = config::load_trusted_config_from_disk();
     let app_config = trusted_config.as_ref().cloned().unwrap_or_default();
-    let audit_enabled = app_config
-        .ai_audit_enabled
-        .unwrap_or(DEFAULT_AI_AUDIT_ENABLED);
-    let max_entries = app_config
-        .ai_audit_max_entries
-        .unwrap_or(DEFAULT_AI_AUDIT_MAX_ENTRIES) as usize;
     let gap_minutes = app_config
         .ai_session_gap_minutes
         .unwrap_or(DEFAULT_AI_SESSION_GAP_MINUTES);
 
     let session_id = ai_activity::compute_or_rotate_session_id(gap_minutes);
-    let client_hint = ai_activity::get_client_hint();
+    let activity = ActivityLog::new(&app_config, &session_id);
 
     let params_value = match params {
         Some(p) => p,
@@ -1009,12 +1024,9 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
                 message: "Missing params".to_string(),
                 data: None,
             };
-            if audit_enabled {
-                let mut audit = CallAudit::for_tool("unknown");
-                audit.status = "error".to_string();
-                audit.error = Some(err.message.clone());
-                emit_audit(&session_id, &client_hint, &audit, start, max_entries);
-            }
+            let mut audit = CallAudit::for_tool("unknown");
+            audit.set_failed(&err.message);
+            activity.write(&audit);
             return Err(err);
         }
     };
@@ -1034,60 +1046,63 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
         }),
     };
 
-    match &result {
-        Ok(_) => {
-            if audit.status == "success" {
-                audit.status = "success".to_string();
-            }
-        }
-        Err(e) => {
-            // Inner code may have already set a more specific status (e.g.
-            // blocked_readonly, denied, timeout). Only fall back to "error"
-            // when nothing was set.
-            if audit.status == "success" {
-                audit.status = "error".to_string();
-            }
-            if audit.error.is_none() {
-                audit.error = Some(e.message.clone());
-            }
-        }
+    if let Err(e) = &result {
+        audit.set_failed(&e.message);
     }
-
-    if audit_enabled {
-        emit_audit(&session_id, &client_hint, &audit, start, max_entries);
-    }
+    activity.write(&audit);
 
     result
 }
 
-fn emit_audit(
-    session_id: &str,
-    client_hint: &Option<String>,
-    audit: &CallAudit,
-    start: std::time::Instant,
+/// Where a tool call is recorded: the settings and the session it started in.
+struct ActivityLog {
+    enabled: bool,
     max_entries: usize,
-) {
-    let event = AiActivityEvent {
-        id: ai_activity::new_uuid(),
-        session_id: session_id.to_string(),
-        timestamp: ai_activity::now_iso8601(),
-        tool: audit.tool.clone(),
-        connection_id: audit.connection_id.clone(),
-        connection_name: audit.connection_name.clone(),
-        database: audit.database.clone(),
-        query: audit.query.clone(),
-        query_kind: audit.query_kind.clone(),
-        duration_ms: start.elapsed().as_millis() as u64,
-        status: audit.status.clone(),
-        rows: audit.rows,
-        error: audit.error.clone(),
-        client_hint: client_hint.clone(),
-        approval_id: audit.approval_id.clone(),
-        preview_sql: audit.preview_sql.clone(),
-        preview_stale: audit.preview_stale,
-    };
-    if let Err(e) = ai_activity::append_and_rotate(&event, max_entries) {
-        eprintln!("[MCP] Failed to write audit log: {}", e);
+    session_id: String,
+    client_hint: Option<String>,
+    start: std::time::Instant,
+}
+
+impl ActivityLog {
+    /// The call is timed from here.
+    fn new(config: &AppConfig, session_id: &str) -> Self {
+        Self {
+            enabled: config.ai_audit_enabled.unwrap_or(DEFAULT_AI_AUDIT_ENABLED),
+            max_entries: config
+                .ai_audit_max_entries
+                .unwrap_or(DEFAULT_AI_AUDIT_MAX_ENTRIES) as usize,
+            session_id: session_id.to_string(),
+            client_hint: ai_activity::get_client_hint(),
+            start: std::time::Instant::now(),
+        }
+    }
+
+    fn write(&self, audit: &CallAudit) {
+        if !self.enabled || audit.unlogged {
+            return;
+        }
+        let event = AiActivityEvent {
+            id: ai_activity::new_uuid(),
+            session_id: self.session_id.clone(),
+            timestamp: ai_activity::now_iso8601(),
+            tool: audit.tool.clone(),
+            connection_id: audit.connection_id.clone(),
+            connection_name: audit.connection_name.clone(),
+            database: audit.database.clone(),
+            query: audit.query.clone(),
+            query_kind: audit.query_kind.clone(),
+            duration_ms: self.start.elapsed().as_millis() as u64,
+            status: audit.status.clone(),
+            rows: audit.rows,
+            error: audit.error.clone(),
+            client_hint: self.client_hint.clone(),
+            approval_id: audit.approval_id.clone(),
+            preview_sql: audit.preview_sql.clone(),
+            preview_stale: audit.preview_stale,
+        };
+        if let Err(e) = ai_activity::append_and_rotate(&event, self.max_entries) {
+            eprintln!("[MCP] Failed to write audit log: {}", e);
+        }
     }
 }
 
@@ -1122,6 +1137,21 @@ async fn dispatch_tool(
             let args = require_args(args)?;
             let format = requested_output_format(Some(args), config)?;
             tool_run_query(args, config, session_id, audit, format).await
+        }
+        background_queries::START_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            background_queries::tool_start_query(args, config, session_id, audit, format).await
+        }
+        background_queries::STATUS_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            background_queries::tool_query_status(args, config, audit, format)
+        }
+        background_queries::CANCEL_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            background_queries::tool_cancel_query(args, config, audit, format).await
         }
         open_in_editor::TOOL => {
             let args = require_args(args)?;
@@ -1349,42 +1379,163 @@ async fn tool_run_query(
     audit: &mut CallAudit,
     format: ToolOutputFormat,
 ) -> Result<Value, JsonRpcError> {
-    let conn_id = args
-        .get("connection_id")
-        .and_then(|v| v.as_str())
-        .ok_or(JsonRpcError {
-            code: -32602,
-            message: "Missing connection_id".to_string(),
-            data: None,
-        })?;
-    let query = args
-        .get("query")
-        .and_then(|v| v.as_str())
-        .ok_or(JsonRpcError {
-            code: -32602,
-            message: "Missing query".to_string(),
-            data: None,
-        })?;
-
+    let call = QueryCall::from_arguments(args)?;
     let paging = Paging::from_arguments(args)?;
     let max_rows = match &paging {
         Some(paging) => paging.rows_to_read(),
         None => args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as u32,
     };
+    let reads_only = paging.as_ref().map(|_| result_pages::READS_ONLY);
 
+    let mut query = prepare_query(call, reads_only, config, audit).await?;
+    approve_query(&mut query, config, session_id, audit).await?;
+    query.ensure_allowed(audit)?;
+
+    let result = if query.runs_read_only(config) {
+        query
+            .driver
+            .execute_read_only_query(&query.db_params, &query.text, Some(max_rows), 1, None)
+            .await
+    } else {
+        query
+            .driver
+            .execute_query(&query.db_params, &query.text, Some(max_rows), 1, None)
+            .await
+    }
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e,
+        data: None,
+    })?;
+
+    if let Some(paging) = paging {
+        return paging.first_page(query.source, result, audit, format);
+    }
+    audit.rows = Some(result.rows.len());
+
+    tool_result(&result, format)
+}
+
+/// What a query tool was asked to run.
+struct QueryCall<'a> {
+    conn_id: &'a str,
+    query: &'a str,
+    database: Option<&'a str>,
+}
+
+impl<'a> QueryCall<'a> {
+    fn from_arguments(args: &'a serde_json::Map<String, Value>) -> Result<Self, JsonRpcError> {
+        let required = |name: &str| {
+            args.get(name)
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| JsonRpcError {
+                    code: -32602,
+                    message: format!("Missing {name}"),
+                    data: None,
+                })
+        };
+        Ok(Self {
+            conn_id: required("connection_id")?,
+            query: required("query")?,
+            database: database_arg(args),
+        })
+    }
+}
+
+/// A query that passed the checks made before anyone is asked to approve it.
+struct PreparedQuery {
+    /// The connection id or name the caller used.
+    requested_id: String,
+    database: Option<String>,
+    conn: crate::models::SavedConnection,
+    db_params: ConnectionParams,
+    driver: Arc<dyn DatabaseDriver>,
+    capabilities: DriverCapabilities,
+    /// The settings the query runs on, to check access again later.
+    source: result_pages::Source,
+    /// What will run, and what it was classified as. An edit made during
+    /// approval replaces both, so the two never describe different texts.
+    text: String,
+    kind: &'static str,
+    approval: QueryApproval,
+    /// Set when the tool runs reads only: the message that refuses a write.
+    reads_only: Option<&'static str>,
+    /// Tracks whether a freshly loaded on-disk config adds read-only restrictions
+    /// after a blocking approval wait. Never weakens the starting config.
+    reloaded_readonly: bool,
+}
+
+impl PreparedQuery {
+    fn ensure_read(&self) -> Result<(), JsonRpcError> {
+        match self.reads_only {
+            Some(message) if self.kind != "select" => Err(JsonRpcError {
+                code: -32602,
+                message: message.to_string(),
+                data: None,
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// Enforce the connection policy against the final text, including approval edits.
+    fn ensure_allowed(&self, audit: &mut CallAudit) -> Result<(), JsonRpcError> {
+        crate::application::read_only::validate_kind(
+            &self.db_params,
+            &self.capabilities,
+            self.kind,
+        )
+        .map_err(|message| {
+            audit.status = "blocked_readonly".to_string();
+            JsonRpcError {
+                code: -32000,
+                message,
+                data: None,
+            }
+        })?;
+        self.ensure_read()
+    }
+
+    /// Whether the database itself has to refuse writes for this query.
+    fn runs_read_only(&self, config: &AppConfig) -> bool {
+        let skip_read_only_transaction = self.conn.params.driver == "mysql"
+            && self
+                .conn
+                .params
+                .mcp_skip_read_only_transaction
+                .unwrap_or(false)
+            && self.kind == "select";
+        crate::application::read_only::connection_is_read_only(&self.db_params, &self.capabilities)
+            || config::is_connection_readonly(config, &self.conn.id)
+            || self.reloaded_readonly
+            || (self.approval == QueryApproval::ProtectedRead && !skip_read_only_transaction)
+    }
+}
+
+/// Resolves the connection, classifies the query and enforces the read-only
+/// policies. Nothing has run and nobody was asked yet when this returns.
+async fn prepare_query(
+    call: QueryCall<'_>,
+    reads_only: Option<&'static str>,
+    config: &AppConfig,
+    audit: &mut CallAudit,
+) -> Result<PreparedQuery, JsonRpcError> {
+    let QueryCall {
+        conn_id,
+        query,
+        database,
+    } = call;
     audit.connection_id = Some(conn_id.to_string());
     audit.query = Some(query.to_string());
     // Dialect-agnostic first, so the audit entry has a kind even when the
     // connection cannot be resolved; refined below once the driver is known.
     audit.query_kind = Some(ai_activity::classify_query_kind(query).to_string());
 
-    let database = database_arg(args);
     audit.database = database.map(str::to_string);
     let conn = find_connection(conn_id)?;
     // Copied before resolving, which adds secrets to the saved settings, and
     // from the same load, so the pages are tied to the connection the query
     // runs on. An edit made from here on is noticed on the next fetch.
-    let paging = paging.map(|paging| (paging, result_pages::Source::new(&conn, database, config)));
+    let source = result_pages::Source::new(&conn, database, config);
     let (conn, db_params, driver) =
         resolve_loaded_db_driver(conn, conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
@@ -1424,26 +1575,38 @@ async fn tool_run_query(
         });
     }
 
-    if let Some((paging, _)) = &paging {
-        paging.ensure_read(kind)?;
-    }
-
     let approval = query_approval(
         config.mcp_approval_mode.as_deref(),
         conn.params.mcp_approval_mode.flatten(),
         kind,
     );
+    let query = PreparedQuery {
+        requested_id: conn_id.to_string(),
+        database: database.map(str::to_string),
+        conn,
+        db_params,
+        driver,
+        capabilities,
+        source,
+        text: query.to_string(),
+        kind,
+        approval,
+        reads_only,
+        reloaded_readonly: false,
+    };
+    query.ensure_read()?;
+    Ok(query)
+}
 
-    // What will run, and what it was classified as. An edit made during
-    // approval replaces both, so the two never describe different texts.
-    let mut effective_query: String = query.to_string();
-    let mut effective_kind = kind;
-
-    // Tracks whether a freshly loaded on-disk config adds read-only restrictions
-    // after a blocking approval wait. Never weakens the starting `config`.
-    let mut reloaded_readonly = false;
-
-    if approval == QueryApproval::Required {
+/// Waits for the user's decision when the approval mode asks for one, and
+/// applies an edit they made to the query.
+async fn approve_query(
+    prepared: &mut PreparedQuery,
+    config: &AppConfig,
+    session_id: &str,
+    audit: &mut CallAudit,
+) -> Result<(), JsonRpcError> {
+    if prepared.approval == QueryApproval::Required {
         // Fail fast if the GUI is not running — otherwise we'd queue a
         // pending approval that nobody can approve and wait the full
         // `mcp_approval_timeout_seconds` (default 120s) for nothing.
@@ -1469,12 +1632,20 @@ async fn tool_run_query(
         // user decides, so only a single explainable statement may reach the
         // driver: anything else could execute through the EXPLAIN prefix.
         let (explain_plan, explain_error) = if want_explain {
-            match preflight::preflight_skip_reason(kind, query, &capabilities) {
+            match preflight::preflight_skip_reason(
+                prepared.kind,
+                &prepared.text,
+                &prepared.capabilities,
+            ) {
                 Some(reason) => (None, Some(reason)),
                 None => {
-                    let outcome =
-                        preflight::preflight_explain(driver.as_ref(), &db_params, query, None)
-                            .await;
+                    let outcome = preflight::preflight_explain(
+                        prepared.driver.as_ref(),
+                        &prepared.db_params,
+                        &prepared.text,
+                        None,
+                    )
+                    .await;
                     (outcome.plan, outcome.error)
                 }
             }
@@ -1484,16 +1655,18 @@ async fn tool_run_query(
 
         let approval_id = ai_approval::new_approval_id();
         audit.approval_id = Some(approval_id.clone());
+        // A background query can be cancelled while it waits here.
+        let _withdraw = ai_approval::WithdrawOnDrop::new(&approval_id);
 
         let pending = PendingApproval {
             id: approval_id.clone(),
             created_at: ai_activity::now_iso8601(),
             session_id: session_id.to_string(),
-            connection_id: conn.id.clone(),
-            connection_name: conn.name.clone(),
-            database: database.map(str::to_string),
-            query: query.to_string(),
-            query_kind: kind.to_string(),
+            connection_id: prepared.conn.id.clone(),
+            connection_name: prepared.conn.name.clone(),
+            database: prepared.database.clone(),
+            query: prepared.text.clone(),
+            query_kind: prepared.kind.to_string(),
             client_hint: ai_activity::get_client_hint(),
             explain_plan,
             explain_error,
@@ -1536,15 +1709,21 @@ async fn tool_run_query(
                                 data: None,
                             }
                         })?;
-                    connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)
-                        .map_err(|err| {
-                            audit.status = "error".to_string();
-                            audit.error = Some(err.message.clone());
-                            err
-                        })?;
-                    reloaded_readonly = config::is_connection_readonly(&reloaded_config, &conn.id);
+                    connection_access::ensure_connection_enabled(
+                        &prepared.conn,
+                        &reloaded_config,
+                        &prepared.requested_id,
+                    )
+                    .map_err(|err| {
+                        audit.status = "error".to_string();
+                        audit.error = Some(err.message.clone());
+                        err
+                    })?;
+                    prepared.reloaded_readonly =
+                        config::is_connection_readonly(&reloaded_config, &prepared.conn.id);
                     let is_readonly_after_approval =
-                        config::is_connection_readonly(config, &conn.id) || reloaded_readonly;
+                        config::is_connection_readonly(config, &prepared.conn.id)
+                            || prepared.reloaded_readonly;
 
                     if let Some(edited) = decision
                         .edited_query
@@ -1557,15 +1736,15 @@ async fn tool_run_query(
                         // SELECT into a DELETE/DROP (or a multi-statement
                         // payload) and slip past the gate that runs against
                         // the *original* query above.
-                        effective_query = edited.to_string();
+                        prepared.text = edited.to_string();
                         let new_kind = crate::application::read_only::classify_query(
-                            driver.as_ref(),
-                            &db_params,
-                            &effective_query,
+                            prepared.driver.as_ref(),
+                            &prepared.db_params,
+                            &prepared.text,
                         )
                         .await;
-                        effective_kind = new_kind;
-                        audit.query = Some(effective_query.clone());
+                        prepared.kind = new_kind;
+                        audit.query = Some(prepared.text.clone());
                         audit.query_kind = Some(new_kind.to_string());
 
                         if is_readonly_after_approval && new_kind != "select" {
@@ -1578,7 +1757,7 @@ async fn tool_run_query(
                                 data: None,
                             });
                         }
-                    } else if is_readonly_after_approval && effective_kind != "select" {
+                    } else if is_readonly_after_approval && prepared.kind != "select" {
                         audit.status = "blocked_readonly".to_string();
                         let msg = "Query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
                         audit.error = Some(msg.clone());
@@ -1641,47 +1820,5 @@ async fn tool_run_query(
             }
         }
     }
-
-    // Enforce the connection policy against the final text, including approval edits.
-    crate::application::read_only::validate_kind(&db_params, &capabilities, effective_kind)
-        .map_err(|message| {
-            audit.status = "blocked_readonly".to_string();
-            JsonRpcError {
-                code: -32000,
-                message,
-                data: None,
-            }
-        })?;
-    if let Some((paging, _)) = &paging {
-        paging.ensure_read(effective_kind)?;
-    }
-    let skip_read_only_transaction = conn.params.driver == "mysql"
-        && conn.params.mcp_skip_read_only_transaction.unwrap_or(false)
-        && effective_kind == "select";
-    let run_read_only =
-        crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
-            || config::is_connection_readonly(config, &conn.id)
-            || reloaded_readonly
-            || (approval == QueryApproval::ProtectedRead && !skip_read_only_transaction);
-    let result = if run_read_only {
-        driver
-            .execute_read_only_query(&db_params, &effective_query, Some(max_rows), 1, None)
-            .await
-    } else {
-        driver
-            .execute_query(&db_params, &effective_query, Some(max_rows), 1, None)
-            .await
-    }
-    .map_err(|e| JsonRpcError {
-        code: -32000,
-        message: e,
-        data: None,
-    })?;
-
-    if let Some((paging, source)) = paging {
-        return paging.first_page(source, result, audit, format);
-    }
-    audit.rows = Some(result.rows.len());
-
-    tool_result(&result, format)
+    Ok(())
 }

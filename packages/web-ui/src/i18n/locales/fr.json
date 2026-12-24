@@ -2580,6 +2580,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Seules {{loaded}} lignes chargées ont été exportées. Le résultat contient plus de lignes que celles chargées. Parcourez les pages du résultat ou exécutez une requête plus restrictive avant d'exporter si vous avez besoin de plus de lignes.",
     "queryParameters": "Paramètres de requête",
     "formatSql": "Formater SQL",
+    "expandWildcards": "Développer SELECT *",
+    "insertSemicolons": "Insérer les points-virgules manquants",
+    "expandWildcardsNothing": "Aucun SELECT * à développer avec des colonnes connues",
+    "insertSemicolonsNothing": "Aucun point-virgule manquant",
+    "sqlActions": "Autres actions SQL",
     "selectCurrentStatement": "Sélectionner l’instruction actuelle",
     "statementOutline": {
       "title": "Instructions",
@@ -4044,7 +4049,8 @@
       "blocked_pending_approval": "En attente",
       "denied": "Refusée",
       "error": "Erreur",
-      "timeout": "Délai dépassé"
+      "timeout": "Délai dépassé",
+      "cancelled": "Annulée"
     },
     "queryKind": {
       "select": "Lecture",

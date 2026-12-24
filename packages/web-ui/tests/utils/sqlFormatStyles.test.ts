@@ -7,6 +7,7 @@ import {
     exportSqlFormatStyleJson,
     extractCteNamesAtOffset,
     extractSimpleFromTableNames,
+    findMissingSemicolons,
     formatSqlWithStyle,
     importSqlFormatStyleJson,
     insertMissingSemicolons,
@@ -810,6 +811,116 @@ describe('sqlFormatStyles', () => {
             expect(
                 importSqlFormatStyleJson('{"schemaVersion":1,"preset":{"toString":null}}').ok,
             ).toBe(false);
+        });
+    });
+
+    describe('findMissingSemicolons', () => {
+        it('returns the offsets that insertMissingSemicolons fills', () => {
+            const sql = 'SELECT 1\nGO\nSELECT 2 -- last\nGO';
+            expect(findMissingSemicolons(sql, 'mssql')).toEqual([8, 20]);
+            expect(insertMissingSemicolons(sql, 'mssql')).toBe(
+                'SELECT 1;\nGO\nSELECT 2; -- last\nGO',
+            );
+            expect(findMissingSemicolons('SELECT 1;\n', 'postgres')).toEqual([]);
+            expect(findMissingSemicolons('  \n ')).toEqual([]);
+        });
+
+        it('never splits lines that the splitter reads as one statement', () => {
+            const oneStatement: Array<[string, string]> = [
+                ['WITH x AS (SELECT 1 AS a)\nINSERT INTO t\nSELECT a FROM x', 'postgres'],
+                ['INSERT INTO t (a)\nWITH x AS (SELECT 1 AS a)\nSELECT a FROM x', 'mysql'],
+                ['CREATE TABLE t2 AS\nWITH x AS (SELECT 1 AS a)\nSELECT a FROM x', 'postgres'],
+                [
+                    'CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW\nINSERT INTO log VALUES (1)',
+                    'mysql',
+                ],
+                ['GRANT SELECT ON t TO bob\nWITH GRANT OPTION', 'postgres'],
+                ['ALTER ROLE bob\nWITH LOGIN', 'postgres'],
+                ['SELECT a FROM t\nWITH (NOLOCK)', 'mssql'],
+                ['EXPLAIN (ANALYZE)\nUPDATE t SET a = 1', 'postgres'],
+                ['CREATE RULE r AS ON INSERT TO t DO ALSO\nINSERT INTO log VALUES (1)', 'postgres'],
+                ['SELECT 1\nSELECT 2', 'postgres'],
+            ];
+            for (const [sql, dialect] of oneStatement) {
+                expect(insertMissingSemicolons(`${sql};`, dialect)).toBe(`${sql};`);
+                expect(findMissingSemicolons(sql, dialect)).toEqual([sql.length]);
+            }
+            const delimited =
+                'DELIMITER //\nCREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW\nINSERT INTO log VALUES (1)//\nDELIMITER ;';
+            expect(insertMissingSemicolons(delimited, 'mysql')).toBe(delimited);
+        });
+
+        it('stays out of strings, comments, $$ bodies and BEGIN ... END, and is idempotent', () => {
+            const cases: Array<[string, string, string]> = [
+                ["SELECT 'a\nb' AS x -- c\n", 'postgres', "SELECT 'a\nb' AS x; -- c\n"],
+                [
+                    'CREATE FUNCTION f() RETURNS int AS $$ SELECT 1\nSELECT 2 $$ LANGUAGE sql',
+                    'postgres',
+                    'CREATE FUNCTION f() RETURNS int AS $$ SELECT 1\nSELECT 2 $$ LANGUAGE sql;',
+                ],
+                [
+                    'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT 2\nEND',
+                    'mysql',
+                    'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT 2\nEND;',
+                ],
+            ];
+            for (const [sql, dialect, expected] of cases) {
+                expect(insertMissingSemicolons(sql, dialect)).toBe(expected);
+                expect(insertMissingSemicolons(expected, dialect)).toBe(expected);
+            }
+        });
+    });
+
+    describe('expandSelectStar keeps its single-table rules', () => {
+        // Pinned output of the formatter (as of #2044): the editor action's
+        // join-aware expansion must not change what Format SQL does.
+        const tableColumns = {users: ['id', 'email'], orders: ['id', 'user_id']};
+        const join = 'FROM users u JOIN orders o ON o.user_id = u.id';
+
+        it('leaves DISTINCT, mixed lists, joins and later joined tables alone', () => {
+            const unchanged = [
+                'SELECT DISTINCT * FROM users',
+                'SELECT id, * FROM users',
+                `SELECT o.* ${join}`,
+                `SELECT * ${join}`,
+            ];
+            for (const sql of unchanged) {
+                expect(expandSelectStar(sql, {tableColumns}, 'postgres')).toBe(sql);
+            }
+        });
+
+        it('expands the first table and statements without a semicolon as before', () => {
+            expect(expandSelectStar(`SELECT u.* ${join}`, {tableColumns}, 'postgres')).toBe(
+                `SELECT u.id, u.email ${join}`,
+            );
+            expect(
+                expandSelectStar('SELECT * FROM users\nSELECT * FROM orders', {tableColumns}),
+            ).toBe('SELECT id, email FROM users\nSELECT id, user_id FROM orders');
+            expect(
+                expandSelectStar(
+                    `SELECT * FROM users\nGO\nSELECT o.* ${join}\nGO`,
+                    {tableColumns},
+                    'mssql',
+                ),
+            ).toBe(`SELECT id, email FROM users\nGO\nSELECT o.* ${join}\nGO`);
+        });
+
+        it('formats them as before', () => {
+            const postActions = {expandStar: true, insertSemicolons: true};
+            const format = (sql: string, dialect: string) =>
+                formatSqlWithStyle(sql, dialect, {postActions, context: {tableColumns}});
+            expect(format('SELECT DISTINCT * FROM users', 'postgres')).toBe(
+                'SELECT DISTINCT\n  *\nFROM\n  users;',
+            );
+            expect(format(`SELECT o.* ${join}`, 'postgres')).toBe(
+                'SELECT\n  o.*\nFROM\n  users u\n  JOIN orders o ON o.user_id = u.id;',
+            );
+            expect(format('SELECT * FROM users\nSELECT * FROM orders', 'postgres')).toBe(
+                'SELECT\n  id,\n  email\nFROM\n  users\nSELECT\n  id,\n  user_id\nFROM\n  orders;',
+            );
+            expect(format(`SELECT * FROM users\nGO\nSELECT o.* ${join}\nGO`, 'mssql')).toBe(
+                'SELECT\n  id,\n  email\nFROM\n  users;\nGO\nSELECT\n  o.*\nFROM\n  users u\n  JOIN orders o ON o.user_id = u.id;\nGO',
+            );
         });
     });
 });

@@ -4,6 +4,7 @@ import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
 import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
 import {SettingsContext, DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {CommandPaletteDispatchContext} from '@/contexts/CommandPaletteContext';
+import {ToastContext} from '@/contexts/ToastContext';
 import type {ReactNode} from 'react';
 
 interface MonacoEditorMockProps {
@@ -754,6 +755,61 @@ describe('SqlEditorWrapper', () => {
         ed.executeEdits.mockClear();
         action.run(ed);
         expect(ed.executeEdits).not.toHaveBeenCalled();
+    });
+
+    it('registers the SQL actions, which say when they have nothing to do', async () => {
+        const showToast = vi.fn();
+        render(
+            <ToastContext.Provider value={{showToast}}>
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="mysql"
+                />
+            </ToastContext.Provider>,
+            {wrapper},
+        );
+        const {addAction} = mountCapturedEditor();
+        const actions = addAction.mock.calls.map(
+            ([descriptor]) =>
+                descriptor as {id: string; label: string; run: (ed: unknown) => unknown},
+        );
+        const expand = actions.find((a) => a.id === 'tabularis.expandWildcards');
+        const insert = actions.find((a) => a.id === 'tabularis.insertSemicolons');
+        expect(expand?.label).toBe('editor.expandWildcards');
+        expect(insert?.label).toBe('editor.insertSemicolons');
+        if (!expand || !insert) throw new Error('SQL actions were not registered');
+
+        const sql = 'SELECT 1;\nSELECT * FROM users';
+        const executeEdits = vi.fn(() => true);
+        const ed = {
+            getModel: () => ({
+                getValue: () => sql,
+                getVersionId: () => 1,
+                getPositionAt: (offset: number) => ({lineNumber: 1, column: offset + 1}),
+            }),
+            getSelection: () => null,
+            pushUndoStop: vi.fn(),
+            executeEdits,
+        };
+        // No connection metadata: the expand action leaves the text alone.
+        await expand.run(ed);
+        expect(executeEdits).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('editor.expandWildcardsNothing');
+
+        insert.run(ed);
+        expect(executeEdits).toHaveBeenCalledWith('tabularis.insertSemicolons', [
+            {
+                range: {startLineNumber: 1, startColumn: 30, endLineNumber: 1, endColumn: 30},
+                text: ';',
+            },
+        ]);
+        expect(showToast).not.toHaveBeenCalledWith('editor.insertSemicolonsNothing');
+
+        const done = {...ed, getModel: () => ({...ed.getModel(), getValue: () => 'SELECT 1;'})};
+        insert.run(done);
+        expect(showToast).toHaveBeenCalledWith('editor.insertSemicolonsNothing');
     });
 
     it('renders with initial value', () => {

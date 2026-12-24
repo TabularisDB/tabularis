@@ -9,6 +9,8 @@ use sqlx::{
     Column as _, Connection as _, Executor as _, MySql, MySqlConnection, Pool, Row as _, Type,
 };
 
+use crate::commands::TransactionalCancelSignal;
+use crate::drivers::cancellable::Cancellable;
 use crate::models::{ConnectionParams, QueryResult};
 
 use super::{exec_on_mysql_conn, TextProto};
@@ -28,6 +30,14 @@ fn parse_text_connection_id(value: &str) -> Result<u64, String> {
 /// How long a stopped statement gets to end after `KILL QUERY`, and how long
 /// the second connection that sends it may take.
 pub(super) const CANCEL_GRACE: Duration = Duration::from_secs(5);
+
+/// Starts the error of a statement the timeout stopped.
+const STOPPED_PREFIX: &str = "Query stopped after ";
+
+/// Whether `error` is the timeout stopping a statement.
+pub(super) fn is_stopped(error: &str) -> bool {
+    error.starts_with(STOPPED_PREFIX)
+}
 
 /// A pooled connection a run is using, with the server's id for it.
 ///
@@ -94,6 +104,66 @@ impl InFlight {
         let run = exec_on_mysql_conn(self.conn(), query, limit, page, text);
         within_query_timeout(params, killer, run).await
     }
+
+    /// [`Self::exec_within_query_timeout`] that also ends when `cancel` is
+    /// signalled, see [`until_cancelled`].
+    pub(super) async fn exec_until_cancelled(
+        &mut self,
+        params: &ConnectionParams,
+        query: &str,
+        limit: Option<u32>,
+        text: TextProto,
+        cancel: &TransactionalCancelSignal,
+    ) -> (Result<Cancellable<QueryResult>, String>, bool) {
+        let killer = self.killer.clone();
+        let run = self.exec_within_query_timeout(params, query, limit, 1, text);
+        until_cancelled(cancel, killer, run).await
+    }
+}
+
+/// Runs `run`, a statement on the connection `killer` stops, until it ends or
+/// `cancel` is signalled. The server is then asked to stop it, and it gets
+/// [`CANCEL_GRACE`] to end.
+///
+/// `run` answers as [`within_query_timeout`] does. The flag says whether the
+/// statement has ended. If not, drop the run's [`InFlight`] without releasing
+/// it, so the connection is closed.
+pub(super) async fn until_cancelled<T>(
+    cancel: &TransactionalCancelSignal,
+    killer: Killer,
+    run: impl std::future::Future<Output = Result<Result<T, String>, String>>,
+) -> (Result<Cancellable<T>, String>, bool) {
+    tokio::pin!(run);
+    let ended = tokio::select! {
+        biased;
+        ended = &mut run => ended,
+        _ = cancel.notified() => {
+            killer.kill_query().await;
+            match tokio::time::timeout(CANCEL_GRACE, run).await {
+                // A result that arrives after the kill may have been cut short
+                // by it: `SELECT SLEEP(n)` returns 1 instead of failing. The
+                // statement has ended either way, so don't pass it on.
+                Ok(Ok(Ok(_))) => return (Ok(Cancellable::Stopped), true),
+                Ok(Ok(Err(e))) if is_query_interrupted(&e) => {
+                    return (Ok(Cancellable::Stopped), true);
+                }
+                Ok(Err(e)) => return (Ok(Cancellable::Unconfirmed(e)), false),
+                // Failed for its own reason before the kill landed.
+                Ok(ended) => ended,
+                Err(_) => {
+                    let reason = format!(
+                        "the server did not end the statement within {} s of KILL QUERY, so the connection was closed",
+                        CANCEL_GRACE.as_secs()
+                    );
+                    return (Ok(Cancellable::Unconfirmed(reason)), false);
+                }
+            }
+        }
+    };
+    match ended {
+        Ok(outcome) => (outcome.map(Cancellable::Finished), true),
+        Err(e) => (Err(e), false),
+    }
 }
 
 /// Runs `run`, a statement on the connection `killer` stops, under the
@@ -117,7 +187,7 @@ pub(super) async fn within_query_timeout<T>(
     }
     killer.kill_query().await;
     let stopped = format!(
-        "Query stopped after {} s by the connection's query timeout",
+        "{STOPPED_PREFIX}{} s by the connection's query timeout",
         timeout.as_secs()
     );
     match tokio::time::timeout(CANCEL_GRACE, run).await {
