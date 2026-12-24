@@ -451,6 +451,50 @@ async fn the_first_selected_database_is_the_default() {
 }
 
 #[tokio::test]
+async fn a_cursor_belongs_to_the_default_database_when_none_is_selected() {
+    if !isolated("a_cursor_belongs_to_the_default_database_when_none_is_selected").await {
+        return;
+    }
+    let save = |default_database: &str| {
+        let connection = |id: &str, driver: &str| {
+            json!({
+                "id": id,
+                "name": id,
+                "params": ConnectionParams {
+                    driver: driver.to_string(),
+                    database: DatabaseSelection::Single(String::new()),
+                    default_database: Some(default_database.to_string()),
+                    ..Default::default()
+                }
+            })
+        };
+        write(
+            "connections.json",
+            &json!([connection("flat", FLAT), connection("warehouse", WAREHOUSE)]),
+        );
+    };
+    save("sales");
+    let mut objects = json!({ "connection_id": "flat", "kind": "table", "page_size": 1 });
+    let mut schemas = json!({ "connection_id": "warehouse", "page_size": 1 });
+    let first = read(OBJECTS_TOOL, objects.clone()).await;
+    assert_eq!(names(&first), ["sales_a"]);
+    objects["cursor"] = first["next_cursor"].clone();
+    schemas["cursor"] = read(SCHEMAS_TOOL, schemas.clone()).await["next_cursor"].clone();
+
+    // The same database continues the list, however it is written.
+    save(" sales ");
+    assert_eq!(
+        names(&read(OBJECTS_TOOL, objects.clone()).await),
+        ["sales_b"]
+    );
+    read(SCHEMAS_TOOL, schemas.clone()).await;
+
+    save("archive");
+    refused(OBJECTS_TOOL, objects, "another list").await;
+    refused(SCHEMAS_TOOL, schemas, "another list").await;
+}
+
+#[tokio::test]
 async fn a_sqlite_file_is_browsed_without_a_schema() {
     if !isolated("a_sqlite_file_is_browsed_without_a_schema").await {
         return;

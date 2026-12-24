@@ -127,6 +127,20 @@ async fn resolve_browsed_driver(
     resolve_loaded_db_driver(conn, conn_id, database, config).await
 }
 
+/// The database a cursor belongs to. With none selected, a plugin reads the
+/// connection's `default_database`, which can change between two pages too.
+fn browsed_database(params: &ConnectionParams) -> String {
+    let database = match params.database.primary() {
+        "" => params
+            .default_database
+            .as_deref()
+            .unwrap_or_default()
+            .trim(),
+        selected => selected,
+    };
+    database.to_string()
+}
+
 pub(super) async fn tool_list_schemas(
     args: &Map<String, Value>,
     config: &AppConfig,
@@ -147,7 +161,7 @@ pub(super) async fn tool_list_schemas(
         .map_err(catalog_error)?;
     let scope = Scope {
         connection: conn.id,
-        database: params.database.primary().to_string(),
+        database: browsed_database(&params),
         schema: None,
         kind: None,
     };
@@ -217,7 +231,7 @@ pub(super) async fn tool_list_objects(
         })?;
     let scope = Scope {
         connection: conn.id,
-        database: params.database.primary().to_string(),
+        database: browsed_database(&params),
         schema: schema.clone(),
         kind: Some(kind),
     };
