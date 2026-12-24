@@ -180,6 +180,22 @@ describe('sqlEditorActions', () => {
             }));
             expect(switching.state.text).toBe('SELECT * FROM users');
         });
+
+        it('drops the result when the model is disposed while loading', async () => {
+            const {editor, state, steps} = createEditor('SELECT * FROM users');
+            const resolveRelation = async () => {
+                state.disposed = true;
+                return {status: 'found' as const, columns: ['id']};
+            };
+            await expect(
+                expandWildcardsInEditor(editor, 'mysql', () => ({
+                    contextKey: 'a',
+                    resolveRelation,
+                })),
+            ).resolves.toBe('cancelled');
+            expect(state.text).toBe('SELECT * FROM users');
+            expect(steps).toEqual([]);
+        });
     });
 
     describe('runSqlEditorAction', () => {

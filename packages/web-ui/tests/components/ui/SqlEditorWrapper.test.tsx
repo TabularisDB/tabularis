@@ -782,7 +782,7 @@ describe('SqlEditorWrapper', () => {
         if (!expand || !insert) throw new Error('SQL actions were not registered');
 
         const sql = 'SELECT 1;\nSELECT * FROM users';
-        const executeEdits = vi.fn();
+        const executeEdits = vi.fn(() => true);
         const ed = {
             getModel: () => ({
                 getValue: () => sql,
