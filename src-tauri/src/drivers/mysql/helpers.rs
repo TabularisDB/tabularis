@@ -638,6 +638,14 @@ pub(super) fn mysql_on_update(extra: &str) -> Option<String> {
     (!expr.is_empty()).then(|| expr.to_string())
 }
 
+/// Whether the `EXTRA` of a column marks it `INVISIBLE` (MySQL 8.0.23+,
+/// MariaDB 10.3+), such as `DEFAULT_GENERATED INVISIBLE`.
+pub(super) fn mysql_is_invisible(extra: &str) -> bool {
+    extra
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("INVISIBLE"))
+}
+
 /// Returns `true` when a MySQL `@@sql_mode` string includes `NO_BACKSLASH_ESCAPES`.
 pub(super) fn sql_mode_has_no_backslash_escapes(mode: &str) -> bool {
     mode.split(',')

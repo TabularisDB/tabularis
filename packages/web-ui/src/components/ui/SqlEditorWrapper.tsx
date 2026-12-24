@@ -11,6 +11,7 @@ import {loadMonacoTheme} from '@/themes/themeUtils';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getMonacoThemeId} from '@/themes/themeRuntime';
 import {useSettings} from '@/hooks/useSettings';
+import {useToast} from '@/hooks/useToast';
 import {useAiInlineCompletion} from '@/hooks/useAiInlineCompletion';
 import type {AiInlineContext} from '@/utils/aiInlineCompletion';
 import {useKeybindings} from '@/hooks/useKeybindings';
@@ -33,6 +34,12 @@ import {
     type SqlFormatContext,
 } from '@/utils/sqlFormatStyles';
 import type {DriverCapabilities} from '@/types/plugins';
+import {loadTableColumns} from '@/utils/sqlActions/tableColumns';
+import {
+    expandWildcardsInEditor,
+    insertSemicolonsInEditor,
+    SQL_EDITOR_ACTIONS,
+} from '@/utils/sqlEditorActions';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -207,6 +214,7 @@ const SqlEditorInternal = ({
     // Emits the change the debounce is holding back, if any.
     const pendingChangeRef = useRef<(() => void) | null>(null);
     const {t} = useTranslation();
+    const {showToast} = useToast();
     const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
     const monacoRef = useRef<typeof Monaco | null>(null);
     const [mountedEditor, setMountedEditor] = useState<Parameters<OnMount>[0] | null>(null);
@@ -829,22 +837,10 @@ const SqlEditorInternal = ({
                         capabilitiesAtStart,
                     ).slice(0, 10);
                     if (tableNames.length > 0) {
-                        const tableColumns: Record<string, string[]> = {};
-                        const results = await Promise.allSettled(
-                            tableNames.map(async (name) => ({
-                                name,
-                                lookup: await metadataSourceAtStart.resolveRelation({name}),
-                            })),
+                        const tableColumns = await loadTableColumns(
+                            metadataSourceAtStart.resolveRelation,
+                            tableNames.map((name) => ({name})),
                         );
-                        for (const res of results) {
-                            if (
-                                res.status === 'fulfilled' &&
-                                res.value.lookup.status === 'found' &&
-                                res.value.lookup.columns.length > 0
-                            ) {
-                                tableColumns[res.value.name] = [...res.value.lookup.columns];
-                            }
-                        }
 
                         const currentMetadataSource =
                             formatMetadataRef.current ?? diagnosticsRef.current;
@@ -931,6 +927,33 @@ const SqlEditorInternal = ({
                         }
                     }
                 }
+            },
+        });
+
+        // SQL actions (#1777): expand `*` from the loaded columns, insert missing `;`.
+        editor.addAction({
+            id: SQL_EDITOR_ACTIONS.expandWildcards,
+            label: t('editor.expandWildcards'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.51,
+            run: async (ed) => {
+                const result = await expandWildcardsInEditor(
+                    ed,
+                    dialectRef.current,
+                    () => formatMetadataRef.current ?? diagnosticsRef.current,
+                );
+                if (result === 'unchanged') showToast(t('editor.expandWildcardsNothing'));
+            },
+        });
+
+        editor.addAction({
+            id: SQL_EDITOR_ACTIONS.insertSemicolons,
+            label: t('editor.insertSemicolons'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.52,
+            run: (ed) => {
+                const result = insertSemicolonsInEditor(ed, dialectRef.current);
+                if (result === 'unchanged') showToast(t('editor.insertSemicolonsNothing'));
             },
         });
 
