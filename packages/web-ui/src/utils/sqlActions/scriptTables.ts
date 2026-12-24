@@ -26,6 +26,18 @@ function findCteBody(tokens: readonly SqlToken[], k: number): number {
     return isSymbol(tokens[idx], '(') ? idx : -1;
 }
 
+/** Index after PostgreSQL `SEARCH … SET col` and `CYCLE … USING col` at `k`. */
+function skipSearchCycle(tokens: readonly SqlToken[], k: number): number {
+    let idx = k;
+    while (isWord(tokens[idx], 'SEARCH', 'CYCLE')) {
+        const last = isWord(tokens[idx], 'CYCLE') ? 'USING' : 'SET';
+        const at = tokens.findIndex((token, i) => i > idx && isWord(token, last));
+        if (at === -1) return tokens.length;
+        idx = at + 2;
+    }
+    return idx;
+}
+
 /** CTE names: `WITH [RECURSIVE] name [(cols)] AS [[NOT] MATERIALIZED] (...), ...`. */
 export function findCteNames(tokens: readonly SqlToken[], rules: readonly QuoteRule[]): string[] {
     const names: string[] = [];
@@ -36,7 +48,7 @@ export function findCteNames(tokens: readonly SqlToken[], rules: readonly QuoteR
             const body = findCteBody(tokens, k + 1);
             if (!isNameToken(tokens[k]) || body === -1) return;
             names.push(tokenName(tokens[k], rules));
-            k = findClosingParen(tokens, body) + 1;
+            k = skipSearchCycle(tokens, findClosingParen(tokens, body) + 1);
             if (!isSymbol(tokens[k], ',')) return;
             k += 1;
         }
@@ -44,11 +56,11 @@ export function findCteNames(tokens: readonly SqlToken[], rules: readonly QuoteR
     return names;
 }
 
-/** The table a `CREATE [TEMPORARY] TABLE [IF NOT EXISTS] name` statement creates, or null. */
+/** The table a `CREATE [TEMPORARY] TABLE [IF NOT EXISTS] [schema.]name` statement creates. */
 export function findCreatedTable(
     tokens: readonly SqlToken[],
     rules: readonly QuoteRule[],
-): string | null {
+): RelationRequest | null {
     if (!isWord(tokens[0], 'CREATE')) return null;
     const tableIdx = tokens.findIndex((token) => isWord(token, 'TABLE'));
     // Only words (`OR REPLACE`, `GLOBAL TEMPORARY`) may sit between CREATE and TABLE.
@@ -57,8 +69,18 @@ export function findCreatedTable(
     }
     let k = tableIdx + 1;
     if (isWord(tokens[k], 'IF') && isWord(tokens[k + 1], 'NOT')) k += 3;
+    const start = k;
     while (isNameToken(tokens[k]) && isSymbol(tokens[k + 1], '.')) k += 2;
-    return isNameToken(tokens[k]) ? tokenName(tokens[k], rules) : null;
+    if (!isNameToken(tokens[k])) return null;
+    const name = tokenName(tokens[k], rules);
+    // The schema is the part before the name; a database before it is ignored.
+    return k > start ? {name, schema: tokenName(tokens[k - 2], rules)} : {name};
+}
+
+/** Same name, and same schema when both name one. */
+function sameTable(a: RelationRequest, b: RelationRequest): boolean {
+    const same = (x?: string, y?: string) => x?.toLowerCase() === y?.toLowerCase();
+    return same(a.name, b.name) && (!a.schema || !b.schema || same(a.schema, b.schema));
 }
 
 const lowerSet = (names: readonly string[]) => new Set(names.map((name) => name.toLowerCase()));
@@ -79,12 +101,14 @@ export function createLocalTableChecker(
         ctes: lowerSet(findCteNames(tokens, rules)),
     }));
     const created = statements.flatMap(({range, tokens}) => {
-        const name = findCreatedTable(tokens, rules);
-        return name ? [{name: name.toLowerCase(), from: range.end}] : [];
+        const table = findCreatedTable(tokens, rules);
+        return table ? [{table, from: range.end}] : [];
     });
     return (table, offset) => {
         const name = table.name.toLowerCase();
-        if (created.some((entry) => entry.name === name && offset >= entry.from)) return true;
+        if (created.some((entry) => offset >= entry.from && sameTable(entry.table, table))) {
+            return true;
+        }
         if (table.schema) return false;
         const scope = scopes.find(({range}) => offset >= range.start && offset < range.end);
         return inherited.has(name) || Boolean(scope?.ctes.has(name));

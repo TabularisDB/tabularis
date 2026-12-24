@@ -225,6 +225,74 @@ describe('expandWildcards', () => {
             expect(expand(sampled)).toBe(sampled);
         });
 
+        it('reads SQLite INDEXED BY and NOT INDEXED as hints, not aliases', () => {
+            const expand = (sql: string) => expandWildcards(sql, {tableColumns: COLUMNS}, 'sqlite');
+            expect(
+                expand(
+                    'SELECT * FROM users INDEXED BY idx_users JOIN orders o ON o.user_id = users.id',
+                ),
+            ).toBe(
+                'SELECT users.id, users.email, o.id, o.user_id, o.total FROM users INDEXED BY idx_users JOIN orders o ON o.user_id = users.id',
+            );
+            expect(expand('SELECT * FROM users NOT INDEXED JOIN orders o ON 1 = 1')).toBe(
+                'SELECT users.id, users.email, o.id, o.user_id, o.total FROM users NOT INDEXED JOIN orders o ON 1 = 1',
+            );
+            // `indexed` without `BY` is still an alias.
+            expect(expand('SELECT indexed.* FROM users indexed')).toBe(
+                'SELECT indexed.id, indexed.email FROM users indexed',
+            );
+        });
+
+        it('never drops the tables joined after an alias named like a clause', () => {
+            for (const alias of ['prewhere', 'offset', 'qualify', 'start']) {
+                const sql = `SELECT * FROM users ${alias} JOIN orders o ON o.user_id = ${alias}.id`;
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'sqlite')).toBe(sql);
+                const listed = `SELECT * FROM users ${alias}, orders o`;
+                expect(expandWildcards(listed, {tableColumns: COLUMNS}, 'sqlite')).toBe(listed);
+            }
+        });
+
+        it('keeps a comment between the qualifier and *', () => {
+            const sqls = [
+                'SELECT u./* keep */* FROM users u',
+                'SELECT u -- keep\n.* FROM users u',
+                'SELECT u.-- keep\n* FROM users u',
+            ];
+            for (const sql of sqls) {
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'sqlite')).toBe(sql);
+            }
+            expect(expandWildcards('SELECT u . * FROM users u', {tableColumns: COLUMNS})).toBe(
+                'SELECT u.id, u.email FROM users u',
+            );
+        });
+
+        it('reads the CTEs after a SEARCH or CYCLE clause (Postgres)', () => {
+            const sqls = [
+                'WITH RECURSIVE walk(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM walk WHERE n < 2) SEARCH DEPTH FIRST BY n SET ord,\nusers AS (SELECT 1 AS n)\nSELECT * FROM users',
+                'WITH RECURSIVE walk(n) AS (SELECT 1) CYCLE n, m SET is_cycle TO true DEFAULT false USING path, users AS (SELECT 1 AS n) SELECT * FROM users',
+                'WITH RECURSIVE walk(n) AS (SELECT 1) SEARCH BREADTH FIRST BY n, m SET ord CYCLE n SET c USING p, users AS (SELECT 1 AS n) SELECT * FROM users',
+            ];
+            for (const sql of sqls) {
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'postgres')).toBe(sql);
+                expect(findWildcardTables(sql, 'postgres')).toEqual([]);
+            }
+        });
+
+        it('reads a table in another schema than the one the script creates', () => {
+            const tableColumns = {'public.users': ['id'], users: ['id']};
+            const sql = 'CREATE TABLE scratch.users (n INT);\nSELECT * FROM public.users';
+            expect(expandWildcards(sql, {tableColumns}, 'postgres')).toBe(
+                'CREATE TABLE scratch.users (n INT);\nSELECT id FROM public.users',
+            );
+            for (const ref of ['users', 'scratch.users', 'SCRATCH.users']) {
+                const local = `CREATE TABLE scratch.users (n INT);\nSELECT * FROM ${ref}`;
+                expect(expandWildcards(local, {tableColumns}, 'postgres')).toBe(local);
+            }
+            // A CREATE without a schema may be in any schema.
+            const unqualified = 'CREATE TABLE users (n INT);\nSELECT * FROM public.users';
+            expect(expandWildcards(unqualified, {tableColumns}, 'postgres')).toBe(unqualified);
+        });
+
         it('leaves * alone over MATERIALIZED CTEs and CTEs with a comment before the body', () => {
             const unchanged = [
                 'WITH users AS MATERIALIZED (SELECT 1 AS n) SELECT * FROM users',
@@ -324,6 +392,17 @@ describe('expandWildcards', () => {
             const sql = 'SELECT * FROM users;\nSELECT * FROM orders';
             expect(findWildcardTables(sql, 'mysql', null, {start: 0, end: 20})).toEqual([
                 {name: 'users'},
+            ]);
+        });
+
+        it('lists only the table a qualified * names', () => {
+            const sql =
+                'SELECT o.*, u.email FROM users u JOIN orders o ON true JOIN sales.invoices i ON true';
+            expect(findWildcardTables(sql, 'postgres')).toEqual([{name: 'orders'}]);
+            const mixed = 'SELECT o.*, * FROM users u JOIN orders o ON true';
+            expect(findWildcardTables(mixed, 'postgres')).toEqual([
+                {name: 'users'},
+                {name: 'orders'},
             ]);
         });
 

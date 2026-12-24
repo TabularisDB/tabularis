@@ -46,17 +46,21 @@ describe('scriptTables', () => {
     });
 
     describe('findCreatedTable', () => {
-        it('reads the name a CREATE TABLE statement creates', () => {
+        it('reads the table a CREATE TABLE statement creates', () => {
             const created = [
-                ['CREATE TABLE users (id INT)', 'users'],
-                ['CREATE TEMPORARY TABLE IF NOT EXISTS app.`Users` (id INT)', 'Users'],
-                ['CREATE OR REPLACE TABLE t AS SELECT 1', 't'],
+                ['CREATE TABLE users (id INT)', {name: 'users'}],
+                [
+                    'CREATE TEMPORARY TABLE IF NOT EXISTS app.`Users` (id INT)',
+                    {name: 'Users', schema: 'app'},
+                ],
+                ['CREATE TABLE db.app.t (id INT)', {name: 't', schema: 'app'}],
+                ['CREATE OR REPLACE TABLE t AS SELECT 1', {name: 't'}],
                 ['CREATE INDEX i ON users (id)', null],
                 ['SELECT * FROM users', null],
             ] as const;
-            for (const [sql, name] of created) {
+            for (const [sql, table] of created) {
                 const {tokens, rules} = tokenize(sql, 'mysql');
-                expect(findCreatedTable(tokens, rules)).toBe(name);
+                expect(findCreatedTable(tokens, rules)).toEqual(table);
             }
         });
     });

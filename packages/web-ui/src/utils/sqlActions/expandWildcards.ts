@@ -122,6 +122,8 @@ const NON_ALIAS_WORDS = new Set([
     'PIVOT',
     'UNPIVOT',
     'SET',
+    // SQLite `NOT INDEXED`.
+    'NOT',
 ]);
 
 function isName(token: SqlToken | undefined): token is SqlToken {
@@ -149,6 +151,16 @@ function endsClause(tokens: readonly SqlToken[], idx: number, depth: number): bo
     return isWord(token) && CLAUSE_END_WORDS.has(token.upper);
 }
 
+/**
+ * A clause word followed by `,` or a join is an alias (`users prewhere JOIN …`):
+ * the tables after it are not read.
+ */
+function endsAtAlias(tokens: readonly SqlToken[], k: number, depth: number): boolean {
+    const token = tokens[k];
+    if (token?.depth !== depth || !isWord(token)) return false;
+    return isSymbol(tokens[k + 1], ',') || isJoinWord(tokens, k + 1);
+}
+
 /** Index of the `FROM` that closes the select list starting after `selectIdx`, or -1. */
 function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): number {
     const depth = tokens[selectIdx].depth;
@@ -160,8 +172,15 @@ function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): number {
     return -1;
 }
 
-/** Recognizes `*` and `q.*` items, skipping `DISTINCT`-like words before the first item. */
-function toWildcardItem(item: readonly SqlToken[], first: boolean): WildcardItem | null {
+/**
+ * Recognizes `*` and `q.*` items, skipping `DISTINCT`-like words before the
+ * first item. A `q.*` with a comment inside is skipped, so the edit keeps it.
+ */
+function toWildcardItem(
+    sql: string,
+    item: readonly SqlToken[],
+    first: boolean,
+): WildcardItem | null {
     let from = 0;
     while (first && from < item.length && SELECT_MODIFIERS.has(item[from].upper)) from += 1;
     const rest = item.slice(from);
@@ -169,19 +188,35 @@ function toWildcardItem(item: readonly SqlToken[], first: boolean): WildcardItem
     if (!isSymbol(star, '*')) return null;
     if (rest.length === 1) return {start: star.start, end: star.end, qualifier: null};
     if (rest.length === 3 && isName(rest[0]) && isSymbol(rest[1], '.')) {
+        if (!/^\s*\.\s*$/.test(sql.slice(rest[0].end, star.start))) return null;
         return {start: rest[0].start, end: star.end, qualifier: rest[0]};
     }
     return null;
 }
 
-function findWildcardItems(tokens: readonly SqlToken[], selectIdx: number, fromIdx: number) {
+function findWildcardItems(
+    sql: string,
+    tokens: readonly SqlToken[],
+    selectIdx: number,
+    fromIdx: number,
+) {
     const depth = tokens[selectIdx].depth;
     const groups: SqlToken[][] = [[]];
     for (let k = selectIdx + 1; k < fromIdx; k += 1) {
         if (tokens[k].depth === depth && isSymbol(tokens[k], ',')) groups.push([]);
         else groups[groups.length - 1].push(tokens[k]);
     }
-    return groups.flatMap((group, idx) => toWildcardItem(group, idx === 0) ?? []);
+    return groups.flatMap((group, idx) => toWildcardItem(sql, group, idx === 0) ?? []);
+}
+
+/** A word after a table that is a keyword there, such as SQLite `INDEXED BY`. */
+function isSourceKeyword(tokens: readonly SqlToken[], k: number): boolean {
+    const token = tokens[k];
+    if (token.kind !== 'word') return false;
+    return (
+        NON_ALIAS_WORDS.has(token.upper) ||
+        (isWord(token, 'INDEXED') && isWord(tokens[k + 1], 'BY'))
+    );
 }
 
 /** Reads an optional `[AS] alias` at `k`; returns the alias token and the next index. */
@@ -189,9 +224,7 @@ function readAlias(tokens: readonly SqlToken[], k: number): [SqlToken | null, nu
     const hasAs = isWord(tokens[k], 'AS');
     const candidate = tokens[hasAs ? k + 1 : k];
     if (!isName(candidate)) return [null, k];
-    if (candidate.kind === 'word' && NON_ALIAS_WORDS.has(candidate.upper) && !hasAs) {
-        return [null, k];
-    }
+    if (!hasAs && isSourceKeyword(tokens, k)) return [null, k];
     return [candidate, hasAs ? k + 2 : k + 1];
 }
 
@@ -283,17 +316,22 @@ function readFromClause(
         }
     }
     // Either reading of `FINAL` is safe while no qualifier is written.
-    return {sources, partial: partial || (sawFinal && sources.length > 1)};
+    const unsure = (sawFinal && sources.length > 1) || endsAtAlias(tokens, k, depth);
+    return {sources, partial: partial || unsure};
 }
 
 /** Every `SELECT` of one statement that has `*` items, with its `FROM` sources. */
-function findWildcardSelects(tokens: readonly SqlToken[], names: NameRules): WildcardSelect[] {
+function findWildcardSelects(
+    sql: string,
+    tokens: readonly SqlToken[],
+    names: NameRules,
+): WildcardSelect[] {
     const selects: WildcardSelect[] = [];
     tokens.forEach((token, idx) => {
         if (!isWord(token, 'SELECT')) return;
         const fromIdx = findFromIndex(tokens, idx);
         if (fromIdx === -1) return;
-        const items = findWildcardItems(tokens, idx, fromIdx);
+        const items = findWildcardItems(sql, tokens, idx, fromIdx);
         if (items.length > 0) selects.push({items, ...readFromClause(tokens, fromIdx, names)});
     });
     return selects;
@@ -333,7 +371,7 @@ function scanWildcards(
         tokens: tokenizeSql(sql, range.start, range.end, spans, rules),
     }));
     const isLocalTable = createLocalTableChecker(statements, rules, context?.excludedCtes);
-    const selects = statements.flatMap(({tokens}) => findWildcardSelects(tokens, names));
+    const selects = statements.flatMap(({tokens}) => findWildcardSelects(sql, tokens, names));
     return {selects, rules, isLocalTable};
 }
 
@@ -469,11 +507,22 @@ export function findWildcardTables(
     const scan = scanWildcards(sql, dialect, {capabilities});
     const tables = new Map<string, RelationRequest>();
     for (const select of scan.selects) {
-        if (range && !select.items.some((item) => isWithinRange(item, range))) continue;
-        for (const {table, qualifier} of select.sources) {
+        const items = select.items.filter((item) => !range || isWithinRange(item, range));
+        for (const {table, qualifier, name} of select.sources) {
             if (!table || !qualifier || scan.isLocalTable(table, qualifier.start)) continue;
+            if (!items.some((item) => itemNeedsSource(item, name, scan.rules))) continue;
             tables.set(wildcardTableKey(table), table);
         }
     }
     return [...tables.values()];
+}
+
+/** A bare `*` reads every source; `q.*` only the source named `q`. */
+function itemNeedsSource(
+    item: WildcardItem,
+    sourceName: string | null,
+    rules: readonly QuoteRule[],
+): boolean {
+    if (!item.qualifier) return true;
+    return tokenName(item.qualifier, rules).toLowerCase() === sourceName?.toLowerCase();
 }
