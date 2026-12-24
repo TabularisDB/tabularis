@@ -16,6 +16,7 @@ use crate::application::object_catalog::{
 use crate::config::AppConfig;
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::models::{ConnectionParams, DatabaseSelection, SavedConnection};
+use crate::plugins::driver::fallback_database;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -83,21 +84,22 @@ impl Paging {
         Ok(Self { size, cursor })
     }
 
-    /// Cuts the page out of `keys`, and encodes the cursor for the next one.
-    fn apply(
-        &self,
-        scope: Scope,
-        keys: Vec<ObjectKey>,
-    ) -> Result<(CatalogPage, Option<String>), JsonRpcError> {
+    /// Refuses a cursor of another list. Call it before the driver reads.
+    fn check_scope(&self, scope: &Scope) -> Result<(), JsonRpcError> {
         if self
             .cursor
             .as_ref()
-            .is_some_and(|cursor| cursor.scope != scope)
+            .is_some_and(|cursor| cursor.scope != *scope)
         {
             return Err(invalid_params(
                 "This cursor belongs to another list. Repeat the call without a cursor.",
             ));
         }
+        Ok(())
+    }
+
+    /// Cuts the page out of `keys`, and encodes the cursor for the next one.
+    fn cut(&self, scope: Scope, keys: Vec<ObjectKey>) -> (CatalogPage, Option<String>) {
         let after = self.cursor.as_ref().map(|cursor| &cursor.after);
         let mut page = object_catalog::page(keys, after, self.size);
         let next = page.next.take().map(|after| {
@@ -105,7 +107,7 @@ impl Paging {
                 .expect("serializing a cursor cannot fail");
             URL_SAFE_NO_PAD.encode(cursor)
         });
-        Ok((page, next))
+        (page, next)
     }
 }
 
@@ -127,18 +129,13 @@ async fn resolve_browsed_driver(
     resolve_loaded_db_driver(conn, conn_id, database, config).await
 }
 
-/// The database a cursor belongs to. With none selected, a plugin reads the
-/// connection's `default_database`, which can change between two pages too.
-fn browsed_database(params: &ConnectionParams) -> String {
-    let database = match params.database.primary() {
-        "" => params
-            .default_database
-            .as_deref()
-            .unwrap_or_default()
-            .trim(),
-        selected => selected,
-    };
-    database.to_string()
+/// The database a cursor belongs to. With none selected, it is the one a plugin
+/// falls back to, which can change between two pages too.
+fn browsed_database(driver: &dyn DatabaseDriver, params: &ConnectionParams) -> String {
+    match params.database.primary() {
+        "" => fallback_database(driver.manifest().engine.as_deref(), params),
+        selected => selected.to_string(),
+    }
 }
 
 pub(super) async fn tool_list_schemas(
@@ -156,16 +153,17 @@ pub(super) async fn tool_list_schemas(
     let (conn, params, driver) = resolve_browsed_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
-    let keys = object_catalog::list_schemas(driver.as_ref(), &params)
-        .await
-        .map_err(catalog_error)?;
     let scope = Scope {
         connection: conn.id,
-        database: browsed_database(&params),
+        database: browsed_database(driver.as_ref(), &params),
         schema: None,
         kind: None,
     };
-    let (page, next_cursor) = paging.apply(scope, keys)?;
+    paging.check_scope(&scope)?;
+    let keys = object_catalog::list_schemas(driver.as_ref(), &params)
+        .await
+        .map_err(catalog_error)?;
+    let (page, next_cursor) = paging.cut(scope, keys);
     audit.rows = Some(page.items.len());
 
     let capabilities = &driver.manifest().capabilities;
@@ -219,6 +217,13 @@ pub(super) async fn tool_list_objects(
     let capabilities = &driver.manifest().capabilities;
     let schema =
         object_catalog::resolve_schema(capabilities, requested_schema).map_err(catalog_error)?;
+    let scope = Scope {
+        connection: conn.id,
+        database: browsed_database(driver.as_ref(), &params),
+        schema: schema.clone(),
+        kind: Some(kind),
+    };
+    paging.check_scope(&scope)?;
     let keys = object_catalog::list_objects(driver.as_ref(), &params, schema.as_deref(), kind)
         .await
         .map_err(|error| match error {
@@ -229,13 +234,7 @@ pub(super) async fn tool_list_objects(
             )),
             other => catalog_error(other),
         })?;
-    let scope = Scope {
-        connection: conn.id,
-        database: browsed_database(&params),
-        schema: schema.clone(),
-        kind: Some(kind),
-    };
-    let (page, next_cursor) = paging.apply(scope, keys)?;
+    let (page, next_cursor) = paging.cut(scope, keys);
     audit.rows = Some(page.items.len());
 
     let objects: Vec<ListedObject> = page
