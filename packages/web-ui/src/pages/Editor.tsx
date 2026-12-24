@@ -166,12 +166,12 @@ import {
     Minimize2,
     ExternalLink,
     CheckCircle2,
-    WrapText,
     Eye,
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
 import {TableToolbar, type ToolbarStructuredFilters} from '@/components/ui/TableToolbar';
 import {TransactionControls} from '@/components/ui/TransactionControls';
+import {FormatSqlSplitButton} from '@/components/ui/FormatSqlSplitButton';
 import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
@@ -315,6 +315,7 @@ import {
     runSqlBookmarkCommand,
     type SqlBookmarkCommand,
 } from '@/utils/sqlEditorBookmarks';
+import {runSqlEditorAction, SQL_EDITOR_ACTIONS} from '@/utils/sqlEditorActions';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
 import {
     buildCellValueFilterClause,
@@ -3879,6 +3880,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             aiEnabled: settings.aiEnabled === true,
             // Marks are only offered while they can be seen.
             hasBookmarks: isEditorOpen && !!editor?.getAction(SQL_BOOKMARK_ACTIONS.toggle),
+            hasSqlActions: isEditorOpen && !!editor?.getAction(SQL_EDITOR_ACTIONS.expandWildcards),
             labels: {
                 run: runLabel,
                 runStatementAndAdvance: t('editor.runStatementAndAdvance'),
@@ -3891,6 +3893,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 nextBookmark: t('editor.bookmarks.next'),
                 previousBookmark: t('editor.bookmarks.previous'),
                 clearBookmarks: t('editor.bookmarks.clear'),
+                expandWildcards: t('editor.expandWildcards'),
+                insertSemicolons: t('editor.insertSemicolons'),
             },
             actions: {
                 run: handleRunButton,
@@ -3907,6 +3911,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 nextBookmark: runBookmarkAction('next'),
                 previousBookmark: runBookmarkAction('previous'),
                 clearBookmarks: runBookmarkAction('clear'),
+                expandWildcards: () =>
+                    runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.expandWildcards),
+                insertSemicolons: () =>
+                    runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.insertSemicolons),
             },
         });
     }, [
@@ -4546,7 +4554,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 sourceType,
             );
             handleToolbarUpdate(
-                combineFilterClauses(currentTab.filterClause, added),
+                combineFilterClauses(
+                    currentTab.filterClause,
+                    added,
+                    activeCapabilities ?? activeDriver ?? null,
+                ),
                 currentTab.sortClause || '',
                 currentTab.limitClause,
                 undefined,
@@ -6642,8 +6654,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     database,
                     0,
                 );
+                const invisible = cols.filter((c) => c.isInvisible).map((c) => c.label);
                 return cols.length > 0
-                    ? {status: 'found', columns: cols.map((c) => c.label)}
+                    ? {
+                          status: 'found',
+                          columns: cols.map((c) => c.label),
+                          ...(invisible.length > 0 ? {invisible} : {}),
+                      }
                     : {status: 'unknown'};
             },
         };
@@ -7658,24 +7675,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         </button>
                     )}
 
-                    {/* Format SQL Button */}
+                    {/* Format SQL, with the SQL actions in its menu */}
                     {!isTableTab && (
-                        <button
-                            onClick={() => {
+                        <FormatSqlSplitButton
+                            disabled={!activeTab?.query?.trim()}
+                            formatShortcut={isMac ? 'Shift+⌥+F' : 'Shift+Alt+F'}
+                            onFormat={() => {
                                 const editor = editorsRef.current[activeTab.id];
                                 if (editor) {
                                     editor.getAction('tabularis.formatSql')?.run();
                                 }
                             }}
-                            disabled={!activeTab?.query?.trim()}
-                            className="flex items-center gap-2 px-2 @[640px]:px-3 py-1.5 bg-surface-secondary hover:bg-surface text-primary rounded text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed border border-strong shrink-0"
-                            title={`${t('editor.formatSql')} (${isMac ? 'Shift+⌥+F' : 'Shift+Alt+F'})`}
-                        >
-                            <WrapText size={16} />
-                            <span className="hidden @[640px]:inline whitespace-nowrap">
-                                {t('editor.formatSql')}
-                            </span>
-                        </button>
+                            onExpandWildcards={() =>
+                                runSqlEditorAction(
+                                    editorsRef.current[activeTab.id],
+                                    SQL_EDITOR_ACTIONS.expandWildcards,
+                                )
+                            }
+                            onInsertSemicolons={() =>
+                                runSqlEditorAction(
+                                    editorsRef.current[activeTab.id],
+                                    SQL_EDITOR_ACTIONS.insertSemicolons,
+                                )
+                            }
+                        />
                     )}
 
                     {activeTab.type === 'console' && (
