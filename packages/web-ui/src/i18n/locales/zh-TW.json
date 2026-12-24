@@ -4371,6 +4371,7 @@
     "showLog": "顯示日誌"
   },
   "themePackages": {
+    "refreshFailed": "無法重新整理主題",
     "import": "匯入主題",
     "registryMismatch": "此套件來自其他登錄庫。更新前，請明確更改已設定的登錄庫。",
     "importedTheme": "匯入的主題",

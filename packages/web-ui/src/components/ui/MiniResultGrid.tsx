@@ -78,7 +78,7 @@ export function MiniResultGrid({columns, rows, loading, message}: MiniResultGrid
 
     return (
         <div className="h-full flex flex-col overflow-hidden text-sm">
-            <div className="flex-1 overflow-auto" ref={parentRef}>
+            <div dir="ltr" className="flex-1 overflow-auto" ref={parentRef}>
                 <div className="w-full min-w-max">
                     {/* Header */}
                     <div className="sticky top-0 z-10 bg-elevated border-b border-strong flex">

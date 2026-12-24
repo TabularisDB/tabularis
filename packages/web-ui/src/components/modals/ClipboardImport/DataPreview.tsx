@@ -54,7 +54,7 @@ export function DataPreview({
                     )}
                 </div>
             </div>
-            <div className="overflow-auto flex-1 min-h-0">
+            <div dir="ltr" className="overflow-auto flex-1 min-h-0">
                 <table
                     className="text-start border-collapse"
                     style={{tableLayout: 'fixed', width: 'max-content', minWidth: '100%'}}

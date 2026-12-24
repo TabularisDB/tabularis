@@ -22,7 +22,11 @@ export function ValueRow({
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-default px-4 py-2 first:border-0">
             <dt className="min-w-0 break-words font-mono text-xs font-medium">
                 {name}
-                {type && <span className="ms-2 text-[11px] font-normal text-muted">{type}</span>}
+                {type && (
+                    <span className="inline-block ms-2 text-[11px] font-normal text-muted">
+                        {type}
+                    </span>
+                )}
             </dt>
             <dd className="min-w-0 max-w-full select-text whitespace-pre-wrap break-words font-mono text-sm font-semibold text-accent">
                 {value === null ? (

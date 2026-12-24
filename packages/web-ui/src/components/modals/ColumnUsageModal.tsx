@@ -268,18 +268,24 @@ export const ColumnUsageModal = ({
                         <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                             <div className="flex gap-1">
                                 <dt className="text-muted">{t('columnUsage.scopeConnection')}</dt>
-                                <dd className="text-primary font-mono">{connectionName}</dd>
+                                <dd className="text-primary font-mono">
+                                    <bdi>{connectionName}</bdi>
+                                </dd>
                             </div>
                             {database && (
                                 <div className="flex gap-1">
                                     <dt className="text-muted">{t('columnUsage.scopeDatabase')}</dt>
-                                    <dd className="text-primary font-mono">{database}</dd>
+                                    <dd className="text-primary font-mono">
+                                        <bdi>{database}</bdi>
+                                    </dd>
                                 </div>
                             )}
                             {schema && (
                                 <div className="flex gap-1">
                                     <dt className="text-muted">{t('columnUsage.scopeSchema')}</dt>
-                                    <dd className="text-primary font-mono">{schema}</dd>
+                                    <dd className="text-primary font-mono">
+                                        <bdi>{schema}</bdi>
+                                    </dd>
                                 </div>
                             )}
                         </dl>

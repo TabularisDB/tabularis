@@ -1,5 +1,7 @@
 import {Component} from 'react';
 import type {ErrorInfo, ReactNode} from 'react';
+import {useTranslation} from 'react-i18next';
+import type {TFunction} from 'i18next';
 
 interface SlotErrorBoundaryProps {
     pluginId: string;
@@ -7,12 +9,16 @@ interface SlotErrorBoundaryProps {
     children: ReactNode;
 }
 
+interface InnerProps extends SlotErrorBoundaryProps {
+    t: TFunction;
+}
+
 interface SlotErrorBoundaryState {
     hasError: boolean;
     error: Error | null;
 }
 
-export class SlotErrorBoundary extends Component<SlotErrorBoundaryProps, SlotErrorBoundaryState> {
+class SlotErrorBoundaryInner extends Component<InnerProps, SlotErrorBoundaryState> {
     state: SlotErrorBoundaryState = {hasError: false, error: null};
 
     static getDerivedStateFromError(error: Error): SlotErrorBoundaryState {
@@ -34,11 +40,19 @@ export class SlotErrorBoundary extends Component<SlotErrorBoundaryProps, SlotErr
                     className="text-[10px] text-accent-error bg-accent-error/5 border border-accent-error/15 rounded px-2 py-1"
                     title={this.state.error?.message}
                 >
-                    Plugin error: {this.props.pluginId}
+                    {this.props.t('settings.plugins.slotError', {
+                        pluginId: this.props.pluginId,
+                        defaultValue: 'Plugin error: {{pluginId}}',
+                    })}
                 </div>
             );
         }
 
         return this.props.children;
     }
+}
+
+export function SlotErrorBoundary(props: SlotErrorBoundaryProps) {
+    const {t} = useTranslation();
+    return <SlotErrorBoundaryInner {...props} t={t} />;
 }

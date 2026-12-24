@@ -4354,6 +4354,7 @@
     "showLog": "ログを表示"
   },
   "themePackages": {
+    "refreshFailed": "テーマを再読み込みできませんでした",
     "import": "テーマをインポート",
     "registryMismatch": "このパッケージは別のレジストリのものです。更新する前に、設定済みのレジストリを明示的に変更してください。",
     "importedTheme": "インポートしたテーマ",

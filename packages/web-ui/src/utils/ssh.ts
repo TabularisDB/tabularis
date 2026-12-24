@@ -247,6 +247,8 @@ export function formatSshConnectionString(ssh: SshConnection): string {
 export interface SshValidationResult {
     isValid: boolean;
     error?: string;
+    /** Names the rule that failed, so the screen can show it in the user's language. */
+    code?: 'name' | 'host' | 'user' | 'port' | 'authType' | 'password';
 }
 
 export function validateSshConnection(
@@ -255,29 +257,33 @@ export function validateSshConnection(
 ): SshValidationResult {
     const {allowEmptyPassword = false} = options;
     if (!ssh.name || ssh.name.trim() === '') {
-        return {isValid: false, error: 'Connection name is required'};
+        return {isValid: false, error: 'Connection name is required', code: 'name'};
     }
 
     if (!ssh.host || ssh.host.trim() === '') {
-        return {isValid: false, error: 'SSH host is required'};
+        return {isValid: false, error: 'SSH host is required', code: 'host'};
     }
 
     if (!ssh.user || ssh.user.trim() === '') {
-        return {isValid: false, error: 'SSH user is required'};
+        return {isValid: false, error: 'SSH user is required', code: 'user'};
     }
 
     if (ssh.port !== undefined && (ssh.port < 1 || ssh.port > 65535)) {
-        return {isValid: false, error: 'SSH port must be between 1 and 65535'};
+        return {isValid: false, error: 'SSH port must be between 1 and 65535', code: 'port'};
     }
 
     if (!ssh.auth_type) {
-        return {isValid: false, error: 'Authentication type is required'};
+        return {isValid: false, error: 'Authentication type is required', code: 'authType'};
     }
 
     // Validate based on auth type
     if (ssh.auth_type === 'password' && !allowEmptyPassword) {
         if (!ssh.password || ssh.password.trim() === '') {
-            return {isValid: false, error: 'Password is required for password authentication'};
+            return {
+                isValid: false,
+                error: 'Password is required for password authentication',
+                code: 'password',
+            };
         }
     }
     // For ssh_key type, both key_file and key_passphrase are optional

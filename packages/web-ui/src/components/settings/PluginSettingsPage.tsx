@@ -57,7 +57,7 @@ export function PluginSettingsPage({pluginId, onReady}: PluginSettingsPageProps)
     }, [loading, onReady]);
 
     if (loading) {
-        return <div className="text-sm text-muted py-4">Loading...</div>;
+        return <div className="text-sm text-muted py-4">{t('common.loading')}</div>;
     }
 
     return <PluginSettingsForm pluginId={pluginId} manifest={manifest} />;

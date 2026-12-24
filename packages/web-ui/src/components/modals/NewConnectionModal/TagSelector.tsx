@@ -25,7 +25,10 @@ function Swatches({value, onPick}: {value: string; onPick: (color: string) => vo
                     key={c}
                     type="button"
                     onClick={() => onPick(c)}
-                    aria-label={`tag color ${c}`}
+                    aria-label={t('connectionAppearance.a11y.tagColor', {
+                        color: c,
+                        defaultValue: 'tag color {{color}}',
+                    })}
                     className={clsx(
                         'w-5 h-5 rounded-full flex items-center justify-center transition-transform hover:scale-110',
                         value === c && 'ring-2 ring-offset-1 ring-offset-base ring-accent-primary',

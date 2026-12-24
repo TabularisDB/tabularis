@@ -519,13 +519,19 @@ function PluginToggle({
     label?: string;
     title?: string;
 }) {
+    const {t} = useTranslation();
     return (
         <button
             type="button"
             onClick={onToggle}
             disabled={disabled || loading}
             aria-busy={loading}
-            aria-label={label ?? (enabled ? 'Disable plugin' : 'Enable plugin')}
+            aria-label={
+                label ??
+                (enabled
+                    ? t('settings.plugins.disablePlugin', {defaultValue: 'Disable plugin'})
+                    : t('settings.plugins.enablePlugin', {defaultValue: 'Enable plugin'}))
+            }
             aria-pressed={enabled}
             title={title}
             className={clsx(
@@ -1642,7 +1648,11 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                                 activeExternalDrivers.includes(driver.id);
                                             const statusNode = isBuiltin ? (
                                                 <span className="flex flex-wrap items-center gap-1.5">
-                                                    <Chip tone="primary">Built-in</Chip>
+                                                    <Chip tone="primary">
+                                                        {t('settings.plugins.builtIn', {
+                                                            defaultValue: 'Built-in',
+                                                        })}
+                                                    </Chip>
                                                     {driver.deprecated && (
                                                         <Chip
                                                             tone="warning"

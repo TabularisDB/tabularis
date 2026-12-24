@@ -13,7 +13,7 @@ export function DmlPreviewTable({preview}: DmlPreviewTableProps) {
     }
     return (
         <div className="space-y-1">
-            <div className="overflow-auto border border-default rounded max-h-[40vh]">
+            <div dir="ltr" className="overflow-auto border border-default rounded max-h-[40vh]">
                 <table className="min-w-full text-xs font-mono border-collapse">
                     <thead className="bg-surface-secondary sticky top-0">
                         <tr>

@@ -8,6 +8,7 @@ describe('document direction', () => {
     it('follows the active language', async () => {
         await i18n.changeLanguage('ar');
         expect(document.documentElement.dir).toBe('rtl');
+        expect(document.documentElement.lang).toBe('ar');
         await i18n.changeLanguage('en');
         expect(document.documentElement.dir).toBe('ltr');
     });

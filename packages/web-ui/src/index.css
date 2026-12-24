@@ -286,6 +286,13 @@ textarea.font-mono,
         }
     }
 
+    /* Text that is cut short keeps its start: an English name in an Arabic page loses its end, not its beginning. */
+    :is(.truncate, [class*='line-clamp-']):dir(rtl) {
+        unicode-bidi: plaintext;
+        text-align: -webkit-match-parent;
+        text-align: match-parent;
+    }
+
     /* A borderless code field in a table lines up with its column header. */
     td:dir(rtl) > input.font-mono {
         text-align: right;

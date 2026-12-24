@@ -1025,7 +1025,7 @@ export const DataGrid = React.memo(function DataGrid({
                     return `${pkColumns[0]}=${String(pkVal)}`;
                 }
             }
-            return `Row ${rowIndex + 1}`;
+            return t('dataGrid.rowLabel', {row: rowIndex + 1, defaultValue: 'Row {{row}}'});
         },
         [pkColumns, pkIndexMaps, t],
     );
@@ -3400,7 +3400,7 @@ export const DataGrid = React.memo(function DataGrid({
                 }
             })
             .catch((err) => {
-                showAlert(String(err), {title: t('general.error'), kind: 'error'});
+                showAlert(String(err), {title: t('common.error'), kind: 'error'});
             });
     }, [
         contextMenu,
@@ -6243,7 +6243,9 @@ export const DataGrid = React.memo(function DataGrid({
                                                     : 'bg-base text-muted hover:bg-surface-secondary'
                                         }`}
                                     >
-                                        {record.isInsertion ? 'NEW' : record.rowIndex + 1}
+                                        {record.isInsertion
+                                            ? t('dataGrid.newBadge', {defaultValue: 'NEW'})
+                                            : record.rowIndex + 1}
                                         {record.format && (
                                             <span className="sr-only">
                                                 {t('dataGrid.conditionalFormatting.matchedRules', {

@@ -217,7 +217,13 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
             });
             if (!validation.isValid) {
                 setTestStatus('error');
-                setTestMessage(validation.error || t('sshConnections.fillRequired'));
+                setTestMessage(
+                    validation.code
+                        ? t(`sshConnections.errors.${validation.code}`, {
+                              defaultValue: validation.error,
+                          })
+                        : t('sshConnections.fillRequired'),
+                );
                 return;
             }
 
@@ -437,7 +443,8 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
                                             )}
                                             {conn.key_file && (
                                                 <div className="text-xs text-muted mt-1 truncate">
-                                                    {t('sshConnections.keyFile')}: {conn.key_file}
+                                                    {t('sshConnections.keyFile')}:{' '}
+                                                    <bdi>{conn.key_file}</bdi>
                                                 </div>
                                             )}
                                         </div>

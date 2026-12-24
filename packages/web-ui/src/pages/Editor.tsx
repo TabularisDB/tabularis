@@ -5526,7 +5526,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         } catch (err) {
             console.error('Failed to create new row:', err);
             showAlert(t('editor.failedCreateRow') + String(err), {
-                title: t('general.error'),
+                title: t('common.error'),
                 kind: 'error',
             });
         }
@@ -6570,7 +6570,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         }
         editor.addAction({
             id: 'run-selection',
-            label: 'Execute Selection',
+            label: t('editor.executeSelection', {defaultValue: 'Execute Selection'}),
             contextMenuGroupId: 'navigation',
             contextMenuOrder: 1.5,
             run: (ed) => {
@@ -7700,7 +7700,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     runQuery(q, 1);
                                                                     setIsRunDropdownOpen(false);
                                                                 }}
-                                                                className="text-start px-4 py-2 text-xs font-mono text-secondary hover:text-primary flex-1 truncate"
+                                                                className="text-start rtl:text-right px-4 py-2 text-xs font-mono text-secondary hover:text-primary flex-1 truncate"
                                                                 title={q}
                                                             >
                                                                 {label}
@@ -9240,7 +9240,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     <button
                         onClick={() => setIsResultsCollapsed(false)}
                         className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded"
-                        title="Show Results Panel"
+                        title={t('editor.showResults', {defaultValue: 'Show Results Panel'})}
                     >
                         <ChevronUp size={16} />
                     </button>

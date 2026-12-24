@@ -950,7 +950,10 @@ export const GenerateTestRowsModal = ({
                             <div className="text-xs font-medium text-secondary">
                                 {t('testRows.previewTitle', {count: previewRows.length})}
                             </div>
-                            <div className="border border-default rounded-lg overflow-x-auto">
+                            <div
+                                dir="ltr"
+                                className="border border-default rounded-lg overflow-x-auto"
+                            >
                                 <table className="w-full text-start text-xs border-collapse">
                                     <thead className="bg-base border-b border-default text-secondary font-mono">
                                         <tr>

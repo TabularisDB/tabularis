@@ -99,9 +99,10 @@ export function InfoTab() {
 
                 <h1 className="text-3xl font-bold text-primary mb-2">tabularis</h1>
                 <p className="text-secondary max-w-lg mx-auto mb-6">
-                    A lightweight, developer-focused database manager built with Tauri, Rust, and
-                    React. Born from a &quot;vibe coding&quot; experiment to create a modern, native
-                    tool in record time.
+                    {t('settings.aboutDescription', {
+                        defaultValue:
+                            'A lightweight, developer-focused database manager built with Tauri, Rust, and React. Born from a "vibe coding" experiment to create a modern, native tool in record time.',
+                    })}
                 </p>
 
                 <div className="flex justify-center gap-4 flex-wrap">
@@ -121,7 +122,7 @@ export function InfoTab() {
                             {t('settings.version')}
                         </span>
                         <span className="font-mono font-bold">
-                            <bdi dir="ltr">{APP_VERSION} (Beta)</bdi>
+                            <bdi>{APP_VERSION}</bdi> ({t('common.beta')})
                         </span>
                     </div>
                     <button
@@ -369,7 +370,7 @@ export function InfoTab() {
                                             item.done ? 'text-primary' : 'text-muted',
                                         )}
                                     >
-                                        {item.label}
+                                        <bdi>{item.label}</bdi>
                                     </span>
                                     {item.url && (
                                         <ExternalLink

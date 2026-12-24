@@ -253,7 +253,7 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
                                       : 'bg-base text-muted hover:bg-surface-secondary'))
                     }`}
                 >
-                    {isInsertion ? 'NEW' : rowIndex + 1}
+                    {isInsertion ? t('dataGrid.newBadge', {defaultValue: 'NEW'}) : rowIndex + 1}
                     {format && (
                         <span className="sr-only">
                             {t('dataGrid.conditionalFormatting.matchedRules', {

@@ -1575,7 +1575,11 @@ export const ExplorerSidebar = ({
                                                         size={16}
                                                         className="rotate-90 text-accent-warning shrink-0"
                                                     />
-                                                    <span>View Schema Diagram</span>
+                                                    <span>
+                                                        {t('sidebar.viewSchemaDiagram', {
+                                                            defaultValue: 'View Schema Diagram',
+                                                        })}
+                                                    </span>
                                                 </button>
                                                 {activeCapabilities?.user_management === true && (
                                                     <button
@@ -1663,7 +1667,9 @@ export const ExplorerSidebar = ({
                                             }
                                         }}
                                         className="text-muted hover:text-accent-warning transition-colors p-1 hover:bg-surface-secondary rounded"
-                                        title="View Schema Diagram"
+                                        title={t('sidebar.viewSchemaDiagram', {
+                                            defaultValue: 'View Schema Diagram',
+                                        })}
                                     >
                                         <Network size={16} className="rotate-90" />
                                     </button>
@@ -1715,7 +1721,9 @@ export const ExplorerSidebar = ({
                         <button
                             onClick={onCollapse}
                             className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded"
-                            title="Collapse Explorer"
+                            title={t('sidebar.collapseExplorer', {
+                                defaultValue: 'Collapse Explorer',
+                            })}
                         >
                             <PanelLeftClose size={16} />
                         </button>
@@ -1887,12 +1895,12 @@ export const ExplorerSidebar = ({
                                                         </span>
                                                     )}
                                                     {q.updated_at && (
-                                                        <span>
+                                                        <bdi>
                                                             {formatHistoryTime(
                                                                 q.updated_at,
                                                                 settings.displayTimezone,
                                                             )}
-                                                        </span>
+                                                        </bdi>
                                                     )}
                                                 </div>
                                             </div>
@@ -2084,7 +2092,9 @@ export const ExplorerSidebar = ({
                                         </div>
                                         {isSearching && (
                                             <div className="px-3 pb-1 text-[10px] text-muted">
-                                                {filteredQueries.length} / {queries.length}
+                                                <bdi>
+                                                    {filteredQueries.length} / {queries.length}
+                                                </bdi>
                                             </div>
                                         )}
                                         {!isSearching && folderGroups.folders.map(renderFolder)}
@@ -3577,7 +3587,7 @@ export const ExplorerSidebar = ({
                                                                 });
                                                             }}
                                                             className="p-1 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors"
-                                                            title="Create New Table"
+                                                            title={t('createTable.title')}
                                                         >
                                                             <Plus size={14} />
                                                         </button>
@@ -5503,7 +5513,11 @@ export const ExplorerSidebar = ({
                         setHistoryToFavoriteSQL(null);
                         setHistoryToFavoriteDB(null);
                     }}
-                    title={queryModal.query ? 'Edit Query' : 'Save Query'}
+                    title={
+                        queryModal.query
+                            ? t('queryModal.editTitle', {defaultValue: 'Edit Query'})
+                            : t('editor.saveQuery')
+                    }
                     initialName={queryModal.query?.name ?? ''}
                     initialSql={queryModal.query?.sql ?? historyToFavoriteSQL ?? ''}
                     initialDatabase={queryModal.query?.database ?? historyToFavoriteDB}

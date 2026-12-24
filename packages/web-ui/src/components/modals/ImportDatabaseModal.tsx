@@ -364,7 +364,9 @@ export const ImportDatabaseModal = ({
                                         <span className="font-semibold text-primary">
                                             {progress.statements_executed.toLocaleString()}
                                         </span>{' '}
-                                        statements imported
+                                        {t('dump.statementsImported', {
+                                            defaultValue: 'statements imported',
+                                        })}
                                     </div>
                                 </>
                             )}

@@ -1020,7 +1020,7 @@ const PreviewRow = ({
                     <p className="truncate text-sm font-medium text-primary">
                         {item.name}
                         {item.hasPassword && (
-                            <Lock size={11} className="ms-1.5 inline text-accent-success" />
+                            <Lock size={11} className="mx-1.5 inline text-accent-success" />
                         )}
                     </p>
                     <p className="text-xs text-muted [overflow-wrap:anywhere]">

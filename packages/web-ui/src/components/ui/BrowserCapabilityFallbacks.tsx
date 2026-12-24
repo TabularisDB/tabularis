@@ -63,7 +63,7 @@ export function BrowserCapabilityFallbacks() {
                                 rel="noopener noreferrer"
                                 className="break-all text-accent underline underline-offset-2 hover:text-accent/90"
                             >
-                                {fallback.url}
+                                <bdi>{fallback.url}</bdi>
                             </a>
                         )}
                     </div>

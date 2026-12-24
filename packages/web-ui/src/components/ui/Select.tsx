@@ -186,7 +186,7 @@ export const Select = ({
     options,
     actionMenu,
     onChange,
-    placeholder = 'Select option',
+    placeholder,
     searchPlaceholder,
     noResultsLabel,
     disabled = false,
@@ -770,7 +770,10 @@ export const Select = ({
                                 hasError && 'text-accent-error',
                             )}
                         >
-                            {hasValue ? getLabel(value) : placeholder}
+                            {hasValue
+                                ? getLabel(value)
+                                : (placeholder ??
+                                  t('common.selectOption', {defaultValue: 'Select option'}))}
                         </span>
                         <ChevronDown
                             size={style.chevron}

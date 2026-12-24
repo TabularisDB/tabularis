@@ -178,7 +178,7 @@ export const ConnectionGroupItem = ({connections, mode, isDropTarget = false}: P
                     <div className="font-medium">{t('sidebar.splitGroup')}</div>
                     {orderedConnections.map((c) => (
                         <div key={c.id} className="text-muted text-[10px]">
-                            {c.name}
+                            <bdi>{c.name}</bdi>
                         </div>
                     ))}
                 </div>

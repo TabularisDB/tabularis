@@ -92,6 +92,7 @@ function buildTheme(theme: Theme | undefined): JerTheme {
 }
 
 const LinkNode: React.FC<CustomNodeProps> = ({value, originalNode}) => {
+    const {t} = useTranslation();
     const platform = usePlatformCapabilities();
     const url = typeof value === 'string' ? value.trim() : '';
 
@@ -111,7 +112,7 @@ const LinkNode: React.FC<CustomNodeProps> = ({value, originalNode}) => {
                 type="button"
                 onClick={handleOpen}
                 title={url}
-                aria-label={`Open ${url}`}
+                aria-label={t('jsonViewer.openUrl', {url, defaultValue: 'Open {{url}}'})}
                 className="inline-flex items-center p-0.5 text-muted hover:text-primary transition-colors rounded focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus cursor-pointer"
             >
                 <ExternalLink size={12} className="shrink-0" />

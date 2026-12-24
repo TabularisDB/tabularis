@@ -254,7 +254,9 @@ export const NewRowModal = ({isOpen, onClose, tableName, onSaveSuccess}: NewRowM
         if (rows.length === 0 && !loadingFk[col.name]) {
             labelMap.set(
                 NO_FK_OPTIONS,
-                fkErrors[col.name] ? `Error: ${fkErrors[col.name]}` : t('newRow.noOptions'),
+                fkErrors[col.name]
+                    ? `${t('common.error')}: ${fkErrors[col.name]}`
+                    : t('newRow.noOptions'),
             );
             disabledOptions = [NO_FK_OPTIONS];
         }

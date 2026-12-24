@@ -3407,7 +3407,12 @@ export const NewConnectionModal = ({
                 void loadDatabases(parsedFields);
             }
         } else {
-            setConnectionStringError(result.error);
+            setConnectionStringError(
+                t(`newConnection.connectionStringErrors.${result.code}`, {
+                    ...result.values,
+                    defaultValue: result.error,
+                }),
+            );
         }
     };
 
@@ -6141,10 +6146,12 @@ export const NewConnectionModal = ({
                                     {activeCatalogueDriver?.verified && (
                                         <span
                                             className="flex items-center text-accent"
-                                            title="Verified"
+                                            title={t('connectionCatalogue.verified')}
                                         >
                                             <ShieldCheck size={14} />
-                                            <span className="sr-only">Verified</span>
+                                            <span className="sr-only">
+                                                {t('connectionCatalogue.verified')}
+                                            </span>
                                         </span>
                                     )}
                                     {activeDriver && activeDriver.is_builtin !== true && (

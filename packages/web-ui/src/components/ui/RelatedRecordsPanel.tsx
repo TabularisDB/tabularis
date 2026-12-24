@@ -114,7 +114,7 @@ export function RelatedRecordsPanel({
             <div className="flex items-center justify-between px-4 py-2 border-b border-strong select-none bg-overlay/50 backdrop-blur-sm grow-0 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-semibold text-secondary uppercase tracking-wider">
-                        Related Record
+                        {t('relatedRecords.title', {defaultValue: 'Related Record'})}
                     </span>
                     <span
                         className="text-xs px-2 py-0.5 rounded bg-surface-tertiary/40 border border-strong font-mono truncate text-accent-info max-w-[200px]"
@@ -134,7 +134,9 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={loadRecord}
                         className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-all disabled:opacity-40"
-                        title="Refresh related record"
+                        title={t('relatedRecords.refresh', {
+                            defaultValue: 'Refresh related record',
+                        })}
                         disabled={isLoading}
                     >
                         <RefreshCw
@@ -148,7 +150,9 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={() => onNavigateToTab(fk, value)}
                         className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-all"
-                        title="Open referenced table in new tab"
+                        title={t('relatedRecords.openTable', {
+                            defaultValue: 'Open referenced table in new tab',
+                        })}
                     >
                         <ExternalLink size={14} />
                     </button>
@@ -160,7 +164,7 @@ export function RelatedRecordsPanel({
                         type="button"
                         onClick={onClose}
                         className="p-1 rounded text-muted hover:text-accent-error hover:bg-accent-error/10 transition-all"
-                        title="Close panel"
+                        title={t('sidebar.closePanel')}
                     >
                         <X size={14} />
                     </button>
@@ -173,14 +177,18 @@ export function RelatedRecordsPanel({
                     <div className="absolute inset-0 flex items-center justify-center text-muted gap-2.5">
                         <RefreshCw size={18} className="animate-spin text-accent" />
                         <span className="text-sm font-medium animate-pulse">
-                            Fetching related records...
+                            {t('relatedRecords.loading', {
+                                defaultValue: 'Fetching related records...',
+                            })}
                         </span>
                     </div>
                 ) : error ? (
                     <div className="h-full flex flex-col items-center justify-center p-4 text-center">
                         <AlertCircle size={32} className="text-accent-error mb-2 animate-bounce" />
                         <span className="text-sm font-medium text-primary mb-1">
-                            Failed to load referenced record
+                            {t('relatedRecords.loadFailed', {
+                                defaultValue: 'Failed to load referenced record',
+                            })}
                         </span>
                         <span
                             dir="auto"
@@ -193,7 +201,7 @@ export function RelatedRecordsPanel({
                     <MiniResultGrid columns={result.columns} rows={result.rows} loading={false} />
                 ) : (
                     <div className="h-full flex items-center justify-center text-muted text-sm italic">
-                        No related records found.
+                        {t('relatedRecords.empty', {defaultValue: 'No related records found.'})}
                     </div>
                 )}
             </div>

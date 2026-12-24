@@ -6,6 +6,7 @@ import {ErrorDisplay} from '@/components/ui/ErrorDisplay';
 
 const labels: Record<string, string> = {
     'common.copy': 'Copy',
+    'common.error': 'Error',
     'common.copied': 'Copied!',
     'sidebar.copyError': 'Copy error message',
     'editor.hideErrorDetails': 'Hide details',
@@ -28,9 +29,11 @@ describe('ErrorDisplay', () => {
     it('renders selectable error text and a copy button', () => {
         render(<ErrorDisplay error="query failed" t={t} />);
 
-        expect(screen.getByText('Error: query failed')).toBeInTheDocument();
+        expect(screen.getByText('query failed').parentElement).toHaveTextContent(
+            'Error: query failed',
+        );
         expect(screen.getByTitle('Copy error message')).toBeInTheDocument();
-        expect(screen.getByText('Error: query failed').closest('.select-text')).toBeTruthy();
+        expect(screen.getByText('query failed').closest('.select-text')).toBeTruthy();
     });
 
     it('hides Fix with AI unless a handler is provided', () => {

@@ -1142,7 +1142,9 @@ export const Connections = () => {
                                         cancelInlineSubgroupInput();
                                     }
                                 }}
-                                placeholder="Subfolder name (use / for nested)"
+                                placeholder={t('groups.subfolderPlaceholder', {
+                                    defaultValue: 'Subfolder name (use / for nested)',
+                                })}
                                 autoFocus
                                 className="flex-1 px-2 py-1 bg-elevated border border-strong rounded text-sm text-primary placeholder:text-muted focus:border-accent-warning/70 focus:outline-none"
                             />
@@ -1257,7 +1259,7 @@ export const Connections = () => {
                     <div className="flex items-center gap-1.5 mb-2">
                         <Database size={12} className="text-accent" />
                         <span className="text-[10px] font-bold text-accent/80 uppercase tracking-[0.15em]">
-                            Database Manager
+                            {t('connections.eyebrow', {defaultValue: 'Database Manager'})}
                         </span>
                     </div>
                     <h1 className="text-xl font-bold text-primary tracking-tight">
@@ -1276,7 +1278,10 @@ export const Connections = () => {
                                 <span className="w-1 h-1 rounded-full bg-default" />
                                 <span className="flex items-center gap-1.5 text-xs text-accent-success">
                                     <span className="w-1.5 h-1.5 rounded-full bg-accent-success animate-pulse" />
-                                    {openCount} active
+                                    {t('connections.openCount', {
+                                        count: openCount,
+                                        defaultValue: '{{count}} active',
+                                    })}
                                 </span>
                             </>
                         )}

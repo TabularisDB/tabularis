@@ -743,7 +743,7 @@ const SqlEditorInternal = ({
         // inside the WebView on some Linux setups.
         editor.addAction({
             id: 'tauri.clipboardCut',
-            label: 'Cut',
+            label: t('editor.cut', {defaultValue: 'Cut'}),
             contextMenuGroupId: '9_cutcopypaste',
             contextMenuOrder: 0,
             keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyX],
@@ -752,7 +752,7 @@ const SqlEditorInternal = ({
 
         editor.addAction({
             id: 'tauri.clipboardCopy',
-            label: 'Copy',
+            label: t('common.copy'),
             contextMenuGroupId: '9_cutcopypaste',
             contextMenuOrder: 1,
             keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyC],
@@ -761,7 +761,7 @@ const SqlEditorInternal = ({
 
         editor.addAction({
             id: 'tauri.clipboardPaste',
-            label: 'Paste',
+            label: t('editor.paste', {defaultValue: 'Paste'}),
             contextMenuGroupId: '9_cutcopypaste',
             contextMenuOrder: 2,
             keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyV],
@@ -812,7 +812,7 @@ const SqlEditorInternal = ({
         // Format SQL action (Shift+Alt+F) — uses the existing formatSql utility
         editor.addAction({
             id: 'tabularis.formatSql',
-            label: 'Format SQL',
+            label: t('editor.formatSql'),
             contextMenuGroupId: '1_modification',
             contextMenuOrder: 1.5,
             keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF],

@@ -285,9 +285,9 @@ export function NotebooksSection({
                                     )}
                                 </div>
                                 {nb.updatedAt && (
-                                    <span className="text-[10px] text-muted shrink-0">
+                                    <bdi className="text-[10px] text-muted shrink-0">
                                         {formatHistoryTime(nb.updatedAt, settings.displayTimezone)}
-                                    </span>
+                                    </bdi>
                                 )}
                             </div>
                         )}

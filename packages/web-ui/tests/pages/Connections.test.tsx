@@ -798,7 +798,7 @@ describe('Connections in managed mode', () => {
         render(<Connections />);
 
         expect(screen.getByText('Group')).toBeInTheDocument();
-        expect(screen.queryByTitle('Add subfolder')).not.toBeInTheDocument();
+        expect(screen.queryByTitle('groups.addSubfolder')).not.toBeInTheDocument();
         fireEvent.contextMenu(screen.getByText('Group'));
         expect(screen.queryByText('groups.rename')).not.toBeInTheDocument();
         expect(screen.queryByText('groups.delete')).not.toBeInTheDocument();

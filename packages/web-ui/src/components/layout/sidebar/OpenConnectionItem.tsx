@@ -259,11 +259,17 @@ export const OpenConnectionItem = ({
 
                 {/* Tooltip */}
                 <div className="absolute start-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none shadow-lg border border-default">
-                    <div className="font-medium">{name}</div>
-                    <div className="text-muted text-[10px]">{database}</div>
+                    <div className="font-medium">
+                        <bdi>{name}</bdi>
+                    </div>
+                    <div className="text-muted text-[10px]">
+                        <bdi>{database}</bdi>
+                    </div>
                     {isSelected && (
                         <div className="text-accent text-[10px] mt-0.5">
-                            Selected (Ctrl+click to deselect)
+                            {t('sidebar.selectedHint', {
+                                defaultValue: 'Selected (Ctrl+click to deselect)',
+                            })}
                         </div>
                     )}
                     {hasError && (

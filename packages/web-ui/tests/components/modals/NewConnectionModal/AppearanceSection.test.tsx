@@ -53,13 +53,13 @@ vi.mock('emoji-picker-react', () => ({
 describe('AppearanceSection — color', () => {
     it('renders 12 swatches', () => {
         render(<AppearanceSection value={{}} onChange={() => {}} connectionId="1" />);
-        expect(screen.getAllByRole('button', {name: /color swatch/i})).toHaveLength(12);
+        expect(screen.getAllByRole('button', {name: /a11y\.swatch/})).toHaveLength(12);
     });
 
     it('emits accentColor on swatch click', () => {
         const onChange = vi.fn();
         render(<AppearanceSection value={{}} onChange={onChange} connectionId="1" />);
-        fireEvent.click(screen.getAllByRole('button', {name: /color swatch/i})[0]);
+        fireEvent.click(screen.getAllByRole('button', {name: /a11y\.swatch/})[0]);
         expect(onChange).toHaveBeenCalledWith(
             expect.objectContaining({
                 accentColor: expect.stringMatching(/^#[0-9a-f]{6}$/i),
@@ -76,7 +76,7 @@ describe('AppearanceSection — color', () => {
                 connectionId="1"
             />,
         );
-        fireEvent.click(screen.getByRole('button', {name: /reset color/i}));
+        fireEvent.click(screen.getByRole('button', {name: /a11y\.resetColor/}));
         expect(onChange).toHaveBeenCalledWith({});
     });
 
@@ -89,21 +89,21 @@ describe('AppearanceSection — color', () => {
                 connectionId="1"
             />,
         );
-        fireEvent.click(screen.getByRole('button', {name: /reset color/i}));
+        fireEvent.click(screen.getByRole('button', {name: /a11y\.resetColor/}));
         expect(onChange).toHaveBeenCalledWith({icon: {type: 'pack', id: 'server'}});
     });
 
     it('opens the custom panel with hex input + picker', () => {
         render(<AppearanceSection value={{}} onChange={() => {}} connectionId="1" />);
-        fireEvent.click(screen.getByRole('button', {name: /custom color/i}));
-        expect(screen.getByLabelText(/custom hex input/i)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: /a11y\.customColor/}));
+        expect(screen.getByLabelText(/a11y\.hexInput/)).toBeInTheDocument();
     });
 
     it('emits accentColor when valid hex is typed into the input', () => {
         const onChange = vi.fn();
         render(<AppearanceSection value={{}} onChange={onChange} connectionId="1" />);
-        fireEvent.click(screen.getByRole('button', {name: /custom color/i}));
-        const input = screen.getByLabelText(/custom hex input/i);
+        fireEvent.click(screen.getByRole('button', {name: /a11y\.customColor/}));
+        const input = screen.getByLabelText(/a11y\.hexInput/);
         fireEvent.change(input, {target: {value: 'abc123'}});
         expect(onChange).toHaveBeenCalledWith(expect.objectContaining({accentColor: '#abc123'}));
     });
@@ -111,8 +111,8 @@ describe('AppearanceSection — color', () => {
     it('filters non-hex characters from input (react-colorful behavior)', () => {
         const onChange = vi.fn();
         render(<AppearanceSection value={{}} onChange={onChange} connectionId="1" />);
-        fireEvent.click(screen.getByRole('button', {name: /custom color/i}));
-        const input = screen.getByLabelText(/custom hex input/i);
+        fireEvent.click(screen.getByRole('button', {name: /a11y\.customColor/}));
+        const input = screen.getByLabelText(/a11y\.hexInput/);
         fireEvent.change(input, {target: {value: 'garbage'}});
         // react-colorful keeps only hex chars: "garbage" → "abae" → truncated to 3 (valid short hex)
         // Verify: no call ever stored the raw "garbage" string
@@ -169,7 +169,7 @@ describe('AppearanceSection — icon tabs', () => {
         const onChange = vi.fn();
         render(<AppearanceSection value={{}} onChange={onChange} connectionId="conn1" />);
         fireEvent.click(screen.getByRole('tab', {name: /image/i}));
-        fireEvent.click(screen.getByRole('button', {name: /choose image/i}));
+        fireEvent.click(screen.getByRole('button', {name: /a11y\.chooseImage/}));
         // Wait for the async upload to resolve
         await waitFor(() => {
             expect(platformMocks.chooseConnectionIcon).toHaveBeenCalledWith('conn1');
@@ -194,7 +194,7 @@ describe('AppearanceSection — icon tabs', () => {
             />,
         );
         fireEvent.click(screen.getByRole('tab', {name: /image/i}));
-        fireEvent.click(screen.getByRole('button', {name: /choose image/i}));
+        fireEvent.click(screen.getByRole('button', {name: /a11y\.chooseImage/}));
         await waitFor(() => {
             expect(platformMocks.chooseConnectionIcon).toHaveBeenCalledWith('conn1');
         });
@@ -230,7 +230,7 @@ describe('AppearanceSection — icon tabs', () => {
         const allInitial = screen.getAllByRole('button', {name: /^pick-/i});
         // The mocked dynamicIconImports has 5 icons (all shown since < RESULT_LIMIT of 120)
         expect(allInitial.length).toBeGreaterThan(0);
-        const search = screen.getByLabelText(/icon search/i);
+        const search = screen.getByLabelText(/a11y\.iconSearch/);
         fireEvent.change(search, {target: {value: 'shield'}});
         const filtered = screen.getAllByRole('button', {name: /^pick-/i});
         expect(filtered.length).toBeLessThan(allInitial.length);

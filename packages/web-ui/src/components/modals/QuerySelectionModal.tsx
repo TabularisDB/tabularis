@@ -228,31 +228,31 @@ const QuerySelectionContent = ({
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             Enter
                         </kbd>{' '}
-                        run focused
+                        {t('editor.querySelection.hints.run', {defaultValue: 'run focused'})}
                     </span>
                     <span>
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             Space
                         </kbd>{' '}
-                        toggle select
+                        {t('editor.querySelection.hints.toggle', {defaultValue: 'toggle select'})}
                     </span>
                     <span>
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             Ctrl+Enter
                         </kbd>{' '}
-                        run all
+                        {t('editor.querySelection.hints.runAll', {defaultValue: 'run all'})}
                     </span>
                     <span>
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             1-9
                         </kbd>{' '}
-                        run Nth
+                        {t('editor.querySelection.hints.runNth', {defaultValue: 'run Nth'})}
                     </span>
                     <span>
                         <kbd className="px-1 py-0.5 rounded bg-surface-secondary text-muted text-[9px] font-mono">
                             Esc
                         </kbd>{' '}
-                        cancel
+                        {t('editor.querySelection.hints.cancel', {defaultValue: 'cancel'})}
                     </span>
                 </div>
             </div>

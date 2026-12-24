@@ -181,7 +181,9 @@ export function McpSafetySection() {
                                             onChange={() => toggleConnectionAccess(c.id)}
                                             className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                         />
-                                        <span className="font-mono text-xs">{c.name}</span>
+                                        <span className="font-mono text-xs [unicode-bidi:plaintext]">
+                                            {c.name}
+                                        </span>
                                     </label>
                                 );
                             })}
@@ -251,7 +253,9 @@ export function McpSafetySection() {
                                             onChange={() => toggleConnection(c.id)}
                                             className="accent-accent-primary"
                                         />
-                                        <span className="font-mono text-xs">{c.name}</span>
+                                        <span className="font-mono text-xs [unicode-bidi:plaintext]">
+                                            {c.name}
+                                        </span>
                                     </label>
                                 );
                             })}

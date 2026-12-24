@@ -90,7 +90,7 @@ export function ThemePicker({
                                     }}
                                 />
                                 <span className="text-xs font-medium text-primary break-words">
-                                    {theme.name}
+                                    <bdi>{theme.name}</bdi>
                                 </span>
                             </div>
                             <div className="flex items-center gap-1">

@@ -143,7 +143,9 @@ export function LinkedFolderGitModal({
             {available && (
                 <>
                     <div className="flex items-center gap-2 mb-3">
-                        <p className="text-xs text-muted break-all flex-1">{status?.repository}</p>
+                        <p className="text-xs text-muted break-all flex-1">
+                            <bdi>{status?.repository}</bdi>
+                        </p>
                         <button
                             type="button"
                             className={button}
@@ -209,6 +211,8 @@ export function LinkedFolderGitModal({
                             wrap="off"
                             value={active?.diff ?? t('linkedGit.choose')}
                             aria-label={t('linkedGit.diff')}
+                            // The diff is code, the hint shown before a script is chosen is not.
+                            style={active ? undefined : {direction: 'inherit'}}
                             className="border border-default rounded-lg p-3 overflow-auto max-h-72 text-xs font-mono text-primary bg-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                         />
                     </div>

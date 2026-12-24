@@ -125,7 +125,10 @@ export function ResultColorsSection() {
                                                 color={color}
                                                 onChange={(c) => setColor(key, c || undefined)}
                                                 prefixed={false}
-                                                aria-label={`${key} hex input`}
+                                                aria-label={t('settings.resultColors.hexInput', {
+                                                    key,
+                                                    defaultValue: '{{key}} hex input',
+                                                })}
                                                 className="px-3 py-1.5 bg-elevated border border-strong rounded-md text-sm text-primary focus:border-focus focus:outline-none font-mono w-28 uppercase"
                                             />
                                         </div>

@@ -55,11 +55,11 @@ export const QueryModal = ({
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!name.trim()) {
-            setError('Name is required');
+            setError(t('queryModal.nameRequired', {defaultValue: 'Name is required'}));
             return;
         }
         if (!sql.trim()) {
-            setError('SQL content is required');
+            setError(t('queryModal.sqlRequired', {defaultValue: 'SQL content is required'}));
             return;
         }
 
@@ -97,7 +97,7 @@ export const QueryModal = ({
                             htmlFor={nameId}
                             className="block text-sm font-medium text-secondary mb-1"
                         >
-                            Name
+                            {t('createTable.colName')}
                         </label>
                         <input
                             id={nameId}
@@ -109,7 +109,9 @@ export const QueryModal = ({
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             className="w-full bg-base border border-strong rounded px-3 py-2 text-primary focus:outline-none focus:border-focus"
-                            placeholder="My Query"
+                            placeholder={t('queryModal.namePlaceholder', {
+                                defaultValue: 'My Query',
+                            })}
                             autoFocus
                         />
                     </div>
@@ -160,7 +162,7 @@ export const QueryModal = ({
                             onClick={onClose}
                             className="px-4 py-2 text-secondary hover:text-primary hover:bg-surface-secondary rounded transition-colors"
                         >
-                            Cancel
+                            {t('common.cancel')}
                         </button>
                         <button
                             type="submit"
@@ -168,7 +170,9 @@ export const QueryModal = ({
                             className="flex items-center gap-2 px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded font-medium disabled:opacity-50 transition-colors"
                         >
                             <Save size={16} />
-                            {isSaving ? 'Saving...' : 'Save'}
+                            {isSaving
+                                ? t('queryModal.saving', {defaultValue: 'Saving...'})
+                                : t('common.save')}
                         </button>
                     </div>
                 </form>

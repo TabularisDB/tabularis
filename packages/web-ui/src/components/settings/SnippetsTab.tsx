@@ -535,7 +535,7 @@ export function SnippetsTab() {
                             <div className="flex flex-col min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
                                     <span className="font-semibold text-primary">
-                                        {snippet.name}
+                                        <bdi>{snippet.name}</bdi>
                                     </span>
                                     <span className="px-1.5 py-0.5 rounded font-mono text-[11px] bg-accent-primary/10 text-accent font-semibold border border-accent/20">
                                         {snippet.prefix}

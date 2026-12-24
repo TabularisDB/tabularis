@@ -197,6 +197,10 @@
     "charactersHint": "Unicode code points, not grapheme clusters"
   },
   "common": {
+    "confirm": "Confirm",
+    "noConnection": "No connection",
+    "refresh": "Refresh",
+    "retry": "Retry",
     "clear": "Clear",
     "save": "Save",
     "close": "Close",
@@ -273,6 +277,7 @@
     }
   },
   "sidebar": {
+    "actions": "Actions",
     "holidayMessage": "Make a small Christmas donation to Tabularis",
     "connections": "Connections",
     "settings": "Settings",
@@ -3446,6 +3451,7 @@
     "colRequired": "At least one column must be selected"
   },
   "createFk": {
+    "nameRequired": "Foreign key name is required",
     "title": "Create Foreign Key",
     "name": "FK Name (Optional)",
     "column": "Local Column",
@@ -4453,6 +4459,7 @@
     "showLog": "Show log"
   },
   "themePackages": {
+    "refreshFailed": "Could not refresh themes",
     "import": "Import theme",
     "registryMismatch": "This package belongs to another registry. Explicitly change the configured registry before updating it.",
     "importedTheme": "Imported theme",

@@ -285,7 +285,7 @@ export function NotebookOutline({
                                     key={`${entry.cellId}-${entry.cellIndex}-${i}`}
                                     type="button"
                                     onClick={() => onScrollToCell(entry.cellId)}
-                                    className="flex items-center w-full text-start text-xs text-secondary hover:text-primary transition-colors truncate"
+                                    className="flex items-center w-full text-start rtl:text-right text-xs text-secondary hover:text-primary transition-colors truncate"
                                     style={{paddingInlineStart: `${(entry.level - 1) * 12}px`}}
                                 >
                                     <CellTypeBadge cellType={entry.cellType} />

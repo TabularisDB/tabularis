@@ -279,19 +279,19 @@ export const CreateTableModal = ({
                                         </th>
                                         <th
                                             className="p-2 text-[10px] text-muted font-semibold w-10 text-center"
-                                            title="Primary Key"
+                                            title={t('modifyColumn.primaryKey')}
                                         >
                                             {t('createTable.colPk')}
                                         </th>
                                         <th
                                             className="p-2 text-[10px] text-muted font-semibold w-10 text-center"
-                                            title="Not Null"
+                                            title={t('modifyColumn.notNull')}
                                         >
                                             {t('createTable.colNn')}
                                         </th>
                                         <th
                                             className="p-2 text-[10px] text-muted font-semibold w-10 text-center"
-                                            title="Auto Increment"
+                                            title={t('modifyColumn.autoInc')}
                                         >
                                             {t('createTable.colAi')}
                                         </th>

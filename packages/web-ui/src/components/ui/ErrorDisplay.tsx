@@ -24,7 +24,7 @@ export function ErrorDisplay({error, t, onFixWithAi}: ErrorDisplayProps) {
         <div className="p-4 text-accent-error font-mono text-sm bg-accent-error/5 h-full overflow-auto select-text">
             <div className="flex items-start gap-3">
                 <div dir="auto" className="whitespace-pre-wrap flex-1 min-w-0">
-                    Error: {brief}
+                    {t('common.error')}: <bdi>{brief}</bdi>
                 </div>
                 {onFixWithAi && (
                     <button

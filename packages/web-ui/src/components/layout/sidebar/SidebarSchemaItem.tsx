@@ -357,7 +357,7 @@ export const SidebarSchemaItem = ({
                                                 onCreateTable();
                                             }}
                                             className="p-1 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors"
-                                            title="Create New Table"
+                                            title={t('createTable.title')}
                                         >
                                             <Plus size={14} />
                                         </button>

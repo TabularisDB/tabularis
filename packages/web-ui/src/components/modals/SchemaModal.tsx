@@ -72,7 +72,11 @@ export const SchemaModal = ({isOpen, onClose, target}: SchemaModalProps) => {
                             <h2 className="text-lg font-semibold text-primary">
                                 {t('schema.title', {table: tableName})}
                             </h2>
-                            {schema && <p className="text-xs text-secondary font-mono">{schema}</p>}
+                            {schema && (
+                                <p className="text-xs text-secondary font-mono">
+                                    <bdi>{schema}</bdi>
+                                </p>
+                            )}
                             {tableComment && (
                                 <p className="mt-1 max-w-[700px] whitespace-pre-wrap text-xs text-secondary">
                                     {tableComment}

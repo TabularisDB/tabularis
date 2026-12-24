@@ -313,7 +313,7 @@ export function LogsTab() {
                                                             {isExpanded && (
                                                                 <div className="mt-2 ms-5 p-2 bg-surface-secondary rounded border border-strong">
                                                                     <div className="text-xs text-muted mb-1">
-                                                                        <bdi>Query:</bdi>
+                                                                        {t('ai.queryLabel')}:
                                                                     </div>
                                                                     <pre className="text-xs text-primary whitespace-pre-wrap break-all">
                                                                         {queryContent}

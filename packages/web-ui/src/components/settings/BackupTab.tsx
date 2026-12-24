@@ -947,9 +947,9 @@ export function BackupTab() {
                                 <Clock size={13} className="text-muted shrink-0" />
                                 <span>{t('settings.backup.dbBackupLastRun')}: </span>
                                 {dbStatus?.lastRunAt ? (
-                                    <span className="font-mono text-primary">
+                                    <bdi className="font-mono text-primary">
                                         {new Date(dbStatus.lastRunAt).toLocaleString()}
-                                    </span>
+                                    </bdi>
                                 ) : (
                                     <span className="text-muted">
                                         {t('settings.backup.dbBackupNeverRun')}

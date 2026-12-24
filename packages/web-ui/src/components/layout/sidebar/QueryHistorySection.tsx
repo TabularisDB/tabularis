@@ -678,7 +678,9 @@ export function QueryHistorySection({
                             <span>{t('sidebar.historyInsightsRegressionsOnly')}</span>
                         </button>
                         <span className="text-[10px] text-muted tabular-nums">
-                            {visibleInsightGroups.length} / {insightsData.groups.length}
+                            <bdi>
+                                {visibleInsightGroups.length} / {insightsData.groups.length}
+                            </bdi>
                         </span>
                     </div>
 
@@ -919,12 +921,12 @@ export function QueryHistorySection({
                                                                 title={execEntry.sql}
                                                             >
                                                                 <div className="flex items-center justify-between gap-2 text-[10px] text-muted tabular-nums mb-0.5">
-                                                                    <span>
+                                                                    <bdi>
                                                                         {formatHistoryTime(
                                                                             execEntry.executedAt,
                                                                             settings.displayTimezone,
                                                                         )}
-                                                                    </span>
+                                                                    </bdi>
                                                                     <span>
                                                                         {execEntry.executionTimeMs !==
                                                                         null
@@ -1051,7 +1053,9 @@ export function QueryHistorySection({
                     {filterActive && (
                         <div className="px-3 pb-1 flex items-center justify-between gap-2 text-[10px] text-muted">
                             <span>
-                                {filteredEntries.length} / {entries.length}
+                                <bdi>
+                                    {filteredEntries.length} / {entries.length}
+                                </bdi>
                             </span>
                             <button
                                 type="button"
@@ -1116,12 +1120,12 @@ export function QueryHistorySection({
                                     >
                                         <div className="flex items-center justify-between gap-2 mb-0.5">
                                             <div className="flex items-center gap-1 text-[10px] text-muted min-w-0">
-                                                <span>
+                                                <bdi>
                                                     {formatHistoryTime(
                                                         entry.executedAt,
                                                         settings.displayTimezone,
                                                     )}
-                                                </span>
+                                                </bdi>
                                                 {entry.executionTimeMs !== null && (
                                                     <span className="text-muted/60">
                                                         {formatDuration(entry.executionTimeMs)}

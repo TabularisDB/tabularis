@@ -34,6 +34,10 @@ export interface ConnectionStringParseResult {
 export interface ConnectionStringParseError {
     success: false;
     error: string;
+    /** Names the problem, so the screen can show it in the user's language. */
+    code: 'empty' | 'format' | 'unsupported' | 'path' | 'database';
+    /** What the translated text names. */
+    values?: {protocol: string; supported: string};
 }
 
 export type ConnectionStringResult = ConnectionStringParseResult | ConnectionStringParseError;
@@ -383,7 +387,7 @@ export function parseConnectionString(
     drivers?: ReadonlyArray<ConnectionStringDriver>,
 ): ConnectionStringResult {
     if (!connectionString || !connectionString.trim()) {
-        return {success: false, error: 'Connection string is empty'};
+        return {success: false, error: 'Connection string is empty', code: 'empty'};
     }
 
     const registry = buildProtocolRegistry(drivers);
@@ -400,7 +404,7 @@ export function parseConnectionString(
     if (declaredDriver?.passthrough) {
         const url = getPassthroughDisplayUrl(trimmed, declaredDriver.opaque);
         if (!url) {
-            return {success: false, error: 'Invalid connection string format'};
+            return {success: false, error: 'Invalid connection string format', code: 'format'};
         }
 
         return {
@@ -420,7 +424,7 @@ export function parseConnectionString(
     try {
         url = new URL(trimmed);
     } catch {
-        return {success: false, error: 'Invalid connection string format'};
+        return {success: false, error: 'Invalid connection string format', code: 'format'};
     }
 
     const protocol = normalizeProtocol(url.protocol);
@@ -432,6 +436,8 @@ export function parseConnectionString(
         return {
             success: false,
             error: `Unsupported database driver: ${protocol}${suffix}`,
+            code: 'unsupported',
+            values: {protocol, supported: supported.join(', ')},
         };
     }
 
@@ -441,6 +447,7 @@ export function parseConnectionString(
             return {
                 success: false,
                 error: 'Connection string must include a database path',
+                code: 'path',
             };
         }
 
@@ -449,6 +456,7 @@ export function parseConnectionString(
             return {
                 success: false,
                 error: 'Connection string must include a database path',
+                code: 'path',
             };
         }
 
@@ -489,6 +497,7 @@ export function parseConnectionString(
         return {
             success: false,
             error: 'Database name is required in connection string',
+            code: 'database',
         };
     }
 

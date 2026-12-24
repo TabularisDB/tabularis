@@ -124,7 +124,7 @@ export function ConnectionCatalogue({
                                 {f.label}
                                 <span
                                     className={clsx(
-                                        'ms-1',
+                                        'inline-block ms-1',
                                         active ? 'text-accent/70' : 'text-muted',
                                     )}
                                 >

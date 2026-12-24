@@ -30,7 +30,11 @@ export function SettingSection({title, icon, description, action, children}: Set
                 </h3>
                 {action && <div className="ms-auto">{action}</div>}
             </div>
-            {description && <p className="text-xs text-muted mb-3">{description}</p>}
+            {description && (
+                <p className="text-xs text-muted mb-3">
+                    <bdi>{description}</bdi>
+                </p>
+            )}
             <div className="border-t border-default pt-1">{children}</div>
         </div>
     );
@@ -157,7 +161,7 @@ export function SettingButtonGroup<T extends string | number>({
                     aria-pressed={value === opt.value}
                     onClick={() => onChange(opt.value)}
                     className={clsx(
-                        'px-4 py-2 rounded-lg text-sm font-medium transition-all border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                        'px-4 py-2 rounded-lg text-sm font-medium transition-all border [unicode-bidi:plaintext] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
                         mono && 'font-mono',
                         value === opt.value
                             ? 'bg-accent-primary border-accent-primary text-inverse shadow-lg shadow-accent-primary/20'

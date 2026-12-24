@@ -156,7 +156,7 @@ export const ViewEditorModal = ({
                     const confirmed = await confirmPlatformDialog(
                         platform,
                         t('views.confirmAlter', {view: name}),
-                        {title: t('views.alterView'), kind: 'warning'},
+                        {title: t('views.editView'), kind: 'warning'},
                     );
                     if (!confirmed) {
                         setSaving(false);
@@ -298,7 +298,7 @@ export const ViewEditorModal = ({
                         </div>
 
                         {previewResult && (
-                            <div className="max-h-48 overflow-auto">
+                            <div dir="ltr" className="max-h-48 overflow-auto">
                                 <table className="w-full text-sm">
                                     <thead className="bg-surface-secondary sticky top-0">
                                         <tr>

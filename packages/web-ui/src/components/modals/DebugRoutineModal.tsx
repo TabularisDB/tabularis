@@ -369,7 +369,11 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
                                             })
                                         }
                                     />
-                                    NULL<span className="sr-only"> {name}</span>
+                                    NULL
+                                    <span className="sr-only">
+                                        {' '}
+                                        <bdi>{name}</bdi>
+                                    </span>
                                 </label>
                             </div>
                         ),

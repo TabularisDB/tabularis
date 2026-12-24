@@ -399,8 +399,8 @@ const ProcessRow = ({proc, isKilling, isRestarting, onKillRequest, onRestart}: P
                         )}
                         {proc.plugin_name}
                         {hasChildren && (
-                            <span className="ms-1.5 text-xs text-muted font-normal opacity-60">
-                                +{proc.children.length}
+                            <span className="inline-block ms-1.5 text-xs text-muted font-normal opacity-60">
+                                <bdi>+{proc.children.length}</bdi>
                             </span>
                         )}
                     </div>

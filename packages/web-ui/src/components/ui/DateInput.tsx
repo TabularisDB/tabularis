@@ -173,7 +173,7 @@ export const DateInput = ({
     onCommitValue,
     className = '',
 }: DateInputProps) => {
-    const {t} = useTranslation();
+    const {t, i18n} = useTranslation();
     const dt = parseDateTime(value);
     const containerRef = useRef<HTMLDivElement>(null);
     // An empty value shows today's date as a starting point, but that date is
@@ -219,7 +219,7 @@ export const DateInput = ({
         }
     }, [inputRef]);
 
-    const monthNames = getMonthNames();
+    const monthNames = getMonthNames(i18n.resolvedLanguage);
 
     const dayOptions = Array.from({length: daysInMonth(dt.month, dt.year)}, (_, i) => ({
         label: String(i + 1).padStart(2, '0'),

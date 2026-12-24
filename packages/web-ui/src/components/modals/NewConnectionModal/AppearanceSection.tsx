@@ -174,7 +174,9 @@ export function AppearanceSection({
                     {value.accentColor && (
                         <button
                             type="button"
-                            aria-label="reset color"
+                            aria-label={t('connectionAppearance.a11y.resetColor', {
+                                defaultValue: 'reset color',
+                            })}
                             onClick={() => setAccent(undefined)}
                             className="text-xs text-muted hover:text-primary transition-colors"
                         >
@@ -189,7 +191,10 @@ export function AppearanceSection({
                             <button
                                 key={c}
                                 type="button"
-                                aria-label={`color swatch ${c}`}
+                                aria-label={t('connectionAppearance.a11y.swatch', {
+                                    color: c,
+                                    defaultValue: 'color swatch {{color}}',
+                                })}
                                 aria-pressed={selected}
                                 onClick={() => setAccent(c)}
                                 className={clsx(
@@ -213,7 +218,9 @@ export function AppearanceSection({
                     })}
                     <button
                         type="button"
-                        aria-label="custom color"
+                        aria-label={t('connectionAppearance.a11y.customColor', {
+                            defaultValue: 'custom color',
+                        })}
                         aria-expanded={customOpen}
                         onClick={() => setCustomOpen((o) => !o)}
                         className={clsx(
@@ -246,7 +253,9 @@ export function AppearanceSection({
                                 onChange={(c) => setAccent(c ? c.toLowerCase() : undefined)}
                                 placeholder="rrggbb"
                                 prefixed={false}
-                                aria-label="custom hex input"
+                                aria-label={t('connectionAppearance.a11y.hexInput', {
+                                    defaultValue: 'custom hex input',
+                                })}
                                 className="px-3 py-1.5 bg-elevated border border-strong rounded-md text-sm text-primary placeholder:text-muted placeholder:italic focus:border-focus focus:outline-none transition-colors font-mono w-28 uppercase"
                             />
                         </div>
@@ -312,7 +321,9 @@ export function AppearanceSection({
                             placeholder={t('connectionAppearance.iconSearch', {
                                 defaultValue: 'Search icons…',
                             })}
-                            aria-label="icon search"
+                            aria-label={t('connectionAppearance.a11y.iconSearch', {
+                                defaultValue: 'icon search',
+                            })}
                             autoCorrect="off"
                             autoCapitalize="off"
                             autoComplete="off"
@@ -410,7 +421,9 @@ export function AppearanceSection({
                                 </div>
                                 <button
                                     type="button"
-                                    aria-label="clear emoji"
+                                    aria-label={t('connectionAppearance.a11y.clearEmoji', {
+                                        defaultValue: 'clear emoji',
+                                    })}
                                     onClick={() => setIcon(undefined)}
                                     className="inline-flex items-center gap-1 px-2 py-1 text-xs text-muted hover:text-accent-error hover:bg-accent-error/10 rounded-md transition-colors shrink-0"
                                 >
@@ -471,7 +484,9 @@ export function AppearanceSection({
                                 <div className="flex items-center gap-2 flex-wrap">
                                     <button
                                         type="button"
-                                        aria-label="choose image"
+                                        aria-label={t('connectionAppearance.a11y.chooseImage', {
+                                            defaultValue: 'choose image',
+                                        })}
                                         disabled={imageBusy}
                                         onClick={pickImage}
                                         className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-elevated hover:bg-surface-secondary border border-strong rounded-md text-xs font-medium text-secondary hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -482,7 +497,9 @@ export function AppearanceSection({
                                     {value.icon?.type === 'image' && (
                                         <button
                                             type="button"
-                                            aria-label="remove image"
+                                            aria-label={t('connectionAppearance.a11y.removeImage', {
+                                                defaultValue: 'remove image',
+                                            })}
                                             onClick={removeImage}
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-error hover:bg-accent-error/10 rounded-md transition-colors"
                                         >

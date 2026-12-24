@@ -32,7 +32,7 @@ vi.mock('react-i18next', () => {
     // Stable, like the real hook: NotebookView's callbacks depend on it.
     const t = (key: string, options?: {name?: string; reason?: string}) =>
         options?.name ? `${key} @${options.name} ${options.reason ?? ''}`.trim() : key;
-    return {useTranslation: () => ({t})};
+    return {useTranslation: () => ({t, i18n: {resolvedLanguage: 'en'}})};
 });
 vi.mock('@/hooks/useDatabase', () => ({useDatabase: () => fixtures.database}));
 vi.mock('@/hooks/useSettings', () => ({
