@@ -260,6 +260,7 @@ enum PluginRpcCommand {
     Disable,
     Enable,
     GetManifest,
+    GetNodeRuntime,
     GetStartupErrors,
     KillProcess,
     RestartProcess,
@@ -2837,6 +2838,7 @@ impl PluginRpcCommand {
             "disable_plugin" => Self::Disable,
             "enable_plugin" => Self::Enable,
             "get_plugin_manifest" => Self::GetManifest,
+            "get_plugin_node_runtime" => Self::GetNodeRuntime,
             "get_plugin_startup_errors" => Self::GetStartupErrors,
             "kill_plugin_process" => Self::KillProcess,
             "restart_plugin_process" => Self::RestartProcess,
@@ -3830,6 +3832,12 @@ fn decode_plugin_command(command: PluginRpcCommand, body: &[u8]) -> Result<Plugi
         PluginRpcCommand::GetManifest => {
             let request: PluginIdRequest = decode_payload(body)?;
             PluginCommand::GetManifest {
+                plugin_id: request.plugin_id,
+            }
+        }
+        PluginRpcCommand::GetNodeRuntime => {
+            let request: PluginIdRequest = decode_payload(body)?;
+            PluginCommand::GetNodeRuntime {
                 plugin_id: request.plugin_id,
             }
         }

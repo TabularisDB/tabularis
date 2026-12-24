@@ -206,7 +206,7 @@ An enabled UI extension is trusted application code running in the shared page, 
 - **Saved credentials are missing:** verify that the process uses the expected home directory and service account and can unlock the OS credential store. Copying configuration files does not copy secrets.
 - **Import, export, dump, or BLOB transfer expired:** retry from the UI. Transfer tokens are session-owned, purpose-bound, size-limited, and short-lived; downloads can be single-use.
 - **Large query fails or truncates:** paginate below the row and response-size limits, select fewer columns, or use a streamed export.
-- **Plugin will not start:** check server OS/architecture compatibility, executable permissions and interpreter settings, the installed manifest, plugin startup errors, and server logs.
+- **Plugin will not start:** check server OS/architecture compatibility, executable permissions and interpreter settings, the installed manifest, plugin startup errors, and server logs. Plugins written in JavaScript also need Node.js: the server uses the one on the host or downloads its own from `nodejs.org`, so allow that address or install Node.js 22 or newer.
 - **Clipboard, notification, new tab, or external link is blocked:** grant the relevant browser permission or allow the popup. The UI reports unsupported or denied capabilities.
 - **Remote command receives 403:** the database-only policy is working. Reassess the threat model before restarting with `--allow-high-risk`; MCP remains remote-disabled.
 

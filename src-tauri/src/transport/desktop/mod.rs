@@ -749,6 +749,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             plugins::commands::disable_plugin,
             plugins::commands::enable_plugin,
             plugins::commands::get_plugin_manifest,
+            plugins::commands::get_plugin_node_runtime,
             plugins::commands::get_plugin_dir,
             plugins::commands::open_plugins_dir,
             plugins::commands::read_plugin_file,

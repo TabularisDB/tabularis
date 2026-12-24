@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use once_cell::sync::Lazy;
@@ -12,6 +12,7 @@ use crate::drivers::driver_trait::{
 };
 use crate::models::DataTypeInfo;
 use crate::plugins::driver::RpcDriver;
+use crate::plugins::node_runtime::{InterpreterChoice, NodeRequirement, NodeRuntimes};
 
 /// Errors that occurred during startup plugin loading, to be fetched by the frontend.
 static STARTUP_ERRORS: Lazy<Mutex<Vec<PluginLoadError>>> = Lazy::new(|| Mutex::new(Vec::new()));
@@ -38,6 +39,13 @@ pub(crate) fn push_startup_error(errors: &mut Vec<PluginLoadError>, error: Plugi
 pub struct PluginLoadError {
     pub plugin_id: String,
     pub error: String,
+}
+
+/// Queues an error of a plugin that did not start for the frontend.
+pub(crate) fn record_startup_error(plugin_id: String, error: String) {
+    if let Ok(mut guard) = STARTUP_ERRORS.lock() {
+        push_startup_error(&mut guard, PluginLoadError { plugin_id, error });
+    }
 }
 
 pub fn get_plugin_startup_errors() -> Vec<PluginLoadError> {
@@ -88,6 +96,9 @@ pub struct ConfigManifest {
     pub paradigms: Vec<String>,
     #[serde(default)]
     pub interpreter: Option<String>,
+    /// Oldest interpreter version the plugin runs on. Read for `node` only.
+    #[serde(default)]
+    pub min_interpreter_version: Option<String>,
     #[serde(default)]
     pub settings: Vec<PluginSettingDefinition>,
     #[serde(default)]
@@ -107,6 +118,23 @@ pub struct ConfigManifest {
 /// so the collision is still surfaced as a logged `PluginLoadError`, not
 /// swallowed because the built-in of the same id is already registered.
 const BUILTIN_DRIVER_IDS: [&str; 2] = ["mysql", "sqlite"];
+
+/// An enabled plugin that starts only once Node.js was downloaded.
+pub struct WaitingPlugin {
+    pub plugin_id: String,
+    pub dir: PathBuf,
+    pub interpreter: InterpreterChoice,
+    pub settings: HashMap<String, serde_json::Value>,
+}
+
+/// What a plugin scan left to do. Nothing here may delay startup, so the caller
+/// hands it to [`crate::application::node_runtime::finish_loading`].
+#[derive(Default)]
+pub struct PendingNodeWork {
+    pub waiting: Vec<WaitingPlugin>,
+    /// Plugins run on a managed Node.js older than the one of this Tabularis.
+    pub outdated: bool,
+}
 
 /// Re-scans installed plugins against the latest on-disk config and registers
 /// any that are missing from the driver registry. Idempotent — plugins
@@ -144,25 +172,34 @@ pub async fn load_plugins_with_configs(
         }
     };
 
-    load_plugins_from_dir(&plugins_dir, plugin_configs, enabled_ids).await;
+    let pending = load_plugins_from_dir(&plugins_dir, plugin_configs, enabled_ids).await;
+    crate::application::node_runtime::finish_loading(
+        &crate::runtime::RuntimeContext::system(),
+        pending,
+    );
 }
 
 /// Load external drivers from a runtime-provided directory.
 ///
 /// Startup adapters resolve paths; plugin discovery and registration remain
 /// platform-neutral and can therefore run without a Tauri `AppHandle`.
+///
+/// Never downloads anything: plugins that need a Node.js which is not here yet
+/// are returned instead of started.
 pub async fn load_plugins_from_dir(
     plugins_dir: &Path,
     plugin_configs: HashMap<String, PluginConfig>,
     enabled_ids: Option<&[String]>,
-) {
+) -> PendingNodeWork {
+    let mut pending = PendingNodeWork::default();
     let entries = match super::layout::driver_directories(plugins_dir) {
         Ok(e) => e,
         Err(e) => {
             log::error!("Failed to read plugins directory: {}", e);
-            return;
+            return pending;
         }
     };
+    let node_runtimes = NodeRuntimes::beside(plugins_dir);
 
     for path in entries {
         if let Some(enabled) = enabled_ids {
@@ -181,8 +218,9 @@ pub async fn load_plugins_from_dir(
         // always "already registered", so skipping them here would silently
         // swallow a plugin that claims one instead of routing it through
         // `load_plugin_from_dir`'s explicit collision refusal below.
-        if let Ok(config) = crate::plugins::installer::read_manifest::<ConfigManifest>(&path) {
-            let plugin_id = config.id.unwrap_or(config.name);
+        let manifest = crate::plugins::installer::read_manifest::<ConfigManifest>(&path).ok();
+        if let Some(config) = &manifest {
+            let plugin_id = config.id.clone().unwrap_or_else(|| config.name.clone());
             let already_registered = crate::drivers::registry::is_registered(&plugin_id).await;
             if should_skip_rescan(&plugin_id, already_registered) {
                 continue;
@@ -194,29 +232,40 @@ pub async fn load_plugins_from_dir(
             .and_then(|n| n.to_str())
             .and_then(|dir_name| plugin_configs.get(dir_name));
 
-        let interpreter_override = plugin_config.and_then(|c| c.interpreter.clone());
+        let choice = InterpreterChoice::of(plugin_config);
         let settings = plugin_config
             .map(|c| c.settings.clone())
             .unwrap_or_default();
 
-        if let Err(e) = load_plugin_from_dir(&path, interpreter_override, settings).await {
+        let mut interpreter = choice.executable.clone();
+        if let Some((manifest, requirement)) = manifest
+            .as_ref()
+            .and_then(|manifest| Some((manifest, NodeRequirement::of(manifest, &choice)?)))
+        {
+            let Some(node) = node_runtimes.find(&requirement).await else {
+                pending.waiting.push(WaitingPlugin {
+                    plugin_id: manifest.id.clone().unwrap_or_else(|| manifest.name.clone()),
+                    dir: path,
+                    interpreter: choice,
+                    settings,
+                });
+                continue;
+            };
+            pending.outdated |= node.outdated;
+            interpreter = Some(node.interpreter());
+        }
+
+        if let Err(e) = load_plugin_from_dir(&path, interpreter, settings).await {
             log::error!("Failed to load plugin {:?}: {}", path, e);
             let plugin_id = path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("unknown")
                 .to_string();
-            if let Ok(mut guard) = STARTUP_ERRORS.lock() {
-                push_startup_error(
-                    &mut guard,
-                    PluginLoadError {
-                        plugin_id,
-                        error: e,
-                    },
-                );
-            }
+            record_startup_error(plugin_id, e);
         }
     }
+    pending
 }
 
 /// Whether `load_plugins_with_configs`'s rescan should skip loading a plugin

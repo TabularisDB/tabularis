@@ -1,3 +1,4 @@
+use crate::application::node_runtime::PluginNodeRuntime;
 use crate::drivers::driver_trait::PluginManifest;
 use crate::plugins::installer::{self, InstalledPluginInfo};
 use crate::plugins::registry::{PluginReadme, RegistryPluginWithStatus};
@@ -53,6 +54,14 @@ pub async fn get_plugin_manifest(
     plugin_id: String,
 ) -> Result<PluginManifest, String> {
     crate::application::plugins::get_plugin_manifest(runtime.inner(), plugin_id)
+}
+
+#[tauri::command]
+pub async fn get_plugin_node_runtime(
+    runtime: State<'_, RuntimeContext>,
+    plugin_id: String,
+) -> Result<Option<PluginNodeRuntime>, String> {
+    crate::application::plugins::get_plugin_node_runtime(runtime.inner(), plugin_id).await
 }
 
 /// Opens the plugins directory in the desktop file manager.

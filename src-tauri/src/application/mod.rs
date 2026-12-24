@@ -20,6 +20,7 @@ pub mod managed_policy;
 pub mod mcp_host;
 pub mod metadata;
 pub mod missing_database;
+pub mod node_runtime;
 pub mod notebooks;
 pub mod operations;
 pub mod persistence;
