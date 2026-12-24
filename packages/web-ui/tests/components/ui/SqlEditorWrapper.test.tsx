@@ -4,6 +4,7 @@ import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
 import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
 import {SettingsContext, DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {CommandPaletteDispatchContext} from '@/contexts/CommandPaletteContext';
+import {ToastContext} from '@/contexts/ToastContext';
 import type {ReactNode} from 'react';
 
 interface MonacoEditorMockProps {
@@ -756,14 +757,17 @@ describe('SqlEditorWrapper', () => {
         expect(ed.executeEdits).not.toHaveBeenCalled();
     });
 
-    it('registers the SQL actions, which do nothing without metadata or missing semicolons', async () => {
+    it('registers the SQL actions, which say when they have nothing to do', async () => {
+        const showToast = vi.fn();
         render(
-            <SqlEditorWrapper
-                initialValue=""
-                onChange={mockOnChange}
-                onRun={mockOnRun}
-                dialect="mysql"
-            />,
+            <ToastContext.Provider value={{showToast}}>
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="mysql"
+                />
+            </ToastContext.Provider>,
             {wrapper},
         );
         const {addAction} = mountCapturedEditor();
@@ -792,6 +796,7 @@ describe('SqlEditorWrapper', () => {
         // No connection metadata: the expand action leaves the text alone.
         await expand.run(ed);
         expect(executeEdits).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('editor.expandWildcardsNothing');
 
         insert.run(ed);
         expect(executeEdits).toHaveBeenCalledWith('tabularis.insertSemicolons', [
@@ -800,6 +805,11 @@ describe('SqlEditorWrapper', () => {
                 text: ';',
             },
         ]);
+        expect(showToast).not.toHaveBeenCalledWith('editor.insertSemicolonsNothing');
+
+        const done = {...ed, getModel: () => ({...ed.getModel(), getValue: () => 'SELECT 1;'})};
+        insert.run(done);
+        expect(showToast).toHaveBeenCalledWith('editor.insertSemicolonsNothing');
     });
 
     it('renders with initial value', () => {

@@ -2653,6 +2653,8 @@
     "formatSql": "Formatear SQL",
     "expandWildcards": "Expandir SELECT *",
     "insertSemicolons": "Insertar los puntos y coma que faltan",
+    "expandWildcardsNothing": "No hay ningún SELECT * que expandir con columnas conocidas",
+    "insertSemicolonsNothing": "No falta ningún punto y coma",
     "sqlActions": "Más acciones SQL",
     "selectCurrentStatement": "Seleccionar la instrucción actual",
     "statementOutline": {

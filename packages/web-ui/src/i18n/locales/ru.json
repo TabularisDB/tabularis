@@ -2526,6 +2526,8 @@
     "formatSql": "Форматировать SQL",
     "expandWildcards": "Развернуть SELECT *",
     "insertSemicolons": "Вставить недостающие точки с запятой",
+    "expandWildcardsNothing": "Нет SELECT *, который можно развернуть по известным столбцам",
+    "insertSemicolonsNothing": "Недостающих точек с запятой нет",
     "sqlActions": "Другие действия SQL",
     "selectCurrentStatement": "Выбрать текущий оператор",
     "statementOutline": {

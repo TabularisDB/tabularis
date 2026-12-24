@@ -2537,6 +2537,8 @@
     "formatSql": "Format SQL",
     "expandWildcards": "Perluas SELECT *",
     "insertSemicolons": "Sisipkan titik koma yang hilang",
+    "expandWildcardsNothing": "Tidak ada SELECT * yang dapat diperluas dengan kolom yang diketahui",
+    "insertSemicolonsNothing": "Tidak ada titik koma yang hilang",
     "sqlActions": "Aksi SQL lainnya",
     "selectCurrentStatement": "Pilih pernyataan saat ini",
     "statementOutline": {

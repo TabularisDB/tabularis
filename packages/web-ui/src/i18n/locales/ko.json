@@ -2446,6 +2446,8 @@
     "formatSql": "SQL 포맷",
     "expandWildcards": "SELECT * 펼치기",
     "insertSemicolons": "누락된 세미콜론 삽입",
+    "expandWildcardsNothing": "알려진 열로 펼칠 SELECT *가 없습니다",
+    "insertSemicolonsNothing": "누락된 세미콜론이 없습니다",
     "sqlActions": "기타 SQL 작업",
     "selectCurrentStatement": "현재 문 선택",
     "statementOutline": {

@@ -84,7 +84,7 @@ describe('sqlEditorActions', () => {
     describe('insertSemicolonsInEditor', () => {
         it('ends each statement the splitter sees, in one undo step', () => {
             const {editor, state, steps} = createEditor("SELECT 1\nGO\nSELECT ';' -- x\nGO");
-            expect(insertSemicolonsInEditor(editor, 'mssql')).toBe(true);
+            expect(insertSemicolonsInEditor(editor, 'mssql')).toBe('changed');
             expect(state.text).toBe("SELECT 1;\nGO\nSELECT ';'; -- x\nGO");
             expect(steps).toEqual(['undo-stop', 'edit', 'undo-stop']);
         });
@@ -95,20 +95,20 @@ describe('sqlEditorActions', () => {
             insertSemicolonsInEditor(editor, 'mssql');
             expect(state.text).toBe('SELECT 1;\nGO\nSELECT 2\nGO');
             const done = createEditor('SELECT 1;');
-            expect(insertSemicolonsInEditor(done.editor, 'mysql')).toBe(false);
+            expect(insertSemicolonsInEditor(done.editor, 'mysql')).toBe('unchanged');
             expect(done.steps).toEqual([]);
         });
 
-        it('returns false when the editor refuses the edit', () => {
+        it('reports a cancel when the editor refuses the edit', () => {
             const {editor, state} = createEditor('SELECT 1', undefined, true);
-            expect(insertSemicolonsInEditor(editor, 'mysql')).toBe(false);
+            expect(insertSemicolonsInEditor(editor, 'mysql')).toBe('cancelled');
             expect(state.text).toBe('SELECT 1');
         });
 
         it('never splits one statement written over several lines', () => {
             const sql = 'WITH x AS (SELECT 1 AS a)\nINSERT INTO t\nSELECT a FROM x;';
             const {editor, state, steps} = createEditor(sql);
-            expect(insertSemicolonsInEditor(editor, 'postgres')).toBe(false);
+            expect(insertSemicolonsInEditor(editor, 'postgres')).toBe('unchanged');
             expect(state.text).toBe(sql);
             expect(steps).toEqual([]);
         });
@@ -122,7 +122,7 @@ describe('sqlEditorActions', () => {
             const columns = {users: ['id', 'name'], orders: ['id', 'user_id']};
             await expect(
                 expandWildcardsInEditor(editor, 'mysql', () => metadata(columns)),
-            ).resolves.toBe(true);
+            ).resolves.toBe('changed');
             expect(state.text).toBe(
                 'SELECT u.id, u.name, o.id, o.user_id FROM users u JOIN orders o ON o.user_id = u.id',
             );
@@ -146,11 +146,11 @@ describe('sqlEditorActions', () => {
         it('does nothing without metadata or columns', async () => {
             const {editor, state, steps} = createEditor('SELECT * FROM users');
             await expect(expandWildcardsInEditor(editor, 'mysql', () => undefined)).resolves.toBe(
-                false,
+                'unchanged',
             );
             await expect(
                 expandWildcardsInEditor(editor, 'mysql', () => metadata({})),
-            ).resolves.toBe(false);
+            ).resolves.toBe('unchanged');
             expect(state.text).toBe('SELECT * FROM users');
             expect(steps).toEqual([]);
         });
@@ -161,10 +161,12 @@ describe('sqlEditorActions', () => {
                 state.version += 1;
                 return {status: 'found' as const, columns: ['id']};
             });
-            await expandWildcardsInEditor(editor, 'mysql', () => ({
-                contextKey: 'a',
-                resolveRelation,
-            }));
+            await expect(
+                expandWildcardsInEditor(editor, 'mysql', () => ({
+                    contextKey: 'a',
+                    resolveRelation,
+                })),
+            ).resolves.toBe('cancelled');
             expect(state.text).toBe('SELECT * FROM users');
 
             let contextKey = 'a';

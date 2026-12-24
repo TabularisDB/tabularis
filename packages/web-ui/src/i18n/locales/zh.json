@@ -2471,6 +2471,8 @@
     "formatSql": "格式化 SQL",
     "expandWildcards": "展开 SELECT *",
     "insertSemicolons": "插入缺失的分号",
+    "expandWildcardsNothing": "没有可按已知列展开的 SELECT *",
+    "insertSemicolonsNothing": "没有缺失的分号",
     "sqlActions": "更多 SQL 操作",
     "selectCurrentStatement": "选择当前语句",
     "statementOutline": {

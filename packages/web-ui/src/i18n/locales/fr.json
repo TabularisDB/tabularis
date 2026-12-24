@@ -2582,6 +2582,8 @@
     "formatSql": "Formater SQL",
     "expandWildcards": "Développer SELECT *",
     "insertSemicolons": "Insérer les points-virgules manquants",
+    "expandWildcardsNothing": "Aucun SELECT * à développer avec des colonnes connues",
+    "insertSemicolonsNothing": "Aucun point-virgule manquant",
     "sqlActions": "Autres actions SQL",
     "selectCurrentStatement": "Sélectionner l’instruction actuelle",
     "statementOutline": {

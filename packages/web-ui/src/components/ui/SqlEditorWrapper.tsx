@@ -11,6 +11,7 @@ import {loadMonacoTheme} from '@/themes/themeUtils';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getMonacoThemeId} from '@/themes/themeRuntime';
 import {useSettings} from '@/hooks/useSettings';
+import {useToast} from '@/hooks/useToast';
 import {useAiInlineCompletion} from '@/hooks/useAiInlineCompletion';
 import type {AiInlineContext} from '@/utils/aiInlineCompletion';
 import {useKeybindings} from '@/hooks/useKeybindings';
@@ -213,6 +214,7 @@ const SqlEditorInternal = ({
     // Emits the change the debounce is holding back, if any.
     const pendingChangeRef = useRef<(() => void) | null>(null);
     const {t} = useTranslation();
+    const {showToast} = useToast();
     const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
     const monacoRef = useRef<typeof Monaco | null>(null);
     const [mountedEditor, setMountedEditor] = useState<Parameters<OnMount>[0] | null>(null);
@@ -935,11 +937,12 @@ const SqlEditorInternal = ({
             contextMenuGroupId: '1_modification',
             contextMenuOrder: 1.51,
             run: async (ed) => {
-                await expandWildcardsInEditor(
+                const result = await expandWildcardsInEditor(
                     ed,
                     dialectRef.current,
                     () => formatMetadataRef.current ?? diagnosticsRef.current,
                 );
+                if (result === 'unchanged') showToast(t('editor.expandWildcardsNothing'));
             },
         });
 
@@ -949,7 +952,8 @@ const SqlEditorInternal = ({
             contextMenuGroupId: '1_modification',
             contextMenuOrder: 1.52,
             run: (ed) => {
-                insertSemicolonsInEditor(ed, dialectRef.current);
+                const result = insertSemicolonsInEditor(ed, dialectRef.current);
+                if (result === 'unchanged') showToast(t('editor.insertSemicolonsNothing'));
             },
         });
 

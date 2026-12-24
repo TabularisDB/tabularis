@@ -15,6 +15,9 @@ export const SQL_EDITOR_ACTIONS = {
 
 export type SqlEditorActionId = (typeof SQL_EDITOR_ACTIONS)[keyof typeof SQL_EDITOR_ACTIONS];
 
+/** `unchanged`: nothing to do. `cancelled`: no model, a refused edit, or stale columns. */
+export type SqlActionResult = 'changed' | 'unchanged' | 'cancelled';
+
 /** Where column lists come from; the editor's format metadata fits it. */
 export interface SqlActionMetadata {
     contextKey: string;
@@ -37,14 +40,14 @@ function getSelectedRange(editor: Editor, model: Monaco.editor.ITextModel): Text
     };
 }
 
-/** Applies offset edits as one undo step; false when there was nothing to do or Monaco refused. */
+/** Applies offset edits as one undo step. */
 function applyEdits(
     editor: Editor,
     model: Monaco.editor.ITextModel,
     edits: readonly SqlTextEdit[],
     source: string,
-): boolean {
-    if (edits.length === 0) return false;
+): SqlActionResult {
+    if (edits.length === 0) return 'unchanged';
     const monacoEdits = edits.map(({start, end, text}) => {
         const from = model.getPositionAt(start);
         const to = model.getPositionAt(end);
@@ -61,7 +64,7 @@ function applyEdits(
     editor.pushUndoStop();
     const applied = editor.executeEdits(source, monacoEdits);
     editor.pushUndoStop();
-    return applied;
+    return applied ? 'changed' : 'cancelled';
 }
 
 /**
@@ -69,9 +72,9 @@ function applyEdits(
  * formatter's rule), in the selection or in the whole text. Lines the splitter
  * reads as one statement are never split.
  */
-export function insertSemicolonsInEditor(editor: Editor, dialect: DialectInput): boolean {
+export function insertSemicolonsInEditor(editor: Editor, dialect: DialectInput): SqlActionResult {
     const model = editor.getModel();
-    if (!model) return false;
+    if (!model) return 'cancelled';
     const range = getSelectedRange(editor, model);
     const edits = findMissingSemicolons(model.getValue(), dialect)
         .filter((at) => !range || (at >= range.start && at <= range.end))
@@ -88,16 +91,17 @@ export async function expandWildcardsInEditor(
     editor: Editor,
     dialect: DialectInput,
     getMetadata: () => SqlActionMetadata | undefined,
-): Promise<boolean> {
+): Promise<SqlActionResult> {
     const model = editor.getModel();
+    if (!model) return 'cancelled';
     const metadata = getMetadata();
-    if (!model || !metadata) return false;
+    if (!metadata) return 'unchanged';
     const text = model.getValue();
     const versionId = model.getVersionId();
     const range = getSelectedRange(editor, model);
     const capabilities = metadata.capabilities ?? null;
     const tables = findWildcardTables(text, dialect, capabilities, range);
-    if (tables.length === 0) return false;
+    if (tables.length === 0) return 'unchanged';
     const tableColumns = await loadTableColumns(
         metadata.resolveRelation,
         tables.slice(0, MAX_EXPAND_TABLES),
@@ -106,7 +110,7 @@ export async function expandWildcardsInEditor(
         model.isDisposed() ||
         model.getVersionId() !== versionId ||
         getMetadata()?.contextKey !== metadata.contextKey;
-    if (stale) return false;
+    if (stale) return 'cancelled';
     const edits = findWildcardEdits(text, {tableColumns, capabilities}, dialect, {range});
     return applyEdits(editor, model, edits, SQL_EDITOR_ACTIONS.expandWildcards);
 }

@@ -2538,6 +2538,8 @@
     "formatSql": "Định dạng SQL",
     "expandWildcards": "Mở rộng SELECT *",
     "insertSemicolons": "Chèn dấu chấm phẩy còn thiếu",
+    "expandWildcardsNothing": "Không có SELECT * nào để mở rộng bằng các cột đã biết",
+    "insertSemicolonsNothing": "Không thiếu dấu chấm phẩy nào",
     "sqlActions": "Thêm thao tác SQL",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
     "statementOutline": {

@@ -2508,6 +2508,8 @@
     "formatSql": "SQLをフォーマット",
     "expandWildcards": "SELECT * を展開",
     "insertSemicolons": "不足しているセミコロンを挿入",
+    "expandWildcardsNothing": "既知の列で展開できる SELECT * はありません",
+    "insertSemicolonsNothing": "不足しているセミコロンはありません",
     "sqlActions": "その他の SQL 操作",
     "selectCurrentStatement": "現在のステートメントを選択",
     "statementOutline": {

@@ -2547,6 +2547,8 @@
     "formatSql": "格式化 SQL",
     "expandWildcards": "展開 SELECT *",
     "insertSemicolons": "插入缺少的分號",
+    "expandWildcardsNothing": "沒有可依已知欄位展開的 SELECT *",
+    "insertSemicolonsNothing": "沒有缺少的分號",
     "sqlActions": "更多 SQL 動作",
     "selectCurrentStatement": "選擇目前語句",
     "statementOutline": {

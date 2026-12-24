@@ -2561,6 +2561,8 @@
     "formatSql": "Formatar SQL",
     "expandWildcards": "Expandir SELECT *",
     "insertSemicolons": "Inserir pontos e vírgulas ausentes",
+    "expandWildcardsNothing": "Nenhum SELECT * para expandir com colunas conhecidas",
+    "insertSemicolonsNothing": "Nenhum ponto e vírgula ausente",
     "sqlActions": "Mais ações SQL",
     "selectCurrentStatement": "Selecionar a instrução atual",
     "statementOutline": {
