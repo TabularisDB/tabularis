@@ -4579,7 +4579,8 @@
     "minDateLabel": "{{column}} Mindestdatum",
     "maxDateLabel": "{{column}} Höchstdatum",
     "enumValuesLabel": "{{column}} Enum-Werte",
-    "invalidIntegerRange": "Der Ganzzahlbereich für Spalte {{column}} enthält keine ganze Zahl."
+    "invalidIntegerRange": "Der Ganzzahlbereich für Spalte {{column}} enthält keine ganze Zahl.",
+    "repeatedUniqueKey": "Für {{columns}} (Primärschlüssel oder eindeutiger Index) konnten keine unterschiedlichen Werte erzeugt werden. Erweitern Sie den Wertebereich oder erzeugen Sie weniger Zeilen."
   },
   "serverSessions": {
     "tabTitle": "Sitzungen",

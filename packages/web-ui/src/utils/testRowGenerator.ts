@@ -1,5 +1,5 @@
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
-import type {ForeignKey, TableColumn} from '@/types/schema';
+import type {ForeignKey, Index, TableColumn} from '@/types/schema';
 import {quoteIdentifier, quoteTableRef} from '@/utils/identifiers';
 import {isJsonColumn} from '@/utils/json';
 import {quoteSqlString, sqlBooleanLiteral} from '@/utils/sqlLiteral';
@@ -60,10 +60,31 @@ export interface ColumnGeneratorConfig {
     foreignKey?: ColumnForeignKeySpec;
 }
 
+/** One column of a primary key or unique index; `prefixLength` is MySQL's `UNIQUE (email(10))`. */
+export interface UniqueKeyPart {
+    column: string;
+    prefixLength?: number;
+}
+
+export type UniqueKey = UniqueKeyPart[];
+
 export interface GeneratedRowsOptions {
     columns: ColumnGeneratorConfig[];
     rowCount: number;
     seed?: string | number;
+    /** Keys whose values must not repeat across the generated rows. */
+    uniqueKeys?: readonly UniqueKey[];
+}
+
+/** A unique key still repeated after `MAX_UNIQUE_ATTEMPTS` draws of the same row. */
+export class RepeatedUniqueKeyError extends Error {
+    readonly columns: string[];
+
+    constructor(columns: string[]) {
+        super(`Could not generate distinct values for ${columns.join(', ')}.`);
+        this.name = 'RepeatedUniqueKeyError';
+        this.columns = columns;
+    }
 }
 
 export interface BuildInsertStatementsOptions {
@@ -357,6 +378,48 @@ export function suggestColumnGenerator(
     };
 }
 
+/**
+ * The primary key and unique indexes as keys over their columns. Expression
+ * indexes are left out: their values cannot be computed here.
+ */
+export function findUniqueKeys(
+    columns: readonly TableColumn[],
+    indexes: readonly Index[],
+): UniqueKey[] {
+    const partsByIndex = new Map<string, Index[]>();
+    for (const index of indexes) {
+        if (!index.is_unique && !index.is_primary) continue;
+        partsByIndex.set(index.name, [...(partsByIndex.get(index.name) ?? []), index]);
+    }
+    const keys = [...partsByIndex.values()]
+        .filter((parts) => !parts.some((part) => part.is_expression))
+        .map((parts) =>
+            parts.map((part) => ({
+                column: part.column_name,
+                ...(part.prefix_length ? {prefixLength: part.prefix_length} : {}),
+            })),
+        );
+    // Without index metadata, the primary key still comes from the columns.
+    const pkColumns = columns.filter((col) => col.is_pk);
+    if (pkColumns.length > 0 && !indexes.some((index) => index.is_primary)) {
+        keys.push(pkColumns.map((col) => ({column: col.name})));
+    }
+    return keys;
+}
+
+const MAX_UNIQUE_ATTEMPTS = 100;
+
+/** The row's value for a key, or null when a key column is NULL (NULLs may repeat). */
+function uniqueKeyValue(row: Record<string, unknown>, key: UniqueKey): string | null {
+    const values = key.map(({column, prefixLength}) => {
+        const value = row[column];
+        return typeof value === 'string' && prefixLength ? value.slice(0, prefixLength) : value;
+    });
+    return values.some((value) => value === null || value === undefined)
+        ? null
+        : JSON.stringify(values);
+}
+
 function randomInt(rng: () => number, min: number, max: number): number {
     const lo = Math.ceil(Math.min(min, max));
     const hi = Math.floor(Math.max(min, max));
@@ -498,27 +561,64 @@ function encodeForJsonColumn(col: ColumnGeneratorConfig, value: unknown): unknow
     return JSON.stringify(value);
 }
 
+function generateRow(
+    columns: readonly ColumnGeneratorConfig[],
+    rowIndex: number,
+    rng: () => number,
+): Record<string, unknown> {
+    const row: Record<string, unknown> = {};
+    const pickedGroupTuples = new Map<string, Record<string, unknown> | undefined>();
+    for (const col of columns) {
+        const value = generateValueForColumn(col, rowIndex, rng, pickedGroupTuples);
+        if (value !== undefined) {
+            row[col.columnName] = encodeForJsonColumn(col, value);
+        }
+    }
+    return row;
+}
+
+/** Draws the row again while one of its keys repeats an earlier row's; throws when it keeps repeating. */
+function generateDistinctRow(
+    columns: readonly ColumnGeneratorConfig[],
+    rowIndex: number,
+    rng: () => number,
+    keys: readonly UniqueKey[],
+    usedValuesByKey: ReadonlyArray<Set<string>>,
+): Record<string, unknown> {
+    for (let attempt = 1; ; attempt += 1) {
+        const row = generateRow(columns, rowIndex, rng);
+        const values = keys.map((key) => uniqueKeyValue(row, key));
+        const repeated = values.findIndex(
+            (value, k) => value !== null && usedValuesByKey[k].has(value),
+        );
+        if (repeated === -1) {
+            values.forEach((value, k) => value !== null && usedValuesByKey[k].add(value));
+            return row;
+        }
+        if (attempt >= MAX_UNIQUE_ATTEMPTS) {
+            throw new RepeatedUniqueKeyError(keys[repeated].map((part) => part.column));
+        }
+    }
+}
+
 /** Generates `rowCount` test rows using the column configs and optional deterministic seed. */
 export function generateTestRows({
     columns,
     rowCount,
     seed,
+    uniqueKeys = [],
 }: GeneratedRowsOptions): Record<string, unknown>[] {
     const count = Math.max(0, Math.trunc(rowCount));
     const rng = createPrng(seed);
     const activeColumns = columns.filter((col) => col.kind !== 'skip' && !col.isGenerated);
+    // A key over a skipped column (auto-increment, identity, generated) is already distinct.
+    const activeNames = new Set(activeColumns.map((col) => col.columnName));
+    const keys = uniqueKeys.filter((key) => key.every((part) => activeNames.has(part.column)));
+    const usedValuesByKey = keys.map(() => new Set<string>());
     const rows: Record<string, unknown>[] = [];
 
     for (let i = 0; i < count; i += 1) {
-        const row: Record<string, unknown> = {};
-        const pickedGroupTuples = new Map<string, Record<string, unknown> | undefined>();
-        for (const col of activeColumns) {
-            const value = generateValueForColumn(col, i, rng, pickedGroupTuples);
-            if (value !== undefined) {
-                row[col.columnName] = encodeForJsonColumn(col, value);
-            }
-        }
-        rows.push(row);
+        rows.push(generateDistinctRow(activeColumns, i, rng, keys, usedValuesByKey));
     }
     return rows;
 }

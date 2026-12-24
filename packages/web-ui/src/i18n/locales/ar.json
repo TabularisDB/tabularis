@@ -4866,7 +4866,8 @@
     "minDateLabel": "أدنى تاريخ لـ {{column}}",
     "maxDateLabel": "أقصى تاريخ لـ {{column}}",
     "enumValuesLabel": "قيم التعداد لـ {{column}}",
-    "invalidIntegerRange": "نطاق الأعداد الصحيحة للعمود {{column}} لا يحتوي على أي عدد صحيح."
+    "invalidIntegerRange": "نطاق الأعداد الصحيحة للعمود {{column}} لا يحتوي على أي عدد صحيح.",
+    "repeatedUniqueKey": "تعذّر توليد قيم مختلفة لـ {{columns}} (مفتاح أساسي أو فهرس فريد). وسّع نطاق القيم أو ولّد صفوفًا أقل."
   },
   "iamMfa": {
     "title": "مصادقة AWS MFA",

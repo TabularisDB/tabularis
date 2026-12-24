@@ -4715,7 +4715,8 @@
     "minDateLabel": "Data mínima de {{column}}",
     "maxDateLabel": "Data máxima de {{column}}",
     "enumValuesLabel": "Valores enum de {{column}}",
-    "invalidIntegerRange": "O intervalo inteiro para a coluna {{column}} não contém nenhum número inteiro."
+    "invalidIntegerRange": "O intervalo inteiro para a coluna {{column}} não contém nenhum número inteiro.",
+    "repeatedUniqueKey": "Não foi possível gerar valores distintos para {{columns}} (chave primária ou índice único). Amplie o intervalo de valores ou gere menos linhas."
   },
   "serverSessions": {
     "tabTitle": "Sessões",

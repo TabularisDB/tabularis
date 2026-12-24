@@ -1,13 +1,15 @@
 import {describe, expect, it} from 'vitest';
 import type {DriverCapabilities} from '@/types/plugins';
-import type {ForeignKey, TableColumn} from '@/types/schema';
+import type {ForeignKey, Index, TableColumn} from '@/types/schema';
 import {
     buildBatchInsertStatements,
     buildForeignKeyGroupSampleQuery,
     buildForeignKeySampleQuery,
+    findUniqueKeys,
     generateTestRows,
     groupForeignKeys,
     parseEnumValues,
+    RepeatedUniqueKeyError,
     suggestColumnGenerator,
     transactionStatementsForDriver,
 } from '@/utils/testRowGenerator';
@@ -225,6 +227,156 @@ describe('testRowGenerator', () => {
         expect(transactionStatementsForDriver('mssql').begin).toBe('BEGIN TRANSACTION');
         expect(transactionStatementsForDriver('mysql').begin).toBe('START TRANSACTION');
         expect(transactionStatementsForDriver('oracle').begin).toBeNull();
+    });
+
+    describe('unique keys', () => {
+        const column = (name: string, data_type: string, is_pk = false): TableColumn => ({
+            name,
+            data_type,
+            is_pk,
+            is_nullable: false,
+            is_auto_increment: false,
+        });
+        const index = (name: string, column_name: string, extra: Partial<Index> = {}): Index => ({
+            name,
+            column_name,
+            is_unique: true,
+            is_primary: false,
+            ...extra,
+        });
+        const configsFor = (columns: TableColumn[]) =>
+            columns.map((col) => suggestColumnGenerator(col));
+        const distinctKeys = (rows: Record<string, unknown>[], columns: string[]) =>
+            new Set(rows.map((row) => JSON.stringify(columns.map((name) => row[name])))).size;
+        const repeatedColumns = (run: () => unknown) => {
+            try {
+                run();
+            } catch (err) {
+                if (err instanceof RepeatedUniqueKeyError) return err.columns;
+                throw err;
+            }
+            return null;
+        };
+
+        it('finds the primary key and unique indexes, with their prefixes', () => {
+            const columns = [
+                column('a', 'int', true),
+                column('b', 'int', true),
+                column('c', 'text'),
+            ];
+            const indexes = [
+                index('PRIMARY', 'a', {is_primary: true}),
+                index('PRIMARY', 'b', {is_primary: true}),
+                index('uq_c', 'c', {prefix_length: 10}),
+                index('ix_c', 'c', {is_unique: false}),
+                index('uq_lower_c', 'lower(c)', {is_expression: true}),
+            ];
+            expect(findUniqueKeys(columns, indexes)).toEqual([
+                [{column: 'a'}, {column: 'b'}],
+                [{column: 'c', prefixLength: 10}],
+            ]);
+            // Without index metadata, the primary key comes from the columns.
+            expect(findUniqueKeys(columns, [])).toEqual([[{column: 'a'}, {column: 'b'}]]);
+        });
+
+        it('never repeats a single or multi-column key', () => {
+            const configs = configsFor([
+                column('code', 'int'),
+                column('email', 'varchar'),
+                column('a', 'int'),
+                column('b', 'int'),
+            ]).map((config) => ({...config, intMax: config.columnName === 'code' ? 10000 : 60}));
+            const keys = [[{column: 'code'}], [{column: 'email'}], [{column: 'a'}, {column: 'b'}]];
+            const rows = generateTestRows({
+                columns: configs,
+                rowCount: 2000,
+                seed: 1,
+                uniqueKeys: keys,
+            });
+
+            expect(distinctKeys(rows, ['code'])).toBe(2000);
+            expect(distinctKeys(rows, ['email'])).toBe(2000);
+            expect(distinctKeys(rows, ['a', 'b'])).toBe(2000);
+            expect(distinctKeys(rows, ['a'])).toBeLessThan(2000);
+        });
+
+        it('compares only the indexed prefix of a string value', () => {
+            const configs = configsFor([column('email', 'varchar')]);
+            const rows = generateTestRows({
+                columns: configs,
+                rowCount: 50,
+                seed: 'prefix',
+                uniqueKeys: [[{column: 'email', prefixLength: 10}]],
+            });
+            const prefixes = rows.map((row) => String(row.email).slice(0, 10));
+            expect(new Set(prefixes).size).toBe(50);
+        });
+
+        it('lets NULLs repeat and ignores keys over skipped columns', () => {
+            const nullable = {
+                ...suggestColumnGenerator({...column('email', 'varchar'), is_nullable: true}),
+                nullRatio: 50,
+            };
+            const auto = suggestColumnGenerator({
+                ...column('id', 'int', true),
+                is_auto_increment: true,
+            });
+            const flag = suggestColumnGenerator(column('active', 'boolean'));
+            const rows = generateTestRows({
+                columns: [auto, nullable, flag],
+                rowCount: 60,
+                seed: 'nulls',
+                uniqueKeys: [[{column: 'email'}], [{column: 'id'}, {column: 'active'}]],
+            });
+
+            expect(rows.filter((row) => row.email === null).length).toBeGreaterThan(1);
+            expect(
+                distinctKeys(
+                    rows.filter((row) => row.email !== null),
+                    ['email'],
+                ),
+            ).toBe(rows.filter((row) => row.email !== null).length);
+        });
+
+        it('names the key columns when the values run out', () => {
+            const [flag] = configsFor([column('active', 'boolean')]);
+            const [a, b] = configsFor([column('a', 'int'), column('b', 'int')]).map((config) => ({
+                ...config,
+                intMax: 3,
+            }));
+            const [name] = configsFor([column('username', 'varchar')]).map((config) => ({
+                ...config,
+                kind: 'name' as const,
+            }));
+
+            expect(
+                repeatedColumns(() =>
+                    generateTestRows({
+                        columns: [flag],
+                        rowCount: 5,
+                        uniqueKeys: [[{column: 'active'}]],
+                    }),
+                ),
+            ).toEqual(['active']);
+            expect(
+                repeatedColumns(() =>
+                    generateTestRows({
+                        columns: [a, b],
+                        rowCount: 10,
+                        uniqueKeys: [[{column: 'a'}, {column: 'b'}]],
+                    }),
+                ),
+            ).toEqual(['a', 'b']);
+            expect(
+                repeatedColumns(() =>
+                    generateTestRows({
+                        columns: [name],
+                        rowCount: 150,
+                        uniqueKeys: [[{column: 'username'}]],
+                    }),
+                ),
+            ).toEqual(['username']);
+        });
     });
 
     it('builds dialect-aware FK sampling queries', () => {

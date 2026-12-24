@@ -4711,7 +4711,8 @@
     "minDateLabel": "{{column}} minimum date",
     "maxDateLabel": "{{column}} maximum date",
     "enumValuesLabel": "{{column}} enum values",
-    "invalidIntegerRange": "Integer range for column {{column}} contains no integers."
+    "invalidIntegerRange": "Integer range for column {{column}} contains no integers.",
+    "repeatedUniqueKey": "Could not generate distinct values for {{columns}} (primary key or unique index). Widen the value range or generate fewer rows."
   },
   "serverSessions": {
     "tabTitle": "Sessions",

@@ -4637,7 +4637,8 @@
     "minDateLabel": "Ngày nhỏ nhất {{column}}",
     "maxDateLabel": "Ngày lớn nhất {{column}}",
     "enumValuesLabel": "Giá trị enum của {{column}}",
-    "invalidIntegerRange": "Khoảng số nguyên cho cột {{column}} không chứa số nguyên hợp lệ nào."
+    "invalidIntegerRange": "Khoảng số nguyên cho cột {{column}} không chứa số nguyên hợp lệ nào.",
+    "repeatedUniqueKey": "Không thể tạo các giá trị khác nhau cho {{columns}} (khóa chính hoặc chỉ mục duy nhất). Hãy mở rộng khoảng giá trị hoặc tạo ít dòng hơn."
   },
   "serverSessions": {
     "tabTitle": "Phiên làm việc",
