@@ -22,6 +22,8 @@ mod cancel_tests;
 #[cfg(test)]
 mod column_comment_tests;
 #[cfg(test)]
+mod row_count_tests;
+#[cfg(test)]
 mod stmt_classify_tests;
 
 #[cfg(test)]

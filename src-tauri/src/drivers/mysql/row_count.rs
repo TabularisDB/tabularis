@@ -85,11 +85,16 @@ async fn wrapper_repeats_a_column(conn: &mut MySqlConnection, query: &str) -> Re
     }
 }
 
-fn is_duplicate_column_name(error: &sqlx::Error) -> bool {
+pub(super) fn is_duplicate_column_name(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
         .and_then(|e| e.try_downcast_ref::<MySqlDatabaseError>())
-        .is_some_and(|e| e.number() == DUPLICATE_COLUMN_NAME)
+        .is_some_and(|e| is_duplicate_column_number(e.number()))
+}
+
+/// Split out for tests: sqlx cannot build a `MySqlDatabaseError`.
+pub(super) fn is_duplicate_column_number(number: u16) -> bool {
+    number == DUPLICATE_COLUMN_NAME
 }
 
 /// Counts the rows `query` streams back. Each row is dropped as it arrives,
