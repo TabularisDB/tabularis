@@ -587,10 +587,13 @@ const TableToolbarInternal = ({
     // The input turns pasted line breaks into spaces, so a line comment in a
     // multi-line paste would hide the code after it.
     const handleWherePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-        const pasted = flattenPastedFilter(e.clipboardData.getData('text/plain'), quotingDriver);
+        const input = e.currentTarget;
+        const before = input.value.slice(0, input.selectionStart ?? input.value.length);
+        const text = e.clipboardData.getData('text/plain');
+        const pasted = flattenPastedFilter(text, quotingDriver, before);
         if (pasted === null) return;
         e.preventDefault();
-        insertIntoInput(e.currentTarget, pasted);
+        insertIntoInput(input, pasted);
     };
 
     const acceptSuggestion = (col: TableColumn) => {

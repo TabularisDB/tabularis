@@ -616,6 +616,17 @@ describe('TableToolbar', () => {
             );
         });
 
+        it('pastes as it is when the caret is inside a string', async () => {
+            const input = await pasteInto('mysql', "name = ''", 8, 'foo -- bar\nbaz');
+            expect(document.execCommand).not.toHaveBeenCalledWith(
+                'insertText',
+                false,
+                expect.anything(),
+            );
+            // The test DOM drops the line break of a native paste; the comment stays.
+            expect(input.value).toMatch(/^name = 'foo -- bar\s?baz'$/);
+        });
+
         it('keeps 3--1 on a driver of unknown dialect', async () => {
             const input = await pasteInto('acme', '', 0, 'id = 3--1 -- x\nAND id > 1');
             expect(input).toHaveValue('id = 3--1 AND id > 1');

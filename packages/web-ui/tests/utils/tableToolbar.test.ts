@@ -353,12 +353,12 @@ describe('tableToolbar utils', () => {
             ).toBe("status = 'paid' AND id > 5");
             expect(
                 flattenPastedFilter('id > 5 -- a\r\n  OR id < 2 -- b\n  OR id = 3', 'postgres'),
-            ).toBe('id > 5 OR id < 2 OR id = 3');
+            ).toBe('id > 5   OR id < 2   OR id = 3');
         });
 
         it('drops a commented-out condition line', () => {
             expect(flattenPastedFilter('id > 5\n-- AND id < 9\nAND id < 20', 'sqlite')).toBe(
-                'id > 5 AND id < 20',
+                'id > 5  AND id < 20',
             );
         });
 
@@ -391,11 +391,38 @@ describe('tableToolbar utils', () => {
             expect(flattenPastedFilter('id > 5 /* a\nb */ AND id < 9', 'mysql')).toBeNull();
         });
 
-        it('turns each line break run into one space and keeps the ends', () => {
+        it('turns each line break into one space and keeps the ends', () => {
             expect(flattenPastedFilter("\nOR name = 'ann' -- x\nOR id = 2", 'mysql')).toBe(
                 " OR name = 'ann' OR id = 2",
             );
-            expect(flattenPastedFilter('id > 5 -- x\r\n\r\n', 'mysql')).toBe('id > 5 ');
+            expect(flattenPastedFilter('id > 5 -- x\r\n\r\n', 'mysql')).toBe('id > 5  ');
+        });
+
+        it('keeps the whitespace of a quoted value', () => {
+            expect(flattenPastedFilter("name = 'a  \n  b' -- x\nAND id > 1", 'mysql')).toBe(
+                "name = 'a     b' AND id > 1",
+            );
+        });
+
+        it('keeps a long whitespace run between the lines', () => {
+            const spaces = ' '.repeat(32_000);
+            const text = `id > 5 -- x\n${spaces}\n${spaces}AND id < 9`;
+            expect(flattenPastedFilter(text, 'mysql')).toBe(`id > 5 ${spaces} ${spaces}AND id < 9`);
+        });
+
+        it('leaves the paste as it is when the caret is in a string or comment', () => {
+            const clip = 'foo -- bar\nbaz';
+            expect(flattenPastedFilter(clip, 'mysql', "name = '")).toBeNull();
+            expect(flattenPastedFilter(clip, 'postgres', "name = 'it''s ")).toBeNull();
+            expect(flattenPastedFilter(clip, 'mysql', 'id > 1 AND `col ')).toBeNull();
+            expect(flattenPastedFilter(clip, 'postgres', 'id > 1 AND "col ')).toBeNull();
+            expect(flattenPastedFilter(clip, 'mysql', 'id > 1 /* note ')).toBeNull();
+        });
+
+        it('flattens the paste when the caret follows a closed string or comment', () => {
+            const clip = ' -- bar\nAND id > 1';
+            expect(flattenPastedFilter(clip, 'mysql', "name = 'a'")).toBe(' AND id > 1');
+            expect(flattenPastedFilter(clip, 'mysql', 'id > 1 /* note */')).toBe(' AND id > 1');
         });
 
         it('reads only -- and a space as a comment on an unknown dialect', () => {
