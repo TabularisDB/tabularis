@@ -1717,6 +1717,8 @@ Locked columns show a lock icon in the result header with the reason.
 
 The same origins drive the foreign key actions of a result with no single table (a JOIN, aliased or grouped columns, including read-only connections): a column read straight from a table column with a single-column foreign key gets the link icon, "Preview related record" and "Open referenced row", using `get_foreign_keys` of that table. This needs a single `SELECT`: a subquery, a CTE or `UNION`/`INTERSECT`/`EXCEPT` turns it off, and a column counts only when the statement lists its table under the reported `table_alias` (or by name, without one), because MySQL reports a subquery, CTE or view column by its base table even after a rename.
 
+A table listed only after `STRAIGHT_JOIN` or an opening parenthesis (`FROM (orders o JOIN users u ON ...)`) gets no link, and neither does a column whose name another result column also has, because the grid finds a column's key by its name.
+
 Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
