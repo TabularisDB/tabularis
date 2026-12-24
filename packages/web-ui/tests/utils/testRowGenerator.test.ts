@@ -110,6 +110,12 @@ describe('testRowGenerator', () => {
         expect(splitEnumDraft('{"k":"a\\"b,c"}')).toEqual(['{"k":"a\\"b,c"}']);
     });
 
+    it('splits plain values that hold an unclosed bracket', () => {
+        expect(splitEnumDraft('a[, b')).toEqual(['a[', 'b']);
+        expect(splitEnumDraft('[a, b')).toEqual(['[a', 'b']);
+        expect(splitEnumDraft('{x, y}, z')).toEqual(['{x', 'y}', 'z']);
+    });
+
     it('suggests generators from schema types, column names and foreign keys, skipping identity/generated', () => {
         const configs = SAMPLE_COLUMNS.map((col) =>
             suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [10, 20, 30]}),
