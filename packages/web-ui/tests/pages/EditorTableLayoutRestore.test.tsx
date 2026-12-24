@@ -201,7 +201,10 @@ function Harness({
             value={{
                 settings: {...DEFAULT_SETTINGS, rememberTableLayout: true},
                 updateSetting: mocks.noop,
+                updateSettings: mocks.noop,
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             }}
         >
             <PluginSlotContext.Provider value={null}>

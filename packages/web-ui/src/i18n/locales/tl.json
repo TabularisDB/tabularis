@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Magbigay ng munting donasyon sa Tabularis ngayong Pasko",
     "connections": "Mga Koneksyon",
     "settings": "Mga Setting",
     "savedQueries": "Mga Nai-save na Query",
@@ -911,6 +912,8 @@
     "rowEditorFollowSelection": "Ang row editor ay sumusunod sa pinili",
     "rowEditorFollowSelectionDesc": "Kapag bukas ang sidebar ng row editor, awtomatiko itong mag-a-update upang ipakita ang bagong napiling row.",
     "sidebarSection": "Sidebar",
+    "christmasMode": "Christmas mode",
+    "christmasModeDesc": "Ipakita ang sumbrero ni Santa sa logo at ang link sa pahina ng Pasko.",
     "groupSidebarConnectionsByFolder": "Igrupo ang mga bukas na koneksyon ayon sa folder",
     "groupSidebarConnectionsByFolderDesc": "Ipakita ang mga bukas na koneksyon sa sidebar sa loob ng kanilang mga folder sa halip na isang patag na listahan.",
     "cellDoubleClickAction": "Aksyon sa double-click ng cell",
@@ -1039,6 +1042,34 @@
     "formatter_linesBetweenQueriesDesc": "Bilang ng blank lines sa pagitan ng SQL statements.",
     "formatter_denseOperators": "Siksik na Operators",
     "formatter_denseOperatorsDesc": "Alisin ang spaces sa paligid ng operators (hal. a=1 sa halip na a = 1).",
+    "formatter_preset": "Preset ng Estilo",
+    "formatter_presetDesc": "Ilapat ang isang pinangalanang preset sa pag-format. Pinapalitan ito ng pagbabago sa mga opsyon sa ibaba.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Siksik",
+    "formatter_presetVerbose": "Detalyado",
+    "formatter_preview": "Preview",
+    "formatter_postActions": "Mga Aksyon Pagkatapos Mag-format",
+    "formatter_postActionsDesc": "Mga opsyonal na pagbabago pagkatapos mag-format. Nakapatay ang lahat bilang default.",
+    "formatter_insertSemicolons": "Maglagay ng kulang na semicolon",
+    "formatter_insertSemicolonsDesc": "Magdagdag ng semicolon sa mga statement na wala pa nito sa dulo.",
+    "formatter_qualifyIdentifiers": "I-qualify ang mga identifier",
+    "formatter_qualifyIdentifiersDesc": "Lagyan ng pangalan ng table o alias ang mga column kapag may available na schema metadata.",
+    "formatter_expandStar": "Palawakin ang SELECT *",
+    "formatter_expandStarDesc": "Palitan ang SELECT * ng eksaktong mga pangalan ng column kapag may available na schema metadata.",
+    "formatter_exportStyle": "I-export ang JSON",
+    "formatter_importStyle": "I-import ang JSON",
+    "formatter_styleShare": "Ibahagi ang Estilo",
+    "formatter_styleShareDesc": "I-export o i-import ang iyong SQL format style bilang lokal na JSON file.",
+    "formatter_styleImported": "Na-import ang SQL format style.",
+    "formatter_styleImportError": "Nabigong i-import ang SQL format style: {{error}}",
+    "formatter_styleExportError": "Nabigong i-export ang SQL format style: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Hindi wastong syntax ng JSON",
+    "formatter_styleImportErr_notAnObject": "Dapat isang object ang style JSON",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Hindi suportadong bersyon ng schema: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Hindi kilalang preset: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Kulang o hindi wastong object ng mga opsyon",
+    "formatter_styleImportErr_invalidPostActions": "Hindi wastong object ng post-actions",
+    "formatter_styleImportErr_invalidField": "Hindi wastong halaga para sa \"{{field}}\"",
     "autocomplete_title": "Autocomplete",
     "autocomplete_keywordCase": "Case ng keyword",
     "autocomplete_keywordCaseDesc": "Case ng mga SQL keyword na ini-insert ng autocomplete.",
@@ -1864,7 +1895,14 @@
     "defaultDatabase": "Default na database",
     "defaultDatabaseHint": "Ginagamit ng mga bagong query tab ang database na ito. Kapag inalis mo ito sa mga napili, magiging default ang susunod na napiling database.",
     "selectDatabasesHint": "Piliin ang mga database na isasama sa koneksyong ito.",
-    "loadDatabasesHint": "I-click ang I-load ang mga database para kunin ang mga available."
+    "loadDatabasesHint": "I-click ang I-load ang mga database para kunin ang mga available.",
+    "iamAutoGenerateToken": "Awtomatikong gumawa ng token gamit ang AWS CLI",
+    "iamAutoGenerateTokenHint": "Nagpapatakbo ng `aws rds generate-db-auth-token` sa pagkonekta at pinapanatili ang token sa memorya lamang (hindi kailanman sine-save sa keychain).",
+    "iamPromptMfa": "Humingi ng MFA / OTP code sa pagkonekta",
+    "iamPromptMfaHint": "Nagbubukas ng prompt sa pagkonekta at ipinapasa ang code sa AWS CLI gamit ang stdin.",
+    "iamAutoTokenActiveHint": "Awtomatikong ginagawa ang password gamit ang AWS CLI (`aws rds generate-db-auth-token`) sa pagkonekta.",
+    "iamAutoTokenActiveMfaHint": "Awtomatikong ginagawa ang password gamit ang AWS CLI sa pagkonekta (hihingi ng MFA code).",
+    "configureIamAuth": "I-configure ang IAM"
   },
   "sshConnections": {
     "title": "Mga SSH Connection",
@@ -2363,6 +2401,7 @@
     "pageOf": "Pahina {{current}} ng {{total}}",
     "page": "Pahina {{current}}",
     "loadRowCount": "I-load ang bilang ng row",
+    "rowCountFailed": "Hindi mabilang ang mga row: {{error}}",
     "rowCount": "{{total}} row",
     "executePrompt": "Magpatupad ng query para makita ang mga resulta",
     "tableRunPrompt": "Pindutin ang Run (Ctrl/Command+F5) para i-load ang data ng table",
@@ -4209,6 +4248,11 @@
         "start": "Kumokonekta sa database",
         "ok": "Naitatag ang koneksyon sa database",
         "error": "Nabigo ang koneksyon sa database"
+      },
+      "iamToken": {
+        "start": "Gumagawa ng AWS RDS IAM auth token",
+        "ok": "Handa na ang AWS RDS IAM auth token",
+        "error": "Nabigong gumawa ng AWS RDS IAM auth token"
       }
     },
     "title": "Log ng pagsubok ng koneksyon",
@@ -4600,5 +4644,13 @@
       "insufficientPrivilegesNotice": "Hindi magagamit ang metadata ng kadena ng pagharang sa kasalukuyang mga pribilehiyo ng database.",
       "unavailableNotice": "Kasalukuyang hindi magagamit ang metadata ng kadena ng pagharang sa server na ito."
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA Authentication",
+    "description": "Ilagay ang MFA / TOTP code mula sa iyong authenticator app upang makagawa ng pansamantalang AWS RDS auth token.",
+    "codeLabel": "MFA / OTP Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Ipinapadala sa Tabularis host at ipinapasa sa AWS CLI gamit ang stdin. Hindi kailanman sine-save.",
+    "submit": "I-authenticate"
   }
 }

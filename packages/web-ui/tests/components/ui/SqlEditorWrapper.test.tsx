@@ -152,7 +152,10 @@ vi.mock('monaco-editor', () => ({
 const settingsValue = {
     settings: DEFAULT_SETTINGS,
     updateSetting: vi.fn(),
+    updateSettings: vi.fn(),
     isLoading: false,
+    isLanguageReady: true,
+    isLanguageSettled: true,
 };
 
 const wrapper = ({children}: {children: ReactNode}) => (
@@ -188,12 +191,14 @@ describe('SqlEditorWrapper', () => {
 
     const mountCapturedEditor = () => {
         const keyDownHandlers: Array<(event: MonacoKeyDownEventMock) => void> = [];
-        const addAction = vi.fn();
+        const addAction = vi.fn().mockImplementation(() => ({dispose: vi.fn()}));
+        const onDidDispose = vi.fn();
         const addCommand = vi.fn();
         const trigger = vi.fn();
         const editor = {
             addAction,
             addCommand,
+            onDidDispose,
             dispose: vi.fn(),
             getContribution: vi.fn(() => null),
             getModel: vi.fn(() => null),
@@ -217,8 +222,41 @@ describe('SqlEditorWrapper', () => {
             monacoRenderState.onMount?.(editor, monaco);
         });
 
-        return {addAction, addCommand, keyDownHandlers, trigger};
+        return {addAction, addCommand, onDidDispose, keyDownHandlers, trigger};
     };
+
+    it('scopes both run shortcuts to the mounted editor and releases them on disposal', () => {
+        const onRunAll = vi.fn();
+        render(
+            <SqlEditorWrapper
+                initialValue=""
+                onChange={mockOnChange}
+                onRun={mockOnRun}
+                onRunAll={onRunAll}
+            />,
+            {wrapper},
+        );
+        const {addAction, addCommand, onDidDispose} = mountCapturedEditor();
+        const bindings = [
+            {binding: 1 | 64, label: 'sidebar.runQuery'},
+            {binding: 1 | 2 | 64, label: 'editor.runAll'},
+        ];
+        const actions = addAction.mock.calls.map(([action]) => action);
+        const indices = bindings.map(({binding, label}) => {
+            expect(addCommand.mock.calls.some(([key]) => key === binding)).toBe(false);
+            const index = actions.findIndex((action) => action.keybindings?.includes(binding));
+            expect(index).toBeGreaterThanOrEqual(0);
+            expect(actions[index].label).toBe(label);
+            actions[index].run();
+            return index;
+        });
+        expect(mockOnRun).toHaveBeenCalledTimes(1);
+        expect(onRunAll).toHaveBeenCalledTimes(1);
+        onDidDispose.mock.calls[0][0]();
+        for (const index of indices) {
+            expect(addAction.mock.results[index].value.dispose).toHaveBeenCalledOnce();
+        }
+    });
 
     describe('Select current statement', () => {
         const registerAction = (dialect = 'postgres') => {
@@ -1347,7 +1385,10 @@ describe('SqlEditorWrapper', () => {
             const ctx = {
                 settings: {...DEFAULT_SETTINGS, editorVimMode},
                 updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             };
             const localWrapper = ({children}: {children: ReactNode}) => (
                 <SettingsContext.Provider value={ctx}>
@@ -1392,7 +1433,10 @@ describe('SqlEditorWrapper', () => {
                     value={{
                         settings: {...DEFAULT_SETTINGS, editorVimMode: false},
                         updateSetting: vi.fn(),
+                        updateSettings: vi.fn(),
                         isLoading: false,
+                        isLanguageReady: true,
+                        isLanguageSettled: true,
                     }}
                 >
                     <SqlEditorWrapper
@@ -1438,7 +1482,7 @@ describe('SqlEditorWrapper', () => {
 
             // preventDefault makes monaco-vim skip the event; propagation must
             // continue so Monaco's container-level dispatch still runs the
-            // addCommand handler that executes the query.
+            // editor action that executes the query.
             expect(runEvent.preventDefault).toHaveBeenCalledOnce();
             expect(runEvent.stopPropagation).not.toHaveBeenCalled();
 
@@ -1458,7 +1502,10 @@ describe('SqlEditorWrapper', () => {
             const ctx = {
                 settings: {...DEFAULT_SETTINGS, editorAcceptSuggestionOnEnter},
                 updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             };
             const localWrapper = ({children}: {children: ReactNode}) => (
                 <SettingsContext.Provider value={ctx}>
@@ -1518,6 +1565,7 @@ describe('SqlEditorWrapper debounced value sync', () => {
         let value = initial;
         const editor = {
             addAction: vi.fn(),
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             getContribution: vi.fn(() => null),
@@ -1750,6 +1798,7 @@ describe('SqlEditorWrapper cursor status (#1396)', () => {
             });
         const editor = {
             addAction: vi.fn(),
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             getContribution: vi.fn(() => null),
@@ -1996,6 +2045,7 @@ describe('SqlEditorWrapper statement outline (#1867)', () => {
         };
         const editor = {
             addAction: vi.fn(),
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             focus: vi.fn(),
@@ -2221,6 +2271,7 @@ describe('SqlEditorWrapper statement outline when the editor stops being active 
         };
         const editor = {
             addAction: vi.fn(),
+            onDidDispose: vi.fn(),
             addCommand: vi.fn(),
             dispose: vi.fn(),
             focus: vi.fn(),
@@ -2258,5 +2309,130 @@ describe('SqlEditorWrapper statement outline when the editor stops being active 
 
         rerender(<SqlEditorWrapper {...props} statementOutline={false} />);
         expect(screen.queryByRole('option')).toBeNull();
+    });
+});
+
+describe('SqlEditorWrapper Format SQL with AppSettings and formatMetadata', () => {
+    it('expands SELECT * using formatMetadata capabilities and AppSettings post-actions without diagnostics', async () => {
+        monacoRenderState.onMount = undefined;
+        const sql = 'SELECT * FROM users';
+        let currentValue = sql;
+        const executeEdits = vi.fn((_source: string, edits: Array<{text: string}>) => {
+            currentValue = edits[0]?.text ?? currentValue;
+        });
+        const resolveRelation = vi.fn(async () => ({
+            status: 'found' as const,
+            columns: ['id', 'First Name', 'order'],
+        }));
+        const customPluginCaps = {
+            schemas: true,
+            views: true,
+            routines: true,
+            file_based: false,
+            folder_based: false,
+            identifier_quote: '[',
+            alter_primary_key: false,
+            sql_dialect: 'generic' as const,
+        };
+        const settingsProvider = ({children}: {children: ReactNode}) => (
+            <SettingsContext.Provider
+                value={{
+                    settings: {
+                        ...DEFAULT_SETTINGS,
+                        formatterPreset: 'tabularis-default',
+                        formatterExpandStar: true,
+                        formatterInsertSemicolons: true,
+                    },
+                    updateSetting: vi.fn(),
+                    updateSettings: vi.fn(),
+                    isLoading: false,
+                    isLanguageReady: true,
+                    isLanguageSettled: true,
+                }}
+            >
+                <CommandPaletteDispatchContext.Provider
+                    value={{toggle: togglePaletteMock, close: closePaletteMock}}
+                >
+                    {children}
+                </CommandPaletteDispatchContext.Provider>
+            </SettingsContext.Provider>
+        );
+        render(
+            <SqlEditorWrapper
+                initialValue={sql}
+                dialect="generic"
+                formatMetadata={{
+                    contextKey: 'conn-1:main',
+                    capabilities: customPluginCaps,
+                    resolveRelation,
+                }}
+                onChange={vi.fn()}
+                onRun={vi.fn()}
+            />,
+            {wrapper: settingsProvider},
+        );
+        const addAction = vi.fn();
+        const model = {
+            getValue: () => currentValue,
+            getVersionId: () => 1,
+            getLineCount: () => currentValue.split('\n').length,
+            getFullModelRange: () => ({
+                startLineNumber: 1,
+                startColumn: 1,
+                endLineNumber: 1,
+                endColumn: currentValue.length + 1,
+            }),
+            getOffsetAt: () => 0,
+            getPositionAt: () => ({lineNumber: 1, column: 1}),
+            isDisposed: () => false,
+        };
+        const editor = {
+            addAction,
+            onDidDispose: vi.fn(),
+            addCommand: vi.fn(),
+            dispose: vi.fn(),
+            focus: vi.fn(),
+            executeEdits,
+            pushUndoStop: vi.fn(),
+            getContribution: vi.fn(() => null),
+            getModel: () => model,
+            getPosition: () => ({lineNumber: 1, column: 1}),
+            setPosition: vi.fn(),
+            getSelection: () => ({isEmpty: () => true}),
+            getSelections: () => [],
+            createDecorationsCollection: vi.fn(() => ({clear: vi.fn(), set: vi.fn()})),
+            onDidChangeCursorSelection: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModelContent: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModel: vi.fn(() => ({dispose: vi.fn()})),
+            onKeyDown: vi.fn(() => ({dispose: vi.fn()})),
+            trigger: vi.fn(),
+        };
+        const monaco = {
+            KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
+            Range: class {
+                constructor(
+                    public startLineNumber: number,
+                    public startColumn: number,
+                    public endLineNumber: number,
+                    public endColumn: number,
+                ) {}
+            },
+        };
+        act(() => {
+            monacoRenderState.onMount?.(editor, monaco);
+        });
+        const formatAction = addAction.mock.calls
+            .map(([descriptor]) => descriptor as {id: string; run: (ed: unknown) => Promise<void>})
+            .find((descriptor) => descriptor.id === 'tabularis.formatSql');
+        expect(formatAction).toBeDefined();
+        await act(async () => {
+            await formatAction?.run(editor);
+        });
+        expect(resolveRelation).toHaveBeenCalledWith({name: 'users'});
+        expect(executeEdits).toHaveBeenCalledTimes(1);
+        expect(currentValue).toContain('[First Name]');
+        expect(currentValue).toContain('[order]');
+        expect(currentValue.trimEnd().endsWith(';')).toBe(true);
     });
 });

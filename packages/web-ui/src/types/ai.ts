@@ -83,6 +83,9 @@ export type AiToolName =
     | 'list_tables'
     | 'describe_table'
     | 'run_query'
+    | 'fetch_result_page'
+    | 'close_result'
+    | 'open_in_editor'
     | (string & {});
 
 export interface AiActivityEvent {

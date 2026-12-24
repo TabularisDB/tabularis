@@ -112,6 +112,7 @@ export interface Settings {
     /** Scroll the grid to a clicked cell that is only partly visible. Default: true. */
     scrollToClickedCell?: boolean;
     groupSidebarConnectionsByFolder?: boolean;
+    christmasMode?: boolean;
     /** What happens on double-click of a data cell: "inline" (edit in place), "sidebar" (open in row editor), "both" (inline + update sidebar). Default: "inline". */
     cellDoubleClickAction?: 'inline' | 'sidebar' | 'both';
     activeExternalDrivers?: string[];
@@ -161,6 +162,10 @@ export interface Settings {
     formatterFunctionCase?: 'upper' | 'lower' | 'preserve';
     formatterLinesBetweenQueries?: number;
     formatterDenseOperators?: boolean;
+    formatterPreset?: 'tabularis-default' | 'compact' | 'verbose';
+    formatterInsertSemicolons?: boolean;
+    formatterQualifyIdentifiers?: boolean;
+    formatterExpandStar?: boolean;
     pingInterval?: number;
     autoReconnect?: boolean;
     queryHistoryMaxEntries?: number;
@@ -246,6 +251,9 @@ export interface SettingsContextType {
             updater: (prev: Settings[K]) => Settings[K],
         ): Promise<void>;
     };
+    /** Atomically persists a partial batch of settings via a single `save_config` call,
+     * updating local state only after persistence succeeds and rejecting on failure. */
+    updateSettings: (patch: Partial<Settings>) => Promise<void>;
     isLoading: boolean;
     isLanguageReady: boolean;
     isLanguageSettled: boolean;
@@ -267,6 +275,7 @@ export const DEFAULT_SETTINGS: Settings = {
     resultGridDensity: 'comfortable',
     tabLayout: 'horizontal',
     connectionColorBar: false,
+    christmasMode: true,
     defaultSortDirection: 'asc',
     rememberTableLayout: true,
     scrollToClickedCell: true,
@@ -313,6 +322,10 @@ export const DEFAULT_SETTINGS: Settings = {
     formatterFunctionCase: 'preserve',
     formatterLinesBetweenQueries: 1,
     formatterDenseOperators: false,
+    formatterPreset: 'tabularis-default',
+    formatterInsertSemicolons: false,
+    formatterQualifyIdentifiers: false,
+    formatterExpandStar: false,
     pingInterval: 30,
     autoReconnect: false,
     queryHistoryMaxEntries: 500,

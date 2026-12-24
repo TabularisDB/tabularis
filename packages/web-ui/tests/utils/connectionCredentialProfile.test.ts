@@ -53,6 +53,18 @@ describe('connectionCredentialProfile', () => {
         ).toBe(true);
     });
 
+    it('hides the password field when IAM auto-generates tokens via AWS CLI', () => {
+        expect(
+            shouldShowDatabasePasswordField({
+                credentialProfileId: undefined,
+                credentialFieldsHidden: false,
+                passwordFieldHidden: false,
+                useIamAuth: true,
+                iamAutoGenerateToken: true,
+            }),
+        ).toBe(false);
+    });
+
     it('applies profile metadata when selecting a shared profile', () => {
         expect(
             applySelectedCredentialProfile({

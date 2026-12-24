@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Haz una pequeña donación a Tabularis por Navidad",
     "historyViewList": "Entradas",
     "historyViewInsights": "Estadísticas",
     "historyInsightsWindowFilter": "Intervalo de comparación",
@@ -937,6 +938,8 @@
     "rowEditorFollowSelection": "El editor de filas sigue la selección",
     "rowEditorFollowSelectionDesc": "Cuando la barra lateral del editor de filas está abierta, se actualiza automáticamente para mostrar la fila recién seleccionada.",
     "sidebarSection": "Barra lateral",
+    "christmasMode": "Modo navideño",
+    "christmasModeDesc": "Muestra un gorro de Papá Noel sobre el logotipo y un enlace a la página de Navidad.",
     "groupSidebarConnectionsByFolder": "Agrupar conexiones abiertas por carpeta",
     "groupSidebarConnectionsByFolderDesc": "Muestra las conexiones abiertas en la barra lateral dentro de sus carpetas en lugar de una lista plana.",
     "cellDoubleClickAction": "Acción de doble clic en celda",
@@ -1071,6 +1074,34 @@
     "formatter_linesBetweenQueriesDesc": "Número de líneas en blanco entre sentencias SQL separadas.",
     "formatter_denseOperators": "Operadores compactos",
     "formatter_denseOperatorsDesc": "Eliminar espacios alrededor de operadores (ej. a=1 en lugar de a = 1).",
+    "formatter_preset": "Estilo predefinido",
+    "formatter_presetDesc": "Aplica un estilo de formato con nombre. Cambiar las opciones individuales abajo lo sobrescribe.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Compacto",
+    "formatter_presetVerbose": "Detallado",
+    "formatter_preview": "Vista previa",
+    "formatter_postActions": "Acciones posteriores al formato",
+    "formatter_postActionsDesc": "Transformaciones opcionales aplicadas tras formatear. Todas están desactivadas de forma predeterminada.",
+    "formatter_insertSemicolons": "Insertar puntos y coma faltantes",
+    "formatter_insertSemicolonsDesc": "Agrega un punto y coma a las sentencias que aún no terminan con uno.",
+    "formatter_qualifyIdentifiers": "Calificar identificadores",
+    "formatter_qualifyIdentifiersDesc": "Anteponer el nombre de tabla o alias a las columnas sin calificar cuando haya metadatos de esquema disponibles.",
+    "formatter_expandStar": "Expandir SELECT *",
+    "formatter_expandStarDesc": "Reemplaza SELECT * por los nombres de columna explícitos cuando haya metadatos de esquema disponibles.",
+    "formatter_exportStyle": "Exportar JSON",
+    "formatter_importStyle": "Importar JSON",
+    "formatter_styleShare": "Compartir estilo",
+    "formatter_styleShareDesc": "Exporta o importa tu estilo de formato SQL como un archivo JSON local.",
+    "formatter_styleImported": "Estilo de formato SQL importado.",
+    "formatter_styleImportError": "Error al importar el estilo de formato SQL: {{error}}",
+    "formatter_styleExportError": "Error al exportar el estilo de formato SQL: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Sintaxis JSON no válida",
+    "formatter_styleImportErr_notAnObject": "El JSON de estilo debe ser un objeto",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Versión de esquema no compatible: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Ajuste preestablecido desconocido: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Objeto de opciones ausente o no válido",
+    "formatter_styleImportErr_invalidPostActions": "Objeto de acciones posteriores no válido",
+    "formatter_styleImportErr_invalidField": "Valor no válido para \"{{field}}\"",
     "autocomplete_title": "Autocompletado",
     "autocomplete_keywordCase": "Mayúsculas en palabras clave",
     "autocomplete_keywordCaseDesc": "Mayúsculas y minúsculas de las palabras clave SQL insertadas por el autocompletado.",
@@ -1939,7 +1970,14 @@
     "defaultDatabase": "Base de datos predeterminada",
     "defaultDatabaseHint": "Las nuevas pestañas de consulta usan esta base de datos. Si la quitas de la selección, la siguiente base de datos seleccionada será la predeterminada.",
     "selectDatabasesHint": "Selecciona las bases de datos que incluirá esta conexión.",
-    "loadDatabasesHint": "Pulsa Cargar bases de datos para obtener las disponibles."
+    "loadDatabasesHint": "Pulsa Cargar bases de datos para obtener las disponibles.",
+    "iamAutoGenerateToken": "Generar token automáticamente con AWS CLI",
+    "iamAutoGenerateTokenHint": "Ejecuta `aws rds generate-db-auth-token` al conectar y guarda el token solo en memoria (nunca en el llavero).",
+    "iamPromptMfa": "Solicitar código MFA / OTP al conectar",
+    "iamPromptMfaHint": "Abre un diálogo al conectar y pasa el código a AWS CLI por stdin.",
+    "iamAutoTokenActiveHint": "La contraseña se genera automáticamente mediante AWS CLI (`aws rds generate-db-auth-token`) al conectar.",
+    "iamAutoTokenActiveMfaHint": "La contraseña se genera automáticamente mediante AWS CLI al conectar (se solicitará un código MFA).",
+    "configureIamAuth": "Configurar IAM"
   },
   "sshConnections": {
     "title": "Conexiones SSH",
@@ -2502,6 +2540,7 @@
     "pageOf": "Página {{current}} de {{total}}",
     "page": "Página {{current}}",
     "loadRowCount": "Cargar conteo de filas",
+    "rowCountFailed": "No se pudieron contar las filas: {{error}}",
     "rowCount": "{{total}} filas",
     "executePrompt": "Ejecuta una consulta para ver resultados",
     "tableRunPrompt": "Pulsa Ejecutar (Ctrl/Command+F5) para cargar los datos de la tabla",
@@ -4311,6 +4350,11 @@
         "start": "Conectando a la base de datos",
         "ok": "Conexión a la base de datos establecida",
         "error": "Fallo de conexión a la base de datos"
+      },
+      "iamToken": {
+        "start": "Generando token de autenticación AWS RDS IAM",
+        "ok": "Token AWS RDS IAM listo",
+        "error": "Error al generar el token AWS RDS IAM"
       }
     },
     "title": "Registro de la prueba de conexión",
@@ -4725,5 +4769,13 @@
       "insufficientPrivilegesNotice": "Los metadatos de cadenas de bloqueo no están disponibles con los privilegios actuales.",
       "unavailableNotice": "Los metadatos de cadenas de bloqueo no están disponibles actualmente en este servidor."
     }
+  },
+  "iamMfa": {
+    "title": "Autenticación AWS MFA",
+    "description": "Introduce el código MFA / TOTP de tu app de autenticación para generar un token temporal de AWS RDS.",
+    "codeLabel": "Código MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Se envía al host de Tabularis y se pasa a AWS CLI por stdin. Nunca se guarda.",
+    "submit": "Autenticar"
   }
 }

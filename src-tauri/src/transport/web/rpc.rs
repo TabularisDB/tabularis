@@ -557,6 +557,7 @@ enum ConnectionRpcCommand {
     TestConnection,
     ListDatabases,
     OpenSavedConnection,
+    RespondIamMfaPrompt,
 }
 
 #[derive(Clone, Copy)]
@@ -1276,6 +1277,8 @@ struct ExecuteQueryRequest {
     session_id: Option<String>,
     #[serde(default)]
     manual_commit: bool,
+    #[serde(default)]
+    read_only: bool,
     database: Option<String>,
 }
 
@@ -1603,6 +1606,13 @@ struct ListDockerContainersRequest {
 struct AskpassResponseRequest {
     id: u64,
     response: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IamMfaResponseRequest {
+    id: u64,
+    code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3247,6 +3257,7 @@ impl ConnectionRpcCommand {
             "test_connection" => Self::TestConnection,
             "list_databases" => Self::ListDatabases,
             "open_saved_connection" => Self::OpenSavedConnection,
+            "respond_iam_mfa_prompt" => Self::RespondIamMfaPrompt,
             _ => return None,
         })
     }
@@ -3257,6 +3268,7 @@ impl ConnectionRpcCommand {
             | Self::CreateCredentialProfile
             | Self::UpdateCredentialProfile
             | Self::DeleteCredentialProfile => AuthorizationLevel::LocalAdmin,
+            Self::RespondIamMfaPrompt => AuthorizationLevel::Sensitive,
             _ => AuthorizationLevel::Database,
         }
     }
@@ -4137,6 +4149,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 schema: request.schema,
                 query_session_id: request.session_id,
                 manual_commit: request.manual_commit,
+                read_only: request.read_only,
                 database: request.database,
             }
         }
@@ -5257,6 +5270,13 @@ fn decode_connection_command(
             let request: ConnectionIdRequest = decode_payload(body)?;
             ConnectionCommand::OpenSavedConnection {
                 connection_id: request.connection_id,
+            }
+        }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            let request: IamMfaResponseRequest = decode_payload(body)?;
+            ConnectionCommand::RespondIamMfaPrompt {
+                id: request.id,
+                code: request.code,
             }
         }
     })

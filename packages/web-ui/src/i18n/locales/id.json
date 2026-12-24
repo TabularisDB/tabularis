@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Berikan donasi kecil untuk Tabularis di hari Natal",
     "connections": "Koneksi",
     "settings": "Pengaturan",
     "savedQueries": "Kueri Tersimpan",
@@ -910,6 +911,8 @@
     "rowEditorFollowSelection": "Editor baris mengikuti pilihan",
     "rowEditorFollowSelectionDesc": "Saat sidebar editor baris terbuka, perbarui otomatis untuk menampilkan baris yang baru dipilih.",
     "sidebarSection": "Sidebar",
+    "christmasMode": "Mode Natal",
+    "christmasModeDesc": "Tampilkan topi Santa di logo dan tautan ke halaman Natal.",
     "groupSidebarConnectionsByFolder": "Kelompokkan koneksi terbuka berdasarkan folder",
     "groupSidebarConnectionsByFolderDesc": "Tampilkan koneksi terbuka di sidebar di dalam folder koneksinya, bukan sebagai daftar datar.",
     "cellDoubleClickAction": "Aksi klik ganda sel",
@@ -1041,6 +1044,34 @@
     "formatter_linesBetweenQueriesDesc": "Jumlah baris kosong yang disisipkan di antara pernyataan SQL yang terpisah.",
     "formatter_denseOperators": "Operator Rapat",
     "formatter_denseOperatorsDesc": "Hapus spasi di sekitar operator (mis. a=1 alih-alih a = 1).",
+    "formatter_preset": "Preset Gaya",
+    "formatter_presetDesc": "Terapkan preset pemformatan bernama. Mengubah opsi individual di bawah akan menimpanya.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Ringkas",
+    "formatter_presetVerbose": "Lengkap",
+    "formatter_preview": "Pratinjau",
+    "formatter_postActions": "Tindakan Pasca-Format",
+    "formatter_postActionsDesc": "Transformasi opsional yang diterapkan setelah pemformatan. Semua tindakan nonaktif secara default.",
+    "formatter_insertSemicolons": "Sisipkan titik koma yang hilang",
+    "formatter_insertSemicolonsDesc": "Tambahkan titik koma ke pernyataan yang belum diakhiri dengannya.",
+    "formatter_qualifyIdentifiers": "Kualifikasi pengenal",
+    "formatter_qualifyIdentifiersDesc": "Awali nama kolom polos dengan nama tabel atau alias saat metadata skema tersedia.",
+    "formatter_expandStar": "Perluas SELECT *",
+    "formatter_expandStarDesc": "Ganti SELECT * dengan nama kolom eksplisit saat metadata skema tersedia.",
+    "formatter_exportStyle": "Ekspor JSON",
+    "formatter_importStyle": "Impor JSON",
+    "formatter_styleShare": "Bagikan Gaya",
+    "formatter_styleShareDesc": "Ekspor atau impor gaya pemformatan SQL Anda sebagai file JSON lokal.",
+    "formatter_styleImported": "Gaya pemformatan SQL berhasil diimpor.",
+    "formatter_styleImportError": "Gagal mengimpor gaya pemformatan SQL: {{error}}",
+    "formatter_styleExportError": "Gagal mengekspor gaya pemformatan SQL: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Sintaks JSON tidak valid",
+    "formatter_styleImportErr_notAnObject": "JSON gaya harus berupa objek",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Versi skema tidak didukung: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Preset tidak dikenal: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Objek opsi hilang atau tidak valid",
+    "formatter_styleImportErr_invalidPostActions": "Objek tindakan pasca-format tidak valid",
+    "formatter_styleImportErr_invalidField": "Nilai tidak valid untuk \"{{field}}\"",
     "autocomplete_title": "Autocomplete",
     "autocomplete_keywordCase": "Huruf kata kunci",
     "autocomplete_keywordCaseDesc": "Huruf kata kunci SQL yang disisipkan oleh autocomplete",
@@ -1896,7 +1927,14 @@
     "defaultDatabase": "Database default",
     "defaultDatabaseHint": "Tab kueri baru menggunakan database ini. Jika Anda menghapusnya dari pilihan, database terpilih berikutnya menjadi default.",
     "selectDatabasesHint": "Pilih database yang akan disertakan dalam koneksi ini.",
-    "loadDatabasesHint": "Klik Muat Database untuk mengambil database yang tersedia."
+    "loadDatabasesHint": "Klik Muat Database untuk mengambil database yang tersedia.",
+    "iamAutoGenerateToken": "Buat token otomatis melalui AWS CLI",
+    "iamAutoGenerateTokenHint": "Menjalankan `aws rds generate-db-auth-token` saat terhubung dan menyimpan token hanya di memori (tidak pernah di keychain).",
+    "iamPromptMfa": "Minta kode MFA / OTP saat terhubung",
+    "iamPromptMfaHint": "Membuka dialog saat terhubung dan meneruskan kode ke AWS CLI melalui stdin.",
+    "iamAutoTokenActiveHint": "Kata sandi dibuat otomatis melalui AWS CLI (`aws rds generate-db-auth-token`) saat terhubung.",
+    "iamAutoTokenActiveMfaHint": "Kata sandi dibuat otomatis melalui AWS CLI saat terhubung (Anda akan diminta kode MFA).",
+    "configureIamAuth": "Konfigurasi IAM"
   },
   "sshConnections": {
     "title": "Koneksi SSH",
@@ -2389,6 +2427,7 @@
     "pageOf": "Halaman {{current}} dari {{total}}",
     "page": "Halaman {{current}}",
     "loadRowCount": "Muat jumlah baris",
+    "rowCountFailed": "Tidak dapat menghitung baris: {{error}}",
     "rowCount": "{{total}} baris",
     "executePrompt": "Jalankan kueri untuk melihat hasil",
     "tableRunPrompt": "Tekan Jalankan (Ctrl/Command+F5) untuk memuat data tabel",
@@ -4262,6 +4301,11 @@
         "start": "Menghubungkan ke database",
         "ok": "Koneksi database berhasil dibuat",
         "error": "Koneksi database gagal"
+      },
+      "iamToken": {
+        "start": "Membuat token autentikasi AWS RDS IAM",
+        "ok": "Token autentikasi AWS RDS IAM siap",
+        "error": "Gagal membuat token autentikasi AWS RDS IAM"
       }
     },
     "title": "Log uji koneksi",
@@ -4678,5 +4722,13 @@
     "maxDateLabel": "Tanggal maksimum {{column}}",
     "enumValuesLabel": "Nilai enum {{column}}",
     "invalidIntegerRange": "Rentang bilangan bulat untuk kolom {{column}} tidak memuat bilangan bulat."
+  },
+  "iamMfa": {
+    "title": "Autentikasi AWS MFA",
+    "description": "Masukkan kode MFA / TOTP dari aplikasi autentikator Anda untuk membuat token autentikasi AWS RDS sementara.",
+    "codeLabel": "Kode MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Dikirim ke host Tabularis dan diteruskan ke AWS CLI melalui stdin. Tidak pernah disimpan.",
+    "submit": "Autentikasi"
   }
 }

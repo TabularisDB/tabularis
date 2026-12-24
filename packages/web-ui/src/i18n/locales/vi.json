@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Đóng góp một khoản nhỏ cho Tabularis dịp Giáng sinh",
     "connections": "Kết nối",
     "settings": "Cài đặt",
     "savedQueries": "Truy vấn đã lưu",
@@ -899,6 +900,8 @@
     "rowEditorFollowSelection": "Trình sửa dòng theo dòng đang chọn",
     "rowEditorFollowSelectionDesc": "Khi thanh bên sửa dòng đang mở, tự động cập nhật để hiện dòng vừa được chọn.",
     "sidebarSection": "Thanh bên",
+    "christmasMode": "Chế độ Giáng sinh",
+    "christmasModeDesc": "Hiển thị mũ ông già Noel trên logo và liên kết đến trang Giáng sinh.",
     "groupSidebarConnectionsByFolder": "Nhóm các kết nối đang mở theo thư mục",
     "groupSidebarConnectionsByFolderDesc": "Hiển thị các kết nối đang mở trên thanh bên theo thư mục kết nối thay vì một danh sách phẳng.",
     "cellDoubleClickAction": "Thao tác khi nhấp đúp vào ô",
@@ -1033,6 +1036,34 @@
     "formatter_linesBetweenQueriesDesc": "Số dòng trống được chèn giữa các câu lệnh SQL.",
     "formatter_denseOperators": "Toán tử liền",
     "formatter_denseOperatorsDesc": "Bỏ khoảng trắng quanh toán tử (ví dụ a=1 thay vì a = 1).",
+    "formatter_preset": "Mẫu định dạng",
+    "formatter_presetDesc": "Áp dụng mẫu định dạng có sẵn. Thay đổi từng tùy chọn bên dưới sẽ ghi đè mẫu này.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Gọn nhẹ",
+    "formatter_presetVerbose": "Chi tiết",
+    "formatter_preview": "Xem trước",
+    "formatter_postActions": "Thao tác sau định dạng",
+    "formatter_postActionsDesc": "Các biến đổi tùy chọn áp dụng sau khi định dạng. Tất cả đều tắt theo mặc định.",
+    "formatter_insertSemicolons": "Chèn dấu chấm phẩy bị thiếu",
+    "formatter_insertSemicolonsDesc": "Thêm dấu chấm phẩy vào cuối các câu lệnh chưa có dấu chấm phẩy.",
+    "formatter_qualifyIdentifiers": "Bổ sung tiền tố định danh",
+    "formatter_qualifyIdentifiersDesc": "Thêm tên bảng hoặc bí danh trước tên cột khi có siêu dữ liệu lược đồ.",
+    "formatter_expandStar": "Mở rộng SELECT *",
+    "formatter_expandStarDesc": "Thay SELECT * bằng danh sách tên cột tường minh khi có siêu dữ liệu lược đồ.",
+    "formatter_exportStyle": "Xuất JSON",
+    "formatter_importStyle": "Nhập JSON",
+    "formatter_styleShare": "Chia sẻ kiểu định dạng",
+    "formatter_styleShareDesc": "Xuất hoặc nhập kiểu định dạng SQL dưới dạng tệp JSON cục bộ.",
+    "formatter_styleImported": "Đã nhập kiểu định dạng SQL.",
+    "formatter_styleImportError": "Không thể nhập kiểu định dạng SQL: {{error}}",
+    "formatter_styleExportError": "Không thể xuất kiểu định dạng SQL: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Cú pháp JSON không hợp lệ",
+    "formatter_styleImportErr_notAnObject": "JSON kiểu định dạng phải là một đối tượng",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Phiên bản lược đồ không được hỗ trợ: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Mẫu cài sẵn không xác định: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Thiếu hoặc không hợp lệ đối tượng tùy chọn",
+    "formatter_styleImportErr_invalidPostActions": "Đối tượng thao tác sau định dạng không hợp lệ",
+    "formatter_styleImportErr_invalidField": "Giá trị không hợp lệ cho \"{{field}}\"",
     "autocomplete_title": "Tự động hoàn thành",
     "autocomplete_keywordCase": "Kiểu chữ từ khóa",
     "autocomplete_keywordCaseDesc": "Kiểu chữ của từ khóa SQL được chèn bởi tự động hoàn thành",
@@ -1887,7 +1918,14 @@
     "defaultDatabase": "Cơ sở dữ liệu mặc định",
     "defaultDatabaseHint": "Các tab truy vấn mới dùng cơ sở dữ liệu này. Nếu bạn bỏ nó khỏi danh sách chọn, cơ sở dữ liệu được chọn tiếp theo sẽ thành mặc định.",
     "selectDatabasesHint": "Chọn các cơ sở dữ liệu đưa vào kết nối này.",
-    "loadDatabasesHint": "Bấm Tải danh sách cơ sở dữ liệu để lấy các cơ sở dữ liệu hiện có."
+    "loadDatabasesHint": "Bấm Tải danh sách cơ sở dữ liệu để lấy các cơ sở dữ liệu hiện có.",
+    "iamAutoGenerateToken": "Tự động tạo token qua AWS CLI",
+    "iamAutoGenerateTokenHint": "Chạy `aws rds generate-db-auth-token` khi kết nối và chỉ giữ token trong bộ nhớ (không bao giờ lưu vào keychain).",
+    "iamPromptMfa": "Yêu cầu mã MFA / OTP khi kết nối",
+    "iamPromptMfaHint": "Mở hộp thoại khi kết nối và truyền mã của bạn tới AWS CLI qua stdin.",
+    "iamAutoTokenActiveHint": "Mật khẩu được tự động tạo qua AWS CLI (`aws rds generate-db-auth-token`) khi kết nối.",
+    "iamAutoTokenActiveMfaHint": "Mật khẩu được tự động tạo qua AWS CLI khi kết nối (bạn sẽ được yêu cầu nhập mã MFA).",
+    "configureIamAuth": "Cấu hình IAM"
   },
   "sshConnections": {
     "title": "Kết nối SSH",
@@ -2373,6 +2411,7 @@
     "page": "Trang {{current}}",
     "jumpToPage": "Bấm để nhảy tới trang",
     "loadRowCount": "Đếm số dòng",
+    "rowCountFailed": "Không thể đếm số dòng: {{error}}",
     "rowCount": "{{total}} dòng",
     "executePrompt": "Chạy một truy vấn để xem kết quả",
     "tableRunPrompt": "Bấm Chạy (Ctrl/Command+F5) để tải dữ liệu bảng",
@@ -4260,6 +4299,11 @@
         "start": "Đang kết nối tới cơ sở dữ liệu",
         "ok": "Đã kết nối tới cơ sở dữ liệu",
         "error": "Kết nối cơ sở dữ liệu thất bại"
+      },
+      "iamToken": {
+        "start": "Đang tạo token xác thực AWS RDS IAM",
+        "ok": "Token xác thực AWS RDS IAM đã sẵn sàng",
+        "error": "Không thể tạo token xác thực AWS RDS IAM"
       }
     },
     "title": "Log kiểm tra kết nối",
@@ -4651,5 +4695,13 @@
       "insufficientPrivilegesNotice": "Không thể đọc siêu dữ liệu chuỗi chặn với quyền cơ sở dữ liệu hiện tại.",
       "unavailableNotice": "Siêu dữ liệu chuỗi chặn hiện không khả dụng trên máy chủ này."
     }
+  },
+  "iamMfa": {
+    "title": "Xác thực AWS MFA",
+    "description": "Nhập mã MFA / TOTP từ ứng dụng xác thực của bạn để tạo token xác thực AWS RDS tạm thời.",
+    "codeLabel": "Mã MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Được gửi tới máy chủ Tabularis và truyền tới AWS CLI qua stdin. Không bao giờ được lưu.",
+    "submit": "Xác thực"
   }
 }

@@ -224,6 +224,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "크리스마스를 맞아 Tabularis에 작은 기부를 해 주세요",
     "connections": "연결",
     "settings": "설정",
     "savedQueries": "저장된 쿼리",
@@ -830,6 +831,8 @@
     "rowEditorFollowSelection": "행 편집기가 선택을 따라감",
     "rowEditorFollowSelectionDesc": "행 편집기 사이드바가 열려 있을 때 새로 선택한 행을 자동으로 표시합니다.",
     "sidebarSection": "사이드바",
+    "christmasMode": "크리스마스 모드",
+    "christmasModeDesc": "로고에 산타 모자를 씌우고 크리스마스 페이지 링크를 표시합니다.",
     "groupSidebarConnectionsByFolder": "열린 연결을 폴더별로 묶기",
     "groupSidebarConnectionsByFolderDesc": "사이드바에서 열린 연결을 단일 목록 대신 연결 폴더별로 표시합니다.",
     "cellDoubleClickAction": "셀 더블클릭 동작",
@@ -958,6 +961,34 @@
     "formatter_linesBetweenQueriesDesc": "SQL 문 사이에 삽입할 빈 줄 수.",
     "formatter_denseOperators": "밀집 연산자",
     "formatter_denseOperatorsDesc": "연산자 주위 공백 제거 (예: a = 1 → a=1).",
+    "formatter_preset": "스타일 프리셋",
+    "formatter_presetDesc": "이름이 지정된 포맷 프리셋을 적용합니다. 아래 개별 옵션을 변경하면 덮어씌워집니다.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "간결하게",
+    "formatter_presetVerbose": "자세하게",
+    "formatter_preview": "미리보기",
+    "formatter_postActions": "포맷 후 작업",
+    "formatter_postActionsDesc": "포맷 후 적용되는 선택적 변환입니다. 모든 작업은 기본적으로 꺼져 있습니다.",
+    "formatter_insertSemicolons": "누락된 세미콜론 삽입",
+    "formatter_insertSemicolonsDesc": "세미콜론으로 끝나지 않은 구문 끝에 세미콜론을 추가합니다.",
+    "formatter_qualifyIdentifiers": "식별자 한정",
+    "formatter_qualifyIdentifiersDesc": "스키마 메타데이터가 있을 때 일반 컬럼 이름 앞에 테이블명 또는 별칭을 붙입니다.",
+    "formatter_expandStar": "SELECT * 확장",
+    "formatter_expandStarDesc": "스키마 메타데이터가 있을 때 SELECT * 를 명시적인 컬럼 목록으로 바꿉니다.",
+    "formatter_exportStyle": "JSON 내보내기",
+    "formatter_importStyle": "JSON 가져오기",
+    "formatter_styleShare": "스타일 공유",
+    "formatter_styleShareDesc": "SQL 포맷 스타일을 로컬 JSON 파일로 내보내거나 가져옵니다.",
+    "formatter_styleImported": "SQL 포맷 스타일을 가져왔습니다.",
+    "formatter_styleImportError": "SQL 포맷 스타일 가져오기에 실패했습니다: {{error}}",
+    "formatter_styleExportError": "SQL 포맷 스타일 내보내기에 실패했습니다: {{error}}",
+    "formatter_styleImportErr_invalidJson": "유효하지 않은 JSON 구문입니다",
+    "formatter_styleImportErr_notAnObject": "스타일 JSON은 객체여야 합니다",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "지원되지 않는 스키마 버전: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "알 수 없는 프리셋: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "옵션 객체가 누락되었거나 유효하지 않습니다",
+    "formatter_styleImportErr_invalidPostActions": "후처리 작업 객체가 유효하지 않습니다",
+    "formatter_styleImportErr_invalidField": "\"{{field}}\" 값이 유효하지 않습니다",
     "autocomplete_title": "자동완성",
     "autocomplete_keywordCase": "키워드 대소문자",
     "autocomplete_keywordCaseDesc": "자동완성으로 삽입되는 SQL 키워드의 대소문자.",
@@ -1782,7 +1813,14 @@
     "defaultDatabase": "기본 데이터베이스",
     "defaultDatabaseHint": "새 쿼리 탭은 이 데이터베이스를 사용합니다. 선택에서 제거하면 다음으로 선택된 데이터베이스가 기본값이 됩니다.",
     "selectDatabasesHint": "이 연결에 포함할 데이터베이스를 선택하세요.",
-    "loadDatabasesHint": "데이터베이스 불러오기를 클릭하여 사용 가능한 데이터베이스를 가져오세요."
+    "loadDatabasesHint": "데이터베이스 불러오기를 클릭하여 사용 가능한 데이터베이스를 가져오세요.",
+    "iamAutoGenerateToken": "AWS CLI로 토큰 자동 생성",
+    "iamAutoGenerateTokenHint": "연결 시 `aws rds generate-db-auth-token`을 실행하고 토큰을 메모리에만 보관합니다(키체인에 저장되지 않음).",
+    "iamPromptMfa": "연결 시 MFA / OTP 코드 요청",
+    "iamPromptMfaHint": "연결 시 프롬프트를 열고 입력한 코드를 stdin으로 AWS CLI에 전달합니다.",
+    "iamAutoTokenActiveHint": "비밀번호는 연결 시 AWS CLI(`aws rds generate-db-auth-token`)로 자동 생성됩니다.",
+    "iamAutoTokenActiveMfaHint": "비밀번호는 연결 시 AWS CLI로 자동 생성됩니다(MFA 코드 입력이 요청됩니다).",
+    "configureIamAuth": "IAM 설정"
   },
   "sshConnections": {
     "title": "SSH 연결",
@@ -2280,6 +2318,7 @@
     "pageOf": "{{total}}페이지 중 {{current}}",
     "page": "{{current}}페이지",
     "loadRowCount": "행 개수 불러오기",
+    "rowCountFailed": "행 개수를 셀 수 없습니다: {{error}}",
     "rowCount": "{{total}}행",
     "executePrompt": "쿼리를 실행하여 결과를 확인하세요",
     "tableRunPrompt": "Run(Ctrl/Cmd+F5)을 눌러 테이블 데이터를 불러오세요",
@@ -4116,6 +4155,11 @@
         "start": "데이터베이스에 연결 중",
         "ok": "데이터베이스 연결이 설정되었습니다",
         "error": "데이터베이스 연결 실패"
+      },
+      "iamToken": {
+        "start": "AWS RDS IAM 인증 토큰 생성 중",
+        "ok": "AWS RDS IAM 인증 토큰 준비 완료",
+        "error": "AWS RDS IAM 인증 토큰 생성 실패"
       }
     },
     "title": "연결 테스트 로그",
@@ -4529,5 +4573,13 @@
       "insufficientPrivilegesNotice": "현재 데이터베이스 권한으로는 차단 체인 메타데이터를 조회할 수 없습니다.",
       "unavailableNotice": "이 서버에서는 현재 차단 체인 메타데이터를 사용할 수 없습니다."
     }
+  },
+  "iamMfa": {
+    "title": "AWS MFA 인증",
+    "description": "임시 AWS RDS 인증 토큰을 생성하려면 인증 앱의 MFA / TOTP 코드를 입력하세요.",
+    "codeLabel": "MFA / OTP 코드",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Tabularis 호스트로 전송되어 stdin을 통해 AWS CLI에 전달됩니다. 저장되지 않습니다.",
+    "submit": "인증"
   }
 }
