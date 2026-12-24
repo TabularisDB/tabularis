@@ -740,6 +740,10 @@ pub struct TableColumn {
     pub is_auto_increment: bool,
     #[serde(default)]
     pub is_generated: bool,
+    /// Left out of `SELECT *` (MySQL and MariaDB `INVISIBLE` columns), so
+    /// the editor never expands `*` into it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_invisible: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -38,10 +38,11 @@ use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
-    mysql_default_sql, mysql_on_update, mysql_reports_hex_binary_defaults, mysql_row_max_length,
-    mysql_row_str, mysql_row_str_opt, mysql_server_flags, mysql_spatial_column_type,
-    mysql_spatial_srs_ids, mysql_spatial_srs_lookup, mysql_string_literal,
-    mysql_supports_srs_lookup, qualified_name, sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
+    mysql_default_sql, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
+    mysql_row_max_length, mysql_row_str, mysql_row_str_opt, mysql_server_flags,
+    mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
+    sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
 use row_identity::get_where_column_types;
 use sqlx::{Column, Row};
@@ -565,6 +566,7 @@ pub async fn get_columns(
                 is_nullable: null_str == "YES",
                 is_auto_increment,
                 is_generated: false,
+                is_invisible: mysql_is_invisible(&extra),
                 default_value,
                 character_maximum_length,
                 numeric_precision,
@@ -722,6 +724,7 @@ pub async fn get_all_columns_batch(
             is_nullable: null_str == "YES",
             is_auto_increment,
             is_generated: false,
+            is_invisible: mysql_is_invisible(&extra),
             default_value,
             character_maximum_length,
             numeric_precision,
@@ -1598,6 +1601,7 @@ pub async fn get_view_columns(
                 is_nullable: null_str == "YES",
                 is_auto_increment,
                 is_generated: false,
+                is_invisible: false,
                 default_value,
                 character_maximum_length,
                 numeric_precision,

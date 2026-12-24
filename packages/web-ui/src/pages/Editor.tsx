@@ -6650,8 +6650,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     database,
                     0,
                 );
+                const invisible = cols.filter((c) => c.isInvisible).map((c) => c.label);
                 return cols.length > 0
-                    ? {status: 'found', columns: cols.map((c) => c.label)}
+                    ? {
+                          status: 'found',
+                          columns: cols.map((c) => c.label),
+                          ...(invisible.length > 0 ? {invisible} : {}),
+                      }
                     : {status: 'unknown'};
             },
         };

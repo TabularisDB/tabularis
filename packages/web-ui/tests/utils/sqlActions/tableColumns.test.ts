@@ -23,6 +23,20 @@ describe('tableColumns', () => {
             expect(Object.getPrototypeOf(tableColumns)).toBe(Object.prototype);
         });
 
+        it('leaves out invisible columns only when asked for the columns of *', async () => {
+            const resolve: RelationResolver = async () => ({
+                status: 'found',
+                columns: ['id', 'secret'],
+                invisible: ['secret'],
+            });
+            await expect(loadTableColumns(resolve, [{name: 'users'}])).resolves.toEqual({
+                users: ['id', 'secret'],
+            });
+            await expect(
+                loadTableColumns(resolve, [{name: 'users'}], {starColumns: true}),
+            ).resolves.toEqual({users: ['id']});
+        });
+
         it('leaves out unknown, empty and failing tables', async () => {
             const resolve: RelationResolver = async ({name}) => {
                 if (name === 'broken') throw new Error('offline');

@@ -181,6 +181,19 @@ describe('sqlEditorActions', () => {
             expect(switching.state.text).toBe('SELECT * FROM users');
         });
 
+        it('never expands * into columns that SELECT * leaves out', async () => {
+            const {editor, state} = createEditor('SELECT * FROM users');
+            await expandWildcardsInEditor(editor, 'mysql', () => ({
+                contextKey: 'a',
+                resolveRelation: async () => ({
+                    status: 'found',
+                    columns: ['id', 'secret', 'email'],
+                    invisible: ['secret'],
+                }),
+            }));
+            expect(state.text).toBe('SELECT id, email FROM users');
+        });
+
         it('drops the result when the model is disposed while loading', async () => {
             const {editor, state, steps} = createEditor('SELECT * FROM users');
             const resolveRelation = async () => {

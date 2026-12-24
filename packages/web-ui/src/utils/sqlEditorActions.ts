@@ -105,6 +105,7 @@ export async function expandWildcardsInEditor(
     const tableColumns = await loadTableColumns(
         metadata.resolveRelation,
         tables.slice(0, MAX_EXPAND_TABLES),
+        {starColumns: true},
     );
     const stale =
         model.isDisposed() ||
