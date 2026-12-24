@@ -29,6 +29,14 @@ fn parse_text_connection_id(value: &str) -> Result<u64, String> {
 /// the second connection that sends it may take.
 pub(super) const CANCEL_GRACE: Duration = Duration::from_secs(5);
 
+/// Starts the error of a statement the timeout stopped.
+const STOPPED_PREFIX: &str = "Query stopped after ";
+
+/// Whether `error` is the timeout stopping a statement.
+pub(super) fn is_stopped(error: &str) -> bool {
+    error.starts_with(STOPPED_PREFIX)
+}
+
 /// A pooled connection a run is using, with the server's id for it.
 ///
 /// Call [`Self::release`] once the run is done to return the connection to
@@ -117,7 +125,7 @@ pub(super) async fn within_query_timeout<T>(
     }
     killer.kill_query().await;
     let stopped = format!(
-        "Query stopped after {} s by the connection's query timeout",
+        "{STOPPED_PREFIX}{} s by the connection's query timeout",
         timeout.as_secs()
     );
     match tokio::time::timeout(CANCEL_GRACE, run).await {
