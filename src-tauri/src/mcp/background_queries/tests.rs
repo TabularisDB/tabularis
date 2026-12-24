@@ -304,6 +304,43 @@ async fn a_small_result_has_a_handle_too() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn background_results_do_not_push_out_others() {
+    if !isolated("background_results_do_not_push_out_others").await {
+        return;
+    }
+    SlowPlugin::register(false).await;
+    let paged = json!({
+        "connection_id": "reports", "query": "SELECT * FROM report", "page_size": 10
+    });
+    let paged = call("run_query", paged).await.unwrap();
+
+    // More than `run_query` results have room for.
+    let mut jobs = Vec::new();
+    for _ in 0..9 {
+        let started = job(&start(json!({})).await.unwrap());
+        assert_eq!(ended(&started).await["state"], "completed");
+        jobs.push(started);
+    }
+
+    let second = json!({ "handle": paged["handle"], "page": 2 });
+    let second = call(result_pages::FETCH_TOOL, second).await.unwrap();
+    assert_eq!(second["rows"].as_array().unwrap().len(), 10);
+    let first = status(&jobs[0]).await;
+    assert!(first["rows"].is_array(), "{first}");
+
+    // Their handles work like any other.
+    let page = json!({ "handle": first["handle"], "page": 1 });
+    let page = call(result_pages::FETCH_TOOL, page).await.unwrap();
+    assert_eq!(page["rows"], first["rows"]);
+    let handle = json!({ "handle": first["handle"] });
+    call(result_pages::CLOSE_TOOL, handle.clone())
+        .await
+        .unwrap();
+    let error = call(result_pages::CLOSE_TOOL, handle).await.unwrap_err();
+    assert!(error.starts_with("This result was closed"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_query_cancelled_while_it_waits_for_approval_never_runs() {
     if !isolated("a_query_cancelled_while_it_waits_for_approval_never_runs").await {
         return;

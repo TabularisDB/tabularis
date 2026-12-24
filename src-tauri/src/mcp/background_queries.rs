@@ -36,7 +36,7 @@ pub(super) const CANCEL_TOOL: &str = "cancel_query";
 
 const READS_ONLY: &str = "start_query only runs read queries. Use run_query for this statement.";
 
-const LIMITS: JobLimits = JobLimits {
+pub(super) const LIMITS: JobLimits = JobLimits {
     active: 4,
     ended: 64,
     lifetime: Duration::from_secs(15 * 60),
