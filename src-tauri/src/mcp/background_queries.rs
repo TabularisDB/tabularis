@@ -10,11 +10,9 @@
 use super::approval::QueryApproval;
 use super::output::ToolOutputFormat;
 use super::protocol::{JsonRpcError, Tool};
+use super::query_call::{approve_query, prepare_query, ActivityLog, PreparedQuery, QueryCall};
 use super::result_pages::{self, invalid_params, PageReply, Paging, Source};
-use super::{
-    approve_query, output_format_schema, prepare_query, tool_result, ActivityLog, CallAudit,
-    PreparedQuery, QueryCall,
-};
+use super::{output_format_schema, tool_result, CallAudit};
 use crate::application::query_jobs::{
     JobLimits, JobState, JobTicket, JobView, QueryJobs, StartRefused,
 };
