@@ -387,6 +387,7 @@ describe('tableToolbar utils', () => {
 
         it('leaves text the browser can paste as it is', () => {
             expect(flattenPastedFilter('id > 5\nAND id < 9', 'mysql')).toBeNull();
+            expect(flattenPastedFilter('id > 5 -- note', 'mysql')).toBeNull();
             expect(flattenPastedFilter('id > 5 /* a\nb */ AND id < 9', 'mysql')).toBeNull();
         });
 
@@ -426,7 +427,6 @@ describe('tableToolbar utils', () => {
 
         it('leaves a space for a line comment that ends the paste', () => {
             // The caret sits before `AND active = 1`, which the paste must not hide.
-            expect(flattenPastedFilter('id > 5 -- note', 'mysql')).toBe('id > 5 ');
             expect(flattenPastedFilter('id > 5\nAND id < 9 -- note', 'mysql')).toBe(
                 'id > 5 AND id < 9 ',
             );

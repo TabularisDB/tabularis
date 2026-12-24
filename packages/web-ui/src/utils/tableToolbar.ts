@@ -249,13 +249,15 @@ function pastedLineComments(text: string, before: string, rules: DialectOptions)
  * the paste or after the caret. `before` is the text before the caret, read
  * with the paste as one text: the line comments that start in the paste are
  * dropped, then each line break becomes one space, as a native paste does.
- * Null when the paste has no line comment, so the browser pastes it as it is.
+ * Null when the paste has no line break or no line comment, so the browser
+ * pastes it as it is.
  */
 export function flattenPastedFilter(
     text: string,
     driver?: string | PluginManifest | DriverCapabilities | null,
     before = '',
 ): string | null {
+    if (!/[\r\n]/.test(text)) return null;
     const comments = pastedLineComments(text, before, pastedFilterRules(driver));
     if (comments.length === 0) return null;
     return dropLineComments(text, comments).replace(/\r\n|[\r\n]/g, ' ');
