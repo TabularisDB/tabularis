@@ -181,6 +181,32 @@ export function parseEnumValues(typeString: string): string[] {
     return values;
 }
 
+/**
+ * The values typed in the Enum input, split on commas. A comma inside a JSON
+ * object or array, such as `{"a":1,"b":2}`, stays in its value.
+ */
+export function splitEnumDraft(draft: string): string[] {
+    const values: string[] = [];
+    let depth = 0;
+    let inString = false;
+    let start = 0;
+    for (let i = 0; i < draft.length; i += 1) {
+        const ch = draft[i];
+        if (inString) {
+            if (ch === '\\') i += 1;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = depth > 0;
+        else if (ch === '{' || ch === '[') depth += 1;
+        else if ((ch === '}' || ch === ']') && depth > 0) depth -= 1;
+        else if (ch === ',' && depth === 0) {
+            values.push(draft.slice(start, i));
+            start = i + 1;
+        }
+    }
+    values.push(draft.slice(start));
+    return values.map((v) => v.trim()).filter(Boolean);
+}
+
 function inferKindFromTypeAndName(
     col: TableColumn,
     enumValues: string[],

@@ -8,6 +8,7 @@ import {
     generateTestRows,
     groupForeignKeys,
     parseEnumValues,
+    splitEnumDraft,
     suggestColumnGenerator,
     transactionStatementsForDriver,
 } from '@/utils/testRowGenerator';
@@ -92,6 +93,21 @@ describe('testRowGenerator', () => {
             'closed',
         ]);
         expect(parseEnumValues('varchar(255)')).toEqual([]);
+    });
+
+    it('splits Enum input on commas outside JSON objects and arrays', () => {
+        expect(splitEnumDraft(' a, b,,c ')).toEqual(['a', 'b', 'c']);
+        expect(splitEnumDraft('{"a":1,"b":2}, [1,[2,3]], x')).toEqual([
+            '{"a":1,"b":2}',
+            '[1,[2,3]]',
+            'x',
+        ]);
+        expect(splitEnumDraft('{"k":"},{"}, "plain, text"')).toEqual([
+            '{"k":"},{"}',
+            '"plain',
+            'text"',
+        ]);
+        expect(splitEnumDraft('{"k":"a\\"b,c"}')).toEqual(['{"k":"a\\"b,c"}']);
     });
 
     it('suggests generators from schema types, column names and foreign keys, skipping identity/generated', () => {
