@@ -112,6 +112,46 @@ describe('testRowGenerator', () => {
         expect(byName.org_id.foreignKey?.values).toEqual([10, 20, 30]);
     });
 
+    it('keeps suggested number ranges inside small integer and decimal columns', () => {
+        const suggest = (column: Partial<TableColumn>) =>
+            suggestColumnGenerator({
+                name: 'n',
+                data_type: 'int',
+                is_pk: false,
+                is_nullable: false,
+                is_auto_increment: false,
+                ...column,
+            });
+
+        expect(suggest({data_type: 'tinyint', full_type: 'tinyint(4)'}).intMax).toBe(127);
+        expect(suggest({data_type: 'tinyint', full_type: 'tinyint(3) unsigned'}).intMax).toBe(255);
+        expect(suggest({data_type: 'int', full_type: 'int(11)'}).intMax).toBe(10000);
+
+        const rating = suggest({data_type: 'decimal', numeric_precision: 3, numeric_scale: 2});
+        expect(rating.floatMax).toBe(9.99);
+        expect(
+            suggest({data_type: 'decimal', numeric_precision: 5, numeric_scale: 2}).floatMax,
+        ).toBe(999.99);
+        expect(
+            suggest({data_type: 'decimal', numeric_precision: 10, numeric_scale: 2}).floatMax,
+        ).toBe(1000);
+        expect(suggest({data_type: 'double'}).floatMax).toBe(1000);
+
+        const status = suggest({data_type: 'tinyint', full_type: 'tinyint(4)'});
+        const rows = generateTestRows({
+            columns: [
+                {...status, columnName: 'status'},
+                {...rating, columnName: 'rating'},
+            ],
+            rowCount: 200,
+            seed: 'ranges',
+        });
+        for (const row of rows) {
+            expect(row.status).toBeLessThanOrEqual(127);
+            expect(row.rating).toBeLessThanOrEqual(9.99);
+        }
+    });
+
     it('generates reproducible rows with a seed and samples foreign key values only from parent values', () => {
         const configs = SAMPLE_COLUMNS.map((col) =>
             suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [101, 202]}),

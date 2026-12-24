@@ -11,6 +11,7 @@ import {resolveTypeModifiers} from './columnType';
 import {quoteIdentifier, quoteIdentifierWith, quoteTableRef} from './identifiers';
 import {toUniqueBindParamNames} from './queryParameters';
 import type {TableQueryTab} from './tableQueryTemplates';
+import {hasUnknownSrid} from './wkt';
 
 export type {ForeignKey, Index, DatabaseDriver};
 
@@ -22,10 +23,16 @@ export interface TableColumn {
     is_auto_increment: boolean;
     is_generated?: boolean;
     default_value: string | null;
+    /** The default as SQL; MySQL reports `default_value` raw (`active`, not `'active'`). */
+    default_sql?: string | null;
     character_maximum_length?: number;
     numeric_precision?: number;
     numeric_scale?: number;
     comment?: string | null;
+    /** Declared type with its modifiers (`datetime(3)`, `int unsigned`). */
+    full_type?: string | null;
+    /** `ON UPDATE` expression (MySQL `CURRENT_TIMESTAMP(3)`). */
+    on_update?: string | null;
 }
 
 interface ResolvedSqlCapabilities {
@@ -34,6 +41,8 @@ interface ResolvedSqlCapabilities {
     serial_type: string;
     inline_pk: boolean;
     comment_syntax: 'mysql' | 'comment-on' | 'none';
+    /** MySQL column syntax: the full type and `ON UPDATE` are restated. */
+    mysql_columns: boolean;
 }
 
 /**
@@ -55,6 +64,7 @@ function resolveSqlCapabilities(
                     : driver.sql_dialect === 'postgres' || driver.sql_dialect === 'oracle'
                       ? 'comment-on'
                       : 'none',
+            mysql_columns: driver.sql_dialect === 'mysql',
         };
     }
     // Legacy string driver IDs
@@ -67,6 +77,7 @@ function resolveSqlCapabilities(
                 serial_type: '',
                 inline_pk: false,
                 comment_syntax: 'mysql',
+                mysql_columns: true,
             };
         case 'postgres':
         case 'postgresql':
@@ -76,6 +87,7 @@ function resolveSqlCapabilities(
                 serial_type: 'SERIAL',
                 inline_pk: false,
                 comment_syntax: 'comment-on',
+                mysql_columns: false,
             };
         case 'sqlite':
             return {
@@ -84,6 +96,7 @@ function resolveSqlCapabilities(
                 serial_type: '',
                 inline_pk: true,
                 comment_syntax: 'none',
+                mysql_columns: false,
             };
         default:
             return {
@@ -92,6 +105,7 @@ function resolveSqlCapabilities(
                 serial_type: '',
                 inline_pk: false,
                 comment_syntax: 'none',
+                mysql_columns: false,
             };
     }
 }
@@ -152,6 +166,31 @@ function resolveSerialType(serialType: string, dataType: string | undefined): st
     return serialType;
 }
 
+/**
+ * The column type for CREATE TABLE. MySQL's full type keeps what the bare name
+ * drops: length, fractional seconds, UNSIGNED, ZEROFILL and the SRID.
+ */
+function columnTypeSql(column: TableColumn, caps: ResolvedSqlCapabilities): string {
+    const fullType = column.full_type?.trim();
+    // `point SRID unknown` is a marker, not a type: keep the bare type.
+    if (caps.mysql_columns && fullType && !hasUnknownSrid(fullType)) return fullType;
+    return resolveTypeModifiers(column);
+}
+
+/**
+ * The nullability clause. A bare MySQL TIMESTAMP is NOT NULL when
+ * `explicit_defaults_for_timestamp` is off (5.7's default), so say NULL.
+ */
+function nullabilitySql(column: TableColumn, caps: ResolvedSqlCapabilities): string {
+    if (!column.is_nullable) return ' NOT NULL';
+    return caps.mysql_columns && column.data_type.toLowerCase() === 'timestamp' ? ' NULL' : '';
+}
+
+/** MySQL's `ON UPDATE CURRENT_TIMESTAMP[(n)]`, which follows the default. */
+function onUpdateClause(column: TableColumn, caps: ResolvedSqlCapabilities): string {
+    return caps.mysql_columns && column.on_update ? ` ON UPDATE ${column.on_update}` : '';
+}
+
 export function generateColumnDefinition(
     column: TableColumn,
     driver: DriverCapabilities | DatabaseDriver,
@@ -185,15 +224,14 @@ export function generateColumnDefinition(
         }
     }
 
-    let def = `  ${quoteIdentifierWith(column.name, q)} ${resolveTypeModifiers(column)}`;
+    let def = `  ${quoteIdentifierWith(column.name, q)} ${columnTypeSql(column, caps)}`;
+    def += nullabilitySql(column, caps);
 
-    if (!column.is_nullable) {
-        def += ' NOT NULL';
+    const defaultValue = column.default_sql ?? column.default_value;
+    if (defaultValue !== null && defaultValue !== undefined) {
+        def += ` DEFAULT ${defaultValue}`;
     }
-
-    if (column.default_value !== null && column.default_value !== undefined) {
-        def += ` DEFAULT ${column.default_value}`;
-    }
+    def += onUpdateClause(column, caps);
 
     if (column.is_auto_increment && caps.auto_increment_keyword) {
         // Keyword append style (e.g. MySQL AUTO_INCREMENT)

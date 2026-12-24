@@ -17,6 +17,10 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use pipe::OutputPipe;
+
+mod pipe;
+
 pub(crate) type SharedChild = Arc<Mutex<Child>>;
 
 /// How to stop one helper: a plain kill, or a process-tree kill for SSM.
@@ -161,49 +165,42 @@ pub(crate) fn output_within(command: &mut Command, limit: Duration) -> io::Resul
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let read_all = |pipe: Option<Box<dyn io::Read + Send>>| {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut buffer = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut buffer);
-            }
-            let _ = sender.send(buffer);
-        });
-        receiver
-    };
-    let stdout = read_all(child.stdout.take().map(|p| Box::new(p) as _));
-    let stderr = read_all(child.stderr.take().map(|p| Box::new(p) as _));
+    // Short while output keeps coming, since a pipe only holds some 64 KiB.
+    const MIN_PAUSE: Duration = Duration::from_millis(1);
+    const MAX_PAUSE: Duration = Duration::from_millis(20);
+    let mut stdout = OutputPipe::new(child.stdout.take());
+    let mut stderr = OutputPipe::new(child.stderr.take());
     let deadline = Instant::now() + limit;
-    let timed_out = || {
-        io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!("no answer within {}s", limit.as_secs()),
-        )
-    };
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+    let mut pause = MIN_PAUSE;
+    loop {
+        // Asked before reading: once it has exited, what it printed is
+        // already in the pipes.
+        let exited = child.try_wait()?;
+        let read = stdout.read_waiting() | stderr.read_waiting();
+        // A background process the command left behind can hold its pipes open
+        // past its exit; the deadline covers reading them too.
+        if let Some(status) = exited.filter(|_| stdout.ended() && stderr.ended()) {
+            return Ok(Output {
+                status,
+                stdout: stdout.into_output(),
+                stderr: stderr.into_output(),
+            });
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(timed_out());
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("no answer within {}s", limit.as_secs()),
+            ));
         }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    // A background process the command left behind can hold its pipes open
-    // past its exit; the deadline covers reading them too.
-    let collect = |receiver: std::sync::mpsc::Receiver<Vec<u8>>| {
-        receiver
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| timed_out())
-    };
-    Ok(Output {
-        status,
-        stdout: collect(stdout)?,
-        stderr: collect(stderr)?,
-    })
+        if read {
+            pause = MIN_PAUSE;
+        } else {
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(MAX_PAUSE);
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

@@ -125,6 +125,8 @@ const SAMPLE_WORDS = [
 ];
 const DEFAULT_DATE_MIN = '2020-01-01';
 const DEFAULT_DATE_MAX = '2026-12-31';
+const DEFAULT_INT_MAX = 10000;
+const DEFAULT_FLOAT_MAX = 1000;
 
 /** Resolves the declared SQL dialect for a built-in driver string or plugin capabilities. */
 export function resolveDeclaredDialect(driver: DriverRef): Dialect {
@@ -243,6 +245,19 @@ function inferKindFromTypeAndName(
     return 'text';
 }
 
+/** The default integer maximum, lowered to what a TINYINT holds (127, or 255 unsigned). */
+function suggestedIntMax(col: TableColumn): number {
+    if (col.data_type.toLowerCase() !== 'tinyint') return DEFAULT_INT_MAX;
+    return /\bunsigned\b/i.test(col.full_type ?? '') ? 255 : 127;
+}
+
+/** The default decimal maximum, lowered to the largest value a DECIMAL(p,s) holds (9.99 for 3,2). */
+function suggestedFloatMax(col: TableColumn): number {
+    const {numeric_precision: precision, numeric_scale: scale} = col;
+    if (typeof precision !== 'number' || typeof scale !== 'number') return DEFAULT_FLOAT_MAX;
+    return Math.min(DEFAULT_FLOAT_MAX, 10 ** (precision - scale) - 10 ** -scale);
+}
+
 /** Groups single or composite foreign keys sharing the same constraint name/table. */
 export function groupForeignKeys(foreignKeys: readonly ForeignKey[]): ForeignKeyGroup[] {
     const groups = new Map<string, ForeignKeyGroup>();
@@ -317,9 +332,9 @@ export function suggestColumnGenerator(
         kind,
         nullRatio: col.is_nullable && !isSkippedBySchema ? 10 : 0,
         intMin: 1,
-        intMax: 10000,
+        intMax: suggestedIntMax(col),
         floatMin: 0,
-        floatMax: 1000,
+        floatMax: suggestedFloatMax(col),
         floatDecimals: col.numeric_scale ?? 2,
         dateMin: DEFAULT_DATE_MIN,
         dateMax: DEFAULT_DATE_MAX,
