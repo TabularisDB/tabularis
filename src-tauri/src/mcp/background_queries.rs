@@ -92,7 +92,8 @@ pub(super) async fn tool_start_query(
     let ticket = jobs()
         .start(query.source.clone(), needs_approval)
         .map_err(refused)?;
-    let reply = StatusReply::new(ticket.id(), &ticket.view());
+    let view = ticket.view().ok_or_else(unknown_job)?;
+    let reply = StatusReply::new(ticket.id(), &view);
 
     // From here on the job writes the entry for this call, when it ends.
     let job = Job {
