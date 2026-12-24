@@ -209,6 +209,22 @@ describe('expandWildcards', () => {
             }
         });
 
+        it('reads ClickHouse FINAL, SAMPLE and PREWHERE as keywords, not aliases', () => {
+            const expand = (sql: string) => expandWildcards(sql, {tableColumns: COLUMNS});
+            expect(expand('SELECT * FROM users FINAL')).toBe('SELECT id, email FROM users FINAL');
+            expect(expand('SELECT * FROM users PREWHERE id = 1')).toBe(
+                'SELECT id, email FROM users PREWHERE id = 1',
+            );
+            // `final` is also a valid alias elsewhere, so no qualifier is guessed.
+            const joined = 'SELECT * FROM users FINAL JOIN orders ON 1 = 1';
+            expect(expand(joined)).toBe(joined);
+            expect(expand('SELECT users.* FROM users FINAL JOIN orders ON 1 = 1')).toBe(
+                'SELECT users.id, users.email FROM users FINAL JOIN orders ON 1 = 1',
+            );
+            const sampled = 'SELECT * FROM users SAMPLE 1/10 OFFSET 1/2 JOIN orders ON 1 = 1';
+            expect(expand(sampled)).toBe(sampled);
+        });
+
         it('leaves * alone over MATERIALIZED CTEs and CTEs with a comment before the body', () => {
             const unchanged = [
                 'WITH users AS MATERIALIZED (SELECT 1 AS n) SELECT * FROM users',

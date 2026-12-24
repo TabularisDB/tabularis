@@ -81,6 +81,7 @@ const CLAUSE_END_WORDS = new Set([
     'RETURNING',
     'INTO',
     'QUALIFY',
+    'PREWHERE',
     'START',
     'CONNECT',
     'LOCK',
@@ -107,6 +108,8 @@ const NON_ALIAS_WORDS = new Set([
     ...CLAUSE_END_WORDS,
     ...JOIN_WORDS,
     'FOR',
+    'FINAL',
+    'SAMPLE',
     'ON',
     'USING',
     'LATERAL',
@@ -245,6 +248,7 @@ function readFromClause(
     const depth = tokens[fromIdx].depth;
     const sources: WildcardSource[] = [];
     let partial = false;
+    let sawFinal = false;
     let k = fromIdx + 1;
     while (k < tokens.length && !endsClause(tokens, k, depth)) {
         const read = readSource(tokens, k, names);
@@ -254,8 +258,10 @@ function readFromClause(
         // Skip join conditions and hints up to the next `,` or `JOIN`.
         while (k < tokens.length && !endsClause(tokens, k, depth)) {
             const token = tokens[k];
-            // `USE INDEX FOR JOIN (…)` and `FOR SYSTEM_TIME` hints can hide a later join.
-            if (token.depth === depth && isWord(token, 'FOR')) partial = true;
+            // `USE INDEX FOR JOIN (…)`, `FOR SYSTEM_TIME`, `SAMPLE` hints can hide a later join.
+            if (token.depth === depth && isWord(token, 'FOR', 'SAMPLE')) partial = true;
+            // `FINAL` is a ClickHouse modifier, or an alias elsewhere.
+            if (token.depth === depth && isWord(token, 'FINAL')) sawFinal = true;
             if (token.depth === depth && isSymbol(token, ',')) {
                 k += 1;
                 break;
@@ -276,7 +282,8 @@ function readFromClause(
             k += 1;
         }
     }
-    return {sources, partial};
+    // Either reading of `FINAL` is safe while no qualifier is written.
+    return {sources, partial: partial || (sawFinal && sources.length > 1)};
 }
 
 /** Every `SELECT` of one statement that has `*` items, with its `FROM` sources. */
