@@ -82,16 +82,21 @@ fn json_kind(value: &Value) -> &'static str {
 /// `QueryResult` has no such field, while its own `rows`/`columns` live one
 /// level down under `result`. A non-bool flag reads as `false`, as in
 /// [`parse_batch_response`].
-fn parse_query_response(value: Value) -> Result<(QueryResult, bool), String> {
-    if let Some(object) = value.as_object() {
-        if let (Some(result), Some(flag)) = (object.get("result"), object.get("in_transaction")) {
-            let parsed: QueryResult =
-                serde_json::from_value(result.clone()).map_err(|e| e.to_string())?;
-            return Ok((parsed, flag.as_bool().unwrap_or(false)));
-        }
-    }
-    let parsed: QueryResult = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    Ok((parsed, false))
+///
+/// The result is moved out of the reply, not cloned, so a large result set
+/// is never held twice while it is decoded.
+fn parse_query_response(mut value: Value) -> Result<(QueryResult, bool), String> {
+    let wrapper_flag = value
+        .as_object()
+        .filter(|object| object.contains_key("result"))
+        .and_then(|object| object.get("in_transaction"))
+        .map(|flag| flag.as_bool().unwrap_or(false));
+    let (result, in_transaction) = match wrapper_flag {
+        Some(in_transaction) => (value["result"].take(), in_transaction),
+        None => (value, false),
+    };
+    let parsed: QueryResult = serde_json::from_value(result).map_err(|e| e.to_string())?;
+    Ok((parsed, in_transaction))
 }
 
 /// Read a `classify_query` response: `{ "kind": "select" | "write" | "ddl" |
@@ -187,21 +192,20 @@ fn check_manual_commit_reply(
 /// carrying the same array plus whether the session is still inside an
 /// explicit transaction. Both stay valid permanently so the two repos can
 /// be updated in either order.
-fn parse_batch_response(value: Value) -> Result<(Vec<BatchStatementResult>, bool), String> {
-    if let Some(object) = value.as_object() {
-        if let Some(results) = object.get("results") {
-            let statements: Vec<BatchStatementResult> =
-                serde_json::from_value(results.clone()).map_err(|e| e.to_string())?;
-            let in_transaction = object
+fn parse_batch_response(mut value: Value) -> Result<(Vec<BatchStatementResult>, bool), String> {
+    let (results, in_transaction) = match value.get_mut("results").map(Value::take) {
+        Some(results) => {
+            let in_transaction = value
                 .get("in_transaction")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            return Ok((statements, in_transaction));
+            (results, in_transaction)
         }
-    }
+        None => (value, false),
+    };
     let statements: Vec<BatchStatementResult> =
-        serde_json::from_value(value).map_err(|e| e.to_string())?;
-    Ok((statements, false))
+        serde_json::from_value(results).map_err(|e| e.to_string())?;
+    Ok((statements, in_transaction))
 }
 
 /// A manager task may be aborted after its outer shutdown bound. If that
@@ -1856,6 +1860,42 @@ impl DatabaseDriver for RpcDriver {
         serde_json::from_value(res).map_err(|e| e.to_string())
     }
 
+    async fn update_record_with_expected(
+        &self,
+        params: &ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        if self.manifest.capabilities.optimistic_concurrency {
+            if let Some(expected) = expected_values {
+                let res = self
+                    .process
+                    .call(
+                        "update_record",
+                        json!({
+                            "params": self.with_primary_database(params),
+                            "table": table,
+                            "pk_map": pk_map,
+                            "col_name": col_name,
+                            "new_val": new_val,
+                            "expected_values": expected,
+                            "schema": schema,
+                            "max_blob_size": max_blob_size
+                        }),
+                    )
+                    .await?;
+                return serde_json::from_value(res).map_err(|e| e.to_string());
+            }
+        }
+        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
+            .await
+    }
+
     async fn delete_record(
         &self,
         params: &ConnectionParams,
@@ -2344,6 +2384,12 @@ impl DatabaseDriver for RpcDriver {
         params: &ConnectionParams,
         session_id: &str,
     ) -> Result<(), String> {
+        if !self.manifest.capabilities.server_session_cancel {
+            return Err(
+                "Query-only cancellation is not supported by this database driver; terminate the session instead."
+                    .to_string(),
+            );
+        }
         self.process
             .call(
                 "cancel_server_session",
@@ -3152,6 +3198,7 @@ mod tests {
             port: Some(1234),
             username: Some("user".to_string()),
             password: Some("secret".to_string()),
+            has_inline_password: false,
             connection_uri: None,
             connection_uri_in_keychain: None,
             database: DatabaseSelection::Single("db".to_string()),
@@ -3172,6 +3219,12 @@ mod tests {
             ssh_key_passphrase: None,
             ssh_allow_passphrase_prompt: None,
             ssh_jump_chain: Vec::new(),
+            docker_container: None,
+            docker_compose_project: None,
+            docker_compose_service: None,
+            docker_network: None,
+            docker_relay: None,
+            k8s_ssh_mode: None,
             unix_socket_path: None,
             save_in_keychain: None,
             credential_profile_id: None,
@@ -3193,6 +3246,10 @@ mod tests {
             connect_timeout_secs: None,
             query_timeout_secs: None,
             use_iam_auth: None,
+            iam_auto_generate_token: None,
+            iam_aws_profile: None,
+            iam_aws_region: None,
+            iam_prompt_mfa: None,
             extra: HashMap::new(),
             connection_id: Some("conn-1".to_string()),
             proxy: None,
@@ -3704,121 +3761,6 @@ mod tests {
             *seen.lock().expect("progress lock"),
             vec![(0, true), (1, false)]
         );
-    }
-
-    #[test]
-    fn parse_query_response_accepts_a_bare_query_result() {
-        // The shape a plugin built before session pinning answers with.
-        let value = serde_json::json!({
-            "columns": ["id"],
-            "rows": [[1]],
-            "affected_rows": 0,
-            "pagination": null
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("bare QueryResult is a valid response");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_query_response_reads_the_session_aware_wrapper() {
-        let value = serde_json::json!({
-            "result": {
-                "columns": ["id"],
-                "rows": [[1]],
-                "affected_rows": 0,
-                "pagination": null
-            },
-            "in_transaction": true
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("wrapper form is a valid response");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(in_transaction);
-    }
-
-    #[test]
-    fn parse_session_error_reads_a_failed_statement_and_its_state() {
-        let failed =
-            serde_json::json!({ "error": "deferred FK violated", "in_transaction": false });
-        assert_eq!(
-            parse_session_error(&failed),
-            Some(("deferred FK violated".to_string(), false))
-        );
-        // A result wrapper, or a bare result, is not an error.
-        let ok = serde_json::json!({ "result": { "columns": [] }, "in_transaction": true });
-        assert_eq!(parse_session_error(&ok), None);
-        let bare = serde_json::json!({ "columns": ["error"], "rows": [] });
-        assert_eq!(parse_session_error(&bare), None);
-    }
-
-    #[test]
-    fn parse_query_response_reads_a_null_flag_as_false() {
-        let value = serde_json::json!({
-            "result": {
-                "columns": ["id"],
-                "rows": [[1]],
-                "affected_rows": 0,
-                "pagination": null
-            },
-            "in_transaction": null
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("a null flag still marks the wrapper");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_query_response_treats_a_result_column_as_a_bare_result() {
-        // A query selecting a column literally named "result" must not be
-        // mistaken for the wrapper, which is why the wrapper is recognised
-        // by `in_transaction` being present too.
-        let value = serde_json::json!({
-            "columns": ["result"],
-            "rows": [["ok"]],
-            "affected_rows": 0,
-            "pagination": null,
-            "result": "not a wrapper"
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("a result column is not a wrapper");
-        assert_eq!(result.columns, vec!["result".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_accepts_a_bare_array() {
-        // The shape a plugin built before session pinning answers with.
-        let value = serde_json::json!([
-            { "result": null, "error": "boom", "execution_time_ms": 1.5 }
-        ]);
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("bare array is a valid response");
-        assert_eq!(results.len(), 1);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_reads_the_session_aware_object() {
-        let value = serde_json::json!({
-            "results": [{ "result": null, "error": "boom", "execution_time_ms": 1.5 }],
-            "in_transaction": true
-        });
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("object form is a valid response");
-        assert_eq!(results.len(), 1);
-        assert!(in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_defaults_in_transaction_to_false() {
-        let value = serde_json::json!({ "results": [] });
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("object without the flag is valid");
-        assert!(results.is_empty());
-        assert!(!in_transaction);
     }
 
     #[tokio::test]
@@ -4863,6 +4805,25 @@ mod tests {
             .await
             .expect("get_tables must fall back to the postgres maintenance db");
     }
+
+    #[tokio::test]
+    async fn cancel_server_session_refuses_when_capability_is_false() {
+        let mut driver = test_driver(|request| {
+            panic!("unexpected RPC call when server_session_cancel is false: {request:?}");
+        });
+        driver.manifest.capabilities.server_sessions = true;
+        driver.manifest.capabilities.server_session_cancel = false;
+
+        let params = test_connection_params();
+        let err = driver
+            .cancel_server_session(&params, "55")
+            .await
+            .expect_err("cancel_server_session must fail when server_session_cancel is false");
+        assert!(
+            err.contains("Query-only cancellation is not supported"),
+            "unexpected error: {err}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -4884,6 +4845,10 @@ mod read_only_tests;
 #[cfg(test)]
 #[path = "manual_commit_tests.rs"]
 mod manual_commit_tests;
+
+#[cfg(test)]
+#[path = "response_decoding_tests.rs"]
+mod response_decoding_tests;
 
 #[cfg(test)]
 #[path = "startup_tests.rs"]

@@ -295,6 +295,16 @@ pub struct DriverCapabilities {
     /// this; plugins opt in via their manifest. Defaults to `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub query_timeout: bool,
+    /// Returns `0` from `update_record` when `expected_values` do not match on
+    /// the server (optimistic concurrency control). Built-in SQLite, PostgreSQL
+    /// and MySQL set this; plugins that honour `expected_values` in
+    /// `update_record` can opt in. Defaults to `false`.
+    #[serde(
+        default,
+        alias = "optimisticConcurrency",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub optimistic_concurrency: bool,
     // DDL capabilities
     /// Supports ALTER TABLE MODIFY/ALTER COLUMN on existing tables.
     #[serde(default)]
@@ -321,6 +331,17 @@ pub struct DriverCapabilities {
     pub user_management: bool,
     #[serde(default, alias = "serverSessions")]
     pub server_sessions: bool,
+    /// Supports cancelling a running query on another session without
+    /// terminating the session itself (`cancel_server_session`). Defaults to
+    /// `true` via serde when `server_sessions` is enabled so existing plugins
+    /// stay backward-compatible; drivers that only support full session
+    /// termination (for example, SQL Server `KILL`) can set this to `false` so
+    /// the UI hides query-only cancellation while keeping termination
+    /// available. Note: `#[derive(Default)]` sets this field to `false` in
+    /// Rust struct literals, so built-in drivers enabling `server_sessions`
+    /// should set `server_session_cancel` explicitly.
+    #[serde(default = "default_true", alias = "serverSessionCancel")]
+    pub server_session_cancel: bool,
     /// Supports reporting lock-wait blocking relationships between server sessions.
     #[serde(default, alias = "serverSessionBlockingChains")]
     pub server_session_blocking_chains: bool,
@@ -1087,6 +1108,19 @@ pub trait DatabaseDriver: Send + Sync {
         self.execute_query(params, query, limit, page, schema).await
     }
 
+    /// Counts the rows `query` returns by reading them, when the database
+    /// refuses `SELECT COUNT(*) FROM (<query>)` for repeated column names
+    /// (MySQL error 1060). `Ok(None)` when it cannot count them that way;
+    /// `Err` when the query timeout stops the read.
+    async fn count_rows_by_reading(
+        &self,
+        _params: &ConnectionParams,
+        _query: &str,
+        _schema: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+
     /// Optional: classify `query` in the driver's own query language, for the
     /// read-only policies: the MCP read-only mode, the MCP approval gate and
     /// saved read-only connections.
@@ -1345,6 +1379,40 @@ pub trait DatabaseDriver: Send + Sync {
         schema: Option<&str>,
         max_blob_size: u64,
     ) -> Result<u64, String>;
+
+    /// Updates `col_name` to `new_val` only when every column in `expected_values`
+    /// still matches its loaded value on the server (optimistic concurrency control).
+    ///
+    /// Built-in SQL drivers (`sqlite`, `postgres`, `mysql`) fold `expected_values`
+    /// atomically into the SQL `WHERE` clause and return `Ok(0)` if the row was
+    /// modified concurrently or deleted.
+    ///
+    /// **Non-comparable column fallback:** Types that cannot be reliably compared
+    /// with `=` (binary/BLOB, JSON/JSONB, hstore, geometric, composite structured,
+    /// and floating-point REAL/FLOAT/DOUBLE columns) must be omitted from
+    /// `expected_values` so updates fall back safely to PK-only matching without
+    /// spurious equality failures or SQL type errors.
+    ///
+    /// **Plugin drivers:** Third-party plugin drivers only implement the base
+    /// `update_record` RPC unless they opt into `capabilities.optimistic_concurrency`.
+    /// When unsupported, this default implementation delegates directly to
+    /// [`DatabaseDriver::update_record`].
+    #[allow(clippy::too_many_arguments)]
+    async fn update_record_with_expected(
+        &self,
+        params: &ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        let _ = expected_values;
+        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
+            .await
+    }
 
     async fn delete_record(
         &self,

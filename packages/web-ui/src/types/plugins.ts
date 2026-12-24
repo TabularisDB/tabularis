@@ -114,6 +114,10 @@ export interface DriverCapabilities {
      * once the limit passes. Shows the query-timeout field in the connection
      * modal. Built-in PostgreSQL sets this; plugins opt in. Defaults to false. */
     query_timeout?: boolean;
+    /** Honours expected_values on update_record and returns 0 affected rows when
+     * loaded values changed or the row was deleted on the server. Built-in
+     * PostgreSQL, MySQL and SQLite set this; plugins opt in. Defaults to false. */
+    optimistic_concurrency?: boolean;
     // DDL capabilities (optional, default to false when not present)
     alter_column?: boolean;
     create_foreign_keys?: boolean;
@@ -148,6 +152,8 @@ export interface DriverCapabilities {
     /** Supports listing and managing server accounts (users, grants). Defaults to false. */
     user_management?: boolean;
     server_sessions?: boolean;
+    /** Supports cancelling a running query on another session without terminating it. Defaults to true when server_sessions is enabled. */
+    server_session_cancel?: boolean;
     /** Supports reporting lock-wait blocking relationships between server sessions. */
     server_session_blocking_chains?: boolean;
     /** Supports managing stored routines (run with parameters, create from template, edit, drop). Defaults to false. */

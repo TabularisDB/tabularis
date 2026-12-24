@@ -100,6 +100,9 @@ pub(super) fn access(command: RpcCommand) -> TenantAccess {
         | RpcCommand::WriteSqlFile => TenantAccess::DenyFailClosed,
         RpcCommand::Theme(cmd) => theme_access(cmd),
         RpcCommand::HostSettings(cmd) => host_settings_access(cmd),
+        // The team share works on the host's files and keychain: never for a
+        // tenant.
+        RpcCommand::TeamShare(_) => TenantAccess::DenyFailClosed,
         RpcCommand::UiState(cmd) => ui_state_access(cmd),
         RpcCommand::Connection(cmd) => connection_access(cmd),
         RpcCommand::ConnectionFiles(cmd) => connection_files_access(cmd),
@@ -181,6 +184,9 @@ fn connection_access(cmd: ConnectionRpcCommand) -> TenantAccess {
         | ConnectionRpcCommand::RegisterActiveConnection
         | ConnectionRpcCommand::DisconnectConnection => {
             TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+        }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
         }
         ConnectionRpcCommand::SetSelectedDatabases
         | ConnectionRpcCommand::SaveConnection
@@ -424,6 +430,7 @@ fn tunnel_access(cmd: TunnelRpcCommand) -> TenantAccess {
         | TunnelRpcCommand::UpdateSshConnection
         | TunnelRpcCommand::DeleteSshConnection
         | TunnelRpcCommand::TestSshConnection
+        | TunnelRpcCommand::ListDockerContainers
         | TunnelRpcCommand::RespondSshAskpass
         | TunnelRpcCommand::GetK8sConnections
         | TunnelRpcCommand::SaveK8sConnection

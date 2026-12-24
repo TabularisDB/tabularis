@@ -28,9 +28,11 @@ mod cooldown;
 mod database_scope;
 pub mod install;
 mod keychain;
+mod open_in_editor;
 mod output;
 pub mod preflight;
 pub mod protocol;
+mod result_pages;
 mod termination;
 use approval::{query_approval, QueryApproval};
 use cooldown::{DISABLE_CHECK_COOLDOWN, RELOAD_COOLDOWN};
@@ -38,6 +40,7 @@ use database_scope::apply_database_override;
 use keychain::{read_stored_secret, StoredSecret};
 use output::{OutputFormatError, ToolOutputFormat};
 use protocol::*;
+use result_pages::Paging;
 
 #[cfg(test)]
 mod connection_access_tests;
@@ -188,6 +191,19 @@ async fn expand_ssh_params_for_mcp(
             data: None,
         })?;
 
+    // Same rule as for a managed connection: a local connection tunnelling
+    // through a shared SSH profile cannot get its secrets here either.
+    if let Some(managed_by) = &all_ssh[target_index].managed_by {
+        return Err(JsonRpcError {
+            code: -32000,
+            message: crate::managed::unavailable_outside_app_message(
+                managed_by,
+                &format!("SSH tunnel {}", all_ssh[target_index].name),
+            ),
+            data: None,
+        });
+    }
+
     hydrate_ssh_profile_for_mcp(&mut all_ssh[target_index]).await?;
     let jump_ids: Vec<String> = crate::application::tunnels::resolve_ssh_jump_chain(
         Some(&all_ssh[target_index].id),
@@ -323,13 +339,92 @@ fn find_connection(conn_id: &str) -> Result<crate::models::SavedConnection, Json
         .ok_or_else(|| connection_not_found_error(conn_id))
 }
 
+/// Process-local RDS IAM token cache for MCP requests. RDS IAM tokens expire
+/// after 15 minutes; reusing them for 10 minutes avoids invoking the AWS CLI
+/// on every sequential query while invalidating automatically whenever the
+/// connection's host, port, username, region, or profile changes.
+const MCP_IAM_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+struct CachedMcpIamToken {
+    params: crate::rds_iam_auth::TokenCommandParams,
+    token: String,
+    issued_at: std::time::Instant,
+}
+
+fn mcp_iam_token_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, CachedMcpIamToken>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, CachedMcpIamToken>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+async fn get_or_generate_mcp_iam_token(
+    conn_id: &str,
+    cmd_params: crate::rds_iam_auth::TokenCommandParams,
+) -> Result<String, JsonRpcError> {
+    {
+        let guard = mcp_iam_token_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get(conn_id) {
+            if entry.params == cmd_params && entry.issued_at.elapsed() < MCP_IAM_TOKEN_TTL {
+                return Ok(entry.token.clone());
+            }
+        }
+    }
+    let params_for_cli = cmd_params.clone();
+    let token = tokio::task::spawn_blocking(move || {
+        crate::rds_iam_auth::generate_rds_auth_token(
+            &params_for_cli,
+            None,
+            std::time::Duration::from_secs(30),
+        )
+    })
+    .await
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e.to_string(),
+        data: None,
+    })?
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e,
+        data: None,
+    })?;
+    mcp_iam_token_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            conn_id.to_string(),
+            CachedMcpIamToken {
+                params: cmd_params,
+                token: token.clone(),
+                issued_at: std::time::Instant::now(),
+            },
+        );
+    Ok(token)
+}
+
 /// Full connection resolution for MCP: DB password + SSH expansion + tunnel setup.
+/// `conn` is the connection as [`find_connection`] returned it for `conn_id`.
 async fn resolve_db_params(
+    mut conn: crate::models::SavedConnection,
     conn_id: &str,
     config: &AppConfig,
 ) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
-    let mut conn = find_connection(conn_id)?;
     connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
+
+    // A managed connection (the team share) has no credentials in the
+    // keychain or the file: its source lives in the app, which this process is
+    // not. Say so, instead of failing authentication with a misleading error.
+    if let Some(managed_by) = &conn.managed_by {
+        return Err(JsonRpcError {
+            code: -32000,
+            message: crate::managed::unavailable_outside_app_message(managed_by, &conn.name),
+            data: None,
+        });
+    }
     crate::application::read_only::prepare_params(&mut conn.params);
 
     // A shared credential profile owns the login. Resolve it before the
@@ -385,6 +480,23 @@ async fn resolve_db_params(
                 conn.params.password = Some(p);
             }
         }
+    } else if iam_auth && crate::rds_iam_auth::is_auto_generate_enabled(&conn.params) {
+        if conn.params.iam_prompt_mfa.unwrap_or(false) {
+            return Err(JsonRpcError {
+                code: -32000,
+                message: "AWS RDS IAM connection requires an interactive MFA code and cannot be opened headlessly by MCP.".to_string(),
+                data: None,
+            });
+        }
+        let cmd_params = crate::rds_iam_auth::TokenCommandParams {
+            host: conn.params.host.clone().unwrap_or_default(),
+            port: conn.params.port.unwrap_or(3306),
+            username: conn.params.username.clone().unwrap_or_default(),
+            region: conn.params.iam_aws_region.clone(),
+            profile: conn.params.iam_aws_profile.clone(),
+        };
+        let token = get_or_generate_mcp_iam_token(&conn.id, cmd_params).await?;
+        conn.params.password = Some(token);
     } else if iam_auth && conn.params.save_in_keychain.unwrap_or(false) {
         log::warn!(
             "MCP: connection {} has use_iam_auth=true; ignoring any password stored in the keychain. A fresh RDS auth token must be supplied on every connect.",
@@ -468,7 +580,24 @@ async fn resolve_db_driver(
     ),
     JsonRpcError,
 > {
-    let (conn, mut db_params) = resolve_db_params(conn_id, config).await?;
+    resolve_loaded_db_driver(find_connection(conn_id)?, conn_id, database, config).await
+}
+
+/// [`resolve_db_driver`] for a connection that is already loaded.
+async fn resolve_loaded_db_driver(
+    conn: crate::models::SavedConnection,
+    conn_id: &str,
+    database: Option<&str>,
+    config: &AppConfig,
+) -> Result<
+    (
+        crate::models::SavedConnection,
+        ConnectionParams,
+        Arc<dyn DatabaseDriver>,
+    ),
+    JsonRpcError,
+> {
+    let (conn, mut db_params) = resolve_db_params(conn, conn_id, config).await?;
     let driver = resolve_driver_for_params(
         &mut db_params,
         database,
@@ -560,12 +689,14 @@ pub async fn run_mcp_server() {
 
                 match serde_json::from_str::<JsonRpcRequest>(&line) {
                     Ok(request) => {
+                        let paged_tool = result_pages::paged_tool(&request);
                         let response = handle_request(request).await;
                         if let Some(resp) = response {
                             let json = serde_json::to_string(&resp)
                                 .expect("serializing a JsonRpcResponse cannot fail");
                             // Log output to stderr
-                            eprintln!("[MCP] Sending: {}", json);
+                            let logged = result_pages::log_text(paged_tool, &resp, &json);
+                            eprintln!("[MCP] Sending: {}", logged);
                             // Stop cleanly if the client has gone away (BrokenPipe)
                             // rather than panicking the whole server.
                             if let Err(e) = stdout
@@ -590,6 +721,7 @@ pub async fn run_mcp_server() {
         }
     }
 
+    result_pages::release_all();
     eprintln!("[MCP] Shutting down, stopping tunnels");
     termination::stop_tunnels();
 }
@@ -645,6 +777,9 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
 }
 
 fn handle_initialize(params: Option<Value>) -> Result<Value, JsonRpcError> {
+    // A new session starts without the handles of the one before it.
+    result_pages::release_all();
+
     // Capture client name for the audit log session metadata. Best-effort:
     // if parsing fails we still complete the handshake.
     if let Some(p) = &params {
@@ -767,7 +902,7 @@ async fn handle_read_resource(
 
 fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
     let default_output_format = ToolOutputFormat::from_config(config).as_str();
-    let tools = vec![
+    let mut tools = vec![
         Tool {
             name: "list_connections".to_string(),
             description: Some("List all saved database connections".to_string()),
@@ -831,12 +966,18 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
                     "query": { "type": "string", "description": "The SQL query to execute" },
                     "database": { "type": "string", "description": "Database to use on a connection with several databases selected (optional, defaults to the first one)" },
                     "limit": { "type": "integer", "description": "Maximum number of rows to return (default: 100). If the query already contains a LIMIT clause smaller than this value, the query's LIMIT takes precedence." },
+                    "page_size": { "type": "integer", "minimum": 1, "maximum": result_pages::MAX_PAGE_ROWS, "description": format!("Return a read result in pages of this many rows (optional). The query runs once and keeps up to 'limit' rows (at most {}); if they don't fit on one page, the reply has a handle to read the others with {}.", result_pages::MAX_SNAPSHOT_ROWS, result_pages::FETCH_TOOL) },
                     "output_format": output_format_schema(default_output_format)
                 },
                 "required": ["connection_id", "query"]
             }),
         },
     ];
+    tools.extend(result_pages::tools(default_output_format));
+    // Without the desktop app there is nothing to open the query in.
+    if cfg!(feature = "desktop") {
+        tools.push(open_in_editor::tool(default_output_format));
+    }
 
     Ok(json!({
         "tools": tools
@@ -981,6 +1122,21 @@ async fn dispatch_tool(
             let args = require_args(args)?;
             let format = requested_output_format(Some(args), config)?;
             tool_run_query(args, config, session_id, audit, format).await
+        }
+        open_in_editor::TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            open_in_editor::tool_open_in_editor(args, config, audit, format).await
+        }
+        result_pages::FETCH_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            result_pages::tool_fetch_result_page(args, config, audit, format)
+        }
+        result_pages::CLOSE_TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            result_pages::tool_close_result(args, audit, format)
         }
         _ => Err(JsonRpcError {
             code: -32601,
@@ -1210,7 +1366,11 @@ async fn tool_run_query(
             data: None,
         })?;
 
-    let max_rows = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as u32;
+    let paging = Paging::from_arguments(args)?;
+    let max_rows = match &paging {
+        Some(paging) => paging.rows_to_read(),
+        None => args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as u32,
+    };
 
     audit.connection_id = Some(conn_id.to_string());
     audit.query = Some(query.to_string());
@@ -1220,7 +1380,13 @@ async fn tool_run_query(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    let (conn, db_params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    let conn = find_connection(conn_id)?;
+    // Copied before resolving, which adds secrets to the saved settings, and
+    // from the same load, so the pages are tied to the connection the query
+    // runs on. An edit made from here on is noticed on the next fetch.
+    let paging = paging.map(|paging| (paging, result_pages::Source::new(&conn, database, config)));
+    let (conn, db_params, driver) =
+        resolve_loaded_db_driver(conn, conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
     let capabilities = driver.manifest().capabilities.clone();
 
@@ -1256,6 +1422,10 @@ async fn tool_run_query(
             message: msg,
             data: None,
         });
+    }
+
+    if let Some((paging, _)) = &paging {
+        paging.ensure_read(kind)?;
     }
 
     let approval = query_approval(
@@ -1482,6 +1652,9 @@ async fn tool_run_query(
                 data: None,
             }
         })?;
+    if let Some((paging, _)) = &paging {
+        paging.ensure_read(effective_kind)?;
+    }
     let skip_read_only_transaction = conn.params.driver == "mysql"
         && conn.params.mcp_skip_read_only_transaction.unwrap_or(false)
         && effective_kind == "select";
@@ -1505,6 +1678,9 @@ async fn tool_run_query(
         data: None,
     })?;
 
+    if let Some((paging, source)) = paging {
+        return paging.first_page(source, result, audit, format);
+    }
     audit.rows = Some(result.rows.len());
 
     tool_result(&result, format)

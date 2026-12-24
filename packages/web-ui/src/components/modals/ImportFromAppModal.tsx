@@ -1011,6 +1011,10 @@ const PreviewRow = ({
 }: PreviewRowProps) => {
     const {t} = useTranslation();
     const isDuplicate = item.status.kind === 'duplicate';
+    const warnings = item.status.kind === 'ready' ? undefined : item.status.warnings;
+    const endpoint =
+        item.unixSocketPath?.trim() || (item.port ? `${item.host}:${item.port}` : item.host);
+    const ssh = item.sshEndpoint;
     const groupTree = flattenGroupTree(groups);
 
     return (
@@ -1024,16 +1028,17 @@ const PreviewRow = ({
                             <Lock size={11} className="ml-1.5 inline text-accent-success" />
                         )}
                     </p>
-                    <p className="truncate text-xs text-muted">
+                    <p className="text-xs text-muted [overflow-wrap:anywhere]">
                         {item.driverId}
                         {' · '}
-                        {item.port ? `${item.host}:${item.port}` : item.host}
+                        {ssh && `SSH ${ssh.user ? `${ssh.user}@` : ''}${ssh.host}:${ssh.port} → `}
+                        {endpoint}
                         {item.database ? ` / ${item.database}` : ''}
                         {item.groupName ? `  ·  ${item.groupName}` : ''}
                     </p>
-                    {item.status.kind === 'warnings' && (
-                        <p className="mt-0.5 text-xs text-accent-warning">
-                            {item.status.warnings.join(' · ')}
+                    {warnings && warnings.length > 0 && (
+                        <p className="mt-0.5 break-words text-xs text-accent-warning">
+                            {warnings.join(' · ')}
                         </p>
                     )}
                     {isDuplicate && item.status.kind === 'duplicate' && (

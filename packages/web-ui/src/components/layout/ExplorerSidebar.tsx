@@ -192,7 +192,6 @@ import {
     DEFAULT_CREATE_TABLE_TARGET,
     getClipboardImportTarget,
     getCreateTableRefreshPlan,
-    resolveCreateTableSchema,
     type CreateTableTarget,
 } from '@/utils/createTable';
 
@@ -5468,17 +5467,15 @@ export const ExplorerSidebar = ({
                 <ClipboardImportModal
                     isOpen={isClipboardImportOpen}
                     schema={clipboardImportSchema}
+                    databases={isMultiDb && !isNestedMultiDb ? selectedDatabases : undefined}
                     onClose={() => setIsClipboardImportOpen(false)}
-                    onSuccess={() =>
+                    onSuccess={(importedSchema) =>
                         refreshAfterCreateTable(
-                            getClipboardImportTarget(
-                                resolveCreateTableSchema(clipboardImportSchema, activeSchema),
-                                {
-                                    schemaLayout:
-                                        activeCapabilities?.schemas === true && schemas.length > 0,
-                                    multiDatabaseLayout: isMultiDb,
-                                },
-                            ),
+                            getClipboardImportTarget(importedSchema, {
+                                schemaLayout:
+                                    activeCapabilities?.schemas === true && schemas.length > 0,
+                                multiDatabaseLayout: isMultiDb,
+                            }),
                         )
                     }
                 />

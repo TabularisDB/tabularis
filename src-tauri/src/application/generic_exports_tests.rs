@@ -88,6 +88,7 @@ async fn large_query_exports_stream_through_disk_backed_single_use_downloads() {
                 tag_ids: None,
                 environment: None,
                 managed: false,
+                managed_by: None,
             }],
             ..Default::default()
         },
@@ -342,6 +343,7 @@ async fn save_sqlite_connection(
                 tag_ids: None,
                 environment: None,
                 managed: false,
+                managed_by: None,
             }],
             ..Default::default()
         },

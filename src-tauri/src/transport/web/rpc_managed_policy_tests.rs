@@ -95,6 +95,7 @@ const MATRIX: &[(&str, &str, ManagedAccess)] = &[
     ("register_active_connection", "connection", Unrestricted),
     ("disconnect_connection", "connection", Unrestricted),
     ("open_saved_connection", "connection", Unrestricted),
+    ("respond_iam_mfa_prompt", "connection", Unrestricted),
     ("test_connection", "connection", Action(A::TestWithParams)),
     ("list_databases", "connection", Action(A::TestWithParams)),
     ("export_connections_file", "files", Action(A::Export)),
@@ -127,6 +128,11 @@ const MATRIX: &[(&str, &str, ManagedAccess)] = &[
     ("update_ssh_connection", "tunnel", Action(A::Update)),
     ("delete_ssh_connection", "tunnel", Action(A::Delete)),
     ("test_ssh_connection", "tunnel", Action(A::TestWithParams)),
+    (
+        "list_docker_containers",
+        "tunnel",
+        Action(A::TestWithParams),
+    ),
     ("respond_ssh_askpass", "tunnel", Unrestricted),
     ("get_k8s_connections", "tunnel", Unrestricted),
     ("save_k8s_connection", "tunnel", Action(A::Create)),
@@ -155,6 +161,13 @@ const MATRIX: &[(&str, &str, ManagedAccess)] = &[
         "tunnel",
         Action(A::TestWithParams),
     ),
+    ("get_team_share_status", "team_share", Unrestricted),
+    ("setup_team_share", "team_share", Action(A::Update)),
+    ("unlock_team_share", "team_share", Action(A::Update)),
+    ("lock_team_share", "team_share", Action(A::Update)),
+    ("sync_team_share", "team_share", Action(A::Update)),
+    ("disable_team_share", "team_share", Action(A::Update)),
+    ("set_connections_shared", "team_share", Action(A::Update)),
 ];
 
 const SAMPLE_UNRESTRICTED: &[&str] = &[

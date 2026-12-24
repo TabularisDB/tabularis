@@ -411,7 +411,11 @@ pub async fn get_ai_schema_context(
             crate::ai_schema_context::DEFAULT_MAX_TABLES,
         )
         .await?;
-    let mut prompt = crate::ai_schema_context::format_for_prompt(&context, identifier_quote);
+    let mut prompt = crate::ai_schema_context::format_for_prompt(
+        &context,
+        identifier_quote,
+        schema.as_deref(),
+    );
     let tables: Vec<String> = context
         .tables
         .iter()

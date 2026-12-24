@@ -177,6 +177,9 @@ pub(crate) fn params_for_pool_close(
     for_close.k8s_enabled = Some(false);
     for_close.ssh_enabled = Some(false);
     for_close.ssm_enabled = Some(false);
+    // A container target would otherwise start a local Docker relay.
+    for_close.docker_container = None;
+    for_close.docker_compose_service = None;
     resolve_connection_params_with_id(&for_close, connection_id)
 }
 
@@ -315,10 +318,14 @@ mod tests {
             ssh_host: Some("bastion".to_string()),
             ssh_port: Some(22),
             ssh_user: Some("user".to_string()),
+            docker_container: Some("db".to_string()),
+            docker_compose_service: Some("db".to_string()),
             ..base_params()
         };
 
         let resolved = params_for_pool_close(&params, "conn-1").expect("resolve");
+        assert_eq!(resolved.docker_container, None);
+        assert_eq!(resolved.docker_compose_service, None);
         assert_eq!(resolved.k8s_enabled, Some(false));
         assert_eq!(resolved.ssh_enabled, Some(false));
         assert_eq!(resolved.ssm_enabled, Some(false));
@@ -406,6 +413,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }
     }
 
@@ -441,6 +449,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         };
 
         // Simulate the pattern used in update_connection after the fix.
@@ -458,6 +467,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         };
 
         let app = updated
@@ -574,6 +584,7 @@ mod tests {
             save_in_keychain: bool,
         ) -> SshConnection {
             SshConnection {
+                managed_by: None,
                 id: id.to_string(),
                 name: "Test".to_string(),
                 host: "localhost".to_string(),
@@ -1389,6 +1400,7 @@ mod tests {
             environment: None,
             plugin_secret_keys: Vec::new(),
             managed: false,
+            managed_by: None,
         }
     }
 

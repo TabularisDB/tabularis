@@ -26,6 +26,8 @@ export interface AiAssistantManifest {
         require_explicit_model?: boolean;
         auto_select_priority?: number | null;
         default_models: string[];
+        /** Set for driver plugins: a saved connection holds the credentials. */
+        connection?: {api_key: string; settings: Record<string, string>} | null;
     };
     settings: import('@/types/plugins').PluginSettingDefinition[];
 }
@@ -81,6 +83,9 @@ export type AiToolName =
     | 'list_tables'
     | 'describe_table'
     | 'run_query'
+    | 'fetch_result_page'
+    | 'close_result'
+    | 'open_in_editor'
     | (string & {});
 
 export interface AiActivityEvent {

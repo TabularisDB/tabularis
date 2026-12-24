@@ -37,6 +37,7 @@ const settingsWrapperFor = (overrides: Partial<Settings>) =>
                 value: {
                     settings: {...DEFAULT_SETTINGS, ...overrides},
                     updateSetting: vi.fn().mockResolvedValue(undefined),
+                    updateSettings: vi.fn().mockResolvedValue(undefined),
                     isLoading: false,
                     isLanguageReady: true,
                     isLanguageSettled: true,

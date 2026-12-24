@@ -125,9 +125,14 @@ pub struct AppConfig {
     /// Default sort direction on data grid header click: `"asc"` or `"desc"`.
     pub default_sort_direction: Option<String>,
     pub remember_table_layout: Option<bool>,
+    /// Scroll the grid to a clicked cell that is only partly visible.
+    /// Default: true. Keyboard navigation always reveals the focused cell.
+    pub scroll_to_clicked_cell: Option<bool>,
     /// Keep the row editor sidebar in sync with the selected grid row. Default: true.
     pub row_editor_follow_selection: Option<bool>,
     pub group_sidebar_connections_by_folder: Option<bool>,
+    /// Show the seasonal sidebar decoration and holiday link unless explicitly disabled.
+    pub christmas_mode: Option<bool>,
     /// What double-clicking a grid cell does: `"inline"` (default), `"sidebar"`
     /// or `"both"`.
     pub cell_double_click_action: Option<String>,
@@ -222,6 +227,14 @@ pub struct AppConfig {
     pub formatter_function_case: Option<String>,
     pub formatter_lines_between_queries: Option<u32>,
     pub formatter_dense_operators: Option<bool>,
+    /// Named SQL format style preset: `"tabularis-default"` | `"compact"` | `"verbose"`.
+    pub formatter_preset: Option<String>,
+    /// Post-format action: append missing statement semicolons. Default: false.
+    pub formatter_insert_semicolons: Option<bool>,
+    /// Post-format action: qualify bare column names using cached metadata. Default: false.
+    pub formatter_qualify_identifiers: Option<bool>,
+    /// Post-format action: expand `SELECT *` using cached metadata. Default: false.
+    pub formatter_expand_star: Option<bool>,
     /// Case of SQL keywords inserted by autocomplete: "match" | "upper" | "lower"
     pub autocomplete_keyword_case: Option<String>,
     /// Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false.
@@ -350,6 +363,14 @@ pub struct AppConfig {
     /// already reported. Prevents re-prompting for a gap already filed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_capability_gaps: Option<HashMap<String, Vec<String>>>,
+    // ----- Team share -----
+    /// Path of the shared vault file this machine is joined to (see
+    /// [`crate::team_share`]). `None` means the feature is off. The master
+    /// password is deliberately *not* stored anywhere: it is asked again on
+    /// every launch. Only the team share commands set it, after checking the
+    /// password, so `save_config` does not merge it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_share_path: Option<String>,
     /// Per built-in driver id → migration mode. Defaults to `opt-in` when
     /// unset; flipping an entry to `forced` is a separate, later decision
     /// gated on adoption signal — never enabled by this field's existence.
@@ -1109,6 +1130,7 @@ mod tests {
             "rowEditorFollowSelection": false,
             "groupSidebarConnectionsByFolder": true,
             "cellDoubleClickAction": "sidebar",
+            "scrollToClickedCell": false,
             "columnMaskingEnabled": false,
             "columnMaskingPatterns": ["password", "ssn"],
             "columnMaskingOverrides": {
@@ -1128,6 +1150,7 @@ mod tests {
             reloaded.cell_double_click_action.as_deref(),
             Some("sidebar")
         );
+        assert_eq!(reloaded.scroll_to_clicked_cell, Some(false));
         assert_eq!(reloaded.column_masking_enabled, Some(false));
         assert_eq!(
             reloaded.column_masking_patterns,
@@ -1154,6 +1177,7 @@ mod tests {
             "rowEditorFollowSelection",
             "groupSidebarConnectionsByFolder",
             "cellDoubleClickAction",
+            "scrollToClickedCell",
             "columnMaskingEnabled",
             "columnMaskingPatterns",
             "columnMaskingOverrides",
@@ -1169,6 +1193,7 @@ mod tests {
         assert!(config.row_editor_follow_selection.is_none());
         assert!(config.group_sidebar_connections_by_folder.is_none());
         assert!(config.cell_double_click_action.is_none());
+        assert!(config.scroll_to_clicked_cell.is_none());
         assert!(config.column_masking_enabled.is_none());
         assert!(config.column_masking_patterns.is_none());
         assert!(config.column_masking_overrides.is_none());

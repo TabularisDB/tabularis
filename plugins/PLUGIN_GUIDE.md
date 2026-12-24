@@ -155,6 +155,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
 | `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
+| `server_session_cancel` | bool | `true` if the driver supports cancelling a running query on another session without terminating it (`cancel_server_session`). Also accepted as camelCase `serverSessionCancel`. Defaults to `true` when `server_sessions` is enabled; set to `false` for engines that only support full session termination (e.g., SQL Server `KILL`) so the UI hides query-only cancellation while keeping termination available. |
 | `server_session_blocking_chains` | bool | `true` if the driver supports reporting session-to-session lock wait relationships via `list_server_session_waits` so the Sessions view can trace blocking chains. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
@@ -185,6 +186,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `unix_socket` | bool | `true` if the driver supports connecting through a local Unix socket file instead of TCP host:port. When enabled, the connection form allows toggling between Host/Port and Socket Path. When connecting over a local socket, the plugin receives the socket path in `unix_socket_path` in `ConnectionParams` (and `host`/`port` are omitted or bypassed). Over an SSH tunnel, the SSH server forwards the connection to the socket path, and the plugin receives an established local TCP forward port without seeing `unix_socket_path`. Defaults to `false`. |
 | `supports_ssl` | bool | `true` to show the SSL/TLS configuration tab (mode + CA/client cert/key) in the connection modal. The values are forwarded to the plugin as `ssl_mode`, `ssl_ca`, `ssl_cert`, and `ssl_key` in `ConnectionParams`. Network drivers only. Also accepted as camelCase `supportsSsl`. Defaults to `false`. |
 | `query_timeout` | bool | `true` when the driver honours `query_timeout_secs` — stops a statement on the server once the limit passes. Shows the query-timeout field in the connection modal. Built-in PostgreSQL, MySQL and SQLite set this; plugins that can cancel a running statement should opt in. Defaults to `false`. |
+| `optimistic_concurrency` | bool | `true` when the driver checks optional `expected_values` in `update_record` and returns `0` affected rows if any checked column changed or the row was deleted on the server. Built-in PostgreSQL, MySQL and SQLite set this. Plugins that omit it default to `false` and get a best-effort SQL preflight check when using a generic SQL dialect, or `0`-row conflict reporting otherwise. |
 | `socks5_proxy` | bool | `true` when the driver sends every database connection through the SOCKS5 proxy the host passes in `socks5_proxy_host` / `socks5_proxy_port` (and `socks5_proxy_username` / `socks5_proxy_password` when set). With SSH enabled, the host then opens a dynamic forward instead of rewriting `host` / `port`, so a connection that names several endpoints (an SRV seedlist, a replica set) reaches all of them. Also accepted as camelCase `socks5Proxy`. Defaults to `false`. See [SSH Tunnels through a SOCKS5 Proxy](#ssh-tunnels-through-a-socks5-proxy). |
 
 For drivers with several URL forms, declare the single example as the placeholder and add selectable presets:
@@ -1279,7 +1281,7 @@ Get column information for a table.
 >
 > **Type precision/length fields:** `character_maximum_length`, `numeric_precision`, and `numeric_scale` are optional additive fields (same backward-compatibility rules as `comment`). When present, Tabularis preserves them in generated `CREATE TABLE` DDL — e.g. `numeric(10,2)` or `varchar(50)` instead of the bare type name — and the host may surface them in the column inspector. Omit them or return `null` for types that have no such modifier.
 >
-> **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`; keep the base type name in `data_type`, since value handling, editing and DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
+> **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`, and for a driver with the `mysql` SQL dialect, Generate SQL → Create Table writes it as the column type. Keep the base type name in `data_type`, since value handling, editing and other DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
 >
 > **Defaults for the column editor:** `default_sql` and `on_update` are optional additive fields (same backward-compatibility rules as `comment`). `default_sql` is the column default as SQL that can follow `DEFAULT` unchanged (`'new'`, `CURRENT_TIMESTAMP`, `(uuid())`), and `on_update` is the column's `ON UPDATE` expression. When `default_sql` is present, the Modify Column dialog starts with it as the default and sends it back in both `old_column.default_value` and `new_column.default_value`, so a rename keeps the default; `on_update` is passed through as `ColumnDefinition.on_update`. Without `default_sql` the default field starts empty, as before. `default_value` keeps whatever the server reports.
 >
@@ -1702,7 +1704,16 @@ Execute a SQL query and return results.
 | `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
 | `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
 
-If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
+If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins; the host decides what is editable. It only does so for a result whose columns come from more than one table instance (two tables, or the same table under two aliases): a result whose reported origins all name one table instance, such as `SELECT o.id, o.total FROM orders o JOIN customers c ...`, stays read-only with no lock icons, because the join can repeat or drop that table's rows. For such a multi-table result it:
+
+- fetches the structure of each reported table with `get_columns`, and keeps a column read-only unless it is a real, non-generated column of that table;
+- edits a column only when the table's full primary key is also in the result; primary keys themselves stay read-only;
+- keeps views, CTEs and derived tables, `UNION`/`INTERSECT`/`EXCEPT` results, and tables outside the query's schema read-only (MySQL reports a CTE as its base table with the CTE name as `table_alias`, so the host checks the statement as well);
+- treats a table that appears twice in the query as ambiguous, and keeps its columns read-only, unless the driver reports `table_alias` for it;
+- keeps a cell read-only in a row where its table's primary key is `NULL` (a `LEFT JOIN` without a match);
+- writes through the normal `update_record` RPC, one call per table row and column (with `expected_values` when the driver declares `optimistic_concurrency`, as for a single table), and never inserts or deletes rows in such a result.
+
+Locked columns show a lock icon in the result header with the reason. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 
@@ -1923,6 +1934,8 @@ Update a single field in a row.
   "new_val": "Robert"
 }
 ```
+
+When the plugin declares `capabilities.optimistic_concurrency: true`, the host also passes an optional `"expected_values": { "name": "Bob" }` map containing the original loaded values of comparable edited columns. The driver should restrict the update with those expected values (using `IS NULL` for `null`) and return `0` affected rows when no row matched.
 
 **Result:** Number of affected rows (e.g. `1`), or an error.
 
@@ -2741,6 +2754,21 @@ The legacy path — a pull request adding an entry to `plugins/registry.json` (f
 > **Note:** `min_tabularis_version` is specified per-release inside the `releases[]` array,
 > not at the root plugin level. This allows older Tabularis installs to install an older
 > compatible release even when a newer release requires a higher app version.
+
+### AI assistant of a cloud service
+
+If the service behind your driver has an AI gateway, declare `ai_assistant` in the
+manifest and Tabularis lists it in **Settings → AI** next to the other providers.
+It is installed, disabled and removed together with the driver. The user picks one
+of your plugin's saved connections, and the host reads the API key and the URL from
+its secrets, so nothing is typed twice. A plugin UI can preselect the connection by
+saving its id in the `ai_connection_id` plugin setting.
+
+The optional `response_method` names an extension method that turns a raw model
+reply into text. The host calls it with scope `ai-response` and neither connection
+parameters nor credentials. See
+[Assistants inside a driver plugin](./ai-assistants/README.md#assistants-inside-a-driver-plugin)
+for the contract.
 
 ### Connection-bound editor workspaces
 

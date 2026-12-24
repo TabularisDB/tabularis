@@ -1,5 +1,15 @@
+import {hasReceivedEditorRequest} from '@/utils/editorRequests';
 import {restoreSession} from '@/utils/restoreSession';
-import {lazy, Suspense, useState, useEffect, useMemo, useRef, useCallback} from 'react';
+import {
+    lazy,
+    Suspense,
+    useState,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useCallback,
+} from 'react';
 import {createPortal} from 'react-dom';
 import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
@@ -27,6 +37,8 @@ import {
     AppWindow,
     Link,
     Loader2,
+    Share2,
+    Users,
 } from 'lucide-react';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useConfirmDisconnect} from '@/hooks/useConfirmDisconnect';
@@ -52,6 +64,15 @@ import {
     type GroupDropPosition,
 } from '@/utils/connections';
 import {fuzzyFilter} from '@/utils/fuzzy';
+import {useTeamShare} from '@/hooks/useTeamShare';
+import {
+    countShared,
+    filterByShare,
+    isTeamShared,
+    needsUnlockPrompt,
+    requestTeamShareUnlock,
+    type ShareFilter,
+} from '@/utils/teamShare';
 import {useOpenConnectionInNewWindow} from '@/hooks/useOpenConnectionInNewWindow';
 import {useConnectionTags} from '@/hooks/useConnectionTags';
 import {useConnectionCapabilities} from '@/hooks/useConnectionCapabilities';
@@ -59,6 +80,7 @@ import {ManagedConnectionsNotice} from '@/components/connections/ManagedConnecti
 import {GroupHeader} from '@/components/connections/GroupHeader';
 import {ConnectionCard} from '@/components/connections/ConnectionCard';
 import {ConnectionListItem} from '@/components/connections/ConnectionListItem';
+import {classifyConnectionError} from '@/utils/connectionErrors';
 import {ConnectionErrorBanner} from '@/components/ConnectionErrorBanner';
 import {BetaBadge} from '@/components/ui/BetaBadge';
 import {useCreateSqliteDatabase} from '@/hooks/useCreateSqliteDatabase';
@@ -119,7 +141,13 @@ export const Connections = () => {
     const {tags, refresh: refreshTags} = useConnectionTags();
     const openConnectionInNewWindow = useOpenConnectionInNewWindow();
     const {createSqliteDatabase, isCreating: isCreatingSqliteDatabase} = useCreateSqliteDatabase();
-    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editorOpen, setEditorOpen] = useState(false);
+    const [dismissedRequest, setDismissedRequest] = useState<string | null>(null);
+    const routeRequest = (location.state as ConnectionsRouteState | null)?.openNew
+        ? location.key
+        : null;
+    const openingNew = routeRequest !== null && routeRequest !== dismissedRequest;
+    const isModalOpen = editorOpen || openingNew;
     const [isImportAppModalOpen, setIsImportAppModalOpen] = useState(false);
     const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
     const importMenuBtnRef = useRef<HTMLButtonElement>(null);
@@ -139,6 +167,7 @@ export const Connections = () => {
         }
         setIsImportMenuOpen((v) => !v);
     };
+    const [promptForPassword, setPromptForPassword] = useState(false);
     const [editingConnection, setEditingConnection] = useState<SavedConnection | null>(null);
     const connections = contextConnections as SavedConnection[];
     const [error, setError] = useState<string | null>(() => {
@@ -148,7 +177,24 @@ export const Connections = () => {
             : `${t('connections.linkUnavailable')}\n\nError: ${linkError}`;
     });
     const [connectingId, setConnectingId] = useState<string | null>(null);
+    const connectAttempt = useRef(0);
+    // The menu and keyboard shortcut can request a new connection while
+    // this page is already mounted. A new history entry owns the editor.
+    useLayoutEffect(() => {
+        if (routeRequest !== null) connectAttempt.current++;
+    }, [routeRequest]);
+    const openEditor = useCallback((connection: SavedConnection | null, prompt = false) => {
+        // A pending connection must stay superseded even after this editor closes.
+        connectAttempt.current++;
+        setConnectingId(null);
+        setEditingConnection(connection);
+        setPromptForPassword(prompt);
+        setEditorOpen(true);
+    }, []);
     const [search, setSearch] = useState('');
+    const {status: teamShare, setConnectionsShared} = useTeamShare();
+    const [shareFilter, setShareFilter] = useState<ShareFilter>('all');
+    const [isSharing, setIsSharing] = useState(false);
     const [driverFilter, setDriverFilter] = useState<string>(ALL_DRIVERS_FILTER);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
     const [isCreatingGroup, setIsCreatingGroup] = useState(false);
@@ -213,12 +259,17 @@ export const Connections = () => {
         if (connections.length === 0) return;
         if (settings.autoConnectLastConnection === false) return;
         autoConnectAttempted = true;
+        // Restore only owns navigation until the first explicit user action, or
+        // a query sent to the editor from outside.
+        const ownsNavigation = () => connectAttempt.current === 0 && !hasReceivedEditorRequest();
+        if (!ownsNavigation()) return;
         void (async () => {
             try {
                 const [openIds, activeId] = await Promise.all([
                     client.call('get_last_open_connections', undefined),
                     client.call('get_last_active_connection', undefined),
                 ]);
+                if (!ownsNavigation()) return;
                 const toRestore = (openIds ?? []).filter(
                     (id) => connections.some((c) => c.id === id) && !isConnectionOpen(id),
                 );
@@ -229,10 +280,12 @@ export const Connections = () => {
                     activeId,
                     connect,
                     onForegroundStart: (id) => {
+                        if (!ownsNavigation()) return;
                         foregroundId = id;
                         setConnectingId(id);
                     },
                     onForegroundReady: () => {
+                        if (!ownsNavigation()) return;
                         setConnectingId(null);
                         if (foregroundId) navigate(buildEditorRoute(foregroundId));
                     },
@@ -242,7 +295,7 @@ export const Connections = () => {
             } catch (e) {
                 console.error('Auto-connect to last connections failed:', e);
             } finally {
-                setConnectingId(null);
+                if (connectAttempt.current === 0) setConnectingId(null);
             }
         })();
     }, [
@@ -283,12 +336,13 @@ export const Connections = () => {
         return map;
     }, [connectionGroups]);
 
-    // Organize connections by group
+    // Organize connections by group, after the team share filter: hiding a
+    // connection also hides the group that would otherwise render empty.
     const {groupedConnections, ungroupedConnections} = useMemo(() => {
         const grouped: Record<string, SavedConnection[]> = {};
         const ungrouped: SavedConnection[] = [];
 
-        for (const conn of connections) {
+        for (const conn of filterByShare(connections, shareFilter)) {
             if (conn.group_id) {
                 if (!grouped[conn.group_id]) {
                     grouped[conn.group_id] = [];
@@ -307,7 +361,7 @@ export const Connections = () => {
         ungrouped.sort((a, b) => order(a) - order(b));
 
         return {groupedConnections: grouped, ungroupedConnections: ungrouped};
-    }, [connections]);
+    }, [connections, shareFilter]);
 
     // Group management functions
     const handleCreateGroup = async (parentId?: string | null) => {
@@ -531,6 +585,38 @@ export const Connections = () => {
         });
     };
 
+    const selectedConnections = useMemo(
+        () => connections.filter((c) => selectedIds.has(c.id)),
+        [connections, selectedIds],
+    );
+    const selectedSharedCount = countShared(selectedConnections);
+    const selectedLocalCount = selectedConnections.length - selectedSharedCount;
+
+    /**
+     * Move the whole selection in or out of the team share in one call, so the
+     * shared folder is read-merged-written once instead of once per connection.
+     */
+    const handleBulkShare = async (shared: boolean) => {
+        const ids = selectedConnections
+            // Connections owned by another source or provisioned by an
+            // administrator are never shared from here.
+            .filter((conn) => !conn.managed && (!conn.managed_by || isTeamShared(conn)))
+            .filter((conn) => isTeamShared(conn) !== shared)
+            .map((conn) => conn.id);
+        if (ids.length === 0) return;
+        setIsSharing(true);
+        try {
+            await setConnectionsShared(ids, shared);
+            await loadConnections();
+            clearSelection();
+        } catch (e) {
+            console.error('Failed to change the team share membership:', e);
+            setError(toErrorMessage(e));
+        } finally {
+            setIsSharing(false);
+        }
+    };
+
     const handleBulkMoveToGroup = async (groupId: string | null) => {
         const ids = [...selectedIds];
         if (ids.length === 0) return;
@@ -551,18 +637,15 @@ export const Connections = () => {
         }
     };
 
-    useEffect(() => {
-        if ((location.state as ConnectionsRouteState | null)?.openNew) {
-            setEditingConnection(null);
-            setIsModalOpen(true);
-        }
-    }, [location.state]);
-
     // The modal owns closing, so plugin setup can show import results and warnings first.
+    // Connecting by ID after a save could open a different revision. Let the
+    // user choose Connect from the refreshed list.
     const handleSave = () => loadConnections();
 
     const handleConnect = async (conn: SavedConnection) => {
+        const attempt = ++connectAttempt.current;
         setError(null);
+        setConnectingId(null);
         if (isConnectionOpen(conn.id)) {
             switchConnection(conn.id);
             navigate(buildEditorRoute(conn.id));
@@ -573,20 +656,51 @@ export const Connections = () => {
             await openConnectionInNewWindow(conn.id, conn.name);
             return;
         }
+        // Connecting to a shared connection while the share is locked is an
+        // explicit request for it: ask for the master password, even if the
+        // prompt was dismissed earlier.
+        if (isTeamShared(conn) && needsUnlockPrompt(teamShare)) {
+            requestTeamShareUnlock();
+            return;
+        }
         setConnectingId(conn.id);
         try {
             await connect(conn.id);
+            if (attempt !== connectAttempt.current) return;
             navigate(buildEditorRoute(conn.id));
         } catch (e) {
+            // A newer attempt or a manually opened editor owns the UI now.
+            if (attempt !== connectAttempt.current) return;
+            // Let trust authentication succeed first. Only offer the existing
+            // credential editor when the database specifically rejects a password.
+            const message = toErrorMessage(e);
+            const {params} = conn;
+            if (
+                caps.canUpdate &&
+                !conn.managed &&
+                !params.unix_socket_path &&
+                !params.credential_profile_id &&
+                !params.connection_uri_in_keychain &&
+                !params.save_in_keychain &&
+                !params.has_inline_password &&
+                !params.password &&
+                classifyConnectionError(message).kind === 'db-auth' &&
+                /password authentication failed|using password: NO/i.test(message)
+            ) {
+                openEditor(conn, true);
+                return;
+            }
             setError(
                 `${t('connections.failConnect', {name: conn.name})}\n\nError: ${toErrorMessage(e)}`,
             );
         } finally {
-            setConnectingId(null);
+            if (attempt === connectAttempt.current) setConnectingId(null);
         }
     };
 
     const handleCreateSqliteDatabase = async () => {
+        const attempt = ++connectAttempt.current;
+        setConnectingId(null);
         setIsImportMenuOpen(false);
         setError(null);
         try {
@@ -594,8 +708,10 @@ export const Connections = () => {
             if (!connection) return;
 
             await loadConnections();
+            if (attempt !== connectAttempt.current) return;
             await handleConnect(connection);
         } catch (e) {
+            if (attempt !== connectAttempt.current) return;
             setError(`${t('connections.newSqliteDatabase.error')}\n\nError: ${toErrorMessage(e)}`);
         }
     };
@@ -675,8 +791,7 @@ export const Connections = () => {
     // confirmed, not a surprise discovered after the fact.
     const openEdit = async (conn: SavedConnection) => {
         if (!(await closeBeforeChange(conn.id))) return;
-        setEditingConnection(conn);
-        setIsModalOpen(true);
+        openEditor(conn);
     };
 
     const handleDuplicate = async (id: string) => {
@@ -1176,10 +1291,7 @@ export const Connections = () => {
                         />
                         <div className="relative flex items-stretch shadow-lg shadow-accent-primary/20 rounded-xl">
                             <button
-                                onClick={() => {
-                                    setEditingConnection(null);
-                                    setIsModalOpen(true);
-                                }}
+                                onClick={() => openEditor(null)}
                                 className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse pl-4 pr-3.5 py-2.5 rounded-l-xl font-semibold text-sm transition-colors duration-150"
                             >
                                 <Plus size={15} />
@@ -1322,6 +1434,32 @@ export const Connections = () => {
                             {t('connections.moveSelected')}
                         </button>
                     )}
+                    {teamShare?.unlocked && selectedLocalCount > 0 && (
+                        <button
+                            onClick={() => void handleBulkShare(true)}
+                            disabled={isSharing}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-base border border-strong text-sm text-secondary hover:text-accent-secondary hover:border-accent-secondary/50 disabled:opacity-50 transition-colors"
+                            title={t('connections.shareSelectedTooltip')}
+                        >
+                            {isSharing ? (
+                                <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                                <Share2 size={14} />
+                            )}
+                            {t('connections.shareSelected', {count: selectedLocalCount})}
+                        </button>
+                    )}
+                    {teamShare?.unlocked && selectedSharedCount > 0 && (
+                        <button
+                            onClick={() => void handleBulkShare(false)}
+                            disabled={isSharing}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-base border border-strong text-sm text-secondary hover:text-accent-secondary hover:border-accent-secondary/50 disabled:opacity-50 transition-colors"
+                            title={t('connections.unshareSelectedTooltip')}
+                        >
+                            <Users size={14} />
+                            {t('connections.unshareSelected', {count: selectedSharedCount})}
+                        </button>
+                    )}
                     {caps.canDelete && (
                         <button
                             onClick={handleBulkDelete}
@@ -1366,10 +1504,7 @@ export const Connections = () => {
                             {caps.canCreate && (
                                 <>
                                     <button
-                                        onClick={() => {
-                                            setEditingConnection(null);
-                                            setIsModalOpen(true);
-                                        }}
+                                        onClick={() => openEditor(null)}
                                         className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse px-4 py-2.5 rounded-xl font-semibold text-sm transition-all shadow-lg shadow-accent-primary/20 hover:-translate-y-px"
                                     >
                                         <Plus size={14} />
@@ -1517,6 +1652,28 @@ export const Connections = () => {
                                 </div>
                             )}
 
+                            {/* Team share filter: only worth the space once a share exists */}
+                            {teamShare?.configured && (
+                                <div className="flex items-center gap-0.5 bg-elevated border border-strong rounded-xl p-1 shrink-0">
+                                    {(['all', 'shared', 'local'] as const).map((value) => (
+                                        <button
+                                            key={value}
+                                            onClick={() => setShareFilter(value)}
+                                            aria-pressed={shareFilter === value}
+                                            className={clsx(
+                                                'px-2 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150',
+                                                shareFilter === value
+                                                    ? 'bg-accent-secondary/15 text-accent-secondary shadow-sm'
+                                                    : 'text-muted hover:text-secondary hover:bg-surface-secondary',
+                                            )}
+                                            title={t(`connections.shareFilter.${value}Tooltip`)}
+                                        >
+                                            {t(`connections.shareFilter.${value}`)}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
                             {/* View toggle */}
                             <div className="flex items-center gap-0.5 bg-elevated border border-strong rounded-xl p-1 shrink-0">
                                 <button
@@ -1624,16 +1781,21 @@ export const Connections = () => {
             <Suspense fallback={<LoadingState />}>
                 {isModalOpen && (
                     <NewConnectionModal
+                        key={openingNew ? routeRequest : 'manual'}
                         isOpen={isModalOpen}
                         onClose={() => {
-                            setIsModalOpen(false);
+                            setEditorOpen(false);
+                            setDismissedRequest(routeRequest);
+                            setConnectingId(null);
                             setEditingConnection(null);
+                            setPromptForPassword(false);
                             // Tag renames/deletions apply immediately, even when the modal is
                             // cancelled, so re-fetch for the chips and the search filter.
                             void refreshTags();
                         }}
                         onSave={handleSave}
-                        initialConnection={editingConnection}
+                        initialConnection={openingNew ? null : editingConnection}
+                        promptForPassword={!openingNew && promptForPassword}
                     />
                 )}
                 <ExportConnectionsModal

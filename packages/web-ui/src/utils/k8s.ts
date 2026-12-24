@@ -6,6 +6,7 @@
 import {TauriTransport} from '@/api/transports/tauriTransport';
 import type {
     K8sCommandOptions,
+    K8sCommandRequest,
     K8sConnection,
     K8sConnectionInput,
     TypedCommandCaller,
@@ -22,15 +23,13 @@ function commandClient(client?: TypedCommandCaller): TypedCommandCaller {
 
 export type K8sPathValidationKind = 'kubectl' | 'kubeconfig';
 
-function toK8sCommandPayload(options?: K8sCommandOptions): {
-    kubectlPath?: string;
-    kubeconfigPath?: string;
-} {
+function toK8sCommandPayload(options?: K8sCommandOptions): K8sCommandRequest {
     return {
         ...(options?.kubectl_path !== undefined ? {kubectlPath: options.kubectl_path} : {}),
         ...(options?.kubeconfig_path !== undefined
             ? {kubeconfigPath: options.kubeconfig_path}
             : {}),
+        ...(options?.ssh ? {ssh: options.ssh} : {}),
     };
 }
 

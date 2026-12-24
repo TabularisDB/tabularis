@@ -1,4 +1,4 @@
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
 import type {ComponentProps} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -102,6 +102,16 @@ afterEach(() => {
     vi.mocked(invoke).mockClear();
 });
 
+// A mounted target must be revealed directly, without starting virtualizer reconciliation.
+async function expectRevealed(row: number, col: number) {
+    const target = document.querySelector(`td[data-row-index="${row}"][data-col-index="${col}"]`);
+    expect(target).toBeInTheDocument();
+    await waitFor(() =>
+        expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(target),
+    );
+    expect(scrollToIndexMock).not.toHaveBeenCalled();
+}
+
 const COLUMNS = ['order_id', 'line_no', 'note', 'email'];
 // (42, 7) is on rows 1, 4 and 7, (NULL, 2) on rows 6 and 8. The number 1 and
 // the text "1", NULL and empty text, are different keys.
@@ -192,7 +202,7 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         expect(highlight()).toEqual([...KEY_CELLS].sort());
     });
 
-    it('moves between the rows of each key, keeping focus in the bar', () => {
+    it('moves between the rows of each key, keeping focus in the bar', async () => {
         const {checkKey, highlight} = renderGrid({transposed});
         const bar = checkKey(0, 1);
         const next = screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next});
@@ -202,7 +212,7 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         expect(highlight()).toEqual(withCurrent('0:0:match'));
         expect(bar).toHaveTextContent('Key 1 of 2 (42, 7) in rows 1, 4, 7');
         expect(screen.getByRole('status')).toHaveTextContent('Row 1, key 1 of 2');
-        expect(scrollToIndexMock).toHaveBeenLastCalledWith(0, {align: 'auto'});
+        await expectRevealed(0, 0);
         expect(next).toHaveFocus();
 
         fireEvent.click(next);
@@ -210,7 +220,7 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         fireEvent.click(next);
         expect(highlight()).toEqual(withCurrent('5:0:match'));
         expect(bar).toHaveTextContent('Key 2 of 2 (null, 2) in rows 6, 8');
-        expect(scrollToIndexMock).toHaveBeenLastCalledWith(5, {align: 'auto'});
+        await expectRevealed(5, 0);
 
         // Previous wraps from the first row to the last.
         const previous = screen.getByRole('button', {name: en.dataGrid.duplicateKeys.previous});
@@ -431,16 +441,17 @@ describe.each([false, true])('DataGrid duplicate keys (#1864, transposed=%s)', (
         );
     });
 
-    it('scrolls back to the first row when the cursor is already on it', () => {
+    it('scrolls back to the first row when the cursor is already on it', async () => {
         const {grid} = renderGrid({transposed});
         grid.focus();
         fireEvent.keyDown(grid, {key: transposed ? 'ArrowRight' : 'ArrowDown'});
         fireEvent.keyDown(grid, {key: 'F10', shiftKey: true});
         fireEvent.click(screen.getByText(en.dataGrid.duplicateKeys.menu));
         // The user scrolled away; the first duplicate is still the focused cell.
-        scrollToIndexMock.mockClear();
+        await expectRevealed(0, 0);
+        vi.mocked(Element.prototype.scrollIntoView).mockClear();
         fireEvent.click(screen.getByRole('button', {name: en.dataGrid.duplicateKeys.next}));
-        expect(scrollToIndexMock).toHaveBeenLastCalledWith(0, {align: 'auto'});
+        await expectRevealed(0, 0);
     });
 });
 
@@ -505,7 +516,7 @@ describe.each([false, true])(
             expect(checkKey(0, 1)).toHaveTextContent('Repeated keys: 2 · Rows: 5');
         });
 
-        it('moves to a visible cell when every key column is hidden', () => {
+        it('moves to a visible cell when every key column is hidden', async () => {
             const {checkKey, highlight, rerender} = renderGrid({transposed});
             checkKey(0, 1);
             rerender({hiddenColumns: new Set([0, 1])});
@@ -516,7 +527,7 @@ describe.each([false, true])(
             expect(highlight()).toEqual(
                 noteCells.map((cell) => (cell === '0:2:match' ? '0:2:current' : cell)),
             );
-            expect(scrollToIndexMock).toHaveBeenLastCalledWith(0, {align: 'auto'});
+            await expectRevealed(0, 2);
         });
     },
 );

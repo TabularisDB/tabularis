@@ -1,5 +1,5 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
-import {renderHook, waitFor, act} from '@testing-library/react';
+import {act, render, renderHook, waitFor} from '@testing-library/react';
 import {EditorProvider} from '@/contexts/EditorProvider';
 import {useEditor} from '@/hooks/useEditor';
 import {useResultChartState} from '@/hooks/useResultChartState';
@@ -114,6 +114,37 @@ describe('EditorProvider', () => {
         expect(result.current.tabs).toHaveLength(0);
         expect(result.current.activeTabId).toBeNull();
         expect(result.current.activeTab).toBeNull();
+    });
+
+    it('reports the saved tabs as loaded only for the active connection', async () => {
+        let connection = 'conn-1';
+        const loads: Record<string, (value: null) => void> = {};
+        vi.mocked(invoke).mockImplementation((command, args) =>
+            command === 'load_editor_preferences'
+                ? new Promise((resolve) => {
+                      loads[(args as {connectionId: string}).connectionId] = resolve;
+                  })
+                : Promise.resolve(null),
+        );
+        const seen: [string, boolean][] = [];
+        const {result, rerender} = renderHook(
+            () => {
+                const editor = useEditor();
+                seen.push([connection, editor.tabsLoaded]);
+                return editor;
+            },
+            {wrapper: createWrapper(() => connection)},
+        );
+        expect(result.current.tabsLoaded).toBe(false);
+        await act(async () => loads['conn-1'](null));
+        expect(result.current.tabsLoaded).toBe(true);
+
+        connection = 'conn-2';
+        rerender();
+        expect(result.current.tabsLoaded).toBe(false);
+        expect(seen.filter(([id, loaded]) => id === 'conn-2' && loaded)).toEqual([]);
+        await act(async () => loads['conn-2'](null));
+        expect(result.current.tabsLoaded).toBe(true);
     });
 
     it('should add a new console tab', () => {
@@ -1327,6 +1358,49 @@ describe('EditorProvider', () => {
         });
 
         expect(result.current.tabs.map((t) => t.id)).toEqual([firstId, secondId, copyId, thirdId]);
+    });
+
+    it('retains provider-owned pendingOriginalValues across sibling-route unmounts of the Editor consumer', async () => {
+        const wrapper = createWrapper('conn-1');
+        let editorApi: ReturnType<typeof useEditor> | null = null;
+        let seenOriginals: Record<string, Record<string, unknown>> | undefined;
+
+        function EditorChild({captureTabId}: {captureTabId?: string}) {
+            const api = useEditor();
+            editorApi = api;
+            if (captureTabId) {
+                seenOriginals = api.tabs.find((t) => t.id === captureTabId)?.pendingOriginalValues;
+            }
+            return null;
+        }
+
+        const view = render(React.createElement(wrapper, null, React.createElement(EditorChild)));
+
+        await waitFor(() => expect(editorApi?.tabs).toHaveLength(1));
+        const tabId = editorApi!.tabs[0].id;
+        const originals = {'{"id":1}': {name: 'Alice'}};
+
+        act(() => {
+            editorApi!.updateTab(tabId, {
+                pendingChanges: {
+                    '{"id":1}': {pkOriginalValue: {id: 1}, changes: {name: 'Bob'}},
+                },
+                pendingOriginalValues: originals,
+            });
+        });
+
+        // Simulate navigating away to Settings (unmounts Editor child, keeps EditorProvider mounted).
+        view.rerender(React.createElement(wrapper, null, React.createElement('div')));
+        // Simulate returning to Editor.
+        view.rerender(
+            React.createElement(
+                wrapper,
+                null,
+                React.createElement(EditorChild, {captureTabId: tabId}),
+            ),
+        );
+
+        expect(seenOriginals).toEqual(originals);
     });
 });
 

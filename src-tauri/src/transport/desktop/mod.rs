@@ -20,6 +20,7 @@ pub mod database_backup;
 pub mod dump_commands;
 #[cfg(feature = "e2e-testing")]
 pub mod e2e_dialog_mock;
+pub mod editor_requests;
 pub mod explain_import;
 pub mod export;
 pub mod external_url;
@@ -41,6 +42,7 @@ pub mod sqlite_database;
 pub mod storage_location;
 pub mod system_theme;
 pub mod task_manager;
+pub mod team_share;
 #[cfg(test)]
 mod tests;
 pub mod theme_commands;
@@ -82,6 +84,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
         crate::ssh_tunnel::stop_all_tunnels();
         crate::proxy::stop_all_forwards();
         crate::ssm_tunnel::stop_all_tunnels();
+        crate::docker_relay::stop_all_relays();
         crate::k8s_tunnel::stop_all_tunnels();
     });
     let run_shutdown_hooks = shutdown_hooks.clone();
@@ -381,12 +384,15 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::save_keybindings,
             commands::test_connection,
             commands::open_saved_connection,
+            commands::respond_iam_mfa_prompt,
             commands::list_databases,
             commands::save_connection,
             sqlite_database::create_sqlite_file,
             commands::create_sqlite_database,
             commands::open_data_file,
             data_files::consume_pending_data_files,
+            editor_requests::claim_editor_requests,
+            editor_requests::complete_editor_request,
             commands::delete_connection,
             commands::update_connection,
             commands::duplicate_connection,
@@ -403,6 +409,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::update_ssh_connection,
             commands::delete_ssh_connection,
             commands::test_ssh_connection,
+            commands::list_docker_containers,
             askpass::respond_ssh_askpass,
             // K8s Connections
             commands::get_k8s_connections,
@@ -557,6 +564,13 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             storage_location::reset_storage_location,
             storage_location::open_storage_location,
             storage_location::get_app_data_dir,
+            team_share::get_team_share_status,
+            team_share::setup_team_share,
+            team_share::unlock_team_share,
+            team_share::lock_team_share,
+            team_share::sync_team_share,
+            team_share::disable_team_share,
+            team_share::set_connections_shared,
             ui_state_commands::get_ui_state,
             ui_state_commands::set_ui_state,
             ui_state_commands::delete_ui_state,
@@ -780,9 +794,11 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             }
             if let tauri::RunEvent::Exit = event {
                 app_handle.state::<crate::heartbeat::HeartbeatTask>().stop();
+                editor_requests::stop();
                 // Back up the freshest state before the process ends (no-op
                 // unless backups are enabled and due).
                 backup::run_exit_backup(app_handle);
+                tauri::async_runtime::block_on(crate::runtime::lifecycle::release_pinned_sessions());
                 run_shutdown_hooks.run();
             }
         });
