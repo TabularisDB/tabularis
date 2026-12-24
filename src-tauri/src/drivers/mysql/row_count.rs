@@ -49,6 +49,8 @@ pub async fn count_rows(
 
 /// [`count_rows`] on `conn`, inside `START TRANSACTION READ ONLY` then
 /// rolled back: a function the query calls that writes is refused (1792).
+/// The rollback names its chaining, so `completion_type` can neither open a
+/// new read-only transaction nor close the connection.
 async fn count_read_only(
     conn: &mut MySqlConnection,
     query: &str,
@@ -56,10 +58,10 @@ async fn count_read_only(
 ) -> Result<Option<u64>, String> {
     run_sql(conn, "START TRANSACTION READ ONLY").await?;
     let mut count = None;
-    if wrapper_repeats_a_column(conn, query).await {
+    if wrapper_repeats_a_column(conn, query).await? {
         count = Some(count_streamed_rows(conn, query, params).await?);
     }
-    run_sql(conn, "ROLLBACK").await?;
+    run_sql(conn, "ROLLBACK AND NO CHAIN NO RELEASE").await?;
     Ok(count)
 }
 
@@ -72,15 +74,22 @@ async fn run_sql(conn: &mut MySqlConnection, sql: &str) -> Result<(), String> {
 
 /// Whether the server refuses `SELECT COUNT(*) FROM (<query>)` with error
 /// 1060, read from its error number: the message can quote the query.
-/// The server checks the derived table's names before running it.
-async fn wrapper_repeats_a_column(conn: &mut MySqlConnection, query: &str) -> bool {
+/// The server checks the derived table's names before running it. Any other
+/// error is returned, so a timeout that stops the check reports itself.
+async fn wrapper_repeats_a_column(conn: &mut MySqlConnection, query: &str) -> Result<bool, String> {
     let wrapped = build_count_query(query);
     match conn.execute(sqlx::raw_sql(&wrapped)).await {
-        Err(sqlx::Error::Database(e)) => e
-            .try_downcast_ref::<MySqlDatabaseError>()
-            .is_some_and(|e| e.number() == DUPLICATE_COLUMN_NAME),
-        _ => false,
+        Ok(_) => Ok(false),
+        Err(e) if is_duplicate_column_name(&e) => Ok(true),
+        Err(e) => Err(e.to_string()),
     }
+}
+
+fn is_duplicate_column_name(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|e| e.try_downcast_ref::<MySqlDatabaseError>())
+        .is_some_and(|e| e.number() == DUPLICATE_COLUMN_NAME)
 }
 
 /// Counts the rows `query` streams back. Each row is dropped as it arrives,
