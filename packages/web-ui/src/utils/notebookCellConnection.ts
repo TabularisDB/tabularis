@@ -158,6 +158,31 @@ export interface ResultOrigin {
 }
 
 /**
+ * Whether `result`, or a result it was built from at any level, was read before
+ * the settings of its connection changed. A result without an origin is unknown
+ * and does not count.
+ */
+export function wasReadWithOldSettings(
+    result: QueryResult,
+    originOf: (result: QueryResult) => ResultOrigin | undefined,
+    settingsOf: (connectionId: string) => string,
+): boolean {
+    const pending = [result];
+    const seen = new Set<QueryResult>();
+    while (pending.length) {
+        const current = pending.pop()!;
+        if (seen.has(current)) continue;
+        seen.add(current);
+        const origin = originOf(current);
+        if (!origin) continue;
+        if (origin.settings !== undefined && origin.settings !== settingsOf(origin.connectionId))
+            return true;
+        for (const input of origin.prerequisites) if (input.result) pending.push(input.result);
+    }
+    return false;
+}
+
+/**
  * The cells as a reference may read them: a SQL cell whose output came from a
  * connection other than the one it runs on now has no result. The same applies
  * to an output built from such a result, at any level, and to rows read before

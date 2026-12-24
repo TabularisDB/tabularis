@@ -3797,6 +3797,86 @@ describe('NotebookView', () => {
             expect(explainFor('use')?.unresolvedRefs).toEqual([]);
         });
 
+        it('does not send old rows when the server of an input changes during the confirmation', async () => {
+            openWarehouse({host: 'old'});
+            const view = renderNotebook({
+                cells: [
+                    sqlCell('source', people, {connectionId: warehouse}),
+                    sqlCell('use', 'SELECT * FROM {{cell_1}}'),
+                ],
+            });
+            const change = (partial: Partial<SavedConnection['params']>) => {
+                const [saved] = fixtures.database.connections;
+                fixtures.database.connections = [{...saved, params: {...saved.params, ...partial}}];
+                view.rerender(notebookView());
+            };
+            const runUseDuring = async (partial: Partial<SavedConnection['params']>) => {
+                const guard = Promise.withResolvers<boolean>();
+                fixtures.guardQuery.mockReturnValueOnce(guard.promise);
+                mockInvoke.mockClear();
+                await click('Run use');
+                change(partial);
+                await act(async () => guard.resolve(true));
+            };
+            mockInvoke.mockResolvedValueOnce(sourceResult);
+            await click('Run source');
+
+            await runUseDuring({read_only: true});
+            expect(mockInvoke).toHaveBeenCalledTimes(1);
+
+            await runUseDuring({host: 'new'});
+            expect(mockInvoke).not.toHaveBeenCalled();
+            await waitFor(() =>
+                expect(summary().blockedCells).toMatchObject([
+                    {cellId: 'use', prerequisite: {cellId: 'source'}},
+                ]),
+            );
+        });
+
+        it.each([
+            ['server', {host: 'new'}, 0],
+            ['read-only policy', {read_only: true}, 1],
+        ] as Array<[string, Partial<SavedConnection['params']>, number]>)(
+            'reports a check only for current rows when the %s changes during its run',
+            async (_name, partial, checks) => {
+                openWarehouse({host: 'old'});
+                const reply = Promise.withResolvers<typeof sourceResult>();
+                mockInvoke.mockReturnValueOnce(reply.promise);
+                const view = renderNotebook({
+                    cells: [
+                        sqlCell('check', people, {
+                            connectionId: warehouse,
+                            rowCountCheck: {kind: 'zero'},
+                        }),
+                    ],
+                });
+                await click('Run All');
+                const [saved] = fixtures.database.connections;
+                fixtures.database.connections = [{...saved, params: {...saved.params, ...partial}}];
+                view.rerender(notebookView());
+                await act(async () => reply.resolve({...sourceResult}));
+                await waitFor(() => expect(summary()).toMatchObject({succeeded: 1}));
+                expect(summary().checks).toHaveLength(checks);
+            },
+        );
+
+        it('keeps an alias that a cell on a closed connection may use', () => {
+            openWarehouse();
+            fixtures.database.connectionDataMap = {};
+            fixtures.database.openConnectionIds = [connectionId];
+            renderNotebook({
+                cells: [
+                    sqlCell('source', people, {alias: 'people'}),
+                    sqlCell('remote', 'SELECT 1 # 2 FROM {{people}}', {connectionId: warehouse}),
+                ],
+            });
+            expect(fixtures.checkAlias.get('source')?.('humans')).toEqual({
+                ok: false,
+                issue: 'inUse',
+                usage: {cellIndices: [1], params: []},
+            });
+        });
+
         it('reads references in the syntax of each cell for the alias check and dependencies', () => {
             openWarehouse();
             fixtures.database.activeDriver = 'mysql';

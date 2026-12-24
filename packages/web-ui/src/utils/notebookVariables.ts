@@ -44,6 +44,9 @@ function nonCodeSpans(sql: string, dialect: DialectInput) {
     return collectNonCodeSpans(sql, {...options, executableComments: false});
 }
 
+/** The syntaxes an unknown connection may turn out to have. */
+export const SUPPORTED_DIALECTS = ['mysql', 'postgres', 'sqlite', 'mssql', 'oracle'] as const;
+
 /** Use the same legacy MySQL-family fallback as notebook string serialization. */
 export function resolveNotebookSqlSyntax(
     capabilities: DriverCapabilities | null | undefined,
@@ -76,7 +79,7 @@ export function extractCellReferences(
         // Without a concrete syntax, accept a dependency only where none of
         // the supported lexers see data. A missed binding fails at execution;
         // a guessed binding could schedule an unrelated write.
-        for (const preset of ['mysql', 'postgres', 'sqlite', 'mssql', 'oracle'] as const) {
+        for (const preset of SUPPORTED_DIALECTS) {
             for (const span of nonCodeSpans(sql, preset)) spans.push(span);
         }
         // No preset enables triple quotes. Also mask that interpretation for

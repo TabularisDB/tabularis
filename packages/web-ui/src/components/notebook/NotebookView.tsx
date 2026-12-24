@@ -72,6 +72,7 @@ import {
     connectionSettings,
     createConnectionTarget,
     otherConnectionTarget,
+    wasReadWithOldSettings,
     withoutOutputFromOtherConnections,
 } from '@/utils/notebookCellConnection';
 import {
@@ -435,10 +436,10 @@ function NotebookContent({
         [connections],
     );
     // The current connection state, for checks made after an await in a run.
-    const liveConnections = useRef({resolveTarget, connectionState});
+    const liveConnections = useRef({resolveTarget, connectionState, settingsOf});
     useEffect(() => {
-        liveConnections.current = {resolveTarget, connectionState};
-    }, [connectionState, resolveTarget]);
+        liveConnections.current = {resolveTarget, connectionState, settingsOf};
+    }, [connectionState, resolveTarget, settingsOf]);
     const canUndo = history.past.length > 0;
     const canRedo = history.future.length > 0;
 
@@ -883,6 +884,13 @@ function NotebookContent({
                     onAbort = () => resolve(false);
                     signal.addEventListener('abort', onAbort, {once: true});
                 });
+                // Reads the settings as they are now, not as they were when the run started.
+                const isResultCurrent = (result: QueryResult) =>
+                    !wasReadWithOldSettings(
+                        result,
+                        (read) => cachedRunInputs.get(read),
+                        liveConnections.current.settingsOf,
+                    );
                 const result = await executeNotebookPlan(plan, {
                     stopOnError: state.stopOnError ?? false,
                     readCells,
@@ -893,6 +901,7 @@ function NotebookContent({
                             : sql,
                     paramsUnchanged: () =>
                         JSON.stringify(readNotebook()?.params ?? []) === paramSignature,
+                    isResultCurrent,
                     execute: async (node, inputs, checkBeforeSend): Promise<CellRunOutcome> => {
                         const {cell, sql, schema} = node;
                         const {id} = cell;
@@ -974,6 +983,13 @@ function NotebookContent({
                                 return failBeforeSend(
                                     t('editor.notebook.execution.connectionChanged'),
                                 );
+                            // The SQL already holds the rows of its inputs.
+                            const oldInput = node.prerequisites.find((index) => {
+                                const rows = inputs[index].result;
+                                return rows && !isResultCurrent(rows);
+                            });
+                            if (oldInput !== undefined)
+                                return {kind: 'blocked', prerequisite: oldInput};
 
                             patchRuntime(id, () => ({error: undefined, result: null}));
                             const start = performance.now();
@@ -1843,6 +1859,7 @@ function NotebookContent({
                                             cell.id,
                                             alias,
                                             cellSyntaxOf,
+                                            (other) => !!resolveTarget(other).problem,
                                         );
                                     }}
                                     getReferenceSuggestions={() =>

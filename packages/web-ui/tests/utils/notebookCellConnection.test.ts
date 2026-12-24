@@ -5,6 +5,7 @@ import {
     cellConnectionId,
     createConnectionTarget,
     otherConnectionTarget,
+    wasReadWithOldSettings,
     withoutOutputFromOtherConnections,
     connectionSettings,
     type ResultOrigin,
@@ -266,6 +267,15 @@ describe('notebookCellConnection', () => {
                 ).map((cell) => cell.result);
             expect(run('old')).toEqual([source, middle]);
             expect(run('new')).toEqual([null, null]);
+            const isOld = (result: typeof source, warehouse: string) =>
+                wasReadWithOldSettings(
+                    result,
+                    (read) => origins.get(read),
+                    (id) => (id === 'warehouse' ? warehouse : id),
+                );
+            expect([source, middle].map((result) => isOld(result, 'old'))).toEqual([false, false]);
+            expect([source, middle].map((result) => isOld(result, 'new'))).toEqual([true, true]);
+            expect(isOld(rows(3), 'new')).toBe(false);
         });
 
         it('keeps markdown cells and cells without a result', () => {

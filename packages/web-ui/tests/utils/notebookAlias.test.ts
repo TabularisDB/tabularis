@@ -108,6 +108,26 @@ describe('notebookAlias', () => {
         });
     });
 
+    it('counts a reference that any supported dialect reads while the dialect is unknown', () => {
+        const cells = [
+            makeCell({id: 'a', alias: 'sales'}),
+            makeCell({id: 'closed', content: 'SELECT 1 # 2 FROM {{sales}}'}),
+            makeCell({id: 'open', content: 'SELECT 1 # 2 FROM {{sales}}'}),
+            makeCell({id: 'closed-text', content: "SELECT '{{sales}}' -- {{sales}}"}),
+        ];
+        const isUnavailable = (cell: NotebookCell) => cell.id.startsWith('closed');
+        expect(findAliasUsages(cells, [], 'sales', 'mysql', isUnavailable)).toEqual({
+            cellIndices: [1],
+            params: [],
+        });
+        const params: NotebookParam[] = [{name: 'src', value: '1 # {{sales}}'}];
+        const used = [cells[0], makeCell({id: 'closed', content: 'SELECT @src'})];
+        expect(findAliasUsages(used, params, 'sales', 'mysql', isUnavailable)).toEqual({
+            cellIndices: [1],
+            params: ['src'],
+        });
+    });
+
     describe('alias usage built from a parameter', () => {
         const cells = [
             makeCell({id: 'a', alias: 'sales'}),

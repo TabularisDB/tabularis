@@ -1,7 +1,7 @@
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 import type {CellDialect} from './notebookDependencies';
 import type {DialectInput} from './sqlSplitter';
-import {extractCellReferences} from './notebookVariables';
+import {extractCellReferences, SUPPORTED_DIALECTS} from './notebookVariables';
 import {resolveParams} from './notebookParams';
 
 /**
@@ -53,6 +53,8 @@ export function aliasReference(alias: string): string {
  * parameters. With `dialect`, a `{{name}}` inside a string literal or comment
  * is text and does not count. Each cell is read in its own dialect, and a
  * parameter in the dialect of every SQL cell, because any of them can use it.
+ * A cell for which `isUnavailable` is true has a connection that is not open, so
+ * its dialect is unknown: a reference counts when any supported dialect reads it.
  */
 export interface AliasUsage {
     cellIndices: number[];
@@ -64,6 +66,7 @@ export function findAliasUsages(
     params: NotebookParam[] | undefined,
     alias: string,
     dialect?: CellDialect,
+    isUnavailable: (cell: NotebookCell) => boolean = () => false,
 ): AliasUsage {
     const uses = (sql: string, syntax: DialectInput | undefined) =>
         extractCellReferences(sql, syntax).some((ref) => ref.alias === alias);
@@ -71,12 +74,18 @@ export function findAliasUsages(
     const cellIndices: number[] = [];
     cells.forEach((cell, index) => {
         if (cell.type !== 'sql') return;
-        const syntax = typeof dialect === 'function' ? dialect(cell) : dialect;
-        syntaxes.add(syntax);
-        // `{{@src}}` with the raw parameter `src = sales` runs as `{{sales}}`.
-        const expanded = params?.length ? resolveParams(cell.content, params, syntax).sql : '';
-        if (uses(cell.content, syntax) || (expanded && uses(expanded, syntax)))
-            cellIndices.push(index);
+        const candidates: ReadonlyArray<DialectInput | undefined> = isUnavailable(cell)
+            ? SUPPORTED_DIALECTS
+            : [typeof dialect === 'function' ? dialect(cell) : dialect];
+        const isUsed = candidates.some((syntax) => {
+            if (uses(cell.content, syntax)) return true;
+            // `{{@src}}` with the raw parameter `src = sales` runs as `{{sales}}`.
+            return (
+                !!params?.length && uses(resolveParams(cell.content, params, syntax).sql, syntax)
+            );
+        });
+        for (const syntax of candidates) syntaxes.add(syntax);
+        if (isUsed) cellIndices.push(index);
     });
     // A raw parameter's text is pasted into the SQL before references resolve.
     const paramNames = (params ?? [])
@@ -103,6 +112,7 @@ export function checkAliasChange(
     cellId: string,
     nextAlias: string,
     dialect?: CellDialect,
+    isUnavailable?: (cell: NotebookCell) => boolean,
 ): AliasChangeCheck {
     const cell = cells.find((c) => c.id === cellId);
     if (!cell) return {ok: false, issue: 'invalid'};
@@ -119,7 +129,7 @@ export function checkAliasChange(
         if (conflictIndex >= 0) return {ok: false, issue: 'duplicate', conflictIndex};
     }
     if (current !== '') {
-        const usage = findAliasUsages(cells, params, current, dialect);
+        const usage = findAliasUsages(cells, params, current, dialect, isUnavailable);
         if (usage.cellIndices.length > 0 || usage.params.length > 0) {
             return {ok: false, issue: 'inUse', usage};
         }
