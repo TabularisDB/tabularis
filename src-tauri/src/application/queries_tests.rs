@@ -1781,9 +1781,34 @@ async fn only_a_plain_read_is_counted_by_reading() {
     assert!(!may_count_by_reading(&driver, &params, read, missing).await);
 }
 
+async fn my_count(
+    runtime: &RuntimeContext,
+    connection: &str,
+    query: &str,
+    tab: Option<&str>,
+) -> Result<u64, String> {
+    count_query(
+        runtime,
+        None,
+        connection.into(),
+        query.into(),
+        None,
+        tab.map(String::from),
+        None,
+    )
+    .await
+}
+
+async fn my_setup(runtime: &RuntimeContext, connection: &str, statements: &[&str]) {
+    for sql in statements {
+        my_run_on(runtime, connection, "setup", sql).await.unwrap();
+    }
+}
+
 /// MySQL rejects `SELECT COUNT(*) FROM (...)` over columns that repeat a name,
-/// so those results are counted by reading them once, in the tab's
-/// transaction and on a read-only connection too.
+/// so those results are counted by reading them once on a pooled connection,
+/// on a read-only connection too. A tab with an open transaction keeps the
+/// error, and its transaction.
 #[tokio::test]
 #[ignore]
 async fn live_mysql_count_query_counts_results_with_repeated_column_names() {
@@ -1791,27 +1816,20 @@ async fn live_mysql_count_query_counts_results_with_repeated_column_names() {
     let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-count").await else {
         return;
     };
-    let count_on = |connection: &str, query: &str, tab: Option<&str>| {
-        count_query(
-            &runtime,
-            None,
-            connection.into(),
-            query.into(),
-            None,
-            tab.map(String::from),
-            None,
-        )
-    };
-    let count = |query: &'static str, tab: Option<&'static str>| count_on("my-count", query, tab);
-    for sql in [
-        "DROP TABLE IF EXISTS tabularis_count_a, tabularis_count_b",
-        "CREATE TABLE tabularis_count_a (id INT PRIMARY KEY)",
-        "CREATE TABLE tabularis_count_b (id INT PRIMARY KEY, a_id INT)",
-        "INSERT INTO tabularis_count_a VALUES (1), (2), (3)",
-        "INSERT INTO tabularis_count_b VALUES (10, 1), (11, 1), (12, 2), (13, 3)",
-    ] {
-        my_run_on(&runtime, "my-count", "setup", sql).await.unwrap();
-    }
+    let count =
+        |query: &'static str, tab: Option<&'static str>| my_count(&runtime, "my-count", query, tab);
+    my_setup(
+        &runtime,
+        "my-count",
+        &[
+            "DROP TABLE IF EXISTS tabularis_count_a, tabularis_count_b",
+            "CREATE TABLE tabularis_count_a (id INT PRIMARY KEY)",
+            "CREATE TABLE tabularis_count_b (id INT PRIMARY KEY, a_id INT)",
+            "INSERT INTO tabularis_count_a VALUES (1), (2), (3)",
+            "INSERT INTO tabularis_count_b VALUES (10, 1), (11, 1), (12, 2), (13, 3)",
+        ],
+    )
+    .await;
     let joined = "SELECT a.id, b.id FROM tabularis_count_a a \
                   JOIN tabularis_count_b b ON b.a_id = a.id";
 
@@ -1825,12 +1843,12 @@ async fn live_mysql_count_query_counts_results_with_repeated_column_names() {
     ] {
         assert_eq!(count(query, None).await, Ok(4), "{query}");
         assert_eq!(
-            count_on("my-count-ro", query, None).await,
+            my_count(&runtime, "my-count-ro", query, None).await,
             Ok(4),
             "read-only: {query}"
         );
     }
-    // Uncommitted rows are counted in their own Manual commit tab only.
+
     let tab = "tab-count";
     my_run_manual(
         &runtime,
@@ -1840,27 +1858,20 @@ async fn live_mysql_count_query_counts_results_with_repeated_column_names() {
     )
     .await
     .unwrap();
-    assert_eq!(count(joined, Some(tab)).await, Ok(5));
-    assert_eq!(count(joined, None).await, Ok(4));
-    // The count leaves the tab's transaction open, with its row.
-    assert_eq!(count(joined, Some(tab)).await, Ok(5));
+    let error = count(joined, Some(tab)).await.unwrap_err();
+    assert!(error.contains("1060"), "{error}");
+    let in_tab = "SELECT id FROM tabularis_count_b";
+    assert_eq!(count(in_tab, Some(tab)).await, Ok(5));
     my_run_on(&runtime, "my-count", tab, "ROLLBACK")
         .await
         .unwrap();
     assert_eq!(count(joined, Some(tab)).await, Ok(4));
 
     // Many rows: 4 doubled 15 times. The query's own LIMIT still caps the count.
-    for _ in 0..15 {
-        my_run_on(
-            &runtime,
-            "my-count",
-            "setup",
-            "INSERT INTO tabularis_count_b \
-             SELECT id + (SELECT MAX(id) FROM tabularis_count_b x), a_id FROM tabularis_count_b",
-        )
-        .await
-        .unwrap();
-    }
+    let double = "INSERT INTO tabularis_count_b \
+                  SELECT id + (SELECT MAX(id) FROM tabularis_count_b x), a_id \
+                  FROM tabularis_count_b";
+    my_setup(&runtime, "my-count", &[double; 15]).await;
     assert_eq!(count(joined, None).await, Ok(4 << 15));
     for (query, expected) in [
         (
@@ -1877,19 +1888,17 @@ async fn live_mysql_count_query_counts_results_with_repeated_column_names() {
         assert_eq!(count(query, None).await, Ok(expected), "{query}");
     }
 
-    my_run_on(
+    my_setup(
         &runtime,
         "my-count",
-        "cleanup",
-        "DROP TABLE IF EXISTS tabularis_count_a, tabularis_count_b",
+        &["DROP TABLE IF EXISTS tabularis_count_a, tabularis_count_b"],
     )
-    .await
-    .unwrap();
+    .await;
 }
 
 /// A failed count is read again only for a plain read that MySQL refused with
-/// error 1060, read from the error number: a write or DDL that quotes
-/// "1060 (42S21)" in its 1064 error never runs. The read obeys the timeout.
+/// error 1060, read from the error number: a write that quotes "1060 (42S21)"
+/// in its 1064 error never runs. A read past the timeout closes its connection.
 #[tokio::test]
 #[ignore]
 async fn live_mysql_count_query_never_runs_a_write_that_quotes_1060() {
@@ -1897,79 +1906,51 @@ async fn live_mysql_count_query_never_runs_a_write_that_quotes_1060() {
     let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-count-w").await else {
         return;
     };
-    let count = |connection: &'static str, query: &'static str, tab: Option<&'static str>| {
-        count_query(
-            &runtime,
-            None,
-            connection.into(),
-            query.into(),
-            None,
-            tab.map(String::from),
-            None,
-        )
-    };
-    let rows = || count("my-count-w", "SELECT id FROM tabularis_count_w", None);
-    for sql in [
-        "DROP TABLE IF EXISTS tabularis_count_w, tabularis_count_ddl",
-        "CREATE TABLE tabularis_count_w (id INT PRIMARY KEY)",
-        "INSERT INTO tabularis_count_w VALUES (1), (2), (3)",
-    ] {
-        my_run_on(&runtime, "my-count-w", "setup", sql)
-            .await
-            .unwrap();
-    }
-
-    let delete = "DELETE FROM tabularis_count_w WHERE 'x' <> '1060 (42S21)'";
-    let error = count("my-count-w", delete, None).await.unwrap_err();
-    assert!(error.contains("1064"), "{error}");
-    assert_eq!(rows().await, Ok(3));
-
-    // DDL would commit the Manual commit tab's open transaction.
-    let tab = "tab-count-ddl";
-    my_run_manual(
+    let count =
+        |connection: &'static str, query: &'static str| my_count(&runtime, connection, query, None);
+    let rows = "SELECT id FROM tabularis_count_w";
+    my_setup(
         &runtime,
         "my-count-w",
-        tab,
-        "INSERT INTO tabularis_count_w VALUES (4)",
+        &[
+            "DROP TABLE IF EXISTS tabularis_count_w",
+            "CREATE TABLE tabularis_count_w (id INT PRIMARY KEY)",
+            "INSERT INTO tabularis_count_w VALUES (1), (2), (3)",
+        ],
     )
-    .await
-    .unwrap();
-    let ddl = "CREATE TABLE tabularis_count_ddl (id INT) COMMENT '1060 (42S21)'";
-    assert!(count("my-count-w", ddl, Some(tab)).await.is_err());
-    my_run_on(&runtime, "my-count-w", tab, "ROLLBACK")
-        .await
-        .unwrap();
-    assert_eq!(rows().await, Ok(3));
-    let ddl_table = "SELECT 1 FROM information_schema.tables \
-                     WHERE table_schema = DATABASE() AND table_name = 'tabularis_count_ddl'";
-    assert_eq!(count("my-count-w", ddl_table, None).await, Ok(0));
+    .await;
+
+    let delete = "DELETE FROM tabularis_count_w WHERE 'x' <> '1060 (42S21)'";
+    let error = count("my-count-w", delete).await.unwrap_err();
+    assert!(error.contains("1064"), "{error}");
+    assert_eq!(count("my-count-w", rows).await, Ok(3));
 
     // A read whose wrapper fails for another reason keeps its own error.
     let broken = "SELECT w.id, v.id FROM tabularis_count_w w, tabularis_count_w v \
                   WHERE '1060 (42S21)' <> '' ORDER BY";
-    let error = count("my-count-w", broken, None).await.unwrap_err();
+    let error = count("my-count-w", broken).await.unwrap_err();
     assert!(error.contains("1064"), "{error}");
 
-    // 3 rows of two 1 s sleeps: stopped by the 1 s query timeout.
+    // 3 rows of two 1 s sleeps: stopped by the 1 s query timeout, which
+    // keeps the 1060 error. The pool still serves the next count.
     let slow = "SELECT SLEEP(1) s, SLEEP(1) s FROM tabularis_count_w";
     let started = std::time::Instant::now();
-    let error = count("my-count-w-1s", slow, None).await.unwrap_err();
-    assert!(error.contains("query timeout"), "{error}");
+    let error = count("my-count-w-1s", slow).await.unwrap_err();
+    assert!(error.contains("1060"), "{error}");
     assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    assert_eq!(count("my-count-w-1s", rows).await, Ok(3));
 
-    my_run_on(
+    my_setup(
         &runtime,
         "my-count-w",
-        "cleanup",
-        "DROP TABLE IF EXISTS tabularis_count_w, tabularis_count_ddl",
+        &["DROP TABLE IF EXISTS tabularis_count_w"],
     )
-    .await
-    .unwrap();
+    .await;
 }
 
 /// The read that counts a result runs read-only, even on a writable
 /// connection: a function the query calls must not commit a write that the
-/// refused wrapper never ran. In the tab's transaction the savepoint undoes it.
+/// refused wrapper never ran.
 #[tokio::test]
 #[ignore]
 async fn live_mysql_count_query_never_commits_a_write_made_by_a_function() {
@@ -1977,59 +1958,35 @@ async fn live_mysql_count_query_never_commits_a_write_made_by_a_function() {
     let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-count-fn").await else {
         return;
     };
-    let count = |query: &'static str, tab: Option<&'static str>| {
-        count_query(
-            &runtime,
-            None,
-            "my-count-fn".into(),
-            query.into(),
-            None,
-            tab.map(String::from),
-            None,
-        )
-    };
-    let hits = |tab: Option<&'static str>| count("SELECT id FROM tabularis_count_hits", tab);
-    for sql in [
-        "DROP FUNCTION IF EXISTS tabularis_count_bump",
-        "DROP TABLE IF EXISTS tabularis_count_hits",
-        "CREATE TABLE tabularis_count_hits (id INT AUTO_INCREMENT PRIMARY KEY)",
-        // DETERMINISTIC, so a server with binary logging accepts it.
-        "CREATE FUNCTION tabularis_count_bump() RETURNS INT DETERMINISTIC MODIFIES SQL DATA \
-         BEGIN INSERT INTO tabularis_count_hits VALUES (NULL); RETURN 1; END",
-    ] {
-        my_run_on(&runtime, "my-count-fn", "setup", sql)
-            .await
-            .unwrap();
-    }
-    let bump = "SELECT tabularis_count_bump() AS id, 1 AS id";
-
-    // Refused read-only (1792), which 5.7 reports on the wrapper: its 1060 stays.
-    let error = count(bump, None).await.unwrap_err();
-    assert!(error.contains("1060") || error.contains("1792"), "{error}");
-    assert_eq!(hits(None).await, Ok(0));
-
-    let tab = "tab-count-fn";
-    my_run_manual(
+    let count = |query: &'static str| my_count(&runtime, "my-count-fn", query, None);
+    my_setup(
         &runtime,
         "my-count-fn",
-        tab,
-        "INSERT INTO tabularis_count_hits VALUES (NULL)",
+        &[
+            "DROP FUNCTION IF EXISTS tabularis_count_bump",
+            "DROP TABLE IF EXISTS tabularis_count_hits",
+            "CREATE TABLE tabularis_count_hits (id INT AUTO_INCREMENT PRIMARY KEY)",
+            // DETERMINISTIC, so a server with binary logging accepts it.
+            "CREATE FUNCTION tabularis_count_bump() RETURNS INT DETERMINISTIC MODIFIES SQL DATA \
+             BEGIN INSERT INTO tabularis_count_hits VALUES (NULL); RETURN 1; END",
+        ],
     )
-    .await
-    .unwrap();
-    assert_eq!(count(bump, Some(tab)).await, Ok(1));
-    assert_eq!(hits(Some(tab)).await, Ok(1));
-    my_run_on(&runtime, "my-count-fn", tab, "ROLLBACK")
-        .await
-        .unwrap();
-    assert_eq!(hits(None).await, Ok(0));
+    .await;
 
-    for sql in [
-        "DROP FUNCTION IF EXISTS tabularis_count_bump",
-        "DROP TABLE IF EXISTS tabularis_count_hits",
-    ] {
-        my_run_on(&runtime, "my-count-fn", "cleanup", sql)
-            .await
-            .unwrap();
-    }
+    // Refused read-only (1792): the count keeps its 1060 error.
+    let error = count("SELECT tabularis_count_bump() AS id, 1 AS id")
+        .await
+        .unwrap_err();
+    assert!(error.contains("1060"), "{error}");
+    assert_eq!(count("SELECT id FROM tabularis_count_hits").await, Ok(0));
+
+    my_setup(
+        &runtime,
+        "my-count-fn",
+        &[
+            "DROP FUNCTION IF EXISTS tabularis_count_bump",
+            "DROP TABLE IF EXISTS tabularis_count_hits",
+        ],
+    )
+    .await;
 }

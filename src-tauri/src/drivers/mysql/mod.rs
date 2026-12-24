@@ -3392,9 +3392,8 @@ impl DatabaseDriver for MysqlDriver {
         params: &crate::models::ConnectionParams,
         query: &str,
         schema: Option<&str>,
-        session_id: Option<&str>,
-    ) -> Result<Option<u64>, String> {
-        row_count::count_rows(params, query, schema, session_id).await
+    ) -> Option<u64> {
+        row_count::count_rows(params, query, schema).await
     }
 
     async fn execute_batch(

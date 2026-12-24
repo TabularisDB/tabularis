@@ -11,7 +11,6 @@ use sqlx::{
 
 use crate::models::{ConnectionParams, QueryResult};
 
-use super::row_count::count_on_mysql_conn;
 use super::{exec_on_mysql_conn, TextProto};
 
 #[cfg(test)]
@@ -93,18 +92,6 @@ impl InFlight {
     ) -> Result<Result<QueryResult, String>, String> {
         let killer = self.killer.clone();
         let run = exec_on_mysql_conn(self.conn(), query, limit, page, text);
-        within_query_timeout(params, killer, run).await
-    }
-
-    /// Counts the rows `query` returns when MySQL cannot wrap it (see
-    /// [`count_on_mysql_conn`]), under the query timeout.
-    pub(super) async fn count_within_query_timeout(
-        &mut self,
-        params: &ConnectionParams,
-        query: &str,
-    ) -> Result<Result<Option<u64>, String>, String> {
-        let killer = self.killer.clone();
-        let run = count_on_mysql_conn(self.conn(), query, params);
         within_query_timeout(params, killer, run).await
     }
 }
