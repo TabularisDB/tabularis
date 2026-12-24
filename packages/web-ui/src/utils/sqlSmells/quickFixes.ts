@@ -54,6 +54,7 @@ export async function selectStarFix(
     const tableColumns = await loadTableColumns(
         metadata.resolveRelation,
         tables.slice(0, MAX_FIX_TABLES),
+        {starColumns: true},
     );
     return findWildcardEdits(sql, {tableColumns, capabilities}, dialect, {range: smell});
 }

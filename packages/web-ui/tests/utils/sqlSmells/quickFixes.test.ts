@@ -43,6 +43,20 @@ describe('semicolonFix', () => {
 });
 
 describe('selectStarFix', () => {
+    it('leaves out columns that SELECT * does not return', async () => {
+        const sql = 'SELECT * FROM users';
+        const [smell] = smellsOf(sql, 'selectStar', 'mysql');
+        const edits = await selectStarFix(sql, smell, 'mysql', {
+            contextKey: 'ctx',
+            resolveRelation: async () => ({
+                status: 'found',
+                columns: ['id', 'secret'],
+                invisible: ['secret'],
+            }),
+        });
+        expect(applyTextEdits(sql, edits)).toBe('SELECT id FROM users');
+    });
+
     it('expands only the marked *', async () => {
         const sql = 'SELECT * FROM users;\nSELECT * FROM orders;';
         expect(await fixStar(sql, 1)).toBe('SELECT * FROM users;\nSELECT id, total FROM orders;');
