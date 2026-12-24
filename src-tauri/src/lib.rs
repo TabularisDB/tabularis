@@ -157,6 +157,7 @@ pub mod async_rt {
     pub use tokio::task::{spawn, spawn_blocking, JoinHandle};
 }
 pub mod drivers {
+    pub mod cancellable;
     pub mod common;
     pub mod db_error;
     pub mod driver_trait;

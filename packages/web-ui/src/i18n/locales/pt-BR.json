@@ -4028,7 +4028,8 @@
       "blocked_pending_approval": "Aguardando aprovação",
       "denied": "Negado",
       "error": "Erro",
-      "timeout": "Tempo esgotado"
+      "timeout": "Tempo esgotado",
+      "cancelled": "Cancelada"
     },
     "queryKind": {
       "select": "Select",

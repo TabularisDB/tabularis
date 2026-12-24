@@ -3910,7 +3910,8 @@
       "blocked_pending_approval": "승인 대기 중",
       "denied": "거부됨",
       "error": "오류",
-      "timeout": "시간 초과"
+      "timeout": "시간 초과",
+      "cancelled": "취소됨"
     },
     "queryKind": {
       "select": "Select",

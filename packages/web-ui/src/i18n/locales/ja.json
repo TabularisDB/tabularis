@@ -3947,7 +3947,8 @@
       "blocked_pending_approval": "承認待ち",
       "denied": "拒否",
       "error": "エラー",
-      "timeout": "タイムアウト"
+      "timeout": "タイムアウト",
+      "cancelled": "キャンセル済み"
     },
     "queryKind": {
       "select": "SELECT",

@@ -249,11 +249,15 @@ mod tests {
             tmp.path(),
             make_event("3", "s2", "run_query", "2026-04-24T11:00:00Z"),
         );
+        append(
+            tmp.path(),
+            make_event("4", "s1", "start_query", "2026-04-24T10:04:00Z"),
+        );
         let sessions = read_sessions_in(tmp.path()).unwrap();
         assert_eq!(sessions.len(), 2);
         let s1 = sessions.iter().find(|s| s.session_id == "s1").unwrap();
-        assert_eq!(s1.event_count, 2);
-        assert_eq!(s1.run_query_count, 1);
+        assert_eq!(s1.event_count, 3);
+        assert_eq!(s1.run_query_count, 2, "background queries count too");
         assert_eq!(s1.started_at, "2026-04-24T10:00:00Z");
         assert_eq!(s1.ended_at, "2026-04-24T10:05:00Z");
     }

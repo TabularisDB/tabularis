@@ -3999,7 +3999,8 @@
       "blocked_pending_approval": "Menunggu persetujuan",
       "denied": "Ditolak",
       "error": "Kesalahan",
-      "timeout": "Waktu habis"
+      "timeout": "Waktu habis",
+      "cancelled": "Dibatalkan"
     },
     "queryKind": {
       "select": "Select",

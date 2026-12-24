@@ -3967,7 +3967,8 @@
       "blocked_pending_approval": "In attesa",
       "denied": "Negata",
       "error": "Errore",
-      "timeout": "Timeout"
+      "timeout": "Timeout",
+      "cancelled": "Annullata"
     },
     "queryKind": {
       "select": "Lettura",
