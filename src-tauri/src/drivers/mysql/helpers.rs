@@ -469,6 +469,8 @@ pub(super) fn mysql_supports_srs_lookup(version: &str) -> bool {
 /// - MySQL reports literals as raw text (`new`, `5`, `2020-01-02`): they are
 ///   quoted as string literals, as `SHOW CREATE TABLE` does. Bit literals
 ///   (`b'1'`) are kept as they are.
+/// - MySQL 8.0+ reports a `BINARY`/`VARBINARY` literal as hex (`0x6162` for
+///   `'ab'`), which is kept as a hex literal (`hex_binary_defaults`).
 /// - Expression defaults are marked `DEFAULT_GENERATED` in `EXTRA` (MySQL
 ///   8.0.13+): `CURRENT_TIMESTAMP` style values stay bare, any other
 ///   expression (`uuid()`) is wrapped in parentheses. MySQL 5.7 has no marker,
@@ -481,6 +483,7 @@ pub(super) fn mysql_default_sql(
     data_type: &str,
     is_mariadb: bool,
     no_backslash_escapes: bool,
+    hex_binary_defaults: bool,
 ) -> Option<String> {
     let raw = raw?;
     if is_mariadb {
@@ -511,7 +514,36 @@ pub(super) fn mysql_default_sql(
     if data_type == "bit" && raw.starts_with("b'") {
         return Some(raw.to_string());
     }
+    if hex_binary_defaults && matches!(data_type.as_str(), "binary" | "varbinary") {
+        if let Some(sql) = binary_hex_default_sql(raw) {
+            return Some(sql);
+        }
+    }
     Some(mysql_string_literal(raw, no_backslash_escapes))
+}
+
+/// A hex default as SQL: `0x6162` stays as is, a bare `0x` (empty) is `''`.
+fn binary_hex_default_sql(raw: &str) -> Option<String> {
+    let digits = raw.strip_prefix("0x")?;
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(if digits.is_empty() {
+        "''".to_string()
+    } else {
+        raw.to_string()
+    })
+}
+
+/// Whether the server reports binary column defaults as hex: MySQL 8.0+ does,
+/// MySQL 5.7 reports the raw bytes and MariaDB a quoted literal.
+pub(super) fn mysql_reports_hex_binary_defaults(version: &str) -> bool {
+    let (is_mariadb, _) = mysql_server_flags(version, "");
+    let major = version
+        .split('.')
+        .next()
+        .and_then(|m| m.parse::<u32>().ok());
+    !is_mariadb && major.is_some_and(|m| m >= 8)
 }
 
 /// `information_schema.COLUMNS.COLUMN_DEFAULT` reports an expression default
