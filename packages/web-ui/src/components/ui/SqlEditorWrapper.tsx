@@ -1012,6 +1012,7 @@ const SqlEditorInternal = ({
                 nameTaken: t('editor.renameAliasNameTaken'),
                 invalidName: t('editor.renameAliasInvalidName'),
             },
+            notify: showToast,
         });
         editor.onDidDispose(() => aliasRename.dispose());
         hideBuiltInRename(editor);

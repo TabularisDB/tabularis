@@ -283,6 +283,8 @@ describe('sqlEditorActions', () => {
             invalidName: 'invalid',
         };
 
+        const notify = vi.fn();
+
         /** Registers the provider on a fake Monaco and returns it with the editor. */
         function setup(sql: string) {
             const {editor} = createEditor(sql);
@@ -301,6 +303,7 @@ describe('sqlEditorActions', () => {
                 getDialect: () => 'postgres',
                 getCapabilities: () => null,
                 messages,
+                notify,
             });
             if (!provider) throw new Error('no provider');
             const at = (column: number) => ({lineNumber: 1, column}) as Monaco.Position;
@@ -344,6 +347,7 @@ describe('sqlEditorActions', () => {
                 edits: [],
                 rejectReason: 'taken',
             });
+            expect(notify).toHaveBeenCalledWith('taken');
             const other = {} as Monaco.editor.ITextModel;
             expect(provider.resolveRenameLocation?.(other, at(8), token)).toBeNull();
             expect(provider.provideRenameEdits(other, at(8), 'x', token)).toBeNull();

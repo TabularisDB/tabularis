@@ -180,8 +180,10 @@ export function hideBuiltInRename(editor: Pick<Editor, 'getSupportedActions'>): 
 interface AliasRenameOptions {
     getDialect: () => DialectInput;
     getCapabilities: () => DriverCapabilities | null | undefined;
-    /** The message Monaco shows for each reason a rename is refused. */
+    /** The message shown for each reason a rename is refused. */
     messages: Record<RenameRejection, string>;
+    /** Shows a refused new name; standalone Monaco only logs that rejectReason. */
+    notify: (message: string) => void;
 }
 
 /**
@@ -191,7 +193,7 @@ interface AliasRenameOptions {
 export function registerAliasRenameProvider(
     monaco: Pick<typeof Monaco, 'languages'>,
     editor: Pick<Editor, 'getModel'>,
-    {getDialect, getCapabilities, messages}: AliasRenameOptions,
+    {getDialect, getCapabilities, messages, notify}: AliasRenameOptions,
 ): Monaco.IDisposable {
     const context = () => ({capabilities: getCapabilities() ?? null});
     return monaco.languages.registerRenameProvider('sql', {
@@ -210,7 +212,10 @@ export function registerAliasRenameProvider(
             const offset = model.getOffsetAt(position);
             const sql = model.getValue();
             const result = findRenameEdits(sql, offset, newName, getDialect(), context());
-            if ('rejection' in result) return {edits: [], rejectReason: messages[result.rejection]};
+            if ('rejection' in result) {
+                notify(messages[result.rejection]);
+                return {edits: [], rejectReason: messages[result.rejection]};
+            }
             const versionId = model.getVersionId();
             return {
                 edits: result.edits.map((edit) => ({

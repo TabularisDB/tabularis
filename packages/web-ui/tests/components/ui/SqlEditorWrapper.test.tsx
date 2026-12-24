@@ -1,4 +1,4 @@
-import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
+import {describe, it, expect, vi, beforeEach, afterEach, type Mock} from 'vitest';
 import {render, screen, fireEvent, act, waitFor} from '@testing-library/react';
 import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
 import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
@@ -6,6 +6,7 @@ import {SettingsContext, DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {CommandPaletteDispatchContext} from '@/contexts/CommandPaletteContext';
 import {ToastContext} from '@/contexts/ToastContext';
 import type {ReactNode} from 'react';
+import type * as Monaco from 'monaco-editor';
 
 interface MonacoEditorMockProps {
     onChange?: (value: string) => void;
@@ -863,6 +864,51 @@ describe('SqlEditorWrapper', () => {
         const disposers = editor.onDidDispose.mock.calls as unknown as Array<[() => void]>;
         for (const [dispose] of disposers) dispose();
         expect(register.mock.results[0].value.dispose).toHaveBeenCalledOnce();
+    });
+
+    // Standalone Monaco only logs a rejectReason from provideRenameEdits.
+    it('shows a toast when the F2 rename refuses the new name', () => {
+        const showToast = vi.fn();
+        render(
+            <ToastContext.Provider value={{showToast}}>
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="mysql"
+                />
+            </ToastContext.Provider>,
+            {wrapper},
+        );
+        const {editor, monaco} = mountCapturedEditor();
+        const sql = 'SELECT o.id FROM orders o JOIN users u ON true';
+        const model = {
+            uri: {path: 'inmemory://1'},
+            getValue: () => sql,
+            getVersionId: () => 1,
+            getOffsetAt: ({column}: {column: number}) => column - 1,
+            getPositionAt: (offset: number) => ({lineNumber: 1, column: offset + 1}),
+        };
+        editor.getModel.mockReturnValue(model as never);
+        const register = monaco.languages.registerRenameProvider as unknown as Mock<
+            (language: string, provider: Monaco.languages.RenameProvider) => unknown
+        >;
+        const provider = register.mock.calls[0][1];
+        const rename = (newName: string) =>
+            provider.provideRenameEdits(
+                model as unknown as Monaco.editor.ITextModel,
+                {lineNumber: 1, column: 8} as Monaco.Position,
+                newName,
+                {} as Monaco.CancellationToken,
+            );
+
+        expect(rename('u')).toMatchObject({edits: []});
+        expect(showToast).toHaveBeenCalledWith('editor.renameAliasNameTaken');
+        rename('""');
+        expect(showToast).toHaveBeenCalledWith('editor.renameAliasInvalidName');
+        showToast.mockClear();
+        rename('ord');
+        expect(showToast).not.toHaveBeenCalled();
     });
 
     it('renders with initial value', () => {
