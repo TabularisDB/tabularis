@@ -155,6 +155,60 @@ describe('expandWildcards', () => {
             }
         });
 
+        it('never drops a table joined after a FOR hint (MySQL index hints)', () => {
+            const unchanged = [
+                'SELECT * FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
+                'SELECT * FROM users u FORCE INDEX FOR ORDER BY (PRIMARY) JOIN orders o ON o.user_id = u.id',
+                'SELECT * FROM users u IGNORE INDEX FOR GROUP BY (PRIMARY) JOIN orders o ON o.user_id = u.id',
+            ];
+            for (const sql of unchanged) {
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(sql);
+            }
+            // `o.*` still expands: the table after the hint is still read.
+            const qualified =
+                'SELECT o.* FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id';
+            expect(expandWildcards(qualified, {tableColumns: COLUMNS}, 'mysql')).toBe(
+                'SELECT o.id, o.user_id, o.total FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
+            );
+        });
+
+        it('never drops a table joined after FOR SYSTEM_TIME (SQL Server)', () => {
+            const tableColumns = {a: ['y'], b: ['x']};
+            const unchanged = [
+                'SELECT * FROM a FOR SYSTEM_TIME ALL JOIN b ON a.y = b.x',
+                "SELECT * FROM a FOR SYSTEM_TIME AS OF '2024-01-01' JOIN b ON a.y = b.x",
+                "SELECT * FROM a FOR SYSTEM_TIME AS OF '2024-01-01' AS t JOIN b ON t.y = b.x",
+                "SELECT * FROM a FOR SYSTEM_TIME BETWEEN '2024-01-01' AND '2025-01-01' JOIN b ON a.y = b.x",
+            ];
+            for (const sql of unchanged) {
+                expect(expandWildcards(sql, {tableColumns}, 'mssql')).toBe(sql);
+            }
+            expect(
+                expandWildcards('SELECT b.* FROM a FOR SYSTEM_TIME ALL JOIN b ON a.y = b.x', {
+                    tableColumns,
+                }),
+            ).toBe('SELECT b.x FROM a FOR SYSTEM_TIME ALL JOIN b ON a.y = b.x');
+        });
+
+        it('still expands * before a FOR locking or output clause', () => {
+            const clauses = [
+                'FOR UPDATE',
+                'FOR UPDATE OF users',
+                'FOR SHARE',
+                'FOR NO KEY UPDATE',
+                'FOR KEY SHARE',
+                'FOR READ ONLY',
+                'FOR XML PATH',
+                'FOR JSON AUTO',
+                'FOR BROWSE',
+            ];
+            for (const clause of clauses) {
+                expect(
+                    expandWildcards(`SELECT * FROM users ${clause}`, {tableColumns: COLUMNS}),
+                ).toBe(`SELECT id, email FROM users ${clause}`);
+            }
+        });
+
         it('leaves * alone over MATERIALIZED CTEs and CTEs with a comment before the body', () => {
             const unchanged = [
                 'WITH users AS MATERIALIZED (SELECT 1 AS n) SELECT * FROM users',

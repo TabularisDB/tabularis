@@ -74,7 +74,6 @@ const CLAUSE_END_WORDS = new Set([
     'LIMIT',
     'OFFSET',
     'FETCH',
-    'FOR',
     'UNION',
     'INTERSECT',
     'EXCEPT',
@@ -86,6 +85,9 @@ const CLAUSE_END_WORDS = new Set([
     'CONNECT',
     'LOCK',
 ]);
+
+// Words after `FOR` that start a locking or output clause, which ends the query.
+const FOR_CLAUSE_WORDS = new Set(['UPDATE', 'SHARE', 'NO', 'KEY', 'READ', 'XML', 'JSON', 'BROWSE']);
 
 const JOIN_WORDS = new Set([
     'JOIN',
@@ -104,6 +106,7 @@ const JOIN_WORDS = new Set([
 const NON_ALIAS_WORDS = new Set([
     ...CLAUSE_END_WORDS,
     ...JOIN_WORDS,
+    'FOR',
     'ON',
     'USING',
     'LATERAL',
@@ -129,10 +132,18 @@ function isJoinWord(tokens: readonly SqlToken[], idx: number): boolean {
     return !isWord(token, 'LEFT', 'RIGHT') || !isSymbol(tokens[idx + 1], '(');
 }
 
-function endsClause(token: SqlToken, depth: number): boolean {
+/** `FOR UPDATE`, `FOR XML …` and the like; not a table hint such as `FOR SYSTEM_TIME`. */
+function isForClause(tokens: readonly SqlToken[], idx: number): boolean {
+    const next = tokens[idx + 1];
+    return isWord(tokens[idx], 'FOR') && isWord(next) && FOR_CLAUSE_WORDS.has(next.upper);
+}
+
+function endsClause(tokens: readonly SqlToken[], idx: number, depth: number): boolean {
+    const token = tokens[idx];
     if (token.depth < depth) return true;
     if (token.depth > depth) return false;
-    return isSymbol(token, ';') || (isWord(token) && CLAUSE_END_WORDS.has(token.upper));
+    if (isSymbol(token, ';') || isForClause(tokens, idx)) return true;
+    return isWord(token) && CLAUSE_END_WORDS.has(token.upper);
 }
 
 /** Index of the `FROM` that closes the select list starting after `selectIdx`, or -1. */
@@ -141,7 +152,7 @@ function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): number {
     for (let k = selectIdx + 1; k < tokens.length; k += 1) {
         const token = tokens[k];
         if (token.depth === depth && isWord(token, 'FROM')) return k;
-        if (endsClause(token, depth)) return -1;
+        if (endsClause(tokens, k, depth)) return -1;
     }
     return -1;
 }
@@ -235,14 +246,16 @@ function readFromClause(
     const sources: WildcardSource[] = [];
     let partial = false;
     let k = fromIdx + 1;
-    while (k < tokens.length && !endsClause(tokens[k], depth)) {
+    while (k < tokens.length && !endsClause(tokens, k, depth)) {
         const read = readSource(tokens, k, names);
         if (!read) return {sources, partial: true};
         sources.push(read[0]);
         k = read[1];
         // Skip join conditions and hints up to the next `,` or `JOIN`.
-        while (k < tokens.length && !endsClause(tokens[k], depth)) {
+        while (k < tokens.length && !endsClause(tokens, k, depth)) {
             const token = tokens[k];
+            // `USE INDEX FOR JOIN (…)` and `FOR SYSTEM_TIME` hints can hide a later join.
+            if (token.depth === depth && isWord(token, 'FOR')) partial = true;
             if (token.depth === depth && isSymbol(token, ',')) {
                 k += 1;
                 break;
