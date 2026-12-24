@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useId, useMemo, useState} from 'react';
 import {File, Folder, FolderOpen, Loader2, X} from 'lucide-react';
 import {useTranslation} from 'react-i18next';
 import type {ServerDirectoryListing, ServerPathEntry} from '@/api/contract';
@@ -22,6 +22,7 @@ export function BrowserPlatformDialogs() {
     const [fileName, setFileName] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const titleId = useId();
 
     const loadDirectory = useCallback(
         async (path?: string) => {
@@ -153,6 +154,7 @@ export function BrowserPlatformDialogs() {
             <div
                 role="dialog"
                 aria-modal="true"
+                aria-labelledby={titleId}
                 className="flex max-h-[90dvh] w-[700px] flex-col overflow-hidden rounded-xl border border-strong bg-elevated shadow-2xl"
             >
                 <div className="flex items-center justify-between border-b border-default bg-base p-4">
@@ -161,7 +163,7 @@ export function BrowserPlatformDialogs() {
                             <FolderOpen size={20} className="text-accent" />
                         </div>
                         <div>
-                            <h2 className="text-lg font-semibold text-primary">
+                            <h2 id={titleId} className="text-lg font-semibold text-primary">
                                 {request.options.title ?? t('serverFilePicker.title')}
                             </h2>
                             <p className="text-xs text-secondary">

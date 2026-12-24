@@ -1,3 +1,4 @@
+import {useId} from 'react';
 import {useTranslation} from 'react-i18next';
 import {X} from 'lucide-react';
 import type {AiActivityEvent} from '@/types/ai';
@@ -15,16 +16,18 @@ interface EventDetailModalProps {
 export function EventDetailModal({event, onClose}: EventDetailModalProps) {
     const {t} = useTranslation();
     const {settings} = useSettings();
+    const titleId = useId();
     return (
         <Modal isOpen onClose={onClose} fullScreenOnCompact>
             <div
                 role="dialog"
                 aria-modal="true"
+                aria-labelledby={titleId}
                 className="bg-elevated border border-strong rounded-xl shadow-2xl w-[640px] max-h-[80dvh] overflow-hidden flex flex-col"
             >
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div>
-                        <h2 className="text-base font-semibold text-primary">
+                        <h2 id={titleId} className="text-base font-semibold text-primary">
                             {t('aiActivity.detailTitle')}
                         </h2>
                         <p className="text-xs text-muted font-mono">{event.id}</p>

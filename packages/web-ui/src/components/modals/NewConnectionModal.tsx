@@ -360,6 +360,7 @@ export const NewConnectionModal = ({
     const sslModeHintId = useId();
     const defaultDatabaseInputId = useId();
     const defaultDatabaseHintId = useId();
+    const dialogTitleId = useId();
     const {drivers, allDrivers, refresh: refreshDrivers} = useDrivers();
     const {settings, updateSetting} = useSettings();
     const {invalidate: invalidateK8sAsync, run: runK8sAsync} = useLatestAsync();
@@ -5116,6 +5117,7 @@ export const NewConnectionModal = ({
             <fieldset
                 role="dialog"
                 aria-modal="true"
+                aria-labelledby={dialogTitleId}
                 disabled={isPersistencePending}
                 aria-busy={isPersistencePending}
                 className={clsx(
@@ -5128,13 +5130,19 @@ export const NewConnectionModal = ({
                     {step === 'form' && activeDriverNotInstalled ? (
                         /* Install gate: there is no connection to name or classify yet,
                so the header shows a plain title instead of name/environment. */
-                        <h2 className="flex-1 truncate text-base font-semibold text-primary">
+                        <h2
+                            id={dialogTitleId}
+                            className="flex-1 truncate text-base font-semibold text-primary"
+                        >
                             {t('connectionCatalogue.installTitle', {
                                 defaultValue: 'Install driver',
                             })}
                         </h2>
                     ) : step === 'form' && isNewPluginSetup ? (
-                        <h2 className="flex-1 truncate text-base font-semibold text-primary">
+                        <h2
+                            id={dialogTitleId}
+                            className="flex-1 truncate text-base font-semibold text-primary"
+                        >
                             {activeDriver?.name ?? driver}
                         </h2>
                     ) : step === 'form' ? (
@@ -5164,9 +5172,18 @@ export const NewConnectionModal = ({
                                         : 'text-primary placeholder:text-muted/50',
                                 )}
                             />
+                            {/* An input has no text content, so label the dialog with a hidden heading. */}
+                            <h2 id={dialogTitleId} className="sr-only">
+                                {isEditing
+                                    ? t('newConnection.titleEdit')
+                                    : t('newConnection.titleNew')}
+                            </h2>
                         </>
                     ) : (
-                        <h2 className="flex-1 truncate text-base font-semibold text-primary">
+                        <h2
+                            id={dialogTitleId}
+                            className="flex-1 truncate text-base font-semibold text-primary"
+                        >
                             {pendingGroup
                                 ? t('newConnection.selectDriverTitle', {
                                       defaultValue: 'Select a driver',

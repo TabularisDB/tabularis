@@ -51,6 +51,7 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
     const [viewMode, setViewMode] = useState<ExplainViewMode>('graph');
     const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
     const [planExpanded, setPlanExpanded] = useState(false);
+    const titleId = useId();
     const planTitleId = useId();
 
     // Reset local state if a new pending arrives.
@@ -60,19 +61,6 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
         setReason('');
         setPlanExpanded(false);
     }, [approval.id, approval.query]);
-
-    // Close the expanded plan overlay with Escape without dismissing the parent modal.
-    useEffect(() => {
-        if (!planExpanded) return;
-        const handler = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                e.stopPropagation();
-                setPlanExpanded(false);
-            }
-        };
-        window.addEventListener('keydown', handler, true);
-        return () => window.removeEventListener('keydown', handler, true);
-    }, [planExpanded]);
 
     const [explainPlan, setExplainPlan] = useState<ExplainPlan | null>(null);
     useEffect(() => {
@@ -121,12 +109,14 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
         <Modal
             isOpen
             onClose={onClose}
+            closeOnEscape={false}
             fullScreenOnCompact
             overlayClassName="fixed inset-0 bg-black/60 flex items-center justify-center z-[120] backdrop-blur-sm"
         >
             <div
                 role="dialog"
                 aria-modal="true"
+                aria-labelledby={titleId}
                 className="bg-elevated border border-strong rounded-xl shadow-2xl w-[860px] max-w-[95vw] max-h-[92dvh] overflow-hidden flex flex-col"
             >
                 {/* Header */}
@@ -145,7 +135,10 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
                             />
                         </div>
                         <div className="min-w-0">
-                            <h2 className="text-lg font-semibold text-primary truncate">
+                            <h2
+                                id={titleId}
+                                className="text-lg font-semibold text-primary truncate"
+                            >
                                 {/* Unknown kinds are treated as writes, mirroring the
                     fail-closed classification of the backend approval gate. */}
                                 {t(

@@ -1,5 +1,5 @@
 import {Modal} from '@/components/ui/Modal';
-import {useState} from 'react';
+import {useId, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Fingerprint, KeyRound, Loader2, X} from 'lucide-react';
 import type {SshAskpassRequest} from '@/types/askpass';
@@ -22,6 +22,7 @@ interface SshAskpassModalProps {
 export const SshAskpassModal = ({isOpen, onClose, request, onSubmit}: SshAskpassModalProps) => {
     const {t} = useTranslation();
     const [value, setValue] = useState('');
+    const titleId = useId();
 
     if (!isOpen) return null;
 
@@ -46,6 +47,7 @@ export const SshAskpassModal = ({isOpen, onClose, request, onSubmit}: SshAskpass
             <div
                 role="dialog"
                 aria-modal="true"
+                aria-labelledby={titleId}
                 className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] max-h-[90dvh] overflow-hidden flex flex-col"
             >
                 {/* Header */}
@@ -59,7 +61,7 @@ export const SshAskpassModal = ({isOpen, onClose, request, onSubmit}: SshAskpass
                             )}
                         </div>
                         <div>
-                            <h2 className="text-lg font-semibold text-primary">
+                            <h2 id={titleId} className="text-lg font-semibold text-primary">
                                 {t('sshAskpass.title')}
                             </h2>
                             <p className="text-xs text-secondary">{t('sshAskpass.subtitle')}</p>

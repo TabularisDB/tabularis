@@ -370,8 +370,8 @@ export const ContextMenu = ({
     const hasChildren = Boolean(children);
 
     useEffect(() => {
+        // The initial rect comes from the useState initializer; only track later changes.
         const updateViewport = () => setViewport(getVisibleViewportRect());
-        updateViewport();
         window.addEventListener('resize', updateViewport);
         const vv = window.visualViewport;
         vv?.addEventListener('resize', updateViewport);

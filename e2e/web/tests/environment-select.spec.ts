@@ -22,7 +22,7 @@ test('environment selection persists and an open menu does not consume Save', as
             .getByTitle('Edit', {exact: true});
         await edit.click();
         const dialog = page
-            .getByRole('group')
+            .getByRole('dialog')
             .filter({has: page.getByRole('button', {name: 'Environment', exact: true})});
         const environment = dialog.getByRole('button', {name: 'Environment', exact: true});
         await environment.click();
