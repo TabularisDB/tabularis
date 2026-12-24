@@ -419,6 +419,22 @@ describe('tableToolbar utils', () => {
             expect(flattenPastedFilter(clip, 'mysql', 'id > 1 /* note ')).toBeNull();
         });
 
+        it('leaves the paste as it is when it ends an opener split at the caret', () => {
+            expect(flattenPastedFilter('$ x -- note\nAND id > 1', 'postgres', 'id = $')).toBeNull();
+            expect(flattenPastedFilter('* x -- y\nAND id > 1', 'mysql', 'id > 1 /')).toBeNull();
+            expect(flattenPastedFilter('* x -- y\nAND id > 1', 'postgres', 'id > 1 /')).toBeNull();
+        });
+
+        it('leaves a space for a line comment that ends the paste', () => {
+            // The caret sits before `AND active = 1`, which the paste must not touch.
+            expect(flattenPastedFilter('id > 5\nAND id < 9 -- note', 'mysql')).toBe(
+                'id > 5 AND id < 9 ',
+            );
+            expect(flattenPastedFilter('id > 5\nAND id < 9--note', 'postgres')).toBe(
+                'id > 5 AND id < 9 ',
+            );
+        });
+
         it('flattens the paste when the caret follows a closed string or comment', () => {
             const clip = ' -- bar\nAND id > 1';
             expect(flattenPastedFilter(clip, 'mysql', "name = 'a'")).toBe(' AND id > 1');

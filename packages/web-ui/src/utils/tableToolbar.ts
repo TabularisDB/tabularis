@@ -222,7 +222,10 @@ function trimTrailingBlanks(text: string): string {
     return text.slice(0, end);
 }
 
-/** `text` without its line comments and the blanks before them. */
+/**
+ * `text` without its line comments and the blanks before them. A comment that
+ * ends the text leaves one space, as no line break follows it to become one.
+ */
 function dropLineComments(text: string, comments: readonly SqlCommentSpan[]): string {
     let code = '';
     let start = 0;
@@ -230,17 +233,13 @@ function dropLineComments(text: string, comments: readonly SqlCommentSpan[]): st
         code += trimTrailingBlanks(text.slice(start, comment.start));
         start = comment.end;
     }
-    return code + text.slice(start);
+    return start === text.length ? `${code} ` : code + text.slice(start);
 }
 
-/**
- * Whether text typed after `before` lands in a string, quoted identifier or
- * block comment: a line break after `before` is then inside one of them.
- */
-function endsOutsideCode(before: string, rules: DialectOptions): boolean {
-    const probe = before.length;
-    return collectNonCodeSpans(`${before}\n`, rules).some(
-        (span) => span.start < probe && span.end > probe,
+/** Whether `caret` is inside a string, quoted identifier or comment of `source`. */
+function isInsideNonCode(source: string, caret: number, rules: DialectOptions): boolean {
+    return collectNonCodeSpans(source, rules).some(
+        (span) => span.start < caret && span.end > caret,
     );
 }
 
@@ -248,9 +247,9 @@ function endsOutsideCode(before: string, rules: DialectOptions): boolean {
  * Pasted multi-line filter SQL as the one line the WHERE input can hold. The
  * input turns line breaks into spaces, so a line comment would hide the code
  * after it, in the paste or after the caret: line comments are dropped first.
- * Null when there is no line comment or no line break, or when the caret is in
- * a string or comment (`before` is the text before it), so the browser pastes
- * the text as it is.
+ * `before` is the text before the caret, read with the paste as one text.
+ * Null when the paste has no line comment or no line break, or when the caret
+ * is in a string or comment, so the browser pastes the text as it is.
  */
 export function flattenPastedFilter(
     text: string,
@@ -259,8 +258,12 @@ export function flattenPastedFilter(
 ): string | null {
     if (!/[\r\n]/.test(text)) return null;
     const rules = pastedFilterRules(driver);
-    if (endsOutsideCode(before, rules)) return null;
-    const comments = maskSqlComments(text, rules).lineCommentSpans;
+    const source = before + text;
+    const caret = before.length;
+    if (isInsideNonCode(source, caret, rules)) return null;
+    const comments = maskSqlComments(source, rules)
+        .lineCommentSpans.filter((comment) => comment.start >= caret)
+        .map((comment) => ({start: comment.start - caret, end: comment.end - caret}));
     if (comments.length === 0) return null;
     // One space per line break, as the browser pastes into an input, so the
     // paste does not stick to the text around the caret.

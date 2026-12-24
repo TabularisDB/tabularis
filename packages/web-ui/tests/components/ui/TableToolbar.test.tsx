@@ -588,6 +588,16 @@ describe('TableToolbar', () => {
             expect(input).toHaveValue('id > 5 AND id < 9');
         });
 
+        it('keeps a space after a paste that ends in a line comment', async () => {
+            const input = await pasteInto(
+                'mysql',
+                'AND active = 1',
+                0,
+                'id > 5\nAND id < 9 -- note',
+            );
+            expect(input).toHaveValue('id > 5 AND id < 9 AND active = 1');
+        });
+
         it('pastes into the middle of the filter and puts the caret after the paste', async () => {
             const input = await pasteInto('mysql', 'id > 5 AND id < 9', 7, 'OR id = 2 -- b\r\n');
             expect(input).toHaveValue('id > 5 OR id = 2 AND id < 9');
