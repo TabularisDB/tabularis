@@ -82,6 +82,21 @@ describe('sqlGenerator utils', () => {
             expect(result).toBe("  `id` INT NOT NULL DEFAULT 'active'");
         });
 
+        it('should restate the default as SQL when the driver reports it raw (MySQL)', () => {
+            const quoted = {...baseColumn, default_value: "it's", default_sql: "'it''s'"};
+            expect(generateColumnDefinition(quoted, 'mysql')).toBe(
+                "  `id` INT NOT NULL DEFAULT 'it''s'",
+            );
+            const expression = {
+                ...baseColumn,
+                default_value: 'CURRENT_TIMESTAMP',
+                default_sql: 'CURRENT_TIMESTAMP',
+            };
+            expect(generateColumnDefinition(expression, 'mysql')).toBe(
+                '  `id` INT NOT NULL DEFAULT CURRENT_TIMESTAMP',
+            );
+        });
+
         it('should add AUTO_INCREMENT for MySQL', () => {
             const column = {...baseColumn, is_auto_increment: true};
             const result = generateColumnDefinition(column, 'mysql');

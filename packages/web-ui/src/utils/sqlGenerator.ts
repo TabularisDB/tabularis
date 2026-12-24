@@ -22,6 +22,8 @@ export interface TableColumn {
     is_auto_increment: boolean;
     is_generated?: boolean;
     default_value: string | null;
+    /** The default as SQL; MySQL reports `default_value` raw (`active`, not `'active'`). */
+    default_sql?: string | null;
     character_maximum_length?: number;
     numeric_precision?: number;
     numeric_scale?: number;
@@ -191,8 +193,9 @@ export function generateColumnDefinition(
         def += ' NOT NULL';
     }
 
-    if (column.default_value !== null && column.default_value !== undefined) {
-        def += ` DEFAULT ${column.default_value}`;
+    const defaultValue = column.default_sql ?? column.default_value;
+    if (defaultValue !== null && defaultValue !== undefined) {
+        def += ` DEFAULT ${defaultValue}`;
     }
 
     if (column.is_auto_increment && caps.auto_increment_keyword) {
