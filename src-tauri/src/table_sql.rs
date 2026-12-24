@@ -514,6 +514,10 @@ struct ScanQuote {
 }
 
 impl SqlScanRules {
+    pub(crate) fn hash_comments(&self) -> bool {
+        self.hash_comments
+    }
+
     pub fn new(syntax: &SqlSyntax, dialect: &DumpDialect) -> Self {
         Self::from_syntax(syntax, Some(dialect))
     }

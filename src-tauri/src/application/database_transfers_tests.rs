@@ -511,6 +511,40 @@ fn oracle_import_preserves_statement_boundaries() {
     };
     let cases: &[(&str, &[&str])] = &[
         ("UPDATE t SET n = 8\n/\n2;", &["UPDATE t SET n = 8\n/\n2"]),
+        ("UPDATE t SET n = 8\n/\ncommit", &["UPDATE t SET n = 8\n/\ncommit"]),
+        (
+            "UPDATE t SET n = 8\n/\ncommit\n/\n2;",
+            &["UPDATE t SET n = 8\n/\ncommit\n/\n2"],
+        ),
+        (
+            "UPDATE t SET n = 8\n/\ncall WHERE id = 1;",
+            &["UPDATE t SET n = 8\n/\ncall WHERE id = 1"],
+        ),
+        (
+            "UPDATE t SET n = 8\n/\ncommit;\n/\nCOMMIT;",
+            &["UPDATE t SET n = 8\n/\ncommit", "COMMIT"],
+        ),
+        (
+            "UPDATE t SET n = 1\n/\nANALYZE /* next\n*/ TABLE t COMPUTE STATISTICS;",
+            &["UPDATE t SET n = 1", "ANALYZE /* next\n*/ TABLE t COMPUTE STATISTICS"],
+        ),
+        (
+            "UPDATE t SET n = 1\n/\nANALYZE TABLE t COMPUTE STATISTICS;",
+            &["UPDATE t SET n = 1", "ANALYZE TABLE t COMPUTE STATISTICS"],
+        ),
+        (
+            "UPDATE t SET n = 8\n/\nmerge + 1;\nUPDATE t SET n = 8\n/\nrollback;",
+            &["UPDATE t SET n = 8\n/\nmerge + 1", "UPDATE t SET n = 8\n/\nrollback"],
+        ),
+        (
+            "SELECT 1 FROM dual\n/\nBEGIN NULL; END;\nSELECT 2 FROM dual;",
+            &["SELECT 1 FROM dual", "BEGIN NULL; END;", "SELECT 2 FROM dual"],
+        ),
+        (
+            "SELECT 1 FROM dual\n/\nAUDIT SELECT TABLE;\nNOAUDIT SELECT TABLE;\nSET TRANSACTION READ ONLY;",
+            &["SELECT 1 FROM dual", "AUDIT SELECT TABLE", "NOAUDIT SELECT TABLE", "SET TRANSACTION READ ONLY"],
+        ),
+        ("SELECT a#b FROM t;", &["SELECT a#b FROM t"]),
         (
             "UPDATE t SET n = 8\n/\n-- divisor\nCASE WHEN n = 0 THEN 2 ELSE n END;",
             &["UPDATE t SET n = 8\n/\n-- divisor\nCASE WHEN n = 0 THEN 2 ELSE n END"],
@@ -611,12 +645,16 @@ fn oracle_import_respects_plugin_quote_and_comment_rules() {
         ..Default::default()
     };
     let first = "SELECT `semi;colon`, 'it\\'s;ok' /* outer /* inner */ ; */ FROM t";
-    let input = format!("{first};\n# comment;\nSELECT 2;");
+    let input = format!("{first};\n# comment;\nSELECT 2;\nSELECT 1# note; text\nFROM dual;");
     let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
     assert_eq!(stream.next_statement().unwrap().as_deref(), Some(first));
     assert_eq!(
         stream.next_statement().unwrap().as_deref(),
         Some("# comment;\nSELECT 2")
+    );
+    assert_eq!(
+        stream.next_statement().unwrap().as_deref(),
+        Some("SELECT 1# note; text\nFROM dual")
     );
     assert_eq!(stream.next_statement().unwrap(), None);
 }

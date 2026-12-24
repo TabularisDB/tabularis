@@ -61,10 +61,23 @@ pub(super) struct OracleScript {
 struct StatementState {
     lexer: Lexer,
     kind: Option<StatementKind>,
-    has_code: bool,
+    first_code: Option<usize>,
     trailing_semicolon: Option<usize>,
-    pending_slash: Option<usize>,
+    pending_slash: Option<PendingSlash>,
     block: AnonymousBlock,
+}
+
+struct PendingSlash {
+    position: usize,
+    // A nonreserved word can be an operand or the start of a command.
+    // Keep its position across comments and physical lines.
+    prefix: Option<Prefix>,
+}
+
+struct Prefix {
+    start: usize,
+    word: String,
+    confirmed: bool,
 }
 
 enum Frame {
@@ -153,9 +166,15 @@ impl OracleScript {
     ) -> Option<(usize, usize)> {
         let state = &mut self.state;
         if at_line_start && state.lexer.in_code() && line.trim() == "/" {
-            if !state.has_code
-                || state.trailing_semicolon.is_some()
-                || state.pending_slash.is_some()
+            let Some(first_code) = state.first_code else {
+                return Some((0, line.len()));
+            };
+            // A second slash after an operand can start another division.
+            if state.trailing_semicolon.is_some()
+                || state
+                    .pending_slash
+                    .as_ref()
+                    .is_some_and(|slash| slash.prefix.is_none())
             {
                 return Some((0, line.len()));
             }
@@ -163,26 +182,46 @@ impl OracleScript {
             // is a delimiter regardless of the following SQL statement.
             if state
                 .kind
-                .unwrap_or_else(|| statement_kind(&self.rules, pending, ""))
+                .unwrap_or_else(|| statement_kind(&self.rules, &pending[first_code..], ""))
                 == StatementKind::Java
             {
                 return Some((0, line.len()));
             }
             // In unfinished SQL the slash may divide two operands. Keep it
             // until the next significant token or EOF resolves the ambiguity.
-            state.pending_slash = Some(pending.len() + line.len() - line.trim_start().len());
+            state.pending_slash = Some(PendingSlash {
+                position: pending.len() + line.len() - line.trim_start().len(),
+                prefix: None,
+            });
             return None;
         }
 
         let mut offset = 0;
         while let Some((start, token)) = state.lexer.next_token(&self.rules, line, &mut offset) {
-            if state.pending_slash.is_some() {
-                if starts_statement(token) {
-                    // Keep leading trivia with the next statement and rescan
-                    // its first token, even if a block comment ended here.
-                    return Some((start, start));
+            if let Some(slash) = &mut state.pending_slash {
+                let boundary = match &slash.prefix {
+                    Some(prefix) => starts_statement(&prefix.word, Some(token)),
+                    None => starts_statement(token, None),
+                };
+                match boundary {
+                    Some(true) => {
+                        if let Some(prefix) = &mut slash.prefix {
+                            prefix.confirmed = true;
+                        }
+                        // Keep the prefix and any intervening comments with
+                        // the next statement. Rescan the confirming token.
+                        return Some((start, start));
+                    }
+                    Some(false) => state.pending_slash = None,
+                    None => {
+                        slash.prefix = Some(Prefix {
+                            start: pending.len() + start,
+                            word: token.to_owned(),
+                            confirmed: false,
+                        });
+                        continue;
+                    }
                 }
-                state.pending_slash = None;
             }
             if token == ";" {
                 let kind = *state
@@ -204,7 +243,7 @@ impl OracleScript {
                 if state.kind.is_none() || state.kind == Some(StatementKind::Anonymous) {
                     state.block.observe(token);
                 }
-                state.has_code = true;
+                state.first_code.get_or_insert(pending.len() + start);
                 state.trailing_semicolon = None;
             }
         }
@@ -214,13 +253,23 @@ impl OracleScript {
     pub(super) fn finish(&mut self, pending: &mut String) -> Option<String> {
         let state = std::mem::take(&mut self.state);
         let mut sql = std::mem::take(pending);
-        if !state.has_code {
-            return None;
-        }
+        state.first_code?;
         if let Some(slash) = state.pending_slash {
+            // An unconfirmed word at EOF can still be the divisor.
+            if slash
+                .prefix
+                .as_ref()
+                .is_some_and(|prefix| !prefix.confirmed)
+            {
+                return Some(sql);
+            }
             // Keep comments between the slash and the next statement.
-            *pending = sql.split_off(slash + 1);
-            sql.truncate(slash);
+            *pending = sql.split_off(slash.position + 1);
+            sql.truncate(slash.position);
+            if let Some(prefix) = slash.prefix {
+                self.state.first_code = Some(prefix.start - slash.position - 1);
+                self.state.block.observe(&prefix.word);
+            }
         }
         if state.kind == Some(StatementKind::SqlWithRoutine) {
             if let Some(position) = state.trailing_semicolon {
@@ -231,35 +280,71 @@ impl OracleScript {
     }
 }
 
-fn starts_statement(token: &str) -> bool {
-    is_keyword(
+/// A reserved opener is sufficient. For a nonreserved word, wait for
+/// the next token before dispatching a potentially destructive SQL prefix.
+fn starts_statement(token: &str, next: Option<&str>) -> Option<bool> {
+    if is_keyword(
         token,
         &[
-            "SELECT",
-            "WITH",
-            "INSERT",
-            "UPDATE",
-            "DELETE",
-            "MERGE",
-            "CREATE",
-            "ALTER",
-            "DROP",
-            "TRUNCATE",
-            "GRANT",
-            "REVOKE",
-            "BEGIN",
-            "DECLARE",
-            "CALL",
-            "COMMIT",
-            "ROLLBACK",
-            "SAVEPOINT",
-            "COMMENT",
-            "LOCK",
-            "EXPLAIN",
-            "RENAME",
-            "<<",
+            "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP", "GRANT",
+            "REVOKE", "LOCK", "RENAME", "AUDIT", "NOAUDIT", "SET", "<<",
         ],
-    )
+    ) {
+        return Some(true);
+    }
+    const COMMANDS: &[(&str, &[&str])] = &[
+        ("ANALYZE", &["TABLE", "INDEX", "CLUSTER"]),
+        ("MERGE", &["INTO"]),
+        ("TRUNCATE", &["TABLE", "CLUSTER"]),
+        ("COMMENT", &["ON"]),
+        ("EXPLAIN", &["PLAN"]),
+        ("FLASHBACK", &["TABLE", "DATABASE", "ARCHIVE"]),
+        (
+            "PURGE",
+            &[
+                "TABLE",
+                "INDEX",
+                "RECYCLEBIN",
+                "DBA_RECYCLEBIN",
+                "TABLESPACE",
+            ],
+        ),
+        ("ASSOCIATE", &["STATISTICS"]),
+        ("DISASSOCIATE", &["STATISTICS"]),
+        ("COMMIT", &["WORK", "WRITE", "COMMENT", "FORCE"]),
+        ("ROLLBACK", &["WORK", "TO", "FORCE"]),
+    ];
+    if let Some((_, expected)) = COMMANDS
+        .iter()
+        .find(|(word, _)| token.eq_ignore_ascii_case(word))
+    {
+        return Some(is_keyword(next?, expected));
+    }
+    if is_keyword(token, &["BEGIN", "DECLARE", "CALL", "SAVEPOINT"]) {
+        let next = next?;
+        if is_keyword(
+            next,
+            &[
+                "WHERE",
+                "FROM",
+                "AND",
+                "OR",
+                "IS",
+                "IN",
+                "BETWEEN",
+                "LIKE",
+                "AS",
+                "GROUP",
+                "ORDER",
+                "HAVING",
+                "RETURNING",
+            ],
+        ) {
+            return Some(false);
+        }
+        return Some(next.starts_with('"') || next.as_bytes()[0].is_ascii_alphabetic());
+    }
+    Some(false)
 }
 
 fn statement_kind(rules: &SqlScanRules, prefix: &str, rest: &str) -> StatementKind {
@@ -391,8 +476,12 @@ impl Lexer {
             if code.is_some() {
                 if text.starts_with("<<") || text.starts_with(">>") {
                     *offset += 1;
-                } else if is_word_byte(text.as_bytes()[0]) {
-                    *offset = start + text.bytes().take_while(|byte| is_word_byte(*byte)).count();
+                } else if is_word_byte(text.as_bytes()[0], rules) {
+                    *offset = start
+                        + text
+                            .bytes()
+                            .take_while(|byte| is_word_byte(*byte, rules))
+                            .count();
                 }
             }
             return Some((start, &input[start..*offset]));
@@ -401,8 +490,11 @@ impl Lexer {
     }
 }
 
-fn is_word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$' | b'#') || !byte.is_ascii()
+fn is_word_byte(byte: u8, rules: &SqlScanRules) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(byte, b'_' | b'$')
+        || (byte == b'#' && !rules.hash_comments())
+        || !byte.is_ascii()
 }
 
 fn alternative_quote(text: &str) -> Option<(usize, char)> {
