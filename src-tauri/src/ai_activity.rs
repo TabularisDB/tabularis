@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use std::borrow::Cow;
 
@@ -314,7 +315,10 @@ fn build_summary(session_id: &str, events: &[AiActivityEvent]) -> SessionSummary
         .map(|e| e.timestamp.clone())
         .max()
         .unwrap_or_default();
-    let run_query_count = events.iter().filter(|e| e.tool == "run_query").count();
+    let run_query_count = events
+        .iter()
+        .filter(|e| matches!(e.tool.as_str(), "run_query" | "start_query"))
+        .count();
     let mut names = HashSet::new();
     for e in events {
         if let Some(n) = &e.connection_name {
@@ -339,7 +343,10 @@ fn build_summary(session_id: &str, events: &[AiActivityEvent]) -> SessionSummary
 // Public default-dir wrappers (used at runtime)
 // ---------------------------------------------------------------------------
 
+/// Background queries are logged from tasks of their own, so writers take turns.
 pub fn append_and_rotate(event: &AiActivityEvent, max_entries: usize) -> Result<(), String> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     append_and_rotate_in(&get_app_config_dir(), event, max_entries)
 }
 

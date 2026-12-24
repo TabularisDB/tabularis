@@ -4044,7 +4044,8 @@
       "blocked_pending_approval": "En attente",
       "denied": "Refusée",
       "error": "Erreur",
-      "timeout": "Délai dépassé"
+      "timeout": "Délai dépassé",
+      "cancelled": "Annulée"
     },
     "queryKind": {
       "select": "Lecture",

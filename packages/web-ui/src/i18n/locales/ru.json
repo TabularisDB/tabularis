@@ -4023,7 +4023,8 @@
       "blocked_pending_approval": "Ожидает подтверждения",
       "denied": "Отклонено",
       "error": "Ошибка",
-      "timeout": "Таймаут"
+      "timeout": "Таймаут",
+      "cancelled": "Отменено"
     },
     "queryKind": {
       "select": "Чтение",

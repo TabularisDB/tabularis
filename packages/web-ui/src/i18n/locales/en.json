@@ -4041,7 +4041,8 @@
       "blocked_pending_approval": "Pending approval",
       "denied": "Denied",
       "error": "Error",
-      "timeout": "Timeout"
+      "timeout": "Timeout",
+      "cancelled": "Cancelled"
     },
     "queryKind": {
       "select": "Select",

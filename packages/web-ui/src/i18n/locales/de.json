@@ -3926,7 +3926,8 @@
       "blocked_pending_approval": "Ausstehend",
       "denied": "Abgelehnt",
       "error": "Fehler",
-      "timeout": "Zeitüberschreitung"
+      "timeout": "Zeitüberschreitung",
+      "cancelled": "Abgebrochen"
     },
     "queryKind": {
       "select": "Lesen",
