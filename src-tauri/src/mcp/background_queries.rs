@@ -367,7 +367,7 @@ pub(super) fn tools(default_output_format: &str) -> [Tool; 3] {
     [
         Tool {
             name: START_TOOL.to_string(),
-            description: Some("Start a read query in the background and return a job_id at once, for queries that take long. Other tools work while it runs. Follow it with query_status and stop it with cancel_query. Up to 4 run at a time, for up to 30 minutes each. Writes are refused: use run_query for them.".to_string()),
+            description: Some(format!("Start a read query in the background and return a job_id at once, for queries that take long. Other tools work while it runs. Follow it with query_status and stop it with cancel_query. Up to {} run at a time, for up to {} minutes each. Writes are refused: use run_query for them.", LIMITS.active, LIMITS.run_time.as_secs() / 60)),
             input_schema: json!({
                 "type": "object",
                 "properties": {

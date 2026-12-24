@@ -631,6 +631,14 @@ async fn a_shutdown_ends_and_logs_every_query() {
 }
 
 #[test]
+fn the_start_tool_describes_the_limits() {
+    let [start, ..] = tools("json");
+    let description = start.description.unwrap();
+    let limits = "Up to 4 run at a time, for up to 30 minutes each.";
+    assert!(description.contains(limits), "{description}");
+}
+
+#[test]
 fn rows_do_not_reach_stderr() {
     let call = |name: &str| {
         let request = json!({
