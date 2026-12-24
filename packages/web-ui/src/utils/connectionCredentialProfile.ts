@@ -8,6 +8,7 @@ export interface ConnectionCredentialFields {
     username?: string;
     password?: string;
     use_iam_auth?: boolean;
+    iam_auto_generate_token?: boolean;
 }
 
 export function findCredentialProfile(
@@ -31,8 +32,12 @@ export function shouldShowDatabasePasswordField(options: {
     credentialFieldsHidden: boolean;
     passwordFieldHidden: boolean;
     useIamAuth: boolean;
+    iamAutoGenerateToken?: boolean;
 }): boolean {
     if (options.credentialFieldsHidden || options.passwordFieldHidden) {
+        return false;
+    }
+    if (options.useIamAuth && options.iamAutoGenerateToken) {
         return false;
     }
     if (options.credentialProfileId && !options.useIamAuth) {

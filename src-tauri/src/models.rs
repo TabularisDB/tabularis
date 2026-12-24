@@ -322,6 +322,21 @@ pub struct ConnectionParams {
     // Requires TLS; only meaningful for the `mysql` driver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_iam_auth: Option<bool>,
+    /// When true (alongside `use_iam_auth`), Tabularis runs
+    /// `aws rds generate-db-auth-token` at connect time and holds the
+    /// resulting token only in memory instead of expecting a manual paste.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_auto_generate_token: Option<bool>,
+    /// Optional AWS CLI `--profile` for RDS IAM token generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_aws_profile: Option<String>,
+    /// Optional AWS CLI `--region` for RDS IAM token generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_aws_region: Option<String>,
+    /// When true, prompt the user for an MFA/TOTP code before running
+    /// `aws rds generate-db-auth-token` and pass it via stdin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_prompt_mfa: Option<bool>,
     // SSH Tunnel
     pub ssh_enabled: Option<bool>,
     pub ssh_connection_id: Option<String>,
@@ -344,6 +359,23 @@ pub struct ConnectionParams {
     /// saved SSH profiles and never persisted to `connections.json`.
     #[serde(skip)]
     pub ssh_jump_chain: Vec<SshJumpHop>,
+    /// Docker container on the SSH host to forward to instead of host:port.
+    /// Its IP is looked up on the SSH host and followed while the tunnel
+    /// runs; `port` is the port inside the container. Set either a container
+    /// name or a Compose service (optionally narrowed by project).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_container: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_compose_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_compose_service: Option<String>,
+    /// Network whose address to use when the container is on several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_network: Option<String>,
+    /// How a container on this machine is reached without SSH: `exec`
+    /// (default) or `run`. See [`crate::docker_relay::RelayMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_relay: Option<String>,
     pub save_in_keychain: Option<bool>,
     /// When set, `username` (and the DB password in the keychain) are taken
     /// from this shared [`CredentialProfile`] instead of the inline fields.
@@ -368,6 +400,11 @@ pub struct ConnectionParams {
     pub k8s_kubectl_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_kubeconfig_path: Option<String>,
+    /// Reach the cluster through the connection's SSH login: `remote` runs
+    /// kubectl on the SSH host, `proxy` runs it here through a SOCKS5
+    /// tunnel. See [`crate::application::tunnels::K8sSshMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k8s_ssh_mode: Option<String>,
     // AWS SSM port forwarding (mutually exclusive with SSH and Kubernetes).
     // Forwards to `host`:`port` the same way the SSH tunnel does; a loopback
     // host means the managed node itself.
@@ -449,6 +486,10 @@ impl ConnectionParams {
         self.mcp_approval_mode = None;
         self.transaction_mode = None;
         self.mcp_skip_read_only_transaction = None;
+        self.iam_auto_generate_token = None;
+        self.iam_aws_profile = None;
+        self.iam_aws_region = None;
+        self.iam_prompt_mfa = None;
     }
 
     pub(crate) fn normalize_saved_approval(&mut self) {
@@ -714,7 +755,8 @@ pub struct TableColumn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
     /// Full declared type with its modifiers (`varchar(255)`, `decimal(10,2)`,
-    /// `int unsigned`), for display only. Set when it says more than
+    /// `int unsigned`), for display, and as the column type of Generate SQL's
+    /// Create Table for the MySQL dialect. Set when it says more than
     /// `data_type`, which keeps the base name other code matches on (#1277).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_type: Option<String>,

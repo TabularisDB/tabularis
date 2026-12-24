@@ -1,9 +1,9 @@
-use super::sqlite_push_pk_where;
 use super::{
     alter_view, create_view, drop_view, get_all_columns_batch, get_columns, get_indexes,
     get_view_columns, get_view_definition, get_views, insert_record, parse_sqlite_index_columns,
     update_record,
 };
+use super::{sqlite_push_expected_where, sqlite_push_pk_where};
 use crate::models::{ConnectionParams, DatabaseSelection};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::collections::HashMap;
@@ -497,6 +497,147 @@ async fn test_generated_table_columns_are_not_inserted_or_updated() {
     crate::pool_manager::close_pool(&params).await;
 }
 
+#[tokio::test]
+async fn update_record_with_expected_detects_conflicts_and_deletions() {
+    let (params, _file) = setup_test_db().await;
+    let path = params.database.primary().to_string();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .expect("connect to test DB");
+
+    sqlx::query("ALTER TABLE users ADD COLUMN note TEXT")
+        .execute(&pool)
+        .await
+        .expect("add nullable note column");
+
+    let mut pk_alice = HashMap::new();
+    pk_alice.insert("id".to_string(), serde_json::json!(1));
+    let expected_alice = HashMap::from([
+        ("name".to_string(), serde_json::json!("Alice")),
+        ("note".to_string(), serde_json::Value::Null),
+    ]);
+
+    // Non-conflicting update matching expected value and IS NULL succeeds with 1 row.
+    let updated = super::update_record_with_expected(
+        &params,
+        "users",
+        &pk_alice,
+        "name",
+        serde_json::json!("Alicia"),
+        Some(&expected_alice),
+        1024,
+    )
+    .await
+    .expect("non-conflicting update should run");
+    assert_eq!(updated, 1);
+
+    // Stale expected value after server change returns 0 and leaves DB untouched.
+    let conflict = super::update_record_with_expected(
+        &params,
+        "users",
+        &pk_alice,
+        "name",
+        serde_json::json!("Alice-Overwrite"),
+        Some(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!("Alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("conflicting update should not error");
+    assert_eq!(conflict, 0);
+
+    let persisted: (String,) = sqlx::query_as("SELECT name FROM users WHERE id = 1")
+        .fetch_one(&pool)
+        .await
+        .expect("read user 1");
+    assert_eq!(persisted.0, "Alicia");
+
+    // Deleted row returns 0 affected rows.
+    let deleted_pk = HashMap::from([("id".to_string(), serde_json::json!(999))]);
+    let missing = super::update_record_with_expected(
+        &params,
+        "users",
+        &deleted_pk,
+        "name",
+        serde_json::json!("Ghost"),
+        Some(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!("Gone"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("missing row returns 0");
+    assert_eq!(missing, 0);
+
+    // Case-insensitive columns (`COLLATE NOCASE`): keep PK lookup semantics on
+    // `pk_map`, but compare `expected_values` text case-sensitively (`COLLATE BINARY`).
+    sqlx::query(
+        "CREATE TABLE nocase_items (code TEXT PRIMARY KEY COLLATE NOCASE, note TEXT COLLATE NOCASE)",
+    )
+    .execute(&pool)
+    .await
+    .expect("create nocase_items");
+    sqlx::query("INSERT INTO nocase_items (code, note) VALUES ('ABC', 'alice')")
+        .execute(&pool)
+        .await
+        .expect("insert nocase item");
+
+    let nocase_pk = HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+    let case_conflict = super::update_record_with_expected(
+        &params,
+        "nocase_items",
+        &nocase_pk,
+        "note",
+        serde_json::json!("Bob"),
+        Some(&HashMap::from([(
+            "note".to_string(),
+            serde_json::json!("Alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("case-only expected drift must not error");
+    assert_eq!(case_conflict, 0);
+
+    let after_conflict: (String,) =
+        sqlx::query_as("SELECT note FROM nocase_items WHERE code = 'ABC'")
+            .fetch_one(&pool)
+            .await
+            .expect("read nocase note");
+    assert_eq!(after_conflict.0, "alice");
+
+    // Exact expected case matches while PK lookup keeps normal COLLATE NOCASE matching.
+    let exact_update = super::update_record_with_expected(
+        &params,
+        "nocase_items",
+        &nocase_pk,
+        "note",
+        serde_json::json!("Bob"),
+        Some(&HashMap::from([(
+            "note".to_string(),
+            serde_json::json!("alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("exact expected case with NOCASE PK succeeds");
+    assert_eq!(exact_update, 1);
+
+    let after_update: (String,) =
+        sqlx::query_as("SELECT note FROM nocase_items WHERE code = 'ABC'")
+            .fetch_one(&pool)
+            .await
+            .expect("read updated nocase note");
+    assert_eq!(after_update.0, "Bob");
+
+    pool.close().await;
+    crate::pool_manager::close_pool(&params).await;
+}
+
 mod sqlite_push_pk_where_tests {
     use super::*;
 
@@ -554,6 +695,23 @@ mod sqlite_push_pk_where_tests {
         let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
         sqlite_push_pk_where(&mut qb, &pk_map).unwrap();
         assert_eq!(qb.sql(), "\"a\"\"b\" = ?");
+    }
+
+    #[test]
+    fn expected_text_predicate_appends_collate_binary_and_keeps_pk_normal() {
+        let pk_map = HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+        let expected = HashMap::from([
+            ("code".to_string(), serde_json::json!("abc")),
+            ("note".to_string(), serde_json::json!("Alice")),
+            ("empty".to_string(), serde_json::Value::Null),
+        ]);
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
+        sqlite_push_pk_where(&mut qb, &pk_map).unwrap();
+        sqlite_push_expected_where(&mut qb, &pk_map, &expected).unwrap();
+        assert_eq!(
+            qb.sql(),
+            "\"code\" = ? AND \"empty\" IS NULL AND \"note\" = ? COLLATE BINARY"
+        );
     }
 }
 

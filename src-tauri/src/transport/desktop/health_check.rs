@@ -253,8 +253,18 @@ async fn resolve_params(
     app: &tauri::AppHandle,
     connection_id: &str,
 ) -> Result<(Option<TunnelLease>, crate::models::ConnectionParams), String> {
-    let mut saved_conn =
-        crate::transport::desktop::commands::find_connection_by_id(app, connection_id)?;
+    // `find_connection_by_id` may invoke the AWS CLI to silently refresh an
+    // expired RDS IAM token; keep it off the async worker threads.
+    let app_for_lookup = app.clone();
+    let conn_id_for_lookup = connection_id.to_string();
+    let mut saved_conn = tokio::task::spawn_blocking(move || {
+        crate::transport::desktop::commands::find_connection_by_id(
+            &app_for_lookup,
+            &conn_id_for_lookup,
+        )
+    })
+    .await
+    .map_err(|e| format!("Loading connection params failed: {e}"))??;
     let runtime = app.state::<crate::runtime::RuntimeContext>();
     crate::application::missing_database::apply_live_selection(
         &runtime,
@@ -293,10 +303,68 @@ async fn ping_single_connection(
     if is_builtin_driver(&params.driver)
         && !crate::pool_manager::has_pool(&params, Some(connection_id)).await
     {
-        return (
-            lease,
-            PingOutcome::Error("No active connection pool".into()),
-        );
+        // When an auto-generated RDS IAM token rotates (either during this
+        // ping or an earlier query/discovery), the old token's pool is retired
+        // before a replacement pool for the new token digest exists. If an
+        // active pool was retired for this rotation, open its replacement
+        // instead of treating a healthy token refresh as a link failure.
+        let replacement_attempt = if crate::rds_iam_auth::is_auto_generate_enabled(&params) {
+            if let Some(current_token) = params.password.as_deref() {
+                if let Some(old_token) = crate::rds_iam_auth::global_cache()
+                    .peek_rotated_from(None, connection_id, current_token)
+                {
+                    let conn_id = connection_id.to_string();
+                    let replacement = async {
+                        let retired_now =
+                            crate::pool_manager::close_mysql_pools_for_iam_token(
+                                &conn_id,
+                                &old_token,
+                            )
+                            .await
+                                > 0;
+                        let already_retired = crate::rds_iam_auth::global_cache()
+                            .take_retired_old_pool(None, &conn_id, current_token);
+                        if !(retired_now || already_retired)
+                            || !ACTIVE_CONNECTIONS.read().await.contains(&conn_id)
+                        {
+                            return Ok(false);
+                        }
+                        crate::pool_manager::get_mysql_pool_with_id(&params, Some(&conn_id))
+                            .await
+                            .map(|_| true)
+                    };
+                    Some(tokio::time::timeout(PING_TIMEOUT, replacement).await)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        match replacement_attempt {
+            Some(Ok(Ok(true))) => {
+                if !ACTIVE_CONNECTIONS.read().await.contains(connection_id) {
+                    close_connection_resources(app, connection_id).await;
+                    return (lease, PingOutcome::Error("No active connection pool".into()));
+                }
+            }
+            Some(Ok(Err(err))) => {
+                return (
+                    lease,
+                    outcome_from_ping_error(&params.driver, params.database.primary(), &err),
+                );
+            }
+            Some(Err(_)) => return (lease, PingOutcome::TimedOut),
+            Some(Ok(Ok(false))) | None => {
+                return (
+                    lease,
+                    PingOutcome::Error("No active connection pool".into()),
+                );
+            }
+        }
     }
 
     let Some(driver) = crate::drivers::registry::get_driver(&params.driver).await else {

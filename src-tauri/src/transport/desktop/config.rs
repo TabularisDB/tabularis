@@ -263,12 +263,12 @@ pub fn get_ai_api_key_status(app: &AppHandle, provider: &str) -> AiKeyStatus {
 
 #[tauri::command]
 pub fn check_ai_key(app: AppHandle, provider: String) -> bool {
-    crate::application::ai::get_api_key(
+    crate::application::ai::provider_status(
         &app.state::<crate::runtime::RuntimeContext>(),
         &app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>(),
         &provider,
     )
-    .is_ok()
+    .configured
 }
 
 #[tauri::command]
@@ -276,7 +276,7 @@ pub fn check_ai_key_status(
     app: AppHandle,
     provider: String,
 ) -> crate::application::ai::AiKeyStatus {
-    crate::application::ai::key_status(
+    crate::application::ai::provider_status(
         &app.state::<crate::runtime::RuntimeContext>(),
         &app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>(),
         &provider,

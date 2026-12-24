@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
         unknown
     >,
     selectedDatabases: [] as string[],
+    allDatabasesMode: false,
+    database: 'testdb' as string | null,
+    schema: 'public' as string | null,
     t: (key: string) => key,
 }));
 vi.mock('@/hooks/useTabularisClient', () => import('../support/tauriBackedHooks'));
@@ -39,10 +42,11 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => ({
         activeConnectionId: 'connection-1',
+        connectionDataMap: {'connection-1': {allDatabasesMode: mocks.allDatabasesMode}},
         activeDriver: 'postgres',
-        activeSchema: 'public',
+        activeSchema: mocks.schema,
         activeCapabilities: mocks.capabilities,
-        activeDatabaseName: 'testdb',
+        activeDatabaseName: mocks.database,
         activeConnectionName: 'Test',
         connections: [],
         tables: [],
@@ -167,6 +171,9 @@ describe('Editor tab strip full titles (#1132)', () => {
     beforeEach(() => {
         mocks.capabilities = {schemas: true, sql_dialect: 'postgres', identifier_quote: '"'};
         mocks.selectedDatabases = [];
+        mocks.allDatabasesMode = false;
+        mocks.database = 'testdb';
+        mocks.schema = 'public';
         vi.mocked(invoke).mockReset();
         vi.mocked(invoke).mockResolvedValue([]);
     });
@@ -204,6 +211,62 @@ describe('Editor tab strip full titles (#1132)', () => {
         expect(tab).toHaveAttribute('title', 'analytics.public.global-mae_zones');
     });
 
+    it('shows each console target, falling back to the connection for unbound tabs', () => {
+        render(
+            <Harness
+                initialTabs={[
+                    baseTab({id: 'c1', title: 'Console'}),
+                    baseTab({id: 'c2', title: 'Report', database: 'analytics', schema: 'audit'}),
+                ]}
+            />,
+        );
+
+        for (const [title, target] of [
+            ['Console', 'testdb / public'],
+            ['Report', 'analytics / audit'],
+        ]) {
+            const name = `${title} (${target})`;
+            const tab = screen.getByRole('button', {name});
+            expect(tab).toHaveTextContent(`(${target})`);
+            expect(tab).toHaveAttribute('title', name);
+        }
+    });
+
+    it.each([
+        [false, 'sales'],
+        [true, 'testdb'],
+    ] as const)('resolves console targets after reordering databases (all=%s)', (all, expected) => {
+        mocks.allDatabasesMode = all;
+        mocks.selectedDatabases = ['sales', 'testdb'];
+        render(
+            <Harness
+                initialTabs={[
+                    baseTab({id: 'c1', title: 'Console'}),
+                    baseTab({id: 'c2', title: 'Report', database: 'testdb'}),
+                ]}
+            />,
+        );
+
+        const name = `Console (${expected} / public)`;
+        const tab = screen.getByRole('button', {name});
+        expect(tab).toHaveAttribute('title', name);
+        expect(tab).toHaveTextContent(`(${expected} / public)`);
+        expect(screen.getByRole('button', {name: 'Report (testdb / public)'})).toBeInTheDocument();
+    });
+
+    it.each([
+        ['testdb', null, 'Console (testdb)'],
+        [null, 'public', 'Console (public)'],
+        [null, null, 'Console'],
+    ])('handles database %s and schema %s', (database, schema, name) => {
+        mocks.database = database;
+        mocks.schema = schema;
+        render(<Harness initialTabs={[baseTab({title: 'Console'})]} />);
+        const tab = screen.getByRole('button', {name});
+        expect(tab).toHaveAttribute('title', name);
+        expect(tab).not.toHaveTextContent(/\(\)|undefined/);
+    });
+
     it('names a console tab with the database it runs against in a multi-database layout', () => {
         mocks.capabilities = {schemas: false, file_based: false, sql_dialect: 'mysql'};
         mocks.selectedDatabases = ['sales', 'hr'];
@@ -230,11 +293,11 @@ describe('Editor tab strip full titles (#1132)', () => {
             />,
         );
 
-        const dirty = screen.getByRole('button', {name: 'report.sql'});
+        const dirty = screen.getByRole('button', {name: 'report.sql (testdb / public)'});
         expect(dirty).toHaveAccessibleDescription('editor.sqlFileUnsavedChanges');
         // The visible dot stays, but is not read out as "bullet".
         expect(dirty).toHaveTextContent('report.sql •');
-        const clean = screen.getByRole('button', {name: 'clean.sql'});
+        const clean = screen.getByRole('button', {name: 'clean.sql (testdb / public)'});
         expect(clean).not.toHaveAttribute('aria-describedby');
     });
 });

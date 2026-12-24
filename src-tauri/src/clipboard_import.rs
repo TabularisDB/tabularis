@@ -90,7 +90,7 @@ fn boolean_literal_columns(
         .map(|col| {
             driver_id == "mysql"
                 && (is_created_boolean(req, col, table_created)
-                    || existing_tinyint_columns.contains(&col.name))
+                    || has_column(existing_tinyint_columns, &col.name))
         })
         .collect()
 }
@@ -105,55 +105,96 @@ fn declared_boolean_columns(req: &ClipboardImportRequest, table_created: bool) -
         .collect()
 }
 
-/// Names of the TINYINT columns among a table's columns (MySQL reports BOOLEAN
-/// columns as plain `tinyint`).
-fn tinyint_column_names(columns: &[TableColumn]) -> HashSet<String> {
+/// Lowercased names of the columns of `data_type`: MySQL column names ignore
+/// case, and the import's headers may not match the table's spelling.
+fn column_names_of_type(columns: &[TableColumn], data_type: &str) -> HashSet<String> {
     columns
         .iter()
-        .filter(|col| col.data_type.eq_ignore_ascii_case("tinyint"))
-        .map(|col| col.name.clone())
+        .filter(|col| col.data_type.eq_ignore_ascii_case(data_type))
+        .map(|col| col.name.to_lowercase())
         .collect()
 }
 
-/// The target table's TINYINT columns when a MySQL import appends to a table it
+fn has_column(lowercased_names: &HashSet<String>, name: &str) -> bool {
+    lowercased_names.contains(&name.to_lowercase())
+}
+
+/// Names of the TINYINT columns among a table's columns (MySQL reports BOOLEAN
+/// columns as plain `tinyint`).
+fn tinyint_column_names(columns: &[TableColumn]) -> HashSet<String> {
+    column_names_of_type(columns, "tinyint")
+}
+
+/// The MySQL column types an append writes differently from quoted text.
+#[derive(Default)]
+struct ExistingMysqlColumns {
+    tinyint: HashSet<String>,
+    bit: HashSet<String>,
+}
+
+/// MySQL stores a quoted value in a BIT column as its bytes (`'1'` is
+/// `0x31`), so the import's BIT columns take numbers unquoted.
+fn bit_number_columns(req: &ClipboardImportRequest, existing_bit: &HashSet<String>) -> Vec<bool> {
+    req.columns
+        .iter()
+        .map(|col| has_column(existing_bit, &col.name))
+        .collect()
+}
+
+/// Digits only: `parse` alone would also take a leading `+`.
+fn is_bit_number(value: &str) -> bool {
+    value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u64>().is_ok()
+}
+
+/// The target table's TINYINT and BIT columns when a MySQL import appends to a table it
 /// didn't create; empty otherwise, or when the columns can't be read.
-async fn existing_tinyint_columns(
+async fn existing_mysql_columns(
     drv: &dyn DatabaseDriver,
     params: &crate::models::ConnectionParams,
     req: &ClipboardImportRequest,
     schema_ref: Option<&str>,
     table_created: bool,
-) -> HashSet<String> {
+) -> ExistingMysqlColumns {
     if table_created || drv.manifest().id != "mysql" {
-        return HashSet::new();
+        return ExistingMysqlColumns::default();
     }
     match drv.get_columns(params, &req.table_name, schema_ref).await {
-        Ok(columns) => tinyint_column_names(&columns),
+        Ok(columns) => ExistingMysqlColumns {
+            tinyint: tinyint_column_names(&columns),
+            bit: column_names_of_type(&columns, "bit"),
+        },
         Err(e) => {
             log::warn!(
                 "Clipboard import: could not read the columns of '{}': {e}",
                 req.table_name
             );
-            HashSet::new()
+            ExistingMysqlColumns::default()
         }
     }
 }
 
+/// Which columns of an import take a literal other than quoted text.
+#[derive(Default)]
+struct LiteralColumns {
+    boolean: Vec<bool>,
+    bit: Vec<bool>,
+}
+
 fn row_to_values_clause(
     row: &[Option<String>],
-    boolean_columns: &[bool],
+    columns: &LiteralColumns,
     boolean_style: BooleanLiterals,
     literal_style: LiteralStyle,
 ) -> String {
     format!(
         "({})",
-        row_literals(row, boolean_columns, boolean_style, literal_style).join(", ")
+        row_literals(row, columns, boolean_style, literal_style).join(", ")
     )
 }
 
 fn row_literals(
     row: &[Option<String>],
-    boolean_columns: &[bool],
+    columns: &LiteralColumns,
     boolean_style: BooleanLiterals,
     literal_style: LiteralStyle,
 ) -> Vec<String> {
@@ -162,12 +203,28 @@ fn row_literals(
         .map(|(i, cell)| match cell {
             None => "NULL".to_string(),
             Some(v) if v.is_empty() => "NULL".to_string(),
-            Some(v) => match boolean_literal(v, boolean_style) {
-                Some(literal) if boolean_columns.get(i) == Some(&true) => literal.to_string(),
-                _ => escape_sql_string(v, literal_style),
-            },
+            Some(v) => cell_literal(v, i, columns, boolean_style, literal_style),
         })
         .collect()
+}
+
+/// The SQL literal for the value of column `index`.
+fn cell_literal(
+    value: &str,
+    index: usize,
+    columns: &LiteralColumns,
+    boolean_style: BooleanLiterals,
+    literal_style: LiteralStyle,
+) -> String {
+    let is_bit = columns.bit.get(index) == Some(&true);
+    let takes_boolean = is_bit || columns.boolean.get(index) == Some(&true);
+    if is_bit && is_bit_number(value) {
+        return value.to_string();
+    }
+    match boolean_literal(value, boolean_style) {
+        Some(literal) if takes_boolean => literal.to_string(),
+        _ => escape_sql_string(value, literal_style),
+    }
 }
 
 /// The driver's declared identifier quote, for static and dynamic drivers alike
@@ -384,12 +441,22 @@ async fn insert_rows(
         .join(", ");
 
     let syntax = SqlSyntax::resolve(&drv.manifest().capabilities);
-    let boolean_columns = if syntax.boolean_literals.is_some() {
-        declared_boolean_columns(req, table_created)
+    let literal_columns = if syntax.boolean_literals.is_some() {
+        LiteralColumns {
+            boolean: declared_boolean_columns(req, table_created),
+            bit: Vec::new(),
+        }
     } else {
-        let existing_tinyint =
-            existing_tinyint_columns(drv, params, req, schema_ref, table_created).await;
-        boolean_literal_columns(req, &drv.manifest().id, table_created, &existing_tinyint)
+        let existing = existing_mysql_columns(drv, params, req, schema_ref, table_created).await;
+        LiteralColumns {
+            boolean: boolean_literal_columns(
+                req,
+                &drv.manifest().id,
+                table_created,
+                &existing.tinyint,
+            ),
+            bit: bit_number_columns(req, &existing.bit),
+        }
     };
     let boolean_style = syntax.boolean_literals.unwrap_or(BooleanLiterals::Keywords);
     let literal_style = syntax.string_escape;
@@ -398,7 +465,7 @@ async fn insert_rows(
         let literals: Vec<Vec<String>> = req
             .rows
             .iter()
-            .map(|r| row_literals(r, &boolean_columns, boolean_style, literal_style))
+            .map(|r| row_literals(r, &literal_columns, boolean_style, literal_style))
             .collect();
         return write_rows_by_key(
             drv, params, req, schema_ref, tbl_ref, quote, &literals, BATCH_SIZE,
@@ -410,7 +477,7 @@ async fn insert_rows(
     for chunk in req.rows.chunks(BATCH_SIZE) {
         let values_clauses: Vec<String> = chunk
             .iter()
-            .map(|r| row_to_values_clause(r, &boolean_columns, boolean_style, literal_style))
+            .map(|r| row_to_values_clause(r, &literal_columns, boolean_style, literal_style))
             .collect();
         let insert_sql = format!(
             "INSERT INTO {} ({}) VALUES {}",
@@ -480,6 +547,7 @@ async fn write_rows_by_key(
     let strategy = import_row_modes::strategy(
         dialect,
         keys.len() == 1 && import_row_modes::has_one_unique_index(&table_columns, &indexes),
+        import_row_modes::leaves_required_column_out(&names, &table_columns),
     );
     let columns: Vec<String> = names.iter().map(|n| quote_identifier(n, quote)).collect();
 

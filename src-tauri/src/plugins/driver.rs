@@ -1856,6 +1856,42 @@ impl DatabaseDriver for RpcDriver {
         serde_json::from_value(res).map_err(|e| e.to_string())
     }
 
+    async fn update_record_with_expected(
+        &self,
+        params: &ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        if self.manifest.capabilities.optimistic_concurrency {
+            if let Some(expected) = expected_values {
+                let res = self
+                    .process
+                    .call(
+                        "update_record",
+                        json!({
+                            "params": self.with_primary_database(params),
+                            "table": table,
+                            "pk_map": pk_map,
+                            "col_name": col_name,
+                            "new_val": new_val,
+                            "expected_values": expected,
+                            "schema": schema,
+                            "max_blob_size": max_blob_size
+                        }),
+                    )
+                    .await?;
+                return serde_json::from_value(res).map_err(|e| e.to_string());
+            }
+        }
+        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
+            .await
+    }
+
     async fn delete_record(
         &self,
         params: &ConnectionParams,
@@ -3179,6 +3215,12 @@ mod tests {
             ssh_key_passphrase: None,
             ssh_allow_passphrase_prompt: None,
             ssh_jump_chain: Vec::new(),
+            docker_container: None,
+            docker_compose_project: None,
+            docker_compose_service: None,
+            docker_network: None,
+            docker_relay: None,
+            k8s_ssh_mode: None,
             unix_socket_path: None,
             save_in_keychain: None,
             credential_profile_id: None,
@@ -3200,6 +3242,10 @@ mod tests {
             connect_timeout_secs: None,
             query_timeout_secs: None,
             use_iam_auth: None,
+            iam_auto_generate_token: None,
+            iam_aws_profile: None,
+            iam_aws_region: None,
+            iam_prompt_mfa: None,
             extra: HashMap::new(),
             connection_id: Some("conn-1".to_string()),
             proxy: None,

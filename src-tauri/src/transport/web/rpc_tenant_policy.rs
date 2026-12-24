@@ -185,6 +185,9 @@ fn connection_access(cmd: ConnectionRpcCommand) -> TenantAccess {
         | ConnectionRpcCommand::DisconnectConnection => {
             TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
         }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
+        }
         ConnectionRpcCommand::SetSelectedDatabases
         | ConnectionRpcCommand::SaveConnection
         | ConnectionRpcCommand::UpdateConnection
@@ -427,6 +430,7 @@ fn tunnel_access(cmd: TunnelRpcCommand) -> TenantAccess {
         | TunnelRpcCommand::UpdateSshConnection
         | TunnelRpcCommand::DeleteSshConnection
         | TunnelRpcCommand::TestSshConnection
+        | TunnelRpcCommand::ListDockerContainers
         | TunnelRpcCommand::RespondSshAskpass
         | TunnelRpcCommand::GetK8sConnections
         | TunnelRpcCommand::SaveK8sConnection

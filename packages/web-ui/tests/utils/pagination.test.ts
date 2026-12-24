@@ -12,6 +12,7 @@ import ru from '@/i18n/locales/ru.json';
 import tl from '@/i18n/locales/tl.json';
 import zh from '@/i18n/locales/zh.json';
 import {
+    loadedRowRange,
     PAGE_INPUT_SLOT,
     resolvePageJump,
     splitAroundPageSlot,
@@ -150,5 +151,23 @@ describe('page indicator copy', () => {
             expect(parts?.before.includes(PAGE_INPUT_SLOT), code).toBe(false);
             expect(parts?.after.includes(PAGE_INPUT_SLOT), code).toBe(false);
         }
+    });
+});
+
+describe('loadedRowRange', () => {
+    it('covers the first page', () => {
+        expect(loadedRowRange(1, 500, 500)).toEqual({from: 1, to: 500});
+        expect(loadedRowRange(1, 500, 499)).toEqual({from: 1, to: 499});
+    });
+
+    it('starts at the right row on later pages', () => {
+        expect(loadedRowRange(2, 500, 500)).toEqual({from: 501, to: 1000});
+        expect(loadedRowRange(2, 500, 1)).toEqual({from: 501, to: 501});
+    });
+
+    it('has no range for an empty page or unusable values', () => {
+        expect(loadedRowRange(1, 500, 0)).toBeNull();
+        expect(loadedRowRange(0, 500, 5)).toBeNull();
+        expect(loadedRowRange(1, 0, 5)).toBeNull();
     });
 });
