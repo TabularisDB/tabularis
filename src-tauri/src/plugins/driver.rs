@@ -83,16 +83,21 @@ fn json_kind(value: &Value) -> &'static str {
 /// `QueryResult` has no such field, while its own `rows`/`columns` live one
 /// level down under `result`. A non-bool flag reads as `false`, as in
 /// [`parse_batch_response`].
-fn parse_query_response(value: Value) -> Result<(QueryResult, bool), String> {
-    if let Some(object) = value.as_object() {
-        if let (Some(result), Some(flag)) = (object.get("result"), object.get("in_transaction")) {
-            let parsed: QueryResult =
-                serde_json::from_value(result.clone()).map_err(|e| e.to_string())?;
-            return Ok((parsed, flag.as_bool().unwrap_or(false)));
-        }
-    }
-    let parsed: QueryResult = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    Ok((parsed, false))
+///
+/// The result is moved out of the reply, not cloned, so a large result set
+/// is never held twice while it is decoded.
+fn parse_query_response(mut value: Value) -> Result<(QueryResult, bool), String> {
+    let wrapper_flag = value
+        .as_object()
+        .filter(|object| object.contains_key("result"))
+        .and_then(|object| object.get("in_transaction"))
+        .map(|flag| flag.as_bool().unwrap_or(false));
+    let (result, in_transaction) = match wrapper_flag {
+        Some(in_transaction) => (value["result"].take(), in_transaction),
+        None => (value, false),
+    };
+    let parsed: QueryResult = serde_json::from_value(result).map_err(|e| e.to_string())?;
+    Ok((parsed, in_transaction))
 }
 
 /// Read a `classify_query` response: `{ "kind": "select" | "write" | "ddl" |
@@ -188,21 +193,20 @@ fn check_manual_commit_reply(
 /// carrying the same array plus whether the session is still inside an
 /// explicit transaction. Both stay valid permanently so the two repos can
 /// be updated in either order.
-fn parse_batch_response(value: Value) -> Result<(Vec<BatchStatementResult>, bool), String> {
-    if let Some(object) = value.as_object() {
-        if let Some(results) = object.get("results") {
-            let statements: Vec<BatchStatementResult> =
-                serde_json::from_value(results.clone()).map_err(|e| e.to_string())?;
-            let in_transaction = object
+fn parse_batch_response(mut value: Value) -> Result<(Vec<BatchStatementResult>, bool), String> {
+    let (results, in_transaction) = match value.get_mut("results").map(Value::take) {
+        Some(results) => {
+            let in_transaction = value
                 .get("in_transaction")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            return Ok((statements, in_transaction));
+            (results, in_transaction)
         }
-    }
+        None => (value, false),
+    };
     let statements: Vec<BatchStatementResult> =
-        serde_json::from_value(value).map_err(|e| e.to_string())?;
-    Ok((statements, false))
+        serde_json::from_value(results).map_err(|e| e.to_string())?;
+    Ok((statements, in_transaction))
 }
 
 /// A manager task may be aborted after its outer shutdown bound. If that
@@ -3804,121 +3808,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn parse_query_response_accepts_a_bare_query_result() {
-        // The shape a plugin built before session pinning answers with.
-        let value = serde_json::json!({
-            "columns": ["id"],
-            "rows": [[1]],
-            "affected_rows": 0,
-            "pagination": null
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("bare QueryResult is a valid response");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_query_response_reads_the_session_aware_wrapper() {
-        let value = serde_json::json!({
-            "result": {
-                "columns": ["id"],
-                "rows": [[1]],
-                "affected_rows": 0,
-                "pagination": null
-            },
-            "in_transaction": true
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("wrapper form is a valid response");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(in_transaction);
-    }
-
-    #[test]
-    fn parse_session_error_reads_a_failed_statement_and_its_state() {
-        let failed =
-            serde_json::json!({ "error": "deferred FK violated", "in_transaction": false });
-        assert_eq!(
-            parse_session_error(&failed),
-            Some(("deferred FK violated".to_string(), false))
-        );
-        // A result wrapper, or a bare result, is not an error.
-        let ok = serde_json::json!({ "result": { "columns": [] }, "in_transaction": true });
-        assert_eq!(parse_session_error(&ok), None);
-        let bare = serde_json::json!({ "columns": ["error"], "rows": [] });
-        assert_eq!(parse_session_error(&bare), None);
-    }
-
-    #[test]
-    fn parse_query_response_reads_a_null_flag_as_false() {
-        let value = serde_json::json!({
-            "result": {
-                "columns": ["id"],
-                "rows": [[1]],
-                "affected_rows": 0,
-                "pagination": null
-            },
-            "in_transaction": null
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("a null flag still marks the wrapper");
-        assert_eq!(result.columns, vec!["id".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_query_response_treats_a_result_column_as_a_bare_result() {
-        // A query selecting a column literally named "result" must not be
-        // mistaken for the wrapper, which is why the wrapper is recognised
-        // by `in_transaction` being present too.
-        let value = serde_json::json!({
-            "columns": ["result"],
-            "rows": [["ok"]],
-            "affected_rows": 0,
-            "pagination": null,
-            "result": "not a wrapper"
-        });
-        let (result, in_transaction) =
-            parse_query_response(value).expect("a result column is not a wrapper");
-        assert_eq!(result.columns, vec!["result".to_string()]);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_accepts_a_bare_array() {
-        // The shape a plugin built before session pinning answers with.
-        let value = serde_json::json!([
-            { "result": null, "error": "boom", "execution_time_ms": 1.5 }
-        ]);
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("bare array is a valid response");
-        assert_eq!(results.len(), 1);
-        assert!(!in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_reads_the_session_aware_object() {
-        let value = serde_json::json!({
-            "results": [{ "result": null, "error": "boom", "execution_time_ms": 1.5 }],
-            "in_transaction": true
-        });
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("object form is a valid response");
-        assert_eq!(results.len(), 1);
-        assert!(in_transaction);
-    }
-
-    #[test]
-    fn parse_batch_response_defaults_in_transaction_to_false() {
-        let value = serde_json::json!({ "results": [] });
-        let (results, in_transaction) =
-            parse_batch_response(value).expect("object without the flag is valid");
-        assert!(results.is_empty());
-        assert!(!in_transaction);
-    }
-
     #[tokio::test]
     async fn rpc_driver_execute_batch_falls_back_when_method_missing() {
         let call_count = Arc::new(AtomicU64::new(0));
@@ -5001,6 +4890,10 @@ mod read_only_tests;
 #[cfg(test)]
 #[path = "manual_commit_tests.rs"]
 mod manual_commit_tests;
+
+#[cfg(test)]
+#[path = "response_decoding_tests.rs"]
+mod response_decoding_tests;
 
 #[cfg(test)]
 #[path = "startup_tests.rs"]
