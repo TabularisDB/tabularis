@@ -415,6 +415,23 @@ describe('ContextMenu', () => {
         }
     });
 
+    it('opens to the left of the click in a right-to-left page, also inside a left-to-right grid', () => {
+        document.documentElement.style.direction = 'rtl';
+        try {
+            render(
+                <div dir="ltr">
+                    <ContextMenu x={900} y={100} items={defaultItems} onClose={mockOnClose} />
+                </div>,
+            );
+            const menu = screen.getByText('Item 1').closest<HTMLElement>('.fixed')!;
+            expect(menu.dir).toBe('rtl');
+            expect(menu.style.right).toBe('124px');
+            expect(menu.style.left).toBe('');
+        } finally {
+            document.documentElement.style.direction = '';
+        }
+    });
+
     it('handles many menu items', () => {
         const manyItems = Array.from({length: 10}, (_, i) => ({
             label: `Item ${i + 1}`,

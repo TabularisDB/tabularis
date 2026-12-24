@@ -21,7 +21,7 @@ export function NotebookAiButtons({
 
     return (
         <>
-            <div className="absolute bottom-1 right-2 z-10 flex items-center gap-1">
+            <div className="absolute bottom-1 end-2 z-10 flex items-center gap-1">
                 <AiDropdownButton
                     onGenerate={() => setIsGenerateOpen(true)}
                     onExplain={() => setIsExplainOpen(true)}

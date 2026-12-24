@@ -101,7 +101,7 @@ export function RelatedRecordsPanel({
                 aria-orientation="horizontal"
                 aria-label={t('dataGrid.resizeRelatedPanel')}
                 onMouseDown={handleMouseDown}
-                className="group absolute top-0 left-0 right-0 h-1.5 cursor-row-resize z-50 border-t-2 border-transparent hover:border-accent-primary active:border-accent-primary transition-colors flex items-center justify-center"
+                className="group absolute top-0 start-0 end-0 h-1.5 cursor-row-resize z-50 border-t-2 border-transparent hover:border-accent-primary active:border-accent-primary transition-colors flex items-center justify-center"
                 title={t('dataGrid.resizeRelatedPanel')}
             >
                 <GripHorizontal
@@ -182,7 +182,10 @@ export function RelatedRecordsPanel({
                         <span className="text-sm font-medium text-primary mb-1">
                             Failed to load referenced record
                         </span>
-                        <span className="text-xs text-muted font-mono max-w-md bg-accent-error/5 border border-accent-error/20 rounded p-2 overflow-auto max-h-[80px] custom-scrollbar">
+                        <span
+                            dir="auto"
+                            className="text-xs text-muted font-mono max-w-md bg-accent-error/5 border border-accent-error/20 rounded p-2 overflow-auto max-h-[80px] custom-scrollbar"
+                        >
                             {error}
                         </span>
                     </div>

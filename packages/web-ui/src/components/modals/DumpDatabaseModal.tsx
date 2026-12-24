@@ -354,7 +354,7 @@ export const DumpDatabaseModal = ({
                                                     onClick={() =>
                                                         !isExporting && handleToggleTable(table)
                                                     }
-                                                    className={`w-full text-left flex items-center gap-2 p-2 rounded cursor-pointer border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${isSelected ? 'bg-accent-primary/10 border-accent-primary/50' : 'hover:bg-surface-secondary border-transparent'} ${isExporting ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                                    className={`w-full text-start flex items-center gap-2 p-2 rounded cursor-pointer border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${isSelected ? 'bg-accent-primary/10 border-accent-primary/50' : 'hover:bg-surface-secondary border-transparent'} ${isExporting ? 'opacity-50 cursor-not-allowed' : ''}`}
                                                 >
                                                     <div
                                                         className={`w-4 h-4 flex items-center justify-center ${isSelected ? 'text-accent' : 'text-muted'}`}

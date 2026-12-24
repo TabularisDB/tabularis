@@ -336,7 +336,7 @@ export const Sidebar = () => {
     return (
         <div className="flex h-full">
             {/* Primary Navigation Bar (Narrow) */}
-            <aside className="w-16 bg-elevated border-r border-default flex flex-col items-center py-4 z-20">
+            <aside className="w-16 bg-elevated border-e border-default flex flex-col items-center py-4 z-20">
                 <div className="relative mb-8">
                     <img
                         src={webPath('/logo.svg')}
@@ -481,7 +481,7 @@ export const Sidebar = () => {
 
             {/* Collapsed Explorer (Icon strip) */}
             {shouldShowExplorer && isExplorerCollapsed && (
-                <div className="w-12 bg-base border-r border-default flex flex-col items-center py-2 gap-1">
+                <div className="w-12 bg-base border-e border-default flex flex-col items-center py-2 gap-1">
                     <button
                         onClick={() => setIsExplorerCollapsed(false)}
                         className="text-muted hover:text-secondary hover:bg-surface-secondary rounded-lg p-2 transition-colors group relative"

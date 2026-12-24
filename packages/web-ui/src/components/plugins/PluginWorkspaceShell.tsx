@@ -1,5 +1,6 @@
 import {useId} from 'react';
 import type {PluginWorkspaceShellProps} from '@/types/pluginWorkspaceShell';
+import {backwardArrowKey, forwardArrowKey} from '@/utils/direction';
 
 export function PluginWorkspaceShell({
     title,
@@ -49,7 +50,7 @@ export function PluginWorkspaceShell({
                         role="tablist"
                         aria-label={title}
                         aria-orientation="vertical"
-                        className="min-h-0 overflow-y-auto overscroll-contain border-r border-default bg-base p-2 max-sm:grid max-sm:max-h-36 max-sm:grid-cols-2 max-sm:gap-1 max-sm:border-r-0 max-sm:border-b"
+                        className="min-h-0 overflow-y-auto overscroll-contain border-e border-default bg-base p-2 max-sm:grid max-sm:max-h-36 max-sm:grid-cols-2 max-sm:gap-1 max-sm:border-e-0 max-sm:border-b"
                     >
                         {tabs.map((tab, index) => (
                             <button
@@ -62,11 +63,11 @@ export function PluginWorkspaceShell({
                                 tabIndex={selectedTab === tab.id ? 0 : -1}
                                 onClick={() => onTabChange?.(tab.id)}
                                 onKeyDown={(event) => {
-                                    const direction = ['ArrowDown', 'ArrowRight'].includes(
+                                    const direction = ['ArrowDown', forwardArrowKey()].includes(
                                         event.key,
                                     )
                                         ? 1
-                                        : ['ArrowUp', 'ArrowLeft'].includes(event.key)
+                                        : ['ArrowUp', backwardArrowKey()].includes(event.key)
                                           ? -1
                                           : 0;
                                     if (!direction && !['Home', 'End'].includes(event.key)) return;
@@ -84,7 +85,7 @@ export function PluginWorkspaceShell({
                                         );
                                     buttons?.[next]?.focus();
                                 }}
-                                className={`flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${selectedTab === tab.id ? 'bg-surface-secondary font-semibold text-primary' : 'text-secondary hover:bg-surface-secondary hover:text-primary'}`}
+                                className={`flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-start text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${selectedTab === tab.id ? 'bg-surface-secondary font-semibold text-primary' : 'text-secondary hover:bg-surface-secondary hover:text-primary'}`}
                                 style={
                                     selectedTab === tab.id
                                         ? {

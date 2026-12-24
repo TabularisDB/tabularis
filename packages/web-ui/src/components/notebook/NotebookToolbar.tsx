@@ -27,6 +27,7 @@ import {
     Save,
 } from 'lucide-react';
 import {useContainerWidth} from '@/hooks/useContainerWidth';
+import {startEdge} from '@/utils/direction';
 import {useGridTouch} from '@/hooks/useGridTouch';
 import {NotebookKeyScope, useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
 import type {NotebookViewMode} from '@/types/notebook';
@@ -160,7 +161,7 @@ export function NotebookToolbar({
         const trigger = e.currentTarget;
         const rect = trigger.getBoundingClientRect();
         setMenu((prev) =>
-            prev?.kind === kind ? null : {x: rect.left, y: rect.bottom, trigger, kind},
+            prev?.kind === kind ? null : {x: startEdge(rect), y: rect.bottom, trigger, kind},
         );
     };
 

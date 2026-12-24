@@ -216,7 +216,7 @@ const TreeControls = ({
                     aria-labelledby={levelLabelId}
                     className="flex items-center gap-1"
                 >
-                    <span id={levelLabelId} className="text-xs text-muted pl-1">
+                    <span id={levelLabelId} className="text-xs text-muted ps-1">
                         {t('jsonInput.expandToLevel')}
                     </span>
                     {JSON_TREE_EXPAND_LEVELS.map((level) => (
@@ -311,7 +311,10 @@ export const JsonTreeView = ({
                     )}
                     {controls}
                 </div>
-                <div className="flex-1 min-h-0 overflow-auto bg-base border border-strong rounded px-3 py-2">
+                <div
+                    dir="ltr"
+                    className="flex-1 min-h-0 overflow-auto bg-base border border-strong rounded px-3 py-2"
+                >
                     <JsonEditor
                         data={value as JsonData}
                         setData={handleSetData}
@@ -370,7 +373,10 @@ export const JsonTreeView = ({
                 )}
                 {controls}
             </div>
-            <div className="max-h-[280px] overflow-auto bg-base border border-strong rounded [overflow-wrap:anywhere] [&_*]:!max-w-full">
+            <div
+                dir="ltr"
+                className="max-h-[280px] overflow-auto bg-base border border-strong rounded [overflow-wrap:anywhere] [&_*]:!max-w-full"
+            >
                 <JsonEditor
                     data={value as JsonData}
                     setData={handleSetData}

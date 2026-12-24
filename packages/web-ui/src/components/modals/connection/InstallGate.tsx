@@ -131,7 +131,8 @@ export function InstallGate({driver, status, error, onInstall, onBack}: InstallG
                 onClick={onBack}
                 className="mt-1 cursor-pointer text-xs text-muted hover:text-primary"
             >
-                ← {t('newConnection.changeDatabase', {defaultValue: 'Change database'})}
+                <span className="inline-block rtl:-scale-x-100">←</span>{' '}
+                {t('newConnection.changeDatabase', {defaultValue: 'Change database'})}
             </button>
 
             <PluginReadmeModal

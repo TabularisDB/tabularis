@@ -6159,6 +6159,8 @@ export const DataGrid = React.memo(function DataGrid({
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- focus host for the spreadsheet keyboard model (arrows, ranges, copy); a full ARIA grid needs per-cell roles and activedescendant */}
             <div
                 ref={bindScrollport}
+                // Columns keep their left-to-right order in every language.
+                dir="ltr"
                 // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- same focus host: must be reachable with Tab to use the keyboard model
                 tabIndex={0}
                 onKeyDown={handleGridKeyDown}

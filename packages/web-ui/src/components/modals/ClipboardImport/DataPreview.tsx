@@ -56,7 +56,7 @@ export function DataPreview({
             </div>
             <div className="overflow-auto flex-1 min-h-0">
                 <table
-                    className="text-left border-collapse"
+                    className="text-start border-collapse"
                     style={{tableLayout: 'fixed', width: 'max-content', minWidth: '100%'}}
                 >
                     <colgroup>
@@ -98,7 +98,7 @@ export function DataPreview({
                                         {cell === '' ? (
                                             <span className="text-muted italic">NULL</span>
                                         ) : (
-                                            cell
+                                            <bdi>{cell}</bdi>
                                         )}
                                     </td>
                                 ))}

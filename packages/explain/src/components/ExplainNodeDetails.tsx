@@ -183,7 +183,7 @@ function DetailSection({title, entries}: DetailSectionProps) {
                     <div key={label} className="px-4 py-2.5">
                         <div className="text-[11px] text-muted mb-1">{label}</div>
                         <div className="text-secondary break-words font-mono leading-relaxed">
-                            {value}
+                            <bdi>{value}</bdi>
                         </div>
                     </div>
                 ))}

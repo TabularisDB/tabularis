@@ -102,7 +102,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                     <div className="p-1.5 rounded-md bg-accent-info/10 text-accent-info">
                         <LayoutDashboard size={13} />
                     </div>
-                    <div className="min-w-0 text-left">
+                    <div className="min-w-0 text-start">
                         <div className="text-[11px] uppercase tracking-[0.14em] text-muted font-semibold">
                             {t('editor.visualExplain.overview')}
                         </div>
@@ -113,7 +113,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                                 : ''}
                         </div>
                     </div>
-                    <div className="ml-auto flex items-center gap-2 text-[11px] text-muted">
+                    <div className="ms-auto flex items-center gap-2 text-[11px] text-muted">
                         <span>
                             {overviewExpanded
                                 ? t('editor.visualExplain.hideOverview')
@@ -143,7 +143,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                                             key={finding.key}
                                             onClick={() => onSelectNode(finding.nodeId)}
                                             className={clsx(
-                                                'min-w-[170px] flex items-start gap-2 rounded-xl border px-3 py-2 text-left text-primary transition-colors',
+                                                'min-w-[170px] flex items-start gap-2 rounded-xl border px-3 py-2 text-start text-primary transition-colors',
                                                 getToneClass(finding.tone).card,
                                             )}
                                         >
@@ -159,7 +159,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                                                     {finding.label}
                                                 </div>
                                                 <div className="text-sm font-semibold leading-tight mt-1">
-                                                    {finding.value}
+                                                    <bdi>{finding.value}</bdi>
                                                 </div>
                                                 <div className="text-[11px] text-secondary mt-1">
                                                     {finding.description}

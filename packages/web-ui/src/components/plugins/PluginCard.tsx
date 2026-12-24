@@ -125,7 +125,7 @@ export function PluginCard({
                             type="button"
                             onClick={() => void platform.openExternalUrl(primaryHref)}
                             aria-label={`${name} — ${primaryHref}`}
-                            className="inline-flex min-w-0 items-center gap-1.5 text-left font-bold text-sm text-primary leading-snug hover:text-accent"
+                            className="inline-flex min-w-0 items-center gap-1.5 text-start font-bold text-sm text-primary leading-snug hover:text-accent"
                         >
                             <span className="truncate">{name}</span>
                             <ExternalLink size={12} className="shrink-0 text-muted" />

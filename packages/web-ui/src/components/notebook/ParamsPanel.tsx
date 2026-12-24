@@ -206,7 +206,7 @@ function ParamRow({
         >
             <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-[11px] text-accent-success font-mono max-w-full wrap-anywhere">
-                    @{param.name}
+                    <bdi>@{param.name}</bdi>
                 </span>
                 <CompactSelect
                     ariaLabel={t('editor.notebook.params.type')}
@@ -369,7 +369,7 @@ function AddParamForm({
             {invalidName && (
                 <span
                     role="alert"
-                    className="text-[9px] text-accent-error absolute -bottom-3 left-0"
+                    className="text-[9px] text-accent-error absolute -bottom-3 start-0"
                 >
                     {t('editor.notebook.invalidParamName')}
                 </span>

@@ -152,7 +152,9 @@ export function LocalThemePackageModal({isOpen, onClose}: LocalThemePackageModal
                         <h3 className="text-sm font-semibold break-words">
                             {preview.manifest.name} · {preview.manifest.version}
                         </h3>
-                        <p className="text-xs font-mono text-muted break-all">{archiveLabel}</p>
+                        <p className="text-xs font-mono text-muted break-all">
+                            <bdi>{archiveLabel}</bdi>
+                        </p>
                     </div>
                 )}
             </div>
@@ -169,7 +171,7 @@ export function LocalThemePackageModal({isOpen, onClose}: LocalThemePackageModal
                                     setSelected(variant);
                                 }}
                                 className={clsx(
-                                    'flex w-full items-center gap-3 px-3 py-3 border rounded-lg text-left transition-colors focus-visible:outline focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed',
+                                    'flex w-full items-center gap-3 px-3 py-3 border rounded-lg text-start transition-colors focus-visible:outline focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed',
                                     selected?.id === variant.id
                                         ? 'border-accent-primary bg-accent-primary/10'
                                         : 'border-default bg-base hover:bg-surface-secondary',

@@ -124,7 +124,7 @@ export function ThemeDialog({
                                     id={subtitleId}
                                     className="mt-1 text-xs text-secondary break-words"
                                 >
-                                    {subtitle}
+                                    <bdi>{subtitle}</bdi>
                                 </p>
                             )}
                         </div>
@@ -143,7 +143,7 @@ export function ThemeDialog({
                             disabled={busy}
                             onClick={onClose}
                             aria-label={t('common.close')}
-                            className="p-2 -mr-1 rounded-lg text-secondary hover:text-primary hover:bg-surface-secondary transition-colors focus-visible:outline focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="p-2 -me-1 rounded-lg text-secondary hover:text-primary hover:bg-surface-secondary transition-colors focus-visible:outline focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             <X size={20} />
                         </button>

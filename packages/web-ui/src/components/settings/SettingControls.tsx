@@ -28,7 +28,7 @@ export function SettingSection({title, icon, description, action, children}: Set
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
                     {title}
                 </h3>
-                {action && <div className="ml-auto">{action}</div>}
+                {action && <div className="ms-auto">{action}</div>}
             </div>
             {description && <p className="text-xs text-muted mb-3">{description}</p>}
             <div className="border-t border-default pt-1">{children}</div>
@@ -122,7 +122,7 @@ export function SettingToggle({checked, onChange, disabled}: SettingToggleProps)
             />
             <span
                 aria-hidden="true"
-                className="relative ml-1 w-4 h-4 rounded-full bg-primary transition-all peer-checked:bg-inverse peer-checked:translate-x-4"
+                className="relative ms-1 w-4 h-4 rounded-full bg-primary transition-all peer-checked:bg-inverse peer-checked:translate-x-4 rtl:peer-checked:-translate-x-4"
             />
         </span>
     );
@@ -255,7 +255,7 @@ export function SettingSlider({
                 }}
                 className="flex-1 h-2 bg-surface-tertiary rounded-lg appearance-none cursor-pointer accent-accent-primary"
             />
-            <span className="text-sm font-mono text-primary w-16 text-right">{display}</span>
+            <span className="text-sm font-mono text-primary w-16 text-end">{display}</span>
         </div>
     );
 }

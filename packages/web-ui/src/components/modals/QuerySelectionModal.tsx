@@ -163,11 +163,14 @@ const QuerySelectionContent = ({
                             {/* SQL + run-single on click */}
                             <button
                                 type="button"
-                                className="flex-1 min-w-0 text-left rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                className="flex-1 min-w-0 text-start rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                 onClick={() => onSelect(q)}
                                 onFocus={() => setFocusedIndex(i)}
                             >
-                                <span className="block text-[13px] font-mono text-secondary leading-relaxed overflow-hidden whitespace-pre-wrap break-all line-clamp-3 group-hover:text-primary transition-colors">
+                                <span
+                                    dir="ltr"
+                                    className="block text-[13px] font-mono text-secondary leading-relaxed overflow-hidden whitespace-pre-wrap break-all line-clamp-3 group-hover:text-primary transition-colors"
+                                >
                                     {statementLabel(q)}
                                 </span>
                             </button>
@@ -211,7 +214,7 @@ const QuerySelectionContent = ({
 
                     <button
                         onClick={toggleAll}
-                        className="ml-auto text-[11px] text-muted hover:text-secondary transition-colors px-2 py-1.5 rounded-md hover:bg-surface-secondary"
+                        className="ms-auto text-[11px] text-muted hover:text-secondary transition-colors px-2 py-1.5 rounded-md hover:bg-surface-secondary"
                     >
                         {allSelected
                             ? t('editor.querySelection.deselectAll')

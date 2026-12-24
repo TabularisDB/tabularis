@@ -193,7 +193,7 @@ export function ConditionalFormattingModal({
                                     } ${rule.enabled === false ? 'opacity-60' : ''}`}
                                 >
                                     <div className="flex items-center gap-2">
-                                        <span className="text-xs font-bold text-muted w-5 text-right">
+                                        <span className="text-xs font-bold text-muted w-5 text-end">
                                             {index + 1}
                                         </span>
                                         <label className="flex items-center gap-1 text-xs text-secondary cursor-pointer select-none">
@@ -259,7 +259,7 @@ export function ConditionalFormattingModal({
                                         </button>
                                     </div>
 
-                                    <div className="flex items-center gap-2 pl-7">
+                                    <div className="flex items-center gap-2 ps-7">
                                         <StyledSelect
                                             value={rule.column}
                                             onChange={(column) => changeColumn(index, column)}
@@ -318,7 +318,7 @@ export function ConditionalFormattingModal({
                                         {noValue && <div className="flex-1" />}
                                     </div>
 
-                                    <div className="flex items-center gap-2 pl-7">
+                                    <div className="flex items-center gap-2 ps-7">
                                         <span
                                             aria-hidden
                                             className={`w-3 h-3 rounded-full shrink-0 ${FORMAT_SWATCH_CLASS[rule.tone]}`}
@@ -350,7 +350,7 @@ export function ConditionalFormattingModal({
                                             className="w-44"
                                         />
                                         <span
-                                            className={`ml-auto px-2 py-0.5 rounded text-xs font-result truncate max-w-[220px] border border-default ${
+                                            className={`ms-auto px-2 py-0.5 rounded text-xs font-result truncate max-w-[220px] border border-default ${
                                                 rule.target === 'row'
                                                     ? `${FORMAT_ROW_CLASS[rule.tone]} ${rule.tone === 'muted' ? FORMAT_TEXT_CLASS.muted : 'text-primary'}`
                                                     : FORMAT_TEXT_CLASS[rule.tone]
@@ -361,7 +361,7 @@ export function ConditionalFormattingModal({
                                         </span>
                                     </div>
                                     {invalid && (
-                                        <p className="pl-7 text-xs text-accent-error">
+                                        <p className="ps-7 text-xs text-accent-error">
                                             {t('dataGrid.conditionalFormatting.incomplete')}
                                         </p>
                                     )}
@@ -390,7 +390,7 @@ export function ConditionalFormattingModal({
 
                 <div className="p-4 border-t border-default bg-base/50 flex items-center justify-end gap-3">
                     {saveError && (
-                        <p role="alert" className="mr-auto text-xs text-accent-error">
+                        <p role="alert" className="me-auto text-xs text-accent-error">
                             {saveError}
                         </p>
                     )}

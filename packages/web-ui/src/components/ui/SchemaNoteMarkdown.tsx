@@ -23,8 +23,8 @@ const PROSE =
     '[&_p]:mb-1 [&_p]:leading-relaxed ' +
     '[&_code]:bg-surface-secondary [&_code]:px-1 [&_code]:rounded [&_code]:text-xs [&_code]:font-mono ' +
     '[&_pre]:bg-surface-secondary [&_pre]:p-2 [&_pre]:rounded [&_pre]:overflow-x-auto [&_pre]:mb-1 ' +
-    '[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ' +
-    '[&_blockquote]:border-l-2 [&_blockquote]:border-default [&_blockquote]:pl-2 [&_blockquote]:text-muted ' +
+    '[&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 ' +
+    '[&_blockquote]:border-s-2 [&_blockquote]:border-default [&_blockquote]:ps-2 [&_blockquote]:text-muted ' +
     '[&_strong]:font-semibold [&_strong]:text-primary [&_em]:italic';
 
 export function SchemaNoteMarkdown({content}: {content: string}) {

@@ -113,14 +113,14 @@ function MarkdownPreview({content, cells}: {content: string; cells: NotebookCell
                 '[&_p]:mb-2 [&_p]:leading-relaxed ' +
                 '[&_code]:bg-surface-secondary [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-xs [&_code]:font-mono ' +
                 '[&_pre]:bg-surface-secondary [&_pre]:p-3 [&_pre]:rounded [&_pre]:overflow-x-auto [&_pre]:mb-2 ' +
-                '[&_ul]:list-disc [&_ul]:pl-5 [&_ul]:mb-2 ' +
-                '[&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:mb-2 ' +
+                '[&_ul]:list-disc [&_ul]:ps-5 [&_ul]:mb-2 ' +
+                '[&_ol]:list-decimal [&_ol]:ps-5 [&_ol]:mb-2 ' +
                 '[&_li]:mb-1 ' +
                 '[&_a]:text-accent [&_a]:underline ' +
-                '[&_blockquote]:border-l-2 [&_blockquote]:border-muted [&_blockquote]:pl-3 [&_blockquote]:italic [&_blockquote]:text-muted ' +
+                '[&_blockquote]:border-s-2 [&_blockquote]:border-muted [&_blockquote]:ps-3 [&_blockquote]:italic [&_blockquote]:text-muted ' +
                 '[&_hr]:border-default [&_hr]:my-4 ' +
                 '[&_table]:border-collapse [&_table]:w-full [&_table]:mb-2 ' +
-                '[&_th]:border [&_th]:border-default [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:text-xs [&_th]:font-semibold ' +
+                '[&_th]:border [&_th]:border-default [&_th]:px-2 [&_th]:py-1 [&_th]:text-start [&_th]:text-xs [&_th]:font-semibold ' +
                 '[&_td]:border [&_td]:border-default [&_td]:px-2 [&_td]:py-1 [&_td]:text-xs ' +
                 '[&_strong]:font-semibold [&_strong]:text-primary ' +
                 '[&_em]:italic'
@@ -298,7 +298,7 @@ function MarkdownEditor({
                                     e.preventDefault();
                                     applySuggestion(item);
                                 }}
-                                className={`w-full px-2.5 py-1.5 text-left flex flex-wrap items-center justify-between gap-2 text-xs transition-colors ${
+                                className={`w-full px-2.5 py-1.5 text-start flex flex-wrap items-center justify-between gap-2 text-xs transition-colors ${
                                     isSelected
                                         ? 'bg-surface-secondary text-primary'
                                         : 'text-secondary hover:bg-surface-secondary'
@@ -313,7 +313,7 @@ function MarkdownEditor({
                                     )}
                                     {item.preview !== undefined && (
                                         <span className="font-mono bg-base px-1.5 py-0.5 rounded border border-default text-secondary">
-                                            {item.preview}
+                                            <bdi>{item.preview}</bdi>
                                         </span>
                                     )}
                                 </span>

@@ -131,7 +131,7 @@ export const SidebarViewItem = ({
                 onDoubleClick={() => onViewDoubleClick(view.name)}
                 onContextMenu={handleContextMenu}
                 className={clsx(
-                    'flex items-center gap-1 pl-1 pr-3 py-1.5 text-sm cursor-pointer group select-none transition-colors border-l-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                    'flex items-center gap-1 ps-1 pe-3 py-1.5 text-sm cursor-pointer group select-none transition-colors border-s-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                     activeView === view.name
                         ? 'bg-[color-mix(in_srgb,var(--accent-secondary)_20%,transparent)] text-accent-secondary border-(--accent-secondary)'
                         : 'text-secondary hover:bg-surface-secondary border-transparent hover:text-primary',
@@ -164,7 +164,7 @@ export const SidebarViewItem = ({
                 <span className="truncate flex-1">{view.name}</span>
             </div>
             {isExpanded && (
-                <div className="ml-[22px] border-l border-default">
+                <div className="ms-[22px] border-s border-default">
                     {isLoading ? (
                         <div className="flex items-center gap-2 p-2 text-xs text-muted">
                             <Loader2 size={12} className="animate-spin" />
@@ -175,11 +175,11 @@ export const SidebarViewItem = ({
                             <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted select-none">
                                 <Folder size={12} className="text-accent/70" />
                                 <span>{t('sidebar.columns')}</span>
-                                <span className="ml-auto text-[10px] opacity-50">
+                                <span className="ms-auto text-[10px] opacity-50">
                                     {columns.length}
                                 </span>
                             </div>
-                            <div className="ml-4 border-l border-default/50">
+                            <div className="ms-4 border-s border-default/50">
                                 {columns.map((col) => (
                                     <SidebarColumnItem
                                         key={col.name}

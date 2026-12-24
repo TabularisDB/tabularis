@@ -50,7 +50,7 @@ export function AiActivitySessionsTab() {
                     <div className="relative min-w-0">
                         <Search
                             size={14}
-                            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                            className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted"
                         />
                         <input
                             autoCorrect="off"
@@ -63,7 +63,7 @@ export function AiActivitySessionsTab() {
                             })}
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            className="h-9 w-full rounded border border-strong bg-base pl-9 pr-3 text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none"
+                            className="h-9 w-full rounded border border-strong bg-base ps-9 pe-3 text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none"
                         />
                     </div>
                     <Select
@@ -205,7 +205,7 @@ function SessionCard({session, expanded, onToggle}: SessionCardProps) {
         <div className="border border-default rounded-lg overflow-hidden bg-surface-secondary/30">
             <button
                 onClick={onToggle}
-                className="w-full flex items-center justify-between p-3 hover:bg-surface-tertiary/30 transition-colors text-left"
+                className="w-full flex items-center justify-between p-3 hover:bg-surface-tertiary/30 transition-colors text-start"
             >
                 <div className="flex items-start gap-3 min-w-0">
                     <ChevronRight
@@ -279,11 +279,14 @@ function SessionEventList({sessionId}: {sessionId: string}) {
                         {formatLocalTime(ev.timestamp, settings.displayTimezone)}
                     </span>
                     <span className="text-primary font-mono w-32 shrink-0">{ev.tool}</span>
-                    <span className="text-secondary font-mono truncate flex-1">
+                    <span
+                        dir="ltr"
+                        className="text-secondary font-mono truncate flex-1 rtl:text-right"
+                    >
                         {truncateQuery(ev.query, 100) || ev.connectionName || '—'}
                     </span>
                     <span className="text-muted whitespace-nowrap">
-                        {formatDurationMs(ev.durationMs)}
+                        <bdi>{formatDurationMs(ev.durationMs)}</bdi>
                     </span>
                     <StatusBadge status={ev.status} />
                 </div>

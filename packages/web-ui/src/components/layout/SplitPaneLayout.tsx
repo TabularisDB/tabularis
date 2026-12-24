@@ -263,7 +263,7 @@ export const SplitPaneLayout = ({layout, connectionIds}: SplitView) => {
                             </div>
                             <button
                                 onClick={() => handleClosePanel(connId)}
-                                className="ml-2 p-0.5 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-colors shrink-0"
+                                className="ms-2 p-0.5 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-colors shrink-0"
                                 title={t('sidebar.closePanel')}
                             >
                                 <X size={12} />

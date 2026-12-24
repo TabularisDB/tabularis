@@ -264,7 +264,7 @@ export const CreateTableModal = ({
                         </div>
 
                         <div className="overflow-auto flex-1">
-                            <table className="w-full text-left border-collapse">
+                            <table className="w-full text-start border-collapse">
                                 <thead className="bg-elevated/50 sticky top-0 z-10">
                                     <tr>
                                         <th className="p-2 text-[10px] text-muted font-semibold w-8"></th>

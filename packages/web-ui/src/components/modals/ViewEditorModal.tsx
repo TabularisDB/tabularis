@@ -305,7 +305,7 @@ export const ViewEditorModal = ({
                                             {previewResult.columns.map((col) => (
                                                 <th
                                                     key={col}
-                                                    className="px-3 py-2 text-left text-muted font-medium border-b border-default"
+                                                    className="px-3 py-2 text-start text-muted font-medium border-b border-default"
                                                 >
                                                     {col}
                                                 </th>

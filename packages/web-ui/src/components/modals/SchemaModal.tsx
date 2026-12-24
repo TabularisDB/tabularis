@@ -98,7 +98,7 @@ export const SchemaModal = ({isOpen, onClose, target}: SchemaModalProps) => {
                     ) : error ? (
                         <div className="p-6 text-error-text text-sm text-center">{error}</div>
                     ) : (
-                        <table className="w-full text-left border-collapse select-text selection:bg-accent-primary! selection:text-inverse!">
+                        <table className="w-full text-start border-collapse select-text selection:bg-accent-primary! selection:text-inverse!">
                             <thead className="bg-base sticky top-0">
                                 <tr>
                                     <th className="px-4 py-2.5 text-[10px] uppercase font-bold text-muted border-b border-strong">

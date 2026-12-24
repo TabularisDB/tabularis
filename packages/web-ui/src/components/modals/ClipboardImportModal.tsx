@@ -1274,7 +1274,7 @@ function StepHeader({number, label}: StepHeaderProps) {
             <span className="text-xs font-semibold text-primary uppercase tracking-wider truncate">
                 {label}
             </span>
-            <div className="flex-1 h-px bg-gradient-to-r from-default to-transparent" />
+            <div className="flex-1 h-px bg-gradient-to-r rtl:bg-gradient-to-l from-default to-transparent" />
         </div>
     );
 }

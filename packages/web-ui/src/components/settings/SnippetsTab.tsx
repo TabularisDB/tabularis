@@ -69,9 +69,15 @@ function SnippetPreview({snippet, drivers}: {snippet: SqlSnippet; drivers: Plugi
     const className =
         'mt-2 p-2 rounded bg-elevated/70 border border-default/60 font-mono text-[11px] text-primary whitespace-pre-wrap overflow-x-auto max-h-24';
     return html ? (
-        <div className={className} dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(html)}} />
+        <div
+            dir="ltr"
+            className={className}
+            dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(html)}}
+        />
     ) : (
-        <div className={className}>{snippet.body}</div>
+        <div dir="ltr" className={className}>
+            {snippet.body}
+        </div>
     );
 }
 

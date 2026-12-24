@@ -266,7 +266,7 @@ export const FilterValuePicker = ({load, selected, onApply}: FilterValuePickerPr
                                                                 ''
                                                             </span>
                                                         ) : (
-                                                            v.value
+                                                            <bdi>{v.value}</bdi>
                                                         )}
                                                     </span>
                                                     <span className="shrink-0 tabular-nums text-muted">

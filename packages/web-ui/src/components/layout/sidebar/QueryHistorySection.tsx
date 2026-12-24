@@ -83,10 +83,10 @@ type QueryHistoryViewMode = 'list' | 'insights';
 // part for its widest digits, so tabular figures keep "10/20" from gaining a
 // gap before the slash.
 const dateFieldClassName =
-    'relative flex-1 min-w-0 flex items-center gap-1 bg-input border border-default rounded pl-1.5 cursor-pointer focus-within:border-focus/50';
+    'relative flex-1 min-w-0 flex items-center gap-1 bg-input border border-default rounded ps-1.5 cursor-pointer focus-within:border-focus/50';
 
 const dateInputClassName =
-    'w-full min-w-0 appearance-none bg-transparent pr-5 py-1 text-[11px] text-primary tabular-nums focus:outline-none cursor-pointer [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-datetime-edit]:p-0 [&::-webkit-datetime-edit-fields-wrapper]:p-0 [&::-webkit-datetime-edit-month-field]:p-0 [&::-webkit-datetime-edit-day-field]:p-0 [&::-webkit-datetime-edit-year-field]:p-0';
+    'w-full min-w-0 appearance-none bg-transparent pe-5 py-1 text-[11px] text-primary tabular-nums focus:outline-none cursor-pointer [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-datetime-edit]:p-0 [&::-webkit-datetime-edit-fields-wrapper]:p-0 [&::-webkit-datetime-edit-month-field]:p-0 [&::-webkit-datetime-edit-day-field]:p-0 [&::-webkit-datetime-edit-year-field]:p-0';
 
 function HistoryDateField({
     label,
@@ -112,7 +112,7 @@ function HistoryDateField({
             />
             <Calendar
                 size={10}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+                className="absolute end-1.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
             />
         </label>
     );
@@ -473,7 +473,7 @@ export function QueryHistorySection({
                         className="mt-1 font-mono text-[10px] text-accent-warning/70 break-all"
                         title={recoveryNotice.backupPath}
                     >
-                        {recoveryNotice.backupPath}
+                        <bdi>{recoveryNotice.backupPath}</bdi>
                     </div>
                 </div>
                 <button
@@ -523,7 +523,7 @@ export function QueryHistorySection({
                 <div className="relative flex-1">
                     <Search
                         size={12}
-                        className="absolute left-2 top-1/2 -translate-y-1/2 text-muted"
+                        className="absolute start-2 top-1/2 -translate-y-1/2 text-muted"
                     />
                     <input
                         autoCorrect="off"
@@ -534,7 +534,7 @@ export function QueryHistorySection({
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder={t('sidebar.searchHistory')}
-                        className="w-full pl-6 pr-2 py-1 text-xs bg-surface-secondary border border-default rounded text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
+                        className="w-full ps-6 pe-2 py-1 text-xs bg-surface-secondary border border-default rounded text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
                     />
                 </div>
                 {/* Session-only like the search itself: when pressed, the search
@@ -761,7 +761,7 @@ export function QueryHistorySection({
                                                         {t(
                                                             'sidebar.historyInsightsStatusRegressed',
                                                         )}{' '}
-                                                        {deltaLabel}
+                                                        <bdi>{deltaLabel}</bdi>
                                                     </span>
                                                 </span>
                                             )}
@@ -770,7 +770,7 @@ export function QueryHistorySection({
                                                     <TrendingDown size={10} className="shrink-0" />
                                                     <span>
                                                         {t('sidebar.historyInsightsStatusImproved')}{' '}
-                                                        {deltaLabel}
+                                                        <bdi>{deltaLabel}</bdi>
                                                     </span>
                                                 </span>
                                             )}
@@ -778,7 +778,7 @@ export function QueryHistorySection({
                                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-secondary text-muted text-[10px] tabular-nums">
                                                     <span>
                                                         {t('sidebar.historyInsightsStatusStable')}{' '}
-                                                        {deltaLabel}
+                                                        <bdi>{deltaLabel}</bdi>
                                                     </span>
                                                 </span>
                                             )}
@@ -886,7 +886,7 @@ export function QueryHistorySection({
 
                                         {isExpanded &&
                                             (group.contributingExecutions ?? []).length > 0 && (
-                                                <div className="mt-1.5 pl-2 border-l border-default space-y-1">
+                                                <div className="mt-1.5 ps-2 border-s border-default space-y-1">
                                                     {group.contributingExecutions.map(
                                                         (execEntry) => (
                                                             <button
@@ -911,7 +911,7 @@ export function QueryHistorySection({
                                                                 onContextMenu={(e) =>
                                                                     onContextMenu(e, execEntry)
                                                                 }
-                                                                className={`block w-full text-left p-1.5 rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
+                                                                className={`block w-full text-start p-1.5 rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                                                                     selectedId === execEntry.id
                                                                         ? 'bg-surface-secondary'
                                                                         : 'bg-surface-secondary/70 hover:bg-surface-secondary'
@@ -934,7 +934,10 @@ export function QueryHistorySection({
                                                                             : '—'}
                                                                     </span>
                                                                 </div>
-                                                                <div className="font-mono text-[10px] text-primary truncate">
+                                                                <div
+                                                                    dir="ltr"
+                                                                    className="font-mono text-[10px] text-primary truncate"
+                                                                >
                                                                     {formatSqlPreview(
                                                                         execEntry.sql,
                                                                     )}
@@ -1096,7 +1099,7 @@ export function QueryHistorySection({
                                             }
                                         }}
                                         onContextMenu={(e) => onContextMenu(e, entry)}
-                                        className={`block w-full text-left pl-3 pr-3 py-1.5 cursor-pointer group transition-colors border-b border-default/30 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
+                                        className={`block w-full text-start ps-3 pe-3 py-1.5 cursor-pointer group transition-colors border-b border-default/30 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                                             selectedId === entry.id
                                                 ? entry.status === 'error'
                                                     ? 'bg-accent-error/15'

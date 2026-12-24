@@ -167,7 +167,7 @@ export function McpSafetySection() {
                         }
                         vertical
                     >
-                        <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
+                        <div className="space-y-1.5 max-h-48 overflow-auto pe-2">
                             {connections.map((c) => {
                                 const checked = connectionAccessList.includes(c.id);
                                 return (
@@ -237,7 +237,7 @@ export function McpSafetySection() {
                         }
                         vertical
                     >
-                        <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
+                        <div className="space-y-1.5 max-h-48 overflow-auto pe-2">
                             {connections.map((c) => {
                                 const checked = overrideList.includes(c.id);
                                 return (

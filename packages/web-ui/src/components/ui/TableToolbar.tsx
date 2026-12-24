@@ -906,7 +906,7 @@ const TableToolbarInternal = ({
                                 id={whereListId}
                                 role="listbox"
                                 tabIndex={-1}
-                                className="absolute left-0 top-full mt-1 z-50 bg-elevated border border-default rounded-lg shadow-xl min-w-52 max-h-52 overflow-y-auto"
+                                className="absolute start-0 top-full mt-1 z-50 bg-elevated border border-default rounded-lg shadow-xl min-w-52 max-h-52 overflow-y-auto"
                                 onMouseDown={() => {
                                     autocompleteMouseDown.current = true;
                                 }}
@@ -931,8 +931,8 @@ const TableToolbarInternal = ({
                                         }}
                                     >
                                         <span className="font-mono">{col.name}</span>
-                                        <span className="text-muted ml-4 text-[10px] uppercase tracking-wide">
-                                            {col.data_type}
+                                        <span className="text-muted ms-4 text-[10px] uppercase tracking-wide">
+                                            <bdi>{col.data_type}</bdi>
                                         </span>
                                     </li>
                                 ))}
@@ -945,7 +945,7 @@ const TableToolbarInternal = ({
                 {panelOpen && (
                     <div className="flex items-center gap-1.5 flex-1 px-2 py-1 min-w-0">
                         <Filter size={12} className="text-muted shrink-0" />
-                        <span className="text-xs text-muted font-mono truncate">
+                        <span dir="ltr" className="text-xs text-muted font-mono truncate">
                             {buildStructuredFilterClause(
                                 structuredFilters,
                                 quotingDriver,
@@ -1013,7 +1013,7 @@ const TableToolbarInternal = ({
                             id={sortListId}
                             role="listbox"
                             tabIndex={-1}
-                            className="absolute left-0 top-full mt-1 z-50 bg-elevated border border-default rounded-lg shadow-xl min-w-52 max-h-52 overflow-y-auto"
+                            className="absolute start-0 top-full mt-1 z-50 bg-elevated border border-default rounded-lg shadow-xl min-w-52 max-h-52 overflow-y-auto"
                             onMouseDown={() => {
                                 sortAcMouseDown.current = true;
                             }}
@@ -1038,8 +1038,8 @@ const TableToolbarInternal = ({
                                     }}
                                 >
                                     <span className="font-mono">{col.name}</span>
-                                    <span className="text-muted ml-4 text-[10px] uppercase tracking-wide">
-                                        {col.data_type}
+                                    <span className="text-muted ms-4 text-[10px] uppercase tracking-wide">
+                                        <bdi>{col.data_type}</bdi>
                                     </span>
                                 </li>
                             ))}

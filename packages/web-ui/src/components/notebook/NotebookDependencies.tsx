@@ -19,7 +19,7 @@ interface NotebookDependenciesProps {
 }
 
 const LINK_CLASS =
-    'text-left text-xs text-accent hover:text-primary underline-offset-2 hover:underline rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+    'text-start text-xs text-accent hover:text-primary underline-offset-2 hover:underline rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
 function useCellLabel() {
     const {t} = useTranslation();
@@ -181,10 +181,10 @@ export function NotebookDependencies({
                 <ChevronDown
                     size={12}
                     aria-hidden="true"
-                    className={`text-muted transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
+                    className={`text-muted transition-transform ${isCollapsed ? '-rotate-90 rtl:rotate-90' : ''}`}
                 />
                 <GitBranch size={12} aria-hidden="true" className="text-muted" />
-                <span className="text-[10px] font-semibold uppercase text-muted flex-1 text-left">
+                <span className="text-[10px] font-semibold uppercase text-muted flex-1 text-start">
                     {t('editor.notebook.dependencies.title')}
                 </span>
             </button>

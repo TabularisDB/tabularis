@@ -13,6 +13,7 @@ export function SqlHighlight({sql, maxLines = 3}: SqlHighlightProps) {
     if (html) {
         return (
             <div
+                dir="ltr"
                 className="text-[11px] leading-[1.4] font-mono [&>span]:!bg-transparent overflow-hidden break-words"
                 style={{
                     display: '-webkit-box',

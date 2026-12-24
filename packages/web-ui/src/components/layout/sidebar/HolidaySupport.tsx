@@ -20,7 +20,7 @@ export function HolidaySupport() {
             src={santaHat}
             alt=""
             draggable={false}
-            className="absolute -top-3.5 -left-1 w-14 max-w-none drop-shadow-sm"
+            className="absolute -top-3.5 -start-1 w-14 max-w-none drop-shadow-sm"
         />
     );
 

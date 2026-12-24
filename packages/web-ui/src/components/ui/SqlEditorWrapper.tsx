@@ -1380,6 +1380,7 @@ const SqlEditorInternal = ({
                 <div
                     ref={setVimStatusNode}
                     role="status"
+                    dir="ltr"
                     data-testid="vim-status-line"
                     style={{height: VIM_STATUS_LINE_HEIGHT}}
                     className="shrink-0 select-none overflow-hidden border-t border-default px-2 py-0.5 font-mono text-xs whitespace-nowrap text-muted [&_input]:bg-transparent [&_input]:text-primary [&_input]:font-mono [&_input]:text-xs [&_input]:border-0 [&_input]:outline-none"

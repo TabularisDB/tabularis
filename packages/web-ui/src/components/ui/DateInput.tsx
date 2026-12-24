@@ -83,7 +83,7 @@ const Spinner = ({value, min, max, onChange, width = 'w-12'}: SpinnerProps) => {
                 onWheel={handleWheel}
                 className="flex-1 min-w-0 bg-transparent text-primary text-center text-sm font-mono outline-none px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             />
-            <div className="flex flex-col border-l border-strong">
+            <div className="flex flex-col border-s border-strong">
                 <button
                     type="button"
                     tabIndex={-1}
@@ -285,7 +285,7 @@ export const DateInput = ({
             )}
 
             {showTime && (
-                <div className="flex items-center gap-1">
+                <div dir="ltr" className="flex items-center gap-1 rtl:justify-end">
                     {/* Hours */}
                     <Spinner
                         value={dt.hours}

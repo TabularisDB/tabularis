@@ -243,7 +243,7 @@ export const ExportTableModal = ({
                             )}
                         </div>
                         {location && (
-                            <div className="min-w-0 text-right">
+                            <div className="min-w-0 text-end">
                                 <div className="text-xs uppercase font-bold text-muted">
                                     {t('tableTransfer.location')}
                                 </div>
@@ -251,7 +251,7 @@ export const ExportTableModal = ({
                                     className="text-sm text-secondary font-mono truncate"
                                     title={location}
                                 >
-                                    {location}
+                                    <bdi>{location}</bdi>
                                 </div>
                             </div>
                         )}

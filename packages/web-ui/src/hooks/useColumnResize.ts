@@ -1,5 +1,6 @@
 import {useCallback, useRef, useState} from 'react';
 import {getKeyboardColumnWidth, isColumnResizeKey} from '@/utils/columnResize';
+import {backwardArrowKey, forwardArrowKey, isRtl} from '@/utils/direction';
 import {clamp} from '@/utils/number';
 
 /**
@@ -56,7 +57,7 @@ export function useColumnResize(
             const onMove = (ev: MouseEvent) => {
                 const state = resizing.current;
                 if (!state) return;
-                const delta = ev.clientX - state.startX;
+                const delta = (isRtl() ? -1 : 1) * (ev.clientX - state.startX);
                 const next = clamp(state.startWidth + delta, minWidth, maxWidth);
                 setWidths((prev) => prev.map((w, i) => (i === state.index ? next : w)));
             };
@@ -79,10 +80,16 @@ export function useColumnResize(
             if (!isColumnResizeKey(key)) return;
             e.preventDefault();
             e.stopPropagation();
+            const widthKey =
+                key === forwardArrowKey()
+                    ? 'ArrowRight'
+                    : key === backwardArrowKey()
+                      ? 'ArrowLeft'
+                      : key;
             setWidths((prev) =>
                 prev.map((w, i) =>
                     i === index
-                        ? (getKeyboardColumnWidth(key, shiftKey, w, minWidth, maxWidth) ?? w)
+                        ? (getKeyboardColumnWidth(widthKey, shiftKey, w, minWidth, maxWidth) ?? w)
                         : w,
                 ),
             );

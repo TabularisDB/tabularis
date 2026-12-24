@@ -1420,7 +1420,7 @@ export const ExplorerSidebar = ({
     return (
         <>
             <aside
-                className="bg-base border-r border-default flex flex-col relative shrink-0"
+                className="bg-base border-e border-default flex flex-col relative shrink-0"
                 style={{width: sidebarWidth}}
             >
                 {/* Resize Handle */}
@@ -1428,7 +1428,7 @@ export const ExplorerSidebar = ({
                 <div
                     aria-hidden="true"
                     onMouseDown={startResize}
-                    className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-accent-primary/50 z-30 transition-colors"
+                    className="absolute end-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-accent-primary/50 z-30 transition-colors"
                 />
 
                 {/* Tab switcher for split view */}
@@ -1499,13 +1499,13 @@ export const ExplorerSidebar = ({
                                                 className="fixed inset-0 z-40"
                                                 onClick={closeActionsDropdown}
                                             />
-                                            <div className="absolute left-0 top-8 bg-elevated border border-default rounded-lg shadow-lg z-40 py-1 min-w-[200px]">
+                                            <div className="absolute start-0 top-8 bg-elevated border border-default rounded-lg shadow-lg z-40 py-1 min-w-[200px]">
                                                 <button
                                                     onClick={() => {
                                                         handleImportDatabase();
                                                         setIsActionsDropdownOpen(false);
                                                     }}
-                                                    className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap"
+                                                    className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-start whitespace-nowrap"
                                                 >
                                                     <Upload
                                                         size={16}
@@ -1522,7 +1522,7 @@ export const ExplorerSidebar = ({
                                                             );
                                                             setIsActionsDropdownOpen(false);
                                                         }}
-                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap"
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-start whitespace-nowrap"
                                                     >
                                                         <FileUp
                                                             size={16}
@@ -1538,7 +1538,7 @@ export const ExplorerSidebar = ({
                                                         });
                                                         setIsActionsDropdownOpen(false);
                                                     }}
-                                                    className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap"
+                                                    className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-start whitespace-nowrap"
                                                 >
                                                     <Download
                                                         size={16}
@@ -1569,7 +1569,7 @@ export const ExplorerSidebar = ({
                                                         }
                                                         setIsActionsDropdownOpen(false);
                                                     }}
-                                                    className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap"
+                                                    className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-start whitespace-nowrap"
                                                 >
                                                     <Network
                                                         size={16}
@@ -1583,7 +1583,7 @@ export const ExplorerSidebar = ({
                                                             openUserManagement();
                                                             setIsActionsDropdownOpen(false);
                                                         }}
-                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap"
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-start whitespace-nowrap"
                                                     >
                                                         <UsersRound
                                                             size={16}
@@ -1599,7 +1599,7 @@ export const ExplorerSidebar = ({
                                                             openServerSessions();
                                                             setIsActionsDropdownOpen(false);
                                                         }}
-                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-start whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                                     >
                                                         <Activity
                                                             size={16}
@@ -1782,7 +1782,7 @@ export const ExplorerSidebar = ({
                                     </span>
                                 )}
                                 {isActive && (
-                                    <div className="absolute bottom-0 left-1 right-1 h-0.5 bg-accent-primary rounded-full" />
+                                    <div className="absolute bottom-0 start-1 end-1 h-0.5 bg-accent-primary rounded-full" />
                                 )}
                             </button>
                         );
@@ -1854,7 +1854,7 @@ export const ExplorerSidebar = ({
                                             onContextMenu={(e) =>
                                                 handleContextMenu(e, 'query', q.id, q.name, q)
                                             }
-                                            className={`block w-full text-left ${indented ? 'pl-6' : 'pl-3'} pr-3 py-1.5 cursor-pointer group transition-colors border-b border-default/30 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
+                                            className={`block w-full text-start ${indented ? 'ps-6' : 'ps-3'} pe-3 py-1.5 cursor-pointer group transition-colors border-b border-default/30 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                                                 selectedFavoriteId === q.id
                                                     ? 'bg-surface-secondary'
                                                     : 'hover:bg-surface-secondary'
@@ -1934,7 +1934,7 @@ export const ExplorerSidebar = ({
                                                             return next;
                                                         })
                                                     }
-                                                    className="flex flex-1 min-w-0 items-center gap-1.5 pl-3 py-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                                    className="flex flex-1 min-w-0 items-center gap-1.5 ps-3 py-1.5 text-start focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                                                 >
                                                     {isCollapsed ? (
                                                         <ChevronRight
@@ -2002,7 +2002,7 @@ export const ExplorerSidebar = ({
                                                             setFolderDeleteConfirm(folder);
                                                         }
                                                     }}
-                                                    className={`${actionClass} mr-2`}
+                                                    className={`${actionClass} me-2`}
                                                 >
                                                     <Trash2 size={11} />
                                                 </button>
@@ -2025,7 +2025,7 @@ export const ExplorerSidebar = ({
                                             <div className="relative flex-1">
                                                 <Search
                                                     size={12}
-                                                    className="absolute left-2 top-1/2 -translate-y-1/2 text-muted"
+                                                    className="absolute start-2 top-1/2 -translate-y-1/2 text-muted"
                                                 />
                                                 <input
                                                     autoCorrect="off"
@@ -2038,7 +2038,7 @@ export const ExplorerSidebar = ({
                                                         setFavoritesFilter(e.target.value)
                                                     }
                                                     placeholder={t('sidebar.searchFavorites')}
-                                                    className="w-full pl-6 pr-2 py-1 text-xs bg-surface-secondary border border-default rounded text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
+                                                    className="w-full ps-6 pe-2 py-1 text-xs bg-surface-secondary border border-default rounded text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
                                                 />
                                             </div>
                                             <button
@@ -2221,13 +2221,13 @@ export const ExplorerSidebar = ({
                                         </button>
                                         {schemaErrorExpanded && (
                                             <div className="relative w-full">
-                                                <pre className="text-xs text-muted bg-surface-secondary rounded p-2 pr-8 text-left whitespace-pre-wrap break-words max-h-40 overflow-auto select-text">
+                                                <pre className="text-xs text-muted bg-surface-secondary rounded p-2 pe-8 rtl:pe-2 rtl:ps-8 text-start whitespace-pre-wrap break-words max-h-40 overflow-auto select-text">
                                                     {schemaLoadError}
                                                 </pre>
                                                 <button
                                                     onClick={() => copySchemaError(schemaLoadError)}
                                                     title={t('sidebar.copyError')}
-                                                    className="absolute top-1.5 right-1.5 p-1 rounded hover:bg-surface-tertiary text-muted hover:text-secondary transition-colors"
+                                                    className="absolute top-1.5 end-1.5 p-1 rounded hover:bg-surface-tertiary text-muted hover:text-secondary transition-colors"
                                                 >
                                                     {schemaErrorCopied ? (
                                                         <Check
@@ -2306,7 +2306,7 @@ export const ExplorerSidebar = ({
                                                                             next,
                                                                         );
                                                                     }}
-                                                                    className={`flex w-full text-left items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
+                                                                    className={`flex w-full text-start items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                                                                         isSelected
                                                                             ? 'text-primary hover:bg-surface-secondary'
                                                                             : 'text-muted hover:bg-surface-secondary'
@@ -2372,7 +2372,7 @@ export const ExplorerSidebar = ({
                                                             }
                                                         }}
                                                         disabled={pendingSchemaSelection.size === 0}
-                                                        className={`ml-auto flex items-center gap-1 px-3 py-1 rounded text-xs font-medium transition-colors ${
+                                                        className={`ms-auto flex items-center gap-1 px-3 py-1 rounded text-xs font-medium transition-colors ${
                                                             pendingSchemaSelection.size > 0
                                                                 ? 'bg-accent-primary text-inverse hover:bg-accent-primary/90'
                                                                 : 'bg-surface-secondary text-muted cursor-not-allowed'
@@ -2401,7 +2401,7 @@ export const ExplorerSidebar = ({
                                                                         selected: selectedSchemas,
                                                                     })
                                                                 }
-                                                                className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-colors mr-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                                className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-colors me-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                                                 title={t('sidebar.newSchema')}
                                                                 aria-label={t('sidebar.newSchema')}
                                                             >
@@ -2418,7 +2418,7 @@ export const ExplorerSidebar = ({
                                                                         !isSchemaFilterOpen,
                                                                     );
                                                                 }}
-                                                                className={`p-1 rounded transition-colors mr-1.5 ${
+                                                                className={`p-1 rounded transition-colors me-1.5 ${
                                                                     selectedSchemas.length <
                                                                     schemas.length
                                                                         ? 'text-accent bg-accent-primary/10'
@@ -2435,7 +2435,7 @@ export const ExplorerSidebar = ({
                                                                         className="fixed inset-0 z-40"
                                                                         onClick={closeSchemaFilter}
                                                                     />
-                                                                    <div className="absolute right-0 top-8 bg-elevated border border-default rounded-lg shadow-lg z-40 py-2 min-w-[200px] max-h-[300px] flex flex-col">
+                                                                    <div className="absolute end-0 top-8 bg-elevated border border-default rounded-lg shadow-lg z-40 py-2 min-w-[200px] max-h-[300px] flex flex-col">
                                                                         <div className="flex items-center justify-between px-3 pb-2 border-b border-default">
                                                                             <span className="text-xs font-semibold text-secondary">
                                                                                 {t(
@@ -2507,7 +2507,7 @@ export const ExplorerSidebar = ({
                                                                                                     next,
                                                                                                 );
                                                                                             }}
-                                                                                            className={`flex w-full text-left items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
+                                                                                            className={`flex w-full text-start items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                                                                                                 isSelected
                                                                                                     ? 'text-primary hover:bg-surface-secondary'
                                                                                                     : 'text-muted hover:bg-surface-secondary'
@@ -2854,7 +2854,7 @@ export const ExplorerSidebar = ({
                                                                 className="fixed inset-0 z-40"
                                                                 onClick={closeDbManager}
                                                             />
-                                                            <div className="absolute right-0 top-8 bg-elevated border border-default rounded-lg shadow-lg z-40 py-2 min-w-[200px] max-h-[320px] flex flex-col">
+                                                            <div className="absolute end-0 top-8 bg-elevated border border-default rounded-lg shadow-lg z-40 py-2 min-w-[200px] max-h-[320px] flex flex-col">
                                                                 <div className="flex items-center justify-between px-3 pb-2 border-b border-default">
                                                                     <span className="text-xs font-semibold text-secondary">
                                                                         {t(
@@ -2935,7 +2935,7 @@ export const ExplorerSidebar = ({
                                                                                                 next,
                                                                                             );
                                                                                         }}
-                                                                                        className={`flex w-full text-left items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
+                                                                                        className={`flex w-full text-start items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                                                                                             isSelected
                                                                                                 ? 'text-primary hover:bg-surface-secondary'
                                                                                                 : 'text-muted hover:bg-surface-secondary'
@@ -3048,7 +3048,7 @@ export const ExplorerSidebar = ({
                                             <div className="relative flex items-center">
                                                 <Search
                                                     size={11}
-                                                    className="absolute left-2 text-muted pointer-events-none"
+                                                    className="absolute start-2 text-muted pointer-events-none"
                                                 />
                                                 <input
                                                     autoCorrect="off"
@@ -3059,12 +3059,12 @@ export const ExplorerSidebar = ({
                                                     value={dbFilter}
                                                     onChange={(e) => setDbFilter(e.target.value)}
                                                     placeholder={t('sidebar.filterDatabases')}
-                                                    className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded pl-6 pr-6 py-1 border border-default focus:outline-none focus:border-focus/50"
+                                                    className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded ps-6 pe-6 py-1 border border-default focus:outline-none focus:border-focus/50"
                                                 />
                                                 {dbFilter && (
                                                     <button
                                                         onClick={() => setDbFilter('')}
-                                                        className="absolute right-1.5 text-muted hover:text-primary"
+                                                        className="absolute end-1.5 text-muted hover:text-primary"
                                                     >
                                                         <X size={11} />
                                                     </button>
@@ -3282,7 +3282,7 @@ export const ExplorerSidebar = ({
                                             <div className="relative flex items-center">
                                                 <Search
                                                     size={11}
-                                                    className="absolute left-2 text-muted pointer-events-none"
+                                                    className="absolute start-2 text-muted pointer-events-none"
                                                 />
                                                 <input
                                                     autoCorrect="off"
@@ -3293,12 +3293,12 @@ export const ExplorerSidebar = ({
                                                     value={dbFilter}
                                                     onChange={(e) => setDbFilter(e.target.value)}
                                                     placeholder={t('sidebar.filterDatabases')}
-                                                    className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded pl-6 pr-6 py-1 border border-default focus:outline-none focus:border-focus/50"
+                                                    className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded ps-6 pe-6 py-1 border border-default focus:outline-none focus:border-focus/50"
                                                 />
                                                 {dbFilter && (
                                                     <button
                                                         onClick={() => setDbFilter('')}
-                                                        className="absolute right-1.5 text-muted hover:text-primary"
+                                                        className="absolute end-1.5 text-muted hover:text-primary"
                                                     >
                                                         <X size={11} />
                                                     </button>
@@ -3553,7 +3553,7 @@ export const ExplorerSidebar = ({
                                             isOpen={tablesOpen}
                                             onToggle={() => setTablesOpen(!tablesOpen)}
                                             actions={
-                                                <div className="flex items-center gap-1 mr-2.5">
+                                                <div className="flex items-center gap-1 me-2.5">
                                                     <button
                                                         onClick={(e) => {
                                                             e.stopPropagation();
@@ -3630,7 +3630,7 @@ export const ExplorerSidebar = ({
                                                 isOpen={viewsOpen}
                                                 onToggle={() => setViewsOpen(!viewsOpen)}
                                                 actions={
-                                                    <div className="flex items-center gap-1 mr-2.5">
+                                                    <div className="flex items-center gap-1 me-2.5">
                                                         <button
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
@@ -3684,7 +3684,7 @@ export const ExplorerSidebar = ({
                                                     setTriggersOpenFlat(!triggersOpenFlat)
                                                 }
                                                 actions={
-                                                    <div className="flex items-center gap-1 mr-2.5">
+                                                    <div className="flex items-center gap-1 me-2.5">
                                                         <button
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
@@ -3723,7 +3723,7 @@ export const ExplorerSidebar = ({
                                                         <div className="relative flex items-center">
                                                             <Search
                                                                 size={11}
-                                                                className="absolute left-2 text-muted pointer-events-none"
+                                                                className="absolute start-2 text-muted pointer-events-none"
                                                             />
                                                             <input
                                                                 autoCorrect="off"
@@ -3740,7 +3740,7 @@ export const ExplorerSidebar = ({
                                                                 placeholder={t(
                                                                     'sidebar.filterTriggers',
                                                                 )}
-                                                                className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded pl-6 pr-6 py-1 border border-default focus:outline-none focus:border-focus/50"
+                                                                className="w-full bg-surface-secondary text-xs text-secondary placeholder:text-muted rounded ps-6 pe-6 py-1 border border-default focus:outline-none focus:border-focus/50"
                                                                 onClick={(e) => e.stopPropagation()}
                                                             />
                                                             {triggerFilterFlat && (
@@ -3749,7 +3749,7 @@ export const ExplorerSidebar = ({
                                                                         e.stopPropagation();
                                                                         setTriggerFilterFlat('');
                                                                     }}
-                                                                    className="absolute right-1.5 text-muted hover:text-primary"
+                                                                    className="absolute end-1.5 text-muted hover:text-primary"
                                                                 >
                                                                     <X size={11} />
                                                                 </button>
@@ -3799,7 +3799,7 @@ export const ExplorerSidebar = ({
                                                 isOpen={routinesOpen}
                                                 onToggle={() => setRoutinesOpen(!routinesOpen)}
                                                 actions={
-                                                    <div className="flex items-center gap-1 mr-2.5">
+                                                    <div className="flex items-center gap-1 me-2.5">
                                                         {routineError && (
                                                             <MetadataErrorIndicator
                                                                 error={routineError}

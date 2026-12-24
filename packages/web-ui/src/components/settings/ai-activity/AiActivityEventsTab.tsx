@@ -281,7 +281,7 @@ function FiltersBar({
                 <div className="relative min-w-0 flex-1 lg:max-w-md">
                     <Search
                         size={14}
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                        className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted"
                     />
                     <input
                         autoCorrect="off"
@@ -292,7 +292,7 @@ function FiltersBar({
                         placeholder={t('aiActivity.searchQuery')}
                         value={filter.queryContains ?? ''}
                         onChange={(e) => update({queryContains: e.target.value || undefined})}
-                        className="h-9 w-full rounded border border-strong bg-base pl-9 pr-3 text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none"
+                        className="h-9 w-full rounded border border-strong bg-base ps-9 pe-3 text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none"
                     />
                 </div>
                 <div className="grid grid-cols-2 gap-2 lg:flex lg:flex-1 lg:items-center lg:gap-2">
@@ -319,7 +319,7 @@ function FiltersBar({
                         className="min-w-0 lg:w-[190px]"
                     />
                 </div>
-                <div className="flex items-center justify-end gap-1 lg:ml-auto">
+                <div className="flex items-center justify-end gap-1 lg:ms-auto">
                     <button
                         onClick={() => onRefresh()}
                         disabled={refreshing}
@@ -408,7 +408,7 @@ function EventsTable({
             <div className="max-h-[500px] overflow-auto">
                 <table className="w-full table-fixed text-xs">
                     <thead className="sticky top-0 z-10 bg-surface-secondary">
-                        <tr className="text-left text-muted">
+                        <tr className="text-start text-muted">
                             <SortableHeader
                                 field="timestamp"
                                 label={t('aiActivity.col.timestamp')}
@@ -459,7 +459,7 @@ function EventsTable({
                                 onToggle={toggleSort}
                                 className="w-[9.5rem]"
                             />
-                            <th className="w-[6.75rem] px-3 py-2 text-right font-medium">
+                            <th className="w-[6.75rem] px-3 py-2 text-end font-medium">
                                 {t('aiActivity.col.actions')}
                             </th>
                         </tr>
@@ -480,7 +480,8 @@ function EventsTable({
                                     {eventConnectionLabel(ev) ?? '—'}
                                 </td>
                                 <td
-                                    className="truncate px-3 py-2.5 font-mono text-secondary"
+                                    dir="ltr"
+                                    className="truncate px-3 py-2.5 font-mono text-secondary rtl:text-right"
                                     title={ev.query ?? undefined}
                                 >
                                     {truncateQuery(ev.query, 80) || '—'}
@@ -488,8 +489,8 @@ function EventsTable({
                                 <td className="px-3 py-2.5">
                                     <QueryKindBadge kind={ev.queryKind} />
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 text-right text-muted">
-                                    {formatDurationMs(ev.durationMs)}
+                                <td className="whitespace-nowrap px-3 py-2.5 text-end text-muted">
+                                    <bdi>{formatDurationMs(ev.durationMs)}</bdi>
                                 </td>
                                 <td className="px-3 py-2.5">
                                     <StatusBadge status={ev.status} />
@@ -576,7 +577,7 @@ function SortableHeader({
     return (
         <th
             className={`${className ?? ''} px-3 py-2 font-medium ${
-                align === 'right' ? 'text-right' : 'text-left'
+                align === 'right' ? 'text-end' : 'text-start'
             }`}
             aria-sort={ariaSort}
         >

@@ -69,7 +69,7 @@ export const GroupHeader = ({
             <div
                 data-testid={`group-drop-${dropPosition}`}
                 className={clsx(
-                    'absolute left-0 right-0 h-0.5 rounded-full bg-accent-primary pointer-events-none',
+                    'absolute start-0 end-0 h-0.5 rounded-full bg-accent-primary pointer-events-none',
                     dropPosition === 'before' ? '-top-1.5' : '-bottom-1.5',
                 )}
             />

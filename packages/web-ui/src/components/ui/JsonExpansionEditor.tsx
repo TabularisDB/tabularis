@@ -79,7 +79,7 @@ export const JsonExpansionEditor = ({
                             {hasDiff && (
                                 <span
                                     aria-hidden
-                                    className="ml-0.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-warning"
+                                    className="ms-0.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-warning"
                                 />
                             )}
                         </button>
@@ -107,7 +107,7 @@ export const JsonExpansionEditor = ({
                     <div className="flex items-center gap-2">
                         {error && (
                             <span
-                                className="text-accent-error mr-auto truncate"
+                                className="text-accent-error me-auto truncate"
                                 title={error}
                                 data-testid="json-expansion-error"
                             >

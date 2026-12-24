@@ -356,7 +356,7 @@ export const SchemaNotesModal = ({
                 <div className="flex flex-1 min-h-0">
                     <nav
                         aria-label={t('schemaNotes.documented')}
-                        className="w-64 shrink-0 border-r border-default overflow-y-auto p-3 space-y-3"
+                        className="w-64 shrink-0 border-e border-default overflow-y-auto p-3 space-y-3"
                     >
                         <h3 className="text-xs uppercase font-bold text-muted">
                             {t('schemaNotes.documented')}
@@ -378,7 +378,7 @@ export const SchemaNotesModal = ({
                                                     type="button"
                                                     aria-current={selected ? 'true' : undefined}
                                                     onClick={() => setCurrent(entry.target)}
-                                                    className={`w-full text-left px-2 py-1 rounded text-xs font-mono break-all ${
+                                                    className={`w-full text-start px-2 py-1 rounded text-xs font-mono break-all ${
                                                         selected
                                                             ? 'bg-accent-primary/15 text-primary'
                                                             : 'text-secondary hover:text-primary hover:bg-surface-secondary'
@@ -386,7 +386,7 @@ export const SchemaNotesModal = ({
                                                 >
                                                     {describeTarget(entry.target)}
                                                     {entry.columnCount > 0 && (
-                                                        <span className="ml-1 text-muted">
+                                                        <span className="ms-1 text-muted">
                                                             {t('schemaNotes.columnCount', {
                                                                 count: entry.columnCount,
                                                             })}
@@ -445,7 +445,7 @@ export const SchemaNotesModal = ({
                                     </div>
                                     {currentMetadata?.tableComment && (
                                         <div className="text-xs text-secondary">
-                                            <span className="uppercase font-bold text-muted mr-2">
+                                            <span className="uppercase font-bold text-muted me-2">
                                                 {t('schemaNotes.databaseComment')}
                                             </span>
                                             <span className="whitespace-pre-wrap">
@@ -526,7 +526,7 @@ export const SchemaNotesModal = ({
                                                 </div>
                                                 {column?.comment && (
                                                     <p className="text-xs text-secondary">
-                                                        <span className="uppercase font-bold text-muted mr-2">
+                                                        <span className="uppercase font-bold text-muted me-2">
                                                             {t('schemaNotes.databaseComment')}
                                                         </span>
                                                         <span className="whitespace-pre-wrap">

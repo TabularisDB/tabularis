@@ -214,9 +214,9 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
                 style={{height: rowHeight}}
                 className={`transition-colors group ${
                     isSelected
-                        ? 'bg-accent-primary/10 border-l-4 border-accent-primary'
+                        ? 'bg-accent-primary/10 border-s-4 border-accent-primary'
                         : isInsertion
-                          ? 'bg-semantic-new/8 border-l-4 border-semantic-new'
+                          ? 'bg-semantic-new/8 border-s-4 border-semantic-new'
                           : isPendingDelete
                             ? 'bg-semantic-deleted/10 opacity-60'
                             : format?.row
@@ -238,7 +238,7 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
                             openInSidebar(rowIndex);
                         }
                     }}
-                    className={`px-2 ${cellDensityClass} text-xs text-center border-b border-r border-default sticky left-0 z-10 cursor-pointer select-none w-[50px] min-w-[50px] ${
+                    className={`px-2 ${cellDensityClass} text-xs text-center border-b border-e border-default sticky start-0 z-10 cursor-pointer select-none w-[50px] min-w-[50px] ${
                         isInsertion
                             ? isSelected
                                 ? 'bg-accent-primary/20 text-accent font-bold'

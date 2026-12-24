@@ -132,7 +132,7 @@ export function DuplicateKeysBar({
             className="shrink-0 mb-1 rounded border border-default bg-elevated px-1"
         >
             <div className="flex flex-wrap items-center gap-1 min-h-9 py-1 text-xs">
-                <KeyRound size={13} className="ml-1 text-muted shrink-0" aria-hidden="true" />
+                <KeyRound size={13} className="ms-1 text-muted shrink-0" aria-hidden="true" />
                 <span className="shrink-0 text-secondary">{t('dataGrid.duplicateKeys.key')}</span>
                 <span
                     className="min-w-0 max-w-xs truncate text-primary font-medium"
@@ -184,7 +184,7 @@ export function DuplicateKeysBar({
                             : null}
                     </span>
                 )}
-                <div className="ml-auto flex items-center gap-1 min-w-0 pl-2">
+                <div className="ms-auto flex items-center gap-1 min-w-0 ps-2">
                     <span className="flex items-center gap-1 min-w-0 text-[11px] text-muted">
                         <Info size={12} className="shrink-0" aria-hidden="true" />
                         <span className="truncate">{scope}</span>

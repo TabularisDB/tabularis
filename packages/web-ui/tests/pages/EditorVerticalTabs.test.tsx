@@ -199,7 +199,7 @@ describe('Editor vertical tab layout (#1646)', () => {
         const scroller = tabEl('First').parentElement!;
         expect(scroller.className).toContain('overflow-x-auto');
         expect(scroller.className).not.toContain('flex-col');
-        expect(container.querySelector('.pl-56')).toBeNull();
+        expect(container.querySelector('.ps-56')).toBeNull();
     });
 
     it('lists the tabs in a column on the left in vertical mode', () => {
@@ -208,7 +208,7 @@ describe('Editor vertical tab layout (#1646)', () => {
         const scroller = tabEl('First').parentElement!;
         expect(scroller.className).toContain('flex-col');
         expect(scroller.className).toContain('overflow-y-auto');
-        expect(container.querySelector('.pl-56')).not.toBeNull();
+        expect(container.querySelector('.ps-56')).not.toBeNull();
         expect(tabEl('First').className).toContain('w-full');
     });
 

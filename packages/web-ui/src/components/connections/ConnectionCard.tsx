@@ -92,7 +92,7 @@ export const ConnectionCard = ({
                     data-testid={`connection-drop-${dropPosition}`}
                     className={clsx(
                         'absolute z-20 rounded-full bg-accent-primary pointer-events-none',
-                        dropAxis === 'x' ? 'top-3 bottom-3 w-1' : 'left-3 right-3 h-1',
+                        dropAxis === 'x' ? 'top-3 bottom-3 w-1' : 'start-3 end-3 h-1',
                         dropAxis === 'x'
                             ? dropPosition === 'before'
                                 ? 'start-0'
@@ -135,7 +135,9 @@ export const ConnectionCard = ({
                         tags={tags}
                     />
                 </div>
-                <p className="text-[11px] text-muted truncate">{subtitle}</p>
+                <p className="text-[11px] text-muted truncate">
+                    <bdi>{subtitle}</bdi>
+                </p>
             </CompactCardHeader>
             <CompactCardFooter className="gap-0.5 opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
                 <ActionButtons

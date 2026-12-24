@@ -493,7 +493,7 @@ describe('update navigation', () => {
         });
         renderApp('/connections');
         const toast = screen.getByRole('status');
-        expect(toast.parentElement).toHaveClass('bottom-4', 'right-4');
+        expect(toast.parentElement).toHaveClass('bottom-4', 'end-4');
         fireEvent.click(
             within(toast).getByRole('button', {
                 name: /Aggiornamenti dei plugin disponibili/,

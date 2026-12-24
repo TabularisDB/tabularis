@@ -192,7 +192,7 @@ export const GeometryInput = ({
 
                     {/* Tooltip on hover */}
                     {showTooltip && !showDropdown && (
-                        <div className="absolute z-[60] bottom-full right-0 mb-1 p-2 bg-surface-secondary border border-strong rounded shadow-lg text-xs text-secondary whitespace-nowrap pointer-events-none">
+                        <div className="absolute z-[60] bottom-full end-0 mb-1 p-2 bg-surface-secondary border border-strong rounded shadow-lg text-xs text-secondary whitespace-nowrap pointer-events-none">
                             {isRawSqlMode
                                 ? t('geometryInput.sqlMode')
                                 : t('geometryInput.toggleTooltip')}
@@ -231,7 +231,7 @@ export const GeometryInput = ({
                                             e.stopPropagation();
                                             handleInsertFunction(func.template);
                                         }}
-                                        className="w-full px-3 py-2 text-left text-xs text-secondary hover:bg-surface-tertiary hover:text-primary transition-colors"
+                                        className="w-full px-3 py-2 text-start text-xs text-secondary hover:bg-surface-tertiary hover:text-primary transition-colors"
                                     >
                                         {func.label}
                                     </button>
@@ -246,11 +246,14 @@ export const GeometryInput = ({
                                         e.stopPropagation();
                                         handleToggleMode();
                                     }}
-                                    className="w-full px-2 py-1.5 text-left text-xs text-secondary hover:text-primary transition-colors"
+                                    className="w-full px-2 py-1.5 text-start text-xs text-secondary hover:text-primary transition-colors"
                                 >
+                                    <span className="inline-block rtl:-scale-x-100">
+                                        {isRawSqlMode ? '←' : '→'}
+                                    </span>{' '}
                                     {isRawSqlMode
-                                        ? '← ' + t('geometryInput.wktMode')
-                                        : '→ ' + t('geometryInput.sqlMode')}
+                                        ? t('geometryInput.wktMode')
+                                        : t('geometryInput.sqlMode')}
                                 </button>
                             </div>
                         </div>

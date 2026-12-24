@@ -153,7 +153,7 @@ export function SchemaEditor({
             </div>
             <div className="overflow-auto flex-1 min-h-0">
                 <table
-                    className="text-left border-collapse"
+                    className="text-start border-collapse"
                     style={{tableLayout: 'fixed', width: 'max-content', minWidth: '100%'}}
                 >
                     <colgroup>
@@ -407,7 +407,7 @@ export function SchemaEditor({
                                     )}
                                     <td className="p-2 overflow-hidden">
                                         <span className="text-xs text-muted font-mono truncate block">
-                                            {col.sampleValues.slice(0, 3).join(', ')}
+                                            <bdi>{col.sampleValues.slice(0, 3).join(', ')}</bdi>
                                         </span>
                                     </td>
                                     <td className="p-2 text-center">

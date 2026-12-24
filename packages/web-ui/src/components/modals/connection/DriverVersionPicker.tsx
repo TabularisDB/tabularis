@@ -21,7 +21,8 @@ export function DriverVersionPicker({group, onChoose, onBack}: DriverVersionPick
                 onClick={onBack}
                 className="flex cursor-pointer items-center gap-1 self-start text-xs text-muted hover:text-primary"
             >
-                ← {t('connectionCatalogue.backToCatalogue', {defaultValue: 'Back to catalogue'})}
+                <span className="inline-block rtl:-scale-x-100">←</span>{' '}
+                {t('connectionCatalogue.backToCatalogue', {defaultValue: 'Back to catalogue'})}
             </button>
             <p className="text-sm text-secondary">
                 {t('connectionCatalogue.pickDriver', {
@@ -38,7 +39,7 @@ export function DriverVersionPicker({group, onChoose, onBack}: DriverVersionPick
                                 setSelectedSlug(d.slug);
                             }}
                             className={
-                                'flex w-full cursor-pointer items-center justify-between rounded-md border px-3 py-2 text-left transition-colors ' +
+                                'flex w-full cursor-pointer items-center justify-between rounded-md border px-3 py-2 text-start transition-colors ' +
                                 (d.slug === selectedSlug
                                     ? 'border-accent-primary bg-accent-primary/10'
                                     : 'border-default hover:border-accent-primary/40')
@@ -80,7 +81,7 @@ export function DriverVersionPicker({group, onChoose, onBack}: DriverVersionPick
                 <button
                     type="button"
                     onClick={() => selected && onChoose(selected, selected.latestVersion)}
-                    className="ml-auto cursor-pointer rounded-md bg-accent-primary px-3 py-1.5 text-sm font-medium text-inverse hover:bg-accent-primary/90"
+                    className="ms-auto cursor-pointer rounded-md bg-accent-primary px-3 py-1.5 text-sm font-medium text-inverse hover:bg-accent-primary/90"
                 >
                     {t('connectionCatalogue.continue', {defaultValue: 'Continue'})}
                 </button>

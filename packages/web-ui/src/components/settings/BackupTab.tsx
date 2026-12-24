@@ -956,14 +956,14 @@ export function BackupTab() {
                                     </span>
                                 )}
                                 {dbStatus?.lastOutcome === 'success' && (
-                                    <span className="inline-flex items-center gap-1 text-accent-success font-medium ml-1">
+                                    <span className="inline-flex items-center gap-1 text-accent-success font-medium ms-1">
                                         <CheckCircle2 size={13} />
                                         {t('settings.backup.dbBackupOutcomeSuccess')}
                                     </span>
                                 )}
                                 {dbStatus?.lastOutcome === 'error' && (
                                     <span
-                                        className="inline-flex items-center gap-1 text-accent-error font-medium ml-1"
+                                        className="inline-flex items-center gap-1 text-accent-error font-medium ms-1"
                                         title={dbStatus.lastError ?? ''}
                                     >
                                         <AlertCircle size={13} />
@@ -973,7 +973,7 @@ export function BackupTab() {
                                     </span>
                                 )}
                                 {dbStatus?.lastOutcome === 'cancelled' && (
-                                    <span className="inline-flex items-center gap-1 text-accent-warning font-medium ml-1">
+                                    <span className="inline-flex items-center gap-1 text-accent-warning font-medium ms-1">
                                         <StopCircle size={13} />
                                         {t('settings.backup.dbBackupOutcomeCancelled')}
                                     </span>

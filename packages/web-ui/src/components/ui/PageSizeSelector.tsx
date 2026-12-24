@@ -91,7 +91,7 @@ export function PageSizeSelector({
 
     const optionClass = (isActive: boolean) =>
         clsx(
-            'w-full text-left px-3 py-1.5 text-xs rounded transition-colors flex items-center justify-between gap-2',
+            'w-full text-start px-3 py-1.5 text-xs rounded transition-colors flex items-center justify-between gap-2',
             isActive
                 ? 'bg-accent-primary/10 text-accent font-medium'
                 : 'text-primary hover:bg-surface-secondary',

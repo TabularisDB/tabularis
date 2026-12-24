@@ -309,7 +309,7 @@ export const ColumnUsageModal = ({
                                         </span>
                                         <span
                                             className={clsx(
-                                                'text-xs text-right flex items-center gap-1',
+                                                'text-xs text-end flex items-center gap-1',
                                                 STATUS_TONE[source.status],
                                             )}
                                             title={source.message}
@@ -373,14 +373,17 @@ export const ColumnUsageModal = ({
                                                             </span>
                                                         )}
                                                         {isFailedRun(item) && (
-                                                            <span className="ml-2 px-1.5 py-0.5 text-[10px] uppercase font-semibold rounded bg-accent-error/15 text-accent-error">
+                                                            <span className="ms-2 px-1.5 py-0.5 text-[10px] uppercase font-semibold rounded bg-accent-error/15 text-accent-error">
                                                                 {t('columnUsage.failedRun')}
                                                             </span>
                                                         )}
                                                     </div>
                                                     {isFailedRun(item) &&
                                                         item.historyEntry?.error && (
-                                                            <div className="text-xs text-accent-error font-mono break-all line-clamp-3">
+                                                            <div
+                                                                dir="auto"
+                                                                className="text-xs text-accent-error font-mono break-all line-clamp-3"
+                                                            >
                                                                 {item.historyEntry.error}
                                                             </div>
                                                         )}

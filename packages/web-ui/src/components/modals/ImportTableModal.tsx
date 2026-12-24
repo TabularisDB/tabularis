@@ -247,7 +247,7 @@ export const ImportTableModal = ({
                                             className="text-primary font-mono truncate"
                                             title={value}
                                         >
-                                            {value}
+                                            <bdi>{value}</bdi>
                                         </dd>
                                     </div>
                                 ))}
@@ -388,7 +388,10 @@ export const ImportTableModal = ({
                                     : t('tableTransfer.importFailed')}
                             </div>
                             {!cancelRequested && (
-                                <div className="max-h-40 overflow-y-auto bg-accent-error/5 border border-accent-error/20 rounded-lg p-3 text-xs text-accent-error font-mono whitespace-pre-wrap break-words">
+                                <div
+                                    dir="auto"
+                                    className="max-h-40 overflow-y-auto bg-accent-error/5 border border-accent-error/20 rounded-lg p-3 text-xs text-accent-error font-mono whitespace-pre-wrap break-words"
+                                >
                                     {error}
                                 </div>
                             )}

@@ -341,7 +341,7 @@ export const NewRowModal = ({isOpen, onClose, tableName, onSaveSuccess}: NewRowM
                                             {loadingFk[col.name] && (
                                                 <Loader2
                                                     size={12}
-                                                    className="absolute right-10 top-1/2 -translate-y-1/2 animate-spin text-muted"
+                                                    className="absolute end-10 top-1/2 -translate-y-1/2 animate-spin text-muted"
                                                 />
                                             )}
                                         </div>

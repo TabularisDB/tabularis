@@ -52,7 +52,7 @@ export const SchemaTableNodeComponent = memo(({data}: NodeProps<SchemaTableNode>
                                 {col.name}
                             </span>
                         </div>
-                        <span className="text-[10px] text-surface-tertiary ml-2 font-mono shrink-0">
+                        <span className="text-[10px] text-surface-tertiary ms-2 font-mono shrink-0">
                             {col.type}
                         </span>
 
@@ -63,8 +63,8 @@ export const SchemaTableNodeComponent = memo(({data}: NodeProps<SchemaTableNode>
                             id={col.name}
                             className={
                                 showHandles
-                                    ? '!w-2 !h-2 !bg-accent-primary !border-strong !right-0'
-                                    : '!w-1 !h-1 !bg-transparent !border-none !right-0'
+                                    ? '!w-2 !h-2 !bg-accent-primary !border-strong !end-0'
+                                    : '!w-1 !h-1 !bg-transparent !border-none !end-0'
                             }
                         />
                         <Handle
@@ -73,8 +73,8 @@ export const SchemaTableNodeComponent = memo(({data}: NodeProps<SchemaTableNode>
                             id={col.name}
                             className={
                                 showHandles
-                                    ? '!w-2 !h-2 !bg-accent-primary !border-strong !left-0'
-                                    : '!w-1 !h-1 !bg-transparent !border-none !left-0'
+                                    ? '!w-2 !h-2 !bg-accent-primary !border-strong !start-0'
+                                    : '!w-1 !h-1 !bg-transparent !border-none !start-0'
                             }
                         />
                     </div>

@@ -80,7 +80,7 @@ export function InfoTab() {
         <div>
             {/* Hero */}
             <div className="bg-gradient-to-br from-accent-primary/10 to-elevated border border-accent-primary/20 rounded-2xl p-8 text-center relative overflow-hidden mb-8">
-                <div className="absolute top-0 right-0 p-4 opacity-10">
+                <div className="absolute top-0 end-0 p-4 opacity-10">
                     <Code2 size={120} />
                 </div>
 
@@ -120,7 +120,9 @@ export function InfoTab() {
                         <span className="text-xs font-bold uppercase tracking-wider">
                             {t('settings.version')}
                         </span>
-                        <span className="font-mono font-bold">{APP_VERSION} (Beta)</span>
+                        <span className="font-mono font-bold">
+                            <bdi dir="ltr">{APP_VERSION} (Beta)</bdi>
+                        </span>
                     </div>
                     <button
                         onClick={() => setIsWhatsNewOpen(true)}
@@ -363,7 +365,7 @@ export function InfoTab() {
                                     )}
                                     <span
                                         className={clsx(
-                                            'flex-1 text-left',
+                                            'flex-1 text-start',
                                             item.done ? 'text-primary' : 'text-muted',
                                         )}
                                     >

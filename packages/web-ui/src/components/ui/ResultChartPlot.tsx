@@ -403,14 +403,14 @@ export function ResultChartPlot({
                     </ResponsiveContainer>
                 </div>
                 {/* The legend names every slice; colours alone can't. */}
-                <ul className="shrink-0 max-w-[40%] max-h-full overflow-y-auto pr-2 space-y-1 text-[11px]">
+                <ul className="shrink-0 max-w-[40%] max-h-full overflow-y-auto pe-2 space-y-1 text-[11px]">
                     {slices.map((slice, i) => (
                         <li key={i} className="flex items-center gap-2 min-w-0">
                             <SeriesKey type="pie" color={slice.color} />
                             <span className="text-primary truncate" title={sliceLabel(slice.label)}>
                                 {sliceLabel(slice.label)}
                             </span>
-                            <span className="ml-auto pl-2 text-muted tabular-nums">
+                            <span className="ms-auto ps-2 text-muted tabular-nums">
                                 {formatChartShare(slice.share, locale)}
                             </span>
                         </li>
@@ -546,7 +546,7 @@ export function ResultChartPlot({
                 )}
             </ResponsiveContainer>
             {valuesHidden && (
-                <p role="status" className="absolute top-0 right-2 text-[11px] text-muted">
+                <p role="status" className="absolute top-0 end-2 text-[11px] text-muted">
                     {t('editor.resultChart.valuesHidden')}
                 </p>
             )}

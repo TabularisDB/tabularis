@@ -71,7 +71,7 @@ export function ParseSummary({
                     <span className="font-mono uppercase">{activeDriver}</span>
                 </div>
             )}
-            <div className="ml-auto">
+            <div className="ms-auto">
                 <label className="flex items-center gap-2 text-xs text-secondary cursor-pointer select-none">
                     <input
                         type="checkbox"

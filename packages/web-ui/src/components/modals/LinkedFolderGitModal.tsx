@@ -119,7 +119,7 @@ export function LinkedFolderGitModal({
                         {busy && available && (
                             <Loader2
                                 size={14}
-                                className="inline animate-spin mr-2"
+                                className="inline animate-spin me-2"
                                 aria-hidden="true"
                             />
                         )}
@@ -183,18 +183,21 @@ export function LinkedFolderGitModal({
                                                 });
                                             }}
                                         />
-                                        <span className="font-mono text-xs text-muted whitespace-pre">
+                                        <span
+                                            dir="ltr"
+                                            className="font-mono text-xs text-muted whitespace-pre"
+                                        >
                                             {file.status}
                                         </span>
                                         <button
                                             type="button"
-                                            className={`${button} min-w-0 flex-1 break-all text-left`}
+                                            className={`${button} min-w-0 flex-1 break-all text-start`}
                                             disabled={busy}
                                             aria-label={t('linkedGit.review', {path: file.path})}
                                             aria-pressed={active?.path === file.path}
                                             onClick={() => void review(file.path)}
                                         >
-                                            {file.path}
+                                            <bdi>{file.path}</bdi>
                                         </button>
                                     </li>
                                 ))}

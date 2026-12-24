@@ -190,7 +190,7 @@ export const SidebarNestedDatabaseItem = ({
                         {databaseName}
                     </span>
                 </div>
-                <div className="flex items-center opacity-0 group-hover/db:opacity-100 ml-1">
+                <div className="flex items-center opacity-0 group-hover/db:opacity-100 ms-1">
                     {onCreateSchema && (
                         <button
                             type="button"
@@ -264,7 +264,7 @@ export const SidebarNestedDatabaseItem = ({
                                     e.stopPropagation();
                                     onLoadSchemas(databaseName, true);
                                 }}
-                                className="p-0.5 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors mr-3"
+                                className="p-0.5 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors me-3"
                                 title={t('sidebar.refreshTables') || 'Refresh'}
                                 aria-label={t('sidebar.refreshTables') || 'Refresh'}
                             >
@@ -277,7 +277,7 @@ export const SidebarNestedDatabaseItem = ({
 
             {/* Database contents */}
             {isExpanded && (
-                <div className="ml-3 border-l border-default">
+                <div className="ms-3 border-s border-default">
                     {isLoadingSchemas ? (
                         <div className="flex items-center gap-2 p-2 text-xs text-muted">
                             <Loader2 size={12} className="animate-spin" />
@@ -307,7 +307,7 @@ export const SidebarNestedDatabaseItem = ({
                                                     }
                                                     setPendingSchemaSelection(next);
                                                 }}
-                                                className={`flex w-full text-left items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
+                                                className={`flex w-full text-start items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                                                     isSelected
                                                         ? 'text-primary hover:bg-surface-secondary'
                                                         : 'text-muted hover:bg-surface-secondary'
@@ -358,7 +358,7 @@ export const SidebarNestedDatabaseItem = ({
                                         }
                                     }}
                                     disabled={pendingSchemaSelection.size === 0}
-                                    className={`ml-auto flex items-center gap-1 px-3 py-1 rounded text-xs font-medium transition-colors ${
+                                    className={`ms-auto flex items-center gap-1 px-3 py-1 rounded text-xs font-medium transition-colors ${
                                         pendingSchemaSelection.size > 0
                                             ? 'bg-accent-primary text-inverse hover:bg-accent-primary/90'
                                             : 'bg-surface-secondary text-muted cursor-not-allowed'
@@ -382,7 +382,7 @@ export const SidebarNestedDatabaseItem = ({
                                         <button
                                             type="button"
                                             onClick={onCreateSchema}
-                                            className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-colors mr-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                            className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary transition-colors me-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                             title={t('sidebar.newSchema')}
                                             aria-label={t('sidebar.newSchema')}
                                         >
@@ -395,7 +395,7 @@ export const SidebarNestedDatabaseItem = ({
                                                 setPendingSchemaSelection(new Set(selectedSchemas));
                                                 setIsSchemaFilterOpen(!isSchemaFilterOpen);
                                             }}
-                                            className={`p-1 rounded transition-colors mr-1.5 ${
+                                            className={`p-1 rounded transition-colors me-1.5 ${
                                                 selectedSchemas.length < schemas.length
                                                     ? 'text-accent bg-accent-primary/10'
                                                     : 'text-muted hover:text-secondary hover:bg-surface-secondary'
@@ -411,7 +411,7 @@ export const SidebarNestedDatabaseItem = ({
                                                     className="fixed inset-0 z-40"
                                                     onClick={closeSchemaFilter}
                                                 />
-                                                <div className="absolute right-0 top-8 bg-elevated border border-default rounded-lg shadow-lg z-40 py-2 min-w-[200px] max-h-[300px] flex flex-col">
+                                                <div className="absolute end-0 top-8 bg-elevated border border-default rounded-lg shadow-lg z-40 py-2 min-w-[200px] max-h-[300px] flex flex-col">
                                                     <div className="flex items-center justify-between px-3 pb-2 border-b border-default">
                                                         <span className="text-xs font-semibold text-secondary">
                                                             {t('sidebar.editSchemas')}
@@ -463,7 +463,7 @@ export const SidebarNestedDatabaseItem = ({
                                                                             next,
                                                                         );
                                                                     }}
-                                                                    className={`flex w-full text-left items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
+                                                                    className={`flex w-full text-start items-center gap-2 px-3 py-1.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                                                                         isSelected
                                                                             ? 'text-primary hover:bg-surface-secondary'
                                                                             : 'text-muted hover:bg-surface-secondary'

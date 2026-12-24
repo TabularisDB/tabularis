@@ -68,13 +68,15 @@ export function ExplainStatsView({plan, metrics}: ExplainStatsViewProps) {
                         {stats.nodeTypes.map((entry) => (
                             <tr key={entry.nodeType} className="border-b border-default/25">
                                 <td className="px-3 py-1.5 text-primary">{entry.nodeType}</td>
-                                <td className="px-3 py-1.5 text-right font-mono text-secondary">
+                                <td className="px-3 py-1.5 text-end font-mono text-secondary">
                                     {entry.count}
                                 </td>
-                                <td className="px-3 py-1.5 text-right font-mono text-secondary">
-                                    {entry.exclusiveTimeMs != null
-                                        ? formatTime(entry.exclusiveTimeMs)
-                                        : '-'}
+                                <td className="px-3 py-1.5 text-end font-mono text-secondary">
+                                    <bdi>
+                                        {entry.exclusiveTimeMs != null
+                                            ? formatTime(entry.exclusiveTimeMs)
+                                            : '-'}
+                                    </bdi>
                                 </td>
                                 <td className="w-1/3 px-3 py-1.5">
                                     <ShareBar share={entry.timeShare} />
@@ -117,21 +119,23 @@ export function ExplainStatsView({plan, metrics}: ExplainStatsViewProps) {
                                     <td className="px-3 py-1.5 font-mono text-primary">
                                         {entry.relation}
                                     </td>
-                                    <td className="px-3 py-1.5 text-right font-mono text-secondary">
+                                    <td className="px-3 py-1.5 text-end font-mono text-secondary">
                                         {entry.accessCount}
                                     </td>
                                     <td className="px-3 py-1.5 text-muted">
                                         {entry.nodeTypes.join(', ')}
                                     </td>
-                                    <td className="px-3 py-1.5 text-right font-mono text-secondary">
+                                    <td className="px-3 py-1.5 text-end font-mono text-secondary">
                                         {entry.totalRows != null
                                             ? formatRows(entry.totalRows)
                                             : '-'}
                                     </td>
-                                    <td className="px-3 py-1.5 text-right font-mono text-secondary">
-                                        {entry.exclusiveTimeMs != null
-                                            ? formatTime(entry.exclusiveTimeMs)
-                                            : '-'}
+                                    <td className="px-3 py-1.5 text-end font-mono text-secondary">
+                                        <bdi>
+                                            {entry.exclusiveTimeMs != null
+                                                ? formatTime(entry.exclusiveTimeMs)
+                                                : '-'}
+                                        </bdi>
                                     </td>
                                 </tr>
                             ))}
@@ -173,13 +177,15 @@ export function ExplainStatsView({plan, metrics}: ExplainStatsViewProps) {
                                     <td className="px-3 py-1.5 font-mono text-secondary">
                                         {entry.relation ?? '-'}
                                     </td>
-                                    <td className="px-3 py-1.5 text-right font-mono text-secondary">
+                                    <td className="px-3 py-1.5 text-end font-mono text-secondary">
                                         {entry.scanCount}
                                     </td>
-                                    <td className="px-3 py-1.5 text-right font-mono text-secondary">
-                                        {entry.exclusiveTimeMs != null
-                                            ? formatTime(entry.exclusiveTimeMs)
-                                            : '-'}
+                                    <td className="px-3 py-1.5 text-end font-mono text-secondary">
+                                        <bdi>
+                                            {entry.exclusiveTimeMs != null
+                                                ? formatTime(entry.exclusiveTimeMs)
+                                                : '-'}
+                                        </bdi>
                                     </td>
                                 </tr>
                             ))}
@@ -200,7 +206,9 @@ function StatTile({label, value}: StatTileProps) {
     return (
         <div className="min-w-[130px] rounded-xl border border-default bg-surface-secondary/20 px-3 py-2">
             <div className="text-[10px] uppercase tracking-[0.14em] text-muted">{label}</div>
-            <div className="mt-1 font-mono text-sm font-semibold text-primary">{value}</div>
+            <div className="mt-1 font-mono text-sm font-semibold text-primary">
+                <bdi>{value}</bdi>
+            </div>
         </div>
     );
 }
@@ -235,7 +243,7 @@ function StatsHeaderRow({columns}: {columns: StatsColumn[]}) {
                     key={column.key}
                     className={clsx(
                         'whitespace-nowrap px-3 py-1.5 font-semibold text-muted',
-                        column.align === 'right' ? 'text-right' : 'text-left',
+                        column.align === 'right' ? 'text-end' : 'text-start',
                     )}
                 >
                     {column.label}
@@ -258,7 +266,7 @@ function ShareBar({share}: {share: number | null}) {
                     style={{width: `${Math.min(100, share * 100)}%`}}
                 />
             </div>
-            <span className="w-10 shrink-0 text-right font-mono text-[11px] text-muted">
+            <span className="w-10 shrink-0 text-end font-mono text-[11px] text-muted">
                 {Math.round(share * 100)}%
             </span>
         </div>

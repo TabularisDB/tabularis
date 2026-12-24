@@ -31,7 +31,7 @@ export const ToastContainer = ({toasts, onDismiss}: ToastContainerProps) => {
     if (toasts.length === 0) return null;
 
     return (
-        <div className="fixed bottom-4 right-4 z-[120] flex flex-col items-end gap-2">
+        <div className="fixed bottom-4 end-4 z-[120] flex flex-col items-end gap-2">
             {toasts.map((toast) => {
                 const {Icon, accent} = kindConfig[toast.kind];
                 const MessageContainer = toast.onClick ? 'button' : 'div';
@@ -54,7 +54,7 @@ export const ToastContainer = ({toasts, onDismiss}: ToastContainerProps) => {
                             <MessageContainer
                                 className={
                                     toast.onClick
-                                        ? 'w-full text-left cursor-pointer rounded focus-visible:outline focus-visible:outline-focus'
+                                        ? 'w-full text-start cursor-pointer rounded focus-visible:outline focus-visible:outline-focus'
                                         : undefined
                                 }
                                 onClick={

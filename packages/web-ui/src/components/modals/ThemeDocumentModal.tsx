@@ -162,7 +162,7 @@ export function ThemeDocumentModal({isOpen, onClose, kind, original}: ThemeDocum
             footer={
                 <>
                     <ThemeDialogButton
-                        className="mr-auto"
+                        className="me-auto"
                         icon={<Eye size={16} />}
                         onClick={() => void preview()}
                         disabled={busy || committed || !source || !name.trim()}
@@ -203,7 +203,7 @@ export function ThemeDocumentModal({isOpen, onClose, kind, original}: ThemeDocum
                         <input
                             type="file"
                             accept={kind === 'vscode' ? '.json,.jsonc' : '.json'}
-                            className="block w-full min-w-0 rounded-lg border border-strong bg-base p-2 text-sm font-normal text-secondary file:mr-3 file:rounded-md file:border-0 file:bg-surface-secondary file:px-3 file:py-1.5 file:text-primary file:cursor-pointer focus-visible:outline focus-visible:outline-focus disabled:opacity-50"
+                            className="block w-full min-w-0 rounded-lg border border-strong bg-base p-2 text-sm font-normal text-secondary file:me-3 file:rounded-md file:border-0 file:bg-surface-secondary file:px-3 file:py-1.5 file:text-primary file:cursor-pointer focus-visible:outline focus-visible:outline-focus disabled:opacity-50"
                             onChange={async (event) => {
                                 const file = event.target.files?.[0];
                                 if (!file) return;

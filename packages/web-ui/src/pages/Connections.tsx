@@ -64,6 +64,7 @@ import {
     type GroupDropPosition,
 } from '@/utils/connections';
 import {fuzzyFilter} from '@/utils/fuzzy';
+import {isRtl, startEdge} from '@/utils/direction';
 import {useTeamShare} from '@/hooks/useTeamShare';
 import {
     countShared,
@@ -160,10 +161,9 @@ export const Connections = () => {
     const toggleImportMenu = () => {
         if (!isImportMenuOpen && importMenuBtnRef.current) {
             const rect = importMenuBtnRef.current.getBoundingClientRect();
-            const isRtl = getComputedStyle(importMenuBtnRef.current).direction === 'rtl';
             setImportMenuPos({
                 top: rect.bottom + 8,
-                end: isRtl ? rect.left : window.innerWidth - rect.right,
+                end: isRtl() ? rect.left : window.innerWidth - rect.right,
             });
         }
         setIsImportMenuOpen((v) => !v);
@@ -962,13 +962,7 @@ export const Connections = () => {
                 columns && columns !== 'none' && columns.trim().split(/\s+/).length > 1 ? 'x' : 'y';
             return {
                 id,
-                position: connectionDropZone(
-                    connEl.getBoundingClientRect(),
-                    x,
-                    y,
-                    axis,
-                    getComputedStyle(connEl).direction === 'rtl',
-                ),
+                position: connectionDropZone(connEl.getBoundingClientRect(), x, y, axis, isRtl()),
                 axis,
             };
         };
@@ -1433,7 +1427,7 @@ export const Connections = () => {
                         <button
                             onClick={(e) => {
                                 const r = e.currentTarget.getBoundingClientRect();
-                                setBulkMoveMenu({x: r.left, y: r.bottom + 4});
+                                setBulkMoveMenu({x: startEdge(r), y: r.bottom + 4});
                             }}
                             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-base border border-strong text-sm text-secondary hover:text-accent-warning hover:border-accent-warning/50 transition-colors"
                         >

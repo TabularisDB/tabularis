@@ -245,7 +245,7 @@ export const RowEditorPanel = ({
                                 <legend className="block text-xs font-bold text-muted wrap-anywhere">
                                     {column.name}
                                     {column.type && (
-                                        <span className="ml-2 normal-case font-normal">
+                                        <span className="ms-2 normal-case font-normal">
                                             ({column.type})
                                         </span>
                                     )}

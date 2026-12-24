@@ -36,7 +36,7 @@ export function ThemePicker({
                     aria-pressed={!value}
                     onClick={() => onChange('')}
                     className={clsx(
-                        'p-3 rounded-xl border transition-all text-left disabled:opacity-50',
+                        'p-3 rounded-xl border transition-all text-start disabled:opacity-50',
                         !value
                             ? 'bg-surface-secondary border-accent-primary shadow-sm'
                             : 'bg-base border-default hover:border-strong',
@@ -74,13 +74,13 @@ export function ThemePicker({
                             aria-pressed={selected}
                             onClick={() => onChange(theme.id)}
                             className={clsx(
-                                'flex-1 rounded-xl p-3 text-left focus-visible:outline focus-visible:outline-focus disabled:cursor-not-allowed',
+                                'flex-1 rounded-xl p-3 text-start focus-visible:outline focus-visible:outline-focus disabled:cursor-not-allowed',
                                 unavailable && 'opacity-45',
                                 disabled && 'opacity-50',
                             )}
                         >
                             <div
-                                className={clsx('flex items-center gap-2 mb-3', actions && 'pr-6')}
+                                className={clsx('flex items-center gap-2 mb-3', actions && 'pe-6')}
                             >
                                 <div
                                     aria-hidden="true"
@@ -110,16 +110,16 @@ export function ThemePicker({
                                     style={{backgroundColor: theme.colors.accent.primary}}
                                 />
                                 {unavailable && (
-                                    <span className="ml-1 text-[10px] text-muted">
+                                    <span className="ms-1 text-[10px] text-muted">
                                         {t('themePackages.disabled')}
                                     </span>
                                 )}
                                 {selected && (
-                                    <CheckCircle2 size={13} className="ml-auto text-accent" />
+                                    <CheckCircle2 size={13} className="ms-auto text-accent" />
                                 )}
                             </div>
                         </button>
-                        {actions && <div className="absolute right-1.5 top-1.5">{actions}</div>}
+                        {actions && <div className="absolute end-1.5 top-1.5">{actions}</div>}
                         {renderDetails && (
                             <div className="px-3 pb-2.5 text-[10px] text-muted">
                                 {renderDetails(theme)}

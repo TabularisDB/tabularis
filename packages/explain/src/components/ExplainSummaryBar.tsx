@@ -37,9 +37,9 @@ export const ExplainSummaryBar = memo(
                         <span className="text-muted">
                             {t('editor.visualExplain.planningTime')}:
                         </span>
-                        <span className="text-primary font-mono font-semibold">
+                        <bdi className="text-primary font-mono font-semibold">
                             {formatTime(plan.planning_time_ms)}
-                        </span>
+                        </bdi>
                     </div>
                 )}
 
@@ -48,9 +48,9 @@ export const ExplainSummaryBar = memo(
                         <span className="text-muted">
                             {t('editor.visualExplain.executionTime')}:
                         </span>
-                        <span className="text-primary font-mono font-semibold">
+                        <bdi className="text-primary font-mono font-semibold">
                             {formatTime(plan.execution_time_ms)}
-                        </span>
+                        </bdi>
                     </div>
                 )}
 

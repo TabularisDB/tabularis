@@ -402,7 +402,10 @@ export const ImportDatabaseModal = ({
                                     : t('dump.importFailed')}
                             </div>
                             {!error.includes('cancelled') && (
-                                <div className="max-h-40 overflow-y-auto bg-accent-error/5 border border-accent-error/20 rounded-lg p-3 text-xs text-accent-error font-mono whitespace-pre-wrap break-words text-left">
+                                <div
+                                    dir="auto"
+                                    className="max-h-40 overflow-y-auto bg-accent-error/5 border border-accent-error/20 rounded-lg p-3 text-xs text-accent-error font-mono whitespace-pre-wrap break-words text-start"
+                                >
                                     {error}
                                 </div>
                             )}

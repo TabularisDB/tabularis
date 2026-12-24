@@ -337,7 +337,7 @@ export const VisualExplainView = ({
 
     return (
         <div className="flex flex-col h-full min-h-0">
-            <div className="flex items-center justify-between border-b border-default bg-base/50 pr-2">
+            <div className="flex items-center justify-between border-b border-default bg-base/50 pe-2">
                 <div className="flex-1 min-w-0">
                     <ExplainSummaryBar
                         plan={plan}
@@ -470,7 +470,7 @@ export const VisualExplainView = ({
                         <ExplainStatsView plan={plan} metrics={metrics} />
                     ) : (
                         <div className="flex h-full">
-                            <div className="flex-1 min-w-0 border-r border-default">
+                            <div className="flex-1 min-w-0 border-e border-default">
                                 <ExplainGraph
                                     plan={plan}
                                     metrics={metrics}

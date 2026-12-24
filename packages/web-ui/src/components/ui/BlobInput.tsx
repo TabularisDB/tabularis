@@ -244,15 +244,17 @@ export const BlobInput = ({
                                 {metadata.mimeType}
                             </p>
                             <p className="text-xs text-muted mt-0.5">
-                                {metadata.formattedSize}
+                                <bdi>{metadata.formattedSize}</bdi>
                                 {dataType && (
-                                    <span className="ml-1.5 opacity-50">· {dataType}</span>
+                                    <span className="ms-1.5 opacity-50">
+                                        · <bdi>{dataType}</bdi>
+                                    </span>
                                 )}
                             </p>
                         </div>
 
                         {/* Action icons — visually separated with left border */}
-                        <div className="flex items-center gap-0.5 border-l border-default pl-2 flex-shrink-0">
+                        <div className="flex items-center gap-0.5 border-s border-default ps-2 flex-shrink-0">
                             <button
                                 type="button"
                                 onClick={handleFileUpload}

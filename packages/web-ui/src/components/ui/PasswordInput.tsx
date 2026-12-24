@@ -45,14 +45,14 @@ export const PasswordInput = ({
                 spellCheck={false}
                 aria-label={ariaLabel}
                 className={clsx(
-                    'w-full px-3 py-2 pr-10 bg-base border border-strong rounded-lg text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none transition-colors',
+                    'w-full px-3 py-2 pe-10 bg-base border border-strong rounded-lg text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none transition-colors',
                     className,
                 )}
             />
             <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus:outline-none"
+                className="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-primary transition-colors focus:outline-none"
                 tabIndex={-1}
                 aria-label={showPassword ? t('common.hidePassword') : t('common.showPassword')}
             >

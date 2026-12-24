@@ -40,7 +40,7 @@ interface LinkedFoldersSectionProps {
 }
 
 const rowClassName =
-    'w-full flex items-center gap-1.5 pr-2 py-1 text-left text-[13px] text-primary hover:bg-surface-secondary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+    'w-full flex items-center gap-1.5 pe-2 py-1 text-start text-[13px] text-primary hover:bg-surface-secondary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
 const iconButtonClassName =
     'p-1.5 text-muted hover:text-secondary rounded transition-colors shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
@@ -194,7 +194,7 @@ export function LinkedFoldersSection({openFiles, onOpenFile}: LinkedFoldersSecti
         );
     }
 
-    const indent = (depth: number) => ({paddingLeft: `${depth * 14 + 8}px`});
+    const indent = (depth: number) => ({paddingInlineStart: `${depth * 14 + 8}px`});
 
     return (
         <div className="animate-fade-in">
@@ -237,7 +237,7 @@ export function LinkedFoldersSection({openFiles, onOpenFile}: LinkedFoldersSecti
                             <li
                                 key={row.key}
                                 style={indent(row.depth)}
-                                className="py-1 pr-2 text-xs text-muted italic flex items-center gap-1.5"
+                                className="py-1 pe-2 text-xs text-muted italic flex items-center gap-1.5"
                             >
                                 {row.status === 'loading' && (
                                     <Loader2

@@ -132,7 +132,7 @@ const TabularisSelfPanel = ({stats}: {stats: TabularisSelfStats}) => {
             <h2 className="text-sm font-semibold text-primary mb-4 flex items-center gap-2">
                 <Activity size={15} className="text-accent" />
                 {t('taskManager.tabularisProcess.title')}
-                <span className="ml-auto text-xs text-muted font-mono">PID {stats.pid}</span>
+                <span className="ms-auto text-xs text-muted font-mono">PID {stats.pid}</span>
             </h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <StatCard
@@ -181,7 +181,7 @@ const TabularisSelfPanel = ({stats}: {stats: TabularisSelfStats}) => {
                     : t('taskManager.tabularisProcess.noChildren')}
                 {stats.child_count > 0 && (
                     <span
-                        className="ml-auto opacity-60"
+                        className="ms-auto opacity-60"
                         title={t('taskManager.tabularisProcess.treeTotalTooltip')}
                     >
                         {t('taskManager.tabularisProcess.treeTotal', {
@@ -204,19 +204,19 @@ const TabularisSelfPanel = ({stats}: {stats: TabularisSelfStats}) => {
                             <table className="w-full text-xs">
                                 <thead>
                                     <tr className="border-b border-default bg-base/50">
-                                        <th className="px-3 py-2 text-left font-medium text-muted uppercase tracking-wide">
+                                        <th className="px-3 py-2 text-start font-medium text-muted uppercase tracking-wide">
                                             {t('taskManager.tabularisProcess.colPid')}
                                         </th>
-                                        <th className="px-3 py-2 text-left font-medium text-muted uppercase tracking-wide">
+                                        <th className="px-3 py-2 text-start font-medium text-muted uppercase tracking-wide">
                                             {t('taskManager.tabularisProcess.colName')}
                                         </th>
-                                        <th className="px-3 py-2 text-left font-medium text-muted uppercase tracking-wide">
+                                        <th className="px-3 py-2 text-start font-medium text-muted uppercase tracking-wide">
                                             {t('taskManager.tabularisProcess.colCpu')}
                                         </th>
-                                        <th className="px-3 py-2 text-left font-medium text-muted uppercase tracking-wide">
+                                        <th className="px-3 py-2 text-start font-medium text-muted uppercase tracking-wide">
                                             {t('taskManager.tabularisProcess.colRam')}
                                         </th>
-                                        <th className="px-3 py-2 text-right font-medium text-muted uppercase tracking-wide">
+                                        <th className="px-3 py-2 text-end font-medium text-muted uppercase tracking-wide">
                                             <button
                                                 onClick={fetchChildren}
                                                 className="inline-flex items-center gap-1 hover:text-primary transition-colors"
@@ -251,7 +251,7 @@ const TabularisSelfPanel = ({stats}: {stats: TabularisSelfStats}) => {
                                                 {formatCpuPercent(child.cpu_percent)}
                                             </td>
                                             <td className="px-3 py-1.5 text-secondary">
-                                                {formatBytes(child.memory_bytes)}
+                                                <bdi>{formatBytes(child.memory_bytes)}</bdi>
                                             </td>
                                             <td className="px-3 py-1.5" />
                                         </tr>
@@ -280,8 +280,10 @@ const StatCard = ({icon, label, value, suffix}: StatCardProps) => (
             <span className="text-xs text-muted font-medium uppercase tracking-wide">{label}</span>
         </div>
         <p className="text-lg font-bold text-primary">
-            {value}
-            {suffix && <span className="text-xs font-normal text-muted ml-1">{suffix}</span>}
+            <bdi>
+                {value}
+                {suffix && <span className="text-xs font-normal text-muted ms-1">{suffix}</span>}
+            </bdi>
         </p>
     </div>
 );
@@ -299,7 +301,7 @@ interface ThProps {
 
 const Th = ({label, col, current, asc, onClick}: ThProps) => (
     <th
-        className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wide cursor-pointer hover:text-primary select-none"
+        className="px-4 py-3 text-start text-xs font-medium text-muted uppercase tracking-wide cursor-pointer hover:text-primary select-none"
         onClick={() => onClick(col)}
     >
         <span className="flex items-center gap-1">
@@ -324,7 +326,7 @@ const ChildRow = ({child}: {child: ChildProcessInfo}) => {
     const {t} = useTranslation();
     return (
         <tr className="bg-base/40">
-            <td className="px-4 py-2 pl-8">
+            <td className="px-4 py-2 ps-8">
                 <div className="flex items-center gap-1.5 text-xs text-muted">
                     <span className="opacity-50">└</span>
                     <span>{t('taskManager.pluginProcesses.childProcess')}</span>
@@ -334,11 +336,17 @@ const ChildRow = ({child}: {child: ChildProcessInfo}) => {
             <td className="px-4 py-2 text-secondary text-xs">
                 {formatCpuPercent(child.cpu_percent)}
             </td>
-            <td className="px-4 py-2 text-secondary text-xs">{formatBytes(child.memory_bytes)}</td>
             <td className="px-4 py-2 text-secondary text-xs">
-                <span className="text-accent-success">{formatBytes(child.disk_read_bytes)}/s</span>
+                <bdi>{formatBytes(child.memory_bytes)}</bdi>
+            </td>
+            <td className="px-4 py-2 text-secondary text-xs">
+                <span className="text-accent-success">
+                    <bdi>{formatBytes(child.disk_read_bytes)}/s</bdi>
+                </span>
                 {' / '}
-                <span className="text-accent-warning">{formatBytes(child.disk_write_bytes)}/s</span>
+                <span className="text-accent-warning">
+                    <bdi>{formatBytes(child.disk_write_bytes)}/s</bdi>
+                </span>
             </td>
             <td className="px-4 py-2">
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-accent-success/20 text-accent-success border border-accent-success/30">
@@ -391,7 +399,7 @@ const ProcessRow = ({proc, isKilling, isRestarting, onKillRequest, onRestart}: P
                         )}
                         {proc.plugin_name}
                         {hasChildren && (
-                            <span className="ml-1.5 text-xs text-muted font-normal opacity-60">
+                            <span className="ms-1.5 text-xs text-muted font-normal opacity-60">
                                 +{proc.children.length}
                             </span>
                         )}
@@ -399,14 +407,16 @@ const ProcessRow = ({proc, isKilling, isRestarting, onKillRequest, onRestart}: P
                 </td>
                 <td className="px-4 py-3 text-muted font-mono text-xs">{proc.pid ?? '—'}</td>
                 <td className="px-4 py-3 text-secondary">{formatCpuPercent(proc.cpu_percent)}</td>
-                <td className="px-4 py-3 text-secondary">{formatBytes(proc.memory_bytes)}</td>
+                <td className="px-4 py-3 text-secondary">
+                    <bdi>{formatBytes(proc.memory_bytes)}</bdi>
+                </td>
                 <td className="px-4 py-3 text-secondary text-xs">
                     <span className="text-accent-success">
-                        {formatBytes(proc.disk_read_bytes)}/s
+                        <bdi>{formatBytes(proc.disk_read_bytes)}/s</bdi>
                     </span>
                     {' / '}
                     <span className="text-accent-warning">
-                        {formatBytes(proc.disk_write_bytes)}/s
+                        <bdi>{formatBytes(proc.disk_write_bytes)}/s</bdi>
                     </span>
                 </td>
                 <td className="px-4 py-3">
@@ -573,7 +583,9 @@ export const TaskManagerPage = () => {
                                     </span>
                                 </div>
                                 <p className="text-xl font-bold text-primary">
-                                    {systemStats ? formatBytes(systemStats.memory_used) : '—'}
+                                    <bdi>
+                                        {systemStats ? formatBytes(systemStats.memory_used) : '—'}
+                                    </bdi>
                                 </p>
                                 {systemStats && (
                                     <div className="mt-2">
@@ -584,8 +596,10 @@ export const TaskManagerPage = () => {
                                             />
                                         </div>
                                         <p className="text-xs text-muted mt-1">
-                                            {memoryPercent}% of{' '}
-                                            {formatBytes(systemStats.memory_total)}
+                                            <bdi>
+                                                {memoryPercent}% of{' '}
+                                                {formatBytes(systemStats.memory_total)}
+                                            </bdi>
                                         </p>
                                     </div>
                                 )}
@@ -600,12 +614,16 @@ export const TaskManagerPage = () => {
                                     </span>
                                 </div>
                                 <p className="text-xl font-bold text-primary">
-                                    {systemStats ? formatBytes(systemStats.disk_read_bytes) : '—'}
-                                    {systemStats && (
-                                        <span className="text-xs font-normal text-muted ml-1">
-                                            /s
-                                        </span>
-                                    )}
+                                    <bdi>
+                                        {systemStats
+                                            ? formatBytes(systemStats.disk_read_bytes)
+                                            : '—'}
+                                        {systemStats && (
+                                            <span className="text-xs font-normal text-muted ms-1">
+                                                /s
+                                            </span>
+                                        )}
+                                    </bdi>
                                 </p>
                             </div>
 
@@ -618,12 +636,16 @@ export const TaskManagerPage = () => {
                                     </span>
                                 </div>
                                 <p className="text-xl font-bold text-primary">
-                                    {systemStats ? formatBytes(systemStats.disk_write_bytes) : '—'}
-                                    {systemStats && (
-                                        <span className="text-xs font-normal text-muted ml-1">
-                                            /s
-                                        </span>
-                                    )}
+                                    <bdi>
+                                        {systemStats
+                                            ? formatBytes(systemStats.disk_write_bytes)
+                                            : '—'}
+                                        {systemStats && (
+                                            <span className="text-xs font-normal text-muted ms-1">
+                                                /s
+                                            </span>
+                                        )}
+                                    </bdi>
                                 </p>
                             </div>
                         </div>
@@ -651,7 +673,7 @@ export const TaskManagerPage = () => {
                                 {t('taskManager.pluginProcesses.title')}
                             </h2>
                             {processes.length > 0 && (
-                                <span className="ml-auto text-xs text-muted bg-surface-secondary px-2 py-0.5 rounded-full">
+                                <span className="ms-auto text-xs text-muted bg-surface-secondary px-2 py-0.5 rounded-full">
                                     {processes.length}
                                 </span>
                             )}
@@ -682,7 +704,7 @@ export const TaskManagerPage = () => {
                                                 asc={sortAsc}
                                                 onClick={handleSort}
                                             />
-                                            <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wide">
+                                            <th className="px-4 py-3 text-start text-xs font-medium text-muted uppercase tracking-wide">
                                                 {t('taskManager.pluginProcesses.colPid')}
                                             </th>
                                             <Th
@@ -699,7 +721,7 @@ export const TaskManagerPage = () => {
                                                 asc={sortAsc}
                                                 onClick={handleSort}
                                             />
-                                            <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wide">
+                                            <th className="px-4 py-3 text-start text-xs font-medium text-muted uppercase tracking-wide">
                                                 {t('taskManager.pluginProcesses.colDiskRw')}
                                             </th>
                                             <Th
@@ -709,7 +731,7 @@ export const TaskManagerPage = () => {
                                                 asc={sortAsc}
                                                 onClick={handleSort}
                                             />
-                                            <th className="px-4 py-3 text-right text-xs font-medium text-muted uppercase tracking-wide">
+                                            <th className="px-4 py-3 text-end text-xs font-medium text-muted uppercase tracking-wide">
                                                 {t('taskManager.pluginProcesses.colActions')}
                                             </th>
                                         </tr>

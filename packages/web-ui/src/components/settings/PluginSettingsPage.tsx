@@ -488,7 +488,7 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
                                     {renderField(def)}
                                 </SettingRow>
                                 {errors[def.key] && (
-                                    <p className="text-xs text-accent-error -mt-2 mb-2 pl-0.5">
+                                    <p className="text-xs text-accent-error -mt-2 mb-2 ps-0.5">
                                         {errors[def.key]}
                                     </p>
                                 )}

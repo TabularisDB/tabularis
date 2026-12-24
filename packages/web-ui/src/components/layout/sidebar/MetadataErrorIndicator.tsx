@@ -152,7 +152,7 @@ export const MetadataErrorIndicator = ({error, title}: MetadataErrorIndicatorPro
                         aria-labelledby={titleId}
                         tabIndex={-1}
                         style={{top: 0, left: 0, width: POPOVER_WIDTH, visibility: 'hidden'}}
-                        className="fixed z-[200] flex flex-col overflow-y-auto rounded-md border border-strong bg-elevated p-3 text-left normal-case tracking-normal shadow-xl focus:outline-none"
+                        className="fixed z-[200] flex flex-col overflow-y-auto rounded-md border border-strong bg-elevated p-3 text-start normal-case tracking-normal shadow-xl focus:outline-none"
                     >
                         <div
                             id={titleId}

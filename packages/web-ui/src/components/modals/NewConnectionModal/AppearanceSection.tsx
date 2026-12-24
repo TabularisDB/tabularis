@@ -217,7 +217,7 @@ export function AppearanceSection({
                         aria-expanded={customOpen}
                         onClick={() => setCustomOpen((o) => !o)}
                         className={clsx(
-                            'ml-1 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors',
+                            'ms-1 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors',
                             customOpen
                                 ? 'bg-accent-primary/15 border-accent-primary/40 text-accent'
                                 : 'bg-elevated border-strong text-secondary hover:text-primary hover:bg-surface-secondary',
@@ -329,7 +329,7 @@ export function AppearanceSection({
                             const shown = all.slice(0, RESULT_LIMIT);
                             return (
                                 <>
-                                    <div className="grid grid-cols-8 gap-1.5 max-h-72 overflow-y-auto pr-1 p-2 rounded-md border border-default bg-base">
+                                    <div className="grid grid-cols-8 gap-1.5 max-h-72 overflow-y-auto pe-1 p-2 rounded-md border border-default bg-base">
                                         {shown.map((id) => {
                                             const Cmp = getLucideIconComponent(id);
                                             if (!Cmp) return null;

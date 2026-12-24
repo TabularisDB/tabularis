@@ -168,7 +168,7 @@ export const PluginInstallConfirmModal = ({
                                         type="button"
                                         onClick={() => void platform.openExternalUrl(pluginPageUrl)}
                                         title={pluginPageUrl}
-                                        className="inline-flex min-w-0 items-center gap-1 text-left text-base font-semibold text-primary cursor-pointer hover:underline underline-offset-4 decoration-accent-primary/60"
+                                        className="inline-flex min-w-0 items-center gap-1 text-start text-base font-semibold text-primary cursor-pointer hover:underline underline-offset-4 decoration-accent-primary/60"
                                     >
                                         <span className="truncate">{displayName}</span>
                                         <ExternalLink size={12} className="shrink-0 text-muted" />
@@ -253,7 +253,7 @@ export const PluginInstallConfirmModal = ({
                                 type="button"
                                 onClick={() => void platform.openExternalUrl(requestedRegistry)}
                                 title={requestedRegistry}
-                                className="inline-flex items-center gap-1 font-mono text-primary cursor-pointer hover:underline underline-offset-2 truncate ml-2"
+                                className="inline-flex items-center gap-1 font-mono text-primary cursor-pointer hover:underline underline-offset-2 truncate ms-2"
                             >
                                 <span className="truncate">{requestedRegistry}</span>
                                 <ExternalLink size={11} className="shrink-0 text-muted" />

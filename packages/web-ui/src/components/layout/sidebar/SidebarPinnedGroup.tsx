@@ -10,7 +10,7 @@ export const SidebarPinnedGroup = ({children}: {children: ReactNode}) => {
     const {t} = useTranslation();
     return (
         <div role="group" aria-label={t('sidebar.pinned')} className="flex flex-col mb-2">
-            <div className="flex items-center gap-2 pl-2 pr-3 py-1 text-xs font-semibold text-muted uppercase tracking-wider select-none">
+            <div className="flex items-center gap-2 ps-2 pe-3 py-1 text-xs font-semibold text-muted uppercase tracking-wider select-none">
                 <Pin size={13} className="shrink-0" />
                 <span className="truncate">{t('sidebar.pinned')}</span>
             </div>

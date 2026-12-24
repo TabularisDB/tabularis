@@ -224,7 +224,7 @@ export function ChatGptSettings() {
                     <button
                         type="button"
                         disabled={busy !== null}
-                        className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs text-muted hover:text-primary hover:bg-surface-secondary transition-colors disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        className="ms-auto inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs text-muted hover:text-primary hover:bg-surface-secondary transition-colors disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                         onClick={() => void signOut()}
                     >
                         <LogOut size={13} aria-hidden="true" />

@@ -155,7 +155,7 @@ export const OpenConnectionItem = ({
             <div className="relative group w-full flex flex-col items-center mb-1">
                 {/* Drop indicator - above */}
                 {dropIndicator === 'above' && (
-                    <div className="absolute -top-0.5 left-2 right-2 h-0.5 bg-accent-primary rounded-full z-30" />
+                    <div className="absolute -top-0.5 start-2 end-2 h-0.5 bg-accent-primary rounded-full z-30" />
                 )}
 
                 <RailIndicator isActive={isCurrentView} />
@@ -275,7 +275,7 @@ export const OpenConnectionItem = ({
 
                 {/* Drop indicator - below */}
                 {dropIndicator === 'below' && (
-                    <div className="absolute -bottom-0.5 left-2 right-2 h-0.5 bg-accent-primary rounded-full z-30" />
+                    <div className="absolute -bottom-0.5 start-2 end-2 h-0.5 bg-accent-primary rounded-full z-30" />
                 )}
             </div>
 

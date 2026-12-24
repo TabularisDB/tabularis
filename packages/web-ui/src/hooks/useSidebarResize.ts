@@ -1,6 +1,7 @@
 import {useRef, useEffect, useCallback} from 'react';
 import {useUiState} from './useUiState';
 import {UI_STATE_KEYS} from '@/utils/uiStateStore';
+import {distanceFromStart} from '@/utils/direction';
 
 const MIN_WIDTH = 150;
 const MAX_WIDTH = 600;
@@ -32,7 +33,7 @@ export const useSidebarResize = (onCollapse?: () => void) => {
 
             const handleResize = (e: MouseEvent) => {
                 if (!isDragging.current) return;
-                const newWidth = e.clientX - 64; // Subtract primary sidebar width (w-16 = 64px)
+                const newWidth = distanceFromStart(e.clientX) - 64; // Subtract primary sidebar width (w-16 = 64px)
 
                 // Auto-collapse when dragged below threshold
                 if (newWidth < COLLAPSE_THRESHOLD && onCollapseRef.current) {

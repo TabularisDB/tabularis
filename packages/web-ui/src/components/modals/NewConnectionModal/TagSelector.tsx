@@ -199,7 +199,7 @@ export function TagSelector({selectedIds, onChange}: TagSelectorProps) {
                                 className="w-36 px-2 py-1 bg-elevated border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
                             />
                             <Swatches value={newColor} onPick={setNewColor} />
-                            <div className="flex items-center gap-1 ml-auto">
+                            <div className="flex items-center gap-1 ms-auto">
                                 <button
                                     type="button"
                                     onClick={() => void handleCreate()}
@@ -251,7 +251,7 @@ export function TagSelector({selectedIds, onChange}: TagSelectorProps) {
                                     className="w-36 px-2 py-1 bg-elevated border border-strong rounded-md text-xs text-primary focus:border-focus focus:outline-none"
                                 />
                                 <Swatches value={editColor} onPick={setEditColor} />
-                                <div className="flex items-center gap-1 ml-auto">
+                                <div className="flex items-center gap-1 ms-auto">
                                     <button
                                         type="button"
                                         onClick={() => void handleEditSave()}

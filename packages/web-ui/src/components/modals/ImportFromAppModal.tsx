@@ -625,7 +625,7 @@ const SourceButton = ({source, subtitle, selected, onSelect}: SourceButtonProps)
         onClick={() => onSelect(source.id)}
         aria-pressed={selected}
         className={clsx(
-            'w-full flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+            'w-full flex items-center gap-3 rounded-xl border px-3.5 py-3 text-start transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
             selected
                 ? 'border-accent-primary/60 bg-accent-primary/10'
                 : 'border-strong bg-base hover:border-accent-primary/40',
@@ -680,7 +680,7 @@ const SourcePicker = ({
                 <Search
                     size={14}
                     aria-hidden="true"
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                    className="absolute start-3 top-1/2 -translate-y-1/2 text-muted"
                 />
                 <input
                     id={searchId}
@@ -689,7 +689,7 @@ const SourcePicker = ({
                     value={query}
                     onChange={(e) => onQueryChange(e.target.value)}
                     placeholder={t('connections.importFromApp.searchPlaceholder')}
-                    className="w-full pl-9 pr-3 py-2 bg-base border border-strong rounded-lg text-sm text-primary focus:border-focus focus:outline-none"
+                    className="w-full ps-9 pe-3 py-2 bg-base border border-strong rounded-lg text-sm text-primary focus:border-focus focus:outline-none"
                 />
             </div>
 
@@ -720,7 +720,7 @@ const SourcePicker = ({
                                 aria-expanded={expanded}
                                 aria-controls={listId}
                                 onClick={() => onToggleGroup(entry.id, expanded)}
-                                className="w-full flex items-center gap-3 rounded-xl border border-strong bg-base px-3.5 py-3 text-left transition-all hover:border-accent-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                className="w-full flex items-center gap-3 rounded-xl border border-strong bg-base px-3.5 py-3 text-start transition-all hover:border-accent-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
                                 <div className="p-2 rounded-lg bg-surface-secondary">
                                     {expanded ? (
@@ -745,7 +745,7 @@ const SourcePicker = ({
                                 role="group"
                                 aria-label={entry.label}
                                 hidden={!expanded}
-                                className="ml-6 space-y-1.5"
+                                className="ms-6 space-y-1.5"
                             >
                                 {entry.sources.map((s) => (
                                     <SourceButton
@@ -1020,7 +1020,7 @@ const PreviewRow = ({
                     <p className="truncate text-sm font-medium text-primary">
                         {item.name}
                         {item.hasPassword && (
-                            <Lock size={11} className="ml-1.5 inline text-accent-success" />
+                            <Lock size={11} className="ms-1.5 inline text-accent-success" />
                         )}
                     </p>
                     <p className="text-xs text-muted [overflow-wrap:anywhere]">
@@ -1062,7 +1062,7 @@ const PreviewRow = ({
 
             {/* Group assignment — only for connections being imported as new. */}
             {action === 'import' && (
-                <div className="mt-2 flex items-center gap-2 pl-9">
+                <div className="mt-2 flex items-center gap-2 ps-9">
                     <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted">
                         <FolderPlus size={13} />
                         {t('connections.importFromApp.group.label')}

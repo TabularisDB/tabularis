@@ -522,7 +522,7 @@ export function ResultMap({
                     </label>
                 )}
                 {shown && (
-                    <div className="flex items-center gap-1 ml-auto">
+                    <div className="flex items-center gap-1 ms-auto">
                         {(
                             [
                                 ...(emptyState
@@ -671,7 +671,7 @@ export function ResultMap({
                                 );
                             })}
                         </svg>
-                        <span className="absolute bottom-1 left-2 text-[10px] text-muted pointer-events-none tabular-nums">
+                        <span className="absolute bottom-1 start-2 text-[10px] text-muted pointer-events-none tabular-nums">
                             ×{fmt.format(Number(mapZoomLevel(view).toFixed(1)))}
                         </span>
                     </div>
@@ -701,12 +701,14 @@ export function ResultMap({
                         {activePoint ? (
                             <>
                                 <p className="m-0 mb-1 font-medium text-secondary tabular-nums">
-                                    {activePoint.shape
-                                        ? t('editor.resultMap.shapeDetail', {
-                                              kind: activePoint.shape.kind,
-                                              vertices: fmt.format(activePoint.shape.vertices),
-                                          })
-                                        : `${formatCoordinate(activePoint.lat)}, ${formatCoordinate(activePoint.lon)}`}{' '}
+                                    <bdi>
+                                        {activePoint.shape
+                                            ? t('editor.resultMap.shapeDetail', {
+                                                  kind: activePoint.shape.kind,
+                                                  vertices: fmt.format(activePoint.shape.vertices),
+                                              })
+                                            : `${formatCoordinate(activePoint.lat)}, ${formatCoordinate(activePoint.lon)}`}
+                                    </bdi>{' '}
                                     ·{' '}
                                     {t('editor.resultMap.rowsAtPoint', {
                                         count: activePoint.rows.length,

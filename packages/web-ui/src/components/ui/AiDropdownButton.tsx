@@ -49,14 +49,14 @@ export function AiDropdownButton({
             {isOpen && (
                 <>
                     <div role="presentation" className="fixed inset-0 z-10" onClick={close} />
-                    <div className="absolute bottom-full mb-1 right-0 z-20 bg-elevated border border-default rounded-lg shadow-lg overflow-hidden min-w-[160px]">
+                    <div className="absolute bottom-full mb-1 end-0 z-20 bg-elevated border border-default rounded-lg shadow-lg overflow-hidden min-w-[160px]">
                         <button
                             type="button"
                             onClick={() => {
                                 onGenerate();
                                 setIsOpen(false);
                             }}
-                            className="flex items-center gap-2 px-3 py-1.5 text-xs text-secondary hover:bg-accent-secondary/15 hover:text-accent-secondary w-full text-left transition-colors"
+                            className="flex items-center gap-2 px-3 py-1.5 text-xs text-secondary hover:bg-accent-secondary/15 hover:text-accent-secondary w-full text-start transition-colors"
                         >
                             <Sparkles size={12} className="text-accent-secondary" />
                             {t('ai.generateSql')}
@@ -68,7 +68,7 @@ export function AiDropdownButton({
                                 setIsOpen(false);
                             }}
                             disabled={disableExplain}
-                            className="flex items-center gap-2 px-3 py-1.5 text-xs text-secondary hover:bg-accent-primary/15 hover:text-accent w-full text-left transition-colors disabled:opacity-30 disabled:pointer-events-none"
+                            className="flex items-center gap-2 px-3 py-1.5 text-xs text-secondary hover:bg-accent-primary/15 hover:text-accent w-full text-start transition-colors disabled:opacity-30 disabled:pointer-events-none"
                         >
                             <BookOpen size={12} className="text-accent" />
                             {t('ai.explain')}

@@ -70,7 +70,7 @@ function SettingsPanel({
             </DiagramPanel>
         );
     return (
-        <div className="w-96 shrink-0 bg-elevated border-l border-default flex flex-col overflow-hidden shadow-2xl">
+        <div className="w-96 shrink-0 bg-elevated border-s border-default flex flex-col overflow-hidden shadow-2xl">
             <div className="px-5 py-4 border-b border-default flex items-center justify-between bg-base">
                 <h3 className="font-semibold text-base text-primary">
                     {t('queryBuilder.settings')}
@@ -762,7 +762,7 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
                                                 }
                                                 aria-label={t('dataGrid.setToValueLabel')}
                                                 placeholder={t('dataGrid.setToValueLabel')}
-                                                className="w-full bg-surface-secondary border border-strong rounded-md pl-3 pr-12 py-2.5 text-sm text-primary placeholder:text-muted focus:border-focus focus:ring-1 focus:ring-focus transition-colors"
+                                                className="w-full bg-surface-secondary border border-strong rounded-md ps-3 pe-12 py-2.5 text-sm text-primary placeholder:text-muted focus:border-focus focus:ring-1 focus:ring-focus transition-colors"
                                             />
                                             <button
                                                 onClick={() =>
@@ -772,7 +772,7 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
                                                         ),
                                                     )
                                                 }
-                                                className="absolute right-0 flex justify-center items-center min-w-8 top-1/2 -translate-y-1/2 text-muted hover:text-accent-error transition-colors"
+                                                className="absolute end-0 flex justify-center items-center min-w-8 top-1/2 -translate-y-1/2 text-muted hover:text-accent-error transition-colors"
                                                 aria-label={t('toolbar.removeFilter')}
                                                 title={t('toolbar.removeFilter')}
                                             >
@@ -938,7 +938,7 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
             )}
 
             {visible && (
-                <div className="absolute top-1 left-1 z-10 flex gap-2 max-w-[calc(100%-0.5rem)] text-sm text-primary">
+                <div className="absolute top-1 start-1 z-10 flex gap-2 max-w-[calc(100%-0.5rem)] text-sm text-primary">
                     {(compact || !showSettings) && (
                         <button
                             type="button"

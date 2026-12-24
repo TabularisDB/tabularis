@@ -5,6 +5,7 @@ import {ArrowRight, GitBranch, RefreshCw, TriangleAlert} from 'lucide-react';
 import clsx from 'clsx';
 import type {ServerSession} from '@/api/contract';
 import type {BlockingChainTrace, BlockingIndex} from '@/utils/blockingChains';
+import {forwardArrowKey} from '@/utils/direction';
 
 interface BlockingChainPanelProps {
     trace: BlockingChainTrace;
@@ -30,7 +31,7 @@ export function BlockingChainPanel({trace, index, onSelectSession}: BlockingChai
         if (currentIdx === -1) return;
         event.preventDefault();
         const nextIdx =
-            event.key === 'ArrowRight'
+            event.key === forwardArrowKey()
                 ? (currentIdx + 1) % buttons.length
                 : (currentIdx - 1 + buttons.length) % buttons.length;
         buttons[nextIdx].focus();

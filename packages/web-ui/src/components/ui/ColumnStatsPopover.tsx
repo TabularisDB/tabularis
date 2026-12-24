@@ -179,7 +179,7 @@ export const ColumnStatsPopover = ({
             <>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 px-3 py-2.5 text-xs">
                     <dt className="text-muted">{t('dataGrid.columnStats.rows')}</dt>
-                    <dd className="text-right tabular-nums text-primary">
+                    <dd className="text-end tabular-nums text-primary">
                         {stats.rowCount.toLocaleString()}
                     </dd>
 
@@ -198,10 +198,10 @@ export const ColumnStatsPopover = ({
                     )}
 
                     <dt className="text-muted">{t('dataGrid.columnStats.nulls')}</dt>
-                    <dd className="text-right tabular-nums text-primary">
+                    <dd className="text-end tabular-nums text-primary">
                         {stats.nullCount.toLocaleString()}
                         {stats.rowCount > 0 && (
-                            <span className="ml-1.5 text-muted">
+                            <span className="ms-1.5 text-muted">
                                 ({formatPercent(percentOf(stats.nullCount, stats.rowCount))}%)
                             </span>
                         )}
@@ -217,13 +217,13 @@ export const ColumnStatsPopover = ({
                                         {t(`dataGrid.columnStats.${key}`)}
                                     </dt>
                                     <dd
-                                        className="min-w-0 truncate text-right font-mono text-primary"
+                                        className="min-w-0 truncate text-end font-mono text-primary"
                                         title={text}
                                     >
                                         {value === null || value === undefined ? (
                                             <span className="italic text-muted">NULL</span>
                                         ) : (
-                                            text
+                                            <bdi>{text}</bdi>
                                         )}
                                     </dd>
                                 </div>
@@ -269,7 +269,7 @@ export const ColumnStatsPopover = ({
                                 <>
                                     <span
                                         aria-hidden="true"
-                                        className="absolute inset-y-0.5 left-0 rounded-r bg-accent-primary/10"
+                                        className="absolute inset-y-0.5 start-0 rounded-e bg-accent-primary/10"
                                         style={{width: `${Math.max(share, 1)}%`}}
                                     />
                                     <span
@@ -279,7 +279,7 @@ export const ColumnStatsPopover = ({
                                         {v.value === '' ? (
                                             <span className="italic text-muted">''</span>
                                         ) : (
-                                            v.value
+                                            <bdi>{v.value}</bdi>
                                         )}
                                     </span>
                                     <span className="relative shrink-0 tabular-nums text-muted">
@@ -296,7 +296,7 @@ export const ColumnStatsPopover = ({
                                             title={t('dataGrid.columnStats.filterBy', {
                                                 value: v.value,
                                             })}
-                                            className={`relative flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-surface-secondary/60 ${FOCUS_RING}`}
+                                            className={`relative flex w-full items-center gap-2 px-3 py-1 text-start text-xs hover:bg-surface-secondary/60 ${FOCUS_RING}`}
                                         >
                                             {content}
                                         </button>

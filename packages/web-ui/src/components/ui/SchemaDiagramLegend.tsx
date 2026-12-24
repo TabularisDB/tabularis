@@ -137,7 +137,7 @@ function LegendPanel({
     return (
         <div
             id={id}
-            className="absolute top-full left-0 mt-1 p-3 bg-elevated border border-strong rounded-lg shadow-xl flex flex-col gap-2.5 min-w-[260px] max-w-[300px] z-20"
+            className="absolute top-full start-0 mt-1 p-3 bg-elevated border border-strong rounded-lg shadow-xl flex flex-col gap-2.5 min-w-[260px] max-w-[300px] z-20"
         >
             {children}
         </div>

@@ -17,7 +17,7 @@ export function ShortcutSearchField({value, onChange, inputRef}: ShortcutSearchF
         <div className="relative">
             <Search
                 size={12}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
+                className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted"
             />
             <input
                 ref={inputRef}
@@ -30,7 +30,7 @@ export function ShortcutSearchField({value, onChange, inputRef}: ShortcutSearchF
                 placeholder={t('settings.shortcuts.searchPlaceholder')}
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
-                className="w-full rounded-lg border border-default bg-base py-1.5 pl-7 pr-3 text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                className="w-full rounded-lg border border-default bg-base py-1.5 ps-7 pe-3 text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none focus-visible:ring-1 focus-visible:ring-focus"
             />
         </div>
     );
@@ -110,7 +110,7 @@ export function ShortcutList({
                                         <div className="flex-1 min-w-0">
                                             <span className="text-sm text-primary">{label(s)}</span>
                                             {hasOverride && (
-                                                <span className="ml-2 text-xs text-accent font-medium">
+                                                <span className="ms-2 text-xs text-accent font-medium">
                                                     {t('settings.shortcuts.customized')}
                                                 </span>
                                             )}

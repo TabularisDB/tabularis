@@ -183,7 +183,7 @@ export function ActionsMenu({
                                         item.onSelect();
                                     }}
                                     className={clsx(
-                                        'flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs transition-colors focus:bg-surface-secondary focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed',
+                                        'flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-start text-xs transition-colors focus:bg-surface-secondary focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed',
                                         item.danger ? 'text-accent-error' : 'text-primary',
                                     )}
                                 >

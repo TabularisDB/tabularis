@@ -284,7 +284,7 @@ export function ThemeManager() {
                         <Palette size={13} />
                         {t('themePackages.discover')}
                     </button>
-                    <div className="ml-auto flex items-center gap-1">
+                    <div className="ms-auto flex items-center gap-1">
                         <button
                             type="button"
                             disabled={themes.isLoading}

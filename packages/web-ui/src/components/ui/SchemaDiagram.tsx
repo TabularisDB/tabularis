@@ -57,6 +57,7 @@ import {withThemeAlpha} from '@/utils/themeColor';
 import {DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {downloadTextFile} from '@/utils/fileDownloads';
+import {startEdge} from '@/utils/direction';
 import {exportDiagramImage, type DiagramImageFormat} from '@/utils/schemaDiagramImageExport';
 
 const nodeTypes = {
@@ -643,7 +644,7 @@ const SchemaDiagramContent = ({
                 </div>
             )}
 
-            <div className="absolute top-4 left-4 right-4 z-10 flex w-fit max-w-full items-start gap-2 max-lg:top-2 max-lg:left-2 max-lg:right-2 [&_button]:justify-center pointer-coarse:[&_button]:min-h-touch pointer-coarse:[&_button]:min-w-touch [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-focus">
+            <div className="absolute top-4 start-4 end-4 z-10 flex w-fit max-w-full items-start gap-2 max-lg:top-2 max-lg:start-2 max-lg:end-2 [&_button]:justify-center pointer-coarse:[&_button]:min-h-touch pointer-coarse:[&_button]:min-w-touch [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-focus">
                 {visible && (
                     <SchemaDiagramLegend
                         compact={compact}
@@ -693,7 +694,7 @@ const SchemaDiagramContent = ({
                 <button
                     onClick={(event) => {
                         const rect = event.currentTarget.getBoundingClientRect();
-                        setExportMenu({x: rect.left, y: rect.bottom + 4});
+                        setExportMenu({x: startEdge(rect), y: rect.bottom + 4});
                     }}
                     disabled={allNodes.length === 0}
                     className="flex items-center gap-2 px-3 py-2 bg-elevated hover:bg-surface-secondary text-primary rounded-lg border border-strong transition-colors shadow-lg text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
@@ -736,7 +737,7 @@ const SchemaDiagramContent = ({
                                         <span className="font-mono text-primary">
                                             {column.name}
                                         </span>{' '}
-                                        {formatColumnType(column)}
+                                        <bdi>{formatColumnType(column)}</bdi>
                                         {column.is_pk && (
                                             <div className="text-semantic-pk">
                                                 {t('erDiagram.primaryKey')}

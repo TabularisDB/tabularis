@@ -172,7 +172,7 @@ export function ExplainTableView({
 
     return (
         <div className="flex h-full">
-            <div className="flex-1 flex flex-col min-w-0 border-r border-default">
+            <div className="flex-1 flex flex-col min-w-0 border-e border-default">
                 {(onExportCsv || !isDefaultOrder) && (
                     <div className="flex items-center justify-between px-3 py-1.5 border-b border-default bg-base/50 text-xs shrink-0">
                         <span className="text-muted font-medium">
@@ -218,7 +218,7 @@ export function ExplainTableView({
                     <table className="w-full text-xs">
                         <thead className="sticky top-0 z-10 bg-base border-b border-default">
                             <tr ref={headerRowRef}>
-                                <th className="text-left px-3 py-2 text-muted font-semibold whitespace-nowrap">
+                                <th className="text-start px-3 py-2 text-muted font-semibold whitespace-nowrap">
                                     #
                                 </th>
                                 {visibleColumns.map((column) => (
@@ -228,8 +228,8 @@ export function ExplainTableView({
                                         className={clsx(
                                             'px-3 py-2 text-muted font-semibold whitespace-nowrap transition-colors',
                                             LEFT_ALIGNED_COLUMNS.has(column)
-                                                ? 'text-left'
-                                                : 'text-right',
+                                                ? 'text-start'
+                                                : 'text-end',
                                             draggedColumn === column && 'opacity-50',
                                             dropTarget === column &&
                                                 draggedColumn !== column &&
@@ -323,7 +323,10 @@ function TreeRows({
     const cells: Record<ExplainTableColumnId, () => ReactNode> = {
         operation: () => (
             <td key="operation" className="px-3 py-1.5 whitespace-nowrap">
-                <div className="flex items-center gap-1" style={{paddingLeft: `${depth * 20}px`}}>
+                <div
+                    className="flex items-center gap-1"
+                    style={{paddingInlineStart: `${depth * 20}px`}}
+                >
                     {hasChildren ? (
                         <button
                             onClick={(e) => {
@@ -376,7 +379,7 @@ function TreeRows({
             />
         ),
         estimateGap: () => (
-            <td key="estimateGap" className="px-3 py-1.5 text-right whitespace-nowrap">
+            <td key="estimateGap" className="px-3 py-1.5 text-end whitespace-nowrap">
                 <span
                     className={clsx(
                         'font-mono',
@@ -451,7 +454,8 @@ function formatRowCost(row: ExplainTableRowData): string {
 function NumberCell({value, title}: {value: string; title?: string}) {
     return (
         <td
-            className="px-3 py-1.5 text-right text-secondary font-mono whitespace-nowrap"
+            dir="ltr"
+            className="px-3 py-1.5 text-end rtl:text-left text-secondary font-mono whitespace-nowrap"
             title={title}
         >
             {value}

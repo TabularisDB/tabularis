@@ -156,7 +156,7 @@ export function FilterPresetsMenu({
             : t('toolbar.filterPresets.saveDisabled');
 
     const itemClass =
-        'flex h-8 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors focus:bg-surface-secondary focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-40 disabled:cursor-not-allowed';
+        'flex h-8 items-center gap-2 rounded-md px-2 text-start text-xs transition-colors focus:bg-surface-secondary focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-40 disabled:cursor-not-allowed';
 
     return (
         <>
@@ -222,7 +222,7 @@ export function FilterPresetsMenu({
                                     >
                                         <Bookmark size={14} className="shrink-0 text-accent" />
                                         <span className="truncate">{preset.name}</span>
-                                        <span className="ml-auto shrink-0 text-[10px] text-muted font-mono">
+                                        <span className="ms-auto shrink-0 text-[10px] text-muted font-mono">
                                             {preset.combinator}
                                         </span>
                                     </button>

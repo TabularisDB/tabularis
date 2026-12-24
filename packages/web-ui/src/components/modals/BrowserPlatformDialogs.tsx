@@ -189,14 +189,14 @@ export function BrowserPlatformDialogs() {
                             {t('common.back')}
                         </button>
                         <span className="truncate">
-                            {listing?.path ?? t('serverFilePicker.roots')}
+                            <bdi>{listing?.path ?? t('serverFilePicker.roots')}</bdi>
                         </span>
                     </div>
 
                     <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-default bg-base">
                         {loading ? (
                             <div className="flex h-full min-h-64 items-center justify-center text-muted">
-                                <Loader2 size={24} className="mr-2 animate-spin" />
+                                <Loader2 size={24} className="me-2 animate-spin" />
                                 {t('common.loading')}
                             </div>
                         ) : error ? (
@@ -214,7 +214,7 @@ export function BrowserPlatformDialogs() {
                                         key={entry.path}
                                         onClick={() => setSelected(entry)}
                                         onDoubleClick={() => handleEntryDoubleClick(entry)}
-                                        className={`flex w-full items-center gap-3 border-b border-default px-3 py-2 text-left text-sm transition-colors last:border-b-0 ${
+                                        className={`flex w-full items-center gap-3 border-b border-default px-3 py-2 text-start text-sm transition-colors last:border-b-0 ${
                                             isSelected
                                                 ? 'bg-accent-primary/15 text-primary'
                                                 : 'text-secondary hover:bg-surface-secondary hover:text-primary'

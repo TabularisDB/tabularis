@@ -73,7 +73,7 @@ export const TextExpansionEditor = ({
                             {hasDiff && (
                                 <span
                                     aria-hidden
-                                    className="ml-0.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-warning"
+                                    className="ms-0.5 inline-block w-1.5 h-1.5 rounded-full bg-accent-warning"
                                 />
                             )}
                         </button>
@@ -101,7 +101,7 @@ export const TextExpansionEditor = ({
                     type="button"
                     onClick={() => setWrapLines((v) => !v)}
                     aria-pressed={wrapLines}
-                    className={`px-2 py-1 rounded border transition-colors flex items-center gap-1 mr-auto ${
+                    className={`px-2 py-1 rounded border transition-colors flex items-center gap-1 me-auto ${
                         wrapLines
                             ? 'bg-accent-primary/30 text-accent border-accent-primary/50'
                             : 'bg-surface-secondary text-secondary border-default hover:bg-surface-tertiary'
