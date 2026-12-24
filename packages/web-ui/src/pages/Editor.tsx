@@ -4554,7 +4554,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 sourceType,
             );
             handleToolbarUpdate(
-                combineFilterClauses(currentTab.filterClause, added),
+                combineFilterClauses(
+                    currentTab.filterClause,
+                    added,
+                    activeCapabilities ?? activeDriver ?? null,
+                ),
                 currentTab.sortClause || '',
                 currentTab.limitClause,
                 undefined,
