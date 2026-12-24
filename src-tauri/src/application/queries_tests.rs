@@ -1966,3 +1966,70 @@ async fn live_mysql_count_query_never_runs_a_write_that_quotes_1060() {
     .await
     .unwrap();
 }
+
+/// The read that counts a result runs read-only, even on a writable
+/// connection: a function the query calls must not commit a write that the
+/// refused wrapper never ran. In the tab's transaction the savepoint undoes it.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_count_query_never_commits_a_write_made_by_a_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-count-fn").await else {
+        return;
+    };
+    let count = |query: &'static str, tab: Option<&'static str>| {
+        count_query(
+            &runtime,
+            None,
+            "my-count-fn".into(),
+            query.into(),
+            None,
+            tab.map(String::from),
+            None,
+        )
+    };
+    let hits = |tab: Option<&'static str>| count("SELECT id FROM tabularis_count_hits", tab);
+    for sql in [
+        "DROP FUNCTION IF EXISTS tabularis_count_bump",
+        "DROP TABLE IF EXISTS tabularis_count_hits",
+        "CREATE TABLE tabularis_count_hits (id INT AUTO_INCREMENT PRIMARY KEY)",
+        // DETERMINISTIC, so a server with binary logging accepts it.
+        "CREATE FUNCTION tabularis_count_bump() RETURNS INT DETERMINISTIC MODIFIES SQL DATA \
+         BEGIN INSERT INTO tabularis_count_hits VALUES (NULL); RETURN 1; END",
+    ] {
+        my_run_on(&runtime, "my-count-fn", "setup", sql)
+            .await
+            .unwrap();
+    }
+    let bump = "SELECT tabularis_count_bump() AS id, 1 AS id";
+
+    // Refused read-only (1792), which 5.7 reports on the wrapper: its 1060 stays.
+    let error = count(bump, None).await.unwrap_err();
+    assert!(error.contains("1060") || error.contains("1792"), "{error}");
+    assert_eq!(hits(None).await, Ok(0));
+
+    let tab = "tab-count-fn";
+    my_run_manual(
+        &runtime,
+        "my-count-fn",
+        tab,
+        "INSERT INTO tabularis_count_hits VALUES (NULL)",
+    )
+    .await
+    .unwrap();
+    assert_eq!(count(bump, Some(tab)).await, Ok(1));
+    assert_eq!(hits(Some(tab)).await, Ok(1));
+    my_run_on(&runtime, "my-count-fn", tab, "ROLLBACK")
+        .await
+        .unwrap();
+    assert_eq!(hits(None).await, Ok(0));
+
+    for sql in [
+        "DROP FUNCTION IF EXISTS tabularis_count_bump",
+        "DROP TABLE IF EXISTS tabularis_count_hits",
+    ] {
+        my_run_on(&runtime, "my-count-fn", "cleanup", sql)
+            .await
+            .unwrap();
+    }
+}

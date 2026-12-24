@@ -559,9 +559,22 @@ async fn settle_read(mut slot: OwnedMutexGuard<Slot>, completed: bool) {
     if !completed {
         conn.run.killer().kill_query().await;
     }
+    let had_transaction = conn.run.conn().in_transaction();
     let in_transaction = conn.in_transaction_after(completed).await;
+    note_lost_transaction(&mut slot, had_transaction, in_transaction);
     conn.settle(Some(&mut *slot), in_transaction, database)
         .await;
+}
+
+/// Tells the next Commit that the transaction is gone when the connection
+/// stopped answering with it open (`in_transaction` is `None`), as a run does.
+fn note_lost_transaction(slot: &mut Slot, had_transaction: bool, in_transaction: Option<bool>) {
+    if had_transaction && in_transaction.is_none() {
+        slot.mark_lost(
+            "The transaction was rolled back: the connection stopped answering during a read"
+                .to_string(),
+        );
+    }
 }
 
 #[cfg(test)]

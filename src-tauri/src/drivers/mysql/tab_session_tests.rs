@@ -41,3 +41,21 @@ async fn dropping_the_caller_requests_a_stop() {
         .await
         .expect("waiting ends once the caller is gone");
 }
+
+#[test]
+fn a_read_that_loses_the_connection_fails_the_next_commit() {
+    let mut slot = Slot::default();
+    note_lost_transaction(&mut slot, true, None);
+    assert!(slot.take_lost().is_some());
+
+    for (had_transaction, in_transaction) in
+        [(true, Some(true)), (true, Some(false)), (false, None)]
+    {
+        note_lost_transaction(&mut slot, had_transaction, in_transaction);
+        assert_eq!(
+            slot.take_lost(),
+            None,
+            "{had_transaction} {in_transaction:?}"
+        );
+    }
+}

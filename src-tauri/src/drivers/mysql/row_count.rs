@@ -6,7 +6,7 @@ use futures::TryStreamExt as _;
 use sqlx::mysql::MySqlDatabaseError;
 use sqlx::{Executor as _, MySqlConnection};
 
-use super::cancel::InFlight;
+use super::cancel::{within_query_timeout, InFlight};
 use super::stmt_classify::is_single_statement;
 use super::{acquire_mysql_conn, force_text_protocol, tab_session};
 use crate::drivers::common::build_count_query;
@@ -17,9 +17,8 @@ const DUPLICATE_COLUMN_NAME: u16 = 1060;
 
 /// Counts the rows `query` returns when MySQL refuses its `COUNT(*)` wrapper
 /// for repeated column names; `None` when the wrapper fails for another
-/// reason. Runs on the connection a read of `query` would use: the tab's
-/// pinned one when `session_id` holds a transaction, else a pooled one,
-/// read-only on a read-only connection. Under the query timeout.
+/// reason. Runs in the tab's open transaction when `session_id` holds one,
+/// else read-only on a pooled connection. Under the query timeout.
 pub async fn count_rows(
     params: &ConnectionParams,
     query: &str,
@@ -35,20 +34,27 @@ pub async fn count_rows(
             return counted;
         }
     }
+    count_read_only(params, query, schema).await
+}
+
+/// Counts on a pooled connection inside `START TRANSACTION READ ONLY`, even
+/// on a writable connection: the refused wrapper never ran the query, so a
+/// function it calls that writes is refused here too, rather than committed.
+async fn count_read_only(
+    params: &ConnectionParams,
+    query: &str,
+    schema: Option<&str>,
+) -> Result<Option<u64>, String> {
     let mut run = acquire_mysql_conn(params, schema).await?;
-    if params.read_only {
-        run.conn()
-            .execute(sqlx::raw_sql("START TRANSACTION READ ONLY"))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
+    run.conn()
+        .execute(sqlx::raw_sql("START TRANSACTION READ ONLY"))
+        .await
+        .map_err(|e| e.to_string())?;
     let counted = run.count_within_query_timeout(params, query).await?;
-    if params.read_only {
-        // Not released on failure, so the connection is closed instead of pooled.
-        if let Err(e) = run.conn().execute(sqlx::raw_sql("ROLLBACK")).await {
-            log::warn!("MySQL: ROLLBACK after a read-only count failed: {e}");
-            return counted;
-        }
+    // Not released on failure, so the connection is closed instead of pooled.
+    if let Err(e) = run.conn().execute(sqlx::raw_sql("ROLLBACK")).await {
+        log::warn!("MySQL: ROLLBACK after a read-only count failed: {e}");
+        return counted;
     }
     run.release();
     counted
@@ -62,16 +68,31 @@ async fn count_in_savepoint(
     params: &ConnectionParams,
     query: &str,
 ) -> Result<Option<u64>, String> {
-    let savepoint = sqlx::raw_sql("SAVEPOINT tabularis_read");
-    let _ = run.conn().execute(savepoint).await;
+    run_savepoint_sql(run, params, "SAVEPOINT tabularis_read").await?;
     let counted = run.count_within_query_timeout(params, query).await?;
     for sql in [
         "ROLLBACK TO SAVEPOINT tabularis_read",
         "RELEASE SAVEPOINT tabularis_read",
     ] {
-        let _ = run.conn().execute(sqlx::raw_sql(sql)).await;
+        run_savepoint_sql(run, params, sql).await?;
     }
     counted
+}
+
+/// Runs one savepoint statement under the query timeout, as a batch runs it,
+/// so a server that stops answering does not hold the tab. Its own error is
+/// ignored; `Err` means it did not end, so the connection must be closed.
+async fn run_savepoint_sql(
+    run: &mut InFlight,
+    params: &ConnectionParams,
+    sql: &str,
+) -> Result<(), String> {
+    let killer = run.killer();
+    let exec = async {
+        let executed = run.conn().execute(sqlx::raw_sql(sql)).await;
+        executed.map(drop).map_err(|e| e.to_string())
+    };
+    within_query_timeout(params, killer, exec).await.map(drop)
 }
 
 /// [`count_rows`] on `conn`: streams `query` only once the server refused
