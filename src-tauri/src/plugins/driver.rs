@@ -661,6 +661,31 @@ pub struct RpcDriver {
     connection_params: Option<ConnectionParams>,
 }
 
+/// The database sent while a connection selects none ("all databases").
+///
+/// The connection's own `default_database` comes first: a flat
+/// multi-database plugin that declares `connection_fields.database`
+/// asks for it on the Databases tab (SurrealDB signs in to that
+/// `namespace/database`). Otherwise the engine's maintenance database —
+/// the same convention the built-in Postgres driver already uses for
+/// `get_databases` (`drivers/postgres/mod.rs`) — but only for engines
+/// known to have one; other engines get an empty database so their own
+/// plugin can apply whatever default makes sense for them.
+pub(crate) fn fallback_database(engine: Option<&str>, params: &ConnectionParams) -> String {
+    if let Some(database) = params
+        .default_database
+        .as_deref()
+        .map(str::trim)
+        .filter(|database| !database.is_empty())
+    {
+        return database.to_string();
+    }
+    match engine {
+        Some("postgres" | "postgresql") => "postgres".to_string(),
+        _ => String::new(),
+    }
+}
+
 impl RpcDriver {
     pub async fn new(
         manifest: PluginManifest,
@@ -759,7 +784,7 @@ impl RpcDriver {
     /// `primary()` returns `db` unchanged, so this is a no-op.
     ///
     /// When there's no selection at all (empty "all databases" / an empty
-    /// `Multiple`), fall back to [`Self::fallback_database`].
+    /// `Multiple`), fall back to [`fallback_database`].
     fn with_primary_database(&self, params: &ConnectionParams) -> ConnectionParams {
         let mut params = params.clone();
         // Approval is a host policy, not a driver connection setting.
@@ -776,42 +801,20 @@ impl RpcDriver {
             // Only resolve an empty primary to the fallback database so
             // the pool can connect; leave a non-empty Multiple intact.
             if params.database.primary().is_empty() {
-                params.database = DatabaseSelection::Single(self.fallback_database(&params));
+                params.database = DatabaseSelection::Single(fallback_database(
+                    self.manifest.engine.as_deref(),
+                    &params,
+                ));
             }
             return params;
         }
 
         let dbname = match params.database.primary() {
-            "" => self.fallback_database(&params),
+            "" => fallback_database(self.manifest.engine.as_deref(), &params),
             primary => primary.to_string(),
         };
         params.database = DatabaseSelection::Single(dbname);
         params
-    }
-
-    /// The database sent while a connection selects none ("all databases").
-    ///
-    /// The connection's own `default_database` comes first: a flat
-    /// multi-database plugin that declares `connection_fields.database`
-    /// asks for it on the Databases tab (SurrealDB signs in to that
-    /// `namespace/database`). Otherwise the engine's maintenance database —
-    /// the same convention the built-in Postgres driver already uses for
-    /// `get_databases` (`drivers/postgres/mod.rs`) — but only for engines
-    /// known to have one; other engines get an empty database so their own
-    /// plugin can apply whatever default makes sense for them.
-    fn fallback_database(&self, params: &ConnectionParams) -> String {
-        if let Some(database) = params
-            .default_database
-            .as_deref()
-            .map(str::trim)
-            .filter(|database| !database.is_empty())
-        {
-            return database.to_string();
-        }
-        match self.manifest.engine.as_deref() {
-            Some("postgres" | "postgresql") => "postgres".to_string(),
-            _ => String::new(),
-        }
     }
 
     /// Run `commit_session` or `rollback_session`. Only a driver that

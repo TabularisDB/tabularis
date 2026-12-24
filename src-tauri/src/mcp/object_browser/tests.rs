@@ -26,6 +26,7 @@ const DEFINITION: &str = "SELECT secret_logic";
 async fn register_plugins() {
     let mut manifest = test_manifest();
     manifest.id = WAREHOUSE.to_string();
+    manifest.engine = Some("postgres".to_string());
     manifest.capabilities.schemas = true;
     manifest.capabilities.views = true;
     manifest.capabilities.routines = true;
@@ -491,7 +492,53 @@ async fn a_cursor_belongs_to_the_default_database_when_none_is_selected() {
 
     save("archive");
     refused(OBJECTS_TOOL, objects, "another list").await;
-    refused(SCHEMAS_TOOL, schemas, "another list").await;
+    refused(SCHEMAS_TOOL, schemas.clone(), "another list").await;
+
+    // A blank default is the maintenance database on a PostgreSQL engine.
+    save("");
+    schemas["cursor"] = Value::Null;
+    schemas["cursor"] = read(SCHEMAS_TOOL, schemas.clone()).await["next_cursor"].clone();
+    save("postgres");
+    read(SCHEMAS_TOOL, schemas).await;
+}
+
+#[tokio::test]
+async fn a_cursor_of_another_list_is_refused_before_the_driver_reads() {
+    if !isolated("a_cursor_of_another_list_is_refused_before_the_driver_reads").await {
+        return;
+    }
+    let schemas = read(
+        SCHEMAS_TOOL,
+        json!({ "connection_id": "warehouse", "page_size": 1 }),
+    )
+    .await;
+    // Reading an unknown schema would give a catalog error instead.
+    refused(
+        OBJECTS_TOOL,
+        json!({ "connection_id": "warehouse", "kind": "view", "schema": "missing", "cursor": schemas["next_cursor"] }),
+        "another list",
+    )
+    .await;
+
+    let objects = read(
+        OBJECTS_TOOL,
+        json!({ "connection_id": "warehouse", "kind": "view", "schema": "reporting", "page_size": 1 }),
+    )
+    .await;
+    // Every read of this plugin fails.
+    let mut manifest = test_manifest();
+    manifest.id = WAREHOUSE.to_string();
+    manifest.capabilities.schemas = true;
+    register_driver(test_driver_with_manifest(manifest, |_| {
+        Err("the driver was read".to_string())
+    }))
+    .await;
+    refused(
+        SCHEMAS_TOOL,
+        json!({ "connection_id": "warehouse", "cursor": objects["next_cursor"] }),
+        "another list",
+    )
+    .await;
 }
 
 #[tokio::test]
