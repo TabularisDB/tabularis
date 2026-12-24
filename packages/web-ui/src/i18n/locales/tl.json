@@ -4569,6 +4569,8 @@
     "kindUuid": "UUID",
     "kindDate": "Petsa",
     "kindDatetime": "Timestamp",
+    "kindTime": "Oras",
+    "kindYear": "Taon",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum",
     "kindForeignKey": "Foreign key",

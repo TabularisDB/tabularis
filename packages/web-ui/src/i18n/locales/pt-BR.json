@@ -4698,6 +4698,8 @@
     "kindUuid": "UUID",
     "kindDate": "Data",
     "kindDatetime": "Data/hora",
+    "kindTime": "Hora",
+    "kindYear": "Ano",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
     "kindForeignKey": "Chave estrangeira",

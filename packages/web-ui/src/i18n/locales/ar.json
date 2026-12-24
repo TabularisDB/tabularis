@@ -4849,6 +4849,8 @@
     "kindUuid": "UUID",
     "kindDate": "نطاق التواريخ",
     "kindDatetime": "نطاق الطوابع الزمنية",
+    "kindTime": "الوقت",
+    "kindYear": "نطاق السنوات",
     "kindBoolean": "قيمة منطقية",
     "kindEnum": "قيم التعداد",
     "kindForeignKey": "عينة مفتاح أجنبي",

@@ -4620,6 +4620,8 @@
     "kindUuid": "UUID",
     "kindDate": "Ngày",
     "kindDatetime": "Ngày giờ",
+    "kindTime": "Giờ",
+    "kindYear": "Năm",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum",
     "kindForeignKey": "Khóa ngoại",

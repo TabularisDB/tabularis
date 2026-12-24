@@ -4710,6 +4710,8 @@
     "kindUuid": "UUID",
     "kindDate": "Rentang tanggal",
     "kindDatetime": "Rentang stempel waktu",
+    "kindTime": "Waktu",
+    "kindYear": "Rentang tahun",
     "kindBoolean": "Boolean",
     "kindEnum": "Nilai enum",
     "kindForeignKey": "Sampel kunci asing",

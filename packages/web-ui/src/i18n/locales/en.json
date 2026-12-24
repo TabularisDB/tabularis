@@ -4694,6 +4694,8 @@
     "kindUuid": "UUID",
     "kindDate": "Date range",
     "kindDatetime": "Timestamp range",
+    "kindTime": "Time",
+    "kindYear": "Year range",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum values",
     "kindForeignKey": "Foreign key sample",

@@ -44,6 +44,8 @@ const ALL_GENERATOR_KINDS: GeneratorKind[] = [
     'uuid',
     'date',
     'datetime',
+    'time',
+    'year',
     'boolean',
     'enum',
     'foreignKey',
@@ -251,6 +253,8 @@ export const GenerateTestRowsModal = ({
             uuid: t('testRows.kindUuid'),
             date: t('testRows.kindDate'),
             datetime: t('testRows.kindDatetime'),
+            time: t('testRows.kindTime'),
+            year: t('testRows.kindYear'),
             boolean: t('testRows.kindBoolean'),
             enum: t('testRows.kindEnum'),
             foreignKey: t('testRows.kindForeignKey'),
@@ -765,7 +769,8 @@ export const GenerateTestRowsModal = ({
                                                         </div>
                                                     )}
                                                     {(cfg.kind === 'date' ||
-                                                        cfg.kind === 'datetime') && (
+                                                        cfg.kind === 'datetime' ||
+                                                        cfg.kind === 'year') && (
                                                         <div className="flex items-center gap-1.5">
                                                             <input
                                                                 type="date"

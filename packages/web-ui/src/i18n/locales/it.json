@@ -4590,6 +4590,8 @@
     "kindUuid": "UUID",
     "kindDate": "Data",
     "kindDatetime": "Data/ora",
+    "kindTime": "Ora",
+    "kindYear": "Anno",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
     "kindForeignKey": "Chiave esterna",

@@ -4498,6 +4498,8 @@
     "kindUuid": "UUID",
     "kindDate": "날짜",
     "kindDatetime": "날짜/시간",
+    "kindTime": "시간",
+    "kindYear": "연도",
     "kindBoolean": "불리언",
     "kindEnum": "Enum",
     "kindForeignKey": "외래 키",

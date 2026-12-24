@@ -4562,6 +4562,8 @@
     "kindUuid": "UUID",
     "kindDate": "Datum",
     "kindDatetime": "Zeitstempel",
+    "kindTime": "Uhrzeit",
+    "kindYear": "Jahr",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum-Werte",
     "kindForeignKey": "Fremdschlüssel",
