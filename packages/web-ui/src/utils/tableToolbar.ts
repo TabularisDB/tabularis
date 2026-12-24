@@ -8,7 +8,6 @@ import {isDialect, optionsFor} from './sqlSplitter';
 import type {DialectOptions} from './sqlSplitter';
 import {maskSqlComments} from './sqlSplitter/comments';
 import type {SqlCommentSpan} from './sqlSplitter/comments';
-import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {resolveSqlSyntax} from './sqlSyntax';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {DefaultSortDirection} from '@/contexts/SettingsContext';
@@ -236,37 +235,29 @@ function dropLineComments(text: string, comments: readonly SqlCommentSpan[]): st
     return start === text.length ? `${code} ` : code + text.slice(start);
 }
 
-/** Whether `caret` is inside a string, quoted identifier or comment of `source`. */
-function isInsideNonCode(source: string, caret: number, rules: DialectOptions): boolean {
-    return collectNonCodeSpans(source, rules).some(
-        (span) => span.start < caret && span.end > caret,
-    );
+/** The line comments of `before + text` that start in `text`, as offsets into `text`. */
+function pastedLineComments(text: string, before: string, rules: DialectOptions): SqlCommentSpan[] {
+    const caret = before.length;
+    return maskSqlComments(before + text, rules)
+        .lineCommentSpans.filter((comment) => comment.start >= caret)
+        .map((comment) => ({start: comment.start - caret, end: comment.end - caret}));
 }
 
 /**
- * Pasted multi-line filter SQL as the one line the WHERE input can hold. The
- * input turns line breaks into spaces, so a line comment would hide the code
- * after it, in the paste or after the caret: line comments are dropped first.
- * `before` is the text before the caret, read with the paste as one text.
- * Null when the paste has no line comment or no line break, or when the caret
- * is in a string or comment, so the browser pastes the text as it is.
+ * Pasted filter SQL as the one line the WHERE input can hold. The input turns
+ * line breaks into spaces, so a line comment would hide the code after it, in
+ * the paste or after the caret. `before` is the text before the caret, read
+ * with the paste as one text: the line comments that start in the paste are
+ * dropped, then each line break becomes one space, as a native paste does.
+ * Null when the paste has no line comment, so the browser pastes it as it is.
  */
 export function flattenPastedFilter(
     text: string,
     driver?: string | PluginManifest | DriverCapabilities | null,
     before = '',
 ): string | null {
-    if (!/[\r\n]/.test(text)) return null;
-    const rules = pastedFilterRules(driver);
-    const source = before + text;
-    const caret = before.length;
-    if (isInsideNonCode(source, caret, rules)) return null;
-    const comments = maskSqlComments(source, rules)
-        .lineCommentSpans.filter((comment) => comment.start >= caret)
-        .map((comment) => ({start: comment.start - caret, end: comment.end - caret}));
+    const comments = pastedLineComments(text, before, pastedFilterRules(driver));
     if (comments.length === 0) return null;
-    // One space per line break, as the browser pastes into an input, so the
-    // paste does not stick to the text around the caret.
     return dropLineComments(text, comments).replace(/\r\n|[\r\n]/g, ' ');
 }
 

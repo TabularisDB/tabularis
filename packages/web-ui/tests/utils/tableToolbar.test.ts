@@ -387,7 +387,6 @@ describe('tableToolbar utils', () => {
 
         it('leaves text the browser can paste as it is', () => {
             expect(flattenPastedFilter('id > 5\nAND id < 9', 'mysql')).toBeNull();
-            expect(flattenPastedFilter('id > 5 -- note', 'mysql')).toBeNull();
             expect(flattenPastedFilter('id > 5 /* a\nb */ AND id < 9', 'mysql')).toBeNull();
         });
 
@@ -410,7 +409,7 @@ describe('tableToolbar utils', () => {
             expect(flattenPastedFilter(text, 'mysql')).toBe(`id > 5 ${spaces} ${spaces}AND id < 9`);
         });
 
-        it('leaves the paste as it is when the caret is in a string or comment', () => {
+        it('leaves the paste as it is when it stays in the string or comment of the caret', () => {
             const clip = 'foo -- bar\nbaz';
             expect(flattenPastedFilter(clip, 'mysql', "name = '")).toBeNull();
             expect(flattenPastedFilter(clip, 'postgres', "name = 'it''s ")).toBeNull();
@@ -426,7 +425,8 @@ describe('tableToolbar utils', () => {
         });
 
         it('leaves a space for a line comment that ends the paste', () => {
-            // The caret sits before `AND active = 1`, which the paste must not touch.
+            // The caret sits before `AND active = 1`, which the paste must not hide.
+            expect(flattenPastedFilter('id > 5 -- note', 'mysql')).toBe('id > 5 ');
             expect(flattenPastedFilter('id > 5\nAND id < 9 -- note', 'mysql')).toBe(
                 'id > 5 AND id < 9 ',
             );
@@ -439,6 +439,19 @@ describe('tableToolbar utils', () => {
             const clip = ' -- bar\nAND id > 1';
             expect(flattenPastedFilter(clip, 'mysql', "name = 'a'")).toBe(' AND id > 1');
             expect(flattenPastedFilter(clip, 'mysql', 'id > 1 /* note */')).toBe(' AND id > 1');
+        });
+
+        it('drops a line comment after the paste closes the string or comment of the caret', () => {
+            expect(
+                flattenPastedFilter(
+                    '* note */ AND active = 1 -- note\nAND deleted = 0',
+                    'mysql',
+                    'id > 1 /',
+                ),
+            ).toBe('* note */ AND active = 1 AND deleted = 0');
+            expect(flattenPastedFilter("x' -- note\nAND id > 1", 'mysql', "name = '")).toBe(
+                "x' AND id > 1",
+            );
         });
 
         it('reads only -- and a space as a comment on an unknown dialect', () => {
