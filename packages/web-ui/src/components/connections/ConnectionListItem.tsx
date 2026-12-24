@@ -132,7 +132,7 @@ export const ConnectionListItem = ({
                     tags={tags}
                 />
             </div>
-            <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-default/50">
+            <div className="flex items-center gap-0.5 shrink-0 ps-1 border-s border-default/50">
                 <ActionButtons
                     conn={conn}
                     isOpen={isOpen}

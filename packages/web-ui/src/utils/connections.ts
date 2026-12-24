@@ -624,8 +624,10 @@ export function connectionDropZone(
     x: number,
     y: number,
     axis: 'x' | 'y',
+    isRtl = false,
 ): ConnectionDropPosition {
-    const before = axis === 'x' ? x < rect.left + rect.width / 2 : y < rect.top + rect.height / 2;
+    const inLeftHalf = x < rect.left + rect.width / 2;
+    const before = axis === 'x' ? inLeftHalf !== isRtl : y < rect.top + rect.height / 2;
     return before ? 'before' : 'after';
 }
 

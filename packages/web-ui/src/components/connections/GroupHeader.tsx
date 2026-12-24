@@ -53,7 +53,7 @@ export const GroupHeader = ({
             dropPosition === 'inside' && 'ring-2 ring-accent-primary bg-accent-primary/10',
         )}
         data-group-header-id={group.id}
-        style={{paddingLeft: depth > 0 ? Math.min(depth, 6) * 20 : 0}}
+        style={{paddingInlineStart: depth > 0 ? Math.min(depth, 6) * 20 : 0}}
         onClick={(e) => {
             // Clicks on the drag grip start a drag, they must not toggle the group.
             if ((e.target as HTMLElement).closest('[data-group-grip]')) return;

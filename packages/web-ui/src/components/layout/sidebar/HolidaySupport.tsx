@@ -54,7 +54,7 @@ function HolidayLink({children}: {children: ReactNode}) {
     };
 
     return (
-        <div className="pointer-events-none absolute -top-3 left-0 z-30 flex w-max max-w-[calc(100vw-1rem)] items-start">
+        <div className="pointer-events-none absolute -top-3 start-0 z-30 flex w-max max-w-[calc(100vw-1rem)] items-start">
             <a
                 ref={link}
                 href={holidayUrl}
@@ -83,7 +83,7 @@ function HolidayLink({children}: {children: ReactNode}) {
                 <span
                     aria-hidden="true"
                     className={clsx(
-                        'pointer-events-auto min-w-0 pl-3',
+                        'pointer-events-auto min-w-0 ps-3',
                         seen && 'invisible transition-[visibility] duration-0',
                         seen &&
                             !tooltipDismissed &&
@@ -92,10 +92,10 @@ function HolidayLink({children}: {children: ReactNode}) {
                 >
                     <span
                         className={clsx(
-                            'flex items-center gap-2 rounded-lg border border-strong bg-surface-secondary py-0.5 pl-2.5 text-xs font-medium text-primary shadow-sm',
+                            'flex items-center gap-2 rounded-lg border border-strong bg-surface-secondary py-0.5 ps-2.5 text-xs font-medium text-primary shadow-sm',
                             seen
-                                ? 'pr-2.5'
-                                : 'pr-8 pointer-coarse:min-h-touch pointer-coarse:pr-14',
+                                ? 'pe-2.5'
+                                : 'pe-8 pointer-coarse:min-h-touch pointer-coarse:pe-14',
                         )}
                     >
                         <Heart size={13} className="shrink-0 text-accent-warning" />
@@ -110,7 +110,7 @@ function HolidayLink({children}: {children: ReactNode}) {
                     aria-label={t('common.close')}
                     onClick={close}
                     onKeyDown={handleKeyDown}
-                    className="pointer-events-auto absolute -top-0.5 right-0.5 flex size-7 cursor-pointer items-center justify-center rounded-lg text-secondary hover:bg-surface-hover hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:top-0 pointer-coarse:size-touch"
+                    className="pointer-events-auto absolute -top-0.5 end-0.5 flex size-7 cursor-pointer items-center justify-center rounded-lg text-secondary hover:bg-surface-hover hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:top-0 pointer-coarse:size-touch"
                 >
                     <X size={14} aria-hidden="true" />
                 </button>

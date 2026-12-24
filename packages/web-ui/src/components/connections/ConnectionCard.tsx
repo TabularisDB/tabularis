@@ -95,8 +95,8 @@ export const ConnectionCard = ({
                         dropAxis === 'x' ? 'top-3 bottom-3 w-1' : 'left-3 right-3 h-1',
                         dropAxis === 'x'
                             ? dropPosition === 'before'
-                                ? 'left-0'
-                                : 'right-0'
+                                ? 'start-0'
+                                : 'end-0'
                             : dropPosition === 'before'
                               ? 'top-0'
                               : 'bottom-0',
@@ -108,7 +108,7 @@ export const ConnectionCard = ({
                     selected={selected}
                     selectionActive={selectionActive}
                     onToggle={onToggleSelect}
-                    className="absolute top-2.5 left-2.5 z-10"
+                    className="absolute top-2.5 start-2.5 z-10"
                 />
             )}
             <CompactCardHeader

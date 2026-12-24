@@ -168,13 +168,13 @@ export const ConnectionGroupItem = ({connections, mode, isDropTarget = false}: P
                     })}
 
                     {/* Split mode badge */}
-                    <div className="absolute -bottom-0.5 -right-0.5 text-[8px] font-bold bg-accent-secondary text-on-accent-secondary rounded px-0.5 leading-tight">
+                    <div className="absolute -bottom-0.5 -end-0.5 text-[8px] font-bold bg-accent-secondary text-on-accent-secondary rounded px-0.5 leading-tight">
                         {mode === 'vertical' ? '⇔' : '⇕'}
                     </div>
                 </div>
 
                 {/* Tooltip */}
-                <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none shadow-lg border border-default">
+                <div className="absolute start-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none shadow-lg border border-default">
                     <div className="font-medium">{t('sidebar.splitGroup')}</div>
                     {orderedConnections.map((c) => (
                         <div key={c.id} className="text-muted text-[10px]">

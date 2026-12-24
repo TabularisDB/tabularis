@@ -19,17 +19,17 @@ describe('RailIndicator', () => {
         expect(indicator).not.toHaveClass('h-8');
     });
 
-    it('defaults to left-0 positioning', () => {
+    it('defaults to start-0 positioning', () => {
         render(<RailIndicator isActive={false} />);
 
-        expect(screen.getByTestId('rail-indicator')).toHaveClass('left-0');
+        expect(screen.getByTestId('rail-indicator')).toHaveClass('start-0');
     });
 
     it('applies custom positioning classes', () => {
-        render(<RailIndicator isActive={false} className="-left-2" />);
+        render(<RailIndicator isActive={false} className="-start-2" />);
 
         const indicator = screen.getByTestId('rail-indicator');
-        expect(indicator).toHaveClass('-left-2');
-        expect(indicator).not.toHaveClass('left-0');
+        expect(indicator).toHaveClass('-start-2');
+        expect(indicator).not.toHaveClass('start-0');
     });
 });

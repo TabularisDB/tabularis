@@ -416,11 +416,11 @@ export const Sidebar = () => {
                             onClick={() => void platform.openExternalUrl(DISCORD_URL)}
                             className="flex items-center justify-center w-12 h-12 rounded-lg transition-colors relative group text-secondary hover:bg-surface-secondary hover:text-accent"
                         >
-                            <RailIndicator isActive={false} className="-left-2" />
+                            <RailIndicator isActive={false} className="-start-2" />
                             <div className="relative">
                                 <DiscordIcon size={24} />
                             </div>
-                            <span className="absolute left-14 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
+                            <span className="absolute start-14 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
                                 Discord
                             </span>
                         </button>
@@ -442,7 +442,7 @@ export const Sidebar = () => {
                             <UpdateBadge
                                 count={updates.totalCount}
                                 tooltip={updates.summary}
-                                className="absolute -right-1 -top-1"
+                                className="absolute -end-1 -top-1"
                             />
                         }
                     />
@@ -488,7 +488,7 @@ export const Sidebar = () => {
                         title={t('sidebar.expandExplorer')}
                     >
                         <PanelLeft size={18} />
-                        <span className="absolute left-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
+                        <span className="absolute start-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
                             {t('sidebar.expandExplorer')}
                         </span>
                     </button>
@@ -534,7 +534,7 @@ export const Sidebar = () => {
                             title={tab.label}
                         >
                             <tab.icon size={16} />
-                            <span className="absolute left-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
+                            <span className="absolute start-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none">
                                 {tab.label}
                             </span>
                         </button>

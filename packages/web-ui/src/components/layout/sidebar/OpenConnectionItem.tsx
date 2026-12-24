@@ -184,7 +184,7 @@ export const OpenConnectionItem = ({
                     {/* Status dot */}
                     {!isConnecting && (
                         <div
-                            className={`absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full border border-elevated ${getStatusDotClass(isActive, hasError)}`}
+                            className={`absolute bottom-1.5 end-1.5 w-2 h-2 rounded-full border border-elevated ${getStatusDotClass(isActive, hasError)}`}
                         />
                     )}
 
@@ -198,7 +198,7 @@ export const OpenConnectionItem = ({
                         !showShortcutHint &&
                         !connection.k8sEnabled &&
                         !connection.ssmEnabled && (
-                            <div className="absolute top-1 right-1">
+                            <div className="absolute top-1 end-1">
                                 <Shield
                                     size={9}
                                     className="text-accent-success fill-accent-success/20"
@@ -208,14 +208,14 @@ export const OpenConnectionItem = ({
 
                     {/* K8s badge */}
                     {connection.k8sEnabled && !showShortcutHint && (
-                        <div className="absolute top-1 right-1">
+                        <div className="absolute top-1 end-1">
                             <Shield size={9} className="text-accent fill-accent-primary/20" />
                         </div>
                     )}
 
                     {/* AWS SSM badge */}
                     {connection.ssmEnabled && !connection.k8sEnabled && !showShortcutHint && (
-                        <div className="absolute top-1 right-1">
+                        <div className="absolute top-1 end-1">
                             <Shield
                                 size={9}
                                 className="text-accent-warning fill-accent-warning/20"
@@ -225,21 +225,21 @@ export const OpenConnectionItem = ({
 
                     {/* Shortcut hint badge */}
                     {showShortcutHint && shortcutIndex !== undefined && (
-                        <div className="absolute -top-1 -left-1 w-4 h-4 bg-accent-primary rounded-full flex items-center justify-center text-inverse text-[9px] font-bold z-20 shadow-sm">
+                        <div className="absolute -top-1 -start-1 w-4 h-4 bg-accent-primary rounded-full flex items-center justify-center text-inverse text-[9px] font-bold z-20 shadow-sm">
                             {shortcutIndex}
                         </div>
                     )}
 
                     {/* Error indicator */}
                     {hasError && !isConnecting && (
-                        <div className="absolute -top-0.5 -left-0.5">
+                        <div className="absolute -top-0.5 -start-0.5">
                             <AlertCircle size={12} className="text-accent-error" />
                         </div>
                     )}
 
                     {/* Selection indicator */}
                     {isSelected && (
-                        <div className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-accent-primary rounded-full flex items-center justify-center">
+                        <div className="absolute -top-0.5 -end-0.5 w-3 h-3 bg-accent-primary rounded-full flex items-center justify-center">
                             <Check size={8} className="text-white" />
                         </div>
                     )}
@@ -251,14 +251,14 @@ export const OpenConnectionItem = ({
                         e.stopPropagation();
                         onDisconnect();
                     }}
-                    className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-elevated border border-default rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-accent-error/20 hover:text-accent-error text-muted z-10"
+                    className="absolute -top-0.5 -end-0.5 w-4 h-4 bg-elevated border border-default rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-accent-error/20 hover:text-accent-error text-muted z-10"
                     title={t('connections.disconnect')}
                 >
                     <X size={8} />
                 </button>
 
                 {/* Tooltip */}
-                <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none shadow-lg border border-default">
+                <div className="absolute start-14 top-1/2 -translate-y-1/2 bg-surface-secondary text-primary text-xs px-2 py-1.5 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-30 pointer-events-none shadow-lg border border-default">
                     <div className="font-medium">{name}</div>
                     <div className="text-muted text-[10px]">{database}</div>
                     {isSelected && (
