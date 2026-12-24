@@ -1097,6 +1097,9 @@ mod fake_postgres {
                             );
                         }
                         let in_transaction = state_of(sql);
+                        if session.is_none() {
+                            return Ok(empty_result());
+                        }
                         Ok(serde_json::json!({
                             "result": empty_result(),
                             "in_transaction": in_transaction
@@ -1521,6 +1524,84 @@ async fn my_visible(runtime: &RuntimeContext, table: &str) -> bool {
     result.rows[0][0] != serde_json::json!(0) && result.rows[0][0] != serde_json::json!("0")
 }
 
+async fn run_read_only(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    sql: &str,
+) -> Result<QueryResult, String> {
+    run_single_query(
+        runtime,
+        &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        connection_id.to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        Some("read-only-tab".to_string()),
+        false,
+        true,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_read_only_run_accepts_a_single_read_on_a_writable_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE items(id INTEGER)")
+        .await
+        .unwrap();
+    run(&runtime, "INSERT INTO items VALUES (1)").await.unwrap();
+
+    let read = run_read_only(&runtime, "conn-1", "SELECT id FROM items")
+        .await
+        .unwrap();
+    assert_eq!(read.rows.len(), 1);
+
+    for sql in ["DELETE FROM items", "SELECT 1; DELETE FROM items"] {
+        let error = run_read_only(&runtime, "conn-1", sql).await.unwrap_err();
+        assert!(error.contains("single read"), "{sql}: {error}");
+    }
+    assert_eq!(
+        run(&runtime, "SELECT id FROM items")
+            .await
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_read_only_run_leaves_the_transaction_of_its_tab_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _, registered) = fake_postgres::runtime(dir.path(), "pg-fake-read-only").await;
+    // The tab that `run_read_only` uses.
+    let tab = "read-only-tab";
+    fake_postgres::run(&runtime, tab, "BEGIN").await.unwrap();
+    fake_postgres::run(&runtime, tab, "DELETE FROM items")
+        .await
+        .unwrap();
+    let open = || super::super::query_sessions::open_transactions(None, "pg-fake");
+    let before = open();
+    assert_eq!(before.len(), 1);
+
+    run_read_only(&runtime, "pg-fake", "SELECT 1")
+        .await
+        .unwrap();
+
+    assert_eq!(open(), before, "the changes still wait for their commit");
+    fake_postgres::run(&runtime, tab, "ROLLBACK").await.unwrap();
+    registered.release().await;
+}
+
 /// MySQL does not report transaction state, so DDL is announced at once (it
 /// commits implicitly there anyway) and a transaction end announces again.
 #[tokio::test]
@@ -1594,5 +1675,36 @@ async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
         )
         .await
         .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn count_query_counts_queries_ending_in_a_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE t (id INTEGER)").await.unwrap();
+    run(&runtime, "INSERT INTO t VALUES (1), (2), (3)")
+        .await
+        .unwrap();
+
+    for query in [
+        "SELECT * FROM t -- newest first",
+        "SELECT * FROM t -- note (a)",
+        "SELECT * FROM t /* newest ) */",
+        "SELECT * FROM t;",
+        "WITH r AS (\n  SELECT * FROM t -- all\n)\nSELECT * FROM r --x",
+    ] {
+        let count = count_query(
+            &runtime,
+            None,
+            "conn-1".into(),
+            query.into(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{query:?}: {error}"));
+        assert_eq!(count, 3, "{query:?}");
     }
 }

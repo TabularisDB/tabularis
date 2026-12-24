@@ -139,7 +139,14 @@ function renderNotebook() {
     };
     return render(
         <SettingsContext.Provider
-            value={{settings: DEFAULT_SETTINGS, updateSetting: vi.fn(), isLoading: false}}
+            value={{
+                settings: DEFAULT_SETTINGS,
+                updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
+                isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
+            }}
         >
             <NotebookView tab={tab} updateTab={vi.fn()} connectionId="connection" isActive />
         </SettingsContext.Provider>,

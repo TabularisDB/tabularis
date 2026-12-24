@@ -32,6 +32,7 @@ pub enum QueryCommand {
         schema: Option<String>,
         query_session_id: Option<String>,
         manual_commit: bool,
+        read_only: bool,
         database: Option<String>,
     },
     PluginReadOnly {
@@ -200,8 +201,9 @@ pub async fn execute(
             schema,
             query_session_id,
             manual_commit,
+            read_only,
             database,
-        } => execute_query(
+        } => run_single_query(
             runtime,
             state,
             &state.query_cancellation,
@@ -214,6 +216,7 @@ pub async fn execute(
             schema,
             query_session_id,
             manual_commit,
+            read_only,
             database,
         )
         .await
@@ -431,6 +434,46 @@ pub async fn execute_query(
     manual_commit: bool,
     database: Option<String>,
 ) -> Result<QueryResult, String> {
+    run_single_query(
+        runtime,
+        state,
+        cancellation,
+        scope,
+        policy,
+        connection_id,
+        query,
+        limit,
+        page,
+        schema,
+        query_session_id,
+        manual_commit,
+        false,
+        database,
+    )
+    .await
+}
+
+/// [`execute_query`], with `read_only` for a query the user did not start:
+/// it has to be a single read, and the driver runs it with its read-only
+/// protection even on a writable connection, as MCP's `run_query` does. It
+/// stays out of the tab's session, whose open transaction it must not end.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_single_query(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    connection_id: String,
+    query: String,
+    limit: Option<u32>,
+    page: Option<u32>,
+    schema: Option<String>,
+    query_session_id: Option<String>,
+    manual_commit: bool,
+    read_only: bool,
+    database: Option<String>,
+) -> Result<QueryResult, String> {
     log::info!(
         "Executing query on connection: {} | Query: {}",
         connection_id,
@@ -443,6 +486,14 @@ pub async fn execute_query(
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
+    if read_only
+        && super::read_only::classify_query(driver.as_ref(), &params, &sanitized_query).await
+            != "select"
+    {
+        return Err("Only a single read query can run in read-only mode".to_string());
+    }
+    let query_session_id = query_session_id.filter(|_| !read_only);
+    let manual_commit = manual_commit && !read_only;
     // Count the run only after the grant check. A run registered earlier would
     // look busy and keep an expired grant alive.
     let _connection_run = query_session_id
@@ -487,20 +538,34 @@ pub async fn execute_query(
         .map(|session| session.key().to_string());
     let manual_commit = run.manual_commit();
     let (task, cancel) = spawn_in_session(tab_session.take(), async move {
-        if params.read_only {
+        if params.read_only || read_only {
             if let Some(id) = task_session.as_deref() {
                 driver.release_session(id).await;
             }
-            return super::read_only::execute_query(
-                driver.as_ref(),
-                &params,
-                &sanitized_query,
-                effective_limit,
-                page.unwrap_or(1),
-                schema.as_deref(),
-            )
-            .await
-            .map(|result| (result, false));
+            let page = page.unwrap_or(1);
+            let schema = schema.as_deref();
+            let result = if params.read_only {
+                super::read_only::execute_query(
+                    driver.as_ref(),
+                    &params,
+                    &sanitized_query,
+                    effective_limit,
+                    page,
+                    schema,
+                )
+                .await
+            } else {
+                driver
+                    .execute_read_only_query(
+                        &params,
+                        &sanitized_query,
+                        effective_limit,
+                        page,
+                        schema,
+                    )
+                    .await
+            };
+            return result.map(|result| (result, false));
         }
         driver
             .execute_query_in_session(
@@ -1188,8 +1253,7 @@ pub async fn count_query(
     let (driver, params, _admitted) =
         driver_and_params(runtime, session_id, &connection_id, database).await?;
 
-    let sanitized = query.trim().trim_end_matches(';');
-    let count_query = format!("SELECT COUNT(*) FROM ({sanitized}) as count_wrapper");
+    let count_query = crate::drivers::common::build_count_query(&query);
     let result = if params.read_only {
         super::read_only::execute_query(
             driver.as_ref(),

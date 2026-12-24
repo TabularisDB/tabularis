@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Đóng góp một khoản nhỏ cho Tabularis dịp Giáng sinh",
     "connections": "Kết nối",
     "settings": "Cài đặt",
     "savedQueries": "Truy vấn đã lưu",
@@ -899,6 +900,8 @@
     "rowEditorFollowSelection": "Trình sửa dòng theo dòng đang chọn",
     "rowEditorFollowSelectionDesc": "Khi thanh bên sửa dòng đang mở, tự động cập nhật để hiện dòng vừa được chọn.",
     "sidebarSection": "Thanh bên",
+    "christmasMode": "Chế độ Giáng sinh",
+    "christmasModeDesc": "Hiển thị mũ ông già Noel trên logo và liên kết đến trang Giáng sinh.",
     "groupSidebarConnectionsByFolder": "Nhóm các kết nối đang mở theo thư mục",
     "groupSidebarConnectionsByFolderDesc": "Hiển thị các kết nối đang mở trên thanh bên theo thư mục kết nối thay vì một danh sách phẳng.",
     "cellDoubleClickAction": "Thao tác khi nhấp đúp vào ô",
@@ -2408,6 +2411,7 @@
     "page": "Trang {{current}}",
     "jumpToPage": "Bấm để nhảy tới trang",
     "loadRowCount": "Đếm số dòng",
+    "rowCountFailed": "Không thể đếm số dòng: {{error}}",
     "rowCount": "{{total}} dòng",
     "executePrompt": "Chạy một truy vấn để xem kết quả",
     "tableRunPrompt": "Bấm Chạy (Ctrl/Command+F5) để tải dữ liệu bảng",

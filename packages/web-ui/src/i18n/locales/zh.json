@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "圣诞节为 Tabularis 小额捐款",
     "historyViewList": "记录",
     "historyViewInsights": "统计分析",
     "historyInsightsWindowFilter": "比较时间范围",
@@ -894,6 +895,8 @@
     "rowEditorFollowSelection": "行编辑器跟随选择",
     "rowEditorFollowSelectionDesc": "当行编辑器侧边栏打开时，自动更新以显示新选择的行。",
     "sidebarSection": "侧边栏",
+    "christmasMode": "圣诞模式",
+    "christmasModeDesc": "在标志上显示圣诞帽和圣诞页面链接。",
     "groupSidebarConnectionsByFolder": "按文件夹分组已打开的连接",
     "groupSidebarConnectionsByFolderDesc": "在侧边栏中按连接文件夹显示已打开的连接，而不是平铺列表。",
     "cellDoubleClickAction": "单元格双击操作",
@@ -2359,6 +2362,7 @@
     "pageOf": "第 {{current}} 页，共 {{total}} 页",
     "page": "第 {{current}} 页",
     "loadRowCount": "加载行数",
+    "rowCountFailed": "无法统计行数：{{error}}",
     "rowCount": "{{total}} 行",
     "executePrompt": "执行查询以查看结果",
     "results": {

@@ -18,6 +18,7 @@ pub mod ai_approval;
 #[cfg(test)]
 pub mod ai_approval_tests;
 pub mod ai_approval_watcher;
+pub mod editor_requests;
 pub mod ai_assistants;
 
 pub mod ai_notebook_export;

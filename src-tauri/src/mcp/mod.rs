@@ -29,6 +29,7 @@ mod cooldown;
 mod database_scope;
 pub mod install;
 mod keychain;
+mod open_in_editor;
 mod output;
 pub mod preflight;
 pub mod protocol;
@@ -995,6 +996,10 @@ fn handle_list_tools(config: &AppConfig) -> Result<Value, JsonRpcError> {
     ];
     tools.extend(background_queries::tools(default_output_format));
     tools.extend(result_pages::tools(default_output_format));
+    // Without the desktop app there is nothing to open the query in.
+    if cfg!(feature = "desktop") {
+        tools.push(open_in_editor::tool(default_output_format));
+    }
 
     Ok(json!({
         "tools": tools
@@ -1147,6 +1152,11 @@ async fn dispatch_tool(
             let args = require_args(args)?;
             let format = requested_output_format(Some(args), config)?;
             background_queries::tool_cancel_query(args, config, audit, format).await
+        }
+        open_in_editor::TOOL => {
+            let args = require_args(args)?;
+            let format = requested_output_format(Some(args), config)?;
+            open_in_editor::tool_open_in_editor(args, config, audit, format).await
         }
         result_pages::FETCH_TOOL => {
             let args = require_args(args)?;

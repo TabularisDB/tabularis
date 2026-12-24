@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Magbigay ng munting donasyon sa Tabularis ngayong Pasko",
     "connections": "Mga Koneksyon",
     "settings": "Mga Setting",
     "savedQueries": "Mga Nai-save na Query",
@@ -911,6 +912,8 @@
     "rowEditorFollowSelection": "Ang row editor ay sumusunod sa pinili",
     "rowEditorFollowSelectionDesc": "Kapag bukas ang sidebar ng row editor, awtomatiko itong mag-a-update upang ipakita ang bagong napiling row.",
     "sidebarSection": "Sidebar",
+    "christmasMode": "Christmas mode",
+    "christmasModeDesc": "Ipakita ang sumbrero ni Santa sa logo at ang link sa pahina ng Pasko.",
     "groupSidebarConnectionsByFolder": "Igrupo ang mga bukas na koneksyon ayon sa folder",
     "groupSidebarConnectionsByFolderDesc": "Ipakita ang mga bukas na koneksyon sa sidebar sa loob ng kanilang mga folder sa halip na isang patag na listahan.",
     "cellDoubleClickAction": "Aksyon sa double-click ng cell",
@@ -2398,6 +2401,7 @@
     "pageOf": "Pahina {{current}} ng {{total}}",
     "page": "Pahina {{current}}",
     "loadRowCount": "I-load ang bilang ng row",
+    "rowCountFailed": "Hindi mabilang ang mga row: {{error}}",
     "rowCount": "{{total}} row",
     "executePrompt": "Magpatupad ng query para makita ang mga resulta",
     "tableRunPrompt": "Pindutin ang Run (Ctrl/Command+F5) para i-load ang data ng table",

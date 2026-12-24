@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Поддержите Tabularis небольшим пожертвованием к Рождеству",
     "connections": "Подключения",
     "settings": "Настройки",
     "savedQueries": "Сохранённые запросы",
@@ -890,6 +891,8 @@
     "rowEditorFollowSelection": "Редактор строки следует за выделением",
     "rowEditorFollowSelectionDesc": "Когда боковая панель редактора строки открыта, она автоматически обновляется, показывая вновь выбранную строку.",
     "sidebarSection": "Боковая панель",
+    "christmasMode": "Рождественский режим",
+    "christmasModeDesc": "Показывать на логотипе колпак Санта-Клауса и ссылку на рождественскую страницу.",
     "groupSidebarConnectionsByFolder": "Группировать открытые подключения по папкам",
     "groupSidebarConnectionsByFolderDesc": "Показывать открытые подключения на боковой панели внутри их папок, а не единым списком.",
     "cellDoubleClickAction": "Действие при двойном щелчке по ячейке",
@@ -2407,6 +2410,7 @@
     "pageOf": "Страница {{current}} из {{total}}",
     "page": "Страница {{current}}",
     "loadRowCount": "Загрузить количество строк",
+    "rowCountFailed": "Не удалось подсчитать строки: {{error}}",
     "rowCount": "{{total}} строк",
     "executePrompt": "Выполните запрос, чтобы увидеть результаты",
     "results": {

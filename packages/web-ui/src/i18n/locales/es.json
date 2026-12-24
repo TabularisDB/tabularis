@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Haz una pequeña donación a Tabularis por Navidad",
     "historyViewList": "Entradas",
     "historyViewInsights": "Estadísticas",
     "historyInsightsWindowFilter": "Intervalo de comparación",
@@ -937,6 +938,8 @@
     "rowEditorFollowSelection": "El editor de filas sigue la selección",
     "rowEditorFollowSelectionDesc": "Cuando la barra lateral del editor de filas está abierta, se actualiza automáticamente para mostrar la fila recién seleccionada.",
     "sidebarSection": "Barra lateral",
+    "christmasMode": "Modo navideño",
+    "christmasModeDesc": "Muestra un gorro de Papá Noel sobre el logotipo y un enlace a la página de Navidad.",
     "groupSidebarConnectionsByFolder": "Agrupar conexiones abiertas por carpeta",
     "groupSidebarConnectionsByFolderDesc": "Muestra las conexiones abiertas en la barra lateral dentro de sus carpetas en lugar de una lista plana.",
     "cellDoubleClickAction": "Acción de doble clic en celda",
@@ -2537,6 +2540,7 @@
     "pageOf": "Página {{current}} de {{total}}",
     "page": "Página {{current}}",
     "loadRowCount": "Cargar conteo de filas",
+    "rowCountFailed": "No se pudieron contar las filas: {{error}}",
     "rowCount": "{{total}} filas",
     "executePrompt": "Ejecuta una consulta para ver resultados",
     "tableRunPrompt": "Pulsa Ejecutar (Ctrl/Command+F5) para cargar los datos de la tabla",

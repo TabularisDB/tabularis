@@ -213,6 +213,7 @@ function FiltersBar({
         'cancel_query',
         'fetch_result_page',
         'close_result',
+        'open_in_editor',
     ];
     const statusOptions = [
         '',

@@ -214,6 +214,10 @@ export interface ConsoleEditorNavigationRequest extends EditorNavigationBase {
     kind: 'console';
     queryName?: string;
     preventAutoRun?: boolean;
+    /** Id of an `EditorRequest`, confirmed once the tab is open. */
+    requestId?: string;
+    /** Run automatically only with the driver's read-only protection. */
+    readOnlyRun?: boolean;
 }
 
 export interface DefinitionEditorNavigationRequest extends EditorNavigationBase {
@@ -242,9 +246,11 @@ export interface AddTabInput {
 export interface EditorNavigationIntent {
     targetConnectionId?: string;
     key: string;
+    requestId?: string;
     addTabInput: AddTabInput;
     execution: {
         autoRun: boolean;
+        readOnlyRun?: boolean;
         patchReadOnlyOnDuplicate: boolean;
     };
 }
