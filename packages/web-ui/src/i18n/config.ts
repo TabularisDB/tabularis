@@ -29,6 +29,10 @@ export const SUPPORTED_LANGUAGES = [
 
 export type AppLanguage = 'auto' | (typeof SUPPORTED_LANGUAGES)[number]['id'];
 
+i18n.on('languageChanged', (language) => {
+    if (typeof document !== 'undefined') document.documentElement.dir = i18n.dir(language);
+});
+
 i18n.use(localeBackend)
     .use(LanguageDetector)
     .use(initReactI18next)
