@@ -8,6 +8,7 @@ mod explain;
 mod helpers;
 mod multi_result;
 mod routines;
+mod row_count;
 mod row_identity;
 mod sessions;
 mod stmt_classify;
@@ -38,10 +39,10 @@ use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
-    mysql_default_sql, mysql_on_update, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
-    mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
-    sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
+    mysql_default_sql, mysql_on_update, mysql_reports_hex_binary_defaults, mysql_row_max_length,
+    mysql_row_str, mysql_row_str_opt, mysql_server_flags, mysql_spatial_column_type,
+    mysql_spatial_srs_ids, mysql_spatial_srs_lookup, mysql_string_literal,
+    mysql_supports_srs_lookup, qualified_name, sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
 use row_identity::get_where_column_types;
 use sqlx::{Column, Row};
@@ -542,6 +543,7 @@ pub async fn get_columns(
                     &data_type,
                     is_mariadb,
                     no_backslash_escapes,
+                    mysql_reports_hex_binary_defaults(&mysql_row_str(r, 11)),
                 )
             } else {
                 None
@@ -698,6 +700,7 @@ pub async fn get_all_columns_batch(
                 &data_type,
                 is_mariadb,
                 no_backslash_escapes,
+                mysql_reports_hex_binary_defaults(&mysql_row_str(row, 12)),
             )
         } else {
             None
@@ -3384,6 +3387,15 @@ impl DatabaseDriver for MysqlDriver {
         schema: Option<&str>,
     ) -> Result<crate::models::QueryResult, String> {
         execute_read_only_query(params, query, limit, page, schema).await
+    }
+
+    async fn count_rows_by_reading(
+        &self,
+        params: &crate::models::ConnectionParams,
+        query: &str,
+        schema: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        row_count::count_rows(params, query, schema).await
     }
 
     async fn execute_batch(

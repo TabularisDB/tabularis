@@ -9,6 +9,7 @@ import {
     buildForeignKeyFilterClause,
     getForeignKeyForPreview,
     getReferencedSchema,
+    isCrossSchemaForeignKey,
     formatForeignKeyReference,
 } from '@/utils/foreignKeys';
 
@@ -94,6 +95,22 @@ describe('foreignKeys', () => {
         it('returns undefined when neither schema is known', () => {
             expect(getReferencedSchema(fk('fk', 'a', 'b', 'c'), null)).toBeUndefined();
             expect(getReferencedSchema(fk('fk', 'a', 'b', 'c'), '')).toBeUndefined();
+        });
+    });
+
+    describe('isCrossSchemaForeignKey', () => {
+        const plain = fk('fk_org', 'org_id', 'organizations', 'id');
+
+        it('is true when the referenced schema differs from the source schema', () => {
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: 'core'}, 'billing')).toBe(true);
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: 'core'})).toBe(true);
+        });
+
+        it('is false within one schema or when the driver reports none', () => {
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: 'core'}, 'core')).toBe(false);
+            expect(isCrossSchemaForeignKey(plain, 'billing')).toBe(false);
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: null}, 'billing')).toBe(false);
+            expect(isCrossSchemaForeignKey({...plain, ref_schema: ''})).toBe(false);
         });
     });
 

@@ -55,6 +55,10 @@ export const UI_STATE_KEYS = {
         key: 'tabularis_support_prompt_dismissed',
         parseLegacy: parseTrue,
     },
+    holidayHintSeen: {
+        key: 'tabularis:holiday-2026-hint-seen',
+        parseLegacy: parseTrue,
+    },
     discordCalloutDismissed: {
         key: 'tabularis:discord-callout-v2-dismissed',
         parseLegacy: parseTrue,

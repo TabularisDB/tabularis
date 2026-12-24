@@ -1,7 +1,7 @@
 import type {ForeignKey} from '@/types/schema';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {isMysqlDialect, isPostgresDialect, quoteIdentifier} from './identifiers';
-import {quoteSqlStringWithStyle, sqlBooleanLiteral, stringEscapeStyle} from './sqlLiteral';
+import {quoteSqlStringAnyMode, sqlBooleanLiteral} from './sqlLiteral';
 
 const NUMERIC_TYPE_KEYWORDS = [
     'int',
@@ -66,6 +66,14 @@ export function getReferencedSchema(
     sourceSchema?: string | null,
 ): string | undefined {
     return fk.ref_schema || sourceSchema || undefined;
+}
+
+/** Whether the FK points to a table outside the source table's schema or database. */
+export function isCrossSchemaForeignKey(
+    fk: Pick<ForeignKey, 'ref_schema'>,
+    sourceSchema?: string | null,
+): boolean {
+    return !!fk.ref_schema && fk.ref_schema !== sourceSchema;
 }
 
 /**
@@ -148,16 +156,7 @@ export function formatSqlValueForFilter(
     if (isNumericColumnType(columnType) && /^-?\d+(\.\d+)?$/.test(str)) {
         return str;
     }
-    const style = stringEscapeStyle(driver);
-    if (style === 'mysql' && (str.includes('\\') || str.includes('\0'))) {
-        // MySQL changes the meaning of backslash escapes with sql_mode.
-        // A UTF-8 hexadecimal text literal has the same bytes in both modes.
-        const hex = Array.from(new TextEncoder().encode(str), (byte) =>
-            byte.toString(16).padStart(2, '0'),
-        ).join('');
-        return `_utf8mb4 X'${hex}'`;
-    }
-    return quoteSqlStringWithStyle(str, style === 'backslash' ? style : 'standard');
+    return quoteSqlStringAnyMode(str, driver);
 }
 
 export function isMysqlFloatColumn(

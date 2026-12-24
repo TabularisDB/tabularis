@@ -112,6 +112,46 @@ describe('testRowGenerator', () => {
         expect(byName.org_id.foreignKey?.values).toEqual([10, 20, 30]);
     });
 
+    it('keeps suggested number ranges inside small integer and decimal columns', () => {
+        const suggest = (column: Partial<TableColumn>) =>
+            suggestColumnGenerator({
+                name: 'n',
+                data_type: 'int',
+                is_pk: false,
+                is_nullable: false,
+                is_auto_increment: false,
+                ...column,
+            });
+
+        expect(suggest({data_type: 'tinyint', full_type: 'tinyint(4)'}).intMax).toBe(127);
+        expect(suggest({data_type: 'tinyint', full_type: 'tinyint(3) unsigned'}).intMax).toBe(255);
+        expect(suggest({data_type: 'int', full_type: 'int(11)'}).intMax).toBe(10000);
+
+        const rating = suggest({data_type: 'decimal', numeric_precision: 3, numeric_scale: 2});
+        expect(rating.floatMax).toBe(9.99);
+        expect(
+            suggest({data_type: 'decimal', numeric_precision: 5, numeric_scale: 2}).floatMax,
+        ).toBe(999.99);
+        expect(
+            suggest({data_type: 'decimal', numeric_precision: 10, numeric_scale: 2}).floatMax,
+        ).toBe(1000);
+        expect(suggest({data_type: 'double'}).floatMax).toBe(1000);
+
+        const status = suggest({data_type: 'tinyint', full_type: 'tinyint(4)'});
+        const rows = generateTestRows({
+            columns: [
+                {...status, columnName: 'status'},
+                {...rating, columnName: 'rating'},
+            ],
+            rowCount: 200,
+            seed: 'ranges',
+        });
+        for (const row of rows) {
+            expect(row.status).toBeLessThanOrEqual(127);
+            expect(row.rating).toBeLessThanOrEqual(9.99);
+        }
+    });
+
     it('generates reproducible rows with a seed and samples foreign key values only from parent values', () => {
         const configs = SAMPLE_COLUMNS.map((col) =>
             suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [101, 202]}),
@@ -263,5 +303,95 @@ describe('testRowGenerator', () => {
                 [2, 20],
             ]).toContainEqual([row.tenant_id, row.user_id]);
         }
+    });
+});
+
+describe('testRowGenerator JSON columns', () => {
+    const jsonColumn = (name: string, data_type: string, is_nullable = false): TableColumn => ({
+        name,
+        data_type,
+        is_pk: false,
+        is_nullable,
+        is_auto_increment: false,
+    });
+    const KINDS = [
+        'integer',
+        'float',
+        'text',
+        'email',
+        'name',
+        'uuid',
+        'date',
+        'datetime',
+        'boolean',
+        'enum',
+    ] as const;
+
+    it.each(['json', 'jsonb', 'JSON'])(
+        'writes every generator as JSON text into a %s column',
+        (type) => {
+            const base = suggestColumnGenerator(jsonColumn('attrs', type));
+            for (const kind of KINDS) {
+                const rows = generateTestRows({
+                    columns: [{...base, kind, enumValues: ['red', 'green']}],
+                    rowCount: 10,
+                    seed: kind,
+                });
+                for (const row of rows) {
+                    expect(typeof row.attrs).toBe('string');
+                    expect(() => JSON.parse(String(row.attrs))).not.toThrow();
+                }
+            }
+        },
+    );
+
+    it('encodes JSON columns whose names suggest a name, email or uuid', () => {
+        const configs = ['name', 'email', 'owner_uuid'].map((name) =>
+            suggestColumnGenerator(jsonColumn(name, 'json')),
+        );
+        expect(configs.map((c) => c.kind)).toEqual(['name', 'email', 'uuid']);
+
+        const [row] = generateTestRows({columns: configs, rowCount: 1, seed: 'names'});
+        for (const config of configs) {
+            expect(typeof JSON.parse(String(row[config.columnName]))).toBe('string');
+        }
+    });
+
+    it('keeps numbers and booleans as JSON scalars and custom values that are already JSON', () => {
+        const base = suggestColumnGenerator(jsonColumn('attrs', 'jsonb'));
+        const [intRow] = generateTestRows({
+            columns: [{...base, kind: 'integer', intMin: 7, intMax: 7}],
+            rowCount: 1,
+        });
+        const [boolRow] = generateTestRows({columns: [{...base, kind: 'boolean'}], rowCount: 1});
+        const [enumRow] = generateTestRows({
+            columns: [{...base, kind: 'enum', enumValues: ['{"a":1}']}],
+            rowCount: 1,
+        });
+        const [wordRow] = generateTestRows({
+            columns: [{...base, kind: 'enum', enumValues: ['red']}],
+            rowCount: 1,
+        });
+        expect(intRow.attrs).toBe('7');
+        expect(['true', 'false']).toContain(boolRow.attrs);
+        expect(enumRow.attrs).toBe('{"a":1}');
+        expect(wordRow.attrs).toBe('"red"');
+
+        const [statement] = buildBatchInsertStatements({
+            tableName: 't',
+            columns: [base],
+            rows: [intRow],
+            driver: 'postgres',
+        });
+        expect(statement).toBe(`INSERT INTO "t" ("attrs") VALUES ('7')`);
+    });
+
+    it('still writes NULL into a nullable JSON column', () => {
+        const config = {
+            ...suggestColumnGenerator(jsonColumn('attrs', 'json', true)),
+            nullRatio: 100,
+        };
+        const rows = generateTestRows({columns: [config], rowCount: 5, seed: 'nulls'});
+        expect(rows.every((row) => row.attrs === null)).toBe(true);
     });
 });

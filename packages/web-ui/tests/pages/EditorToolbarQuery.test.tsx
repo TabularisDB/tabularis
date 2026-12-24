@@ -2055,7 +2055,10 @@ describe('plugin workspace editor isolation', () => {
                 value={{
                     settings: {...DEFAULT_SETTINGS, activeExternalDrivers: ['custom']},
                     updateSetting: mocks.noop,
+                    updateSettings: mocks.noop,
                     isLoading: false,
+                    isLanguageReady: true,
+                    isLanguageSettled: true,
                 }}
             >
                 <PluginSlotContext.Provider value={registry}>
@@ -2069,7 +2072,7 @@ describe('plugin workspace editor isolation', () => {
             </SettingsContext.Provider>,
         );
         expect(screen.getByText('Provider connection: connection-1')).toBeInTheDocument();
-        act(() => screen.getByRole('button', {name: 'console-1'}).click());
+        act(() => screen.getByRole('button', {name: /^console-1\b/}).click());
         expect(screen.getByText('Provider connection: connection-1')).not.toBeVisible();
         expect(cleanup).not.toHaveBeenCalled();
         act(() => screen.getByRole('button', {name: 'workspace'}).click());
