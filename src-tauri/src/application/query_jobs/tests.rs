@@ -171,6 +171,21 @@ fn ended_jobs_are_forgotten_oldest_first_and_after_a_while() {
 }
 
 #[test]
+fn a_long_job_is_kept_after_many_short_ones() {
+    let jobs = jobs();
+    let long = jobs.start("sales", false).unwrap();
+    let mut short = Vec::new();
+    for rows in 0..LIMITS.ended as u32 {
+        let ticket = jobs.start("sales", false).unwrap();
+        finish(&ticket, Cancellable::Finished(rows));
+        short.push(ticket.id());
+    }
+    finish(&long, Cancellable::Finished(99));
+    assert!(jobs.get(long.id()).is_some());
+    assert!(jobs.get(short[0]).is_none());
+}
+
+#[test]
 fn a_dropped_ticket_ends_its_job() {
     let jobs = jobs();
     let ticket = jobs.start("sales", false).unwrap();

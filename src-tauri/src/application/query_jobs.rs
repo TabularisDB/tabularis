@@ -400,13 +400,16 @@ impl<S, R> State<S, R> {
                 !job.forgotten && ended.elapsed() < limits.lifetime
             })
         });
-        let ended = self.jobs.iter().filter(|job| job.ended.is_some()).count();
-        let mut surplus = ended.saturating_sub(limits.ended);
-        self.jobs.retain(|job| {
-            let drop = surplus > 0 && job.ended.is_some();
-            surplus -= usize::from(drop);
-            !drop
-        });
+        // Jobs are kept in the order they started, which isn't the order they ended.
+        let mut ended: Vec<_> = self
+            .jobs
+            .iter()
+            .filter_map(|job| Some((job.ended?, job.id)))
+            .collect();
+        ended.sort_by_key(|(at, _)| *at);
+        ended.truncate(ended.len().saturating_sub(limits.ended));
+        self.jobs
+            .retain(|job| !ended.iter().any(|(_, id)| *id == job.id));
     }
 }
 
