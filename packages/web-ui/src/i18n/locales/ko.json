@@ -1297,7 +1297,30 @@
         }
       },
       "kindAiAssistant": "AI assistant",
-      "kindAiAssistants": "AI assistants"
+      "kindAiAssistants": "AI assistants",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "이 플러그인은 Node.js {{version}} 이상에서 실행됩니다.",
+        "choices": {
+          "auto": "자동",
+          "managed": "Tabularis에서 관리",
+          "custom": "사용자 지정 경로"
+        },
+        "outcomes": {
+          "system": "이 시스템에 설치된 Node.js를 사용합니다: v{{version}} ({{path}})",
+          "managed": "Tabularis에서 관리하는 사본을 사용합니다: v{{version}} ({{path}})",
+          "download": "플러그인이 시작될 때 Tabularis가 Node.js v{{version}}(약 35 MB)을 다운로드합니다.",
+          "unavailable": "적합한 Node.js를 찾지 못했고 Tabularis에도 이 시스템용 Node.js가 없습니다. Node.js {{minVersion}} 이상을 설치하거나 사용자 지정 경로를 설정하세요."
+        },
+        "notStarted": "설정은 저장되었지만 플러그인이 시작되지 않았습니다: {{error}}",
+        "downloading": "Node.js {{version}} 다운로드 중…",
+        "unpacking": "Node.js {{version}} 준비 중…",
+        "errorSubtitle": "이 플러그인은 Node.js에서 실행됩니다. Tabularis가 필요할 때 다운로드하지만 이번에는 실패했습니다.",
+        "hintConnection": "인터넷 연결과 설정 → Network의 프록시를 확인한 후 다시 시도하세요.",
+        "hintInstall": "인터넷에 연결할 수 없다면 이 시스템에 Node.js를 설치한 후 다시 시도하세요.",
+        "retry": "다시 시도",
+        "choose": "Node.js 선택…"
+      }
     },
     "shortcuts": {
       "title": "키보드 단축키",

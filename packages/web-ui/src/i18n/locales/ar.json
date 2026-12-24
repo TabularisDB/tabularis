@@ -1431,7 +1431,30 @@
       "poweredBy": "مدعوم من",
       "openHomepage": "فتح الصفحة الرئيسية",
       "kindAiAssistant": "مساعد ذكاء اصطناعي",
-      "kindAiAssistants": "مساعدو الذكاء الاصطناعي"
+      "kindAiAssistants": "مساعدو الذكاء الاصطناعي",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "تعمل هذه الإضافة على Node.js {{version}} أو أحدث.",
+        "choices": {
+          "auto": "تلقائي",
+          "managed": "تديره Tabularis",
+          "custom": "مسار مخصص"
+        },
+        "outcomes": {
+          "system": "تستخدم Node.js المثبّت على هذا النظام: v{{version}} ({{path}}).",
+          "managed": "تستخدم النسخة التي تديرها Tabularis: v{{version}} ({{path}}).",
+          "download": "تنزّل Tabularis ‏Node.js v{{version}} (نحو 35 ميغابايت) عند بدء تشغيل الإضافة.",
+          "unavailable": "لم يُعثر على Node.js مناسب، ولا تتوفر لدى Tabularis نسخة لهذا النظام. ثبّت Node.js {{minVersion}} أو أحدث، أو حدّد مسارًا مخصصًا."
+        },
+        "notStarted": "حُفظت الإعدادات، لكن الإضافة لم تبدأ: {{error}}",
+        "downloading": "جارٍ تنزيل Node.js {{version}}…",
+        "unpacking": "جارٍ تجهيز Node.js {{version}}…",
+        "errorSubtitle": "تعمل هذه الإضافة على Node.js. تنزّله Tabularis عند الحاجة، لكنها لم تتمكن من ذلك هذه المرة.",
+        "hintConnection": "تحقق من اتصال الإنترنت ومن الوكيل في الإعدادات ← الشبكة، ثم أعد المحاولة.",
+        "hintInstall": "من دون اتصال بالإنترنت، ثبّت Node.js على هذا النظام ثم أعد المحاولة.",
+        "retry": "إعادة المحاولة",
+        "choose": "اختيار Node.js…"
+      }
     },
     "shortcuts": {
       "title": "اختصارات لوحة المفاتيح",

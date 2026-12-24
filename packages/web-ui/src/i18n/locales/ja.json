@@ -1361,7 +1361,30 @@
       "poweredBy": "提供：",
       "openHomepage": "ホームページを開く",
       "kindAiAssistant": "AI assistant",
-      "kindAiAssistants": "AI assistants"
+      "kindAiAssistants": "AI assistants",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "このプラグインには Node.js {{version}} 以降が必要です。",
+        "choices": {
+          "auto": "自動",
+          "managed": "Tabularis が管理",
+          "custom": "カスタムパス"
+        },
+        "outcomes": {
+          "system": "このシステムにインストールされている Node.js を使用します: v{{version}} ({{path}})",
+          "managed": "Tabularis が管理するコピーを使用します: v{{version}} ({{path}})",
+          "download": "プラグインの起動時に Tabularis が Node.js v{{version}} (約 35 MB) をダウンロードします。",
+          "unavailable": "適切な Node.js が見つからず、このシステム用の Node.js も Tabularis にはありません。Node.js {{minVersion}} 以降をインストールするか、カスタムパスを設定してください。"
+        },
+        "notStarted": "設定は保存されましたが、プラグインは起動しませんでした: {{error}}",
+        "downloading": "Node.js {{version}} をダウンロード中…",
+        "unpacking": "Node.js {{version}} を準備中…",
+        "errorSubtitle": "このプラグインは Node.js で動作します。Tabularis は必要に応じてダウンロードしますが、今回は失敗しました。",
+        "hintConnection": "インターネット接続と 設定 → Network のプロキシを確認して、再試行してください。",
+        "hintInstall": "インターネットに接続できない場合は、このシステムに Node.js をインストールして再試行してください。",
+        "retry": "再試行",
+        "choose": "Node.js を選択…"
+      }
     },
     "shortcuts": {
       "title": "キーボードショートカット",

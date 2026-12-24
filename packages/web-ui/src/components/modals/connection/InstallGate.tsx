@@ -6,7 +6,9 @@ import {useTranslation} from 'react-i18next';
 import type {CatalogueDriver} from '@/utils/connectionCatalogue';
 import {isUrlIcon} from '@/utils/driverUI';
 import {PluginReadmeModal} from '@/components/modals/PluginReadmeModal';
+import {PluginNodeRuntimeProgress} from '@/components/plugins/NodeRuntimeProgressBar';
 import {RegistryDriverIcon} from '@/components/RegistryDriverIcon';
+import {withoutNodeRuntimeCode} from '@/utils/nodeRuntime';
 
 export type InstallStatus = 'idle' | 'installing' | 'error';
 
@@ -89,7 +91,12 @@ export function InstallGate({driver, status, error, onInstall, onBack}: InstallG
                         })}
                     </p>
                     {status === 'error' && error && (
-                        <p className="max-w-sm break-words text-xs text-accent-error">{error}</p>
+                        <p className="max-w-sm break-words text-xs text-accent-error">
+                            {withoutNodeRuntimeCode(error)}
+                        </p>
+                    )}
+                    {installing && (
+                        <PluginNodeRuntimeProgress pluginId={driver.slug} className="max-w-xs" />
                     )}
                     <button
                         type="button"

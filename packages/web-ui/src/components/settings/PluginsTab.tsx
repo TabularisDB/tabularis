@@ -47,6 +47,10 @@ import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useSearchParams} from 'react-router-dom';
 import {useDatabase} from '@/hooks/useDatabase';
 import {PluginCard, PLUGIN_ICON_BUTTON_CLASS} from '@/components/plugins/PluginCard';
+import {NodeRuntimeProgressBar} from '@/components/plugins/NodeRuntimeProgressBar';
+import {useNodeRuntimeProgress} from '@/hooks/useNodeRuntimeProgress';
+import {choosePlatformServerPath} from '@/platform/dialogs';
+import {isNodeRuntimeError, withNodeChoice} from '@/utils/nodeRuntime';
 import {getPluginVersionState} from '@/utils/pluginVersions';
 import {mergeLocalThemePlugins} from '@/utils/localThemePlugins';
 import {removedPluginKey, withoutRemovedPlugins} from '@/utils/pluginRemoval';
@@ -679,11 +683,15 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
         pluginId: string;
         error: string;
         operation: 'install' | 'uninstall';
+        /** Starts the failed install again. */
+        retry?: () => void;
     } | null>(null);
     const [pluginStartError, setPluginStartError] = useState<{
         pluginId: string;
         pluginName: string;
         error: string;
+        /** Other plugins that did not get their Node.js: a retry starts them too. */
+        waiting?: string[];
     } | null>(null);
     const [selectedVersions, setSelectedVersions] = useState<Record<string, string>>({});
     const [uninstallingPluginId, setUninstallingPluginId] = useState<string | null>(null);
@@ -847,12 +855,16 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
         };
     }, [client, refreshDrivers]);
 
-    useEffect(() => {
+    const showStartupErrors = useCallback(() => {
         client
             .call('get_plugin_startup_errors', undefined)
             .then((errors) => {
                 if (errors.length > 0) {
-                    const failedIds = errors.map((e) => e.plugin_id);
+                    // A missing Node.js is often a matter of a network that is not
+                    // up yet: the plugin stays enabled and starts with the next try.
+                    const failedIds = errors
+                        .filter((e) => !isNodeRuntimeError(e.error))
+                        .map((e) => e.plugin_id);
                     const activeExt =
                         settingsRef.current.activeExternalDrivers ??
                         installedPluginsRef.current.map((plugin) => plugin.id);
@@ -865,6 +877,10 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         pluginId: first.plugin_id,
                         pluginName: first.plugin_id,
                         error: first.error,
+                        waiting: errors
+                            .slice(1)
+                            .filter((e) => isNodeRuntimeError(e.error))
+                            .map((e) => e.plugin_id),
                     });
                 }
             })
@@ -872,6 +888,15 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                 /* ignore */
             });
     }, [client]);
+    useEffect(showStartupErrors, [showStartupErrors]);
+    const nodeRuntimeProgress = useNodeRuntimeProgress((pluginId) => {
+        // An install or a toggle reports its own error.
+        if (pluginId !== installingPluginId && pluginId !== togglingPluginId) showStartupErrors();
+    });
+    const renderNodeProgress = (pluginId: string) => {
+        const progress = nodeRuntimeProgress[pluginId];
+        return progress && <NodeRuntimeProgressBar progress={progress} />;
+    };
 
     const openPluginsFolder = useCallback(() => {
         client.call('open_plugins_dir', undefined).catch(() => {
@@ -887,7 +912,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
     );
 
     const doInstall = useCallback(
-        async (pluginId: string, version: string) => {
+        async function install(pluginId: string, version: string): Promise<void> {
             setInstallingPluginId(pluginId);
             // The picked version is spent once installed. Keeping it would pin the
             // card to what's now on disk, which reads as neither "up to date" (it
@@ -957,6 +982,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         pluginId,
                         error: toErrorMessage(err),
                         operation: 'install',
+                        retry: () => void install(pluginId, version),
                     });
                 }
             } finally {
@@ -976,6 +1002,18 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
             registryPlugins,
         ],
     );
+
+    /** Runs the plugin on an executable the user picks, then tries again. */
+    const chooseNode = async (pluginId: string, retry: () => void) => {
+        const executable = await choosePlatformServerPath(platform);
+        if (!executable) return;
+        const plugins = settingsRef.current.plugins ?? {};
+        await updateSettingRef.current('plugins', {
+            ...plugins,
+            [pluginId]: withNodeChoice(plugins[pluginId], 'custom', executable),
+        });
+        retry();
+    };
 
     const doCancelInstall = useCallback(
         async (pluginId: string) => {
@@ -1070,8 +1108,13 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
     );
 
     const doToggle = useCallback(
-        async (pluginId: string, pluginName: string, isEnabled: boolean) => {
-            if (togglingPluginId !== null) return;
+        async (
+            pluginId: string,
+            pluginName: string,
+            isEnabled: boolean,
+            waiting?: string[],
+        ): Promise<boolean> => {
+            if (togglingPluginId !== null) return false;
             setTogglingPluginId(pluginId);
             try {
                 if (isEnabled) {
@@ -1081,25 +1124,37 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         activeExternalDrivers.filter((id) => id !== pluginId),
                     );
                 } else {
-                    await client.call('enable_plugin', {pluginId});
+                    await client.call(
+                        'enable_plugin',
+                        {pluginId},
+                        {deadlineMs: PLUGIN_INSTALL_DEADLINE_MS},
+                    );
                     await updateSetting(
                         'activeExternalDrivers',
                         Array.from(new Set([...activeExternalDrivers, pluginId])),
                     );
                 }
                 refreshDrivers();
+                return true;
             } catch (err) {
-                setPluginStartError({
-                    pluginId,
-                    pluginName,
-                    error: String(err),
-                });
+                if (toErrorMessage(err) !== INSTALL_CANCELLED_ERROR) {
+                    setPluginStartError({pluginId, pluginName, error: String(err), waiting});
+                }
+                return false;
             } finally {
                 setTogglingPluginId(null);
             }
         },
         [client, activeExternalDrivers, updateSetting, refreshDrivers, togglingPluginId],
     );
+
+    const retryStart = async (pluginIds: string[], pluginName: string) => {
+        setPluginStartError(null);
+        for (const [index, pluginId] of pluginIds.entries()) {
+            const name = index === 0 ? pluginName : pluginId;
+            if (!(await doToggle(pluginId, name, false, pluginIds.slice(index + 1)))) return;
+        }
+    };
 
     const doToggleTheme = useCallback(
         async (packageName: string, registryKey: string, enabled: boolean) => {
@@ -1281,6 +1336,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                     ) : undefined
                 }
                 meta={tagMeta}
+                progress={isTheme ? undefined : renderNodeProgress(plugin.id)}
                 onShowReadme={
                     isLocalOnly
                         ? undefined
@@ -1748,6 +1804,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                                               )?.latest_version
                                                     }
                                                     status={isBuiltin ? statusNode : undefined}
+                                                    progress={renderNodeProgress(driver.id)}
                                                     control={isBuiltin ? undefined : statusNode}
                                                     onShowReadme={
                                                         !isBuiltin && registryPlugin
@@ -1855,6 +1912,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                                     homepage={registryPlugin?.homepage}
                                                     iconUrl={registryPlugin?.icon}
                                                     downloads={registryPlugin?.downloads}
+                                                    progress={renderNodeProgress(plugin.id)}
                                                     updateVersion={
                                                         pluginUpdates.find(
                                                             (update) => update.id === plugin.id,
@@ -2068,6 +2126,22 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                 onReload={async () => {
                     await Promise.all([refreshDrivers(), refreshRegistry()]);
                 }}
+                onRetry={
+                    pluginInstallError?.retry &&
+                    (() => {
+                        setPluginInstallError(null);
+                        pluginInstallError.retry?.();
+                    })
+                }
+                onChooseNode={
+                    pluginInstallError?.retry && platform.supports('chooseServerPath')
+                        ? () =>
+                              void chooseNode(pluginInstallError.pluginId, () => {
+                                  setPluginInstallError(null);
+                                  pluginInstallError.retry?.();
+                              })
+                        : undefined
+                }
             />
             <PluginRemoveModal
                 isOpen={pluginRemoveConfirm !== null}
@@ -2094,6 +2168,11 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         ? () => handleOpenPluginSettings(pluginStartError.pluginId)
                         : undefined
                 }
+                onRetry={() => {
+                    if (!pluginStartError) return;
+                    const {pluginId, pluginName, waiting = []} = pluginStartError;
+                    void retryStart([pluginId, ...waiting], pluginName);
+                }}
             />
         </>
     );

@@ -1417,7 +1417,30 @@
       "poweredBy": "Propulsé par",
       "openHomepage": "Ouvrir la page",
       "kindAiAssistant": "Assistant IA",
-      "kindAiAssistants": "Assistants IA"
+      "kindAiAssistants": "Assistants IA",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "Ce plugin fonctionne avec Node.js {{version}} ou une version ultérieure.",
+        "choices": {
+          "auto": "Automatique",
+          "managed": "Géré par Tabularis",
+          "custom": "Chemin personnalisé"
+        },
+        "outcomes": {
+          "system": "Utilise le Node.js installé sur ce système : v{{version}} ({{path}}).",
+          "managed": "Utilise la copie gérée par Tabularis : v{{version}} ({{path}}).",
+          "download": "Tabularis télécharge Node.js v{{version}} (environ 35 Mo) au démarrage du plugin.",
+          "unavailable": "Aucun Node.js adapté n'a été trouvé et Tabularis n'en propose pas pour ce système. Installez Node.js {{minVersion}} ou une version ultérieure, ou indiquez un chemin personnalisé."
+        },
+        "notStarted": "Les paramètres sont enregistrés, mais le plugin n'a pas démarré : {{error}}",
+        "downloading": "Téléchargement de Node.js {{version}}…",
+        "unpacking": "Préparation de Node.js {{version}}…",
+        "errorSubtitle": "Ce plugin fonctionne avec Node.js. Tabularis le télécharge si nécessaire, mais n'y est pas parvenu cette fois.",
+        "hintConnection": "Vérifiez la connexion internet et le proxy dans Paramètres → Réseau, puis réessayez.",
+        "hintInstall": "Sans accès à internet, installez Node.js sur ce système puis réessayez.",
+        "retry": "Réessayer",
+        "choose": "Choisir Node.js…"
+      }
     },
     "shortcuts": {
       "title": "Raccourcis clavier",

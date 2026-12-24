@@ -15,10 +15,12 @@ import {
 } from 'lucide-react';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {Modal} from '@/components/ui/Modal';
+import {PluginNodeRuntimeProgress} from '@/components/plugins/NodeRuntimeProgressBar';
 import {ThemeDeepLinkInstall} from './ThemeDeepLinkInstall';
 import type {RegistryPluginWithStatus} from '@/types/plugins';
 import type {DeepLinkInstallRequest} from '@/hooks/useDeepLinkInstall';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {withoutNodeRuntimeCode} from '@/utils/nodeRuntime';
 
 interface PluginInstallConfirmModalProps {
     request: DeepLinkInstallRequest | null;
@@ -289,10 +291,11 @@ export const PluginInstallConfirmModal = ({
                     {error && (
                         <Banner tone="red" icon={<AlertTriangle size={13} />}>
                             <pre className="font-mono whitespace-pre-wrap break-all text-[11px]">
-                                {error}
+                                {withoutNodeRuntimeCode(error)}
                             </pre>
                         </Banner>
                     )}
+                    {busy && <PluginNodeRuntimeProgress pluginId={request.slug} />}
                     {isUpToDate && (
                         <Banner tone="amber" icon={<CheckCircle2 size={13} />}>
                             <p className="font-medium">

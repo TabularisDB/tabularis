@@ -1420,7 +1420,30 @@
       "poweredBy": "Powered by",
       "openHomepage": "Apri homepage",
       "kindAiAssistant": "Assistente AI",
-      "kindAiAssistants": "Assistenti AI"
+      "kindAiAssistants": "Assistenti AI",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "Questo plugin usa Node.js {{version}} o successivo.",
+        "choices": {
+          "auto": "Automatico",
+          "managed": "Gestito da Tabularis",
+          "custom": "Percorso personalizzato"
+        },
+        "outcomes": {
+          "system": "Usa il Node.js installato su questo sistema: v{{version}} ({{path}}).",
+          "managed": "Usa la copia gestita da Tabularis: v{{version}} ({{path}}).",
+          "download": "Tabularis scarica Node.js v{{version}} (circa 35 MB) all'avvio del plugin.",
+          "unavailable": "Nessun Node.js adatto trovato e Tabularis non ne ha uno per questo sistema. Installa Node.js {{minVersion}} o successivo, oppure imposta un percorso personalizzato."
+        },
+        "notStarted": "Le impostazioni sono salvate, ma il plugin non si è avviato: {{error}}",
+        "downloading": "Download di Node.js {{version}}…",
+        "unpacking": "Preparazione di Node.js {{version}}…",
+        "errorSubtitle": "Questo plugin usa Node.js. Tabularis lo scarica quando serve, ma questa volta non ci è riuscito.",
+        "hintConnection": "Controlla la connessione a internet e il proxy in Impostazioni → Network, poi riprova.",
+        "hintInstall": "Senza accesso a internet, installa Node.js su questo sistema e riprova.",
+        "retry": "Riprova",
+        "choose": "Scegli Node.js…"
+      }
     },
     "shortcuts": {
       "title": "Scorciatoie da tastiera",

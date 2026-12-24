@@ -415,3 +415,31 @@ export interface PluginLoadError {
     plugin_id: string;
     error: string;
 }
+
+/** Payload of `plugin-install-progress`. */
+export interface PluginInstallProgress {
+    pluginId: string;
+    /** `ready`: Node.js is here and the plugin starts next. */
+    phase: 'downloading' | 'unpacking' | 'ready' | 'failed';
+    version: string;
+    downloadedBytes: number;
+    totalBytes: number | null;
+}
+
+/** A Node.js a plugin can run on now. */
+export interface NodeCopy {
+    version: string;
+    path: string;
+}
+
+/** What a plugin that needs Node.js can run on. */
+export interface PluginNodeRuntime {
+    /** Oldest Node.js the plugin runs on. */
+    minVersion: string;
+    /** Installed on the computer of the host. */
+    system: NodeCopy | null;
+    /** Downloaded by Tabularis earlier. */
+    managed: NodeCopy | null;
+    /** What Tabularis would download; `null` when it has none that fits. */
+    downloadVersion: string | null;
+}

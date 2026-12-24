@@ -1,5 +1,6 @@
 import {act, renderHook, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {PLUGIN_INSTALL_DEADLINE_MS} from '@/api/pluginLifecycle';
 import {useTaskManager} from '@/hooks/useTaskManager';
 
 const mocks = vi.hoisted(() => {
@@ -67,9 +68,12 @@ describe('useTaskManager', () => {
         expect(mocks.call).toHaveBeenCalledWith('kill_plugin_process', {
             pluginId: 'postgres-driver',
         });
-        expect(mocks.call).toHaveBeenCalledWith('restart_plugin_process', {
-            pluginId: 'postgres-driver',
-        });
+        expect(mocks.call).toHaveBeenCalledWith(
+            'restart_plugin_process',
+            {pluginId: 'postgres-driver'},
+            // It may have to download its Node.js first.
+            {deadlineMs: PLUGIN_INSTALL_DEADLINE_MS},
+        );
         unmount();
     });
 });

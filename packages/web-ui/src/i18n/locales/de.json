@@ -1353,7 +1353,30 @@
       "poweredBy": "Bereitgestellt von",
       "openHomepage": "Homepage öffnen",
       "kindAiAssistant": "AI assistant",
-      "kindAiAssistants": "AI assistants"
+      "kindAiAssistants": "AI assistants",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "Dieses Plugin benötigt Node.js {{version}} oder neuer.",
+        "choices": {
+          "auto": "Automatisch",
+          "managed": "Von Tabularis verwaltet",
+          "custom": "Eigener Pfad"
+        },
+        "outcomes": {
+          "system": "Verwendet das auf diesem System installierte Node.js: v{{version}} ({{path}}).",
+          "managed": "Verwendet die von Tabularis verwaltete Kopie: v{{version}} ({{path}}).",
+          "download": "Tabularis lädt Node.js v{{version}} (etwa 35 MB) beim Start des Plugins herunter.",
+          "unavailable": "Kein passendes Node.js gefunden, und Tabularis hat keines für dieses System. Installiere Node.js {{minVersion}} oder neuer oder gib einen eigenen Pfad an."
+        },
+        "notStarted": "Die Einstellungen sind gespeichert, aber das Plugin wurde nicht gestartet: {{error}}",
+        "downloading": "Node.js {{version}} wird heruntergeladen…",
+        "unpacking": "Node.js {{version}} wird vorbereitet…",
+        "errorSubtitle": "Dieses Plugin benötigt Node.js. Tabularis lädt es bei Bedarf herunter, diesmal ist das jedoch fehlgeschlagen.",
+        "hintConnection": "Prüfe die Internetverbindung und den Proxy unter Einstellungen → Network und versuche es erneut.",
+        "hintInstall": "Ohne Internetzugang: Installiere Node.js auf diesem System und versuche es erneut.",
+        "retry": "Erneut versuchen",
+        "choose": "Node.js auswählen…"
+      }
     },
     "shortcuts": {
       "title": "Tastenkürzel",

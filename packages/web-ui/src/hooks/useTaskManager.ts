@@ -1,6 +1,8 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {ProcessInfo, SystemStats} from '@/utils/taskManager';
 import {buildProcessRows} from '@/utils/taskManager';
+import {PLUGIN_INSTALL_DEADLINE_MS} from '@/api/pluginLifecycle';
+import {withoutNodeRuntimeCode} from '@/utils/nodeRuntime';
 import {useTabularisClient} from './useTabularisClient';
 
 const POLL_INTERVAL_MS = 2000;
@@ -81,10 +83,15 @@ export function useTaskManager(): UseTaskManagerResult {
         async (pluginId: string) => {
             setRestarting((prev) => new Set(prev).add(pluginId));
             try {
-                await client.call('restart_plugin_process', {pluginId});
+                // It may have to download the Node.js the plugin runs on.
+                await client.call(
+                    'restart_plugin_process',
+                    {pluginId},
+                    {deadlineMs: PLUGIN_INSTALL_DEADLINE_MS},
+                );
                 await fetchData();
             } catch (e) {
-                setError(e instanceof Error ? e.message : String(e));
+                setError(withoutNodeRuntimeCode(e instanceof Error ? e.message : String(e)));
             } finally {
                 setRestarting((prev) => {
                     const next = new Set(prev);

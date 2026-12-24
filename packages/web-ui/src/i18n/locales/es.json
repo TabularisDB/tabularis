@@ -1443,7 +1443,30 @@
       "poweredBy": "Con tecnología de",
       "openHomepage": "Abrir página",
       "kindAiAssistant": "Asistente de IA",
-      "kindAiAssistants": "Asistentes de IA"
+      "kindAiAssistants": "Asistentes de IA",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "Este plugin funciona con Node.js {{version}} o posterior.",
+        "choices": {
+          "auto": "Automático",
+          "managed": "Gestionado por Tabularis",
+          "custom": "Ruta personalizada"
+        },
+        "outcomes": {
+          "system": "Usa el Node.js instalado en este sistema: v{{version}} ({{path}}).",
+          "managed": "Usa la copia gestionada por Tabularis: v{{version}} ({{path}}).",
+          "download": "Tabularis descarga Node.js v{{version}} (unos 35 MB) al iniciar el plugin.",
+          "unavailable": "No se encontró un Node.js adecuado y Tabularis no tiene ninguno para este sistema. Instala Node.js {{minVersion}} o posterior, o indica una ruta personalizada."
+        },
+        "notStarted": "La configuración se guardó, pero el plugin no se inició: {{error}}",
+        "downloading": "Descargando Node.js {{version}}…",
+        "unpacking": "Preparando Node.js {{version}}…",
+        "errorSubtitle": "Este plugin funciona con Node.js. Tabularis lo descarga cuando hace falta, pero esta vez no pudo.",
+        "hintConnection": "Comprueba la conexión a internet y el proxy en Configuración → Red e inténtalo de nuevo.",
+        "hintInstall": "Sin acceso a internet, instala Node.js en este sistema e inténtalo de nuevo.",
+        "retry": "Reintentar",
+        "choose": "Elegir Node.js…"
+      }
     },
     "shortcuts": {
       "title": "Atajos de teclado",

@@ -1302,7 +1302,30 @@
       "poweredBy": "技术支持：",
       "openHomepage": "打开主页",
       "kindAiAssistant": "AI assistant",
-      "kindAiAssistants": "AI assistants"
+      "kindAiAssistants": "AI assistants",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "此插件需要 Node.js {{version}} 或更高版本。",
+        "choices": {
+          "auto": "自动",
+          "managed": "由 Tabularis 管理",
+          "custom": "自定义路径"
+        },
+        "outcomes": {
+          "system": "使用此系统上安装的 Node.js：v{{version}}（{{path}}）。",
+          "managed": "使用由 Tabularis 管理的副本：v{{version}}（{{path}}）。",
+          "download": "插件启动时，Tabularis 会下载 Node.js v{{version}}（约 35 MB）。",
+          "unavailable": "未找到合适的 Node.js，Tabularis 也没有适用于此系统的版本。请安装 Node.js {{minVersion}} 或更高版本，或设置自定义路径。"
+        },
+        "notStarted": "设置已保存，但插件未启动：{{error}}",
+        "downloading": "正在下载 Node.js {{version}}…",
+        "unpacking": "正在准备 Node.js {{version}}…",
+        "errorSubtitle": "此插件在 Node.js 上运行。Tabularis 会在需要时下载它，但这次未能成功。",
+        "hintConnection": "请检查网络连接以及“设置 → 网络”中的代理，然后重试。",
+        "hintInstall": "如果无法访问互联网，请在此系统上安装 Node.js 后重试。",
+        "retry": "重试",
+        "choose": "选择 Node.js…"
+      }
     },
     "shortcuts": {
       "title": "键盘快捷键",

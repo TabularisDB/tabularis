@@ -1404,7 +1404,30 @@
       "poweredBy": "技術支援：",
       "openHomepage": "開啟主頁",
       "kindAiAssistant": "AI 助理",
-      "kindAiAssistants": "AI 助理"
+      "kindAiAssistants": "AI 助理",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "此外掛需要 Node.js {{version}} 或更新版本。",
+        "choices": {
+          "auto": "自動",
+          "managed": "由 Tabularis 管理",
+          "custom": "自訂路徑"
+        },
+        "outcomes": {
+          "system": "使用此系統上安裝的 Node.js：v{{version}}（{{path}}）。",
+          "managed": "使用由 Tabularis 管理的副本：v{{version}}（{{path}}）。",
+          "download": "外掛啟動時，Tabularis 會下載 Node.js v{{version}}（約 35 MB）。",
+          "unavailable": "找不到合適的 Node.js，Tabularis 也沒有適用於此系統的版本。請安裝 Node.js {{minVersion}} 或更新版本，或設定自訂路徑。"
+        },
+        "notStarted": "設定已儲存，但外掛未啟動：{{error}}",
+        "downloading": "正在下載 Node.js {{version}}…",
+        "unpacking": "正在準備 Node.js {{version}}…",
+        "errorSubtitle": "此外掛在 Node.js 上執行。Tabularis 會在需要時下載它，但這次未能成功。",
+        "hintConnection": "請檢查網路連線以及「設定 → 網路」中的代理伺服器，然後重試。",
+        "hintInstall": "如果無法存取網際網路，請在此系統上安裝 Node.js 後重試。",
+        "retry": "重試",
+        "choose": "選擇 Node.js…"
+      }
     },
     "shortcuts": {
       "title": "鍵盤快速鍵",
