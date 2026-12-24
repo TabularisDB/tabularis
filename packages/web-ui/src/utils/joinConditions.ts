@@ -3,8 +3,22 @@
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {ForeignKey} from '@/types/schema';
 import {quoteIdentifierIfNeeded} from './identifiers';
+import {isDialect, type Dialect} from './sqlSplitter';
+import {resolveSqlSyntax} from './sqlSyntax';
 
 type DriverRef = string | PluginManifest | DriverCapabilities | null | undefined;
+
+/**
+ * The SQL dialect of a connection: that of its resolved syntax, where a
+ * declared `sql_syntax.extends` wins over `sql_dialect`, or a bare driver id
+ * that names a dialect. `undefined` when it cannot be told: a manifest that
+ * declares none is not taken for PostgreSQL here, since the rules that hang on
+ * this answer would take the case-insensitive match away from its tables.
+ */
+export function connectionDialect(driver: DriverRef): Dialect | undefined {
+    if (typeof driver === 'object' && driver !== null) return resolveSqlSyntax(driver).dialect;
+    return isDialect(driver) ? driver : undefined;
+}
 
 /** A table of the query, with what a join condition is built from. */
 export interface JoinTable {
@@ -105,14 +119,30 @@ function groupKeys(rows: readonly ForeignKey[]): Key[] {
  * alone: MySQL reports none even for a key into another database, so assuming
  * the declaring table's schema would hide such a key.
  *
- * Names that differ only by case can be two tables (PostgreSQL's `customers`
- * and `"Customers"`). When one of `knownTables` carries exactly the name the
- * key gives, the key points at that table and not at the other. Without one
- * the match ignores case: SQLite reports the name as the key's declaration
- * spells it, and a table missing from the loaded list carries the parser's
- * lowercased name.
+ * With `exactNames` (PostgreSQL) a key points at the table and the schema it
+ * spells and at no other: `customers` is not `"Customers"`, and `sales` is not
+ * `"Sales"`, whether or not the connection lists the table.
+ *
+ * Elsewhere names that differ only by case can still be two tables (MySQL's
+ * `Clients` and `clients` on a case-sensitive file system). When one of
+ * `knownTables` carries exactly the name the key gives, the key points at that
+ * table and not at the other. Without one the match ignores case: SQLite
+ * reports the name as the key's declaration spells it, and a table missing
+ * from the loaded list carries the name as the query was read.
  */
-function references(key: Key, table: TableName, knownTables: readonly TableName[]): boolean {
+function references(
+    key: Key,
+    table: TableName,
+    knownTables: readonly TableName[],
+    exactNames: boolean,
+): boolean {
+    if (exactNames) {
+        return (
+            key.refTable === table.name &&
+            (!key.refSchema || !table.schema || key.refSchema === table.schema)
+        );
+    }
+
     const inKeySchema = (candidate: TableName): boolean =>
         !key.refSchema || !candidate.schema || sameName(key.refSchema, candidate.schema);
 
@@ -144,20 +174,22 @@ function referencedColumns(key: Key, table: JoinTable): string[] | null {
  * The tables among `joined` and `earlier` whose primary key a condition
  * needs: the ones a single-column key between them references without naming
  * a column (see `referencedColumns`). Every other key carries its own
- * referenced columns, so its tables need nothing read. `knownTables` is the
- * list `buildJoinConditions` gets, so the two agree on which table a key
- * points at.
+ * referenced columns, so its tables need nothing read. `knownTables` and
+ * `driver` are what `buildJoinConditions` gets, so the two agree on which
+ * table a key points at.
  */
 export function primaryKeyTargets(
     joined: JoinTable,
     earlier: readonly JoinTable[],
     knownTables: readonly TableName[] = [],
+    driver?: DriverRef,
 ): JoinTable[] {
+    const exactNames = connectionDialect(driver) === 'postgres';
     const targets = new Set<JoinTable>();
     const collect = (source: JoinTable, target: JoinTable): void => {
         for (const key of groupKeys(source.foreignKeys)) {
             if (key.columns.length === 1 && key.columns[0].refColumn === '') {
-                if (references(key, target, knownTables)) targets.add(target);
+                if (references(key, target, knownTables, exactNames)) targets.add(target);
             }
         }
     };
@@ -177,7 +209,8 @@ export function primaryKeyTargets(
  * Tables are qualified the way the query writes them; column names come from
  * metadata and are quoted for the driver's dialect only when they need it.
  * `knownTables` are the tables the connection lists: they tell a key's
- * referenced table from one whose name differs only by case.
+ * referenced table from one whose name differs only by case. On PostgreSQL
+ * the names themselves do (see `references`).
  */
 export function buildJoinConditions(
     joined: JoinTable,
@@ -186,12 +219,13 @@ export function buildJoinConditions(
     knownTables: readonly TableName[] = [],
 ): JoinCondition[] {
     const quote = (name: string): string => quoteIdentifierIfNeeded(name, driver);
+    const exactNames = connectionDialect(driver) === 'postgres';
     const conditions: JoinCondition[] = [];
     const seen = new Set<string>();
 
     const addKeys = (source: JoinTable, target: JoinTable): void => {
         for (const key of groupKeys(source.foreignKeys)) {
-            if (!references(key, target, knownTables)) continue;
+            if (!references(key, target, knownTables, exactNames)) continue;
             const refColumns = referencedColumns(key, target);
             if (!refColumns) continue;
 

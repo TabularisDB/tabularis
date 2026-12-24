@@ -329,6 +329,63 @@ describe('buildJoinConditions', () => {
         });
     });
 
+    // PostgreSQL holds `regions` and `"Regions"`, and `sales` and `"Sales"`,
+    // as different things: a key points at the table and schema it spells,
+    // whether or not the connection lists that table.
+    describe('on PostgreSQL', () => {
+        const postgres = {identifier_quote: '"', sql_dialect: 'postgres'} as DriverCapabilities;
+        const visits = (refTable: string, refSchema: string) =>
+            table('visits', 'v', {
+                schema: 'public',
+                foreignKeys: [fk('fk', 'region_id', refTable, 'id', {ref_schema: refSchema})],
+            });
+        const regions = (name: string, schema: string) => table(name, 'r', {schema});
+
+        it('matches a key only under the schema it spells', () => {
+            expect(
+                conditions(regions('regions', 'Sales'), [visits('regions', 'Sales')], postgres),
+            ).toEqual(['r.id = v.region_id']);
+            expect(
+                conditions(regions('regions', 'sales'), [visits('regions', 'Sales')], postgres),
+            ).toEqual([]);
+        });
+
+        it('matches a key only under the table name it spells', () => {
+            expect(
+                conditions(regions('Regions', 'Sales'), [visits('Regions', 'Sales')], postgres),
+            ).toEqual(['r.id = v.region_id']);
+            // No table is listed as `Regions`: on other dialects that makes the
+            // match ignore case.
+            expect(
+                conditions(regions('regions', 'Sales'), [visits('Regions', 'Sales')], postgres),
+            ).toEqual([]);
+            expect(
+                conditions(regions('regions', 'Sales'), [visits('Regions', 'Sales')], 'sqlite'),
+            ).toEqual(['r.id = v.region_id']);
+        });
+
+        it('needs no primary key of a table the key does not spell', () => {
+            const reviews = table('reviews', 'r', {
+                foreignKeys: [fk('fk', 'customer_id', 'Customers', '')],
+            });
+            const needed = (name: string) =>
+                primaryKeyTargets(reviews, [table(name, 'c')], [], postgres).map((t) => t.name);
+            expect(needed('Customers')).toEqual(['Customers']);
+            expect(needed('customers')).toEqual([]);
+        });
+
+        // A plugin can declare `postgres` for older hosts and a syntax of its own.
+        it('is not assumed of a dialect that only falls back to it', () => {
+            const other = {
+                ...postgres,
+                sql_syntax: {extends: 'generic'},
+            } as DriverCapabilities;
+            expect(
+                conditions(regions('regions', 'sales'), [visits('regions', 'Sales')], other),
+            ).toEqual(['r.id = v.region_id']);
+        });
+    });
+
     describe('the tables whose primary key is needed', () => {
         const names = (joined: JoinTable, earlier: JoinTable[]) =>
             primaryKeyTargets(joined, earlier).map((t) => t.name);

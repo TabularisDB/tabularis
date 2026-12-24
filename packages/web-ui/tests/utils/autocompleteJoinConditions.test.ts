@@ -2,6 +2,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {
     clearAutocompleteCache,
     FOREIGN_KEY_WAIT_MS,
+    getTableColumns,
     registerSqlAutocomplete,
 } from '@/utils/autocomplete';
 import {analyzeSqlContext} from '@/utils/sqlContext';
@@ -252,6 +253,11 @@ interface HarnessOptions {
     /** Answer `get_columns` for these tables only after this many milliseconds. */
     columnDelayMs?: Record<string, number>;
     /**
+     * What `get_columns` does for these tables, call by call, instead of answering
+     * with their columns: `'fail'` rejects, `'malformed'` answers with no list.
+     */
+    columnFaults?: Record<string, Array<'fail' | 'malformed'>>;
+    /**
      * With the default `match` the provider flags every list opened at an empty
      * word as incomplete; `upper` leaves the flag to the rules under test.
      */
@@ -265,6 +271,9 @@ type CompletionResult = {suggestions: Suggestion[]; incomplete?: boolean};
 const createHarness = (options: HarnessOptions = {}) => {
     const foreignKeys = options.foreignKeys ?? FOREIGN_KEYS;
     const calls: Call[] = [];
+    const columnFaults = Object.fromEntries(
+        Object.entries(options.columnFaults ?? {}).map(([table, faults]) => [table, [...faults]]),
+    );
     const client = {
         call: async (command: string, request: {tableName?: string; schema?: string}) => {
             const tableName = request?.tableName ?? '';
@@ -272,6 +281,9 @@ const createHarness = (options: HarnessOptions = {}) => {
             if (command === 'get_columns') {
                 const delay = options.columnDelayMs?.[tableName];
                 if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+                const fault = columnFaults[tableName]?.shift();
+                if (fault === 'fail') throw new Error('Method not found: get_columns');
+                if (fault === 'malformed') return null;
                 return COLUMNS[tableName] ?? [];
             }
             if (command === 'get_foreign_keys') {
@@ -279,13 +291,15 @@ const createHarness = (options: HarnessOptions = {}) => {
                     typeof options.foreignKeyDelayMs === 'object'
                         ? options.foreignKeyDelayMs[tableName]
                         : options.foreignKeyDelayMs;
-                if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-                if (options.failForeignKeys) throw new Error('Method not found: get_foreign_keys');
-                return (
+                // Read when the call is made, as a driver reads the catalog: a
+                // slow answer describes the schema as it was when it was asked.
+                const rows =
                     foreignKeys[`${request?.schema ?? ''}.${tableName}`] ??
                     foreignKeys[tableName] ??
-                    []
-                );
+                    [];
+                if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+                if (options.failForeignKeys) throw new Error('Method not found: get_foreign_keys');
+                return rows;
             }
             return [];
         },
@@ -317,6 +331,7 @@ const createHarness = (options: HarnessOptions = {}) => {
 
     return {
         calls,
+        client,
         foreignKeyCalls: () =>
             calls.filter((c) => c.command === 'get_foreign_keys').map((c) => c.tableName),
         columnCalls: () => calls.filter((c) => c.command === 'get_columns').map((c) => c.tableName),
@@ -936,6 +951,48 @@ describe('join conditions from foreign keys', () => {
                 expect(harness.foreignKeyCalls()).toHaveLength(4);
             });
 
+            // Item 2 of the review of #1906: the test above has no second request
+            // before the old answer lands, so it passes with the identity check
+            // weakened to `foreignKeyLookups.has(cacheKey)`. This one does not.
+            it('does not let an overtaken lookup answer for the one started after the clear', async () => {
+                const foreignKeys = {...FOREIGN_KEYS};
+                const harness = createHarness({
+                    foreignKeys,
+                    foreignKeyDelayMs: 10_000,
+                    keywordCase: 'upper',
+                });
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(first.result).toBeDefined();
+
+                // The key is dropped and the caches are cleared while the driver
+                // is still answering with the key.
+                foreignKeys.orders = [];
+                clearAutocompleteCache('conn1');
+
+                // A second request starts new lookups, a second after the clear.
+                await vi.advanceTimersByTimeAsync(1_000);
+                const second = start(harness);
+                await vi.advanceTimersByTimeAsync(FOREIGN_KEY_WAIT_MS);
+                expect(second.result).toBeDefined();
+                expect(harness.foreignKeyCalls()).toHaveLength(4);
+
+                // The first lookups answer with the dropped key; the new ones are
+                // still running, and theirs is the answer to wait for.
+                await vi.advanceTimersByTimeAsync(8_500);
+                const third = await harness.request(sql);
+                expect(conditions(third.suggestions)).toEqual([]);
+                expect(third.incomplete).toBe(true);
+                expect(harness.foreignKeyCalls()).toHaveLength(4);
+
+                // The new lookups answer: no key, and nothing is read again.
+                await vi.advanceTimersByTimeAsync(2_000);
+                const fourth = await harness.request(sql);
+                expect(conditions(fourth.suggestions)).toEqual([]);
+                expect(fourth.incomplete).toBeUndefined();
+                expect(harness.foreignKeyCalls()).toHaveLength(4);
+            });
+
             it("keeps the answer when another connection's cache is cleared", async () => {
                 const harness = createHarness({foreignKeyDelayMs: 10_000});
                 start(harness);
@@ -1055,6 +1112,158 @@ describe('join conditions from foreign keys', () => {
                 expect(conditions(state.result!.suggestions)).toEqual([]);
                 expect(state.result!.incomplete).toBe(true);
             });
+
+            // Item 3 of the review of #1906: the primary-key read is not shared
+            // between requests, so each keystroke while it runs sends another.
+            it('reads a primary key once while requests keep coming', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({
+                    columnDelayMs: {customers: 10_000},
+                    keywordCase: 'upper',
+                });
+                for (let keystroke = 0; keystroke < 3; keystroke++) {
+                    void harness.request(longJoin);
+                    await vi.advanceTimersByTimeAsync(1_000);
+                }
+                expect(harness.columnCalls().filter((t) => t === 'customers')).toEqual([
+                    'customers',
+                ]);
+            });
+
+            // The same read behind the column list, which is older than #1767
+            // ("Same as the column list on main").
+            it('reads a table of the column list once while requests keep coming', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({columnDelayMs: {orders: 10_000}});
+                for (let keystroke = 0; keystroke < 3; keystroke++) {
+                    void harness.request('SELECT * FROM orders o WHERE ');
+                    await vi.advanceTimersByTimeAsync(1_000);
+                }
+                expect(harness.columnCalls()).toEqual(['orders']);
+            });
+
+            // Not in the review: #1906 lists it under "Not included". A column
+            // read that a cache clear overtook is cached when it answers.
+            it('does not keep the columns of a read that a cache clear overtook', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({
+                    columnDelayMs: {customers: 10_000},
+                    keywordCase: 'upper',
+                });
+                void harness.request(longJoin);
+                await vi.advanceTimersByTimeAsync(1_000);
+
+                // The schema changes while the driver is still answering.
+                clearAutocompleteCache('conn1');
+                await vi.advanceTimersByTimeAsync(10_000);
+
+                // What came back describes the table before the clear: read again.
+                const state: {result?: CompletionResult} = {};
+                void harness.request(longJoin).then((result) => {
+                    state.result = result;
+                });
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(state.result).toBeDefined();
+                expect(harness.columnCalls().filter((t) => t === 'customers')).toHaveLength(2);
+                expect(conditions(state.result!.suggestions)).toEqual([]);
+                expect(state.result!.incomplete).toBe(true);
+            });
+
+            // The gap of item 2 again, for the column reads: the test above has no
+            // request between the clear and the late answer, so it passes with
+            // the check weakened to "a read of this table is running".
+            it('does not let an overtaken column read answer for the one started after the clear', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({
+                    columnDelayMs: {customers: 10_000},
+                    keywordCase: 'upper',
+                });
+                const customerReads = () =>
+                    harness.columnCalls().filter((t) => t === 'customers').length;
+                void harness.request(longJoin);
+                await vi.advanceTimersByTimeAsync(1_000);
+
+                // The schema changes, and a second request reads `customers` again.
+                clearAutocompleteCache('conn1');
+                await vi.advanceTimersByTimeAsync(1_000);
+                void harness.request(longJoin);
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(customerReads()).toBe(2);
+
+                // The first read answers; the second is still running, and its
+                // answer is the one to wait for.
+                await vi.advanceTimersByTimeAsync(7_500);
+                const state: {result?: CompletionResult} = {};
+                void harness.request(longJoin).then((result) => {
+                    state.result = result;
+                });
+                await vi.advanceTimersByTimeAsync(500);
+                expect(state.result).toBeDefined();
+                expect(conditions(state.result!.suggestions)).toEqual([]);
+                expect(state.result!.incomplete).toBe(true);
+                expect(customerReads()).toBe(2);
+
+                // The second read answers: the key is known and nothing is read again.
+                await vi.advanceTimersByTimeAsync(2_000);
+                const last = await harness.request(longJoin);
+                expect(conditions(last.suggestions)).toEqual(['r.customer_id = c.id']);
+                expect(customerReads()).toBe(2);
+            });
+
+            // A read that gave no columns is not kept, running or cached.
+            it.each(['fail', 'malformed'] as const)(
+                'reads again after a read that ended in "%s"',
+                async (fault) => {
+                    const harness = createHarness({
+                        columnFaults: {customers: [fault]},
+                        keywordCase: 'upper',
+                    });
+                    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+                    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+                    const first = await harness.request(longJoin);
+                    expect(conditions(first.suggestions)).toEqual([]);
+
+                    const second = await harness.request(longJoin);
+                    expect(conditions(second.suggestions)).toEqual(['r.customer_id = c.id']);
+                    expect(harness.columnCalls().filter((t) => t === 'customers')).toHaveLength(2);
+                },
+            );
+
+            // SQL diagnostics read columns with a maximum age, so that an error
+            // never rests on columns from before a DDL statement.
+            it('shares a running read only with a caller it is recent enough for', async () => {
+                vi.useFakeTimers();
+                const harness = createHarness({columnDelayMs: {customers: 10_000}});
+                const read = (maxAgeMs?: number) =>
+                    getTableColumns(
+                        harness.client,
+                        'conn1',
+                        'customers',
+                        undefined,
+                        undefined,
+                        maxAgeMs,
+                    );
+
+                const first = read();
+                await vi.advanceTimersByTimeAsync(6_000);
+                // That read began 6 s ago: too old for a caller that accepts 5 s.
+                const second = read(5_000);
+                expect(harness.columnCalls()).toHaveLength(2);
+
+                // The newer read is shared, with and without a maximum age.
+                await vi.advanceTimersByTimeAsync(1_000);
+                const third = read(5_000);
+                const fourth = read();
+                expect(harness.columnCalls()).toHaveLength(2);
+
+                await vi.advanceTimersByTimeAsync(20_000);
+                const answers = await Promise.all([first, second, third, fourth]);
+                expect(answers.map((columns) => columns.length)).toEqual([2, 2, 2, 2]);
+                // An answer was kept: a later caller reads nothing.
+                await read();
+                expect(harness.columnCalls()).toHaveLength(2);
+            });
         });
 
         describe('across schemas', () => {
@@ -1125,6 +1334,520 @@ describe('join conditions from foreign keys', () => {
                         .map((c) => `${c.schema}.${c.tableName}`)
                         .sort(),
                 ).toEqual(['billing.invoices', 'public.customers']);
+            });
+        });
+
+        // Promised in #1906: PostgreSQL schemas `"Sales"` and `sales`, each with a
+        // table `regions`, and a key from `public.visits` to the quoted one. The
+        // connection gives completion the tables of the active schema only, as
+        // the app does (`useSqlAutocompleteRegistration`).
+        describe('schemas that differ only by case', () => {
+            const options: HarnessOptions = {
+                tables: [{name: 'visits', schema: 'public'}],
+                driver: pluginCapabilities({schemas: true, sql_dialect: 'postgres'}),
+                schema: 'public',
+                foreignKeys: {
+                    'public.visits': [
+                        {
+                            name: 'fk_visits_region',
+                            column_name: 'region_id',
+                            ref_table: 'regions',
+                            ref_column: 'id',
+                            ref_schema: 'Sales',
+                            seq_in_fk: 1,
+                        },
+                    ],
+                },
+            };
+
+            it('offers the key for the table in the schema it references', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM visits v JOIN "Sales".regions r ON ',
+                    options,
+                );
+                expect(conditions(suggestions)).toEqual(['r.id = v.region_id']);
+            });
+
+            it('offers none for the table of the other schema', async () => {
+                // `sales.regions` has no column `id`: PostgreSQL rejects the condition.
+                const suggestions = await complete(
+                    'SELECT * FROM visits v JOIN sales.regions r ON ',
+                    options,
+                );
+                expect(conditions(suggestions)).toEqual([]);
+            });
+        });
+
+        // The same pair from the other side: the active schema is `"Sales"`,
+        // and the query names `sales.regions`, which PostgreSQL reads as the
+        // table of the other schema.
+        describe('a schema that differs only by case from the loaded one', () => {
+            const options: HarnessOptions = {
+                tables: [
+                    {name: 'regions', schema: 'Sales'},
+                    {name: 'visits', schema: 'Sales'},
+                ],
+                driver: pluginCapabilities({schemas: true, sql_dialect: 'postgres'}),
+                schema: 'Sales',
+                foreignKeys: {
+                    'Sales.visits': [
+                        {
+                            name: 'fk_visits_region',
+                            column_name: 'region_id',
+                            ref_table: 'regions',
+                            ref_column: 'id',
+                            ref_schema: 'Sales',
+                            seq_in_fk: 1,
+                        },
+                    ],
+                },
+            };
+            const reads = (harness: ReturnType<typeof createHarness>, command: string) =>
+                harness.calls
+                    .filter((c) => c.command === command)
+                    .map((c) => `${c.schema}.${c.tableName}`)
+                    .sort();
+
+            it('offers the key for the loaded table under its own name', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM visits v JOIN "Sales".regions r ON ',
+                    options,
+                );
+                expect(conditions(suggestions)).toEqual(['r.id = v.region_id']);
+            });
+
+            it('offers none for the table the lowercase name means', async () => {
+                const harness = createHarness(options);
+                const suggestions = await harness.complete(
+                    'SELECT * FROM visits v JOIN sales.regions r ON ',
+                );
+                expect(conditions(suggestions)).toEqual([]);
+                expect(reads(harness, 'get_foreign_keys')).toEqual([
+                    'Sales.visits',
+                    'sales.regions',
+                ]);
+            });
+
+            it('reads the columns of the table the name means', async () => {
+                const harness = createHarness(options);
+                await harness.complete('SELECT * FROM sales.regions r WHERE ');
+                expect(reads(harness, 'get_columns')).toEqual(['sales.regions']);
+            });
+
+            it('reads them after `schema.table.`, and lists no table after `schema.`', async () => {
+                const harness = createHarness(options);
+                await harness.complete('SELECT sales.regions.');
+                expect(reads(harness, 'get_columns')).toEqual(['sales.regions']);
+
+                const tables = await complete('SELECT * FROM sales.', options);
+                expect(tables.filter((s) => s.kind === KIND.Class)).toEqual([]);
+                const loaded = await complete('SELECT * FROM "Sales".', options);
+                expect(loaded.filter((s) => s.kind === KIND.Class).map((s) => s.label)).toEqual([
+                    'regions',
+                    'visits',
+                ]);
+            });
+
+            // Two tables of a schema that is not loaded: only the key's own
+            // spelling tells them apart.
+            it('offers none for a table of another schema that differs by case', async () => {
+                const other: HarnessOptions = {
+                    ...options,
+                    tables: [{name: 'visits', schema: 'public'}],
+                    schema: 'public',
+                    foreignKeys: {
+                        'public.visits': [
+                            {
+                                name: 'fk_visits_region',
+                                column_name: 'region_id',
+                                ref_table: 'Regions',
+                                ref_column: 'id',
+                                ref_schema: 'Sales',
+                                seq_in_fk: 1,
+                            },
+                        ],
+                    },
+                };
+                expect(
+                    conditions(
+                        await complete('SELECT * FROM visits v JOIN "Sales".regions r ON ', other),
+                    ),
+                ).toEqual([]);
+                expect(
+                    conditions(
+                        await complete(
+                            'SELECT * FROM visits v JOIN "Sales"."Regions" r ON ',
+                            other,
+                        ),
+                    ),
+                ).toEqual(['r.id = v.region_id']);
+            });
+        });
+
+        // PostgreSQL reads an unquoted name in lower case, whatever is loaded:
+        // with only `"Users"` there, `Users` and `users` name a table that does
+        // not exist, and the statement fails on it. Completion asks the driver
+        // for the name PostgreSQL reads and offers nothing of `"Users"`.
+        describe('a PostgreSQL name whose only loaded match differs by case', () => {
+            const options: HarnessOptions = {
+                tables: [
+                    {name: 'Users', schema: 'public'},
+                    {name: 'orders', schema: 'public'},
+                ],
+                driver: pluginCapabilities({schemas: true, sql_dialect: 'postgres'}),
+                schema: 'public',
+                foreignKeys: {
+                    'public.orders': [
+                        {
+                            name: 'fk_orders_user',
+                            column_name: 'user_id',
+                            ref_table: 'Users',
+                            ref_column: 'id',
+                            ref_schema: 'public',
+                            seq_in_fk: 1,
+                        },
+                    ],
+                },
+            };
+            const columnReads = async (sql: string, harnessOptions = options) => {
+                // Each read is asked of the driver, not of an earlier statement's cache.
+                clearAutocompleteCache();
+                const harness = createHarness(harnessOptions);
+                await harness.complete(sql);
+                return harness.calls
+                    .filter((c) => c.command === 'get_columns')
+                    .map((c) => `${c.schema}.${c.tableName}`);
+            };
+
+            it.each(['Users', 'users'])('reads the columns of `users` for %s', async (written) => {
+                expect(await columnReads(`SELECT * FROM ${written} u WHERE `)).toEqual([
+                    'public.users',
+                ]);
+            });
+
+            it('reads them after its alias and after its name, too', async () => {
+                expect(await columnReads('SELECT * FROM Users u WHERE u.')).toEqual([
+                    'public.users',
+                ]);
+                expect(await columnReads('SELECT * FROM orders o WHERE Users.')).toContain(
+                    'public.users',
+                );
+            });
+
+            it('offers no condition for it', async () => {
+                expect(
+                    conditions(await complete('SELECT * FROM orders o JOIN Users u ON ', options)),
+                ).toEqual([]);
+            });
+
+            it('reads the quoted name as the loaded table', async () => {
+                expect(await columnReads('SELECT * FROM "Users" u WHERE ')).toEqual([
+                    'public.Users',
+                ]);
+                expect(await columnReads('SELECT * FROM "Users" u WHERE u.')).toEqual([
+                    'public.Users',
+                ]);
+                expect(
+                    conditions(
+                        await complete('SELECT * FROM orders o JOIN "Users" u ON ', options),
+                    ),
+                ).toEqual(['u.id = o.user_id']);
+            });
+
+            it('does the same with the bare `postgres` driver id', async () => {
+                expect(
+                    await columnReads('SELECT * FROM Users u WHERE ', {
+                        ...options,
+                        driver: 'postgres',
+                    }),
+                ).toEqual(['public.users']);
+            });
+        });
+
+        // Only PostgreSQL and MySQL change. Every other dialect, and a
+        // connection whose dialect completion cannot tell, keeps finding a
+        // table that is written in another case, under the lowercase name the
+        // parser has always given an unquoted one.
+        describe.each([
+            ['SQLite', 'sqlite' as Driver],
+            ['Oracle', pluginCapabilities({schemas: true, sql_dialect: 'oracle'})],
+            ['SQL Server', pluginCapabilities({schemas: true, sql_dialect: 'mssql'})],
+            ['a generic dialect', pluginCapabilities({schemas: true, sql_dialect: 'generic'})],
+            ['capabilities with no dialect', pluginCapabilities({schemas: true})],
+            ['the bare `postgresql` plugin id', 'postgresql' as Driver],
+            ['no driver', null],
+        ])('a name that differs only by case, on %s', (_dialect, driver) => {
+            const options: HarnessOptions = {
+                tables: [
+                    {name: 'Users', schema: 'public'},
+                    {name: 'orders', schema: 'public'},
+                ],
+                driver,
+                schema: 'public',
+                foreignKeys: {
+                    'public.orders': [
+                        {
+                            name: 'fk_orders_user',
+                            column_name: 'user_id',
+                            ref_table: 'Users',
+                            ref_column: 'id',
+                            seq_in_fk: 1,
+                        },
+                    ],
+                },
+            };
+
+            it('still resolves to the loaded table', async () => {
+                const harness = createHarness(options);
+                const suggestions = await harness.complete(
+                    'SELECT * FROM orders o JOIN users u ON ',
+                );
+                // One condition, quoted as the dialect needs (Oracle quotes `id`).
+                expect(conditions(suggestions)).toHaveLength(1);
+                expect(harness.columnCalls().sort()).toEqual(['Users', 'orders']);
+            });
+
+            it('still asks for a table outside the list in lower case', async () => {
+                const harness = createHarness(options);
+                await harness.complete('SELECT * FROM archive.Events e WHERE ');
+                expect(harness.calls.filter((c) => c.command === 'get_columns')).toEqual([
+                    {command: 'get_columns', tableName: 'events', schema: 'archive'},
+                ]);
+            });
+        });
+
+        // Promised in #1906: MySQL with case-sensitive table names holds
+        // `Clients` and `clients` as two tables, and reads an unquoted name as
+        // it is written. The app registers the provider with the connection's
+        // capabilities; a bare driver id is what a caller without them passes.
+        describe.each([
+            ['the driver id', 'mysql' as Driver],
+            ['capabilities', pluginCapabilities({sql_dialect: 'mysql', identifier_quote: '`'})],
+        ])('unquoted MySQL names that differ only by case, with %s', (_how, driver) => {
+            const key = (table: string, column: string): ForeignKey[] => [
+                {
+                    name: 'fk_client',
+                    column_name: 'client_id',
+                    ref_table: table,
+                    ref_column: column,
+                    seq_in_fk: 1,
+                },
+            ];
+            const options: HarnessOptions = {
+                tables: [{name: 'clients'}, {name: 'Clients'}, {name: 'deals'}, {name: 'leads'}],
+                driver,
+                foreignKeys: {deals: key('Clients', 'id'), leads: key('clients', 'other_id')},
+            };
+            const columnReads = async (sql: string, harnessOptions = options) => {
+                // Each read is asked of the driver, not of an earlier statement's cache.
+                clearAutocompleteCache();
+                const harness = createHarness(harnessOptions);
+                await harness.complete(sql);
+                return harness.calls
+                    .filter((c) => c.command === 'get_columns')
+                    .map((c) => (c.schema ? `${c.schema}.${c.tableName}` : c.tableName));
+            };
+
+            it('reads a quoted name and a lowercase one as written', async () => {
+                expect(
+                    conditions(
+                        await complete('SELECT * FROM deals d JOIN `Clients` c ON ', options),
+                    ),
+                ).toEqual(['c.id = d.client_id']);
+                expect(
+                    conditions(await complete('SELECT * FROM leads l JOIN clients c ON ', options)),
+                ).toEqual(['c.other_id = l.client_id']);
+            });
+
+            it('offers the key of the table an unquoted capitalised name means', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM deals d JOIN Clients c ON ',
+                    options,
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = d.client_id']);
+            });
+
+            it('offers no key of the other table for it', async () => {
+                // `Clients` has no column `other_id`: MySQL rejects the condition.
+                const suggestions = await complete(
+                    'SELECT * FROM leads l JOIN Clients c ON ',
+                    options,
+                );
+                expect(conditions(suggestions)).toEqual([]);
+            });
+
+            it('reads the columns of the table the name means', async () => {
+                expect(await columnReads('SELECT * FROM Clients c WHERE ')).toEqual(['Clients']);
+            });
+
+            it('reads them after its alias and after its name, too', async () => {
+                expect(await columnReads('SELECT * FROM Clients c WHERE c.')).toEqual(['Clients']);
+                expect(await columnReads('SELECT * FROM deals d WHERE Clients.')).toEqual([
+                    'Clients',
+                ]);
+            });
+
+            it('asks for a table outside the list by the name as written', async () => {
+                expect(await columnReads('SELECT * FROM archive.Clients c WHERE ')).toEqual([
+                    'archive.Clients',
+                ]);
+            });
+
+            it('prefers the database spelled as written', async () => {
+                const databases: HarnessOptions = {
+                    ...options,
+                    tables: [
+                        {name: 'clients', schema: 'shop'},
+                        {name: 'clients', schema: 'Shop'},
+                    ],
+                };
+                expect(await columnReads('SELECT * FROM Shop.clients c WHERE ', databases)).toEqual(
+                    ['Shop.clients'],
+                );
+            });
+
+            // `Orders` and `orders` are one table where the server ignores case:
+            // it takes one of the column list's five reads, not two.
+            it('reads a table named in two cases once', async () => {
+                expect(
+                    (
+                        await columnReads(
+                            'SELECT * FROM Orders a JOIN orders b ON b.id = a.id ' +
+                                'JOIN customers c ON c.id = a.id JOIN shipments s ON s.id = a.id ' +
+                                'JOIN accounts x ON x.id = a.id JOIN employees e ON e.id = a.id ' +
+                                'WHERE ',
+                            {...options, tables: TABLES},
+                        )
+                    ).sort(),
+                ).toEqual(['accounts', 'customers', 'employees', 'orders', 'shipments']);
+            });
+
+            // On macOS and Windows MySQL compares table names without case, and
+            // completion cannot tell which server it talks to.
+            it('still finds a table that is only written in another case', async () => {
+                const one: HarnessOptions = {...options, tables: [{name: 'Clients'}]};
+                expect(await columnReads('SELECT * FROM clients c WHERE ', one)).toEqual([
+                    'Clients',
+                ]);
+                expect(
+                    conditions(await complete('SELECT * FROM deals d JOIN clients c ON ', one)),
+                ).toEqual(['c.id = d.client_id']);
+            });
+        });
+
+        // A plugin may declare `sql_dialect: "mysql"` for older hosts and a
+        // syntax of its own (the plugin guide's BigQuery example): it is not
+        // MySQL, and keeps the reading every other dialect has.
+        it('leaves a dialect that only falls back to MySQL as it was', async () => {
+            const harness = createHarness({
+                tables: [{name: 'clients'}, {name: 'Clients'}],
+                driver: pluginCapabilities({
+                    sql_dialect: 'mysql',
+                    sql_syntax: {extends: 'generic'},
+                }),
+            });
+            await harness.complete('SELECT * FROM Clients c WHERE ');
+            expect(harness.columnCalls().sort()).toEqual(['Clients', 'clients']);
+        });
+
+        // Not from the review of #1906. In `FROM invoices i, orders o JOIN
+        // customers c ON` PostgreSQL and MySQL join `o` to `c` first: a comma
+        // binds looser than JOIN there, and the ON cannot name `i`. Both reject
+        // `c.id = i.customer_id`. SQLite and GoogleSQL read the list left to
+        // right and run it.
+        describe('a table that a comma separates from the join', () => {
+            const sql = 'SELECT * FROM invoices i, orders o JOIN customers c ON ';
+            const postgres = pluginCapabilities({sql_dialect: 'postgres'});
+
+            it.each([
+                ['PostgreSQL', postgres],
+                ['the `postgres` driver id', 'postgres' as Driver],
+                ['MySQL', pluginCapabilities({sql_dialect: 'mysql', identifier_quote: '`'})],
+                ['the `mysql` driver id', 'mysql' as Driver],
+            ])('is not offered a condition on %s', async (_dialect, driver) => {
+                expect(conditions(await complete(sql, {driver}))).toEqual(['c.id = o.customer_id']);
+            });
+
+            // Engines that were not run keep what they have, and so does a
+            // connection whose dialect cannot be told.
+            it.each([
+                ['SQLite', 'sqlite' as Driver],
+                ['SQL Server', pluginCapabilities({sql_dialect: 'mssql'})],
+                ['Oracle', pluginCapabilities({sql_dialect: 'oracle'})],
+                ['a generic dialect', pluginCapabilities({sql_dialect: 'generic'})],
+                [
+                    'a dialect that only falls back to MySQL',
+                    pluginCapabilities({sql_dialect: 'mysql', sql_syntax: {extends: 'generic'}}),
+                ],
+                ['capabilities with no dialect', pluginCapabilities({})],
+                ['the bare `postgresql` plugin id', 'postgresql' as Driver],
+                ['no driver', null],
+            ])('still is on %s', async (_dialect, driver) => {
+                // Two conditions, each quoted as the dialect needs.
+                const offered = conditions(await complete(sql, {driver}));
+                expect(offered).toHaveLength(2);
+                expect(offered[0]).toMatch(/\bi\b/);
+                expect(offered[1]).toMatch(/\bo\b/);
+            });
+
+            it('keeps every table joined after the comma', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM invoices i, orders o ' +
+                        'JOIN order_items x ON x.order_id = o.id JOIN customers c ON ',
+                    {driver: postgres},
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+            });
+
+            it('reads a comma that follows a condition', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM orders o JOIN order_items x ON x.order_id = o.id, ' +
+                        'invoices i JOIN customers c ON ',
+                    {driver: postgres},
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = i.customer_id']);
+            });
+
+            it('reads a comma with no space after it', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM invoices i,orders o JOIN customers c ON ',
+                    {driver: postgres},
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+            });
+
+            // The FROM of `IS [NOT] DISTINCT FROM` does not start a FROM list:
+            // the comma before it still separates `i` from the join.
+            it.each(['IS DISTINCT FROM', 'IS NOT DISTINCT FROM'])(
+                'reads the comma before a condition written with %s',
+                async (operator) => {
+                    const suggestions = await complete(
+                        'SELECT * FROM invoices i, orders o ' +
+                            `JOIN order_items x ON x.order_id ${operator} o.id JOIN customers c ON `,
+                        {driver: postgres},
+                    );
+                    expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+                },
+            );
+
+            // Nor does the FROM of PostgreSQL's `ROWS FROM (...)`, a list item.
+            it('reads the comma before a ROWS FROM item', async () => {
+                const suggestions = await complete(
+                    'SELECT * FROM invoices i, ROWS FROM (generate_series(1, 2)) AS r (n) ' +
+                        'JOIN orders o ON o.id = r.n JOIN customers c ON ',
+                    {driver: postgres},
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+            });
+
+            it('leaves the commas of a select list and of parentheses alone', async () => {
+                const withCommas =
+                    'SELECT o.id, c.name FROM invoices i ' +
+                    'JOIN orders o ON o.id IN (1, 2) JOIN customers c ON ';
+                expect(conditions(await complete(withCommas, {driver: postgres}))).toEqual([
+                    'c.id = i.customer_id',
+                    'c.id = o.customer_id',
+                ]);
             });
         });
     });

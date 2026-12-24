@@ -6,6 +6,7 @@ import type {ForeignKey} from '@/types/schema';
 import {getQuoteChar, quoteIdentifier, quoteIdentifierIfNeeded} from './identifiers';
 import {
     buildJoinConditions,
+    connectionDialect,
     joinedQualifierAtEmptyOn,
     primaryKeyTargets,
     type JoinCondition,
@@ -18,8 +19,13 @@ import {
     getKeywordRelevance,
     getSuggestionKinds,
 } from './sqlContext';
-import {maskNestedSqlBodies, maskOutsideLastQueryBlock, parseDerivedTables} from './derivedTables';
-import {dialectOptions, type QuoteRule} from './sqlSplitter';
+import {
+    maskBeforeLastFromComma,
+    maskNestedSqlBodies,
+    maskOutsideLastQueryBlock,
+    parseDerivedTables,
+} from './derivedTables';
+import {dialectOptions, type Dialect, type QuoteRule} from './sqlSplitter';
 import {resolveSqlSyntax, syntaxKeywords} from './sqlSyntax';
 import {
     loadSqlSnippets,
@@ -96,6 +102,16 @@ const MAX_PARALLEL_FETCHES = 5;
 export const FOREIGN_KEY_WAIT_MS = 150;
 const columnsCache = new Map<string, CachedColumns>();
 const foreignKeysCache = new Map<string, CachedForeignKeys>();
+
+/** A table's columns still being read, and when the read began. */
+interface ColumnLookup {
+    rows: Promise<CachedColumns['data']>;
+    startedAt: number;
+}
+
+// The column reads still running, keyed like the cache, so that a table is
+// read once at a time however many requests ask for it.
+const columnLookups = new Map<string, ColumnLookup>();
 
 /** A table's foreign keys, cached or still being read, and when the read began. */
 interface ForeignKeyLookup {
@@ -191,6 +207,43 @@ const tableCacheKey = (
     return schema ? `${scope}:${schema}:${tableName}` : `${scope}:${tableName}`;
 };
 
+/**
+ * One `get_columns` call: the columns, or `null` when the call failed or did
+ * not answer with a list. Such an answer is not kept: the table is read again
+ * on the next request.
+ */
+const fetchColumns = async (
+    client: TypedCommandCaller,
+    connectionId: string,
+    tableName: string,
+    schema?: string | null,
+    database?: string | null,
+): Promise<CachedColumns['data'] | null> => {
+    try {
+        const cols = await client.call('get_columns', {
+            connectionId,
+            tableName,
+            ...(schema ? {schema} : {}),
+            ...(database ? {database} : {}),
+        });
+
+        if (!Array.isArray(cols)) {
+            console.warn(`get_columns returned non-array for table ${tableName}`, cols);
+            return null;
+        }
+
+        // Store only essential data (no kind, insertText duplicates)
+        return cols.map((c) => ({
+            label: c.name,
+            detail: c.data_type,
+            ...(c.is_pk ? {isPk: true} : {}),
+        }));
+    } catch (e) {
+        console.error(`Failed to fetch columns for autocomplete: ${tableName}`, e);
+        return null;
+    }
+};
+
 export const getTableColumns = async (
     client: TypedCommandCaller,
     connectionId: string,
@@ -210,40 +263,37 @@ export const getTableColumns = async (
         return cached.data;
     }
 
-    try {
-        const cols = await client.call('get_columns', {
-            connectionId,
-            tableName,
-            ...(schema ? {schema} : {}),
-            ...(database ? {database} : {}),
-        });
-
-        if (!Array.isArray(cols)) {
-            console.warn(`get_columns returned non-array for table ${tableName}`, cols);
-            return [];
-        }
-
-        // Store only essential data (no kind, insertText duplicates)
-        const simpleCols = cols.map((c) => ({
-            label: c.name,
-            detail: c.data_type,
-            ...(c.is_pk ? {isPk: true} : {}),
-        }));
-
-        // Cache with a short TTL for empty results (structurally empty table/view) so we
-        // don't re-issue get_columns on every trigger. Errors are not cached — they remain
-        // transient and will retry on the next trigger.
-        columnsCache.set(cacheKey, {
-            data: simpleCols,
-            timestamp: Date.now(),
-            ttl: simpleCols.length > 0 ? CACHE_TTL : NEGATIVE_CACHE_TTL,
-        });
-        cleanupCache(columnsCache);
-        return simpleCols;
-    } catch (e) {
-        console.error(`Failed to fetch columns for autocomplete: ${tableName}`, e);
-        return [];
+    // A read that is already out for the table is shared, unless it began
+    // before what the caller accepts as fresh.
+    const running = columnLookups.get(cacheKey);
+    if (running && Date.now() - running.startedAt < (maxAgeMs ?? Infinity)) {
+        return running.rows;
     }
+
+    const lookup: ColumnLookup = {
+        startedAt: Date.now(),
+        rows: fetchColumns(client, connectionId, tableName, schema, database).then((columns) => {
+            // A cache clear, or a newer read, has forgotten this one while the
+            // driver was answering: what came back may describe the schema
+            // before it, and is given to those who waited for it only.
+            if (columnLookups.get(cacheKey) !== lookup) return columns ?? [];
+            columnLookups.delete(cacheKey);
+            if (!columns) return [];
+
+            // Cache with a short TTL for empty results (structurally empty table/view) so we
+            // don't re-issue get_columns on every trigger. Errors are not cached — they remain
+            // transient and will retry on the next trigger.
+            columnsCache.set(cacheKey, {
+                data: columns,
+                timestamp: Date.now(),
+                ttl: columns.length > 0 ? CACHE_TTL : NEGATIVE_CACHE_TTL,
+            });
+            cleanupCache(columnsCache);
+            return columns;
+        }),
+    };
+    columnLookups.set(cacheKey, lookup);
+    return lookup.rows;
 };
 
 /**
@@ -324,10 +374,10 @@ const withinWait = <T>(pending: Promise<T>, startedAt: number): Promise<T | null
 };
 
 // Clear cache for a specific connection (call on disconnect, and when its
-// schema changed). Lookups still running are forgotten with it, so that their
-// answer is not cached afterwards.
+// schema changed). Reads and lookups still running are forgotten with it, so
+// that their answer is not cached afterwards.
 export const clearAutocompleteCache = (connectionId?: string) => {
-    for (const cache of [columnsCache, foreignKeysCache, foreignKeyLookups]) {
+    for (const cache of [columnsCache, columnLookups, foreignKeysCache, foreignKeyLookups]) {
         if (connectionId) {
             const keysToDelete = Array.from(cache.keys()).filter((key) =>
                 key.startsWith(`${connectionId}:`),
@@ -407,6 +457,67 @@ export function findOpenIdentifierQuote(
     return open;
 }
 
+/**
+ * How a table or schema name of the query is matched against the names the
+ * connection lists:
+ *
+ * - `exact` (PostgreSQL): only the name as PostgreSQL reads it, lowercased
+ *   when unquoted and as written when quoted. `"Users"` is not `users`, and a
+ *   name with no such table is one the connection does not list.
+ * - `exact-first` (MySQL): an unquoted name is read as written, and where the
+ *   file system tells `Clients` from `clients` they are two tables, so the one
+ *   spelled as written is meant. One that differs only by case is still
+ *   found: completion cannot tell which kind of server it talks to.
+ * - `any-case` (every other dialect, and one that cannot be told): the
+ *   lowercase reading and the match that ignores case, as they were.
+ */
+type NameMatch = 'exact' | 'exact-first' | 'any-case';
+
+const nameMatchFor = (dialect: Dialect | undefined): NameMatch =>
+    dialect === 'postgres' ? 'exact' : dialect === 'mysql' ? 'exact-first' : 'any-case';
+
+const namesMatch = (a: string, b: string, match: NameMatch): boolean =>
+    match === 'exact' ? a === b : a.toLowerCase() === b.toLowerCase();
+
+/**
+ * The tables among `tables` that `name` can mean, within `schema` when the
+ * query gives one, both as the dialect reads them (see `NameMatch`).
+ */
+const tablesNamed = (
+    tables: TableInfo[],
+    name: string,
+    schema: string | null | undefined,
+    match: NameMatch,
+    schemaMatch: NameMatch = match,
+): TableInfo[] => {
+    let found = tables.filter(
+        (t) =>
+            namesMatch(t.name, name, match) &&
+            (!schema || (t.schema != null && namesMatch(t.schema, schema, schemaMatch))),
+    );
+    if (match === 'exact-first') {
+        const exact = found.filter((t) => t.name === name);
+        if (exact.length > 0) found = exact;
+    }
+    if (schema && schemaMatch === 'exact-first') {
+        const exact = found.filter((t) => t.schema === schema);
+        if (exact.length > 0) found = exact;
+    }
+    return found;
+};
+
+/** The tables of `namespace` (a schema or database), read the same way. */
+const tablesInNamespace = (
+    tables: TableInfo[],
+    namespace: string,
+    match: NameMatch,
+): TableInfo[] => {
+    const found = tables.filter((t) => t.schema != null && namesMatch(t.schema, namespace, match));
+    if (match !== 'exact-first') return found;
+    const exact = found.filter((t) => t.schema === namespace);
+    return exact.length > 0 ? exact : found;
+};
+
 interface JoinOperand {
     table: TableInfo;
     /** How the query refers to the table: its alias or its name, as written. */
@@ -425,7 +536,8 @@ const findJoinOperands = (
     statementStart: number,
     isVirtualTable: (name: string) => boolean,
     tables: TableInfo[],
-    defaultSchema?: string | null,
+    defaultSchema: string | null | undefined,
+    dialect: Dialect | undefined,
 ): JoinOperand[] | null => {
     // A condition can only name tables of the FROM list this join belongs to.
     // A comment, a string literal, an earlier UNION branch and the target of
@@ -435,7 +547,16 @@ const findJoinOperands = (
     const joinedQualifier = joinedQualifierAtEmptyOn(block);
     if (!joinedQualifier) return null;
 
-    const refs = parseTablesFromQuery(maskNestedSqlBodies(block), {fromListOnly: true});
+    // PostgreSQL and MySQL bind JOIN tighter than a comma: in
+    // `FROM a, b JOIN c ON` the condition cannot name `a`, and both reject one
+    // that does. SQLite and GoogleSQL read the list left to right and accept
+    // it, so every other dialect keeps the whole list.
+    const fromList =
+        dialect === 'postgres' || dialect === 'mysql' ? maskBeforeLastFromComma(block) : block;
+    const refs = parseTablesFromQuery(maskNestedSqlBodies(fromList), {
+        fromListOnly: true,
+        keepUnquotedCase: dialect === 'mysql',
+    });
     const physical = Array.from(refs?.entries() ?? []).filter(
         ([, ref]) => !isVirtualTable(ref.name),
     );
@@ -444,16 +565,18 @@ const findJoinOperands = (
     if (!joined || earlier.length === 0) return null;
 
     const resolveTable = (ref: ParsedTableRef): TableInfo => {
-        const named = tables.filter(
-            (t) =>
-                t.name.toLowerCase() === ref.name.toLowerCase() &&
-                (!ref.schema || t.schema?.toLowerCase() === ref.schema.toLowerCase()),
+        // Names that differ only by case can be two tables. For the table of
+        // a join the one named exactly as the query was read has been the one
+        // meant on every dialect, with the match that ignores case behind it;
+        // PostgreSQL and MySQL read the schema that way too (see `NameMatch`).
+        const match = nameMatchFor(dialect);
+        const candidates = tablesNamed(
+            tables,
+            ref.name,
+            ref.schema,
+            match === 'any-case' ? 'exact-first' : match,
+            match,
         );
-        // Names that differ only by case can be two tables (PostgreSQL's
-        // `orders` and `"Orders"`). The parsed name is lowercased unless it was
-        // quoted, so a table with exactly that name is the one the query means.
-        const exact = named.filter((t) => t.name === ref.name);
-        const candidates = exact.length > 0 ? exact : named;
         // An unqualified name can be loaded from several schemas or databases;
         // the query itself resolves it in the default one.
         return (
@@ -491,6 +614,15 @@ export const registerSqlAutocomplete = (
         SQL_KEYWORDS,
         resolveSqlSyntax(typeof driver === 'object' ? driver : null),
     );
+    // How this connection's dialect reads and matches table names.
+    const dialect = connectionDialect(driver);
+    const nameMatch = nameMatchFor(dialect);
+    const keepUnquotedCase = dialect === 'mysql';
+    const readUnquoted = (name: string): string => (keepUnquotedCase ? name : name.toLowerCase());
+    const parseTables = (sql: string) =>
+        keepUnquotedCase
+            ? parseTablesFromQuery(sql, {keepUnquotedCase})
+            : parseTablesFromQuery(sql);
     const provider = monaco.languages.registerCompletionItemProvider('sql', {
         triggerCharacters: ['.', ' '],
         provideCompletionItems: async (
@@ -651,12 +783,12 @@ export const registerSqlAutocomplete = (
             const cursorOffset = Math.min(sourceText.length, model.getOffsetAt(position));
             const derivedTables = parseDerivedTables(sourceText, cursorOffset);
             const derivedByName = new Map(derivedTables.map((t) => [t.name.toLowerCase(), t]));
-            const outerAliases = parseTablesFromQuery(maskNestedSqlBodies(currentStatement));
+            const outerAliases = parseTables(maskNestedSqlBodies(currentStatement));
             let scopedAliases = outerAliases;
             if (sqlContext.statementStart > 0) {
                 const fullText = model.getValue();
                 const scopeEnd = findStatementScopeEnd(fullText, fullTextUntilPosition.length);
-                scopedAliases = parseTablesFromQuery(
+                scopedAliases = parseTables(
                     maskNestedSqlBodies(fullText.slice(sqlContext.statementStart, scopeEnd)),
                 );
             }
@@ -698,11 +830,11 @@ export const registerSqlAutocomplete = (
                 // namespace may itself be quoted (`` `my-db`.glo ``); only the table part
                 // is inserted, quoted on its own.
                 if ((simpleDotMatch || quotedDotMatch) && suggestionKinds.tables) {
-                    const namespace = (simpleDotMatch?.[1] ?? quotedAlias).toLowerCase();
+                    const namespace = simpleDotMatch
+                        ? readUnquoted(simpleDotMatch[1])
+                        : quotedAlias;
                     const partialTable = simpleDotMatch?.[2] ?? quotedDotMatch?.[4] ?? '';
-                    const namespaceTables = tables.filter(
-                        (table) => table.schema?.toLowerCase() === namespace,
-                    );
+                    const namespaceTables = tablesInNamespace(tables, namespace, nameMatch);
 
                     if (namespaceTables.length > 0) {
                         const tableRange = {
@@ -727,13 +859,10 @@ export const registerSqlAutocomplete = (
                 let partialColumn: string;
 
                 if (qualifiedDotMatch) {
-                    const dbName = qualifiedDotMatch[1].toLowerCase();
-                    const tblName = qualifiedDotMatch[2].toLowerCase();
+                    const dbName = readUnquoted(qualifiedDotMatch[1]);
+                    const tblName = readUnquoted(qualifiedDotMatch[2]);
                     partialColumn = qualifiedDotMatch[3];
-                    const found = tables.find(
-                        (t) =>
-                            t.name.toLowerCase() === tblName && t.schema?.toLowerCase() === dbName,
-                    );
+                    const found = tablesNamed(tables, tblName, dbName, nameMatch)[0];
                     dotTables = found ? [found] : [{name: tblName, schema: dbName}];
                 } else {
                     const typedName = (simpleDotMatch?.[1] ?? quotedAlias).toLowerCase();
@@ -763,19 +892,26 @@ export const registerSqlAutocomplete = (
                         };
                     }
                     if (aliasRef) {
-                        const found = tables.find(
-                            (t) =>
-                                t.name.toLowerCase() === aliasRef.name.toLowerCase() &&
-                                (!aliasRef.schema ||
-                                    t.schema?.toLowerCase() === aliasRef.schema.toLowerCase()),
-                        );
+                        const found = tablesNamed(
+                            tables,
+                            aliasRef.name,
+                            aliasRef.schema,
+                            nameMatch,
+                        )[0];
                         dotTables = found
                             ? [found]
                             : [{name: aliasRef.name, schema: aliasRef.schema}];
                     } else {
-                        // Unqualified: collect every loaded table with this name across all schemas
-                        const matches = tables.filter((t) => t.name.toLowerCase() === typedName);
-                        dotTables = matches.length > 0 ? matches : [{name: typedName}];
+                        // Unqualified: collect every loaded table with this name across all schemas.
+                        // Where the dialect's reading counts, a quoted name is the one written.
+                        const tableName =
+                            nameMatch === 'any-case'
+                                ? typedName
+                                : simpleDotMatch
+                                  ? readUnquoted(simpleDotMatch[1])
+                                  : quotedAlias;
+                        const matches = tablesNamed(tables, tableName, undefined, nameMatch);
+                        dotTables = matches.length > 0 ? matches : [{name: tableName}];
                     }
                 }
 
@@ -827,6 +963,7 @@ export const registerSqlAutocomplete = (
                           (name) => derivedByName.has(name.toLowerCase()),
                           tables,
                           schema,
+                          dialect,
                       )
                     : null;
             const joinRequestedAt = Date.now();
@@ -889,20 +1026,25 @@ export const registerSqlAutocomplete = (
 
                 // For qualified refs (schema known) find the exact table; for unqualified refs
                 // expand to ALL loaded tables with that name so every selected DB is covered.
-                const matchingTables: TableInfo[] = uniqueRefs.flatMap((ref) => {
-                    if (ref.schema) {
-                        const found = tables.find(
-                            (t) =>
-                                t.name.toLowerCase() === ref.name.toLowerCase() &&
-                                t.schema?.toLowerCase() === ref.schema!.toLowerCase(),
-                        );
-                        return found ? [found] : [ref as TableInfo];
-                    }
-                    const found = tables.filter(
-                        (t) => t.name.toLowerCase() === ref.name.toLowerCase(),
-                    );
-                    return found.length > 0 ? found : [ref as TableInfo];
-                });
+                // Two names can resolve to one table (MySQL's `Orders` and `orders`
+                // where the server ignores case): it is read once.
+                const matchingTables: TableInfo[] = [
+                    ...new Set(
+                        uniqueRefs.flatMap((ref) => {
+                            if (ref.schema) {
+                                const found = tablesNamed(
+                                    tables,
+                                    ref.name,
+                                    ref.schema,
+                                    nameMatch,
+                                )[0];
+                                return found ? [found] : [ref as TableInfo];
+                            }
+                            const found = tablesNamed(tables, ref.name, undefined, nameMatch);
+                            return found.length > 0 ? found : [ref as TableInfo];
+                        }),
+                    ),
+                ];
 
                 // The nearest table (the one being joined in ON, the primary FROM table
                 // in WHERE, ...) goes first: it wins the label dedupe below for shared
@@ -1076,8 +1218,12 @@ export const registerSqlAutocomplete = (
                 );
                 // A primary key is needed only by a key that names no referenced
                 // column. It comes from the column cache when the fetch above read
-                // the table, otherwise from one `get_columns` call.
-                const keyed = primaryKeyTargets(joined, earlier, tables);
+                // the table, otherwise from one `get_columns` call. Those calls
+                // sit outside `MAX_PARALLEL_FETCHES`: the column list reads the
+                // first tables of the statement and the join uses the last ones,
+                // so a strict cap would drop the condition of a `REFERENCES t` key
+                // to the table just before the joined one. At most four more.
+                const keyed = primaryKeyTargets(joined, earlier, tables, driver);
                 const keyColumns = await Promise.all(
                     keyed.map((table) =>
                         withinWait(
