@@ -504,6 +504,64 @@ fn streams_sql_statements_and_ignores_line_comments() {
 }
 
 #[test]
+fn oracle_import_preserves_statement_boundaries() {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),
+        ..Default::default()
+    };
+    let cases: &[(&str, &[&str])] = &[
+        ("UPDATE t SET n = 8\n/\n2;", &["UPDATE t SET n = 8\n/\n2"]),
+        (
+            "BEGIN NULL; END;\nBEGIN NULL; END;",
+            &["BEGIN NULL; END;", "BEGIN NULL; END;"],
+        ),
+        (
+            "BEGIN\n  IF x = 1 THEN BEGIN NULL; END; END IF;\n  LOOP EXIT; END LOOP;\n  x := CASE WHEN x = 1 THEN 2 ELSE 3 END;\nEND;\nSELECT 1 FROM dual;",
+            &[
+                "BEGIN\n  IF x = 1 THEN BEGIN NULL; END; END IF;\n  LOOP EXIT; END LOOP;\n  x := CASE WHEN x = 1 THEN 2 ELSE 3 END;\nEND;",
+                "SELECT 1 FROM dual",
+            ],
+        ),
+        (
+            "CREATE PACKAGE BODY p AS\n PROCEDURE f IS BEGIN NULL; END;\nEND p;\n/\nSELECT 1 FROM dual;",
+            &["CREATE PACKAGE BODY p AS\n PROCEDURE f IS BEGIN NULL; END;\nEND p;", "SELECT 1 FROM dual"],
+        ),
+        (
+            "BEGIN NULL; END;\r/\rBEGIN NULL; END;\r\n/\n",
+            &["BEGIN NULL; END;", "BEGIN NULL; END;"],
+        ),
+        (
+            "SELECT 1 FROM dual; -- note\rSELECT 2 FROM dual;",
+            &["SELECT 1 FROM dual", "-- note\nSELECT 2 FROM dual"],
+        ),
+        (
+            "SELECT q'[a\r/\rb]' FROM dual;\rSELECT 'x\ry' FROM dual;",
+            &["SELECT q'[a\r/\rb]' FROM dual", "SELECT 'x\ry' FROM dual"],
+        ),
+        (
+            "<<outer_block>> BEGIN NULL; END outer_block;\nBEGIN NULL; END;",
+            &["<<outer_block>> BEGIN NULL; END outer_block;", "BEGIN NULL; END;"],
+        ),
+        (
+            "DECLARE PROCEDURE p IS BEGIN NULL; END; BEGIN p; END;\n/\nSELECT 1 FROM dual;",
+            &["DECLARE PROCEDURE p IS BEGIN NULL; END; BEGIN p; END;", "SELECT 1 FROM dual"],
+        ),
+    ];
+    for (input, expected) in cases {
+        let reader = BufReader::with_capacity(1, Cursor::new(input.as_bytes()));
+        let mut stream = SqlStatementStream::new(reader).with_capabilities(&capabilities);
+        for statement in *expected {
+            assert_eq!(
+                stream.next_statement().unwrap().as_deref(),
+                Some(*statement),
+                "{input:?}"
+            );
+        }
+        assert_eq!(stream.next_statement().unwrap(), None, "{input:?}");
+    }
+}
+
+#[test]
 fn streams_oracle_packages_and_mixed_sql_without_client_delimiters() {
     let capabilities = DriverCapabilities {
         sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),

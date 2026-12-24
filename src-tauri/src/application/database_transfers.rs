@@ -1345,7 +1345,7 @@ impl<R: BufRead> SqlStatementStream<R> {
                         return Ok(Some(statement));
                     }
                 } else {
-                    self.current_statement.push_str(line);
+                    oracle.append_line(&mut self.current_statement, line);
                     self.line_offset = self.line_buffer.len();
                 }
                 continue;
@@ -1370,10 +1370,13 @@ impl<R: BufRead> SqlStatementStream<R> {
         let remaining = self
             .max_statement_bytes
             .saturating_sub(self.current_statement.len() as u64);
-        let read = (&mut self.reader)
-            .take(remaining.saturating_add(1))
-            .read_until(b'\n', &mut bytes)
-            .map_err(|error| error.to_string())?;
+        let mut reader = (&mut self.reader).take(remaining.saturating_add(1));
+        let read = if self.oracle.is_some() {
+            read_oracle_line(&mut reader, &mut bytes)
+        } else {
+            reader.read_until(b'\n', &mut bytes)
+        }
+        .map_err(|error| error.to_string())?;
         if read as u64 > remaining {
             return Err(format!(
                 "A statement or line in the SQL file exceeds the {} byte import limit",
@@ -1402,6 +1405,28 @@ impl<R: BufRead> SqlStatementStream<R> {
         statement.drain(..start);
         Some(statement)
     }
+}
+
+/// Keep the original line ending, including CRLF across buffer boundaries.
+fn read_oracle_line(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> std::io::Result<usize> {
+    loop {
+        let buffer = reader.fill_buf()?;
+        if buffer.is_empty() {
+            break;
+        }
+        let end = buffer.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
+        let count = end.map_or(buffer.len(), |index| index + 1);
+        bytes.extend_from_slice(&buffer[..count]);
+        reader.consume(count);
+        if end.is_some() {
+            if bytes.last() == Some(&b'\r') && reader.fill_buf()?.first() == Some(&b'\n') {
+                bytes.push(b'\n');
+                reader.consume(1);
+            }
+            break;
+        }
+    }
+    Ok(bytes.len())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

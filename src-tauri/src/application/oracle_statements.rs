@@ -14,6 +14,7 @@ pub(super) fn uses_oracle_syntax(capabilities: &DriverCapabilities) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StatementKind {
     Sql,
+    Anonymous,
     PlSql,
     SqlWithRoutine,
 }
@@ -22,7 +23,7 @@ enum StatementKind {
 /// of a PL/SQL unit, but is a client-side delimiter for ordinary SQL.
 pub(super) fn prepare_for_execution(query: &mut String) {
     match statement_kind("", query) {
-        StatementKind::PlSql => {}
+        StatementKind::Anonymous | StatementKind::PlSql => {}
         StatementKind::SqlWithRoutine => {
             let mut script = OracleScript::default();
             script.delimiter("", query, false);
@@ -38,9 +39,55 @@ pub(super) struct OracleScript {
     kind: Option<StatementKind>,
     has_code: bool,
     trailing_semicolon: Option<usize>,
+    block: AnonymousBlock,
+}
+
+/// Only anonymous blocks can end at their outer END. A stored unit may
+/// contain several routines, each with its own END and semicolon.
+#[derive(Default)]
+struct AnonymousBlock {
+    depth: usize,
+    after_end: bool,
+    local_routine: bool,
+}
+
+impl AnonymousBlock {
+    fn observe(&mut self, token: &str) {
+        // An optional block label can follow the outer END.
+        if self.depth == 0 && self.after_end {
+            return;
+        }
+        if self.depth == 0 && is_keyword(token, &["FUNCTION", "PROCEDURE"]) {
+            // A local routine in DECLARE can finish before the outer BEGIN.
+            self.local_routine = true;
+        }
+        if token.eq_ignore_ascii_case("END") {
+            self.depth = self.depth.saturating_sub(1);
+            self.after_end = true;
+        } else if !std::mem::take(&mut self.after_end)
+            && is_keyword(token, &["BEGIN", "IF", "LOOP", "CASE"])
+        {
+            self.depth += 1;
+        }
+    }
+
+    fn ends_here(&self) -> bool {
+        self.depth == 0 && self.after_end && !self.local_routine
+    }
 }
 
 impl OracleScript {
+    /// Oracle needs LF to end a line comment. Preserve CR inside quoted
+    /// literals, where changing the line ending would change the data.
+    pub(super) fn append_line(&self, pending: &mut String, line: &str) {
+        if self.lexer.state == LexState::Code && line.ends_with('\r') {
+            pending.push_str(&line[..line.len() - 1]);
+            pending.push('\n');
+        } else {
+            pending.push_str(line);
+        }
+    }
+
     /// Returns the bytes to keep and consume when a delimiter is found.
     /// `pending` contains earlier lines of the current statement.
     pub(super) fn delimiter(
@@ -49,7 +96,12 @@ impl OracleScript {
         line: &str,
         at_line_start: bool,
     ) -> Option<(usize, usize)> {
-        if at_line_start && self.lexer.state == LexState::Code && line.trim() == "/" {
+        // A slash in unfinished SQL can be division. Never dispatch its prefix.
+        if at_line_start
+            && self.lexer.state == LexState::Code
+            && (!self.has_code || self.trailing_semicolon.is_some())
+            && line.trim() == "/"
+        {
             return Some((0, line.len()));
         }
 
@@ -62,8 +114,20 @@ impl OracleScript {
                 if kind == StatementKind::Sql {
                     return Some((start, offset));
                 }
+                if kind == StatementKind::Anonymous && self.block.ends_here() {
+                    let end = if line[offset..].trim_start().starts_with("--") {
+                        line.len()
+                    } else {
+                        offset
+                    };
+                    return Some((end, end));
+                }
+                self.block.after_end = false;
                 self.trailing_semicolon = Some(pending.len() + start);
             } else {
+                if self.kind.is_none() || self.kind == Some(StatementKind::Anonymous) {
+                    self.block.observe(token);
+                }
                 self.has_code = true;
                 self.trailing_semicolon = None;
             }
@@ -119,7 +183,7 @@ fn statement_kind(prefix: &str, rest: &str) -> StatementKind {
         first = next();
     }
     if is_keyword(first, &["BEGIN", "DECLARE"]) {
-        return PlSql;
+        return StatementKind::Anonymous;
     }
     if first.eq_ignore_ascii_case("WITH") {
         return if is_keyword(next(), &["FUNCTION", "PROCEDURE"])
@@ -201,7 +265,7 @@ impl Lexer {
                     if ch.is_whitespace() {
                         *offset += ch.len_utf8();
                     } else if text.starts_with("--") {
-                        *offset += text.find('\n').unwrap_or(text.len());
+                        *offset += text.find(['\r', '\n']).unwrap_or(text.len());
                     } else if text.starts_with("/*") {
                         self.state = LexState::BlockComment;
                         *offset += 2;
@@ -271,3 +335,7 @@ fn alternative_quote(text: &str) -> Option<(usize, char)> {
     };
     Some((prefix + open.len_utf8(), close))
 }
+
+#[cfg(test)]
+#[path = "oracle_statements_tests.rs"]
+mod tests;
