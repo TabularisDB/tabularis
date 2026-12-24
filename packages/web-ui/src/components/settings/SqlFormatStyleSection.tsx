@@ -5,7 +5,6 @@ import clsx from 'clsx';
 import {Select} from '@/components/ui/Select';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useSettings} from '@/hooks/useSettings';
-import {useTabularisClient} from '@/hooks/useTabularisClient';
 import type {Settings} from '@/contexts/SettingsContext';
 import {downloadTextFile} from '@/utils/fileDownloads';
 import {
@@ -59,7 +58,6 @@ function translateImportError(
 export function SqlFormatStyleSection() {
     const {t} = useTranslation();
     const {settings, updateSetting, updateSettings} = useSettings();
-    const client = useTabularisClient();
     const platform = usePlatformCapabilities();
     const [isImportingStyle, setIsImportingStyle] = useState(false);
     const prefsRevisionRef = useRef(0);
@@ -110,18 +108,6 @@ export function SqlFormatStyleSection() {
         ],
     );
 
-    const persistPatch = async (patch: Partial<Settings>) => {
-        if (updateSettings) {
-            await updateSettings(patch);
-            return;
-        }
-        // Fallback for unit-test mocks that only provide `updateSetting`:
-        // verify backend persistence atomically first, then sync React state.
-        await client.call('save_config', {config: patch});
-        const entries = Object.entries(patch) as Array<[keyof Settings, Settings[keyof Settings]]>;
-        await Promise.all(entries.map(([key, value]) => updateSetting(key, value as never)));
-    };
-
     const handleSelectFormatPreset = (value: string) => {
         if (isImportingStyle || !isSqlFormatPresetId(value)) return;
         prefsRevisionRef.current += 1;
@@ -138,25 +124,14 @@ export function SqlFormatStyleSection() {
             formatterLinesBetweenQueries: presetOptions.linesBetweenQueries,
             formatterDenseOperators: presetOptions.denseOperators,
         };
-        if (updateSettings) {
-            void updateSettings(patch).catch((error: unknown) => {
-                setFormatStyleMessage({
-                    kind: 'error',
-                    text: t('settings.formatter_styleImportError', {
-                        error: error instanceof Error ? error.message : String(error),
-                    }),
-                });
+        void updateSettings(patch).catch((error: unknown) => {
+            setFormatStyleMessage({
+                kind: 'error',
+                text: t('settings.formatter_styleImportError', {
+                    error: error instanceof Error ? error.message : String(error),
+                }),
             });
-            return;
-        }
-        void updateSetting('formatterPreset', nextPreset);
-        void updateSetting('formatterKeywordCase', presetOptions.keywordCase);
-        void updateSetting('formatterFunctionCase', presetOptions.functionCase);
-        void updateSetting('formatterIndentStyle', presetOptions.indentStyle);
-        void updateSetting('formatterTabWidth', presetOptions.tabWidth);
-        void updateSetting('formatterUseTabs', presetOptions.useTabs);
-        void updateSetting('formatterLinesBetweenQueries', presetOptions.linesBetweenQueries);
-        void updateSetting('formatterDenseOperators', presetOptions.denseOperators);
+        });
     };
 
     const handleTogglePostAction = (
@@ -243,7 +218,7 @@ export function SqlFormatStyleSection() {
                 formatterQualifyIdentifiers: result.style.postActions.qualifyIdentifiers,
                 formatterExpandStar: result.style.postActions.expandStar,
             };
-            await persistPatch(patch);
+            await updateSettings(patch);
             if (prefsRevisionRef.current !== startRevision) {
                 return;
             }

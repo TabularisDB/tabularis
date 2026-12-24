@@ -41,6 +41,7 @@ const createSettingsWrapper = (getSettings: () => Settings) =>
                 value: {
                     settings: getSettings(),
                     updateSetting: vi.fn().mockResolvedValue(undefined),
+                    updateSettings: vi.fn().mockResolvedValue(undefined),
                     isLoading: false,
                     isLanguageReady: true,
                     isLanguageSettled: true,
