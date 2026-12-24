@@ -558,6 +558,38 @@ fn database_backup_plan_survives_unrelated_config_updates() {
 }
 
 #[test]
+fn switching_mcp_off_and_on_keeps_the_access_rules() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    let rules = serde_json::json!({
+        "mcpDisabledDefault": true,
+        "mcpDisabledConnections": ["prod"],
+        "mcpAllowedConnections": ["staging"],
+        "mcpReadonlyDefault": true,
+        "mcpReadonlyConnections": ["local"],
+        "mcpApprovalMode": "all",
+    });
+    save_config(&runtime, serde_json::from_value(rules.clone()).unwrap()).unwrap();
+    assert_eq!(load_config(&runtime).mcp_enabled, None);
+
+    for enabled in [false, true] {
+        save_config(
+            &runtime,
+            AppConfig {
+                mcp_enabled: Some(enabled),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let saved = serde_json::to_value(load_config(&runtime)).unwrap();
+        assert_eq!(saved["mcpEnabled"], enabled);
+        for (key, value) in rules.as_object().unwrap() {
+            assert_eq!(&saved[key], value, "{key}");
+        }
+    }
+}
+
+#[test]
 fn save_config_rejects_malformed_config_without_overwriting_restrictions() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime(temp.path());

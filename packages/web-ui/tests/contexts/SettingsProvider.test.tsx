@@ -516,6 +516,33 @@ describe('SettingsProvider', () => {
         );
     });
 
+    it.each([
+        [false, false],
+        [undefined, true],
+    ])('migrates old settings with MCP access saved as %s', async (saved, expected) => {
+        localStorage.setItem('tabularis_settings', JSON.stringify({queryLimit: 100}));
+        vi.mocked(invoke).mockImplementation((cmd: string) =>
+            Promise.resolve(cmd === 'get_config' ? {mcpEnabled: saved} : {}),
+        );
+        const {result} = renderHook(() => useSettings(), {
+            wrapper: ({children}: {children: React.ReactNode}) =>
+                React.createElement(SettingsProvider, null, children),
+        });
+
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.settings.mcpEnabled).toBe(expected);
+        expect(invoke).toHaveBeenCalledWith('save_config', {
+            config: expect.objectContaining({resultPageSize: 100, mcpEnabled: expected}),
+        });
+
+        vi.mocked(invoke).mockClear();
+        await act(() =>
+            result.current.updateSetting('mcpEnabled', !expected, {alreadySaved: true}),
+        );
+        expect(result.current.settings.mcpEnabled).toBe(!expected);
+        expect(invoke).not.toHaveBeenCalledWith('save_config', expect.anything());
+    });
+
     it('should treat null/undefined aiEnabled as false', async () => {
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_config') {

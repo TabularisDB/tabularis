@@ -43,6 +43,8 @@ use protocol::*;
 use result_pages::Paging;
 
 #[cfg(test)]
+mod access_switch_tests;
+#[cfg(test)]
 mod connection_access_tests;
 #[cfg(test)]
 mod keychain_tests;
@@ -738,22 +740,16 @@ async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
     let id = req.id.clone();
     let result = match req.method.as_str() {
         "initialize" => handle_initialize(req.params),
-        "resources/list" => match config::load_trusted_config_from_disk() {
+        "resources/list" => match connection_access::load_enabled_config() {
             Ok(cfg) => handle_list_resources(&cfg).await,
-            Err(message) => Err(JsonRpcError {
-                code: -32000,
-                message,
-                data: None,
-            }),
+            Err(error) => Err(error),
         },
-        "resources/read" => match config::load_trusted_config_from_disk() {
+        "resources/read" => match connection_access::load_enabled_config() {
             Ok(cfg) => handle_read_resource(req.params, &cfg).await,
-            Err(message) => Err(JsonRpcError {
-                code: -32000,
-                message,
-                data: None,
-            }),
+            Err(error) => Err(error),
         },
+        // Answered while MCP access is off: it names no connection, and a client that
+        // starts now would otherwise need a restart to get the tools back.
         "tools/list" => handle_list_tools(&config::load_config_from_disk()),
         "tools/call" => handle_call_tool(req.params).await,
         _ => Err(JsonRpcError {
@@ -1026,7 +1022,10 @@ async fn handle_call_tool(params: Option<Value>) -> Result<Value, JsonRpcError> 
 
     let mut audit = CallAudit::for_tool(&name);
     let result = match trusted_config {
-        Ok(ref cfg) => dispatch_tool(&name, args.as_ref(), cfg, &session_id, &mut audit).await,
+        Ok(ref cfg) => match connection_access::ensure_mcp_enabled(cfg) {
+            Ok(()) => dispatch_tool(&name, args.as_ref(), cfg, &session_id, &mut audit).await,
+            Err(error) => Err(error),
+        },
         Err(message) => Err(JsonRpcError {
             code: -32000,
             message,
@@ -1522,19 +1521,37 @@ async fn tool_run_query(
                 audit.preview_sql = decision.preview_sql;
                 audit.preview_stale = decision.preview_stale;
                 if decision.decision == "approve" {
-                    // Re-verify policy from disk in case the connection was disabled
-                    // or flipped read-only while the approval prompt was waiting.
+                    let edited = decision
+                        .edited_query
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let Some(edited) = edited {
+                        // Re-classify and re-enforce read-only on the edited
+                        // query. Without this, an approver can flip a benign
+                        // SELECT into a DELETE/DROP (or a multi-statement
+                        // payload) and slip past the gate that runs against
+                        // the *original* query above.
+                        effective_query = edited.to_string();
+                        effective_kind = crate::application::read_only::classify_query(
+                            driver.as_ref(),
+                            &db_params,
+                            &effective_query,
+                        )
+                        .await;
+                        audit.query = Some(effective_query.clone());
+                        audit.query_kind = Some(effective_kind.to_string());
+                    }
+
+                    // Re-verify policy from disk in case MCP access or the connection
+                    // was disabled, or flipped read-only, while the prompt was waiting.
+                    // This comes after classifying, which can wait for a plugin.
                     // Keep the original `config` as well so re-checking can only
                     // add restrictions and cannot drop in-memory settings.
                     let reloaded_config =
-                        config::load_trusted_config_from_disk().map_err(|message| {
+                        connection_access::load_enabled_config().inspect_err(|err| {
                             audit.status = "error".to_string();
-                            audit.error = Some(message.clone());
-                            JsonRpcError {
-                                code: -32000,
-                                message,
-                                data: None,
-                            }
+                            audit.error = Some(err.message.clone());
                         })?;
                     connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)
                         .map_err(|err| {
@@ -1546,41 +1563,14 @@ async fn tool_run_query(
                     let is_readonly_after_approval =
                         config::is_connection_readonly(config, &conn.id) || reloaded_readonly;
 
-                    if let Some(edited) = decision
-                        .edited_query
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        // Re-classify and re-enforce read-only on the edited
-                        // query. Without this, an approver can flip a benign
-                        // SELECT into a DELETE/DROP (or a multi-statement
-                        // payload) and slip past the gate that runs against
-                        // the *original* query above.
-                        effective_query = edited.to_string();
-                        let new_kind = crate::application::read_only::classify_query(
-                            driver.as_ref(),
-                            &db_params,
-                            &effective_query,
-                        )
-                        .await;
-                        effective_kind = new_kind;
-                        audit.query = Some(effective_query.clone());
-                        audit.query_kind = Some(new_kind.to_string());
-
-                        if is_readonly_after_approval && new_kind != "select" {
-                            audit.status = "blocked_readonly".to_string();
-                            let msg = "Edited query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
-                            audit.error = Some(msg.clone());
-                            return Err(JsonRpcError {
-                                code: -32000,
-                                message: msg,
-                                data: None,
-                            });
-                        }
-                    } else if is_readonly_after_approval && effective_kind != "select" {
+                    if is_readonly_after_approval && effective_kind != "select" {
                         audit.status = "blocked_readonly".to_string();
-                        let msg = "Query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
+                        let subject = if edited.is_some() {
+                            "Edited query"
+                        } else {
+                            "Query"
+                        };
+                        let msg = format!("{subject} blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.");
                         audit.error = Some(msg.clone());
                         return Err(JsonRpcError {
                             code: -32000,

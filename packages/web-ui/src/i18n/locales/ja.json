@@ -591,6 +591,9 @@
       "formatDescription": "MCP ツール呼び出しで output_format が指定されていない場合に使用されます。JSON は互換性を維持し、TOON はトークン使用量を削減できます。"
     },
     "safety": {
+      "accessTitle": "MCP アクセス",
+      "accessEnabled": "MCP アクセスを有効にする",
+      "accessEnabledDesc": "オフにすると、すべての MCP クライアントを一時停止します。クライアントの設定、接続リスト、承認ルールは保持され、オンに戻すと再び適用されます。これは Tabularis が事前に確認するタイミングだけを決める承認モードとも、個別のルールがない接続だけに適用される下のデフォルト設定とも異なります。すでにデータベースに送信されたステートメントはキャンセルされません。",
       "connectionAccessTitle": "接続アクセス",
       "connectionAccessDefault": "デフォルトですべての接続を MCP で無効にする",
       "connectionAccessDefaultDesc": "以下で明示的に有効化しない限り、保存されたすべての接続を MCP ツールおよびリソースから非表示にしてブロックします。",

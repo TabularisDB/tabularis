@@ -591,6 +591,9 @@
       "formatDescription": "Ginagamit kapag hindi tinukoy ng MCP tool call ang output_format. Pinapanatili ng JSON ang compatibility; maaaring bawasan ng TOON ang paggamit ng token."
     },
     "safety": {
+      "accessTitle": "Access sa MCP",
+      "accessEnabled": "I-enable ang access sa MCP",
+      "accessEnabledDesc": "I-off ito para ihinto muna ang lahat ng MCP client. Mananatili ang setup ng client, mga listahan ng koneksyon, at mga patakaran sa approval, at gagana ulit ang mga ito kapag in-on mo. Hindi ito ang mode ng approval, na nagpapasya lang kung kailan muna magtatanong ang Tabularis, at hindi rin ito ang default sa ibaba, na para lang sa mga koneksyong walang sariling patakaran. Hindi kinakansela ang mga statement na naipadala na sa database.",
       "connectionAccessTitle": "Access sa mga koneksyon",
       "connectionAccessDefault": "I-disable ang lahat ng koneksyon para sa MCP bilang default",
       "connectionAccessDefaultDesc": "Itago at i-block ang lahat ng naka-save na koneksyon mula sa mga tool at resource ng MCP maliban kung tahasang i-enable sa ibaba.",
