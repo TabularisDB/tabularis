@@ -260,7 +260,24 @@ export function flattenPastedFilter(
     if (!/[\r\n]/.test(text)) return null;
     const comments = pastedLineComments(text, before, pastedFilterRules(driver));
     if (comments.length === 0) return null;
-    return dropLineComments(text, comments).replace(/\r\n|[\r\n]/g, ' ');
+    return joinLines(dropLineComments(text, comments));
+}
+
+/** `text` with each line break turned into one space, as the WHERE input does. */
+function joinLines(text: string): string {
+    return text.replace(/\r\n|[\r\n]/g, ' ');
+}
+
+/**
+ * A filter clause as one line without line comments, so it reads the same
+ * after a round trip through the WHERE input, which drops line breaks.
+ */
+export function flattenFilterClause(
+    clause: string,
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): string {
+    const comments = pastedLineComments(clause, '', pastedFilterRules(driver));
+    return joinLines(dropLineComments(clause, comments)).trim();
 }
 
 /**

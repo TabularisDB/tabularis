@@ -5,7 +5,7 @@ import {buildLiteralLikeClause} from './filterBar';
 import {getDateInputMode} from './dateInput';
 import {isGeometricType} from './geometry';
 import {isTextColumn} from './text';
-import {breakTrailingLineComment} from './sqlSyntax';
+import {flattenFilterClause} from './tableToolbar';
 
 export type CellValueFilterOperator =
     | '='
@@ -127,16 +127,17 @@ export function buildCellValueFilterClause(
 /**
  * Combine a newly added filter clause with the tab's existing one. The
  * existing clause is parenthesised so a filter that already contains OR keeps
- * its meaning when AND-ed with the new condition.
+ * its meaning when AND-ed with the new condition. The result goes back into the
+ * one-line WHERE input, so the existing clause loses its line comments there.
  */
 export function combineFilterClauses(
     existing: string | undefined | null,
     added: string,
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
 ): string {
-    const trimmed = existing?.trim();
-    if (!trimmed) return added;
-    return `(${breakTrailingLineComment(trimmed, driver)}) AND ${added}`;
+    const code = existing ? flattenFilterClause(existing, driver) : '';
+    if (!code) return added;
+    return `(${code}) AND ${added}`;
 }
 
 /**
