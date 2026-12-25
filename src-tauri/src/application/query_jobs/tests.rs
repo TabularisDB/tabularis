@@ -186,6 +186,16 @@ fn a_long_job_is_kept_after_many_short_ones() {
 }
 
 #[test]
+fn a_ticket_has_no_view_of_a_dropped_job() {
+    let jobs = jobs();
+    let ticket = jobs.start("sales", false).unwrap();
+    assert_eq!(ticket.view().unwrap().state, JobState::Running);
+    finish(&ticket, Cancellable::Finished(7));
+    jobs.forget_all();
+    assert!(ticket.view().is_none());
+}
+
+#[test]
 fn a_dropped_ticket_ends_its_job() {
     let jobs = jobs();
     let ticket = jobs.start("sales", false).unwrap();

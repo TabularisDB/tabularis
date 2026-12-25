@@ -17,6 +17,8 @@ export type GeneratorKind =
     | 'uuid'
     | 'date'
     | 'datetime'
+    | 'time'
+    | 'year'
     | 'boolean'
     | 'enum'
     | 'foreignKey';
@@ -181,6 +183,65 @@ export function parseEnumValues(typeString: string): string[] {
     return values;
 }
 
+/** TIME / TIMETZ, plus INTERVAL: most take 'HH:MM:SS', and INTERVAL must not match "int". */
+function isTimeOfDayType(baseType: string): boolean {
+    return (
+        baseType === 'time' ||
+        baseType === 'timetz' ||
+        baseType.startsWith('time ') ||
+        baseType.startsWith('interval')
+    );
+}
+
+/**
+ * The values typed in the Enum input, split on commas. A value that starts a
+ * valid JSON object or array, such as `{"a":1,"b":2}`, keeps its commas.
+ */
+export function splitEnumDraft(draft: string): string[] {
+    const values: string[] = [];
+    let jsonFrom = 0;
+    for (let start = 0; start <= draft.length;) {
+        const close = start >= jsonFrom ? jsonContainerClose(draft, start) : NOT_JSON;
+        const isJson = close >= 0 && isJsonText(draft.slice(start, close + 1));
+        // A non-JSON bracket span is scanned once; values starting inside it are plain text.
+        if (close !== NOT_JSON && !isJson) {
+            jsonFrom = close === UNCLOSED ? draft.length + 1 : close + 1;
+        }
+        const end = enumValueEnd(draft, isJson ? close + 1 : start);
+        values.push(draft.slice(start, end));
+        start = end + 1;
+    }
+    return values.map((v) => v.trim()).filter(Boolean);
+}
+
+/** Index of the first comma at or after `from`, or the end of the draft. */
+function enumValueEnd(draft: string, from: number): number {
+    const comma = draft.indexOf(',', from);
+    return comma < 0 ? draft.length : comma;
+}
+
+const NOT_JSON = -1;
+const UNCLOSED = -2;
+
+/** Index of the bracket that closes a JSON object or array opened at `start`, else NOT_JSON or UNCLOSED. */
+function jsonContainerClose(draft: string, start: number): number {
+    let open = start;
+    while (open < draft.length && /\s/.test(draft[open])) open += 1;
+    if (draft[open] !== '[' && draft[open] !== '{') return NOT_JSON;
+    let depth = 0;
+    let inString = false;
+    for (let i = open; i < draft.length; i += 1) {
+        const ch = draft[i];
+        if (inString) {
+            if (ch === '\\') i += 1;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === '[' || ch === '{') depth += 1;
+        else if ((ch === ']' || ch === '}') && --depth === 0) return i;
+    }
+    return UNCLOSED;
+}
+
 function inferKindFromTypeAndName(
     col: TableColumn,
     enumValues: string[],
@@ -210,6 +271,12 @@ function inferKindFromTypeAndName(
     }
     if (baseType === 'date') {
         return 'date';
+    }
+    if (isTimeOfDayType(baseType)) {
+        return 'time';
+    }
+    if (baseType === 'year') {
+        return 'year';
     }
     if (
         /(^|_)(int|integer|bigint|smallint|tinyint|mediumint|int2|int4|int8|serial|bigserial|smallserial)/.test(
@@ -380,6 +447,45 @@ function parseDateMs(isoDate: string, fallback: string): number {
     return Date.parse(fallback);
 }
 
+/** A random instant between the column's date range bounds. */
+function randomDateMs(col: ColumnGeneratorConfig, rng: () => number): number {
+    const lo = parseDateMs(col.dateMin, DEFAULT_DATE_MIN);
+    const hi = parseDateMs(col.dateMax, DEFAULT_DATE_MAX);
+    return Math.min(lo, hi) + rng() * Math.abs(hi - lo);
+}
+
+const MYSQL_YEAR_MIN = 1901;
+const MYSQL_YEAR_MAX = 2155;
+
+/** A year in the date range, kept inside MySQL YEAR's 1901-2155 (others fail with 1264 or become 20xx). */
+function randomMysqlYear(col: ColumnGeneratorConfig, rng: () => number): number {
+    const clampYear = (ms: number) =>
+        Math.min(Math.max(new Date(ms).getUTCFullYear(), MYSQL_YEAR_MIN), MYSQL_YEAR_MAX);
+    const lo = clampYear(parseDateMs(col.dateMin, DEFAULT_DATE_MIN));
+    const hi = clampYear(parseDateMs(col.dateMax, DEFAULT_DATE_MAX));
+    return randomInt(rng, lo, hi);
+}
+
+const SECONDS_PER_DAY = 24 * 60 * 60;
+
+/** Formats seconds since midnight as 'HH:MM:SS'. */
+function formatTimeOfDay(totalSeconds: number): string {
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    return [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':');
+}
+
+/** PostgreSQL INTERVAL YEAR / MONTH / YEAR TO MONTH drops any time of day, so it needs years and months. */
+function isYearMonthInterval(dataType: string): boolean {
+    return /^interval\s+(year|month)\b/i.test(dataType);
+}
+
+/** 'N years M months', never zero even when only the year field is kept. */
+function randomYearMonthInterval(rng: () => number): string {
+    return `${randomInt(rng, 1, 9)} years ${randomInt(rng, 1, 11)} months`;
+}
+
 function generateValueForColumn(
     col: ColumnGeneratorConfig,
     rowIndex: number,
@@ -437,18 +543,15 @@ function generateValueForColumn(
             return rng() >= 0.5;
         case 'uuid':
             return formatUuidV4(rng);
-        case 'date': {
-            const lo = parseDateMs(col.dateMin, DEFAULT_DATE_MIN);
-            const hi = parseDateMs(col.dateMax, DEFAULT_DATE_MAX);
-            const ts = Math.min(lo, hi) + rng() * Math.abs(hi - lo);
-            return new Date(ts).toISOString().slice(0, 10);
-        }
-        case 'datetime': {
-            const lo = parseDateMs(col.dateMin, DEFAULT_DATE_MIN);
-            const hi = parseDateMs(col.dateMax, DEFAULT_DATE_MAX);
-            const ts = Math.min(lo, hi) + rng() * Math.abs(hi - lo);
-            return new Date(ts).toISOString().slice(0, 19).replace('T', ' ');
-        }
+        case 'date':
+            return new Date(randomDateMs(col, rng)).toISOString().slice(0, 10);
+        case 'datetime':
+            return new Date(randomDateMs(col, rng)).toISOString().slice(0, 19).replace('T', ' ');
+        case 'time':
+            if (isYearMonthInterval(col.dataType)) return randomYearMonthInterval(rng);
+            return formatTimeOfDay(randomInt(rng, 0, SECONDS_PER_DAY - 1));
+        case 'year':
+            return randomMysqlYear(col, rng);
         case 'email': {
             const first = FIRST_NAMES[Math.floor(rng() * FIRST_NAMES.length)].toLowerCase();
             const last = LAST_NAMES[Math.floor(rng() * LAST_NAMES.length)].toLowerCase();

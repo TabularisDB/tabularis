@@ -22,7 +22,11 @@ import {
     type Unsubscribe,
 } from '@/api/events';
 import type {FileTransferMetadata, FileUploadRequest} from '@/api/fileTransfers';
-import {MANAGED_CONNECTION_DENIED_CODE, type SessionNegotiation} from '@/api/session';
+import {
+    MANAGED_CONNECTION_DENIED_CODE,
+    TENANT_ACCESS_DENIED_CODE,
+    type SessionNegotiation,
+} from '@/api/session';
 import {TABULARIS_WINDOW_HEADER, tabularisWindowId} from '@/utils/writeUnlock';
 
 const EXPECTED_API_VERSION = 'v1';
@@ -925,7 +929,12 @@ async function throwManagedDenial(response: Response, requestId: RequestId): Pro
     } catch {
         return;
     }
-    if (isRpcResponse(body) && !body.ok && body.error.code === MANAGED_CONNECTION_DENIED_CODE) {
+    if (
+        isRpcResponse(body) &&
+        !body.ok &&
+        (body.error.code === MANAGED_CONNECTION_DENIED_CODE ||
+            body.error.code === TENANT_ACCESS_DENIED_CODE)
+    ) {
         throw clientError(
             body.error.code,
             body.error.message,
