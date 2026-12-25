@@ -642,7 +642,7 @@
       "preflightExplain": "EXPLAIN previo",
       "preflightExplainDesc": "Ejecuta un EXPLAIN antes de mostrar el modal para que el usuario vea el plan.",
       "undoCapture": "Guardar filas para deshacer",
-      "undoCaptureDesc": "Guarda en un archivo de este equipo las filas que cambia un UPDATE o DELETE aprobado en PostgreSQL, para poder deshacerlo desde Actividad de IA. El archivo contiene los valores reales y se elimina con su entrada de actividad.",
+      "undoCaptureDesc": "Guarda en un archivo del equipo que ejecuta Tabularis las filas que cambia un UPDATE o DELETE en PostgreSQL, para poder deshacerlo desde Actividad de IA. El archivo contiene los valores reales y se elimina con su entrada de actividad.",
       "approvalAlwaysOnTop": "Traer el diálogo de aprobación al frente",
       "approvalAlwaysOnTopDesc": "Cuando una acción MCP que no sea de lectura necesite aprobación, trae Tabularis al frente y lo mantiene temporalmente por encima de las demás ventanas.",
       "approvalNotifySound": "Enviar notificación y reproducir sonido",

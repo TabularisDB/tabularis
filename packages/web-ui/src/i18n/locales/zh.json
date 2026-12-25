@@ -603,7 +603,7 @@
       "preflightExplain": "预先 EXPLAIN",
       "preflightExplainDesc": "在显示审批模态之前运行 EXPLAIN,以便用户查看执行计划。",
       "undoCapture": "保存行以便撤销",
-      "undoCaptureDesc": "将已批准的 UPDATE 或 DELETE 在 PostgreSQL 上更改的行保存到此计算机上的文件中，以便从 AI 活动中撤销。文件包含真实值，并会随对应的活动条目一起删除。",
+      "undoCaptureDesc": "将 UPDATE 或 DELETE 在 PostgreSQL 上更改的行保存到运行 Tabularis 的计算机上的文件中，以便从 AI 活动中撤销。文件包含真实值，并会随对应的活动条目一起删除。",
       "approvalAlwaysOnTop": "将审批对话框置于最前",
       "approvalAlwaysOnTopDesc": "当非只读的 MCP 操作需要审批时，将 Tabularis 拉到前台，并临时保持在其他窗口之上。",
       "approvalNotifySound": "发送通知并播放提示音",

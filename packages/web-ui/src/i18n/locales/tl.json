@@ -616,7 +616,7 @@
       "preflightExplain": "Pre-flight EXPLAIN",
       "preflightExplainDesc": "Magpatakbo ng EXPLAIN sa query bago ipakita ang approval modal para makita ng user ang execution plan.",
       "undoCapture": "I-save ang mga row para sa pag-undo",
-      "undoCaptureDesc": "Sine-save sa isang file sa computer na ito ang mga row na binabago ng inaprubahang UPDATE o DELETE sa PostgreSQL, para mai-undo mo ito mula sa AI Activity. Nasa file ang mga totoong value at binubura ito kasama ng entry nito.",
+      "undoCaptureDesc": "Sine-save sa isang file sa computer na nagpapatakbo ng Tabularis ang mga row na binabago ng UPDATE o DELETE sa PostgreSQL, para mai-undo mo ito mula sa AI Activity. Nasa file ang mga totoong value at binubura ito kasama ng entry nito.",
       "approvalAlwaysOnTop": "Dalhin sa harap ang approval dialog",
       "approvalAlwaysOnTopDesc": "Kapag kailangan ng approval ang non-read MCP action, dalhin sa harap ang Tabularis at panatilihin itong nasa ibabaw ng ibang window pansamantala.",
       "approvalNotifySound": "Magpadala ng notification at tumugtog ng tunog",

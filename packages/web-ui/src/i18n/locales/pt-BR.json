@@ -594,7 +594,7 @@
       "preflightExplain": "EXPLAIN prévio",
       "preflightExplainDesc": "Executa um EXPLAIN na consulta antes de exibir o modal de aprovação, para que o usuário veja o plano de execução.",
       "undoCapture": "Salvar linhas para desfazer",
-      "undoCaptureDesc": "Salva em um arquivo neste computador as linhas que um UPDATE ou DELETE aprovado altera no PostgreSQL, para que você possa desfazê-lo na Atividade de IA. O arquivo contém os valores reais e é excluído com a entrada de atividade.",
+      "undoCaptureDesc": "Salva em um arquivo no computador que executa o Tabularis as linhas que um UPDATE ou DELETE altera no PostgreSQL, para que você possa desfazê-lo na Atividade de IA. O arquivo contém os valores reais e é excluído com a entrada de atividade.",
       "approvalAlwaysOnTop": "Trazer diálogo de aprovação para frente",
       "approvalAlwaysOnTopDesc": "Quando uma ação MCP que não é de leitura precisa de aprovação, traz o Tabularis para frente e o mantém temporariamente acima de outras janelas.",
       "approvalNotifySound": "Enviar notificação e tocar som",

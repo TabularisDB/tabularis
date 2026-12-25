@@ -615,7 +615,7 @@
       "preflightExplain": "EXPLAIN pra-eksekusi",
       "preflightExplainDesc": "Jalankan EXPLAIN pada kueri sebelum menampilkan modal persetujuan agar pengguna melihat rencana eksekusinya.",
       "undoCapture": "Simpan baris untuk diurungkan",
-      "undoCaptureDesc": "Menyimpan baris yang diubah oleh UPDATE atau DELETE yang disetujui di PostgreSQL ke berkas di komputer ini, agar Anda dapat mengurungkannya dari Aktivitas AI. Berkas berisi nilai asli dan dihapus bersama entri aktivitasnya.",
+      "undoCaptureDesc": "Menyimpan baris yang diubah oleh UPDATE atau DELETE di PostgreSQL ke berkas di komputer yang menjalankan Tabularis, agar Anda dapat mengurungkannya dari Aktivitas AI. Berkas berisi nilai asli dan dihapus bersama entri aktivitasnya.",
       "approvalAlwaysOnTop": "Bawa dialog persetujuan ke depan",
       "approvalAlwaysOnTopDesc": "Saat tindakan MCP selain baca memerlukan persetujuan, bawa Tabularis ke depan dan pertahankan sementara di atas jendela lain.",
       "approvalNotifySound": "Kirim notifikasi dan putar suara",

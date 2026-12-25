@@ -616,7 +616,7 @@
       "preflightExplain": "預先 EXPLAIN",
       "preflightExplainDesc": "在顯示核准模態之前執行 EXPLAIN,以便使用者檢視執行計畫。",
       "undoCapture": "儲存資料列以便復原",
-      "undoCaptureDesc": "將已核准的 UPDATE 或 DELETE 在 PostgreSQL 上變更的資料列儲存到這部電腦上的檔案，以便從 AI 活動中復原。檔案包含真實值，並會隨對應的活動項目一起刪除。",
+      "undoCaptureDesc": "將 UPDATE 或 DELETE 在 PostgreSQL 上變更的資料列儲存到執行 Tabularis 的電腦上的檔案，以便從 AI 活動中復原。檔案包含真實值，並會隨對應的活動項目一起刪除。",
       "approvalAlwaysOnTop": "將核准對話方塊置於最前",
       "approvalAlwaysOnTopDesc": "當非唯讀的 MCP 操作需要核准時，將 Tabularis 拉到前臺，並臨時保持在其他視窗之上。",
       "approvalNotifySound": "傳送通知並播放提示音",

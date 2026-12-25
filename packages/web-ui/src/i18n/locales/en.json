@@ -616,7 +616,7 @@
       "preflightExplain": "Pre-flight EXPLAIN",
       "preflightExplainDesc": "Run an EXPLAIN against the query before showing the approval modal so the user sees the execution plan.",
       "undoCapture": "Save rows for undo",
-      "undoCaptureDesc": "Save the rows that an approved UPDATE or DELETE changes on PostgreSQL to a file on this computer, so you can undo it from AI Activity. The file holds the real values and is deleted with its activity entry.",
+      "undoCaptureDesc": "Save the rows that an AI UPDATE or DELETE changes on PostgreSQL to a file on the computer that runs Tabularis, so you can undo it from AI Activity. The file holds the real values and is deleted with its activity entry.",
       "approvalAlwaysOnTop": "Bring approval dialog to the front",
       "approvalAlwaysOnTopDesc": "When a non-read MCP action needs approval, bring Tabularis to the front and keep it temporarily above other windows.",
       "approvalNotifySound": "Send notification and play sound",
