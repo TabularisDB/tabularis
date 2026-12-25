@@ -40,6 +40,42 @@ export async function loadEditorPreferences(
     }
 }
 
+/** The saved form of a tab as text, ignoring the order of object keys. */
+function savedForm(tab: Tab): string {
+    // Restoring fills the same defaults a tab read from storage has.
+    return JSON.stringify(
+        restoreTabFromStorage(cleanTabForStorage(tab) as Partial<Tab>),
+        (_key, value) =>
+            value && typeof value === 'object' && !Array.isArray(value)
+                ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+                : value,
+    );
+}
+
+/**
+ * Combines the tabs held in memory with the stored ones, given what this window
+ * saved last. If storage still has exactly that, nobody else wrote it and the
+ * held tabs stand, unsaved changes included. Otherwise storage decides which
+ * tabs exist, and a held tab (with its results and pending edits) stays only
+ * where the stored one did not change.
+ */
+export function mergeStoredTabs(held: Tab[], stored: Tab[], lastSaved: Tab[]): Tab[] {
+    const storedForms = stored.map(savedForm);
+    const savedForms = lastSaved.map(savedForm);
+    // The form holds the id, so this also compares membership and order.
+    if (JSON.stringify(storedForms) === JSON.stringify(savedForms)) return held;
+
+    const heldById = new Map(held.map((tab) => [tab.id, tab]));
+    const savedById = new Map(lastSaved.map((tab, i) => [tab.id, savedForms[i]]));
+    return stored.map((tab, i) => {
+        const live = heldById.get(tab.id);
+        if (!live) return tab;
+        const unchanged =
+            storedForms[i] === savedById.get(tab.id) || storedForms[i] === savedForm(live);
+        return unchanged ? live : tab;
+    });
+}
+
 /** @deprecated Use loadEditorPreferences instead */
 export async function loadTabsFromStorage(
     client: TypedCommandCaller,

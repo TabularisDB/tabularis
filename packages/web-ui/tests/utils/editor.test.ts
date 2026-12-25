@@ -31,6 +31,8 @@ import {
     calculateTotalPages,
     resolveTabPageSize,
     toSqlList,
+    mergeStoredTabs,
+    createInitialTabState as tabState,
 } from '@/utils/editor';
 
 describe('editor', () => {
@@ -1729,6 +1731,38 @@ describe('editor', () => {
             const result = closeTabsToRight(tabs, 'conn-1', 'p1', 'a');
             expect(result.newTabs.map((t) => t.id)).toEqual(['x', 'p1', 'p2']);
             expect(result.newActiveTabId).toBe('p1');
+        });
+    });
+
+    describe('mergeStoredTabs', () => {
+        const held = tabState('c', {
+            id: 't',
+            query: 'SELECT :a, :b',
+            queryParams: {b: '2', a: '1'},
+            result: {columns: [], rows: [], affected_rows: 0},
+        });
+
+        const stored = {...held, result: null};
+
+        it('keeps the held tabs, unsaved changes included, if storage was not touched', () => {
+            const live = {...held, query: 'SELECT 9'};
+            expect(mergeStoredTabs([live], [stored], [held])[0]).toBe(live);
+        });
+
+        it('takes the stored tab when another window changed it', () => {
+            const changed = {...stored, query: 'SELECT 2'};
+            expect(mergeStoredTabs([held], [changed], [held])).toEqual([changed]);
+        });
+
+        it('keeps the held tab when only another tab changed', () => {
+            const other = tabState('c', {id: 'u', query: 'SELECT 3'});
+            expect(mergeStoredTabs([held], [stored, other], [held])[0]).toBe(held);
+        });
+
+        it('ignores key order and missing defaults', () => {
+            const sparse = {...held, pkColumns: undefined} as unknown as Tab;
+            const reordered = {...stored, queryParams: {a: '1', b: '2'}, pkColumns: null};
+            expect(mergeStoredTabs([sparse], [reordered], [])[0]).toBe(sparse);
         });
     });
 });
