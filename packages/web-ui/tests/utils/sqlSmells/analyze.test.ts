@@ -325,6 +325,20 @@ describe('analyzeSqlSmells', () => {
             }
         });
 
+        it('marks writes whose outer join keeps every target row', () => {
+            const kept = [
+                ['UPDATE a LEFT JOIN b ON b.id = a.id SET a.x = 1', 'mysql'],
+                ['DELETE a FROM a LEFT OUTER JOIN b ON b.id = a.id', 'mysql'],
+                ['UPDATE a SET x = 1 FROM a LEFT JOIN b ON b.id = a.id', 'mssql'],
+            ];
+            for (const [sql, dialect] of kept) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toHaveLength(1);
+            }
+            const filtered =
+                'UPDATE a LEFT JOIN b ON b.id = a.id JOIN c ON c.id = a.id SET a.x = 1';
+            expect(marked(filtered, 'deleteUpdateWithoutWhere', 'mysql')).toEqual([]);
+        });
+
         it('reads merge as a column outside T-SQL', () => {
             for (const dialect of ['mysql', 'postgres', 'sqlite']) {
                 for (const filtered of [
@@ -439,6 +453,49 @@ describe('analyzeSqlSmells', () => {
                 'DELETE',
                 'DELETE',
             ]);
+        });
+
+        it('reads each statement after a leading non-DML statement of a T-SQL batch', () => {
+            const cases = [
+                'DECLARE @id int\nDELETE FROM t',
+                'EXEC sp_refresh\nDELETE FROM t',
+                'PRINT 1\nUPDATE t SET a = 1',
+                'TRUNCATE TABLE s\nDELETE FROM t',
+            ];
+            for (const sql of cases) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', 'mssql')).toHaveLength(1);
+            }
+            expect(marked('DECLARE @n int\nSELECT * FROM t', 'selectStar', 'mssql')).toEqual(['*']);
+            const like = "DECLARE @n int\nSELECT id FROM t WHERE a LIKE '%x'";
+            expect(marked(like, 'leadingWildcard', 'mssql')).toEqual(["'%x'"]);
+        });
+
+        it('ends a write before the next non-DML statement of a T-SQL batch', () => {
+            const insertAt = (sql: string) => {
+                const [smell] = analyzeSqlSmells(sql, 'mssql', {
+                    disabledRules: ['missingSemicolon'],
+                });
+                return sql.slice(0, smell?.insertAt);
+            };
+            expect(insertAt('DELETE FROM t\nDECLARE @x int')).toBe('DELETE FROM t');
+            expect(insertAt('DELETE FROM t\nCOMMIT')).toBe('DELETE FROM t');
+            expect(insertAt('DELETE FROM t\nIF @@ROWCOUNT > 0 PRINT 1')).toBe('DELETE FROM t');
+        });
+
+        it('keeps DDL, permissions and blocks of a T-SQL batch whole', () => {
+            const cases = [
+                'DECLARE @n int\nALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p ON DELETE SET NULL',
+                'SET NOCOUNT ON\nALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p ON UPDATE SET NULL',
+                'SET NOCOUNT ON\nGRANT SELECT, DELETE ON t TO bob',
+                'CREATE TRIGGER tr ON a AFTER DELETE AS UPDATE b SET n = 0',
+                'CREATE PROCEDURE p AS SET NOCOUNT ON DELETE FROM t',
+                'IF @x = 1 BEGIN DELETE FROM t END',
+                'DECLARE c CURSOR FOR SELECT * FROM t FOR UPDATE',
+            ];
+            for (const sql of cases) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', 'mssql')).toEqual([]);
+                expect(marked(sql, 'selectStar', 'mssql')).toEqual([]);
+            }
         });
 
         it('checks every write of a T-SQL batch without ;', () => {

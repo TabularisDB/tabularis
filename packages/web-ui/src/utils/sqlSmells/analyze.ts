@@ -56,8 +56,28 @@ const LEADING_WILDCARD = /^(?:E?['"]|\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)%/iu;
 // Clauses that come after `WHERE` in a DELETE or UPDATE; T-SQL `OPTION` only before `(`.
 const AFTER_WHERE = ['RETURNING', 'ORDER', 'LIMIT'];
 
+// Statements that run to the end of a T-SQL batch: routine bodies do, a block ends at an
+// `END` that a `CASE` can also close, and in `ON DELETE` or `GRANT UPDATE` the word starts nothing.
+const WHOLE_BATCH_STARTS = ['CREATE', 'ALTER', 'GRANT', 'REVOKE', 'DENY', 'IF', 'WHILE', 'BEGIN'];
+
 // Top-level words that start the next statement when T-SQL batches omit `;`.
-const STATEMENT_STARTS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'];
+const STATEMENT_STARTS = [
+    'SELECT',
+    'INSERT',
+    'UPDATE',
+    'DELETE',
+    'MERGE',
+    'SET',
+    'DECLARE',
+    'EXEC',
+    'EXECUTE',
+    'PRINT',
+    'TRUNCATE',
+    'DROP',
+    'COMMIT',
+    'ROLLBACK',
+    ...WHOLE_BATCH_STARTS,
+];
 
 // Words after which a query or write stays in its statement: `MERGE ... THEN`, set operators, `FOR UPDATE`.
 const STATEMENT_OWNERS = ['THEN', 'FOR', 'UNION', 'ALL', 'EXCEPT', 'INTERSECT'];
@@ -80,27 +100,25 @@ function isQuery(tokens: readonly SqlToken[]): boolean {
 }
 
 /**
- * Index after the statement at `start` in a T-SQL batch that omits `;`. A DML
- * or `SET` statement ends at the next top-level query, write or `SET` that it
- * does not own: an `UPDATE` owns its first `SET`, an `INSERT` its first `SELECT`.
- * Other statements run to the end, so `ON DELETE SET NULL` in DDL stays whole.
+ * Index after the statement at `start` in a T-SQL batch that omits `;`: the next
+ * top-level statement word that the statement does not own. An `UPDATE` owns its
+ * first `SET`, an `INSERT` its first `SELECT`, and a word after `THEN`, `FOR` or a
+ * set operator stays in its statement.
  */
 function batchStatementEnd(tokens: readonly SqlToken[], start: number): number {
     const main = mainKeywordIndex(tokens, start);
-    if (!isWord(tokens[main], ...STATEMENT_STARTS, 'SET')) return tokens.length;
+    if (isWord(tokens[main], ...WHOLE_BATCH_STARTS)) return tokens.length;
     let awaitsSet = isWord(tokens[main], 'UPDATE');
     let awaitsRows = isWord(tokens[main], 'INSERT');
     for (let k = main + 1; k < tokens.length; k += 1) {
         const token = tokens[k];
         if (token.depth !== 0 || token.kind !== 'word') continue;
         if (isWord(token, ...INSERT_ROWS)) awaitsRows = false;
-        if (isWord(token, 'SET')) {
-            if (!awaitsSet) return k;
-            awaitsSet = false;
-        } else if (isWord(token, 'SELECT') && awaitsRows) {
-            awaitsRows = false;
-        } else if (isWord(token, ...STATEMENT_STARTS)) {
-            if (!isWord(tokens[k - 1], ...STATEMENT_OWNERS)) return k;
+        if (!isWord(token, ...STATEMENT_STARTS)) continue;
+        if (awaitsSet && isWord(token, 'SET')) awaitsSet = false;
+        else if (awaitsRows && isWord(token, 'SELECT')) awaitsRows = false;
+        else if (!isWord(tokens[k - 1], ...STATEMENT_OWNERS)) return k;
+        else {
             awaitsSet ||= isWord(token, 'UPDATE');
             awaitsRows ||= isWord(token, 'INSERT');
         }
@@ -185,6 +203,17 @@ function targetJoined(tokens: readonly SqlToken[], main: number, join: number): 
     return [...targets].some((name) => joined.has(name));
 }
 
+/** Index of the first top-level inner `JOIN` after `from`, or -1. An outer join keeps every row of one side. */
+function findInnerJoin(tokens: readonly SqlToken[], from: number): number {
+    return tokens.findIndex(
+        (token, k) =>
+            k > from &&
+            token.depth === 0 &&
+            isWord(token, 'JOIN') &&
+            !isWord(tokens[k - 1], 'LEFT', 'RIGHT', 'FULL', 'OUTER'),
+    );
+}
+
 /** A top-level `ON`, or `USING (...)`, after the `JOIN` at `join`. */
 function hasJoinCondition(tokens: readonly SqlToken[], join: number): boolean {
     return tokens.some(
@@ -212,7 +241,7 @@ function findWhereInsertAt(tokens: readonly SqlToken[], from: number): number {
 
 /**
  * The keyword of a `DELETE` or `UPDATE ... SET` with no `WHERE`, and no join
- * condition on a join that holds the target (`ON`, or `USING (...)` after the
+ * condition on an inner join that holds the target (`ON`, or `USING (...)` after the
  * `JOIN`). `LIMIT` and `TOP` bound how many rows change, not which ones.
  */
 function findUnfilteredWrite(tokens: readonly SqlToken[]): SmellRange | null {
@@ -225,7 +254,7 @@ function findUnfilteredWrite(tokens: readonly SqlToken[]): SmellRange | null {
         findTopWord(tokens, main, 'SET') !== -1;
     if (!isWord(verb, 'DELETE') && !isUpdate) return null;
     if (findTopWord(tokens, main, 'WHERE') !== -1) return null;
-    const join = findTopWord(tokens, main, 'JOIN');
+    const join = findInnerJoin(tokens, main);
     if (join !== -1 && targetJoined(tokens, main, join) && hasJoinCondition(tokens, join)) {
         return null;
     }
