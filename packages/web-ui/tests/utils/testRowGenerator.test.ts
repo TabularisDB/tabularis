@@ -124,6 +124,11 @@ describe('testRowGenerator', () => {
         parse.mockRestore();
     });
 
+    it('reads the rest as plain text after an unclosed bracket', () => {
+        expect(splitEnumDraft('[a, {"k":1,"j":2}')).toEqual(['[a', '{"k":1', '"j":2}']);
+        expect(splitEnumDraft('[a,'.repeat(1000))).toHaveLength(1000);
+    });
+
     it('suggests generators from schema types, column names and foreign keys, skipping identity/generated', () => {
         const configs = SAMPLE_COLUMNS.map((col) =>
             suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [10, 20, 30]}),

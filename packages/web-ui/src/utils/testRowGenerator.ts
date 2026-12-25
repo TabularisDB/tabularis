@@ -187,8 +187,12 @@ export function parseEnumValues(typeString: string): string[] {
  */
 export function splitEnumDraft(draft: string): string[] {
     const values: string[] = [];
+    let jsonAllowed = true;
     for (let start = 0; start <= draft.length;) {
-        const end = enumValueEnd(draft, start);
+        const close = jsonAllowed ? jsonContainerClose(draft, start) : NOT_JSON;
+        // An unclosed bracket was scanned to the end, so the rest is plain text.
+        if (close === UNCLOSED) jsonAllowed = false;
+        const end = enumValueEnd(draft, start, close);
         values.push(draft.slice(start, end));
         start = end + 1;
     }
@@ -196,18 +200,20 @@ export function splitEnumDraft(draft: string): string[] {
 }
 
 /** Index of the comma, or the end, that ends the value starting at `start`. */
-function enumValueEnd(draft: string, start: number): number {
-    const close = jsonContainerClose(draft, start);
+function enumValueEnd(draft: string, start: number, close: number): number {
     const keepsCommas = close >= 0 && isJsonText(draft.slice(start, close + 1));
     const comma = draft.indexOf(',', keepsCommas ? close + 1 : start);
     return comma < 0 ? draft.length : comma;
 }
 
-/** Index of the bracket that closes a JSON object or array opened at `start`, else -1. */
+const NOT_JSON = -1;
+const UNCLOSED = -2;
+
+/** Index of the bracket that closes a JSON object or array opened at `start`, else NOT_JSON or UNCLOSED. */
 function jsonContainerClose(draft: string, start: number): number {
     let open = start;
     while (open < draft.length && /\s/.test(draft[open])) open += 1;
-    if (draft[open] !== '[' && draft[open] !== '{') return -1;
+    if (draft[open] !== '[' && draft[open] !== '{') return NOT_JSON;
     let depth = 0;
     let inString = false;
     for (let i = open; i < draft.length; i += 1) {
@@ -219,7 +225,7 @@ function jsonContainerClose(draft: string, start: number): number {
         else if (ch === '[' || ch === '{') depth += 1;
         else if ((ch === ']' || ch === '}') && --depth === 0) return i;
     }
-    return -1;
+    return UNCLOSED;
 }
 
 function inferKindFromTypeAndName(
