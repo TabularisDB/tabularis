@@ -283,23 +283,72 @@ describe('cellValueFilter', () => {
         const added = '"status" = \'active\'';
 
         it('returns the added clause when there is no existing one', () => {
-            expect(combineFilterClauses(undefined, added)).toBe(added);
-            expect(combineFilterClauses(null, added)).toBe(added);
-            expect(combineFilterClauses('', added)).toBe(added);
+            expect(combineFilterClauses(undefined, added, 'postgres')).toBe(added);
+            expect(combineFilterClauses(null, added, 'postgres')).toBe(added);
+            expect(combineFilterClauses('', added, 'postgres')).toBe(added);
         });
 
         it('treats whitespace-only existing clauses as empty', () => {
-            expect(combineFilterClauses('   ', added)).toBe(added);
+            expect(combineFilterClauses('   ', added, 'postgres')).toBe(added);
         });
 
         it('ANDs and parenthesises an existing clause', () => {
-            expect(combineFilterClauses(`"a" = 1 OR "b" = 2`, added)).toBe(
+            expect(combineFilterClauses(`"a" = 1 OR "b" = 2`, added, 'postgres')).toBe(
                 `("a" = 1 OR "b" = 2) AND ${added}`,
             );
         });
 
+        it("drops the existing clause's trailing line comment", () => {
+            const capabilities = {
+                sql_dialect: 'mysql',
+                identifier_quote: '`',
+            } as DriverCapabilities;
+            expect(combineFilterClauses('qty > 2 # big orders', added, capabilities)).toBe(
+                `(qty > 2) AND ${added}`,
+            );
+            expect(combineFilterClauses('`a` = 1 -- note', added, 'mysql')).toBe(
+                `(\`a\` = 1) AND ${added}`,
+            );
+            expect(combineFilterClauses('"a" = 1 --note', added, 'sqlite')).toBe(
+                `("a" = 1) AND ${added}`,
+            );
+            expect(combineFilterClauses('"a" = 1 -- note', added, 'postgres')).toBe(
+                `("a" = 1) AND ${added}`,
+            );
+        });
+
+        it('keeps a line break inside a string of the existing clause', () => {
+            expect(combineFilterClauses("`name` = 'a\nb'", added, 'mysql')).toBe(
+                `(\`name\` = 'a\nb') AND ${added}`,
+            );
+        });
+
+        it('keeps comment markers inside strings', () => {
+            expect(combineFilterClauses("note = 'x -- y # z'", added, 'mysql')).toBe(
+                `(note = 'x -- y # z') AND ${added}`,
+            );
+        });
+
+        it('returns the added clause when the existing one is only a comment', () => {
+            expect(combineFilterClauses('-- note', added, 'sqlite')).toBe(added);
+        });
+
+        // The WHERE box is an <input>, which drops line breaks from its value.
+        it.each([
+            ['mysql', 'qty > 2 # big orders'],
+            ['mysql', 'qty > 2 -- big orders'],
+            ['sqlite', 'qty > 2 -- big orders'],
+            ['postgres', 'qty > 2 -- a\nOR qty < 0'],
+        ])('gives a %s value that survives the one-line input: %s', (driver, existing) => {
+            const combined = combineFilterClauses(existing, added, driver);
+            expect(combined).not.toMatch(/[\r\n]/);
+            expect(combined.endsWith(` AND ${added}`)).toBe(true);
+        });
+
         it('trims the existing clause', () => {
-            expect(combineFilterClauses('  "a" = 1  ', added)).toBe(`("a" = 1) AND ${added}`);
+            expect(combineFilterClauses('  "a" = 1  ', added, 'postgres')).toBe(
+                `("a" = 1) AND ${added}`,
+            );
         });
     });
 

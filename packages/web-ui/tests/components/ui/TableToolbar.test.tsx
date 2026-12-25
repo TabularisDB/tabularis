@@ -5,6 +5,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
+import {combineFilterClauses} from '@/utils/cellValueFilter';
 import {TableToolbar} from '@/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import type {DriverCapabilities} from '../../../src/types/plugins';
@@ -555,6 +556,34 @@ describe('TableToolbar', () => {
             combinator: 'AND',
         });
     });
+
+    it.each([
+        ['mysql', 'qty > 2 # big orders'],
+        ['mysql', 'qty > 2 -- big orders'],
+        ['sqlite', 'qty > 2 -- big orders'],
+    ])(
+        'keeps a %s "Filter by this value" clause through an edit of the box',
+        async (driver, existing) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: driver,
+            } as ReturnType<typeof useDatabase>);
+            const combined = combineFilterClauses(existing, 'status = 1', driver);
+            const user = userEvent.setup();
+            render(<TableToolbar {...defaultProps} initialFilter={combined} />);
+
+            // The <input> drops line breaks, so its value must be the clause as it is.
+            const filterInput = screen.getByRole('combobox', {name: 'toolbar.filters'});
+            expect(filterInput).toHaveValue(combined);
+            await user.type(filterInput, ' AND id > 0');
+            fireEvent.keyDown(filterInput, {key: 'Enter'});
+            expect(mockOnUpdate).toHaveBeenCalledWith(
+                '(qty > 2) AND status = 1 AND id > 0',
+                '',
+                undefined,
+                {filters: [], combinator: 'AND'},
+            );
+        },
+    );
 
     describe('multi-line paste into the filter', () => {
         const pasteInto = async (driver: string, typed: string, caret: number, clip: string) => {

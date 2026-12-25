@@ -219,6 +219,35 @@ where
     }
 }
 
+/// Takes back a request when nobody waits for its decision any more, so the
+/// app stops asking for it. A decision nobody read goes with it. Changes
+/// nothing after `poll_decision`, which removes both files itself.
+pub struct WithdrawOnDrop {
+    base: PathBuf,
+    id: String,
+}
+
+impl WithdrawOnDrop {
+    pub fn new(id: &str) -> Self {
+        Self::new_in(&get_app_config_dir(), id)
+    }
+
+    pub fn new_in(base: &Path, id: &str) -> Self {
+        Self {
+            base: base.to_path_buf(),
+            id: id.to_string(),
+        }
+    }
+}
+
+impl Drop for WithdrawOnDrop {
+    fn drop(&mut self) {
+        // The pending file first: a decision without one is never shown.
+        let _ = fs::remove_file(pending_file(&self.base, &self.id));
+        let _ = fs::remove_file(decision_file(&self.base, &self.id));
+    }
+}
+
 /// Remove pending+decision files older than `max_age_secs`.
 /// Returns the number of files deleted.
 pub fn cleanup_expired_in(base: &Path, max_age_secs: u64) -> Result<usize, String> {

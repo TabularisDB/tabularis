@@ -9,7 +9,10 @@
 use super::approval::{query_approval, QueryApproval};
 use super::output::ToolOutputFormat;
 use super::protocol::{JsonRpcError, JsonRpcRequest, JsonRpcResponse, Tool};
-use super::{connection_access, find_connection, output_format_schema, tool_result, CallAudit};
+use super::{
+    background_queries, connection_access, find_connection, output_format_schema, tool_result,
+    CallAudit,
+};
 use crate::application::result_snapshots::{
     CaptureLimits, Ended, HandleError, HeldSnapshot, ResultPage, ResultSnapshot, SnapshotStore,
     StoreLimits, TooManyColumns,
@@ -31,6 +34,10 @@ pub(super) const CLOSE_TOOL: &str = "close_result";
 
 /// Same default as `run_query` without paging.
 const DEFAULT_LIMIT: usize = 100;
+/// A page has no place for affected rows, and a write must not run just to
+/// find that out.
+pub(super) const READS_ONLY: &str =
+    "page_size only works with read queries. Run this statement without it.";
 pub(super) const MAX_PAGE_ROWS: usize = 1_000;
 pub(super) const MAX_SNAPSHOT_ROWS: usize = 10_000;
 const MAX_PAGE_BYTES: usize = 256 * 1024;
@@ -74,7 +81,7 @@ impl Source {
     }
 
     /// `conn` is the connection as saved now, which may have a new name.
-    fn record(&self, conn: Option<&SavedConnection>, audit: &mut CallAudit) {
+    pub(super) fn record(&self, conn: Option<&SavedConnection>, audit: &mut CallAudit) {
         let name = conn
             .filter(|conn| conn.id == self.connection_id)
             .map_or(&self.connection_name, |conn| &conn.name);
@@ -83,13 +90,17 @@ impl Source {
         audit.database = self.database.clone();
     }
 
+    pub(super) fn saved_connection(&self) -> Result<SavedConnection, JsonRpcError> {
+        find_connection(&self.connection_id)
+    }
+
     /// The connection must still exist, be enabled for MCP and have the
     /// settings the query ran with. Those include the selected databases, so
     /// one that was removed from the selection can't be read any more. An
     /// edited host or login may point to other data: that needs a new query.
     /// So does another approval mode, whether it was changed on the connection
     /// or globally.
-    fn ensure_accessible(
+    pub(super) fn ensure_accessible(
         &self,
         conn: &SavedConnection,
         config: &AppConfig,
@@ -114,7 +125,7 @@ fn read_approval(conn: &SavedConnection, config: &AppConfig) -> QueryApproval {
     )
 }
 
-/// A `run_query` call with `page_size`.
+/// A `run_query` call with `page_size`, or a background query.
 #[derive(Debug)]
 pub(super) struct Paging {
     page_size: usize,
@@ -130,21 +141,36 @@ impl Paging {
         Ok(Some(Self { page_size, limit }))
     }
 
+    /// The result of a background query is always read in pages.
+    pub(super) fn for_background(args: &Map<String, Value>) -> Result<Self, JsonRpcError> {
+        Ok(Self {
+            page_size: count_argument(args, "page_size", MAX_PAGE_ROWS)?.unwrap_or(DEFAULT_LIMIT),
+            limit: count_argument(args, "limit", MAX_SNAPSHOT_ROWS)?.unwrap_or(DEFAULT_LIMIT),
+        })
+    }
+
     /// Rows to ask the driver for: one more than the limit tells a result cut
     /// off by it from one that ends there, whatever the driver reports.
     pub(super) fn rows_to_read(&self) -> u32 {
         self.limit as u32 + 1
     }
 
-    /// A page has no place for affected rows, and a write must not run just to
-    /// find that out.
-    pub(super) fn ensure_read(&self, kind: &str) -> Result<(), JsonRpcError> {
-        if kind == "select" {
-            return Ok(());
-        }
-        Err(invalid_params(
-            "page_size only works with read queries. Run this statement without it.",
-        ))
+    pub(super) fn limit(&self) -> usize {
+        self.limit
+    }
+
+    pub(super) fn capture(&self, result: QueryResult) -> Result<ResultSnapshot, JsonRpcError> {
+        let limits = CaptureLimits {
+            rows: self.limit,
+            page_rows: self.page_size,
+            page_bytes: MAX_PAGE_BYTES,
+            retained_bytes: MAX_SNAPSHOT_BYTES,
+        };
+        ResultSnapshot::capture(result, &limits).map_err(|TooManyColumns| JsonRpcError {
+            code: -32000,
+            message: "The result has too many columns to page. Select fewer columns.".to_string(),
+            data: None,
+        })
     }
 
     /// Answers with the first page, and keeps the rows if there are more.
@@ -155,32 +181,24 @@ impl Paging {
         audit: &mut CallAudit,
         format: ToolOutputFormat,
     ) -> Result<Value, JsonRpcError> {
-        let snapshot = ResultSnapshot::capture(
-            result,
-            &CaptureLimits {
-                rows: self.limit,
-                page_rows: self.page_size,
-                page_bytes: MAX_PAGE_BYTES,
-                retained_bytes: MAX_SNAPSHOT_BYTES,
-            },
-        )
-        .map_err(|TooManyColumns| JsonRpcError {
-            code: -32000,
-            message: "The result has too many columns to page. Select fewer columns.".to_string(),
-            data: None,
-        })?;
-
+        let snapshot = self.capture(result)?;
         if snapshot.total_pages() == 1 {
-            return page_reply(None, &snapshot, 1, audit, format);
+            return tool_result(&page_reply(None, &snapshot, 1, audit)?, format);
         }
         let (handle, held) = results().insert(source, snapshot);
-        page_reply(Some((handle, &held)), &held.snapshot, 1, audit, format)
+        let reply = page_reply(Some((handle, &held)), &held.snapshot, 1, audit)?;
+        tool_result(&reply, format)
     }
+}
+
+/// Keeps `snapshot` and returns its handle.
+pub(super) fn keep(source: Source, snapshot: ResultSnapshot) -> Uuid {
+    results().insert(source, snapshot).0
 }
 
 /// Text of a page reply. The handle comes first, next to what it is good for.
 #[derive(Serialize)]
-struct PageReply<'a> {
+pub(super) struct PageReply<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     handle: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,13 +207,12 @@ struct PageReply<'a> {
     page: ResultPage<'a>,
 }
 
-fn page_reply(
+pub(super) fn page_reply<'a>(
     held: Option<(Uuid, &HeldSnapshot<Source>)>,
-    snapshot: &ResultSnapshot,
+    snapshot: &'a ResultSnapshot,
     number: usize,
     audit: &mut CallAudit,
-    format: ToolOutputFormat,
-) -> Result<Value, JsonRpcError> {
+) -> Result<PageReply<'a>, JsonRpcError> {
     let page = snapshot.page(number).ok_or_else(|| {
         invalid_params(format!(
             "Page {number} does not exist: this result has {} pages.",
@@ -203,12 +220,28 @@ fn page_reply(
         ))
     })?;
     audit.rows = Some(page.rows.len());
-    let reply = PageReply {
+    Ok(PageReply {
         handle: held.map(|(handle, _)| handle.to_string()),
         expires_in_seconds: held.map(|(_, held)| held.expires_in().as_secs()),
         page,
-    };
-    tool_result(&reply, format)
+    })
+}
+
+/// The result behind `handle`, if the client may still read it.
+pub(super) fn open(
+    handle: Uuid,
+    config: &AppConfig,
+    audit: &mut CallAudit,
+) -> Result<HeldSnapshot<Source>, JsonRpcError> {
+    let held = results().get(handle).map_err(handle_error)?;
+    let conn = held.source.saved_connection();
+    held.source.record(conn.as_ref().ok(), audit);
+    if let Err(error) = conn.and_then(|conn| held.source.ensure_accessible(&conn, config)) {
+        // Gone for good: giving access back does not bring old rows back.
+        let _ = results().end(handle, Ended::Revoked);
+        return Err(error);
+    }
+    Ok(held)
 }
 
 pub(super) fn tool_fetch_result_page(
@@ -221,15 +254,9 @@ pub(super) fn tool_fetch_result_page(
     let number =
         count_argument(args, "page", usize::MAX)?.ok_or_else(|| invalid_params("Missing page"))?;
 
-    let held = results().get(handle).map_err(handle_error)?;
-    let conn = find_connection(&held.source.connection_id);
-    held.source.record(conn.as_ref().ok(), audit);
-    if let Err(error) = conn.and_then(|conn| held.source.ensure_accessible(&conn, config)) {
-        // Gone for good: giving access back does not bring old rows back.
-        let _ = results().end(handle, Ended::Revoked);
-        return Err(error);
-    }
-    page_reply(Some((handle, &held)), &held.snapshot, number, audit, format)
+    let held = open(handle, config, audit)?;
+    let reply = page_reply(Some((handle, &held)), &held.snapshot, number, audit)?;
+    tool_result(&reply, format)
 }
 
 pub(super) fn tool_close_result(
@@ -239,7 +266,7 @@ pub(super) fn tool_close_result(
 ) -> Result<Value, JsonRpcError> {
     let handle = handle_argument(args)?;
     let held = results().end(handle, Ended::Closed).map_err(handle_error)?;
-    let conn = find_connection(&held.source.connection_id).ok();
+    let conn = held.source.saved_connection().ok();
     held.source.record(conn.as_ref(), audit);
     tool_result(&json!({ "closed": true }), format)
 }
@@ -253,12 +280,12 @@ pub(super) fn tools(default_output_format: &str) -> [Tool; 2] {
     [
         Tool {
             name: FETCH_TOOL.to_string(),
-            description: Some("Read a page of a result that run_query returned with a handle. The rows come from that execution: the query does not run again, and the same page always has the same rows.".to_string()),
+            description: Some("Read a page of a result that run_query or query_status returned with a handle. The rows come from that execution: the query does not run again, and the same page always has the same rows.".to_string()),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "handle": { "type": "string", "description": "The handle returned by run_query" },
-                    "page": { "type": "integer", "minimum": 1, "description": "Page number, starting at 1 (the page run_query returned)" },
+                    "handle": { "type": "string", "description": "The handle returned by run_query or query_status" },
+                    "page": { "type": "integer", "minimum": 1, "description": "Page number, starting at 1 (the page that came with the handle)" },
                     "output_format": output_format_schema(default_output_format)
                 },
                 "required": ["handle", "page"]
@@ -270,7 +297,7 @@ pub(super) fn tools(default_output_format: &str) -> [Tool; 2] {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "handle": { "type": "string", "description": "The handle returned by run_query" },
+                    "handle": { "type": "string", "description": "The handle returned by run_query or query_status" },
                     "output_format": output_format_schema(default_output_format)
                 },
                 "required": ["handle"]
@@ -279,7 +306,8 @@ pub(super) fn tools(default_output_format: &str) -> [Tool; 2] {
     ]
 }
 
-/// The tool `request` calls, if its result is a page of rows.
+/// The tool `request` calls, if its result can hold a page of rows, or a
+/// database error that quotes them.
 pub(super) fn paged_tool(request: &JsonRpcRequest) -> Option<&'static str> {
     if request.method != "tools/call" {
         return None;
@@ -287,6 +315,8 @@ pub(super) fn paged_tool(request: &JsonRpcRequest) -> Option<&'static str> {
     let params = request.params.as_ref()?;
     match params["name"].as_str()? {
         FETCH_TOOL => Some(FETCH_TOOL),
+        background_queries::STATUS_TOOL => Some(background_queries::STATUS_TOOL),
+        background_queries::CANCEL_TOOL => Some(background_queries::CANCEL_TOOL),
         "run_query" if !params["arguments"]["page_size"].is_null() => Some("run_query"),
         _ => None,
     }
@@ -344,7 +374,7 @@ fn handle_error(error: HandleError) -> JsonRpcError {
     let reason = match error {
         HandleError::Unknown => {
             return invalid_params(
-                "Unknown result handle. A handle comes from run_query with page_size and only works in the session that created it.",
+                "Unknown result handle. A handle comes from run_query with page_size or from query_status, and only works in the session that created it.",
             )
         }
         HandleError::Ended(Ended::Closed) => "This result was closed",
@@ -361,7 +391,7 @@ fn handle_error(error: HandleError) -> JsonRpcError {
     }
 }
 
-fn invalid_params(message: impl Into<String>) -> JsonRpcError {
+pub(super) fn invalid_params(message: impl Into<String>) -> JsonRpcError {
     JsonRpcError {
         code: -32602,
         message: message.into(),

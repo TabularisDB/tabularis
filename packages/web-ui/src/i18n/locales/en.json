@@ -2578,6 +2578,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Only {{loaded}} loaded rows were exported. The result has more rows than were loaded. Page through the result or run a narrower query before exporting if you need more rows.",
     "queryParameters": "Query Parameters",
     "formatSql": "Format SQL",
+    "expandWildcards": "Expand SELECT *",
+    "insertSemicolons": "Insert missing semicolons",
+    "expandWildcardsNothing": "No SELECT * to expand with known columns",
+    "insertSemicolonsNothing": "No missing semicolons",
+    "sqlActions": "More SQL actions",
     "selectCurrentStatement": "Select current statement",
     "statementOutline": {
       "title": "Statements",
@@ -4041,7 +4046,8 @@
       "blocked_pending_approval": "Pending approval",
       "denied": "Denied",
       "error": "Error",
-      "timeout": "Timeout"
+      "timeout": "Timeout",
+      "cancelled": "Cancelled"
     },
     "queryKind": {
       "select": "Select",

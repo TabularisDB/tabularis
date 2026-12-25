@@ -11,6 +11,7 @@ import {
 import {
     SQL_SYNTAX_FORMATTERS,
     SQL_SYNTAX_LIMITS,
+    breakTrailingLineComment,
     isValidSyntaxWord,
     resolveSqlSyntax,
     syntaxKeywords,
@@ -337,6 +338,37 @@ describe('sqlSyntax', () => {
                     .formatter,
             ).toBe('duckdb');
         });
+    });
+
+    describe('breakTrailingLineComment', () => {
+        const mysqlCaps = caps({sql_dialect: 'mysql', identifier_quote: '`'});
+
+        it.each([
+            ['mysql', 'id > 0 -- all rows'],
+            ['mysql', 'id > 0 # all rows'],
+            ['mysql', 'id > 0 -- see (note)'],
+            ['mysql', 'id > 0 --'],
+            ['postgres', 'id > 0 --all rows'],
+            ['sqlite', 'id > 0 -- all rows'],
+            [mysqlCaps, 'id > 0 # all rows'],
+        ])('adds a line break after a trailing line comment (%o: %s)', (driver, fragment) => {
+            expect(breakTrailingLineComment(fragment, driver)).toBe(`${fragment}\n`);
+        });
+
+        it.each([
+            ['mysql', 'id > 0'],
+            ['mysql', 'id > 0 --1'],
+            ['mysql', 'id > 0 /* -- note */'],
+            ['mysql', "name = 'a # b'"],
+            ['postgres', "name = 'a -- b'"],
+            ['postgres', 'flags # 1 = 0'],
+            ['sqlite', 'id > 0 -- note\nAND id < 9'],
+        ])(
+            'leaves a fragment that does not end in a comment as is (%o: %s)',
+            (driver, fragment) => {
+                expect(breakTrailingLineComment(fragment, driver)).toBe(fragment);
+            },
+        );
     });
 
     describe('syntaxKeywords', () => {

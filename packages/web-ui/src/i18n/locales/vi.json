@@ -2536,6 +2536,11 @@
     "exportLoadedNdjson": "Xuất các dòng đã tải ra NDJSON…",
     "queryParameters": "Tham số truy vấn",
     "formatSql": "Định dạng SQL",
+    "expandWildcards": "Mở rộng SELECT *",
+    "insertSemicolons": "Chèn dấu chấm phẩy còn thiếu",
+    "expandWildcardsNothing": "Không có SELECT * nào để mở rộng bằng các cột đã biết",
+    "insertSemicolonsNothing": "Không thiếu dấu chấm phẩy nào",
+    "sqlActions": "Thêm thao tác SQL",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
     "statementOutline": {
       "title": "Câu lệnh",
@@ -3993,7 +3998,8 @@
       "blocked_pending_approval": "Đang chờ phê duyệt",
       "denied": "Bị từ chối",
       "error": "Lỗi",
-      "timeout": "Hết thời gian chờ"
+      "timeout": "Hết thời gian chờ",
+      "cancelled": "Đã hủy"
     },
     "queryKind": {
       "select": "Đọc",

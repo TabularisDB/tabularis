@@ -1,6 +1,7 @@
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {ForeignKey, TableColumn} from '@/types/schema';
 import {quoteIdentifier, quoteTableRef} from '@/utils/identifiers';
+import {isJsonColumn} from '@/utils/json';
 import {quoteSqlString, sqlBooleanLiteral} from '@/utils/sqlLiteral';
 import {isDialect, normalizeDialect, type Dialect} from '@/utils/sqlSplitter';
 
@@ -518,6 +519,28 @@ function generateValueForColumn(
     }
 }
 
+function isJsonText(text: string): boolean {
+    try {
+        JSON.parse(text);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Keeps values the user typed in a custom list when they are already JSON. */
+function isTypedJsonValue(col: ColumnGeneratorConfig, value: unknown): boolean {
+    return col.kind === 'enum' && typeof value === 'string' && isJsonText(value);
+}
+
+/** A JSON column only takes JSON text, so the generated value is encoded once. */
+function encodeForJsonColumn(col: ColumnGeneratorConfig, value: unknown): unknown {
+    if (value === null || !isJsonColumn(col.dataType)) return value;
+    // Parent key values come from the database as they are stored.
+    if (col.kind === 'foreignKey' || isTypedJsonValue(col, value)) return value;
+    return JSON.stringify(value);
+}
+
 /** Generates `rowCount` test rows using the column configs and optional deterministic seed. */
 export function generateTestRows({
     columns,
@@ -535,7 +558,7 @@ export function generateTestRows({
         for (const col of activeColumns) {
             const value = generateValueForColumn(col, i, rng, pickedGroupTuples);
             if (value !== undefined) {
-                row[col.columnName] = value;
+                row[col.columnName] = encodeForJsonColumn(col, value);
             }
         }
         rows.push(row);

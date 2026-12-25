@@ -2508,6 +2508,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Es wurden nur {{loaded}} geladene Zeilen exportiert. Das Ergebnis enthält mehr Zeilen als geladen wurden. Blättere durch das Ergebnis oder führe eine eingeschränktere Abfrage aus, wenn du mehr Zeilen exportieren musst.",
     "queryParameters": "Abfrageparameter",
     "formatSql": "SQL formatieren",
+    "expandWildcards": "SELECT * erweitern",
+    "insertSemicolons": "Fehlende Semikolons einfügen",
+    "expandWildcardsNothing": "Kein SELECT * mit bekannten Spalten zum Erweitern",
+    "insertSemicolonsNothing": "Keine fehlenden Semikolons",
+    "sqlActions": "Weitere SQL-Aktionen",
     "selectCurrentStatement": "Aktuelle Anweisung auswählen",
     "statementOutline": {
       "title": "Anweisungen",
@@ -3926,7 +3931,8 @@
       "blocked_pending_approval": "Ausstehend",
       "denied": "Abgelehnt",
       "error": "Fehler",
-      "timeout": "Zeitüberschreitung"
+      "timeout": "Zeitüberschreitung",
+      "cancelled": "Abgebrochen"
     },
     "queryKind": {
       "select": "Lesen",

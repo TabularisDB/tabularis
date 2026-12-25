@@ -2469,6 +2469,11 @@
     "exportLoadedRowsWarningUnknownTotal": "仅导出了已加载的 {{loaded}} 行。结果中的行数多于已加载的行数。如果需要更多行，请先翻页加载结果或运行范围更窄的查询后再导出。",
     "queryParameters": "查询参数",
     "formatSql": "格式化 SQL",
+    "expandWildcards": "展开 SELECT *",
+    "insertSemicolons": "插入缺失的分号",
+    "expandWildcardsNothing": "没有可按已知列展开的 SELECT *",
+    "insertSemicolonsNothing": "没有缺失的分号",
+    "sqlActions": "更多 SQL 操作",
     "selectCurrentStatement": "选择当前语句",
     "statementOutline": {
       "title": "语句",
@@ -3859,7 +3864,8 @@
       "blocked_pending_approval": "待审批",
       "denied": "已拒绝",
       "error": "错误",
-      "timeout": "超时"
+      "timeout": "超时",
+      "cancelled": "已取消"
     },
     "queryKind": {
       "select": "读取",

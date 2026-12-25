@@ -2535,6 +2535,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Hanya {{loaded}} baris yang dimuat yang diekspor. Hasil memiliki lebih banyak baris daripada yang dimuat. Telusuri hasil per halaman atau jalankan kueri yang lebih sempit sebelum mengekspor jika Anda memerlukan lebih banyak baris.",
     "queryParameters": "Parameter Kueri",
     "formatSql": "Format SQL",
+    "expandWildcards": "Perluas SELECT *",
+    "insertSemicolons": "Sisipkan titik koma yang hilang",
+    "expandWildcardsNothing": "Tidak ada SELECT * yang dapat diperluas dengan kolom yang diketahui",
+    "insertSemicolonsNothing": "Tidak ada titik koma yang hilang",
+    "sqlActions": "Aksi SQL lainnya",
     "selectCurrentStatement": "Pilih pernyataan saat ini",
     "statementOutline": {
       "title": "Pernyataan",
@@ -3994,7 +3999,8 @@
       "blocked_pending_approval": "Menunggu persetujuan",
       "denied": "Ditolak",
       "error": "Kesalahan",
-      "timeout": "Waktu habis"
+      "timeout": "Waktu habis",
+      "cancelled": "Dibatalkan"
     },
     "queryKind": {
       "select": "Select",
