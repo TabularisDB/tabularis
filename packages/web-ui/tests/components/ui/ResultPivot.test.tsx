@@ -4,7 +4,7 @@ import type {VBIChartBuilder} from '@visactor/vbi';
 import {ResultPivot} from '@/components/vbi/ResultPivot';
 import {ResultEntryContent} from '@/components/ui/ResultEntryContent';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
-import type {QueryResult, QueryResultEntry} from '@/types/editor';
+import type {QueryResult, QueryResultEntry, TableColumn} from '@/types/editor';
 
 let capturedBuilder: VBIChartBuilder | null = null;
 const renderedBuilderDocs: {destroyed: boolean}[] = [];
@@ -192,6 +192,54 @@ describe('ResultPivot', () => {
 
         fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.reset'}));
         expect(capturedBuilder!.chartType.getChartType()).toBe('pivotTable');
+    });
+
+    it('surfaces native Load all rows action when result has more pages and forwards SQL columnMetadata to builder schema', async () => {
+        const paginatedResult: QueryResult = {
+            columns: ['code', 'amount'],
+            rows: [['42', null]],
+            affected_rows: 0,
+            pagination: {page: 1, page_size: 100, total_rows: 500, has_more: true},
+        };
+        const columnMetadata: TableColumn[] = [
+            {
+                name: 'code',
+                data_type: 'varchar(16)',
+                is_pk: false,
+                is_nullable: false,
+                is_auto_increment: false,
+            },
+            {
+                name: 'amount',
+                data_type: 'decimal(12,2)',
+                is_pk: false,
+                is_nullable: true,
+                is_auto_increment: false,
+            },
+        ];
+        const onLoadAllRows = vi.fn();
+
+        render(
+            <ResultPivot
+                result={paginatedResult}
+                snapshot={null}
+                onSnapshotChange={vi.fn()}
+                columnMetadata={columnMetadata}
+                onLoadAllRows={onLoadAllRows}
+            />,
+        );
+
+        await screen.findByTestId('mock-vbi-chart-editor');
+        const schema = await capturedBuilder!.getSchema();
+        // Native SQL schema keeps VARCHAR '42' as string and all-NULL DECIMAL as number
+        expect(schema).toEqual([
+            {name: 'code', type: 'string'},
+            {name: 'amount', type: 'number'},
+        ]);
+
+        const loadAllBtn = screen.getByRole('button', {name: 'editor.resultPivot.loadAllRows'});
+        fireEvent.click(loadAllBtn);
+        expect(onLoadAllRows).toHaveBeenCalledTimes(1);
     });
 
     it('never passes a destroyed builder across valid -> unavailable -> valid transitions', async () => {

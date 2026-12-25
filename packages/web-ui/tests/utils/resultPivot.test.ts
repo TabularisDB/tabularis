@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import type {QueryResult} from '@/types/editor';
+import type {QueryResult, TableColumn} from '@/types/editor';
 import {
     MAX_PIVOT_COL_GROUPS,
     MAX_PIVOT_ROW_GROUPS,
@@ -12,9 +12,11 @@ import {
     formatDimensionKeyValue,
     getPivotScope,
     getPivotUnavailableReason,
+    inferFieldTypeFromSqlColumn,
     mapLocaleToVbi,
     prepareVbiDataset,
     reconcileVbiSnapshot,
+    resolveSqlColumnMetadata,
 } from '@/utils/resultPivot';
 import type {VSeed} from '@visactor/vseed';
 
@@ -119,6 +121,142 @@ describe('resultPivot', () => {
             expect(prepared.columns[1].hasPrecisionWarning).toBe(true);
             expect(prepared.columns[2].hasPrecisionWarning).toBe(false);
             expect(prepared.rows[0].small_decimal).toBe(12.345);
+        });
+
+        it('coerces PG/MySQL string-encoded DECIMAL/BIGINT across sparse leading nulls while preserving leading-zero codes', async () => {
+            // 30 leading NULLs (>25) followed by PG/MySQL string-encoded DECIMAL & BIGINT
+            const rows: unknown[][] = [];
+            for (let i = 0; i < 30; i++) {
+                rows.push(['00123', null, null]);
+            }
+            rows.push(['00456', '42.50', '1000']);
+            rows.push(['00456', '-0.25', '2500']);
+
+            const result: QueryResult = {
+                columns: ['zip_code', 'pg_decimal', 'pg_bigint_sum'],
+                rows,
+                affected_rows: 0,
+            };
+
+            const prepared = prepareVbiDataset(result);
+            expect(prepared.columns.map((c) => c.fieldType)).toEqual([
+                'string',
+                'number',
+                'number',
+            ]);
+            // Leading-zero ZIP codes remain exact strings, never mangled to 123 / 456
+            expect(prepared.rows[0].zip_code).toBe('00123');
+            expect(prepared.rows[30].zip_code).toBe('00456');
+            // String-encoded decimals/ints coerced cleanly after 30 leading NULLs
+            expect(prepared.rows[30].pg_decimal).toBe(42.5);
+            expect(prepared.rows[31].pg_decimal).toBe(-0.25);
+            expect(prepared.rows[30].pg_bigint_sum).toBe(1000);
+
+            const session = createQueryResultVbiSession(result);
+            try {
+                const builder = session.createChartBuilder({
+                    connectorId: session.connectorId,
+                    chartType: 'table',
+                    dimensions: [
+                        {id: 'd_zip', field: 'zip_code', alias: 'ZIP', encoding: 'column'},
+                    ],
+                    measures: [
+                        {
+                            id: 'm_dec',
+                            field: 'pg_decimal',
+                            alias: 'Decimal Sum',
+                            encoding: 'column',
+                            aggregate: {func: 'sum'},
+                        },
+                        {
+                            id: 'm_big',
+                            field: 'pg_bigint_sum',
+                            alias: 'BigInt Sum',
+                            encoding: 'column',
+                            aggregate: {func: 'sum'},
+                        },
+                    ],
+                    whereFilter: {id: 'root', op: 'and', conditions: []},
+                    havingFilter: {id: 'root', op: 'and', conditions: []},
+                    theme: 'dark',
+                    locale: 'en-US',
+                    version: 1,
+                });
+                const vseed = (await builder.buildVSeed()) as VSeed;
+                const dataset = vseed.dataset as Record<string, unknown>[];
+                const z456 = dataset.find((r) => r.d_zip === '00456');
+                expect(z456?.m_dec).toBeCloseTo(42.25);
+                expect(z456?.m_big).toBe(3500);
+                builder.undoManager.destroy();
+                builder.doc.destroy();
+            } finally {
+                await session.dispose();
+            }
+        });
+
+        it('reuses Tabularis TableColumn metadata and column_sources for SQL types (all-NULL DECIMAL, VARCHAR codes, POINT geometry, TIMESTAMPTZ, JOINs)', () => {
+            const makeCol = (name: string, data_type: string, full_type?: string): TableColumn => ({
+                name,
+                data_type,
+                full_type,
+                is_pk: false,
+                is_nullable: true,
+                is_auto_increment: false,
+            });
+
+            expect(inferFieldTypeFromSqlColumn(makeCol('amount', 'decimal', 'decimal(12,2)'))).toBe(
+                'number',
+            );
+            expect(inferFieldTypeFromSqlColumn(makeCol('code', 'varchar', 'varchar(16)'))).toBe(
+                'string',
+            );
+            // Geometric POINT contains "int" substring — must stay string, never numeric
+            expect(inferFieldTypeFromSqlColumn(makeCol('loc', 'point'))).toBe('string');
+            expect(inferFieldTypeFromSqlColumn(makeCol('path', 'linestring'))).toBe('string');
+            expect(inferFieldTypeFromSqlColumn(makeCol('flag', 'boolean'))).toBe('string');
+            expect(inferFieldTypeFromSqlColumn(makeCol('day', 'date'))).toBe('date');
+            expect(inferFieldTypeFromSqlColumn(makeCol('ts', 'timestamp with time zone'))).toBe(
+                'datetime',
+            );
+
+            const joinResult: QueryResult = {
+                columns: ['id', 'id', 'amount', 'code', 'loc', 'created_at'],
+                rows: [[1, '007', null, '42', 'POINT(1 2)', '2026-01-15 10:00:00']],
+                affected_rows: 0,
+                column_sources: [
+                    {table: 'orders', column: 'id'},
+                    {table: 'users', column: 'id'},
+                    {table: 'orders', column: 'amount'},
+                    {table: 'orders', column: 'code'},
+                    {table: 'orders', column: 'loc'},
+                    {table: 'orders', column: 'created_at'},
+                ],
+            };
+
+            const joinColumnMeta: TableColumn[] = [
+                makeCol('id', 'bigint'),
+                makeCol('id (2)', 'varchar'),
+                makeCol('amount', 'decimal(12,2)'),
+                makeCol('code', 'varchar(10)'),
+                makeCol('loc', 'point'),
+                makeCol('created_at', 'timestamp'),
+            ];
+
+            expect(resolveSqlColumnMetadata(joinResult, 1, joinColumnMeta)?.data_type).toBe(
+                'varchar',
+            );
+
+            const prepared = prepareVbiDataset(joinResult, new Set(), 'Row count', joinColumnMeta);
+            expect(prepared.columns.map((c) => c.fieldType)).toEqual([
+                'number', // id (bigint)
+                'string', // id (2) (varchar)
+                'number', // all-NULL decimal(12,2) typed as number from SQL schema!
+                'string', // varchar(10) holding '42' stays string!
+                'string', // point geometry stays string!
+                'datetime', // timestamp typed as datetime!
+            ]);
+            expect(prepared.rows[0].code).toBe('42');
+            expect(prepared.rows[0]['id (2)']).toBe('007');
         });
     });
 

@@ -22,8 +22,14 @@ import {
     type VQueryDSL,
 } from '@visactor/vquery';
 import type {Locale} from '@visactor/vseed';
-import type {QueryResult} from '@/types/editor';
+import type {QueryResult, TableColumn} from '@/types/editor';
+import {isBlobColumn} from '@/utils/blob';
+import {getDateInputMode} from '@/utils/dateInput';
+import {isNumericColumnType} from '@/utils/foreignKeys';
+import {isGeometricType} from '@/utils/geometry';
+import {isJsonColumn} from '@/utils/json';
 import {getChartColumnLabels, isNumericValue, isTemporalValue} from '@/utils/resultChart';
+import {isTextColumn} from '@/utils/text';
 
 /** Default label for the synthetic always-non-null row-count column on text-only results. */
 export const VBI_ROW_COUNT_LABEL = 'Row count';
@@ -102,6 +108,94 @@ export interface ResultPivotSnapshot {
 
 const ID_COLUMN_PATTERN = /(^id$|_id$)/i;
 const DATETIME_PATTERN = /[ T]\d{2}:\d{2}/;
+const BOOLEAN_TYPE_PATTERN = /^(bool(ean)?|bit(\(\s*1\s*\))?)$/i;
+
+/**
+ * Resolves a result column's SQL `TableColumn` metadata when available from Tabularis's
+ * active table schema or JOIN edit model:
+ * - Positional match when `columnMetadata` is aligned with `result.columns` (e.g. `joinEdit.columnMetadata`).
+ * - Source-column match via `QueryResult.column_sources[colIndex].column`.
+ * - Name match against `result.columns[colIndex]` for unambiguous single-table results.
+ */
+export function resolveSqlColumnMetadata(
+    result: QueryResult,
+    colIndex: number,
+    columnMetadata?: readonly TableColumn[],
+): TableColumn | undefined {
+    if (!columnMetadata || columnMetadata.length === 0) return undefined;
+    const header = result.columns[colIndex];
+    const sourceCol = result.column_sources?.[colIndex]?.column;
+
+    if (columnMetadata.length === result.columns.length) {
+        const positional = columnMetadata[colIndex];
+        if (positional && (positional.data_type || positional.full_type)) {
+            if (
+                positional.name === header ||
+                (sourceCol !== undefined && positional.name === sourceCol) ||
+                positional.name.startsWith(`${header} (`)
+            ) {
+                return positional;
+            }
+        }
+    }
+
+    if (sourceCol) {
+        const bySource = columnMetadata.find(
+            (col) => col.name.toLowerCase() === sourceCol.toLowerCase(),
+        );
+        if (bySource) return bySource;
+    }
+
+    if (header) {
+        // Avoid matching ambiguous repeated headers when `column_sources` is absent.
+        let occurrences = 0;
+        for (const colName of result.columns) {
+            if (colName === header) occurrences++;
+        }
+        if (occurrences === 1) {
+            return columnMetadata.find((col) => col.name.toLowerCase() === header.toLowerCase());
+        }
+    }
+
+    return undefined;
+}
+
+/**
+ * Maps a Tabularis SQL `TableColumn` to a VBI field type using Tabularis's native SQL
+ * type guards (`isNumericColumnType`, `getDateInputMode`, `isGeometricType`, `isTextColumn`,
+ * `isJsonColumn`, `isBlobColumn`). Returns `null` when metadata is missing or generic so
+ * full-row value inference handles computed expressions (e.g. `SUM(x)`, `COUNT(*)`).
+ */
+export function inferFieldTypeFromSqlColumn(column: TableColumn | undefined): VBIFieldType | null {
+    const rawType = (column?.full_type ?? column?.data_type ?? '').trim();
+    if (!rawType) return null;
+
+    const baseType = rawType
+        .replace(/\([^)]*\)/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (
+        BOOLEAN_TYPE_PATTERN.test(rawType) ||
+        isGeometricType(rawType) ||
+        isJsonColumn(baseType.toLowerCase()) ||
+        isBlobColumn(rawType, column?.character_maximum_length) ||
+        isTextColumn(rawType)
+    ) {
+        return 'string';
+    }
+
+    const dateMode = getDateInputMode(baseType);
+    if (dateMode === 'date') return 'date';
+    if (dateMode === 'datetime') return 'datetime';
+    if (dateMode === 'time') return 'string';
+
+    if (isNumericColumnType(rawType)) {
+        return 'number';
+    }
+
+    return null;
+}
 
 const DATE_AGGREGATE_FUNCTIONS = new Set([
     'to_year',
@@ -196,6 +290,7 @@ export function prepareVbiDataset(
     result: QueryResult,
     masked: ReadonlySet<number> = new Set(),
     rowCountLabel = VBI_ROW_COUNT_LABEL,
+    columnMetadata?: readonly TableColumn[],
 ): VbiDatasetPreparation {
     const labels = getChartColumnLabels(result.columns);
     const rowCount = result.rows.length;
@@ -212,6 +307,9 @@ export function prepareVbiDataset(
             maskedCount++;
             continue;
         }
+        const sqlCol = resolveSqlColumnMetadata(result, colIndex, columnMetadata);
+        const declaredType = inferFieldTypeFromSqlColumn(sqlCol);
+
         let seenNonNull = false;
         let allNumeric = true;
         let allTemporal = true;
@@ -226,31 +324,40 @@ export function prepareVbiDataset(
             seenNonNull = true;
             if (value === VBI_NULL_DISPLAY) literalNullToken = true;
             if (value === VBI_EMPTY_DISPLAY) literalEmptyToken = true;
-            if (allNumeric) {
-                if (!isNumericValue(value)) {
-                    allNumeric = false;
-                } else if (!precisionWarning && exceedsSafePrecision(value)) {
+            if (declaredType === 'number') {
+                if (!precisionWarning && exceedsSafePrecision(value)) {
                     precisionWarning = true;
                 }
-            }
-            if (allTemporal) {
-                if (!isTemporalValue(value)) {
-                    allTemporal = false;
-                } else if (typeof value === 'string' && DATETIME_PATTERN.test(value)) {
-                    hasTimeComponent = true;
+            } else if (declaredType === null) {
+                if (allNumeric) {
+                    if (!isNumericValue(value)) {
+                        allNumeric = false;
+                    } else if (!precisionWarning && exceedsSafePrecision(value)) {
+                        precisionWarning = true;
+                    }
+                }
+                if (allTemporal) {
+                    if (!isTemporalValue(value)) {
+                        allTemporal = false;
+                    } else if (typeof value === 'string' && DATETIME_PATTERN.test(value)) {
+                        hasTimeComponent = true;
+                    }
                 }
             }
         }
 
-        const fieldType: VBIFieldType = !seenNonNull
-            ? 'string'
-            : allNumeric
-              ? 'number'
-              : allTemporal
-                ? hasTimeComponent
-                    ? 'datetime'
-                    : 'date'
-                : 'string';
+        const fieldType: VBIFieldType =
+            declaredType !== null
+                ? declaredType
+                : !seenNonNull
+                  ? 'string'
+                  : allNumeric
+                    ? 'number'
+                    : allTemporal
+                      ? hasTimeComponent
+                          ? 'datetime'
+                          : 'date'
+                      : 'string';
 
         const baseLabel = labels[colIndex] || `col_${colIndex + 1}`;
         const field = uniqueFieldName(baseLabel, takenFields);
@@ -579,10 +686,11 @@ export function createQueryResultVbiSession(
     result: QueryResult,
     masked: ReadonlySet<number> = new Set(),
     rowCountLabel = VBI_ROW_COUNT_LABEL,
+    columnMetadata?: readonly TableColumn[],
 ): QueryResultVbiSession {
     const vbi = createVBI();
     const vquery = new VQuery();
-    const prepared = prepareVbiDataset(result, masked, rowCountLabel);
+    const prepared = prepareVbiDataset(result, masked, rowCountLabel, columnMetadata);
     sessionCounter += 1;
     const connectorId = `tabularis-result-${sessionCounter}`;
     let connectedDataset: Dataset | null = null;

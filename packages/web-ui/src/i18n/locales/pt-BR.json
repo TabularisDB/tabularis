@@ -3291,7 +3291,8 @@
       "emptyNoRowsTitle": "Nenhuma linha para analisar",
       "emptyAllMaskedTitle": "Todas as colunas estão mascaradas",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "Não foi possível carregar a visualização dinâmica"
+      "loadFailed": "Não foi possível carregar a visualização dinâmica",
+      "loadAllRows": "Carregar todas as linhas"
     }
   },
   "createTable": {

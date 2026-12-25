@@ -3236,7 +3236,8 @@
       "emptyNoRowsTitle": "分析する行がありません",
       "emptyAllMaskedTitle": "すべての列がマスクされています",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "ピボットビューを読み込めませんでした"
+      "loadFailed": "ピボットビューを読み込めませんでした",
+      "loadAllRows": "すべての行を読み込む"
     }
   },
   "createTable": {

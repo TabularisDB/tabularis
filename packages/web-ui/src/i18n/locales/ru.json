@@ -3265,7 +3265,8 @@
       "emptyNoRowsTitle": "Нет строк для анализа",
       "emptyAllMaskedTitle": "Все столбцы скрыты маской",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "Не удалось загрузить сводный вид"
+      "loadFailed": "Не удалось загрузить сводный вид",
+      "loadAllRows": "Загрузить все строки"
     }
   },
   "createTable": {

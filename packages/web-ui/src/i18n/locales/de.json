@@ -3238,7 +3238,8 @@
       "emptyNoRowsTitle": "Keine Zeilen zum Analysieren",
       "emptyAllMaskedTitle": "Alle Spalten sind maskiert",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "Pivot-Ansicht konnte nicht geladen werden"
+      "loadFailed": "Pivot-Ansicht konnte nicht geladen werden",
+      "loadAllRows": "Alle Zeilen laden"
     }
   },
   "createTable": {

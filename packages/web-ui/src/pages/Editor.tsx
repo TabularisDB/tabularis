@@ -9062,6 +9062,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             isRefreshing={!!activeTab.isLoading}
                                             tableName={activeTab.activeTable}
                                             connectionId={activeConnectionId}
+                                            columnMetadata={
+                                                joinEdit
+                                                    ? joinEdit.columnMetadata
+                                                    : activeTab.columnMetadata
+                                            }
+                                            onLoadAllRows={
+                                                activeTab.result.pagination?.has_more
+                                                    ? () => handlePageSizeChange(0)
+                                                    : undefined
+                                            }
                                         />
                                     ) : showResultChart && activeTab.result ? (
                                         <LazyResultChart

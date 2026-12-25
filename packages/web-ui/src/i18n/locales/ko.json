@@ -3173,7 +3173,8 @@
       "emptyNoRowsTitle": "분석할 행이 없습니다",
       "emptyAllMaskedTitle": "모든 열이 마스킹되어 있습니다",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "피벗 보기를 불러올 수 없습니다"
+      "loadFailed": "피벗 보기를 불러올 수 없습니다",
+      "loadAllRows": "모든 행 불러오기"
     }
   },
   "createTable": {

@@ -3256,7 +3256,8 @@
       "emptyNoRowsTitle": "No rows to analyze",
       "emptyAllMaskedTitle": "All columns are masked",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "Couldn't load the Pivot & Visual BI view"
+      "loadFailed": "Couldn't load the Pivot & Visual BI view",
+      "loadAllRows": "I-load lahat ng row"
     }
   },
   "createTable": {

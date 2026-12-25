@@ -3273,7 +3273,8 @@
       "emptyNoRowsTitle": "沒有可分析的資料列",
       "emptyAllMaskedTitle": "所有欄位皆已遮罩",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "無法載入樞紐與視覺化檢視"
+      "loadFailed": "無法載入樞紐與視覺化檢視",
+      "loadAllRows": "載入所有資料列"
     }
   },
   "createTable": {

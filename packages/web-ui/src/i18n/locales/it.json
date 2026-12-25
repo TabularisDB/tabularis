@@ -3300,7 +3300,8 @@
       "emptyNoRowsTitle": "Nessuna riga da analizzare",
       "emptyAllMaskedTitle": "Tutte le colonne sono mascherate",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "Impossibile caricare la vista Pivot"
+      "loadFailed": "Impossibile caricare la vista Pivot",
+      "loadAllRows": "Carica tutte le righe"
     }
   },
   "createTable": {

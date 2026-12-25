@@ -9,7 +9,7 @@ import {ChartEditor} from '@visactor/vbi-component/chart-editor';
 import {useChartPalette} from '@/hooks/useChartPalette';
 import {useMaskedColumns} from '@/hooks/useMaskedColumns';
 import {useTheme} from '@/hooks/useTheme';
-import type {QueryResult} from '@/types/editor';
+import type {QueryResult, TableColumn} from '@/types/editor';
 import {formatChartCount} from '@/utils/resultChart';
 import {
     buildDefaultVbiDsl,
@@ -39,6 +39,10 @@ export interface ResultPivotProps {
     /** Table and connection of the result, for column masking overrides. */
     tableName?: string | null;
     connectionId?: string | null;
+    /** SQL column metadata resolved by Tabularis (active table schema or JOIN model). */
+    columnMetadata?: readonly TableColumn[];
+    /** Loads every row of a paginated result via Tabularis's native page-size override. */
+    onLoadAllRows?: () => void;
 }
 
 const FOCUS_RING =
@@ -48,6 +52,7 @@ interface ActiveBuilderState {
     readonly result: QueryResult;
     readonly maskedKey: string;
     readonly rowCountLabel: string;
+    readonly columnMetadata: readonly TableColumn[] | undefined;
     readonly builder: VBIChartBuilder;
     readonly session: QueryResultVbiSession;
     readonly precisionWarnings: readonly string[];
@@ -92,6 +97,8 @@ export function ResultPivot({
     isRefreshing = false,
     tableName,
     connectionId,
+    columnMetadata,
+    onLoadAllRows,
 }: ResultPivotProps) {
     const {t, i18n} = useTranslation();
     const locale = i18n?.language || 'en';
@@ -149,7 +156,12 @@ export function ResultPivot({
             return;
         }
 
-        const session = createQueryResultVbiSession(result, stableMaskedColumns, rowCountLabel);
+        const session = createQueryResultVbiSession(
+            result,
+            stableMaskedColumns,
+            rowCountLabel,
+            columnMetadata,
+        );
         const initialDsl = reconcileVbiSnapshot(
             snapshotRef.current,
             result,
@@ -183,6 +195,7 @@ export function ResultPivot({
                 result,
                 maskedKey,
                 rowCountLabel,
+                columnMetadata,
                 builder,
                 session,
                 precisionWarnings: session.prepared.precisionWarningColumns,
@@ -196,16 +209,17 @@ export function ResultPivot({
             builder.doc.destroy();
             void session.dispose();
         };
-    }, [result, stableMaskedColumns, maskedKey, unavailable, rowCountLabel]);
+    }, [result, stableMaskedColumns, maskedKey, unavailable, rowCountLabel, columnMetadata]);
 
     // Guard synchronously against ever handing a destroyed builder to <ChartEditor /> across
-    // result re-runs, masking changes, or valid -> unavailable -> valid transitions.
+    // result re-runs, masking changes, metadata updates, or valid -> unavailable -> valid transitions.
     const currentActiveState =
         !unavailable &&
         activeState &&
         activeState.result === result &&
         activeState.maskedKey === maskedKey &&
-        activeState.rowCountLabel === rowCountLabel
+        activeState.rowCountLabel === rowCountLabel &&
+        activeState.columnMetadata === columnMetadata
             ? activeState
             : null;
 
@@ -267,6 +281,21 @@ export function ResultPivot({
                     <span className="px-1.5 py-0.5 rounded bg-accent-warning/15 text-accent-warning border border-accent-warning/40 text-[10px] font-medium">
                         {t('editor.resultChart.scopeMore')}
                     </span>
+                )}
+                {scope.hasMore && onLoadAllRows && (
+                    <button
+                        type="button"
+                        onClick={onLoadAllRows}
+                        disabled={isRefreshing}
+                        title={t('pagination.allRowsHint')}
+                        className={clsx(
+                            'px-2 py-0.5 rounded border border-strong bg-base text-accent hover:bg-surface-secondary transition-colors text-[10px] font-medium',
+                            FOCUS_RING,
+                            isRefreshing && 'opacity-50 cursor-not-allowed',
+                        )}
+                    >
+                        {t('editor.resultPivot.loadAllRows')}
+                    </button>
                 )}
                 {scope.maskedColumns > 0 && (
                     <span className="px-1.5 py-0.5 rounded bg-surface-secondary border border-default text-secondary text-[10px]">
