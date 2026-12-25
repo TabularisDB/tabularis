@@ -578,3 +578,12 @@ async fn the_write_does_not_run_while_the_capture_may_still_hold_its_locks() {
     assert!(error.contains("did not run"), "{error}");
     assert_eq!(times(&log, "plain"), 0);
 }
+
+#[tokio::test]
+async fn an_unconfirmed_commit_warns_that_the_write_may_have_happened() {
+    let (driver, log) = plugin(|step, _| (step == "commit").then(|| Err("no answer".to_string())));
+    let error = run(&driver, UPDATE).await.unwrap_err();
+    assert!(error.contains("may already be committed"), "{error}");
+    assert!(error.contains("no answer"), "{error}");
+    assert_eq!(times(&log, "plain"), 0);
+}

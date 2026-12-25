@@ -100,7 +100,13 @@ pub async fn execute(call: WriteCall<'_>) -> Result<Written, String> {
             }
         }
     };
-    transaction.commit().await.map_err(plain_error)?;
+    // A lost reply doesn't say whether the commit happened.
+    transaction.commit().await.map_err(|error| {
+        format!(
+            "The write may already be committed. Check the table before running it again: {}",
+            plain_error(error)
+        )
+    })?;
     Ok(Written { result, undo })
 }
 
