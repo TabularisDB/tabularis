@@ -89,6 +89,10 @@ export const GenerateTestRowsModal = ({
     const [totalTargetRows, setTotalTargetRows] = useState(0);
     const [error, setError] = useState('');
     const [uniqueKeys, setUniqueKeys] = useState<UniqueKey[]>([]);
+    const [repeatedKeyError, setRepeatedKeyError] = useState<{
+        message: string;
+        settings: unknown;
+    } | null>(null);
 
     const cancelledRef = useRef(false);
     const mountedRef = useRef(true);
@@ -329,6 +333,14 @@ export const GenerateTestRowsModal = ({
         }
     }, [previewTick, repeatedKeyMessage, resolvedColumnConfigs, rowCount, seed, uniqueKeys]);
 
+    // A new object whenever a setting that shapes the generated rows changes.
+    const generationSettings = useMemo(
+        () => ({resolvedColumnConfigs, rowCount, seed, uniqueKeys}),
+        [resolvedColumnConfigs, rowCount, seed, uniqueKeys],
+    );
+    const insertRepeatedKeyError =
+        repeatedKeyError?.settings === generationSettings ? repeatedKeyError.message : '';
+
     const previewColumns = useMemo(
         () => resolvedColumnConfigs.filter((c) => c.kind !== 'skip' && !c.isGenerated),
         [resolvedColumnConfigs],
@@ -364,6 +376,7 @@ export const GenerateTestRowsModal = ({
             setError(t('testRows.invalidIntegerRange', {column: invalidIntColumn.columnName}));
             return;
         }
+        setRepeatedKeyError(null);
         const clampedCount = Math.max(1, Math.min(MAX_ROW_COUNT, Math.trunc(rowCount || 1)));
         let rows: Record<string, unknown>[];
         try {
@@ -375,7 +388,7 @@ export const GenerateTestRowsModal = ({
             });
         } catch (err) {
             if (!(err instanceof RepeatedUniqueKeyError)) throw err;
-            setError(repeatedKeyMessage(err));
+            setRepeatedKeyError({message: repeatedKeyMessage(err), settings: generationSettings});
             return;
         }
         const statements = buildBatchInsertStatements({
@@ -984,12 +997,12 @@ export const GenerateTestRowsModal = ({
                         </div>
                     )}
 
-                    {(error || previewError) && (
+                    {(error || insertRepeatedKeyError || previewError) && (
                         <div
                             role="alert"
                             className="p-3 bg-accent-error/15 border border-accent-error/40 rounded-lg text-xs text-primary"
                         >
-                            {error || previewError}
+                            {error || insertRepeatedKeyError || previewError}
                         </div>
                     )}
                 </div>

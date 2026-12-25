@@ -368,6 +368,49 @@ describe('GenerateTestRowsModal', () => {
         );
     });
 
+    it('hides a repeated-key insert error once the settings change', async () => {
+        mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'get_columns') {
+                return [
+                    {
+                        name: 'flag',
+                        data_type: 'boolean',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (cmd === 'get_foreign_keys') return [];
+            if (cmd === 'get_indexes') {
+                return [{name: 'uq_flag', column_name: 'flag', is_unique: true, is_primary: false}];
+            }
+            return null;
+        });
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-1"
+                tableName="flags"
+            />,
+        );
+
+        const insert = await screen.findByRole('button', {name: 'testRows.insertButton'});
+        await waitFor(() => expect(insert).toBeEnabled());
+        fireEvent.click(insert);
+        expect(await screen.findByRole('alert')).toHaveTextContent('testRows.repeatedUniqueKey');
+
+        fireEvent.change(screen.getByLabelText('testRows.rowCount'), {target: {value: '1'}});
+        expect(screen.queryByText('testRows.repeatedUniqueKey')).not.toBeInTheDocument();
+        expect(mocks.call).not.toHaveBeenCalledWith(
+            'execute_transactional_batch',
+            expect.anything(),
+            expect.anything(),
+        );
+    });
+
     it('preserves raw enum text while editing without stripping trailing commas', async () => {
         mocks.call.mockImplementation(async (cmd: string) => {
             if (cmd === 'get_columns') {
