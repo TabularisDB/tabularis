@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -301,25 +301,28 @@ fn folder(log_dir: &Path) -> PathBuf {
 
 /// Kept beside the log, so that it moves with it.
 fn history_id(log_dir: &Path) -> String {
-    let marker = log_dir.join(HISTORY_FILENAME);
-    let read = || {
-        let id = fs::read_to_string(&marker).ok()?;
-        uuid::Uuid::parse_str(id.trim()).ok()
-    };
-    if let Some(id) = read() {
-        return id.to_string();
-    }
-    let id = uuid::Uuid::new_v4();
-    let created = fs::OpenOptions::new()
+    stored_history_id(&log_dir.join(HISTORY_FILENAME)).unwrap_or_else(|_| "default".to_string())
+}
+
+/// Reads the id, or writes one, under a lock: nobody sees a half-written one.
+fn stored_history_id(marker: &Path) -> std::io::Result<String> {
+    let mut file = fs::OpenOptions::new()
+        .read(true)
         .write(true)
-        .create_new(true)
-        .open(&marker)
-        .and_then(|mut file| file.write_all(id.to_string().as_bytes()));
-    match created {
-        Ok(()) => id.to_string(),
-        // Another process was first.
-        Err(_) => read().map_or_else(|| "default".to_string(), |id| id.to_string()),
+        .create(true)
+        .truncate(false)
+        .open(marker)?;
+    fs2::FileExt::lock_exclusive(&file)?;
+    let mut stored = Vec::new();
+    file.read_to_end(&mut stored)?;
+    if let Ok(id) = uuid::Uuid::parse_str(String::from_utf8_lossy(&stored).trim()) {
+        return Ok(id.to_string());
     }
+    let id = uuid::Uuid::new_v4().to_string();
+    file.set_len(0)?;
+    file.rewind()?;
+    file.write_all(id.as_bytes())?;
+    Ok(id)
 }
 
 /// The path of an event's file. Event ids reach this from the UI, so only a
@@ -384,9 +387,11 @@ fn save_capped_in(
     let path = path_in(dir, event_id, AVAILABLE).ok_or("Invalid event id")?;
     let content = serde_json::to_vec(recovery).map_err(|e| e.to_string())?;
     let undo_dir = folder(dir);
-    ensure_private_dir(&undo_dir)?;
-    // Held until the file is in place, or two saves could both take the last room.
+    fs::create_dir_all(&undo_dir).map_err(|e| e.to_string())?;
+    // Held until the file is in place, or two saves could both take the last room,
+    // or one could write while the other is still changing the folder's access.
     let _lock = lock_folder(&undo_dir)?;
+    ensure_private_dir(&undo_dir)?;
     make_room(&undo_dir, content.len() as u64, max_total)?;
     // Written under another name first: a half-written file is never offered.
     let partial = path.with_extension(PARTIAL);

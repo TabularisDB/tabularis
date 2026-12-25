@@ -286,3 +286,19 @@ fn only_the_owner_has_access_to_the_saved_rows() {
     finish_in(tmp.path(), &id).unwrap();
     clear_in(tmp.path()).unwrap();
 }
+
+#[test]
+fn callers_of_a_new_history_agree_on_its_folder() {
+    let tmp = TempDir::new().unwrap();
+    let ids = std::thread::scope(|scope| {
+        let callers: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| history_id(tmp.path())))
+            .collect();
+        callers
+            .into_iter()
+            .map(|caller| caller.join().unwrap())
+            .collect::<std::collections::HashSet<_>>()
+    });
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    assert!(!ids.contains("default"));
+}
