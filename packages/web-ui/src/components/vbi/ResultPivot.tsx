@@ -39,14 +39,15 @@ export interface ResultPivotProps {
     /** Table and connection of the result, for column masking overrides. */
     tableName?: string | null;
     connectionId?: string | null;
-    csvDelimiter?: string;
-    csvIncludeHeaders?: boolean;
 }
 
 const FOCUS_RING =
     'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
 interface ActiveBuilderState {
+    readonly result: QueryResult;
+    readonly maskedKey: string;
+    readonly rowCountLabel: string;
     readonly builder: VBIChartBuilder;
     readonly session: QueryResultVbiSession;
     readonly precisionWarnings: readonly string[];
@@ -155,7 +156,14 @@ export function ResultPivot({
             session.prepared,
             session.connectorId,
         );
-        const builder = session.createChartBuilder(initialDsl);
+        let builder: VBIChartBuilder;
+        try {
+            builder = session.createChartBuilder(initialDsl);
+        } catch {
+            builder = session.createChartBuilder(
+                buildDefaultVbiDsl(session.prepared, session.connectorId),
+            );
+        }
         builder.undoManager.clear();
 
         let disposed = false;
@@ -172,6 +180,9 @@ export function ResultPivot({
         void Promise.resolve().then(() => {
             if (disposed) return;
             setActiveState({
+                result,
+                maskedKey,
+                rowCountLabel,
                 builder,
                 session,
                 precisionWarnings: session.prepared.precisionWarningColumns,
@@ -185,16 +196,27 @@ export function ResultPivot({
             builder.doc.destroy();
             void session.dispose();
         };
-    }, [result, stableMaskedColumns, unavailable, rowCountLabel]);
+    }, [result, stableMaskedColumns, maskedKey, unavailable, rowCountLabel]);
+
+    // Guard synchronously against ever handing a destroyed builder to <ChartEditor /> across
+    // result re-runs, masking changes, or valid -> unavailable -> valid transitions.
+    const currentActiveState =
+        !unavailable &&
+        activeState &&
+        activeState.result === result &&
+        activeState.maskedKey === maskedKey &&
+        activeState.rowCountLabel === rowCountLabel
+            ? activeState
+            : null;
 
     const handleReset = useCallback(() => {
-        if (!activeState) return;
+        if (!currentActiveState) return;
         const defaults = buildDefaultVbiDsl(
-            activeState.session.prepared,
-            activeState.session.connectorId,
+            currentActiveState.session.prepared,
+            currentActiveState.session.connectorId,
         );
-        activeState.builder.replaceDSL(defaults);
-    }, [activeState]);
+        currentActiveState.builder.replaceDSL(defaults);
+    }, [currentActiveState]);
 
     if (unavailable) {
         const titleKey =
@@ -225,7 +247,7 @@ export function ResultPivot({
         );
     }
 
-    const precisionWarnings = activeState?.precisionWarnings ?? [];
+    const precisionWarnings = currentActiveState?.precisionWarnings ?? [];
 
     return (
         <div
@@ -265,13 +287,13 @@ export function ResultPivot({
                 <button
                     type="button"
                     onClick={handleReset}
-                    disabled={!activeState}
+                    disabled={!currentActiveState}
                     aria-label={t('editor.resultPivot.reset')}
                     title={t('editor.resultPivot.reset')}
                     className={clsx(
                         'ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded border border-default bg-base text-secondary hover:text-primary hover:bg-surface-secondary transition-colors',
                         FOCUS_RING,
-                        !activeState && 'opacity-50 cursor-not-allowed',
+                        !currentActiveState && 'opacity-50 cursor-not-allowed',
                     )}
                 >
                     <RotateCcw size={11} aria-hidden="true" />
@@ -281,10 +303,10 @@ export function ResultPivot({
 
             {/* Flagship VBI Visual Workbench: PivotTable + 36 Charts + Channel Shelves + Nested AND/OR Tree Filters */}
             <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-                {activeState ? (
+                {currentActiveState ? (
                     <ChartEditor
-                        key={activeState.session.connectorId}
-                        builder={activeState.builder}
+                        key={currentActiveState.session.connectorId}
+                        builder={currentActiveState.builder}
                         border={false}
                         hideTheme
                         hideLocale

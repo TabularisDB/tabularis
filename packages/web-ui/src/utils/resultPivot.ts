@@ -1,21 +1,27 @@
 import {
     createVBI,
-    getAvailableChartTypes,
-    getMissingRequiredChannels,
-    getSupportedAggregatesForFieldType,
-    getSupportedDimensionEncodingsForChartType,
-    getSupportedMeasureEncodingsForChartType,
+    zVBIChartDSL,
     type VBIChartBuilder,
     type VBIChartDSL,
     type VBIChartDSLInput,
     type VBIConnector,
     type VBIDimension,
     type VBIFieldType,
+    type VBIHavingClause,
+    type VBIHavingGroup,
     type VBIInstance,
     type VBIMeasure,
+    type VBIWhereClause,
+    type VBIWhereGroup,
 } from '@visactor/vbi';
-import {VQuery, type DatasetColumn, type RawDatasetSource, type VQueryDSL} from '@visactor/vquery';
-import type {Locale, VSeed} from '@visactor/vseed';
+import {
+    VQuery,
+    type Dataset,
+    type DatasetColumn,
+    type RawDatasetSource,
+    type VQueryDSL,
+} from '@visactor/vquery';
+import type {Locale} from '@visactor/vseed';
 import type {QueryResult} from '@/types/editor';
 import {getChartColumnLabels, isNumericValue, isTemporalValue} from '@/utils/resultChart';
 
@@ -62,6 +68,7 @@ export interface VbiDatasetPreparation {
     readonly rowCountField: string | null;
     readonly maskedCount: number;
     readonly precisionWarningColumns: readonly string[];
+    readonly fieldTypeByName: ReadonlyMap<string, VBIFieldType>;
     readonly hasLiteralNullTokenByField: ReadonlyMap<string, boolean>;
     readonly hasLiteralEmptyTokenByField: ReadonlyMap<string, boolean>;
 }
@@ -106,6 +113,8 @@ const DATE_AGGREGATE_FUNCTIONS = new Set([
     'to_minute',
     'to_second',
 ]);
+
+const COUNT_AGGREGATE_FUNCTIONS = new Set(['count', 'count_distinct', 'countDistinct']);
 
 /** Maps a Tabularis i18next language code to a supported `@visactor/vbi-component` locale. */
 export function mapLocaleToVbi(language: string | undefined): Locale {
@@ -192,6 +201,7 @@ export function prepareVbiDataset(
     const rowCount = result.rows.length;
     const columns: VbiColumnMeta[] = [];
     const precisionWarningColumns: string[] = [];
+    const fieldTypeByName = new Map<string, VBIFieldType>();
     const hasLiteralNullTokenByField = new Map<string, boolean>();
     const hasLiteralEmptyTokenByField = new Map<string, boolean>();
     const takenFields = new Set<string>();
@@ -245,6 +255,7 @@ export function prepareVbiDataset(
         const baseLabel = labels[colIndex] || `col_${colIndex + 1}`;
         const field = uniqueFieldName(baseLabel, takenFields);
         takenFields.add(field);
+        fieldTypeByName.set(field, fieldType);
 
         if (precisionWarning && fieldType === 'number') {
             precisionWarningColumns.push(field);
@@ -265,6 +276,9 @@ export function prepareVbiDataset(
     const hasNumeric = columns.some((c) => c.fieldType === 'number');
     const rowCountField =
         !hasNumeric && columns.length > 0 ? uniqueFieldName(rowCountLabel, takenFields) : null;
+    if (rowCountField) {
+        fieldTypeByName.set(rowCountField, 'number');
+    }
 
     const schema: DatasetColumn[] = [
         ...columns.map((col): DatasetColumn => ({
@@ -302,6 +316,7 @@ export function prepareVbiDataset(
         rowCountField,
         maskedCount,
         precisionWarningColumns,
+        fieldTypeByName,
         hasLiteralNullTokenByField,
         hasLiteralEmptyTokenByField,
     };
@@ -357,29 +372,46 @@ export function formatDimensionKeyValue(
 type QueryValue = string | number;
 type LocalRow = Record<string, string | number | boolean | null | undefined>;
 
-function splitSelectFields(queryDSL: VQueryDSL<Record<string, QueryValue>>): {
-    dimensionFields: {alias: string; field: string}[];
-    measureFields: {alias: string; field: string}[];
+interface SelectProjection {
+    readonly alias: string;
+    readonly field: string;
+    readonly aggrFunc?: string;
+}
+
+function collectSelectProjections(queryDSL: VQueryDSL<Record<string, QueryValue>>): {
+    dimensionFields: SelectProjection[];
+    measureFields: SelectProjection[];
 } {
-    const dimensionFields: {alias: string; field: string}[] = [];
-    const measureFields: {alias: string; field: string}[] = [];
+    const dimensionFields: SelectProjection[] = [];
+    const measureFields: SelectProjection[] = [];
 
-    for (const item of queryDSL.select ?? []) {
-        if (typeof item === 'string') {
-            dimensionFields.push({alias: item, field: item});
-            continue;
+    const visit = (dsl: unknown): void => {
+        if (!dsl || typeof dsl !== 'object') return;
+        const record = dsl as {from?: unknown; select?: unknown[]};
+        if (record.from && typeof record.from === 'object') {
+            visit(record.from);
         }
-        if (!item || typeof item !== 'object') continue;
-        const field = item.field;
-        const alias = item.alias ?? field;
-        if (!field || !alias) continue;
-        if (item.aggr?.func && !DATE_AGGREGATE_FUNCTIONS.has(item.aggr.func)) {
-            measureFields.push({alias, field});
-        } else {
-            dimensionFields.push({alias, field});
+        for (const item of record.select ?? []) {
+            if (typeof item === 'string') {
+                if (item === '*') continue;
+                dimensionFields.push({alias: item, field: item});
+                continue;
+            }
+            if (!item || typeof item !== 'object') continue;
+            const entry = item as {field?: unknown; alias?: unknown; aggr?: {func?: unknown}};
+            if (typeof entry.field !== 'string' || !entry.field) continue;
+            const alias =
+                typeof entry.alias === 'string' && entry.alias ? entry.alias : entry.field;
+            const aggrFunc = typeof entry.aggr?.func === 'string' ? entry.aggr.func : undefined;
+            if (aggrFunc && !DATE_AGGREGATE_FUNCTIONS.has(aggrFunc)) {
+                measureFields.push({alias, field: entry.field, aggrFunc});
+            } else {
+                dimensionFields.push({alias, field: entry.field, aggrFunc});
+            }
         }
-    }
+    };
 
+    visit(queryDSL);
     return {dimensionFields, measureFields};
 }
 
@@ -388,25 +420,42 @@ function normalizeMeasureOutput(value: unknown): number | null {
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
     if (typeof value === 'bigint') return Number(value);
     if (typeof value === 'string') {
+        if (value.trim() === '') return null;
         const parsed = Number(value);
         return Number.isFinite(parsed) ? parsed : null;
     }
     return null;
 }
 
+/**
+ * Normalizes connector query rows while preserving calculated columns (`*` / `{alias, expr}`),
+ * non-numeric `MIN`/`MAX` aggregates, and numeric `null`s in Detail mode:
+ * - Starts from a shallow copy of each row so `*` projections and calculated fields survive intact.
+ * - Formats `null` and `""` into distinct display tokens ONLY on non-numeric dimension fields
+ *   (numeric columns in `queryMode: 'detail'` keep `null` as `null`).
+ * - Coerces numeric/count measures to finite numbers while preserving string/date `MIN`/`MAX` values.
+ */
 function normalizeConnectorDataset(
     queryDSL: VQueryDSL<Record<string, QueryValue>>,
     dataset: LocalRow[],
     prepared: VbiDatasetPreparation,
 ): LocalRow[] {
-    const {dimensionFields, measureFields} = splitSelectFields(queryDSL);
+    const {dimensionFields, measureFields} = collectSelectProjections(queryDSL);
     if (dimensionFields.length === 0 && measureFields.length === 0) return dataset;
 
     return dataset.map((row) => {
-        const normalized: LocalRow = {};
+        const normalized: LocalRow = {...row};
+
         for (const {alias, field} of dimensionFields) {
             const key = alias || field;
-            if (key in row) {
+            if (!(key in row)) continue;
+            const fieldType = prepared.fieldTypeByName.get(field);
+            if (fieldType === 'number') {
+                // Keep numeric columns numeric (and null as null) in Detail mode.
+                const value = row[key];
+                normalized[key] =
+                    value === null || value === undefined ? null : normalizeMeasureOutput(value);
+            } else {
                 normalized[key] = formatDimensionKeyValue(
                     row[key],
                     prepared.hasLiteralNullTokenByField.get(field) ?? false,
@@ -414,15 +463,32 @@ function normalizeConnectorDataset(
                 );
             }
         }
-        for (const {alias, field} of measureFields) {
+
+        for (const {alias, field, aggrFunc} of measureFields) {
             const key = alias || field;
-            if (key in row) {
+            if (!(key in row)) continue;
+            const fieldType = prepared.fieldTypeByName.get(field);
+            const expectsNumeric =
+                fieldType === 'number' ||
+                (aggrFunc !== undefined && COUNT_AGGREGATE_FUNCTIONS.has(aggrFunc));
+            if (expectsNumeric) {
                 const value = normalizeMeasureOutput(row[key]);
-                if (value !== null) {
+                if (value === null) {
+                    delete normalized[key];
+                } else {
+                    normalized[key] = value;
+                }
+            } else {
+                // Non-numeric MIN/MAX: preserve original string/date value (including "") without Number() coercion.
+                const value = row[key];
+                if (value === null || value === undefined) {
+                    delete normalized[key];
+                } else {
                     normalized[key] = value;
                 }
             }
         }
+
         return normalized;
     });
 }
@@ -505,7 +571,9 @@ let sessionCounter = 0;
 
 /**
  * Creates an isolated Headless VBI + `@visactor/vquery` (`InMemoryQueryAdapter`) session
- * over a loaded `QueryResult`. Caller must invoke `dispose()` when tearing down.
+ * over a loaded `QueryResult`. Caches the connected `Dataset` once per session so repeated
+ * queries and filter-value searches avoid reloading rows, and serializes `dispose()` against
+ * any in-flight initialization.
  */
 export function createQueryResultVbiSession(
     result: QueryResult,
@@ -517,26 +585,29 @@ export function createQueryResultVbiSession(
     const prepared = prepareVbiDataset(result, masked, rowCountLabel);
     sessionCounter += 1;
     const connectorId = `tabularis-result-${sessionCounter}`;
-    let datasetReady = false;
-    let loadingPromise: Promise<void> | null = null;
+    let connectedDataset: Dataset | null = null;
+    let loadingPromise: Promise<Dataset | null> | null = null;
     let disposed = false;
 
-    const ensureDatasetLoaded = async () => {
-        if (datasetReady) return;
+    const ensureDatasetConnected = async (): Promise<Dataset | null> => {
+        if (disposed || prepared.rows.length === 0) return null;
+        if (connectedDataset) return connectedDataset;
         if (loadingPromise) {
-            await loadingPromise;
-            return;
+            return loadingPromise;
         }
         loadingPromise = (async () => {
-            if (prepared.rows.length === 0) return;
             await vquery.createDataset(connectorId, [...prepared.schema], {
                 rawDataset: prepared.rows as Record<string, unknown>[],
                 type: 'json',
             } as RawDatasetSource);
-            datasetReady = true;
+            if (disposed) return null;
+            const dataset = await vquery.connectDataset(connectorId);
+            if (disposed) return null;
+            connectedDataset = dataset;
+            return dataset;
         })();
         try {
-            await loadingPromise;
+            return await loadingPromise;
         } finally {
             loadingPromise = null;
         }
@@ -553,14 +624,17 @@ export function createQueryResultVbiSession(
             if (disposed || prepared.rows.length === 0) {
                 return {dataset: []};
             }
-            await ensureDatasetLoaded();
+            const dataset = await ensureDatasetConnected();
             signal?.throwIfAborted();
-            if (disposed || !datasetReady) {
+            if (disposed || !dataset) {
                 return {dataset: []};
             }
-            const dataset = await vquery.connectDataset(connectorId);
             const typedDSL = queryDSL as VQueryDSL<Record<string, QueryValue>>;
             const queryResult = await dataset.query(typedDSL, {signal});
+            signal?.throwIfAborted();
+            if (disposed) {
+                return {dataset: []};
+            }
             return {
                 dataset: normalizeConnectorDataset(
                     typedDSL,
@@ -599,8 +673,12 @@ export function createQueryResultVbiSession(
         if (disposed) return;
         disposed = true;
         vbi.connectors.unregister(connectorId);
+        if (loadingPromise) {
+            await loadingPromise.catch(() => {});
+        }
+        connectedDataset = null;
         try {
-            if (datasetReady && (await vquery.hasDataset(connectorId))) {
+            if (await vquery.hasDataset(connectorId)) {
                 await vquery.dropDataset(connectorId);
             }
         } catch {
@@ -706,9 +784,77 @@ export function buildDefaultVbiDsl(
     };
 }
 
+function pruneWhereGroup(
+    group: VBIWhereGroup | undefined,
+    validFields: ReadonlySet<string>,
+): VBIWhereGroup {
+    if (!group || typeof group !== 'object' || !Array.isArray(group.conditions)) {
+        return {id: 'root', op: 'and', conditions: []};
+    }
+
+    const pruneClauses = (clauses: readonly VBIWhereClause[]): VBIWhereClause[] => {
+        const kept: VBIWhereClause[] = [];
+        for (const clause of clauses) {
+            if (!clause || typeof clause !== 'object') continue;
+            if ('conditions' in clause && Array.isArray(clause.conditions)) {
+                const nested = pruneClauses(clause.conditions);
+                if (nested.length > 0) {
+                    kept.push({...clause, conditions: nested});
+                }
+            } else if ('field' in clause && typeof clause.field === 'string') {
+                if (validFields.has(clause.field)) {
+                    kept.push(clause);
+                }
+            }
+        }
+        return kept;
+    };
+
+    return {
+        id: typeof group.id === 'string' && group.id ? group.id : 'root',
+        op: group.op === 'or' ? 'or' : 'and',
+        conditions: pruneClauses(group.conditions),
+    };
+}
+
+function pruneHavingGroup(
+    group: VBIHavingGroup | undefined,
+    validFields: ReadonlySet<string>,
+): VBIHavingGroup {
+    if (!group || typeof group !== 'object' || !Array.isArray(group.conditions)) {
+        return {id: 'root', op: 'and', conditions: []};
+    }
+
+    const pruneClauses = (clauses: readonly VBIHavingClause[]): VBIHavingClause[] => {
+        const kept: VBIHavingClause[] = [];
+        for (const clause of clauses) {
+            if (!clause || typeof clause !== 'object') continue;
+            if ('conditions' in clause && Array.isArray(clause.conditions)) {
+                const nested = pruneClauses(clause.conditions);
+                if (nested.length > 0) {
+                    kept.push({...clause, conditions: nested});
+                }
+            } else if ('field' in clause && typeof clause.field === 'string') {
+                if (validFields.has(clause.field)) {
+                    kept.push(clause);
+                }
+            }
+        }
+        return kept;
+    };
+
+    return {
+        id: typeof group.id === 'string' && group.id ? group.id : 'root',
+        op: group.op === 'or' ? 'or' : 'and',
+        conditions: pruneClauses(group.conditions),
+    };
+}
+
 /**
  * Reconciles a saved snapshot against a refreshed `QueryResult`. If columns changed
- * or any referenced field was masked/removed, falls back cleanly to defaults.
+ * or any referenced field was masked/removed, prunes dimensions, measures, nested
+ * `whereFilter`/`havingFilter` trees, and affected `calculations` so masked fields
+ * are never leaked into VQuery.
  */
 export function reconcileVbiSnapshot(
     snapshot: ResultPivotSnapshot | null,
@@ -716,11 +862,12 @@ export function reconcileVbiSnapshot(
     prepared: VbiDatasetPreparation,
     connectorId: string,
 ): VBIChartDSLInput {
-    if (!snapshot) {
+    if (!snapshot || !snapshot.dsl || typeof snapshot.dsl !== 'object') {
         return buildDefaultVbiDsl(prepared, connectorId);
     }
 
     const sameHeaders =
+        Array.isArray(snapshot.columns) &&
         snapshot.columns.length === result.columns.length &&
         snapshot.columns.every((name, idx) => name === result.columns[idx]);
     if (!sameHeaders) {
@@ -732,100 +879,78 @@ export function reconcileVbiSnapshot(
         ...(prepared.rowCountField ? [prepared.rowCountField] : []),
     ]);
 
-    const isValidDimNode = (item: unknown): item is VBIDimension =>
-        typeof item === 'object' &&
-        item !== null &&
-        'field' in item &&
-        typeof (item as {field?: unknown}).field === 'string' &&
-        validFields.has((item as {field: string}).field);
+    const removedNodeIds = new Set<string>();
+    const removedFieldNames = new Set<string>();
+    for (const label of getChartColumnLabels(result.columns)) {
+        if (!validFields.has(label)) removedFieldNames.add(label);
+    }
 
-    const isValidMeaNode = (item: unknown): item is VBIMeasure =>
-        typeof item === 'object' &&
-        item !== null &&
-        'field' in item &&
-        typeof (item as {field?: unknown}).field === 'string' &&
-        validFields.has((item as {field: string}).field);
+    const isValidDimNode = (item: unknown): item is VBIDimension => {
+        if (typeof item !== 'object' || item === null || !('field' in item)) return false;
+        const field = (item as {field?: unknown}).field;
+        const id = (item as {id?: unknown}).id;
+        if (typeof field === 'string' && validFields.has(field)) return true;
+        if (typeof id === 'string') removedNodeIds.add(id);
+        return false;
+    };
 
-    const dimensions = (snapshot.dsl.dimensions ?? []).filter(isValidDimNode);
-    const measures = (snapshot.dsl.measures ?? []).filter(isValidMeaNode);
+    const isValidMeaNode = (item: unknown): item is VBIMeasure => {
+        if (typeof item !== 'object' || item === null || !('field' in item)) return false;
+        const field = (item as {field?: unknown}).field;
+        const id = (item as {id?: unknown}).id;
+        if (typeof field === 'string' && validFields.has(field)) return true;
+        if (typeof id === 'string') removedNodeIds.add(id);
+        return false;
+    };
+
+    const dimensions = Array.isArray(snapshot.dsl.dimensions)
+        ? snapshot.dsl.dimensions.filter(isValidDimNode)
+        : [];
+    const measures = Array.isArray(snapshot.dsl.measures)
+        ? snapshot.dsl.measures.filter(isValidMeaNode)
+        : [];
 
     if (dimensions.length === 0 && measures.length === 0) {
         return buildDefaultVbiDsl(prepared, connectorId);
     }
 
-    return {
+    const rawCalculations = Array.isArray(snapshot.dsl.calculations)
+        ? snapshot.dsl.calculations
+        : undefined;
+    const calculations = rawCalculations?.filter((calc) => {
+        if (!calc || typeof calc !== 'object' || typeof calc.expr !== 'string') return false;
+        for (const id of removedNodeIds) {
+            if (calc.expr.includes(id)) return false;
+        }
+        for (const fieldName of removedFieldNames) {
+            if (calc.expr.includes(fieldName)) return false;
+        }
+        return true;
+    });
+
+    const whereFilter = pruneWhereGroup(
+        snapshot.dsl.whereFilter as VBIWhereGroup | undefined,
+        validFields,
+    );
+    const havingFilter = pruneHavingGroup(
+        snapshot.dsl.havingFilter as VBIHavingGroup | undefined,
+        validFields,
+    );
+
+    const candidate: VBIChartDSLInput = {
         ...snapshot.dsl,
         connectorId,
         dimensions,
         measures,
+        ...(calculations !== undefined ? {calculations} : {}),
+        whereFilter,
+        havingFilter,
     };
-}
 
-/** Supported measure aggregate options for a given column metadata (or synthetic row count). */
-export function getAllowedMeasureAggregates(col: VbiColumnMeta | null): readonly string[] {
-    if (!col) return ['count'];
-    return getSupportedAggregatesForFieldType(col.fieldType).measure;
-}
-
-/** Checks missing required dimension/measure channels for the active chart type. */
-export function getVbiMissingChannels(dsl: VBIChartDSL): {
-    dimensions: string[];
-    measures: string[];
-} {
-    const dims = dsl.dimensions.filter((d): d is VBIDimension => 'field' in d);
-    const meas = dsl.measures.filter((m): m is VBIMeasure => 'field' in m);
-    return getMissingRequiredChannels(dsl.chartType, {
-        dimensions: dims,
-        measures: meas,
-    });
-}
-
-/** Re-exported VBI capability helpers. */
-export {
-    getAvailableChartTypes,
-    getSupportedDimensionEncodingsForChartType,
-    getSupportedMeasureEncodingsForChartType,
-};
-
-function escapeCsvCell(value: unknown, delimiter: string): string {
-    if (value === null || value === undefined) return '';
-    const text = String(value);
-    if (
-        text.includes(delimiter) ||
-        text.includes('"') ||
-        text.includes('\n') ||
-        text.includes('\r')
-    ) {
-        return `"${text.replace(/"/g, '""')}"`;
+    const parsed = zVBIChartDSL.safeParse(candidate);
+    if (!parsed.success) {
+        return buildDefaultVbiDsl(prepared, connectorId);
     }
-    return text;
-}
 
-/**
- * Serializes the aggregated VBI query dataset (the current Pivot/Chart view) into CSV
- * without mutating or interfering with the underlying SQL grid export.
- */
-export function vseedDatasetToCsv(vseed: VSeed, delimiter = ',', includeHeaders = true): string {
-    const dataset = Array.isArray(vseed.dataset)
-        ? (vseed.dataset as Record<string, unknown>[])
-        : [];
-    const dims = (vseed.dimensions ?? []).filter(
-        (d): d is {id: string; alias?: string} => typeof d === 'object' && d !== null && 'id' in d,
-    );
-    const meas = (vseed.measures ?? []).filter(
-        (m): m is {id: string; alias?: string} => typeof m === 'object' && m !== null && 'id' in m,
-    );
-    const columns = [...dims, ...meas];
-    if (columns.length === 0) return '';
-
-    const lines: string[] = [];
-    if (includeHeaders) {
-        lines.push(
-            columns.map((col) => escapeCsvCell(col.alias ?? col.id, delimiter)).join(delimiter),
-        );
-    }
-    for (const row of dataset) {
-        lines.push(columns.map((col) => escapeCsvCell(row[col.id], delimiter)).join(delimiter));
-    }
-    return lines.join('\n');
+    return parsed.data;
 }

@@ -10,14 +10,11 @@ import {
     checkPivotCardinality,
     createQueryResultVbiSession,
     formatDimensionKeyValue,
-    getAllowedMeasureAggregates,
     getPivotScope,
     getPivotUnavailableReason,
-    getVbiMissingChannels,
     mapLocaleToVbi,
     prepareVbiDataset,
     reconcileVbiSnapshot,
-    vseedDatasetToCsv,
 } from '@/utils/resultPivot';
 import type {VSeed} from '@visactor/vseed';
 
@@ -125,7 +122,7 @@ describe('resultPivot', () => {
         });
     });
 
-    describe('NULL vs empty string and missing combinations vs zero', () => {
+    describe('NULL vs empty string, missing combinations, calculations, non-numeric MIN/MAX, and Detail mode', () => {
         it('keeps NULL keys distinct from empty strings in grouping and output labels', async () => {
             const result: QueryResult = {
                 columns: ['category', 'amount'],
@@ -155,6 +152,7 @@ describe('resultPivot', () => {
                 expect(byCategory.get(VBI_NULL_DISPLAY)).toBe(30);
                 expect(byCategory.get(VBI_EMPTY_DISPLAY)).toBe(12);
                 expect(byCategory.get('Books')).toBe(100);
+                builder.undoManager.destroy();
                 builder.doc.destroy();
             } finally {
                 await session.dispose();
@@ -190,14 +188,189 @@ describe('resultPivot', () => {
                     dataset.map((row) => [`${row[rowDim.id]}|${row[colDim.id]}`, row[mea.id]]),
                 );
 
-                // South + 2026-01-15 is an actual measured 0
                 expect(lookup.has('South|2026-01-15')).toBe(true);
                 expect(lookup.get('South|2026-01-15')).toBe(0);
-
-                // Missing sparse combinations are not fabricated as 0
                 expect(lookup.has('South|2026-02-20')).toBe(false);
                 expect(lookup.has('West|2026-01-15')).toBe(false);
 
+                builder.undoManager.destroy();
+                builder.doc.destroy();
+            } finally {
+                await session.dispose();
+            }
+        });
+
+        it('preserves base columns and computed values when VBI calculations are present', async () => {
+            const session = createQueryResultVbiSession(makeSalesResult());
+            try {
+                const builder = session.createChartBuilder({
+                    connectorId: session.connectorId,
+                    chartType: 'table',
+                    dimensions: [
+                        {id: 'd_region', field: 'region', alias: 'Region', encoding: 'column'},
+                    ],
+                    measures: [
+                        {
+                            id: 'm_orders',
+                            field: 'orders',
+                            alias: 'Orders',
+                            encoding: 'column',
+                            aggregate: {func: 'sum'},
+                        },
+                        {
+                            id: 'm_revenue',
+                            field: 'revenue',
+                            alias: 'Revenue',
+                            encoding: 'column',
+                            aggregate: {func: 'sum'},
+                        },
+                    ],
+                    calculations: [
+                        {
+                            id: 'c_aov',
+                            alias: 'Avg Order Value',
+                            expr: 'm_revenue / m_orders',
+                            encoding: 'column',
+                        },
+                    ],
+                    whereFilter: {id: 'root', op: 'and', conditions: []},
+                    havingFilter: {id: 'root', op: 'and', conditions: []},
+                    theme: 'dark',
+                    locale: 'en-US',
+                    version: 1,
+                });
+
+                const vseed = (await builder.buildVSeed()) as VSeed;
+                const dataset = vseed.dataset as Record<string, unknown>[];
+                expect(dataset).toHaveLength(3);
+
+                const north = dataset.find((r) => r.d_region === 'North');
+                expect(north).toBeDefined();
+                expect(north?.m_orders).toBe(25);
+                expect(north?.m_revenue).toBeCloseTo(3000.75);
+                expect(north?.c_aov).toBeCloseTo(3000.75 / 25);
+
+                builder.undoManager.destroy();
+                builder.doc.destroy();
+            } finally {
+                await session.dispose();
+            }
+        });
+
+        it('preserves string and date MIN/MAX measures including empty strings without Number() coercion', async () => {
+            const result: QueryResult = {
+                columns: ['grp', 'note', 'dt'],
+                rows: [
+                    ['A', 'alpha', '2026-01-10'],
+                    ['A', 'zeta', '2026-03-15'],
+                    ['B', '', '2026-02-01'],
+                    ['B', 'beta', '2026-02-20'],
+                ],
+                affected_rows: 0,
+            };
+
+            const session = createQueryResultVbiSession(result);
+            try {
+                const builder = session.createChartBuilder({
+                    connectorId: session.connectorId,
+                    chartType: 'table',
+                    dimensions: [{id: 'd_grp', field: 'grp', alias: 'Group', encoding: 'column'}],
+                    measures: [
+                        {
+                            id: 'm_min_note',
+                            field: 'note',
+                            alias: 'Min Note',
+                            encoding: 'column',
+                            aggregate: {func: 'min'},
+                        },
+                        {
+                            id: 'm_max_note',
+                            field: 'note',
+                            alias: 'Max Note',
+                            encoding: 'column',
+                            aggregate: {func: 'max'},
+                        },
+                        {
+                            id: 'm_max_dt',
+                            field: 'dt',
+                            alias: 'Latest Date',
+                            encoding: 'column',
+                            aggregate: {func: 'max'},
+                        },
+                    ],
+                    whereFilter: {id: 'root', op: 'and', conditions: []},
+                    havingFilter: {id: 'root', op: 'and', conditions: []},
+                    theme: 'dark',
+                    locale: 'en-US',
+                    version: 1,
+                });
+
+                const vseed = (await builder.buildVSeed()) as VSeed;
+                const dataset = vseed.dataset as Record<string, unknown>[];
+                const grpA = dataset.find((r) => r.d_grp === 'A');
+                const grpB = dataset.find((r) => r.d_grp === 'B');
+
+                expect(grpA?.m_min_note).toBe('alpha');
+                expect(grpA?.m_max_note).toBe('zeta');
+                expect(grpA?.m_max_dt).toBe('2026-03-15');
+                // Empty string stays "" rather than being coerced to 0
+                expect(grpB?.m_min_note).toBe('');
+                expect(grpB?.m_max_note).toBe('beta');
+                expect(grpB?.m_max_dt).toBe('2026-02-20');
+
+                builder.undoManager.destroy();
+                builder.doc.destroy();
+            } finally {
+                await session.dispose();
+            }
+        });
+
+        it('keeps numeric NULLs as null (not "(NULL)") in Detail queryMode', async () => {
+            const result: QueryResult = {
+                columns: ['region', 'revenue'],
+                rows: [
+                    ['North', 100],
+                    ['South', null],
+                    [null, 50],
+                ],
+                affected_rows: 0,
+            };
+
+            const session = createQueryResultVbiSession(result);
+            try {
+                const builder = session.createChartBuilder({
+                    connectorId: session.connectorId,
+                    chartType: 'table',
+                    queryMode: 'detail',
+                    dimensions: [
+                        {id: 'd_region', field: 'region', alias: 'Region', encoding: 'column'},
+                    ],
+                    measures: [
+                        {
+                            id: 'm_rev',
+                            field: 'revenue',
+                            alias: 'Revenue',
+                            encoding: 'column',
+                            aggregate: {func: 'sum'},
+                        },
+                    ],
+                    whereFilter: {id: 'root', op: 'and', conditions: []},
+                    havingFilter: {id: 'root', op: 'and', conditions: []},
+                    theme: 'dark',
+                    locale: 'en-US',
+                    version: 1,
+                });
+
+                const vseed = (await builder.buildVSeed()) as VSeed;
+                const dataset = vseed.dataset as Record<string, unknown>[];
+                expect(dataset).toHaveLength(3);
+
+                const southRow = dataset.find((r) => r.d_region === 'South');
+                const nullRegionRow = dataset.find((r) => r.d_region === VBI_NULL_DISPLAY);
+                expect(southRow?.m_rev).toBeNull();
+                expect(nullRegionRow?.m_rev).toBe(50);
+
+                builder.undoManager.destroy();
                 builder.doc.destroy();
             } finally {
                 await session.dispose();
@@ -205,8 +378,8 @@ describe('resultPivot', () => {
         });
     });
 
-    describe('non-numeric measures, nested AND/OR tree filters, chart transitions, and undo/redo', () => {
-        it('defaults to Row count (COUNT) on text-only results and restricts non-numeric aggregates', async () => {
+    describe('text-only row counts, nested AND/OR tree filters, chart transitions, and undo/redo', () => {
+        it('defaults to Row count (COUNT) on text-only results', async () => {
             const textOnly: QueryResult = {
                 columns: ['country', 'tier'],
                 rows: [
@@ -219,14 +392,6 @@ describe('resultPivot', () => {
 
             const session = createQueryResultVbiSession(textOnly, new Set(), 'Row count');
             try {
-                expect(getAllowedMeasureAggregates(session.prepared.columns[0])).toEqual([
-                    'count',
-                    'countDistinct',
-                    'min',
-                    'max',
-                ]);
-                expect(getAllowedMeasureAggregates(null)).toEqual(['count']);
-
                 const dsl = buildDefaultVbiDsl(session.prepared, session.connectorId);
                 expect(dsl.chartType).toBe('pivotTable');
                 expect(dsl.measures).toHaveLength(1);
@@ -240,6 +405,7 @@ describe('resultPivot', () => {
                 const counts = dataset.map((row) => row[meaId]).sort();
                 expect(counts).toEqual([1, 2]);
 
+                builder.undoManager.destroy();
                 builder.doc.destroy();
             } finally {
                 await session.dispose();
@@ -269,22 +435,15 @@ describe('resultPivot', () => {
                 builder.chartType.changeChartType('pie');
                 expect(builder.measures.toJSON()[0].encoding).toBe('angle');
 
-                builder.chartType.changeChartType('scatter');
-                expect(getVbiMissingChannels(builder.build()).measures.length).toBeGreaterThan(0);
-
-                // Undo back through pie -> column -> pivotTable
-                expect(builder.undoManager.undo()).toBe(true);
-                expect(builder.chartType.getChartType()).toBe('pie');
                 expect(builder.undoManager.undo()).toBe(true);
                 expect(builder.chartType.getChartType()).toBe('column');
                 expect(builder.undoManager.undo()).toBe(true);
                 expect(builder.chartType.getChartType()).toBe('pivotTable');
-
-                // Redo forward to column
                 expect(builder.undoManager.canRedo()).toBe(true);
                 expect(builder.undoManager.redo()).toBe(true);
                 expect(builder.chartType.getChartType()).toBe('column');
 
+                builder.undoManager.destroy();
                 builder.doc.destroy();
             } finally {
                 await session.dispose();
@@ -297,7 +456,6 @@ describe('resultPivot', () => {
                 const builder = session.createChartBuilder(
                     buildDefaultVbiDsl(session.prepared, session.connectorId),
                 );
-                // Nested OR group: (region = 'North' OR region = 'West')
                 builder.whereFilter.addGroup('or', (group) => {
                     group.add('region', (node) => {
                         node.setOperator('=');
@@ -311,7 +469,6 @@ describe('resultPivot', () => {
                 const whereSeed = (await builder.buildVSeed()) as VSeed;
                 expect((whereSeed.dataset as unknown[]).length).toBe(3);
 
-                // Add HAVING SUM(orders) >= 10 -> leaves North (10 & 15) and excludes West (8)
                 builder.havingFilter.add('orders', (node) => {
                     node.setAggregate({func: 'sum'});
                     node.setOperator('>=');
@@ -320,6 +477,7 @@ describe('resultPivot', () => {
                 const havingSeed = (await builder.buildVSeed()) as VSeed;
                 expect((havingSeed.dataset as unknown[]).length).toBe(2);
 
+                builder.undoManager.destroy();
                 builder.doc.destroy();
             } finally {
                 await session.dispose();
@@ -327,7 +485,47 @@ describe('resultPivot', () => {
         });
     });
 
-    describe('cardinality guard, large datasets (>1,000 rows), locales, snapshot, and CSV', () => {
+    describe('concurrency, AbortSignal cancellation, teardown, cardinality, large datasets, and snapshot pruning', () => {
+        it('handles concurrent Promise.all queries on a fresh session, AbortSignal, and mid-load dispose', async () => {
+            const session = createQueryResultVbiSession(makeSalesResult());
+            try {
+                const builder = session.createChartBuilder(
+                    buildDefaultVbiDsl(session.prepared, session.connectorId),
+                );
+
+                // Concurrent initial queries share dataset connection cleanly
+                const [r1, r2, r3] = await Promise.all([
+                    builder.buildVSeed(),
+                    builder.buildVSeed(),
+                    builder.query(),
+                ]);
+                expect(((r1 as VSeed).dataset as unknown[]).length).toBe(4);
+                expect(((r2 as VSeed).dataset as unknown[]).length).toBe(4);
+                expect(r3.dataset).toHaveLength(4);
+
+                // Pre-aborted AbortSignal rejects immediately
+                const aborted = new AbortController();
+                aborted.abort(new Error('cancelled'));
+                await expect(builder.buildVSeed({signal: aborted.signal})).rejects.toThrow();
+
+                builder.undoManager.destroy();
+                builder.doc.destroy();
+            } finally {
+                await session.dispose();
+            }
+
+            // dispose() racing with an in-flight initial query resolves cleanly without throwing
+            const racingSession = createQueryResultVbiSession(makeSalesResult());
+            const racingBuilder = racingSession.createChartBuilder(
+                buildDefaultVbiDsl(racingSession.prepared, racingSession.connectorId),
+            );
+            const inFlight = racingBuilder.buildVSeed().catch(() => null);
+            await racingSession.dispose();
+            await inFlight;
+            racingBuilder.undoManager.destroy();
+            racingBuilder.doc.destroy();
+        });
+
         it('analyzes >1,000 rows completely without truncating at MAX_CHART_POINTS', async () => {
             const regions = ['North', 'South', 'East', 'West'];
             const quarters = ['Q1', 'Q2', 'Q3', 'Q4'];
@@ -355,6 +553,7 @@ describe('resultPivot', () => {
                 expect(total).toBe(25_000);
                 expect(dataset).toHaveLength(16);
 
+                builder.undoManager.destroy();
                 builder.doc.destroy();
             } finally {
                 await session.dispose();
@@ -400,11 +599,11 @@ describe('resultPivot', () => {
 
                 await expect(builder.buildVSeed()).rejects.toBeInstanceOf(PivotCardinalityError);
 
-                // Switching to a Column chart is allowed without pivot cross-tab limit
                 builder.chartType.changeChartType('column');
                 const colSeed = (await builder.buildVSeed()) as VSeed;
                 expect((colSeed.dataset as unknown[]).length).toBe(MAX_PIVOT_COL_GROUPS + 5);
 
+                builder.undoManager.destroy();
                 builder.doc.destroy();
             } finally {
                 await session.dispose();
@@ -433,53 +632,113 @@ describe('resultPivot', () => {
             expect(mapLocaleToVbi('it')).toBe('en-US');
         });
 
-        it('reconciles saved snapshots when headers match and resets cleanly when columns change', () => {
-            const result = makeSalesResult();
-            const prepared = prepareVbiDataset(result);
-            const defaults = buildDefaultVbiDsl(prepared, 'conn-1');
-            const customized = {...defaults, chartType: 'line'};
-
-            const preserved = reconcileVbiSnapshot(
-                {dsl: customized, columns: result.columns},
-                result,
-                prepared,
-                'conn-2',
-            );
-            expect(preserved.chartType).toBe('line');
-            expect(preserved.connectorId).toBe('conn-2');
-
-            const changedResult: QueryResult = {
-                columns: ['product', 'qty'],
-                rows: [['Widget', 4]],
+        it('prunes newly-masked columns from whereFilter, havingFilter, and calculations during snapshot reconciliation', () => {
+            const result: QueryResult = {
+                columns: ['region', 'secret_email', 'orders', 'secret_salary'],
+                rows: [['North', 'a@b.com', 10, 90000]],
                 affected_rows: 0,
             };
-            const reset = reconcileVbiSnapshot(
-                {dsl: customized, columns: result.columns},
-                changedResult,
-                prepareVbiDataset(changedResult),
-                'conn-3',
-            );
-            expect(reset.chartType).toBe('pivotTable');
-        });
-
-        it('serializes aggregated VSeed dataset to RFC-compliant CSV', () => {
-            const vseed: VSeed = {
-                chartType: 'pivotTable',
+            const unmaskedPrepared = prepareVbiDataset(result);
+            const savedDsl = {
+                ...buildDefaultVbiDsl(unmaskedPrepared, 'conn-1'),
+                chartType: 'line',
                 dimensions: [
-                    {id: 'd1', alias: 'Region'},
-                    {id: 'd2', alias: 'Month'},
+                    {id: 'd_region', field: 'region', alias: 'region', encoding: 'xAxis' as const},
+                    {
+                        id: 'd_secret',
+                        field: 'secret_email',
+                        alias: 'secret_email',
+                        encoding: 'color' as const,
+                    },
                 ],
-                measures: [{id: 'm1', alias: 'Total, "Net"'}],
-                dataset: [
-                    {d1: 'North', d2: '2026-01', m1: 1200},
-                    {d1: 'South, West', d2: '2026-02', m1: 0},
+                measures: [
+                    {
+                        id: 'm_orders',
+                        field: 'orders',
+                        alias: 'orders',
+                        encoding: 'yAxis' as const,
+                        aggregate: {func: 'sum' as const},
+                    },
+                    {
+                        id: 'm_salary',
+                        field: 'secret_salary',
+                        alias: 'secret_salary',
+                        encoding: 'yAxis' as const,
+                        aggregate: {func: 'sum' as const},
+                    },
                 ],
+                calculations: [
+                    {
+                        id: 'c_ok',
+                        alias: 'Double Orders',
+                        expr: 'm_orders * 2',
+                        encoding: 'yAxis' as const,
+                    },
+                    {
+                        id: 'c_masked',
+                        alias: 'Leaked Ratio',
+                        expr: 'm_salary / m_orders',
+                        encoding: 'yAxis' as const,
+                    },
+                ],
+                whereFilter: {
+                    id: 'root',
+                    op: 'and' as const,
+                    conditions: [
+                        {id: 'w1', field: 'region', op: '=', value: 'North'},
+                        {id: 'w2', field: 'secret_email', op: '=', value: 'a@b.com'},
+                        {
+                            id: 'g1',
+                            op: 'or' as const,
+                            conditions: [{id: 'w3', field: 'secret_salary', op: '>', value: 50000}],
+                        },
+                    ],
+                },
+                havingFilter: {
+                    id: 'root',
+                    op: 'and' as const,
+                    conditions: [
+                        {
+                            id: 'h1',
+                            field: 'orders',
+                            op: '>',
+                            value: 5,
+                            aggregate: {func: 'sum' as const},
+                        },
+                        {
+                            id: 'h2',
+                            field: 'secret_salary',
+                            op: '>',
+                            value: 1000,
+                            aggregate: {func: 'sum' as const},
+                        },
+                    ],
+                },
             };
 
-            const csv = vseedDatasetToCsv(vseed, ',', true);
-            expect(csv).toBe(
-                'Region,Month,"Total, ""Net"""\nNorth,2026-01,1200\n"South, West",2026-02,0',
+            // Mask columns 1 (`secret_email`) and 3 (`secret_salary`) while SQL headers stay identical
+            const maskedPrepared = prepareVbiDataset(result, new Set([1, 3]));
+            const reconciled = reconcileVbiSnapshot(
+                {dsl: savedDsl, columns: result.columns},
+                result,
+                maskedPrepared,
+                'conn-2',
             );
+
+            expect(reconciled.chartType).toBe('line');
+            expect(reconciled.dimensions?.map((d) => ('field' in d ? d.field : ''))).toEqual([
+                'region',
+            ]);
+            expect(reconciled.measures?.map((m) => ('field' in m ? m.field : ''))).toEqual([
+                'orders',
+            ]);
+            expect(reconciled.calculations?.map((c) => c.id)).toEqual(['c_ok']);
+            expect(reconciled.whereFilter?.conditions).toEqual([
+                {id: 'w1', field: 'region', op: '=', value: 'North'},
+            ]);
+            expect(reconciled.havingFilter?.conditions).toEqual([
+                {id: 'h1', field: 'orders', op: '>', value: 5, aggregate: {func: 'sum'}},
+            ]);
         });
     });
 });

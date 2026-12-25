@@ -7,6 +7,7 @@ import {resetResultChartStates} from '@/hooks/useResultChartState';
 import type {QueryResult, QueryResultEntry} from '@/types/editor';
 
 let capturedBuilder: VBIChartBuilder | null = null;
+const renderedBuilderDocs: {destroyed: boolean}[] = [];
 
 vi.mock('@visactor/vbi-component/chart-editor', () => ({
     ChartEditor: ({
@@ -23,6 +24,9 @@ vi.mock('@visactor/vbi-component/chart-editor', () => ({
         defaultMode?: string;
     }) => {
         capturedBuilder = builder ?? null;
+        if (builder) {
+            renderedBuilderDocs.push({destroyed: builder.doc.isDestroyed});
+        }
         return (
             <div
                 data-testid="mock-vbi-chart-editor"
@@ -155,6 +159,7 @@ const sampleResult: QueryResult = {
 describe('ResultPivot', () => {
     beforeEach(() => {
         capturedBuilder = null;
+        renderedBuilderDocs.length = 0;
         resetResultChartStates();
     });
 
@@ -175,22 +180,67 @@ describe('ResultPivot', () => {
         expect(editor).toHaveAttribute('data-locale', 'en-US');
         expect(editor).toHaveAttribute('data-default-mode', 'edit');
 
-        // Scope & masked column badges shown
         expect(screen.getByText('editor.resultPivot.maskedExcluded')).toBeInTheDocument();
 
-        // Schema exposed to ChartEditor excludes masked `secret_token`
         expect(capturedBuilder).not.toBeNull();
         const schema = await capturedBuilder!.getSchema();
         expect(schema.map((col) => col.name)).toEqual(['region', 'month', 'sales']);
 
-        // Mutating chart type via builder triggers snapshot persistence
         fireEvent.click(screen.getByRole('button', {name: 'switch-to-column'}));
         expect(onSnapshotChange).toHaveBeenCalled();
         expect(capturedBuilder!.chartType.getChartType()).toBe('column');
 
-        // Reset restores PivotTable
         fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.reset'}));
         expect(capturedBuilder!.chartType.getChartType()).toBe('pivotTable');
+    });
+
+    it('never passes a destroyed builder across valid -> unavailable -> valid transitions', async () => {
+        const emptyResult: QueryResult = {columns: [], rows: [], affected_rows: 0};
+        const secondResult: QueryResult = {
+            columns: ['region', 'month', 'sales'],
+            rows: [['East', '2026-03', 300]],
+            affected_rows: 0,
+        };
+
+        const {rerender} = render(
+            <ResultPivot result={sampleResult} snapshot={null} onSnapshotChange={vi.fn()} />,
+        );
+        await screen.findByTestId('mock-vbi-chart-editor');
+        const firstBuilder = capturedBuilder!;
+        expect(firstBuilder.doc.isDestroyed).toBe(false);
+
+        // Transition to empty/unavailable tears down the first builder
+        rerender(<ResultPivot result={emptyResult} snapshot={null} onSnapshotChange={vi.fn()} />);
+        expect(screen.getByText('editor.resultPivot.emptyNoRowsTitle')).toBeInTheDocument();
+        expect(firstBuilder.doc.isDestroyed).toBe(true);
+
+        // Returning to a valid result must NEVER hand the destroyed firstBuilder to ChartEditor
+        rerender(<ResultPivot result={secondResult} snapshot={null} onSnapshotChange={vi.fn()} />);
+        await screen.findByTestId('mock-vbi-chart-editor');
+        expect(capturedBuilder).not.toBe(firstBuilder);
+        expect(renderedBuilderDocs.every((entry) => !entry.destroyed)).toBe(true);
+    });
+
+    it('falls back cleanly to default PivotTable when given a malformed snapshot', async () => {
+        const malformedSnapshot = {
+            dsl: {
+                chartType: 12345,
+                dimensions: [{id: 'd1', field: 'region', alias: 'region', encoding: 'invalid'}],
+                measures: [],
+            },
+            columns: sampleResult.columns,
+        } as unknown as Parameters<typeof ResultPivot>[0]['snapshot'];
+
+        render(
+            <ResultPivot
+                result={sampleResult}
+                snapshot={malformedSnapshot}
+                onSnapshotChange={vi.fn()}
+            />,
+        );
+
+        const editor = await screen.findByTestId('mock-vbi-chart-editor');
+        expect(editor).toHaveAttribute('data-chart-type', 'pivotTable');
     });
 
     it('shows empty state when all columns are masked', () => {
@@ -248,7 +298,6 @@ describe('ResultPivot', () => {
         });
         expect(screen.queryByTestId('mock-data-grid')).not.toBeInTheDocument();
 
-        // Switch back to Grid — original data grid is restored unchanged
         fireEvent.click(screen.getByRole('button', {name: 'editor.resultChart.viewGrid'}));
         expect(screen.getByTestId('mock-data-grid')).toBeInTheDocument();
     });

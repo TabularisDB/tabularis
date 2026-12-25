@@ -9062,8 +9062,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             isRefreshing={!!activeTab.isLoading}
                                             tableName={activeTab.activeTable}
                                             connectionId={activeConnectionId}
-                                            csvDelimiter={csvDelimiter}
-                                            csvIncludeHeaders={csvIncludeHeaders}
                                         />
                                     ) : showResultChart && activeTab.result ? (
                                         <LazyResultChart

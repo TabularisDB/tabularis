@@ -262,8 +262,6 @@ export function ResultEntryContent({
                     onShowGrid={() => chartState.setView('grid')}
                     tableName={entry.activeTable}
                     connectionId={connectionId}
-                    csvDelimiter={csvDelimiter}
-                    csvIncludeHeaders={csvIncludeHeaders}
                 />
             ) : chartEnabled && chartState.view === 'chart' ? (
                 <LazyResultChart
