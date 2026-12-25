@@ -70,6 +70,8 @@ pub(super) struct PreparedQuery {
     /// Tracks whether a freshly loaded on-disk config adds read-only restrictions
     /// after a blocking approval wait. Never weakens the starting config.
     pub(super) reloaded_readonly: bool,
+    /// Keeps any local Docker relay alive while the query is pending or running.
+    _relay_lease: Option<crate::docker_relay::RelayLease>,
 }
 
 impl PreparedQuery {
@@ -143,7 +145,7 @@ pub(super) async fn prepare_query(
     // from the same load, so the pages are tied to the connection the query
     // runs on. An edit made from here on is noticed on the next fetch.
     let source = result_pages::Source::new(&conn, database, config);
-    let (conn, db_params, driver) =
+    let (conn, db_params, driver, relay_lease) =
         resolve_loaded_db_driver(conn, conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
     let capabilities = driver.manifest().capabilities.clone();
@@ -200,6 +202,7 @@ pub(super) async fn prepare_query(
         approval,
         reads_only,
         reloaded_readonly: false,
+        _relay_lease: relay_lease,
     };
     query.ensure_read()?;
     Ok(query)

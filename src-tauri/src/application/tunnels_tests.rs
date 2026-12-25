@@ -1534,3 +1534,59 @@ fn kubernetes_through_ssh_expands_the_saved_ssh_profile() {
     assert_eq!(expanded.ssh_host.as_deref(), Some("bastion.example.com"));
     assert_eq!(expanded.ssh_password.as_deref(), Some("stored-password"));
 }
+
+#[test]
+fn local_docker_lease_only_resolution_preserves_connection_id_without_leaking_owner() {
+    let (_temp, runtime) = fixture();
+    let params = ConnectionParams {
+        connection_id: Some("conn-edit".to_string()),
+        ssh_enabled: Some(false),
+        docker_container: Some("tbx-tunnels-lease-only".to_string()),
+        port: Some(5432),
+        ..base_params()
+    };
+    let target = docker_target(&params).expect("docker target");
+    let key = format!("{}|Exec", target.cache_key());
+    let stopped = crate::docker_relay::insert_cached_relay_for_test(&key, 42101, &["conn-live"]);
+
+    let (resolved, lease) =
+        resolve_connection_params_with_lease(&runtime, &params, None, false).unwrap();
+    assert_eq!(resolved.connection_id.as_deref(), Some("conn-edit"));
+    assert_eq!(resolved.host.as_deref(), Some("127.0.0.1"));
+    assert_eq!(resolved.port, Some(42101));
+    assert!(lease.is_some());
+
+    // Disconnecting the live owner must wait for the in-flight lease, and must
+    // not leave "conn-edit" registered as a persistent owner once the lease drops.
+    crate::docker_relay::release_relays("conn-live");
+    assert!(!stopped.load(std::sync::atomic::Ordering::SeqCst));
+
+    drop(lease);
+    assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[test]
+fn local_docker_owner_resolution_keeps_relay_alive_after_lease_drops() {
+    let (_temp, runtime) = fixture();
+    let params = ConnectionParams {
+        connection_id: Some("conn-open".to_string()),
+        ssh_enabled: Some(false),
+        docker_container: Some("tbx-tunnels-owner".to_string()),
+        port: Some(5432),
+        ..base_params()
+    };
+    let target = docker_target(&params).expect("docker target");
+    let key = format!("{}|Exec", target.cache_key());
+    let stopped = crate::docker_relay::insert_cached_relay_for_test(&key, 42102, &[]);
+
+    let (resolved, lease) =
+        resolve_connection_params_with_lease(&runtime, &params, None, true).unwrap();
+    assert_eq!(resolved.port, Some(42102));
+    assert!(lease.is_some());
+
+    drop(lease);
+    assert!(!stopped.load(std::sync::atomic::Ordering::SeqCst));
+
+    crate::docker_relay::release_relays("conn-open");
+    assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+}

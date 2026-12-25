@@ -1,5 +1,4 @@
 use crate::ai_activity;
-use crate::commands;
 use crate::config::{self, AppConfig, DEFAULT_AI_SESSION_GAP_MINUTES};
 use crate::credential_cache;
 use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
@@ -423,7 +422,14 @@ async fn resolve_db_params(
     mut conn: crate::models::SavedConnection,
     conn_id: &str,
     config: &AppConfig,
-) -> Result<(crate::models::SavedConnection, ConnectionParams), JsonRpcError> {
+) -> Result<
+    (
+        crate::models::SavedConnection,
+        ConnectionParams,
+        Option<crate::docker_relay::RelayLease>,
+    ),
+    JsonRpcError,
+> {
     connection_access::ensure_connection_enabled(&conn, config, conn_id)?;
 
     // A managed connection (the team share) has no credentials in the
@@ -554,12 +560,16 @@ async fn resolve_db_params(
 
     let expanded = expand_ssh_params_for_mcp(&conn.params).await?;
     let expanded = expand_k8s_params_for_mcp(&expanded).await?;
-    let db_params = commands::resolve_connection_params(&expanded).map_err(|e| JsonRpcError {
-        code: -32000,
-        message: e,
-        data: None,
-    })?;
-    Ok((conn, db_params))
+    let (db_params, relay_lease) =
+        crate::application::tunnels::resolve_expanded_connection_params_with_lease(
+            &expanded, None, false,
+        )
+        .map_err(|e| JsonRpcError {
+            code: -32000,
+            message: e,
+            data: None,
+        })?;
+    Ok((conn, db_params, relay_lease))
 }
 
 /// Populate the driver registry for the standalone MCP subprocess: the three
@@ -588,6 +598,7 @@ async fn resolve_db_driver(
         crate::models::SavedConnection,
         ConnectionParams,
         Arc<dyn DatabaseDriver>,
+        Option<crate::docker_relay::RelayLease>,
     ),
     JsonRpcError,
 > {
@@ -605,17 +616,18 @@ async fn resolve_loaded_db_driver(
         crate::models::SavedConnection,
         ConnectionParams,
         Arc<dyn DatabaseDriver>,
+        Option<crate::docker_relay::RelayLease>,
     ),
     JsonRpcError,
 > {
-    let (conn, mut db_params) = resolve_db_params(conn, conn_id, config).await?;
+    let (conn, mut db_params, relay_lease) = resolve_db_params(conn, conn_id, config).await?;
     let driver = resolve_driver_for_params(
         &mut db_params,
         database,
         config.active_external_drivers.as_deref(),
     )
     .await?;
-    Ok((conn, db_params, driver))
+    Ok((conn, db_params, driver, relay_lease))
 }
 
 /// Refresh the registry if needed, then validate the database override before
@@ -884,7 +896,8 @@ async fn handle_read_resource(
 
         // Resolve through the same path as the tools so keychain passwords and
         // SSH tunnels are applied — not just the raw saved params.
-        let (_conn, params, driver) = resolve_db_driver(conn_id, None, config).await?;
+        let (_conn, params, driver, _relay_lease) =
+            resolve_db_driver(conn_id, None, config).await?;
         let schema = resolve_default_schema(&driver, None);
         let tables = driver
             .get_tables(&params, schema)
@@ -1211,7 +1224,8 @@ async fn tool_list_tables(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    let (conn, db_params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    let (conn, db_params, driver, _relay_lease) =
+        resolve_db_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let effective_schema = resolve_default_schema(&driver, schema);
@@ -1246,7 +1260,7 @@ async fn tool_list_databases(
 
     audit.connection_id = Some(conn_id.to_string());
 
-    let (conn, db_params, driver) = resolve_db_driver(conn_id, None, config).await?;
+    let (conn, db_params, driver, _relay_lease) = resolve_db_driver(conn_id, None, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let databases = driver
@@ -1290,7 +1304,8 @@ async fn tool_describe_table(
 
     let database = database_arg(args);
     audit.database = database.map(str::to_string);
-    let (conn, db_params, driver) = resolve_db_driver(conn_id, database, config).await?;
+    let (conn, db_params, driver, _relay_lease) =
+        resolve_db_driver(conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
 
     let effective_schema = resolve_default_schema(&driver, schema);

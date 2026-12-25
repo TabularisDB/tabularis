@@ -117,7 +117,7 @@ pub(super) async fn tool_open_in_editor(
 
     // Checks that MCP may use the connection and the database.
     let conn = find_connection(conn_id)?;
-    let (conn, db_params, driver) =
+    let (conn, db_params, driver, _relay_lease) =
         resolve_loaded_db_driver(conn, conn_id, database, config).await?;
     audit.connection_name = Some(conn.name.clone());
     let kind =

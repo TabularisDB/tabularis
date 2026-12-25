@@ -2524,19 +2524,16 @@ async fn list_databases(
         // Reuse (or silently refresh) the active session token when listing
         // databases for a saved connection whose IAM inputs have not changed,
         // avoiding an unnecessary MFA prompt when opening/editing the modal.
-        let can_reuse_active = request
-            .connection_id
-            .as_deref()
-            .and_then(|conn_id| {
-                let saved = find_connection(&load_file(runtime).ok()?, conn_id).ok()?;
-                if crate::rds_iam_auth::iam_token_inputs_changed(&saved.params, &request.params) {
-                    return None;
-                }
-                match crate::rds_iam_auth::global_cache().lookup(session_id, conn_id) {
-                    crate::rds_iam_auth::TokenLookup::Missing => None,
-                    _ => Some(conn_id.to_string()),
-                }
-            });
+        let can_reuse_active = request.connection_id.as_deref().and_then(|conn_id| {
+            let saved = find_connection(&load_file(runtime).ok()?, conn_id).ok()?;
+            if crate::rds_iam_auth::iam_token_inputs_changed(&saved.params, &request.params) {
+                return None;
+            }
+            match crate::rds_iam_auth::global_cache().lookup(session_id, conn_id) {
+                crate::rds_iam_auth::TokenLookup::Missing => None,
+                _ => Some(conn_id.to_string()),
+            }
+        });
         if let Some(conn_id) = can_reuse_active {
             let runtime_for_token = runtime.clone();
             let mut params_for_token = request.params.clone();
@@ -2575,11 +2572,12 @@ async fn list_databases(
         crate::application::tunnels::expand_connection_params(runtime, &request.params)?;
     expanded.connection_id = request.connection_id;
     let runtime_for_tunnel = runtime.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        crate::application::tunnels::resolve_connection_params(
+    let (resolved, _relay_lease) = tokio::task::spawn_blocking(move || {
+        crate::application::tunnels::resolve_connection_params_with_lease(
             &runtime_for_tunnel,
             &expanded,
             session_id,
+            false,
         )
     })
     .await
@@ -2756,11 +2754,16 @@ async fn test_connection_inner(
     if let Some(connection_id) = request.connection_id.as_deref() {
         expanded_for_tunnel.connection_id = Some(connection_id.to_string());
     }
-    let mut resolved = tokio::task::spawn_blocking(move || {
-        crate::application::tunnels::resolve_connection_params(
+    // `open_saved_connection` passes `explicit_name = Some(...)` and registers
+    // the saved connection as a persistent relay owner; ad-hoc and edited
+    // connection tests from the modal use a per-operation lease only.
+    let register_relay_owner = explicit_name.is_some();
+    let (mut resolved, _relay_lease) = tokio::task::spawn_blocking(move || {
+        crate::application::tunnels::resolve_connection_params_with_lease(
             &runtime_for_tunnel,
             &expanded_for_tunnel,
             session_id,
+            register_relay_owner,
         )
     })
     .await

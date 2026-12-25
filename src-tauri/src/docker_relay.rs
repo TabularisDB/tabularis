@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -253,6 +253,10 @@ impl DockerRelay {
         self.local_port
     }
 
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
     pub fn stop(&self) {
         if !self.stopped.swap(true, Ordering::SeqCst) {
             // Wake the blocking accept so its thread sees the flag.
@@ -361,11 +365,53 @@ fn sidecar_owner() -> String {
     )
 }
 
-/// A relay and the saved connections using it. One opened by a connection
-/// test has none.
+/// Monotonic generation ID for cached relays so a stale [`RelayLease`] cannot
+/// decrement or retire a newer relay inserted under the same cache key.
+static NEXT_RELAY_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_relay_id() -> u64 {
+    NEXT_RELAY_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Keeps a cached local Docker relay alive for the duration of one operation
+/// (such as a connection test or database listing), even if a saved connection
+/// sharing the same relay disconnects in the meantime.
+#[must_use]
+#[derive(Debug)]
+pub struct RelayLease {
+    key: String,
+    id: u64,
+}
+
+impl Drop for RelayLease {
+    fn drop(&mut self) {
+        let retired = {
+            let mut cache = relays().lock().unwrap_or_else(PoisonError::into_inner);
+            match cache.get_mut(&self.key) {
+                Some(cached) if cached.id == self.id => {
+                    cached.leases = cached.leases.saturating_sub(1);
+                    if cached.leases == 0 && cached.owners.is_empty() {
+                        cache.remove(&self.key).map(|entry| entry.relay)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        };
+        if let Some(relay) = retired {
+            relay.stop();
+        }
+    }
+}
+
+/// A relay, the saved connections using it, and the count of active
+/// per-operation [`RelayLease`]s keeping it alive.
 struct CachedRelay {
+    id: u64,
     relay: DockerRelay,
     owners: HashSet<String>,
+    leases: usize,
 }
 
 fn relays() -> &'static Mutex<HashMap<String, CachedRelay>> {
@@ -373,14 +419,41 @@ fn relays() -> &'static Mutex<HashMap<String, CachedRelay>> {
     RELAYS.get_or_init(Default::default)
 }
 
-/// Local port relaying to `target`, reusing the relay of an earlier
-/// connection to the same container. `owner` is the saved connection the
-/// relay is for, which [`release_relays`] retires it with.
+#[cfg(test)]
+pub(crate) fn insert_cached_relay_for_test(
+    key: &str,
+    local_port: u16,
+    owners: &[&str],
+) -> Arc<AtomicBool> {
+    let stopped = Arc::new(AtomicBool::new(false));
+    relays()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            key.to_string(),
+            CachedRelay {
+                id: next_relay_id(),
+                relay: DockerRelay {
+                    local_port,
+                    stopped: Arc::clone(&stopped),
+                },
+                owners: owners.iter().map(|o| o.to_string()).collect(),
+                leases: 0,
+            },
+        );
+    stopped
+}
+
+/// Local port relaying to `target` along with a [`RelayLease`] that keeps the
+/// relay alive until dropped, reusing the relay of an earlier connection to the
+/// same container. `owner` is the saved connection the relay is persistently
+/// bound to, which [`release_relays`] retires it with once no active leases
+/// remain.
 pub fn ensure_relay(
     target: &DockerTarget,
     mode: RelayMode,
     owner: Option<&str>,
-) -> Result<u16, String> {
+) -> Result<(u16, RelayLease), String> {
     // The cache key ignores a Compose service next to a container, so a
     // conflicting target must not reuse a relay.
     target.validate()?;
@@ -389,57 +462,103 @@ pub fn ensure_relay(
         std::thread::spawn(remove_orphaned_sidecars);
     });
     let key = format!("{}|{mode:?}", target.cache_key());
-    let reuse = |relays: &mut HashMap<String, CachedRelay>| {
-        let cached = relays
-            .get_mut(&key)
-            .filter(|cached| !cached.relay.stopped.load(Ordering::SeqCst))?;
+    let reuse = |cache: &mut HashMap<String, CachedRelay>| -> (Option<(u16, RelayLease)>, Option<DockerRelay>) {
+        if cache.get(&key).is_some_and(|cached| cached.relay.is_stopped()) {
+            let evicted = cache.remove(&key).map(|entry| entry.relay);
+            return (None, evicted);
+        }
+        let Some(cached) = cache.get_mut(&key) else {
+            return (None, None);
+        };
         cached.owners.extend(owner.map(str::to_string));
-        Some(cached.relay.local_port())
+        cached.leases += 1;
+        let lease = RelayLease {
+            key: key.clone(),
+            id: cached.id,
+        };
+        (Some((cached.relay.local_port(), lease)), None)
     };
-    if let Some(port) = reuse(&mut relays().lock().unwrap_or_else(PoisonError::into_inner)) {
-        return Ok(port);
+    let (reused, evicted) = {
+        let mut cache = relays().lock().unwrap_or_else(PoisonError::into_inner);
+        reuse(&mut cache)
+    };
+    if let Some(evicted) = evicted {
+        evicted.stop();
+    }
+    if let Some(reused) = reused {
+        return Ok(reused);
     }
     if shutting_down() {
         return Err("Tabularis is shutting down".to_string());
     }
     // Started unlocked: the container lookup waits on Docker.
     let relay = DockerRelay::start(target.clone(), mode)?;
-    let mut relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
-    if shutting_down() {
-        relay.stop();
-        return Err("Tabularis is shutting down".to_string());
+    let outcome = {
+        let mut cache = relays().lock().unwrap_or_else(PoisonError::into_inner);
+        if shutting_down() {
+            Err((relay, "Tabularis is shutting down".to_string()))
+        } else {
+            let (reused, evicted) = reuse(&mut cache);
+            if let Some(reused) = reused {
+                // Another connection started one meanwhile.
+                Ok((reused, Some(relay), evicted))
+            } else {
+                let id = next_relay_id();
+                let port = relay.local_port();
+                cache.insert(
+                    key.clone(),
+                    CachedRelay {
+                        id,
+                        relay,
+                        owners: owner.map(str::to_string).into_iter().collect(),
+                        leases: 1,
+                    },
+                );
+                Ok(((port, RelayLease { key, id }), None, evicted))
+            }
+        }
+    };
+    match outcome {
+        Ok((leased, unused, evicted)) => {
+            if let Some(unused) = unused {
+                unused.stop();
+            }
+            if let Some(evicted) = evicted {
+                evicted.stop();
+            }
+            Ok(leased)
+        }
+        Err((unused, error)) => {
+            unused.stop();
+            Err(error)
+        }
     }
-    if let Some(port) = reuse(&mut relays) {
-        // Another connection started one meanwhile.
-        relay.stop();
-        return Ok(port);
-    }
-    let port = relay.local_port();
-    relays.insert(
-        key,
-        CachedRelay {
-            relay,
-            owners: owner.map(str::to_string).into_iter().collect(),
-        },
-    );
-    Ok(port)
 }
 
 /// The saved connection `owner` disconnected: stops the relays it was the
 /// last user of, so the local port does not stay open into the container.
-// ponytail: a relay only ever used by connection tests has no owner and
-// lives until shutdown; add per-operation leases if that matters.
+/// Relays with active in-flight [`RelayLease`]s stay alive until their last
+/// lease drops.
 pub fn release_relays(owner: &str) {
-    relays()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(|_, cached| {
-            let retire = cached.owners.remove(owner) && cached.owners.is_empty();
-            if retire {
-                cached.relay.stop();
+    let mut retired = Vec::new();
+    {
+        let mut cache = relays().lock().unwrap_or_else(PoisonError::into_inner);
+        let to_remove: Vec<String> = cache
+            .iter_mut()
+            .filter_map(|(key, cached)| {
+                let was_owner = cached.owners.remove(owner);
+                (was_owner && cached.owners.is_empty() && cached.leases == 0).then(|| key.clone())
+            })
+            .collect();
+        for key in to_remove {
+            if let Some(cached) = cache.remove(&key) {
+                retired.push(cached.relay);
             }
-            !retire
-        });
+        }
+    }
+    for relay in retired {
+        relay.stop();
+    }
 }
 
 /// Stops every relay and removes this process's helper containers.

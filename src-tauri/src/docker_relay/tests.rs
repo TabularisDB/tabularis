@@ -132,18 +132,7 @@ fn only_sidecars_of_dead_processes_on_this_host_are_orphaned() {
 
 /// A cached relay without a listener, for the cache rules.
 fn cache(key: &str, owners: &[&str]) -> Arc<AtomicBool> {
-    let stopped = Arc::new(AtomicBool::new(false));
-    relays().lock().unwrap().insert(
-        key.to_string(),
-        CachedRelay {
-            relay: DockerRelay {
-                local_port: 1,
-                stopped: Arc::clone(&stopped),
-            },
-            owners: owners.iter().map(|o| o.to_string()).collect(),
-        },
-    );
-    stopped
+    insert_cached_relay_for_test(key, 1, owners)
 }
 
 #[test]
@@ -171,6 +160,108 @@ fn disconnecting_retires_only_relays_it_was_the_last_user_of() {
     assert!(relays.contains_key("tbx-release-shared"));
     assert!(!relays.contains_key("tbx-release-own"));
     assert!(relays.contains_key("tbx-release-test"));
+}
+
+#[test]
+fn disconnecting_waits_for_an_active_operation_lease_before_stopping() {
+    let target = named("tbx-lease-disconnect");
+    let key = format!("{}|Exec", target.cache_key());
+    let stopped = cache(&key, &["tbx-lease-disconnect-conn"]);
+
+    let (port, lease) = ensure_relay(&target, RelayMode::Exec, None).expect("reuse");
+    assert_eq!(port, 1);
+
+    release_relays("tbx-lease-disconnect-conn");
+    assert!(
+        !stopped.load(Ordering::SeqCst),
+        "relay must stay alive while lease is held"
+    );
+    {
+        let cache = relays().lock().unwrap();
+        let entry = cache
+            .get(&key)
+            .expect("relay must remain cached while leased");
+        assert!(entry.owners.is_empty());
+        assert_eq!(entry.leases, 1);
+    }
+
+    drop(lease);
+    assert!(
+        stopped.load(Ordering::SeqCst),
+        "relay must stop when last lease drops after owners disconnected"
+    );
+    assert!(!relays().lock().unwrap().contains_key(&key));
+}
+
+#[test]
+fn dropping_a_lease_keeps_relay_running_while_a_saved_owner_remains() {
+    let target = named("tbx-lease-owner-stays");
+    let key = format!("{}|Exec", target.cache_key());
+    let stopped = cache(&key, &["tbx-lease-owner-stays-conn"]);
+
+    let (_port, lease) = ensure_relay(&target, RelayMode::Exec, None).expect("reuse");
+    drop(lease);
+
+    assert!(!stopped.load(Ordering::SeqCst));
+    {
+        let cache = relays().lock().unwrap();
+        let entry = cache
+            .get(&key)
+            .expect("relay remains cached for saved owner");
+        assert!(entry.owners.contains("tbx-lease-owner-stays-conn"));
+        assert_eq!(entry.leases, 0);
+    }
+
+    release_relays("tbx-lease-owner-stays-conn");
+    assert!(stopped.load(Ordering::SeqCst));
+    assert!(!relays().lock().unwrap().contains_key(&key));
+}
+
+#[test]
+fn concurrent_ownerless_leases_retire_relay_only_when_the_last_lease_drops() {
+    let target = named("tbx-lease-concurrent");
+    let key = format!("{}|Exec", target.cache_key());
+    let stopped = cache(&key, &[]);
+
+    let (_, lease1) = ensure_relay(&target, RelayMode::Exec, None).expect("lease 1");
+    let (_, lease2) = ensure_relay(&target, RelayMode::Exec, None).expect("lease 2");
+    assert_eq!(relays().lock().unwrap().get(&key).unwrap().leases, 2);
+
+    drop(lease1);
+    assert!(!stopped.load(Ordering::SeqCst));
+    assert_eq!(relays().lock().unwrap().get(&key).unwrap().leases, 1);
+
+    drop(lease2);
+    assert!(stopped.load(Ordering::SeqCst));
+    assert!(!relays().lock().unwrap().contains_key(&key));
+}
+
+#[test]
+fn stale_lease_does_not_decrement_or_stop_a_replacement_relay() {
+    let target = named("tbx-lease-aba");
+    let key = format!("{}|Exec", target.cache_key());
+    let _old_stopped = cache(&key, &[]);
+    let (_, stale_lease) = ensure_relay(&target, RelayMode::Exec, None).expect("old lease");
+
+    // Simulate the old relay being replaced under the same cache key with a newer generation ID.
+    let new_stopped = cache(&key, &[]);
+    let (_, active_lease) = ensure_relay(&target, RelayMode::Exec, None).expect("new lease");
+    assert_eq!(relays().lock().unwrap().get(&key).unwrap().leases, 1);
+
+    drop(stale_lease);
+    assert!(
+        !new_stopped.load(Ordering::SeqCst),
+        "stale lease must not stop the replacement relay"
+    );
+    assert_eq!(
+        relays().lock().unwrap().get(&key).unwrap().leases,
+        1,
+        "stale lease must not decrement the replacement relay's lease count"
+    );
+
+    drop(active_lease);
+    assert!(new_stopped.load(Ordering::SeqCst));
+    assert!(!relays().lock().unwrap().contains_key(&key));
 }
 
 #[test]
