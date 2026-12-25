@@ -62,6 +62,10 @@ vi.mock('@/hooks/useConnectionLayoutContext', () => ({
     }),
 }));
 
+vi.mock('@/hooks/useEditorRequests', () => ({
+    useEditorRequests: vi.fn(),
+}));
+
 vi.mock('@/hooks/useGlobalShortcuts', () => ({
     useGlobalShortcuts: vi.fn(),
 }));

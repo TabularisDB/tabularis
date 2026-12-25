@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "聖誕節為 Tabularis 小額捐款",
     "connections": "連線",
     "settings": "設定",
     "savedQueries": "已儲存查詢",
@@ -905,6 +906,8 @@
     "rowEditorFollowSelection": "列編輯器跟隨選擇",
     "rowEditorFollowSelectionDesc": "當列編輯器側邊欄開啟時，自動更新以顯示新選擇的列。",
     "sidebarSection": "側邊欄",
+    "christmasMode": "聖誕模式",
+    "christmasModeDesc": "在標誌上顯示聖誕帽及聖誕專頁的連結。",
     "groupSidebarConnectionsByFolder": "按資料夾群組已開啟的連線",
     "groupSidebarConnectionsByFolderDesc": "在側邊欄中按連線資料夾顯示已開啟的連線，而不是平鋪清單。",
     "cellDoubleClickAction": "儲存格雙擊操作",
@@ -1039,6 +1042,34 @@
     "formatter_linesBetweenQueriesDesc": "SQL 語句之間插入的空行數。",
     "formatter_denseOperators": "緊湊運算子",
     "formatter_denseOperatorsDesc": "移除運算子周圍的空格（例如 a=1 而非 a = 1）。",
+    "formatter_preset": "樣式預設",
+    "formatter_presetDesc": "套用命名格式化預設。修改下方個別選項將覆蓋預設。",
+    "formatter_presetDefault": "Tabularis 預設",
+    "formatter_presetCompact": "緊湊",
+    "formatter_presetVerbose": "展開",
+    "formatter_preview": "預覽",
+    "formatter_postActions": "格式化後動作",
+    "formatter_postActionsDesc": "格式化後可選執行的轉換。預設全部關閉。",
+    "formatter_insertSemicolons": "補齊缺失的分號",
+    "formatter_insertSemicolonsDesc": "為結尾缺少分號的陳述式自動加上分號。",
+    "formatter_qualifyIdentifiers": "限定識別字",
+    "formatter_qualifyIdentifiersDesc": "當有結構中繼資料時，為裸欄位名稱加上資料表名稱或別名前綴。",
+    "formatter_expandStar": "展開 SELECT *",
+    "formatter_expandStarDesc": "當有結構中繼資料時，將 SELECT * 替換為明確的欄位名稱。",
+    "formatter_exportStyle": "匯出 JSON",
+    "formatter_importStyle": "匯入 JSON",
+    "formatter_styleShare": "分享樣式",
+    "formatter_styleShareDesc": "將 SQL 格式化樣式匯出或匯入為本機 JSON 檔案。",
+    "formatter_styleImported": "已匯入 SQL 格式化樣式。",
+    "formatter_styleImportError": "匯入 SQL 格式化樣式失敗：{{error}}",
+    "formatter_styleExportError": "匯出 SQL 格式化樣式失敗：{{error}}",
+    "formatter_styleImportErr_invalidJson": "無效的 JSON 語法",
+    "formatter_styleImportErr_notAnObject": "樣式 JSON 必須是一個物件",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "不支援的結構版本：{{value}}",
+    "formatter_styleImportErr_unknownPreset": "未知預設：{{value}}",
+    "formatter_styleImportErr_invalidOptions": "缺少或無效的選項物件",
+    "formatter_styleImportErr_invalidPostActions": "無效的後處理動作物件",
+    "formatter_styleImportErr_invalidField": "欄位 \"{{field}}\" 的值無效",
     "autocomplete_title": "自動補全",
     "autocomplete_keywordCase": "關鍵字大小寫",
     "autocomplete_keywordCaseDesc": "自動補全插入的 SQL 關鍵字的大小寫。",
@@ -1893,7 +1924,14 @@
     "defaultDatabase": "預設資料庫",
     "defaultDatabaseHint": "新查詢標籤頁使用此資料庫。如果將其從選擇中移除，下一個已選資料庫將成為預設資料庫。",
     "selectDatabasesHint": "選擇要包含在此連線中的資料庫。",
-    "loadDatabasesHint": "點選“載入資料庫”以取得可用的資料庫。"
+    "loadDatabasesHint": "點選“載入資料庫”以取得可用的資料庫。",
+    "iamAutoGenerateToken": "透過 AWS CLI 自動產生權杖",
+    "iamAutoGenerateTokenHint": "連線時執行 `aws rds generate-db-auth-token`，權杖僅保存在記憶體中（不會寫入鑰匙圈）。",
+    "iamPromptMfa": "連線時提示輸入 MFA / OTP 驗證碼",
+    "iamPromptMfaHint": "連線時開啟輸入框，並透過 stdin 將驗證碼傳遞給 AWS CLI。",
+    "iamAutoTokenActiveHint": "密碼將在連線時透過 AWS CLI（`aws rds generate-db-auth-token`）自動產生。",
+    "iamAutoTokenActiveMfaHint": "密碼將在連線時透過 AWS CLI 自動產生（將提示輸入 MFA 驗證碼）。",
+    "configureIamAuth": "設定 IAM"
   },
   "sshConnections": {
     "title": "SSH 連線",
@@ -2382,6 +2420,7 @@
     "pageOf": "第 {{current}} 頁，共 {{total}} 頁",
     "page": "第 {{current}} 頁",
     "loadRowCount": "載入列數",
+    "rowCountFailed": "無法計算列數：{{error}}",
     "rowCount": "{{total}} 列",
     "executePrompt": "執行查詢以檢視結果",
     "tableRunPrompt": "按執行（Ctrl/Command+F5）載入資料表資料",
@@ -2506,6 +2545,11 @@
     "exportLoadedNdjson": "將已載入的列匯出為 NDJSON…",
     "queryParameters": "查詢引數",
     "formatSql": "格式化 SQL",
+    "expandWildcards": "展開 SELECT *",
+    "insertSemicolons": "插入缺少的分號",
+    "expandWildcardsNothing": "沒有可依已知欄位展開的 SELECT *",
+    "insertSemicolonsNothing": "沒有缺少的分號",
+    "sqlActions": "更多 SQL 動作",
     "selectCurrentStatement": "選擇目前語句",
     "statementOutline": {
       "title": "語句",
@@ -3938,7 +3982,8 @@
       "blocked_pending_approval": "待核准",
       "denied": "已拒絕",
       "error": "錯誤",
-      "timeout": "超時"
+      "timeout": "超時",
+      "cancelled": "已取消"
     },
     "queryKind": {
       "select": "讀取",
@@ -4244,6 +4289,11 @@
         "start": "正在連線資料庫",
         "ok": "資料庫連線已建立",
         "error": "資料庫連線失敗"
+      },
+      "iamToken": {
+        "start": "正在產生 AWS RDS IAM 驗證權杖",
+        "ok": "AWS RDS IAM 驗證權杖已就緒",
+        "error": "產生 AWS RDS IAM 驗證權杖失敗"
       }
     },
     "title": "連線測試日誌",
@@ -4645,6 +4695,8 @@
     "kindUuid": "UUID",
     "kindDate": "日期",
     "kindDatetime": "時間戳記",
+    "kindTime": "時間",
+    "kindYear": "年份",
     "kindBoolean": "布林值",
     "kindEnum": "列舉",
     "kindForeignKey": "外來鍵",
@@ -4657,5 +4709,16 @@
     "maxDateLabel": "{{column}} 最晚日期",
     "enumValuesLabel": "{{column}} 列舉值",
     "invalidIntegerRange": "欄位 {{column}} 的整數範圍不包含任何整數。"
+  },
+  "iamMfa": {
+    "title": "AWS MFA 驗證",
+    "description": "請輸入驗證器應用程式中的 MFA / TOTP 驗證碼以產生暫時 AWS RDS 驗證權杖。",
+    "codeLabel": "MFA / OTP 驗證碼",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "傳送至 Tabularis 主機並透過 stdin 傳遞給 AWS CLI，絕不會儲存。",
+    "submit": "驗證"
+  },
+  "tenant": {
+    "accessDenied": "此連線或資料庫的存取權限已被撤銷，或您的帳號無權存取。"
   }
 }

@@ -53,6 +53,11 @@ const STATUS_STYLES: Record<AiActivityStatus, BadgeStyle> = {
         text: 'text-accent-warning',
         border: 'border-accent-warning/20',
     },
+    cancelled: {
+        bg: 'bg-surface-secondary',
+        text: 'text-muted',
+        border: 'border-default',
+    },
 };
 
 const QUERY_KIND_STYLES: Record<AiQueryKind, BadgeStyle> = {
@@ -346,6 +351,7 @@ const STATUS_ORDER: Record<AiActivityStatus, number> = {
     denied: 3,
     error: 4,
     timeout: 5,
+    cancelled: 6,
 };
 
 // Returns 0 when both values are present, otherwise a non-zero sentinel that

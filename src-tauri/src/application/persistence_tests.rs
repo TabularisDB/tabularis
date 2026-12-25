@@ -358,6 +358,10 @@ fn config_updates_merge_without_clobbering_other_user_preferences() {
             language: Some("en".to_string()),
             theme: Some("tabularis-dark".to_string()),
             formatter_tab_width: Some(2),
+            formatter_preset: Some("compact".to_string()),
+            formatter_insert_semicolons: Some(true),
+            formatter_qualify_identifiers: Some(false),
+            formatter_expand_star: Some(true),
             ..Default::default()
         },
     )
@@ -374,6 +378,10 @@ fn config_updates_merge_without_clobbering_other_user_preferences() {
     assert_eq!(config.language.as_deref(), Some("it"));
     assert_eq!(config.theme.as_deref(), Some("tabularis-dark"));
     assert_eq!(config.formatter_tab_width, Some(2));
+    assert_eq!(config.formatter_preset.as_deref(), Some("compact"));
+    assert_eq!(config.formatter_insert_semicolons, Some(true));
+    assert_eq!(config.formatter_qualify_identifiers, Some(false));
+    assert_eq!(config.formatter_expand_star, Some(true));
 }
 
 #[tokio::test]
@@ -497,6 +505,27 @@ fn saves_all_grid_preferences_and_preserves_them_on_partial_updates() {
         );
     }
     assert_eq!(reloaded["language"], "de");
+}
+
+#[test]
+fn christmas_mode_opt_out_survives_partial_config_updates() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    assert_eq!(load_config(&runtime).christmas_mode, None);
+    save_config(
+        &runtime,
+        serde_json::from_value(serde_json::json!({"christmasMode": false})).unwrap(),
+    )
+    .unwrap();
+    save_config(
+        &runtime,
+        AppConfig {
+            language: Some("it".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(load_config(&runtime).christmas_mode, Some(false));
 }
 
 #[test]

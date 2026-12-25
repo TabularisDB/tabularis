@@ -51,16 +51,11 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache cargo registry and build
-        uses: actions/cache@v6
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: ${{ runner.os }}-cargo-mysql-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-mysql-
+          workspaces: src-tauri
+          shared-key: mysql-integration
 
       - name: Install system dependencies
         run: |
@@ -79,7 +74,7 @@ jobs:
           TABULARIS_TEST_MYSQL_PORT: "33060"
           TABULARIS_TEST_MYSQL_USER: root
           TABULARIS_TEST_MYSQL_PASSWORD: password
-        run: cargo test --test mysql_foreign_keys --test mysql_routines --test mysql_columns --test mysql_indexes --test mysql_read_only --test mysql_float_precision --test mysql_table_transfer --test mysql_views --test mysql_sessions --test mysql_import_row_modes --test mysql_manual_commit -- --include-ignored
+        run: cargo test --test mysql_foreign_keys --test mysql_routines --test mysql_columns --test mysql_indexes --test mysql_read_only --test mysql_cancellable_query --test mysql_float_precision --test mysql_bit_values --test mysql_table_transfer --test mysql_views --test mysql_sessions --test mysql_import_row_modes --test mysql_manual_commit -- --include-ignored
 
       - name: Verify MySQL socket and TCP authentication
         working-directory: src-tauri
@@ -101,16 +96,11 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache cargo registry and build
-        uses: actions/cache@v6
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: ${{ runner.os }}-cargo-mysql-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-mysql-
+          workspaces: src-tauri
+          shared-key: mysql-integration
 
       - name: Install system dependencies
         run: |
@@ -152,4 +142,4 @@ jobs:
           TABULARIS_TEST_MYSQL_PORT: "33060"
           TABULARIS_TEST_MYSQL_USER: root
           TABULARIS_TEST_MYSQL_PASSWORD: password
-        run: cargo test --test mysql_manual_commit -- --include-ignored
+        run: cargo test --test mysql_manual_commit --test mysql_cancellable_query -- --include-ignored

@@ -8,6 +8,8 @@ mod explain;
 #[cfg(test)]
 mod tests;
 
+use crate::commands::TransactionalCancelSignal;
+use crate::drivers::cancellable::{Cancellable, CancellableQuery};
 use crate::drivers::common::parse_unsafe_bigint_string;
 use crate::models::{
     ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo, RoutineParameter,
@@ -47,6 +49,7 @@ fn sqlite_column_from_row(row: &sqlx::sqlite::SqliteRow) -> Option<TableColumn> 
         is_nullable: notnull == 0,
         is_auto_increment: false,
         is_generated: hidden == 2 || hidden == 3,
+        is_invisible: false,
         // PRAGMA reports the default as SQL already.
         default_sql: dflt_value.clone(),
         default_value: dflt_value,
@@ -919,15 +922,26 @@ pub async fn execute_read_only_query(
     limit: Option<u32>,
     page: u32,
 ) -> Result<QueryResult, String> {
+    let mut run = begin_read_only(params).await?;
+    let outcome = run
+        .exec_within_query_timeout(params, query, limit, page)
+        .await?;
+    end_read_only(run, params).await;
+    outcome
+}
+
+async fn begin_read_only(params: &ConnectionParams) -> Result<cancel::InFlight, String> {
     use sqlx::Executor as _;
     let mut run = acquire_sqlite_run(params).await?;
     run.conn()
         .execute(sqlx::raw_sql("PRAGMA query_only = ON; BEGIN"))
         .await
         .map_err(|e| e.to_string())?;
-    let outcome = run
-        .exec_within_query_timeout(params, query, limit, page)
-        .await?;
+    Ok(run)
+}
+
+async fn end_read_only(mut run: cancel::InFlight, params: &ConnectionParams) {
+    use sqlx::Executor as _;
     let cleanup = if params.read_only {
         "ROLLBACK"
     } else {
@@ -936,6 +950,38 @@ pub async fn execute_read_only_query(
     match run.conn().execute(sqlx::raw_sql(cleanup)).await {
         Ok(_) => run.release().await,
         Err(e) => log::warn!("SQLite: resetting after a read-only query failed: {e}"),
+    }
+}
+
+/// Runs a query until it ends or `cancel` is signalled. A stopped statement
+/// is reported only once SQLite has ended it.
+pub async fn execute_cancellable(
+    query: CancellableQuery<'_>,
+    cancel: &TransactionalCancelSignal,
+) -> Result<Cancellable<QueryResult>, String> {
+    let params = query.params;
+    let start = async {
+        if query.read_only {
+            begin_read_only(params).await
+        } else {
+            acquire_sqlite_run(params).await
+        }
+    };
+    let mut run = tokio::select! {
+        biased;
+        // The query has not been sent yet.
+        _ = cancel.notified() => return Ok(Cancellable::Stopped),
+        run = start => run?,
+    };
+    let (outcome, ended) = run
+        .exec_until_cancelled(params, query.query, query.limit, cancel)
+        .await;
+    if ended {
+        if query.read_only {
+            end_read_only(run, params).await;
+        } else {
+            run.release().await;
+        }
     }
     outcome
 }
@@ -1753,6 +1799,14 @@ impl DatabaseDriver for SqliteDriver {
         _schema: Option<&str>,
     ) -> Result<crate::models::QueryResult, String> {
         execute_read_only_query(params, query, limit, page).await
+    }
+
+    async fn execute_cancellable(
+        &self,
+        query: CancellableQuery<'_>,
+        cancel: &TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        execute_cancellable(query, cancel).await
     }
 
     async fn execute_batch(

@@ -31,9 +31,11 @@ pub mod productivity;
 #[cfg(test)]
 mod productivity_tests;
 pub mod queries;
+pub mod query_jobs;
 pub mod query_sessions;
 pub mod read_only;
 pub mod records;
+pub mod result_snapshots;
 pub mod routine_debug;
 mod schema_changes;
 pub mod schema_notes;

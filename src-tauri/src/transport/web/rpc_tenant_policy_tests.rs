@@ -27,6 +27,12 @@ fn classifies_core_command_categories() {
         TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
     );
     assert_eq!(
+        access(RpcCommand::Connection(
+            ConnectionRpcCommand::RespondIamMfaPrompt
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
+    );
+    assert_eq!(
         access(RpcCommand::DatabaseTransfer(
             DatabaseTransferRpcCommand::PlanTableTransfer
         )),
@@ -72,15 +78,19 @@ fn classifies_core_command_categories() {
         access(RpcCommand::Productivity(
             ProductivityRpcCommand::GetSavedQueries
         )),
-        TenantAccess::DenyFailClosed
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::Productivity(ProductivityRpcCommand::SaveQuery)),
+        TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
     );
     assert_eq!(
         access(RpcCommand::Notebook(NotebookRpcCommand::List)),
-        TenantAccess::DenyFailClosed
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
     );
     assert_eq!(
         access(RpcCommand::UiState(UiStateRpcCommand::Set)),
-        TenantAccess::DenyFailClosed
+        TenantAccess::AllowSession
     );
     assert_eq!(
         access(RpcCommand::Ai(AiRpcCommand::GetProviders)),

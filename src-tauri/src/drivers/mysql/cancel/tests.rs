@@ -81,3 +81,58 @@ mod within_query_timeout {
         assert!(error.contains("did not confirm the stop"), "{error}");
     }
 }
+
+mod until_cancelled {
+    use std::time::Duration;
+
+    use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
+
+    use super::super::{until_cancelled, Killer, CANCEL_GRACE};
+    use crate::commands::TransactionalCancelSignal;
+    use crate::drivers::cancellable::Cancellable;
+
+    /// Ends a statement as `ended` says, some time after the stop was asked for.
+    async fn cancelled(
+        ended: Result<Result<u8, String>, String>,
+        after: Duration,
+    ) -> (Result<Cancellable<u8>, String>, bool) {
+        let options = MySqlConnectOptions::new().host("127.0.0.1").port(1);
+        let killer = Killer {
+            pool: MySqlPoolOptions::new().connect_lazy_with(options),
+            announced_id: 7,
+        };
+        let cancel = TransactionalCancelSignal::new();
+        cancel.cancel();
+        until_cancelled(&cancel, killer, async {
+            tokio::time::sleep(after).await;
+            ended
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn an_ended_statement_is_stopped_whatever_it_answered() {
+        let interrupted = "error returned from database: 1317 (70100): interrupted".to_string();
+        for ended in [Err(interrupted), Ok(1)] {
+            let outcome = cancelled(Ok(ended), Duration::from_millis(50)).await;
+            assert_eq!(outcome, (Ok(Cancellable::Stopped), true));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_statement_that_failed_first_keeps_its_error() {
+        let gone = "error communicating with database: broken pipe".to_string();
+        let outcome = cancelled(Ok(Err(gone.clone())), Duration::from_millis(50)).await;
+        assert_eq!(outcome, (Err(gone), true));
+    }
+
+    #[tokio::test]
+    async fn a_statement_that_goes_on_is_unconfirmed() {
+        let (outcome, ended) = cancelled(Ok(Ok(1)), CANCEL_GRACE * 4).await;
+        assert!(
+            matches!(outcome, Ok(Cancellable::Unconfirmed(_))),
+            "{outcome:?}"
+        );
+        assert!(!ended, "the connection must be closed");
+    }
+}

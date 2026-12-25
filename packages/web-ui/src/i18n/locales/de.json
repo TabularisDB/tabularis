@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Unterstütze Tabularis zu Weihnachten mit einer kleinen Spende",
     "historyViewList": "Einträge",
     "historyViewInsights": "Statistiken",
     "historyInsightsWindowFilter": "Vergleichszeitraum",
@@ -896,6 +897,8 @@
     "rowEditorFollowSelection": "Zeileneditor folgt der Auswahl",
     "rowEditorFollowSelectionDesc": "Wenn die Zeileneditor-Seitenleiste geöffnet ist, wird sie automatisch aktualisiert, um die neu ausgewählte Zeile anzuzeigen.",
     "sidebarSection": "Seitenleiste",
+    "christmasMode": "Weihnachtsmodus",
+    "christmasModeDesc": "Zeigt eine Weihnachtsmütze auf dem Logo und einen Link zur Weihnachtsseite.",
     "groupSidebarConnectionsByFolder": "Offene Verbindungen nach Ordner gruppieren",
     "groupSidebarConnectionsByFolderDesc": "Zeigt offene Verbindungen in der Seitenleiste in ihren Verbindungsordnern statt in einer flachen Liste.",
     "cellDoubleClickAction": "Doppelklick-Aktion für Zellen",
@@ -1009,6 +1012,34 @@
     "formatter_linesBetweenQueriesDesc": "Anzahl der Leerzeilen zwischen separaten SQL-Anweisungen.",
     "formatter_denseOperators": "Kompakte Operatoren",
     "formatter_denseOperatorsDesc": "Leerzeichen um Operatoren entfernen (z.B. a=1 statt a = 1).",
+    "formatter_preset": "Stilvorlage",
+    "formatter_presetDesc": "Wendet eine benannte Formatierungsvorlage an. Einzelne Optionen darunter überschreiben sie.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Kompakt",
+    "formatter_presetVerbose": "Ausführlich",
+    "formatter_preview": "Vorschau",
+    "formatter_postActions": "Aktionen nach der Formatierung",
+    "formatter_postActionsDesc": "Optionale Transformationen nach dem Formatieren. Alle Aktionen sind standardmäßig deaktiviert.",
+    "formatter_insertSemicolons": "Fehlende Semikolons einfügen",
+    "formatter_insertSemicolonsDesc": "Fügt Anweisungen, die noch nicht mit einem Semikolon enden, eines hinzu.",
+    "formatter_qualifyIdentifiers": "Bezeichner qualifizieren",
+    "formatter_qualifyIdentifiersDesc": "Stellt unqualifizierten Spaltennamen den Tabellennamen oder Alias voran, wenn Schemametadaten verfügbar sind.",
+    "formatter_expandStar": "SELECT * erweitern",
+    "formatter_expandStarDesc": "Ersetzt SELECT * durch explizite Spaltennamen, wenn Schemametadaten verfügbar sind.",
+    "formatter_exportStyle": "JSON exportieren",
+    "formatter_importStyle": "JSON importieren",
+    "formatter_styleShare": "Stil teilen",
+    "formatter_styleShareDesc": "Exportiere oder importiere deinen SQL-Formatierungsstil als lokale JSON-Datei.",
+    "formatter_styleImported": "SQL-Formatierungsstil importiert.",
+    "formatter_styleImportError": "Import des SQL-Formatierungsstils fehlgeschlagen: {{error}}",
+    "formatter_styleExportError": "Export des SQL-Formatierungsstils fehlgeschlagen: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Ungültige JSON-Syntax",
+    "formatter_styleImportErr_notAnObject": "Stil-JSON muss ein Objekt sein",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Nicht unterstützte Schemaversion: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Unbekannte Vorlage: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Fehlendes oder ungültiges Optionsobjekt",
+    "formatter_styleImportErr_invalidPostActions": "Ungültiges Nachbearbeitungs-Objekt",
+    "formatter_styleImportErr_invalidField": "Ungültiger Wert für „{{field}}“",
     "autocomplete_title": "Autovervollständigung",
     "autocomplete_keywordCase": "Schlüsselwort-Schreibweise",
     "autocomplete_keywordCaseDesc": "Groß-/Kleinschreibung von SQL-Schlüsselwörtern, die durch die Autovervollständigung eingefügt werden.",
@@ -1844,7 +1875,14 @@
     "defaultDatabase": "Standarddatenbank",
     "defaultDatabaseHint": "Neue Abfrage-Tabs verwenden diese Datenbank. Wenn Sie sie aus der Auswahl entfernen, wird die nächste ausgewählte Datenbank zum Standard.",
     "selectDatabasesHint": "Die Datenbanken auswählen, die diese Verbindung enthalten soll.",
-    "loadDatabasesHint": "Auf „Datenbanken laden“ klicken, um die verfügbaren Datenbanken abzurufen."
+    "loadDatabasesHint": "Auf „Datenbanken laden“ klicken, um die verfügbaren Datenbanken abzurufen.",
+    "iamAutoGenerateToken": "Token automatisch per AWS CLI erzeugen",
+    "iamAutoGenerateTokenHint": "Führt beim Verbinden `aws rds generate-db-auth-token` aus und hält das Token nur im Arbeitsspeicher (niemals im Schlüsselbund).",
+    "iamPromptMfa": "Beim Verbinden nach MFA-/OTP-Code fragen",
+    "iamPromptMfaHint": "Öffnet beim Verbinden eine Eingabe und übergibt den Code per stdin an die AWS CLI.",
+    "iamAutoTokenActiveHint": "Das Passwort wird beim Verbinden automatisch über die AWS CLI (`aws rds generate-db-auth-token`) erzeugt.",
+    "iamAutoTokenActiveMfaHint": "Das Passwort wird beim Verbinden automatisch über die AWS CLI erzeugt (MFA-Code wird abgefragt).",
+    "configureIamAuth": "IAM konfigurieren"
   },
   "sshConnections": {
     "title": "SSH-Verbindungen",
@@ -2359,6 +2397,7 @@
     "pageOf": "Seite {{current}} von {{total}}",
     "page": "Seite {{current}}",
     "loadRowCount": "Zeilenanzahl laden",
+    "rowCountFailed": "Die Zeilen konnten nicht gezählt werden: {{error}}",
     "rowCount": "{{total}} Zeilen",
     "executePrompt": "Führe eine Abfrage aus, um Ergebnisse zu sehen",
     "results": {
@@ -2469,6 +2508,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Es wurden nur {{loaded}} geladene Zeilen exportiert. Das Ergebnis enthält mehr Zeilen als geladen wurden. Blättere durch das Ergebnis oder führe eine eingeschränktere Abfrage aus, wenn du mehr Zeilen exportieren musst.",
     "queryParameters": "Abfrageparameter",
     "formatSql": "SQL formatieren",
+    "expandWildcards": "SELECT * erweitern",
+    "insertSemicolons": "Fehlende Semikolons einfügen",
+    "expandWildcardsNothing": "Kein SELECT * mit bekannten Spalten zum Erweitern",
+    "insertSemicolonsNothing": "Keine fehlenden Semikolons",
+    "sqlActions": "Weitere SQL-Aktionen",
     "selectCurrentStatement": "Aktuelle Anweisung auswählen",
     "statementOutline": {
       "title": "Anweisungen",
@@ -3904,7 +3948,8 @@
       "blocked_pending_approval": "Ausstehend",
       "denied": "Abgelehnt",
       "error": "Fehler",
-      "timeout": "Zeitüberschreitung"
+      "timeout": "Zeitüberschreitung",
+      "cancelled": "Abgebrochen"
     },
     "queryKind": {
       "select": "Lesen",
@@ -4219,6 +4264,11 @@
         "start": "Verbindung zur Datenbank wird hergestellt",
         "ok": "Datenbankverbindung hergestellt",
         "error": "Datenbankverbindung fehlgeschlagen"
+      },
+      "iamToken": {
+        "start": "AWS-RDS-IAM-Auth-Token wird erzeugt",
+        "ok": "AWS-RDS-IAM-Auth-Token bereit",
+        "error": "AWS-RDS-IAM-Auth-Token konnte nicht erzeugt werden"
       }
     },
     "title": "Protokoll des Verbindungstests",
@@ -4535,6 +4585,8 @@
     "kindUuid": "UUID",
     "kindDate": "Datum",
     "kindDatetime": "Zeitstempel",
+    "kindTime": "Uhrzeit",
+    "kindYear": "Jahr",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum-Werte",
     "kindForeignKey": "Fremdschlüssel",
@@ -4610,5 +4662,16 @@
       "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
       "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
+  },
+  "iamMfa": {
+    "title": "AWS-MFA-Authentifizierung",
+    "description": "Gib den MFA-/TOTP-Code aus deiner Authenticator-App ein, um ein temporäres AWS-RDS-Auth-Token zu erzeugen.",
+    "codeLabel": "MFA-/OTP-Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Wird an den Tabularis-Host gesendet und per stdin an die AWS CLI übergeben. Niemals gespeichert.",
+    "submit": "Authentifizieren"
+  },
+  "tenant": {
+    "accessDenied": "Der Zugriff auf diese Verbindung oder Datenbank wurde widerrufen oder ist für Ihr Konto nicht zulässig."
   }
 }

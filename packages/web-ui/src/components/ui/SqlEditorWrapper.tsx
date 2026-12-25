@@ -11,6 +11,7 @@ import {loadMonacoTheme} from '@/themes/themeUtils';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getMonacoThemeId} from '@/themes/themeRuntime';
 import {useSettings} from '@/hooks/useSettings';
+import {useToast} from '@/hooks/useToast';
 import {useAiInlineCompletion} from '@/hooks/useAiInlineCompletion';
 import type {AiInlineContext} from '@/utils/aiInlineCompletion';
 import {useKeybindings} from '@/hooks/useKeybindings';
@@ -23,7 +24,22 @@ import {
     type DialectInput,
     type Statement,
 } from '@/utils/sqlSplitter';
-import {formatSql} from '@/utils/sqlFormat';
+import {
+    DEFAULT_SQL_FORMAT_PRESET,
+    extractCteNamesAtOffset,
+    extractSimpleFromTableNames,
+    formatSqlWithStyle,
+    isSqlFormatPresetId,
+    shouldInsertSemicolonsForSelection,
+    type SqlFormatContext,
+} from '@/utils/sqlFormatStyles';
+import type {DriverCapabilities} from '@/types/plugins';
+import {loadTableColumns} from '@/utils/sqlActions/tableColumns';
+import {
+    expandWildcardsInEditor,
+    insertSemicolonsInEditor,
+    SQL_EDITOR_ACTIONS,
+} from '@/utils/sqlEditorActions';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -57,6 +73,11 @@ import {
     isSameEditorCursorStatus,
     type EditorCursorStatus,
 } from '@/utils/editorCursorStatus';
+
+export interface SqlFormatMetadataOptions extends SqlDiagnosticsOptions {
+    /** Active driver capabilities used for dialect-accurate identifier quoting. */
+    capabilities?: DriverCapabilities | null;
+}
 
 interface SqlEditorWrapperProps {
     initialValue: string;
@@ -113,6 +134,13 @@ interface SqlEditorWrapperProps {
      * aliases) as editor markers. Omit to leave the editor without them.
      */
     diagnostics?: SqlDiagnosticsOptions;
+    /**
+     * Authoritative relation metadata resolver and driver capabilities bound to
+     * the consumer's exact connection/database/schema target for Format SQL
+     * post-actions (star expansion and identifier qualification), independent of
+     * diagnostics.
+     */
+    formatMetadata?: SqlFormatMetadataOptions;
     /** Present only for the active SQL editor; absence cancels inline requests. */
     inlineCompletion?: AiInlineContext;
 }
@@ -177,6 +205,7 @@ const SqlEditorInternal = ({
     bookmarks = false,
     cursorStatus = false,
     diagnostics,
+    formatMetadata,
     inlineCompletion,
     editorKey,
 }: SqlEditorWrapperProps & {editorKey: string}) => {
@@ -185,6 +214,7 @@ const SqlEditorInternal = ({
     // Emits the change the debounce is holding back, if any.
     const pendingChangeRef = useRef<(() => void) | null>(null);
     const {t} = useTranslation();
+    const {showToast} = useToast();
     const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
     const monacoRef = useRef<typeof Monaco | null>(null);
     const [mountedEditor, setMountedEditor] = useState<Parameters<OnMount>[0] | null>(null);
@@ -212,6 +242,10 @@ const SqlEditorInternal = ({
     const refreshRunContextRef = useRef<(() => void) | null>(null);
     const dialectRef = useRef(dialect);
     dialectRef.current = dialect;
+    const diagnosticsRef = useRef(diagnostics);
+    diagnosticsRef.current = diagnostics;
+    const formatMetadataRef = useRef(formatMetadata);
+    formatMetadataRef.current = formatMetadata;
     // Keyed on the model's version id: cursor and selection events fire per
     // keystroke and per mouse move during a drag-select, and comparing version
     // ids skips even the O(n) getValue() that a text-keyed cache would need.
@@ -372,6 +406,8 @@ const SqlEditorInternal = ({
     useMonacoVimMode(mountedEditor, vimStatusNode, vimEnabled, isRunShortcut);
 
     // Read from the zoom shortcuts, so they always step from the saved size.
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
     const editorFontSizeRef = useRef(settings.editorFontSize);
     editorFontSizeRef.current = settings.editorFontSize;
     const updateSettingRef = useRef(updateSetting);
@@ -725,18 +761,24 @@ const SqlEditorInternal = ({
             }
         }
 
-        // Bind Ctrl+Enter to Run — use ref so the closure never goes stale
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-            onRunRef.current();
+        // Scope run shortcuts to this editor. Monaco shares addCommand bindings
+        // across editors, even after the registering editor has been closed.
+        const runAction = editor.addAction({
+            id: 'tabularis.runQuery',
+            label: t('sidebar.runQuery'),
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
+            run: () => onRunRef.current(),
         });
-
-        // Bind Ctrl+Shift+Enter to Run All
-        editor.addCommand(
-            monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter,
-            () => {
-                onRunAllRef.current?.();
-            },
-        );
+        const runAllAction = editor.addAction({
+            id: 'tabularis.runAll',
+            label: t('editor.runAll'),
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter],
+            run: () => onRunAllRef.current?.(),
+        });
+        editor.onDidDispose(() => {
+            runAction.dispose();
+            runAllAction.dispose();
+        });
 
         // Format SQL action (Shift+Alt+F) — uses the existing formatSql utility
         editor.addAction({
@@ -745,27 +787,111 @@ const SqlEditorInternal = ({
             contextMenuGroupId: '1_modification',
             contextMenuOrder: 1.5,
             keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF],
-            run: (ed) => {
+            run: async (ed) => {
                 const model = ed.getModel();
                 if (!model) return;
 
                 const selection = ed.getSelection();
                 const hasSelection = selection && !selection.isEmpty();
                 const sqlDialect = dialectRef.current;
-                const formatOptions = {
-                    keywordCase: settings.formatterKeywordCase ?? ('upper' as const),
-                    indentStyle: settings.formatterIndentStyle ?? ('standard' as const),
-                    tabWidth: settings.formatterTabWidth ?? 2,
-                    useTabs: settings.formatterUseTabs ?? false,
-                    functionCase: settings.formatterFunctionCase ?? ('preserve' as const),
-                    linesBetweenQueries: settings.formatterLinesBetweenQueries ?? 1,
-                    denseOperators: settings.formatterDenseOperators ?? false,
+                const currentSettings = settingsRef.current;
+                const activePreset = isSqlFormatPresetId(currentSettings.formatterPreset)
+                    ? currentSettings.formatterPreset
+                    : DEFAULT_SQL_FORMAT_PRESET;
+                const postActions = {
+                    insertSemicolons: currentSettings.formatterInsertSemicolons === true,
+                    qualifyIdentifiers: currentSettings.formatterQualifyIdentifiers === true,
+                    expandStar: currentSettings.formatterExpandStar === true,
+                };
+                const fullText = model.getValue();
+                const selectedText = hasSelection ? model.getValueInRange(selection) : null;
+                const targetSql = selectedText ?? fullText;
+                const initialVersionId = model.getVersionId();
+                const metadataSourceAtStart = formatMetadataRef.current ?? diagnosticsRef.current;
+                const capabilitiesAtStart = formatMetadataRef.current?.capabilities ?? null;
+                const contextKeyAtStart = metadataSourceAtStart?.contextKey;
+                const enclosingCtes = hasSelection
+                    ? extractCteNamesAtOffset(
+                          fullText,
+                          model.getOffsetAt(selection.getStartPosition()),
+                          sqlDialect,
+                          capabilitiesAtStart,
+                      )
+                    : [];
+
+                let formatContext: SqlFormatContext | undefined =
+                    enclosingCtes.length > 0 || capabilitiesAtStart
+                        ? {
+                              ...(capabilitiesAtStart ? {capabilities: capabilitiesAtStart} : {}),
+                              ...(enclosingCtes.length > 0 ? {excludedCtes: enclosingCtes} : {}),
+                          }
+                        : undefined;
+                if (
+                    metadataSourceAtStart?.resolveRelation &&
+                    (postActions.expandStar || postActions.qualifyIdentifiers)
+                ) {
+                    const tableNames = extractSimpleFromTableNames(
+                        targetSql,
+                        sqlDialect,
+                        enclosingCtes,
+                        capabilitiesAtStart,
+                    ).slice(0, 10);
+                    if (tableNames.length > 0) {
+                        const tableColumns = await loadTableColumns(
+                            metadataSourceAtStart.resolveRelation,
+                            tableNames.map((name) => ({name})),
+                        );
+
+                        const currentMetadataSource =
+                            formatMetadataRef.current ?? diagnosticsRef.current;
+                        if (
+                            model.isDisposed() ||
+                            model.getVersionId() !== initialVersionId ||
+                            currentMetadataSource?.contextKey !== contextKeyAtStart
+                        ) {
+                            return;
+                        }
+                        if (Object.keys(tableColumns).length > 0) {
+                            formatContext = {
+                                ...formatContext,
+                                tableColumns,
+                            };
+                        }
+                    }
+                }
+
+                const insertSemicolons =
+                    postActions.insertSemicolons &&
+                    (!hasSelection ||
+                        shouldInsertSemicolonsForSelection(
+                            fullText,
+                            model.getOffsetAt(selection.getStartPosition()),
+                            model.getOffsetAt(selection.getEndPosition()),
+                            sqlDialect,
+                        ));
+
+                const styleConfig = {
+                    preset: activePreset,
+                    overrides: {
+                        keywordCase: currentSettings.formatterKeywordCase ?? undefined,
+                        indentStyle: currentSettings.formatterIndentStyle ?? undefined,
+                        tabWidth: currentSettings.formatterTabWidth ?? undefined,
+                        useTabs: currentSettings.formatterUseTabs ?? undefined,
+                        functionCase: currentSettings.formatterFunctionCase ?? undefined,
+                        linesBetweenQueries:
+                            currentSettings.formatterLinesBetweenQueries ?? undefined,
+                        denseOperators: currentSettings.formatterDenseOperators ?? undefined,
+                    },
+                    postActions: {
+                        ...postActions,
+                        insertSemicolons,
+                    },
+                    context: formatContext,
                 };
 
-                if (hasSelection) {
+                if (hasSelection && selectedText !== null) {
                     // Format only the selected text
-                    const selectedText = model.getValueInRange(selection);
-                    const formatted = formatSql(selectedText, sqlDialect, formatOptions);
+                    const formatted = formatSqlWithStyle(selectedText, sqlDialect, styleConfig);
                     if (formatted !== selectedText) {
                         ed.executeEdits('formatSql', [
                             {
@@ -778,8 +904,7 @@ const SqlEditorInternal = ({
                     }
                 } else {
                     // Format the entire document
-                    const fullText = model.getValue();
-                    const formatted = formatSql(fullText, sqlDialect, formatOptions);
+                    const formatted = formatSqlWithStyle(fullText, sqlDialect, styleConfig);
                     if (formatted !== fullText) {
                         const fullRange = model.getFullModelRange();
                         const position = ed.getPosition();
@@ -802,6 +927,33 @@ const SqlEditorInternal = ({
                         }
                     }
                 }
+            },
+        });
+
+        // SQL actions (#1777): expand `*` from the loaded columns, insert missing `;`.
+        editor.addAction({
+            id: SQL_EDITOR_ACTIONS.expandWildcards,
+            label: t('editor.expandWildcards'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.51,
+            run: async (ed) => {
+                const result = await expandWildcardsInEditor(
+                    ed,
+                    dialectRef.current,
+                    () => formatMetadataRef.current ?? diagnosticsRef.current,
+                );
+                if (result === 'unchanged') showToast(t('editor.expandWildcardsNothing'));
+            },
+        });
+
+        editor.addAction({
+            id: SQL_EDITOR_ACTIONS.insertSemicolons,
+            label: t('editor.insertSemicolons'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.52,
+            run: (ed) => {
+                const result = insertSemicolonsInEditor(ed, dialectRef.current);
+                if (result === 'unchanged') showToast(t('editor.insertSemicolonsNothing'));
             },
         });
 

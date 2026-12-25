@@ -28,6 +28,7 @@ import {
     shouldUseCachedSchema,
     createSchemaCacheEntry,
     dropSchemaCacheForConnection,
+    mergeStoredTabs,
 } from '@/utils/editor';
 import {moveTab} from '@/utils/tabDnd';
 import {
@@ -56,6 +57,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     const [activeTabIds, setActiveTabIds] = useState<Record<string, string>>({});
     const [isLoading, setIsLoading] = useState(true);
     const loadedConnectionIdRef = useRef<string | null>(null);
+    const [loadedConnectionId, setLoadedConnectionId] = useState<string | null>(null);
     const recentTabs = useRef<Record<string, string[]>>({});
     const previewTabs = useRef<Record<string, string | null>>({});
     const historySnapshot = useRef<{
@@ -202,11 +204,27 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         forgetPinnedResultsOutside(openConnectionIds);
     }, [openConnectionIds]);
 
+    // Once a connection leaves this window (disconnected, or moved to its own
+    // window), another window may change its saved tabs. The copies held here
+    // must then be checked against storage before they are shown or saved again.
+    const previousOpenIdsRef = useRef(new Set<string>());
+    const staleTabsRef = useRef(new Set<string>());
+    const lastSavedTabsRef = useRef(new Map<string, Tab[]>());
+    const runningSavesRef = useRef(new Map<string, Promise<void>>());
+    useEffect(() => {
+        const open = new Set(openConnectionIds);
+        for (const id of previousOpenIdsRef.current) {
+            if (!open.has(id)) staleTabsRef.current.add(id);
+        }
+        previousOpenIdsRef.current = open;
+    }, [openConnectionIds]);
+
     // Load tabs from file storage when connection changes
     useEffect(() => {
         let cancelled = false;
         // Invalidate synchronously before the persistence effect sees this connection.
         loadedConnectionIdRef.current = null;
+        setLoadedConnectionId(null);
         if (!activeConnectionId) {
             setTabs([]);
             setIsLoading(false);
@@ -216,8 +234,10 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         // This connection's tabs are already live in memory. Storage copies are
         // saved result-stripped, so reloading them here would wipe the query
         // results of every tab whenever the user switches connections (#292).
-        if (tabsRef.current.some((t) => t.connectionId === activeConnectionId)) {
+        const hasLiveTabs = tabsRef.current.some((t) => t.connectionId === activeConnectionId);
+        if (hasLiveTabs && !staleTabsRef.current.has(activeConnectionId)) {
             loadedConnectionIdRef.current = activeConnectionId;
+            setLoadedConnectionId(activeConnectionId);
             setIsLoading(false);
             return;
         }
@@ -225,9 +245,18 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const loadPreferences = async () => {
             setIsLoading(true);
             try {
-                const {tabs: loadedTabs, activeTabId: loadedActiveTabId} =
-                    await loadEditorPreferences(client, activeConnectionId);
+                // What is read has to be compared with the last save, so let it finish.
+                const runningSave = runningSavesRef.current.get(activeConnectionId);
+                if (runningSave) await runningSave;
                 if (cancelled) return;
+                let nothingRead = false;
+                const {tabs: loadedTabs, activeTabId: loadedActiveTabId} =
+                    await loadEditorPreferences(client, activeConnectionId, () => {
+                        nothingRead = true;
+                    });
+                if (cancelled) return;
+                // The read failed or found nothing: the tabs held here are all there is.
+                if (nothingRead && hasLiveTabs) return;
 
                 // Migrate old notebook tabs: notebookState → notebookId
                 for (const tab of loadedTabs) {
@@ -248,20 +277,32 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
                 }
 
                 if (cancelled) return;
-                if (loadedTabs.length > 0) {
-                    // Merge loaded tabs with tabs from other connections
-                    setTabs((prev) => {
-                        const tabsFromOtherConnections = prev.filter(
-                            (t) => t.connectionId !== activeConnectionId,
-                        );
-                        return keepPinnedTabsFirst(
-                            [...tabsFromOtherConnections, ...loadedTabs],
+                // Merge loaded tabs with tabs from other connections
+                const lastSaved = lastSavedTabsRef.current.get(activeConnectionId) ?? [];
+                const merge = (all: Tab[]) =>
+                    mergeStoredTabs(
+                        all.filter((t) => t.connectionId === activeConnectionId),
+                        loadedTabs,
+                        lastSaved,
+                    );
+                const ids = merge(tabsRef.current).map((t) => t.id);
+                if (ids.length > 0) {
+                    setTabs((prev) =>
+                        keepPinnedTabsFirst(
+                            [
+                                ...prev.filter((t) => t.connectionId !== activeConnectionId),
+                                ...merge(prev),
+                            ],
                             activeConnectionId,
-                        );
-                    });
+                        ),
+                    );
+                    // The stored selection may be a tab that was closed here since.
                     setActiveTabIds((prev) => ({
                         ...prev,
-                        [activeConnectionId]: loadedActiveTabId || loadedTabs[0].id,
+                        [activeConnectionId]:
+                            [loadedActiveTabId, prev[activeConnectionId]].find(
+                                (id) => id && ids.includes(id),
+                            ) ?? ids[0],
                     }));
                 } else {
                     // Create initial tab if no tabs exist, preserving other connections' tabs
@@ -294,7 +335,9 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
                 }));
             } finally {
                 if (!cancelled) {
+                    staleTabsRef.current.delete(activeConnectionId);
                     loadedConnectionIdRef.current = activeConnectionId;
+                    setLoadedConnectionId(activeConnectionId);
                     setIsLoading(false);
                 }
             }
@@ -334,10 +377,22 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const connectionTabs = tabs.filter((t) => t.connectionId === activeConnectionId);
         const activeTabId = activeTabIds[activeConnectionId] || null;
 
-        saveTabsToStorage(client, activeConnectionId, connectionTabs, activeTabId);
+        const save = saveTabsToStorage(
+            client,
+            activeConnectionId,
+            connectionTabs,
+            activeTabId,
+        ).then((saved) => {
+            if (saved) lastSavedTabsRef.current.set(activeConnectionId, connectionTabs);
+            if (runningSavesRef.current.get(activeConnectionId) === save) {
+                runningSavesRef.current.delete(activeConnectionId);
+            }
+        });
+        runningSavesRef.current.set(activeConnectionId, save);
     }, [client, tabs, activeTabIds, activeConnectionId, isLoading]);
 
     const activeTabId = activeConnectionId ? activeTabIds[activeConnectionId] || null : null;
+    const tabsLoaded = activeConnectionId !== null && loadedConnectionId === activeConnectionId;
 
     const setActiveTabId = useCallback(
         (id: string, options?: {preview?: boolean}) => {
@@ -748,6 +803,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             updateResultEntry,
             setActiveTabId,
             getRecentTabIds,
+            tabsLoaded,
             reopenClosedTab,
             canReopenClosedTab,
             getSchema,
@@ -766,6 +822,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             updateResultEntry,
             setActiveTabId,
             getRecentTabIds,
+            tabsLoaded,
             reopenClosedTab,
             canReopenClosedTab,
             getSchema,

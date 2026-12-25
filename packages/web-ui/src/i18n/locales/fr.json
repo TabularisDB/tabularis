@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Faites un petit don à Tabularis pour Noël",
     "connections": "Connexions",
     "settings": "Paramètres",
     "savedQueries": "Requêtes enregistrées",
@@ -911,6 +912,8 @@
     "rowEditorFollowSelection": "L'éditeur de ligne suit la sélection",
     "rowEditorFollowSelectionDesc": "Lorsque la barre latérale de l'éditeur de ligne est ouverte, elle se met automatiquement à jour pour afficher la ligne nouvellement sélectionnée.",
     "sidebarSection": "Barre latérale",
+    "christmasMode": "Mode Noël",
+    "christmasModeDesc": "Affiche un bonnet de Noël sur le logo et un lien vers la page de Noël.",
     "groupSidebarConnectionsByFolder": "Regrouper les connexions ouvertes par dossier",
     "groupSidebarConnectionsByFolderDesc": "Affiche les connexions ouvertes dans la barre latérale à l'intérieur de leurs dossiers au lieu d'une liste plate.",
     "cellDoubleClickAction": "Action du double-clic sur une cellule",
@@ -1045,6 +1048,34 @@
     "formatter_linesBetweenQueriesDesc": "Nombre de lignes vides entre les instructions SQL séparées.",
     "formatter_denseOperators": "Opérateurs compacts",
     "formatter_denseOperatorsDesc": "Supprimer les espaces autour des opérateurs (ex. a=1 au lieu de a = 1).",
+    "formatter_preset": "Style prédéfini",
+    "formatter_presetDesc": "Applique un style de formatage nommé. Modifier les options individuelles ci-dessous le remplace.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Compact",
+    "formatter_presetVerbose": "Détaillé",
+    "formatter_preview": "Aperçu",
+    "formatter_postActions": "Actions post-formatage",
+    "formatter_postActionsDesc": "Transformations facultatives appliquées après le formatage. Toutes sont désactivées par défaut.",
+    "formatter_insertSemicolons": "Insérer les points-virgules manquants",
+    "formatter_insertSemicolonsDesc": "Ajoute un point-virgule aux instructions qui ne se terminent pas déjà par un.",
+    "formatter_qualifyIdentifiers": "Qualifier les identifiants",
+    "formatter_qualifyIdentifiersDesc": "Préfixe les noms de colonnes nus avec le nom ou l'alias de table lorsque les métadonnées de schéma sont disponibles.",
+    "formatter_expandStar": "Développer SELECT *",
+    "formatter_expandStarDesc": "Remplace SELECT * par les noms de colonnes explicites lorsque les métadonnées de schéma sont disponibles.",
+    "formatter_exportStyle": "Exporter JSON",
+    "formatter_importStyle": "Importer JSON",
+    "formatter_styleShare": "Partager le style",
+    "formatter_styleShareDesc": "Exportez ou importez votre style de formatage SQL sous forme de fichier JSON local.",
+    "formatter_styleImported": "Style de formatage SQL importé.",
+    "formatter_styleImportError": "Échec de l'importation du style de formatage SQL : {{error}}",
+    "formatter_styleExportError": "Échec de l'exportation du style de formatage SQL : {{error}}",
+    "formatter_styleImportErr_invalidJson": "Syntaxe JSON invalide",
+    "formatter_styleImportErr_notAnObject": "Le JSON de style doit être un objet",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Version de schéma non prise en charge : {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Préréglage inconnu : {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Objet d'options manquant ou invalide",
+    "formatter_styleImportErr_invalidPostActions": "Objet d'actions post-formatage invalide",
+    "formatter_styleImportErr_invalidField": "Valeur invalide pour « {{field}} »",
     "autocomplete_title": "Autocomplétion",
     "autocomplete_keywordCase": "Casse des mots-clés",
     "autocomplete_keywordCaseDesc": "Casse des mots-clés SQL insérés par l’autocomplétion.",
@@ -1913,7 +1944,14 @@
     "defaultDatabase": "Base de données par défaut",
     "defaultDatabaseHint": "Les nouveaux onglets de requête utilisent cette base de données. Si vous la retirez de la sélection, la suivante devient la base par défaut.",
     "selectDatabasesHint": "Sélectionnez les bases de données à inclure dans cette connexion.",
-    "loadDatabasesHint": "Cliquez sur Charger les bases de données pour récupérer celles disponibles."
+    "loadDatabasesHint": "Cliquez sur Charger les bases de données pour récupérer celles disponibles.",
+    "iamAutoGenerateToken": "Générer automatiquement le jeton via AWS CLI",
+    "iamAutoGenerateTokenHint": "Exécute `aws rds generate-db-auth-token` à la connexion et conserve le jeton uniquement en mémoire (jamais dans le trousseau).",
+    "iamPromptMfa": "Demander le code MFA / OTP à la connexion",
+    "iamPromptMfaHint": "Affiche une boîte de dialogue à la connexion et transmet le code à AWS CLI via stdin.",
+    "iamAutoTokenActiveHint": "Le mot de passe est généré automatiquement via AWS CLI (`aws rds generate-db-auth-token`) à la connexion.",
+    "iamAutoTokenActiveMfaHint": "Le mot de passe est généré automatiquement via AWS CLI à la connexion (un code MFA sera demandé).",
+    "configureIamAuth": "Configurer IAM"
   },
   "sshConnections": {
     "title": "Connexions SSH",
@@ -2413,6 +2451,7 @@
     "pageOf": "Page {{current}} sur {{total}}",
     "page": "Page {{current}}",
     "loadRowCount": "Charger le nombre de lignes",
+    "rowCountFailed": "Impossible de compter les lignes : {{error}}",
     "rowCount": "{{total}} lignes",
     "executePrompt": "Exécutez une requête pour voir les résultats",
     "tableRunPrompt": "Appuyez sur Exécuter (Ctrl/Commande+F5) pour charger les données de la table",
@@ -2541,6 +2580,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Seules {{loaded}} lignes chargées ont été exportées. Le résultat contient plus de lignes que celles chargées. Parcourez les pages du résultat ou exécutez une requête plus restrictive avant d'exporter si vous avez besoin de plus de lignes.",
     "queryParameters": "Paramètres de requête",
     "formatSql": "Formater SQL",
+    "expandWildcards": "Développer SELECT *",
+    "insertSemicolons": "Insérer les points-virgules manquants",
+    "expandWildcardsNothing": "Aucun SELECT * à développer avec des colonnes connues",
+    "insertSemicolonsNothing": "Aucun point-virgule manquant",
+    "sqlActions": "Autres actions SQL",
     "selectCurrentStatement": "Sélectionner l’instruction actuelle",
     "statementOutline": {
       "title": "Instructions",
@@ -4022,7 +4066,8 @@
       "blocked_pending_approval": "En attente",
       "denied": "Refusée",
       "error": "Erreur",
-      "timeout": "Délai dépassé"
+      "timeout": "Délai dépassé",
+      "cancelled": "Annulée"
     },
     "queryKind": {
       "select": "Lecture",
@@ -4329,6 +4374,11 @@
         "start": "Connexion à la base de données",
         "ok": "Connexion à la base de données établie",
         "error": "Échec de la connexion à la base de données"
+      },
+      "iamToken": {
+        "start": "Génération du jeton d'authentification AWS RDS IAM",
+        "ok": "Jeton AWS RDS IAM prêt",
+        "error": "Échec de la génération du jeton AWS RDS IAM"
       }
     },
     "title": "Journal du test de connexion",
@@ -4666,6 +4716,8 @@
     "kindUuid": "UUID",
     "kindDate": "Date",
     "kindDatetime": "Horodatage",
+    "kindTime": "Heure",
+    "kindYear": "Année",
     "kindBoolean": "Booléen",
     "kindEnum": "Enum",
     "kindForeignKey": "Clé étrangère",
@@ -4741,5 +4793,16 @@
       "insufficientPrivilegesNotice": "Les métadonnées de chaîne de blocage sont indisponibles avec les privilèges actuels.",
       "unavailableNotice": "Les métadonnées de chaîne de blocage sont actuellement indisponibles sur ce serveur."
     }
+  },
+  "iamMfa": {
+    "title": "Authentification AWS MFA",
+    "description": "Saisissez le code MFA / TOTP de votre application d'authentification pour générer un jeton temporaire AWS RDS.",
+    "codeLabel": "Code MFA / OTP",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Envoyé à l'hôte Tabularis et transmis à AWS CLI via stdin. Jamais enregistré.",
+    "submit": "S'authentifier"
+  },
+  "tenant": {
+    "accessDenied": "L'accès à cette connexion ou base de données a été révoqué ou n'est pas autorisé pour votre compte."
   }
 }
