@@ -75,6 +75,7 @@ fn runtime(dir: &Path, params: &ConnectionParams) -> RuntimeContext {
         Arc::new(NoSecrets),
     );
     let connection = SavedConnection {
+        managed_by: None,
         id: "mysql".to_string(),
         name: "mysql".to_string(),
         params: params.clone(),

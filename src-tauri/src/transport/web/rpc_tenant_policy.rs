@@ -20,8 +20,9 @@ use super::{
 use crate::application::{
     connections::ConnectionCommand, database_objects::DatabaseObjectCommand,
     database_transfers::DatabaseTransferCommand, generic_exports::GenericExportCommand,
-    metadata::MetadataCommand, queries::QueryCommand, records::RecordCommand, ApplicationApi,
-    ApplicationRequestContext, ConnectionAccessTarget, DatabaseCheck,
+    metadata::MetadataCommand, notebooks::NotebookCommand, productivity::ProductivityCommand,
+    queries::QueryCommand, records::RecordCommand, ApplicationApi, ApplicationRequestContext,
+    ConnectionAccessTarget, DatabaseCheck,
 };
 use crate::models::ConnectionParams;
 use crate::routine_debug::DebugCommand;
@@ -100,6 +101,9 @@ pub(super) fn access(command: RpcCommand) -> TenantAccess {
         | RpcCommand::WriteSqlFile => TenantAccess::DenyFailClosed,
         RpcCommand::Theme(cmd) => theme_access(cmd),
         RpcCommand::HostSettings(cmd) => host_settings_access(cmd),
+        // The team share works on the host's files and keychain: never for a
+        // tenant.
+        RpcCommand::TeamShare(_) => TenantAccess::DenyFailClosed,
         RpcCommand::UiState(cmd) => ui_state_access(cmd),
         RpcCommand::Connection(cmd) => connection_access(cmd),
         RpcCommand::ConnectionFiles(cmd) => connection_files_access(cmd),
@@ -160,9 +164,10 @@ fn host_settings_access(cmd: HostSettingsRpcCommand) -> TenantAccess {
 
 fn ui_state_access(cmd: UiStateRpcCommand) -> TenantAccess {
     match cmd {
-        // Shared instance-wide UI state store: fail closed in Milestone 1.
+        // Partitioned per (tenant_id, user_id) under principal_workspace_dir,
+        // with ui-state://changed notifications scoped to the caller's session.
         UiStateRpcCommand::Get | UiStateRpcCommand::Set | UiStateRpcCommand::Delete => {
-            TenantAccess::DenyFailClosed
+            TenantAccess::AllowSession
         }
     }
 }
@@ -181,6 +186,9 @@ fn connection_access(cmd: ConnectionRpcCommand) -> TenantAccess {
         | ConnectionRpcCommand::RegisterActiveConnection
         | ConnectionRpcCommand::DisconnectConnection => {
             TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+        }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
         }
         ConnectionRpcCommand::SetSelectedDatabases
         | ConnectionRpcCommand::SaveConnection
@@ -294,7 +302,8 @@ fn ai_access(cmd: AiRpcCommand) -> TenantAccess {
         | AiRpcCommand::GetSessionEvents
         | AiRpcCommand::ClearActivity
         | AiRpcCommand::ListPendingApprovals
-        | AiRpcCommand::DecidePendingApproval => TenantAccess::DenyFailClosed,
+        | AiRpcCommand::DecidePendingApproval
+        | AiRpcCommand::PreviewPendingApproval => TenantAccess::DenyFailClosed,
     }
 }
 
@@ -384,6 +393,9 @@ fn database_object_access(cmd: DatabaseObjectRpcCommand) -> TenantAccess {
 fn query_access(cmd: QueryRpcCommand) -> TenantAccess {
     match cmd {
         QueryRpcCommand::ReleaseSession
+        | QueryRpcCommand::CommitSession
+        | QueryRpcCommand::RollbackSession
+        | QueryRpcCommand::OpenTransactions
         | QueryRpcCommand::GetServerNow
         | QueryRpcCommand::CancelTransactionalBatch => {
             TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
@@ -420,6 +432,7 @@ fn tunnel_access(cmd: TunnelRpcCommand) -> TenantAccess {
         | TunnelRpcCommand::UpdateSshConnection
         | TunnelRpcCommand::DeleteSshConnection
         | TunnelRpcCommand::TestSshConnection
+        | TunnelRpcCommand::ListDockerContainers
         | TunnelRpcCommand::RespondSshAskpass
         | TunnelRpcCommand::GetK8sConnections
         | TunnelRpcCommand::SaveK8sConnection
@@ -461,9 +474,13 @@ fn persistence_access(cmd: PersistenceRpcCommand) -> TenantAccess {
 
 fn productivity_access(cmd: ProductivityRpcCommand) -> TenantAccess {
     match cmd {
-        ProductivityRpcCommand::GetSavedQueries
-        | ProductivityRpcCommand::SaveQuery
+        ProductivityRpcCommand::SaveQuery
         | ProductivityRpcCommand::UpdateSavedQuery
+        | ProductivityRpcCommand::AddQueryHistoryEntry
+        | ProductivityRpcCommand::GetQueryHistoryInsights => {
+            TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
+        }
+        ProductivityRpcCommand::GetSavedQueries
         | ProductivityRpcCommand::DeleteSavedQuery
         | ProductivityRpcCommand::GetSavedQueryVersions
         | ProductivityRpcCommand::RestoreSavedQueryVersion
@@ -473,15 +490,15 @@ fn productivity_access(cmd: ProductivityRpcCommand) -> TenantAccess {
         | ProductivityRpcCommand::DeleteSavedQueryFolder
         | ProductivityRpcCommand::MoveSavedQuery
         | ProductivityRpcCommand::GetQueryHistory
-        | ProductivityRpcCommand::AddQueryHistoryEntry
         | ProductivityRpcCommand::DeleteQueryHistoryEntry
         | ProductivityRpcCommand::ClearQueryHistory
-        | ProductivityRpcCommand::GetQueryHistoryInsights
         | ProductivityRpcCommand::GetSchemaNotes
         | ProductivityRpcCommand::SetSchemaNote
         | ProductivityRpcCommand::SetSchemaNotesAiContext
         | ProductivityRpcCommand::ImportSchemaNotes
-        | ProductivityRpcCommand::ExportSchemaNotes => TenantAccess::DenyFailClosed,
+        | ProductivityRpcCommand::ExportSchemaNotes => {
+            TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+        }
     }
 }
 
@@ -492,7 +509,7 @@ fn notebook_access(cmd: NotebookRpcCommand) -> TenantAccess {
         | NotebookRpcCommand::Load
         | NotebookRpcCommand::Delete
         | NotebookRpcCommand::Rename
-        | NotebookRpcCommand::List => TenantAccess::DenyFailClosed,
+        | NotebookRpcCommand::List => TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly),
     }
 }
 
@@ -647,6 +664,8 @@ fn decode_raw_targets(
                 super::decode_query_command(cmd, body).map_err(InvocationError::InvalidPayload)?;
             Ok(match decoded {
                 QueryCommand::ReleaseSession { connection_id, .. }
+                | QueryCommand::EndTransaction { connection_id, .. }
+                | QueryCommand::OpenTransactions { connection_id }
                 | QueryCommand::GetServerNow { connection_id }
                 | QueryCommand::CancelTransactionalBatch { connection_id, .. } => {
                     vec![RawTarget::connection_only(connection_id)]
@@ -1112,6 +1131,77 @@ fn decode_raw_targets(
                 DatabaseTransferCommand::GetTableTransferCapabilities
                 | DatabaseTransferCommand::CancelTableTransfer { .. } => Vec::new(),
             })
+        }
+        RpcCommand::Notebook(cmd) => {
+            let decoded = super::decode_notebook_command(cmd, body)
+                .map_err(InvocationError::InvalidPayload)?;
+            let connection_id = match decoded {
+                NotebookCommand::Create { connection_id, .. }
+                | NotebookCommand::Save { connection_id, .. }
+                | NotebookCommand::Load { connection_id, .. }
+                | NotebookCommand::Delete { connection_id, .. }
+                | NotebookCommand::Rename { connection_id, .. }
+                | NotebookCommand::List { connection_id } => connection_id,
+            };
+            Ok(vec![RawTarget::connection_only(connection_id)])
+        }
+        RpcCommand::Productivity(cmd) => {
+            let decoded = super::decode_productivity_command(cmd, body)
+                .map_err(InvocationError::InvalidPayload)?;
+            match decoded {
+                ProductivityCommand::SaveQuery {
+                    connection_id,
+                    database,
+                    ..
+                }
+                | ProductivityCommand::AddQueryHistoryEntry {
+                    connection_id,
+                    database,
+                    ..
+                } => Ok(vec![match database {
+                    Some(db) => RawTarget::database_scoped(connection_id, Some(db), None),
+                    None => RawTarget::connection_only(connection_id),
+                }]),
+                ProductivityCommand::GetQueryHistoryInsights { request } => Ok(vec![match request
+                    .database
+                {
+                    Some(db) => RawTarget::database_scoped(request.connection_id, Some(db), None),
+                    None => RawTarget::connection_only(request.connection_id),
+                }]),
+                ProductivityCommand::UpdateSavedQuery {
+                    connection_id,
+                    database,
+                    ..
+                } => {
+                    let connection_id = connection_id.ok_or(InvocationError::TenantAccessDenied)?;
+                    Ok(vec![match database {
+                        Some(db) => RawTarget::database_scoped(connection_id, Some(db), None),
+                        None => RawTarget::connection_only(connection_id),
+                    }])
+                }
+                ProductivityCommand::DeleteSavedQuery { connection_id, .. }
+                | ProductivityCommand::GetSavedQueryVersions { connection_id, .. }
+                | ProductivityCommand::RestoreSavedQueryVersion { connection_id, .. }
+                | ProductivityCommand::RenameSavedQueryFolder { connection_id, .. }
+                | ProductivityCommand::DeleteSavedQueryFolder { connection_id, .. }
+                | ProductivityCommand::MoveSavedQuery { connection_id, .. } => {
+                    let connection_id = connection_id.ok_or(InvocationError::TenantAccessDenied)?;
+                    Ok(vec![RawTarget::connection_only(connection_id)])
+                }
+                ProductivityCommand::GetSavedQueries { connection_id }
+                | ProductivityCommand::GetSavedQueryFolders { connection_id }
+                | ProductivityCommand::CreateSavedQueryFolder { connection_id, .. }
+                | ProductivityCommand::GetQueryHistory { connection_id }
+                | ProductivityCommand::DeleteQueryHistoryEntry { connection_id, .. }
+                | ProductivityCommand::ClearQueryHistory { connection_id }
+                | ProductivityCommand::GetSchemaNotes { connection_id }
+                | ProductivityCommand::SetSchemaNote { connection_id, .. }
+                | ProductivityCommand::SetSchemaNotesAiContext { connection_id, .. }
+                | ProductivityCommand::ImportSchemaNotes { connection_id, .. }
+                | ProductivityCommand::ExportSchemaNotes { connection_id } => {
+                    Ok(vec![RawTarget::connection_only(connection_id)])
+                }
+            }
         }
         _ => Err(InvocationError::TenantAccessDenied),
     }

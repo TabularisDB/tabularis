@@ -17,6 +17,8 @@ pub struct ApplicationState {
     pub pending_explain_file: Arc<crate::explain_import::PendingExplainFile>,
     pub web_active_connections: Mutex<HashMap<Uuid, HashSet<String>>>,
     pub web_approval_owners: Mutex<HashMap<String, Uuid>>,
+    /// The last completed row preview of each write waiting for approval.
+    pub approval_previews: Mutex<HashMap<String, crate::application::ai::CompletedPreview>>,
     pub web_preferences:
         Mutex<HashMap<Uuid, crate::application::persistence::WebSessionPreferences>>,
 }
@@ -58,6 +60,7 @@ impl Default for ApplicationState {
             pending_explain_file: Arc::new(crate::explain_import::PendingExplainFile::default()),
             web_active_connections: Mutex::new(HashMap::new()),
             web_approval_owners: Mutex::new(HashMap::new()),
+            approval_previews: Mutex::new(HashMap::new()),
             web_preferences: Mutex::new(HashMap::new()),
         }
     }

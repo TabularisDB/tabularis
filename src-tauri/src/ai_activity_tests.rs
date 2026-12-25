@@ -28,6 +28,8 @@ mod tests {
             error: None,
             client_hint: Some("claude-desktop".to_string()),
             approval_id: None,
+            preview_sql: None,
+            preview_stale: None,
         }
     }
 
@@ -47,6 +49,27 @@ mod tests {
         let read = read_events_in(tmp.path(), &EventFilter::default()).unwrap();
         assert_eq!(read.len(), 1);
         assert_eq!(read[0], ev);
+    }
+
+    #[test]
+    fn the_preview_fields_are_optional_in_the_log() {
+        let without = make_event("a", "s", "run_query", "2026-04-24T10:00:00Z");
+        let line = serde_json::to_string(&without).unwrap();
+        // An entry without a preview looks like one from an older build.
+        assert!(!line.contains("preview"), "{line}");
+        assert_eq!(
+            serde_json::from_str::<AiActivityEvent>(&line).unwrap(),
+            without
+        );
+
+        let with = AiActivityEvent {
+            preview_sql: Some("SELECT 1".to_string()),
+            preview_stale: Some(true),
+            ..without
+        };
+        let line = serde_json::to_string(&with).unwrap();
+        assert!(line.contains("\"previewSql\":\"SELECT 1\""), "{line}");
+        assert!(line.contains("\"previewStale\":true"), "{line}");
     }
 
     #[test]
@@ -226,11 +249,15 @@ mod tests {
             tmp.path(),
             make_event("3", "s2", "run_query", "2026-04-24T11:00:00Z"),
         );
+        append(
+            tmp.path(),
+            make_event("4", "s1", "start_query", "2026-04-24T10:04:00Z"),
+        );
         let sessions = read_sessions_in(tmp.path()).unwrap();
         assert_eq!(sessions.len(), 2);
         let s1 = sessions.iter().find(|s| s.session_id == "s1").unwrap();
-        assert_eq!(s1.event_count, 2);
-        assert_eq!(s1.run_query_count, 1);
+        assert_eq!(s1.event_count, 3);
+        assert_eq!(s1.run_query_count, 2, "background queries count too");
         assert_eq!(s1.started_at, "2026-04-24T10:00:00Z");
         assert_eq!(s1.ended_at, "2026-04-24T10:05:00Z");
     }

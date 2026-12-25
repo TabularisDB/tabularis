@@ -6,6 +6,7 @@ import {
     toErrorMessage,
     splitErrorDetails,
     isManagedConnectionDenied,
+    isTenantAccessDenied,
     isModuleLoadError,
 } from '@/utils/errors';
 import {TabularisClientError} from '@/api/errors';
@@ -120,5 +121,22 @@ describe('managed connection denials', () => {
 
     it('leaves every other error untouched', () => {
         expect(toErrorMessage(new Error('boom'))).toBe('boom');
+    });
+
+    it('recognises tenant access denials by code and returns the translated message', async () => {
+        const tenantErr = new TabularisClientError({
+            code: 'tenant_access_denied',
+            message: 'internal policy wording',
+            details: null,
+            requestId: 'request-2',
+        });
+        expect(isTenantAccessDenied(tenantErr)).toBe(true);
+        expect(isTenantAccessDenied({code: 'tenant_access_denied'})).toBe(true);
+        expect(isTenantAccessDenied(new Error('tenant_access_denied'))).toBe(false);
+        expect(toErrorMessage(tenantErr)).toBe(en.tenant.accessDenied);
+        await i18n.changeLanguage('de');
+        expect(toErrorMessage(tenantErr)).toBe(de.tenant.accessDenied);
+        expect(toErrorMessage(tenantErr)).not.toContain('internal policy');
+        await i18n.changeLanguage('en');
     });
 });

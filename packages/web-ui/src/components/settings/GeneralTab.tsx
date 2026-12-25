@@ -5,6 +5,7 @@ import {
     type CopyFormat,
     type CopyNullLabel,
     type ERDiagramLayout,
+    type ManualCommitCloseAction,
     type WindowDecorationsMode,
 } from '@/contexts/SettingsContext';
 import {
@@ -91,6 +92,15 @@ export function GeneralTab() {
                     <SettingToggle
                         checked={settings.groupSidebarConnectionsByFolder === true}
                         onChange={(v) => updateSetting('groupSidebarConnectionsByFolder', v)}
+                    />
+                </SettingRow>
+                <SettingRow
+                    label={t('settings.christmasMode')}
+                    description={t('settings.christmasModeDesc')}
+                >
+                    <SettingToggle
+                        checked={settings.christmasMode !== false}
+                        onChange={(v) => updateSetting('christmasMode', v)}
                     />
                 </SettingRow>
             </SettingSection>
@@ -238,6 +248,21 @@ export function GeneralTab() {
                     <SettingToggle
                         checked={settings.safetyConfirmationDelayEnabled === true}
                         onChange={(v) => updateSetting('safetyConfirmationDelayEnabled', v)}
+                    />
+                </SettingRow>
+
+                <SettingRow
+                    label={t('settings.manualCommitCloseAction')}
+                    description={t('settings.manualCommitCloseActionDesc')}
+                >
+                    <SettingButtonGroup<ManualCommitCloseAction>
+                        value={settings.manualCommitCloseAction ?? 'ask'}
+                        onChange={(value) => updateSetting('manualCommitCloseAction', value)}
+                        options={[
+                            {value: 'ask', label: t('settings.manualCommitCloseAsk')},
+                            {value: 'commit', label: t('editor.transaction.commit')},
+                            {value: 'rollback', label: t('editor.transaction.rollback')},
+                        ]}
                     />
                 </SettingRow>
 

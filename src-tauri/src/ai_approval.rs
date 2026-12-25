@@ -45,6 +45,12 @@ pub struct ApprovalDecision {
     pub decision: String,
     pub reason: Option<String>,
     pub edited_query: Option<String>,
+    /// The `SELECT` of the last row preview the reviewer saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_sql: Option<String>,
+    /// That preview was for a different text than the one decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_stale: Option<bool>,
 }
 
 /// Result of polling for an approval decision when liveness checking is in
@@ -103,6 +109,11 @@ pub fn read_pending_in(base: &Path, id: &str) -> Result<Option<PendingApproval>,
     serde_json::from_str(&content)
         .map(Some)
         .map_err(|e| e.to_string())
+}
+
+/// Whether the request still waits for a decision.
+pub fn is_undecided_in(base: &Path, id: &str) -> bool {
+    pending_file(base, id).exists() && !decision_file(base, id).exists()
 }
 
 pub fn list_pending_in(base: &Path) -> Result<Vec<PendingApproval>, String> {
@@ -205,6 +216,35 @@ where
             return Ok(PollOutcome::TimedOut);
         }
         tokio::time::sleep(Duration::from_millis(poll_interval_ms)).await;
+    }
+}
+
+/// Takes back a request when nobody waits for its decision any more, so the
+/// app stops asking for it. A decision nobody read goes with it. Changes
+/// nothing after `poll_decision`, which removes both files itself.
+pub struct WithdrawOnDrop {
+    base: PathBuf,
+    id: String,
+}
+
+impl WithdrawOnDrop {
+    pub fn new(id: &str) -> Self {
+        Self::new_in(&get_app_config_dir(), id)
+    }
+
+    pub fn new_in(base: &Path, id: &str) -> Self {
+        Self {
+            base: base.to_path_buf(),
+            id: id.to_string(),
+        }
+    }
+}
+
+impl Drop for WithdrawOnDrop {
+    fn drop(&mut self) {
+        // The pending file first: a decision without one is never shown.
+        let _ = fs::remove_file(pending_file(&self.base, &self.id));
+        let _ = fs::remove_file(decision_file(&self.base, &self.id));
     }
 }
 

@@ -15,10 +15,13 @@ export type {PendingInsertion};
 
 export type PendingInsertionsMap = Record<string, PendingInsertion>;
 
+export type PendingOriginalValuesMap = Record<string, Record<string, unknown>>;
+
 export interface GridPendingSnapshot {
     pendingChanges?: PendingChangesMap;
     pendingDeletions?: PendingDeletionsMap;
     pendingInsertions?: PendingInsertionsMap;
+    pendingOriginalValues?: PendingOriginalValuesMap;
 }
 
 /** Maximum number of undo steps kept in memory per tab. */
@@ -48,7 +51,10 @@ export function createGridHistory(): GridHistory {
 function isSnapshot(val: unknown): val is GridPendingSnapshot {
     if (!val || typeof val !== 'object') return false;
     const hasSnapKeys =
-        'pendingChanges' in val || 'pendingDeletions' in val || 'pendingInsertions' in val;
+        'pendingChanges' in val ||
+        'pendingDeletions' in val ||
+        'pendingInsertions' in val ||
+        'pendingOriginalValues' in val;
     if (!hasSnapKeys) return false;
     const values = Object.values(val as Record<string, unknown>);
     const hasRowEntries = values.some(
@@ -62,13 +68,19 @@ export function toGridSnapshot(
 ): GridPendingSnapshot | undefined {
     if (!state) return undefined;
     if (isSnapshot(state)) {
-        if (!state.pendingChanges && !state.pendingDeletions && !state.pendingInsertions) {
+        if (
+            !state.pendingChanges &&
+            !state.pendingDeletions &&
+            !state.pendingInsertions &&
+            !state.pendingOriginalValues
+        ) {
             return undefined;
         }
         return {
             pendingChanges: state.pendingChanges,
             pendingDeletions: state.pendingDeletions,
             pendingInsertions: state.pendingInsertions,
+            pendingOriginalValues: state.pendingOriginalValues,
         };
     }
     return {pendingChanges: state as PendingChangesMap};
@@ -121,6 +133,20 @@ export function clonePendingInsertions(
     return Object.keys(clone).length > 0 ? clone : undefined;
 }
 
+/** Deep clone of captured cell original values to preserve historical snapshots. */
+export function clonePendingOriginalValues(
+    originals: PendingOriginalValuesMap | undefined,
+): PendingOriginalValuesMap | undefined {
+    if (!originals) return undefined;
+    const clone: PendingOriginalValuesMap = {};
+    for (const [rowKey, cols] of Object.entries(originals)) {
+        if (cols && Object.keys(cols).length > 0) {
+            clone[rowKey] = {...cols};
+        }
+    }
+    return Object.keys(clone).length > 0 ? clone : undefined;
+}
+
 /** Deep clone of an entire grid pending snapshot. Returns undefined if empty. */
 export function cloneGridSnapshot(
     snapshot: GridPendingSnapshot | undefined,
@@ -129,11 +155,13 @@ export function cloneGridSnapshot(
     const changes = clonePendingChanges(snapshot.pendingChanges);
     const deletions = clonePendingDeletions(snapshot.pendingDeletions);
     const insertions = clonePendingInsertions(snapshot.pendingInsertions);
-    if (!changes && !deletions && !insertions) return undefined;
+    const originalValues = clonePendingOriginalValues(snapshot.pendingOriginalValues);
+    if (!changes && !deletions && !insertions && !originalValues) return undefined;
     return {
         pendingChanges: changes,
         pendingDeletions: deletions,
         pendingInsertions: insertions,
+        pendingOriginalValues: originalValues,
     };
 }
 
@@ -283,6 +311,7 @@ export interface GridHistoryStep {
     pendingChanges: PendingChangesMap | undefined;
     pendingDeletions: PendingDeletionsMap | undefined;
     pendingInsertions: PendingInsertionsMap | undefined;
+    pendingOriginalValues: PendingOriginalValuesMap | undefined;
 }
 
 /**
@@ -305,6 +334,7 @@ export function undoGridEdit(
         pendingChanges: clonePendingChanges(target?.pendingChanges),
         pendingDeletions: clonePendingDeletions(target?.pendingDeletions),
         pendingInsertions: clonePendingInsertions(target?.pendingInsertions),
+        pendingOriginalValues: clonePendingOriginalValues(target?.pendingOriginalValues),
     };
 }
 
@@ -327,6 +357,7 @@ export function redoGridEdit(
         pendingChanges: clonePendingChanges(target?.pendingChanges),
         pendingDeletions: clonePendingDeletions(target?.pendingDeletions),
         pendingInsertions: clonePendingInsertions(target?.pendingInsertions),
+        pendingOriginalValues: clonePendingOriginalValues(target?.pendingOriginalValues),
     };
 }
 

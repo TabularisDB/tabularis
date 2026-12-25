@@ -340,6 +340,45 @@ export function createBuiltInCommandItems(
     if (editorCommands?.aiExplain) {
         addEditorCommand('editor.ai-explain', editorCommands.aiExplain, ['ai', 'explain', 'query']);
     }
+    const bookmarkCommands = [
+        [
+            'toggleBookmark',
+            'editor.toggle-bookmark',
+            ['toggle', 'add', 'remove'],
+            'toggle_bookmark',
+        ],
+        ['nextBookmark', 'editor.next-bookmark', ['next', 'go', 'jump'], 'next_bookmark'],
+        [
+            'previousBookmark',
+            'editor.previous-bookmark',
+            ['previous', 'go', 'jump'],
+            'previous_bookmark',
+        ],
+        ['clearBookmarks', 'editor.clear-bookmarks', ['clear', 'remove', 'all'], 'clear_bookmarks'],
+    ] as const;
+    for (const [key, id, keywords, shortcutId] of bookmarkCommands) {
+        const command = editorCommands?.[key];
+        if (command)
+            addEditorCommand(id, command, ['bookmark', 'line', 'mark', ...keywords], shortcutId);
+    }
+
+    if (editorCommands?.expandWildcards) {
+        addEditorCommand('editor.expand-wildcards', editorCommands.expandWildcards, [
+            'expand',
+            'wildcard',
+            'star',
+            'select',
+            'columns',
+        ]);
+    }
+    if (editorCommands?.insertSemicolons) {
+        addEditorCommand('editor.insert-semicolons', editorCommands.insertSemicolons, [
+            'insert',
+            'semicolon',
+            'statement',
+            'terminator',
+        ]);
+    }
 
     const resultCommands = scope.getResultCommands?.();
     const addResultCommand = (

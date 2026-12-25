@@ -206,6 +206,7 @@ fn ssh_tests_restore_inline_plaintext_secrets_from_saved_database_connections() 
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }],
         ..crate::models::ConnectionsFile::default()
     };
@@ -1196,7 +1197,7 @@ fn padded_stored_jump_host_ids_still_block_delete_and_validate_descendants() {
         .find(|c| c.id == child.id)
         .unwrap()
         .jump_host_id = Some(format!("  {}  ", root.id));
-    save_json(&path, &stored).unwrap();
+    crate::persistence::write_ssh_connections_file(&path, &stored).unwrap();
 
     let err = delete_ssh_connection(&runtime, &root.id).unwrap_err();
     assert!(err.contains("Child"), "expected delete block, got: {err}");
@@ -1225,6 +1226,7 @@ fn update_ssh_connection_ignores_unrelated_broken_jump_host() {
     let path = ssh_path(&runtime);
     let mut stored: Vec<SshConnection> = load_json(&path).unwrap();
     stored.push(SshConnection {
+        managed_by: None,
         id: "corrupt-profile".to_string(),
         name: "Corrupt".to_string(),
         host: "corrupt.internal".to_string(),
@@ -1238,7 +1240,7 @@ fn update_ssh_connection_ignores_unrelated_broken_jump_host() {
         save_in_keychain: Some(false),
         jump_host_id: Some("missing-jump-id".to_string()),
     });
-    save_json(&path, &stored).unwrap();
+    crate::persistence::write_ssh_connections_file(&path, &stored).unwrap();
 
     let mut update_b = ssh_input();
     update_b.jump_host_id = Some(a.id.clone());
@@ -1447,4 +1449,88 @@ fn a_failed_route_keeps_a_hop_while_another_route_is_dialing_its_child() {
     }));
     assert!(!outer.is_alive());
     assert_eq!(cached_port(&hop_keys[0]), None);
+}
+
+fn k8s_via_ssh(mode: &str) -> ConnectionParams {
+    ConnectionParams {
+        ssh_enabled: Some(false),
+        k8s_enabled: Some(true),
+        k8s_ssh_mode: Some(mode.to_string()),
+        k8s_context: Some("prod".to_string()),
+        k8s_namespace: Some("db".to_string()),
+        k8s_resource_type: Some("service".to_string()),
+        k8s_resource_name: Some("postgres".to_string()),
+        k8s_port: Some(5432),
+        ssh_host: Some("k8s-via-ssh.bastion.test".to_string()),
+        ..base_params()
+    }
+}
+
+#[test]
+fn kubernetes_through_the_ssh_host_forwards_to_its_port_forward() {
+    let params = k8s_via_ssh("remote");
+    let target = ssh_forward_target(&params);
+    let crate::ssh_tunnel::ForwardTarget::Watched(crate::ssh_docker::WatchTarget::Kubernetes(k8s)) =
+        &target
+    else {
+        panic!("expected a Kubernetes watch target, got {target:?}");
+    };
+    assert_eq!(k8s.resource_name, "postgres");
+    assert_eq!(k8s.port, 5432);
+
+    let key = crate::ssh_tunnel::build_tunnel_key("jump", "k8s-via-ssh.bastion.test", 22, &target);
+    cache(
+        &key,
+        crate::ssh_tunnel::SshTunnel::russh_for_test(41101, true, None),
+    );
+    let resolved = resolve_connection_transport(&params, None);
+    forget(&key);
+    let resolved = resolved.unwrap();
+    assert_eq!(resolved.host.as_deref(), Some("127.0.0.1"));
+    assert_eq!(resolved.port, Some(41101));
+    assert_eq!(resolved.k8s_enabled, Some(false));
+}
+
+#[test]
+fn kubernetes_through_a_socks5_proxy_uses_the_dynamic_forward() {
+    assert_eq!(
+        ssh_forward_target(&k8s_via_ssh("proxy")),
+        crate::ssh_tunnel::ForwardTarget::Socks5
+    );
+    assert_eq!(
+        socks5_proxy_url(41102, Some(("u", "p"))),
+        "socks5://u:p@127.0.0.1:41102"
+    );
+    assert_eq!(socks5_proxy_url(41102, None), "socks5://127.0.0.1:41102");
+}
+
+#[test]
+fn kubernetes_ssh_mode_needs_the_kubernetes_route() {
+    assert!(uses_ssh_login(&k8s_via_ssh("remote")));
+    let direct = ConnectionParams {
+        k8s_enabled: Some(false),
+        ..k8s_via_ssh("remote")
+    };
+    assert!(!uses_ssh_login(&direct));
+    assert_eq!(ssh_tunnel_lease(&direct), None);
+
+    let err = resolve_connection_transport(&k8s_via_ssh("bogus"), None).unwrap_err();
+    assert!(err.contains("Unknown Kubernetes SSH mode"), "{err}");
+}
+
+#[test]
+fn kubernetes_through_ssh_expands_the_saved_ssh_profile() {
+    let (_temp, runtime) = fixture();
+    let ssh = save_ssh_connection(&runtime, "Bastion".to_string(), ssh_input(), false).unwrap();
+    let expanded = expand_connection_params(
+        &runtime,
+        &ConnectionParams {
+            ssh_host: None,
+            ssh_connection_id: Some(ssh.id),
+            ..k8s_via_ssh("remote")
+        },
+    )
+    .unwrap();
+    assert_eq!(expanded.ssh_host.as_deref(), Some("bastion.example.com"));
+    assert_eq!(expanded.ssh_password.as_deref(), Some("stored-password"));
 }

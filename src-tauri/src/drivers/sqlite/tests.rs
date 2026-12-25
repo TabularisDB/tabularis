@@ -1,9 +1,9 @@
-use super::sqlite_push_pk_where;
 use super::{
     alter_view, create_view, drop_view, get_all_columns_batch, get_columns, get_indexes,
     get_view_columns, get_view_definition, get_views, insert_record, parse_sqlite_index_columns,
     update_record,
 };
+use super::{sqlite_push_expected_where, sqlite_push_pk_where};
 use crate::models::{ConnectionParams, DatabaseSelection};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::collections::HashMap;
@@ -497,6 +497,147 @@ async fn test_generated_table_columns_are_not_inserted_or_updated() {
     crate::pool_manager::close_pool(&params).await;
 }
 
+#[tokio::test]
+async fn update_record_with_expected_detects_conflicts_and_deletions() {
+    let (params, _file) = setup_test_db().await;
+    let path = params.database.primary().to_string();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .expect("connect to test DB");
+
+    sqlx::query("ALTER TABLE users ADD COLUMN note TEXT")
+        .execute(&pool)
+        .await
+        .expect("add nullable note column");
+
+    let mut pk_alice = HashMap::new();
+    pk_alice.insert("id".to_string(), serde_json::json!(1));
+    let expected_alice = HashMap::from([
+        ("name".to_string(), serde_json::json!("Alice")),
+        ("note".to_string(), serde_json::Value::Null),
+    ]);
+
+    // Non-conflicting update matching expected value and IS NULL succeeds with 1 row.
+    let updated = super::update_record_with_expected(
+        &params,
+        "users",
+        &pk_alice,
+        "name",
+        serde_json::json!("Alicia"),
+        Some(&expected_alice),
+        1024,
+    )
+    .await
+    .expect("non-conflicting update should run");
+    assert_eq!(updated, 1);
+
+    // Stale expected value after server change returns 0 and leaves DB untouched.
+    let conflict = super::update_record_with_expected(
+        &params,
+        "users",
+        &pk_alice,
+        "name",
+        serde_json::json!("Alice-Overwrite"),
+        Some(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!("Alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("conflicting update should not error");
+    assert_eq!(conflict, 0);
+
+    let persisted: (String,) = sqlx::query_as("SELECT name FROM users WHERE id = 1")
+        .fetch_one(&pool)
+        .await
+        .expect("read user 1");
+    assert_eq!(persisted.0, "Alicia");
+
+    // Deleted row returns 0 affected rows.
+    let deleted_pk = HashMap::from([("id".to_string(), serde_json::json!(999))]);
+    let missing = super::update_record_with_expected(
+        &params,
+        "users",
+        &deleted_pk,
+        "name",
+        serde_json::json!("Ghost"),
+        Some(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!("Gone"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("missing row returns 0");
+    assert_eq!(missing, 0);
+
+    // Case-insensitive columns (`COLLATE NOCASE`): keep PK lookup semantics on
+    // `pk_map`, but compare `expected_values` text case-sensitively (`COLLATE BINARY`).
+    sqlx::query(
+        "CREATE TABLE nocase_items (code TEXT PRIMARY KEY COLLATE NOCASE, note TEXT COLLATE NOCASE)",
+    )
+    .execute(&pool)
+    .await
+    .expect("create nocase_items");
+    sqlx::query("INSERT INTO nocase_items (code, note) VALUES ('ABC', 'alice')")
+        .execute(&pool)
+        .await
+        .expect("insert nocase item");
+
+    let nocase_pk = HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+    let case_conflict = super::update_record_with_expected(
+        &params,
+        "nocase_items",
+        &nocase_pk,
+        "note",
+        serde_json::json!("Bob"),
+        Some(&HashMap::from([(
+            "note".to_string(),
+            serde_json::json!("Alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("case-only expected drift must not error");
+    assert_eq!(case_conflict, 0);
+
+    let after_conflict: (String,) =
+        sqlx::query_as("SELECT note FROM nocase_items WHERE code = 'ABC'")
+            .fetch_one(&pool)
+            .await
+            .expect("read nocase note");
+    assert_eq!(after_conflict.0, "alice");
+
+    // Exact expected case matches while PK lookup keeps normal COLLATE NOCASE matching.
+    let exact_update = super::update_record_with_expected(
+        &params,
+        "nocase_items",
+        &nocase_pk,
+        "note",
+        serde_json::json!("Bob"),
+        Some(&HashMap::from([(
+            "note".to_string(),
+            serde_json::json!("alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("exact expected case with NOCASE PK succeeds");
+    assert_eq!(exact_update, 1);
+
+    let after_update: (String,) =
+        sqlx::query_as("SELECT note FROM nocase_items WHERE code = 'ABC'")
+            .fetch_one(&pool)
+            .await
+            .expect("read updated nocase note");
+    assert_eq!(after_update.0, "Bob");
+
+    pool.close().await;
+    crate::pool_manager::close_pool(&params).await;
+}
+
 mod sqlite_push_pk_where_tests {
     use super::*;
 
@@ -554,6 +695,23 @@ mod sqlite_push_pk_where_tests {
         let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
         sqlite_push_pk_where(&mut qb, &pk_map).unwrap();
         assert_eq!(qb.sql(), "\"a\"\"b\" = ?");
+    }
+
+    #[test]
+    fn expected_text_predicate_appends_collate_binary_and_keeps_pk_normal() {
+        let pk_map = HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+        let expected = HashMap::from([
+            ("code".to_string(), serde_json::json!("abc")),
+            ("note".to_string(), serde_json::json!("Alice")),
+            ("empty".to_string(), serde_json::Value::Null),
+        ]);
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
+        sqlite_push_pk_where(&mut qb, &pk_map).unwrap();
+        sqlite_push_expected_where(&mut qb, &pk_map, &expected).unwrap();
+        assert_eq!(
+            qb.sql(),
+            "\"code\" = ? AND \"empty\" IS NULL AND \"note\" = ? COLLATE BINARY"
+        );
     }
 }
 
@@ -1282,4 +1440,131 @@ async fn explain_still_plans_a_single_statement() {
     }
     // A planned DELETE/UPDATE is not executed.
     assert_eq!(count_users(&params).await, 2);
+}
+
+mod cancellable_query {
+    use super::setup_test_db;
+    use crate::commands::TransactionalCancelSignal;
+    use crate::drivers::cancellable::{Cancellable, CancellableQuery};
+    use crate::models::{ConnectionParams, QueryResult};
+    use std::time::Duration;
+
+    const SLOW_COUNT: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 300000000) SELECT count(*) FROM c";
+
+    async fn run(
+        params: &ConnectionParams,
+        query: &str,
+        read_only: bool,
+        cancel: &TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        let query = CancellableQuery {
+            params,
+            query,
+            limit: Some(10),
+            schema: None,
+            read_only,
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            super::super::execute_cancellable(query, cancel),
+        )
+        .await
+        .expect("the query ends")
+    }
+
+    #[tokio::test]
+    async fn a_stopped_query_leaves_a_usable_connection() {
+        let (params, _file) = setup_test_db().await;
+        for read_only in [true, false] {
+            let cancel = TransactionalCancelSignal::new();
+            let (outcome, ()) = tokio::join!(run(&params, SLOW_COUNT, read_only, &cancel), async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                cancel.cancel();
+            });
+            assert!(matches!(outcome, Ok(Cancellable::Stopped)), "{outcome:?}");
+            for _ in 0..6 {
+                super::super::execute_query(
+                    &params,
+                    "INSERT INTO users (name) VALUES ('Carol')",
+                    None,
+                    1,
+                )
+                .await
+                .expect("the pool still takes writes");
+            }
+        }
+    }
+
+    /// `LIMIT 2+1` is run as written, so reading stops at the limit of the
+    /// call while SQLite goes on to the third row, which takes long.
+    #[tokio::test]
+    async fn a_result_does_not_wait_for_the_row_after_the_limit() {
+        let (params, _file) = setup_test_db().await;
+        let query = format!(
+            "SELECT x FROM (SELECT 1 AS x UNION ALL SELECT 2 UNION ALL SELECT ({SLOW_COUNT})) LIMIT 2+1"
+        );
+        for read_only in [true, false] {
+            let query = CancellableQuery {
+                params: &params,
+                query: &query,
+                limit: Some(1),
+                schema: None,
+                read_only,
+            };
+            let cancel = TransactionalCancelSignal::new();
+            let (outcome, ()) = tokio::join!(
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    super::super::execute_cancellable(query, &cancel),
+                ),
+                async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    cancel.cancel();
+                }
+            );
+            let outcome = outcome.expect("neither the limit nor the cancel ended the statement");
+            match outcome.unwrap() {
+                Cancellable::Finished(result) => {
+                    assert_eq!(result.rows, [[serde_json::json!(1)]]);
+                    assert!(result.truncated);
+                }
+                other => panic!("{other:?}"),
+            }
+            super::super::execute_query(
+                &params,
+                "INSERT INTO users (name) VALUES ('Carol')",
+                None,
+                1,
+            )
+            .await
+            .expect("the connection still takes writes");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_query_cancelled_before_it_starts_is_stopped() {
+        let (params, _file) = setup_test_db().await;
+        let cancel = TransactionalCancelSignal::new();
+        cancel.cancel();
+        let outcome = run(&params, "SELECT * FROM missing", true, &cancel).await;
+        assert!(matches!(outcome, Ok(Cancellable::Stopped)), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn a_query_left_alone_returns_its_rows_or_its_error() {
+        let (params, _file) = setup_test_db().await;
+        let cancel = TransactionalCancelSignal::new();
+        let outcome = run(&params, "SELECT name FROM users", true, &cancel).await;
+        match outcome.unwrap() {
+            Cancellable::Finished(result) => assert_eq!(result.rows.len(), 2),
+            other => panic!("{other:?}"),
+        }
+        let error = run(&params, "SELECT * FROM missing", true, &cancel).await;
+        assert!(error.unwrap_err().contains("no such table"));
+
+        // Read-only is enforced by SQLite, not only by who calls this.
+        let write = "INSERT INTO users (name) VALUES ('Dave') RETURNING id";
+        let refused = run(&params, write, true, &cancel).await;
+        assert!(refused.unwrap_err().contains("readonly"));
+    }
 }

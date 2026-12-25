@@ -1,7 +1,7 @@
 use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
 
 use super::{
-    build_paginated_query, build_paginated_query_for, calculate_query_timing,
+    build_count_query, build_paginated_query, build_paginated_query_for, calculate_query_timing,
     calculate_query_timing_from_start, check_explainable_statement,
     check_explainable_statement_for_dialect, decode_blob_wire_format, encode_blob,
     encode_blob_full, full_type_if_distinct, has_unread_row_limit, i64_to_json,
@@ -181,6 +181,271 @@ fn test_returns_result_set_for_hash_comments() {
     use crate::drivers::sql_syntax::SqlSyntax;
     assert!(SqlSyntax::preset(Some(SqlDialect::Mysql)).hash_comments);
     assert!(!SqlSyntax::preset(Some(SqlDialect::Postgres)).hash_comments);
+}
+
+#[test]
+fn test_returns_result_set_for_dml_with_returning() {
+    for q in [
+        "INSERT INTO t (a) VALUES (1) RETURNING id",
+        "insert into t values (1) returning *",
+        "UPDATE t SET a = 1 WHERE id = 2 RETURNING a, id",
+        "DELETE FROM t WHERE id = 1 RETURNING *;",
+        "-- header\nDELETE FROM t RETURNING id",
+        "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE RETURNING t.id",
+        "REPLACE INTO t VALUES (1) RETURNING id",
+        "INSERT INTO t SELECT * FROM s RETURNING\n  id",
+        // The keyword may touch punctuation.
+        "DELETE FROM t RETURNING*",
+        "UPDATE t SET a = 1 RETURNING*;",
+    ] {
+        assert!(returns_result_set(q), "{q}");
+    }
+    for q in [
+        "INSERT INTO t (a) VALUES (1)",
+        "INSERT INTO t (note) VALUES ('RETURNING soon')",
+        "INSERT INTO t (\"returning\") VALUES (1)",
+        "INSERT INTO t SELECT * FROM (SELECT 1 AS returning) s",
+        "UPDATE t SET a = 1",
+        "CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql",
+        // A RETURNING in a comment is not a clause.
+        "UPDATE orders SET status = 'closed' WHERE id = 1 -- RETURNING is not needed here",
+        "UPDATE orders SET status = 'closed' --RETURNING id",
+        "DELETE FROM t /* RETURNING id */ WHERE id = 1",
+        // A longer name that starts with the keyword is not the clause.
+        "UPDATE t SET returning_count = 1",
+        "UPDATE t SET returning$flag = 1",
+        "UPDATE t SET returningé = 1",
+    ] {
+        assert!(!returns_result_set(q), "{q}");
+    }
+    // MySQL/MariaDB: `#` starts a comment, and `--` needs a space after it.
+    assert!(!returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 # RETURNING id",
+        true
+    ));
+    assert!(!returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 -- RETURNING id",
+        true
+    ));
+    assert!(returns_result_set_for(
+        "DELETE FROM t WHERE id = 1 RETURNING id",
+        true
+    ));
+}
+
+#[test]
+fn test_mysql_dml_with_returning_identifier_does_not_fetch_rows() {
+    for query in [
+        "UPDATE metrics SET returning = 7 WHERE id = 1",
+        "UPDATE metrics SET returning=7 WHERE id = 1",
+        "UPDATE metrics SET returning /* column */ = 7 WHERE id = 1",
+        "UPDATE m2 SET x = returning + 1 WHERE id = 1",
+        "UPDATE m2 SET x = returning WHERE id = 1",
+        "UPDATE m2 SET x= /* RHS */ returning WHERE id = 1",
+        "UPDATE m2 SET x = 9 WHERE returning > 0",
+        "DELETE FROM m2 WHERE returning IS NULL",
+        "DELETE FROM m2 WHERE id = 1 AND returning",
+        "DELETE FROM m2 WHERE id+ returning > 0",
+        "DELETE FROM m2 WHERE id = returning;",
+        "DELETE FROM returning WHERE id = 1",
+        "INSERT INTO m2 VALUES (1, 0) ON DUPLICATE KEY UPDATE x = returning",
+        "INSERT INTO m2 SELECT id, returning FROM source",
+        "INSERT INTO m2 SELECT id returning FROM source",
+        "DELETE FROM m2 WHERE source.returning > 0",
+        "DELETE FROM m2 WHERE `source`.returning > 0",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_mariadb_dml_returning_still_fetches_rows() {
+    for query in [
+        "INSERT INTO t (a) VALUES (1) RETURNING id",
+        "INSERT INTO t SET a = 1 RETURNING (id + 1)",
+        "REPLACE INTO t VALUES (1) returning*",
+        "DELETE FROM t WHERE id = 1 RETURNING -id",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_sqlite_brackets_and_positional_parameters() {
+    assert!(!returns_result_set("UPDATE t SET [before RETURNING after] = 1"));
+    assert!(!returns_result_set("UPDATE t SET x = ([before ) RETURNING after])"));
+    assert!(returns_result_set("UPDATE t SET x=?RETURNING x"));
+    assert!(returns_result_set("UPDATE t SET x=?1RETURNING x"));
+}
+
+#[test]
+fn test_returns_result_set_for_parenthesized_queries() {
+    // MySQL needs the parentheses when each UNION branch has its own
+    // ORDER BY / LIMIT. Executed for a row count, these lost their rows.
+    for query in [
+        "(SELECT id FROM t ORDER BY id LIMIT 2) UNION ALL (SELECT id FROM t ORDER BY id DESC LIMIT 1)",
+        "(SELECT id FROM t WHERE id < 2) UNION (SELECT id FROM t WHERE id > 8) ORDER BY id",
+        "(SELECT 1)",
+        "(select 1);",
+        "((SELECT 1))",
+        "( SELECT 1 )",
+        "-- header\n(SELECT 1)",
+        "# header\n(SELECT 1)",
+        "/* header */ (SELECT 1)",
+        "(\n-- header\nSELECT 1)",
+        "( /* a */ ( # b\n SELECT 1))",
+        "(TABLE t) ORDER BY id LIMIT 2",
+        "(VALUES ROW(1, 'a'), ROW(2, 'b'))",
+        "(WITH x AS (SELECT id FROM t) SELECT id FROM x)",
+        "(SELECT id FROM t WHERE id = 3 FOR UPDATE)",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_parenthesized_queries_that_name_into() {
+    // `into` as a name, in a string or in a comment is not the clause.
+    for query in [
+        "(SELECT o.into FROM odd o)",
+        "(SELECT `o`.into FROM odd o)",
+        "(SELECT id FROM lab.into)",
+        "(SELECT @into)",
+        "(SELECT `into` FROM odd)",
+        "(SELECT into_count FROM odd)",
+        "(SELECT 'INTO @t' AS note)",
+        "(SELECT id FROM odd /* INTO @t */)",
+        "(SELECT id FROM odd) -- INTO @t",
+        "(SELECT id FROM odd) # INTO @t",
+    ] {
+        assert!(returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_parenthesized_query_with_into_keeps_its_row_count() {
+    // With INTO the rows go to variables or a file and MySQL answers with a
+    // row count, which only the execute path reports.
+    for query in [
+        "(SELECT total FROM orders WHERE id = 1) INTO @t",
+        "(SELECT total FROM orders WHERE id = 1 INTO @t)",
+        "(SELECT total INTO @t FROM orders WHERE id = 1)",
+        "(SELECT 1 AS n UNION SELECT 3 UNION SELECT 2) ORDER BY n LIMIT 1 OFFSET 1 INTO @t",
+        "(SELECT total FROM orders WHERE id = 1) UNION ALL (SELECT total FROM orders WHERE id = 9) INTO @t",
+        "(SELECT total FROM orders WHERE id = 9) UNION ALL (SELECT total INTO @t FROM orders WHERE id = 1)",
+        "((SELECT total FROM orders WHERE id = 1)) INTO @t",
+        "((SELECT total FROM orders WHERE id = 1 INTO @t))",
+        "(SELECT id, total FROM orders WHERE id = 1) INTO @a, @b",
+        "(SELECT total FROM orders WHERE id = 1)\n  into\t@t",
+        "(SELECT total FROM orders WHERE id = 1)INTO @t",
+        "(SELECT total FROM orders WHERE id = 1) INTO@t",
+        "(SELECT total FROM orders WHERE id = 1) INTO /* v */ @t",
+        "(TABLE totals) INTO @t",
+        "(VALUES ROW(4)) INTO @t",
+        "(SELECT id FROM orders) INTO OUTFILE '/tmp/orders.csv'",
+        "(SELECT id FROM orders) INTO DUMPFILE '/tmp/orders.bin'",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
+fn test_returns_result_set_for_parentheses_that_do_not_open_a_query() {
+    // A parenthesis later in the statement changes nothing.
+    assert!(returns_result_set_for(
+        "SELECT id FROM t UNION ALL (SELECT id FROM t ORDER BY id LIMIT 1)",
+        true
+    ));
+    for query in [
+        "INSERT INTO t (id) VALUES (1)",
+        "INSERT INTO t (SELECT id FROM s)",
+        // Not statements MySQL accepts; they keep the execute path and its error.
+        "(UPDATE t SET a = 1)",
+        "(DELETE FROM t)",
+        "(INSERT INTO t VALUES (1))",
+        "()",
+        "(",
+        "((",
+        "(-- only a comment",
+        "( /* never closed",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+    // SQLite has no parenthesized query statement, so its routing stays as it is.
+    assert!(!returns_result_set("(SELECT 1)"));
+    assert!(!returns_result_set("(VALUES (1))"));
+}
+
+#[test]
+fn test_strip_leading_parentheses_for() {
+    use super::query::strip_leading_parentheses_for;
+
+    assert_eq!(
+        strip_leading_parentheses_for("(SELECT 1)", false),
+        "SELECT 1)"
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("  ( ( SELECT 1 ) )", false),
+        "SELECT 1 ) )"
+    );
+    // Comments and parentheses in any order.
+    assert_eq!(
+        strip_leading_parentheses_for("-- a\n( /* b */ (\n-- c\nSELECT 1))", false),
+        "SELECT 1))"
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("( # note\n SELECT 1)", true),
+        "SELECT 1)"
+    );
+    // Without hash comments a `#` is code, and the peel stops at it.
+    assert_eq!(
+        strip_leading_parentheses_for("( # note\n SELECT 1)", false),
+        "# note\n SELECT 1)"
+    );
+    // Only the parentheses a statement starts with are peeled.
+    assert_eq!(
+        strip_leading_parentheses_for("SELECT (1)", false),
+        "SELECT (1)"
+    );
+    assert_eq!(strip_leading_parentheses_for("()", false), ")");
+    // Nothing but parentheses, or a comment that never ends, leaves nothing.
+    assert_eq!(strip_leading_parentheses_for("", false), "");
+    assert_eq!(strip_leading_parentheses_for("((", false), "");
+    assert_eq!(
+        strip_leading_parentheses_for("(-- only a comment", false),
+        ""
+    );
+    assert_eq!(
+        strip_leading_parentheses_for("( /* never closed", false),
+        ""
+    );
+}
+
+#[test]
+fn test_has_into_clause() {
+    use super::query::has_into_clause;
+
+    // At any depth, and whatever the keyword touches.
+    for statement in [
+        "(SELECT 1) INTO @t",
+        "(SELECT 1 INTO @t)",
+        "((SELECT 1 INTO @t))",
+        "(SELECT 1) UNION ALL (SELECT 2 INTO @t FROM dual)",
+        "(SELECT 1)into@t",
+    ] {
+        assert!(has_into_clause(statement, MYSQL), "{statement}");
+    }
+    // A name, a string and a comment are not the clause.
+    for statement in [
+        "(SELECT 1)",
+        "(SELECT o.into, @into, `into`, into_count FROM odd o)",
+        "(SELECT 'INTO @t') -- INTO @t",
+        "(SELECT 1 /* INTO @t */)",
+        "(SELECT ') INTO @t (' FROM odd)",
+        "((SELECT 1",
+    ] {
+        assert!(!has_into_clause(statement, MYSQL), "{statement}");
+    }
 }
 
 #[test]
@@ -1948,4 +2213,51 @@ fn check_explainable_statement_uses_the_driver_capabilities() {
     // No dialect: every lexer profile, so the strictest reading wins.
     let unknown = DriverCapabilities::default();
     assert!(check_explainable_statement("SELECT 1; DELETE FROM t", &unknown).is_err());
+}
+
+fn count_body(query: &str) -> String {
+    let count = build_count_query(query);
+    let body = count
+        .strip_prefix("SELECT COUNT(*) FROM (")
+        .and_then(|rest| rest.strip_suffix("\n) as count_wrapper"))
+        .expect("count wrapper");
+    body.to_string()
+}
+
+#[test]
+fn build_count_query_keeps_the_closing_paren_out_of_a_trailing_comment() {
+    // A trailing comment stays, but the `)` is on the next line.
+    for query in [
+        "SELECT * FROM orders -- recent first",
+        "SELECT * FROM orders # recent",
+        "SELECT * FROM orders -- note (a)",
+        "SELECT * FROM orders --note",
+        "SELECT * FROM orders /* newest ) */",
+        "WITH recent AS (\n  SELECT * FROM orders -- last week\n)\nSELECT * FROM recent",
+    ] {
+        assert_eq!(count_body(query), query, "{query:?}");
+    }
+}
+
+#[test]
+fn build_count_query_drops_the_trailing_terminator() {
+    assert_eq!(count_body("SELECT 1;"), "SELECT 1");
+    assert_eq!(count_body("  SELECT 1;;\n"), "SELECT 1");
+    assert_eq!(count_body("SELECT 1 ;"), "SELECT 1 ");
+}
+
+#[test]
+fn build_count_query_leaves_quoted_and_nested_text_alone() {
+    // Each one counted before the `)` moved, so only the newline may change.
+    for query in [
+        "SELECT $$a; -- b$$ AS s",
+        "SELECT * FROM t /* a /* b */ ; -- */",
+        "SELECT 'x\\', '; -- ' AS y FROM t",
+    ] {
+        assert_eq!(
+            build_count_query(query),
+            format!("SELECT COUNT(*) FROM ({query}\n) as count_wrapper"),
+            "{query:?}"
+        );
+    }
 }

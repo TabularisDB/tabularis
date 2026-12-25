@@ -12,12 +12,15 @@ import {Connections} from './pages/Connections';
 import {LoadingState} from './components/ui/LoadingState';
 import {LazyConnectionEditorRoute} from './components/ui/LazyConnectionEditorRoute';
 import {ConnectionHealthMonitor} from './components/ConnectionHealthMonitor';
+import {TabTransactionMonitor} from './components/TabTransactionMonitor';
 import {UpdateNotificationModal} from './components/modals/UpdateNotificationModal';
 import {CommunityModal} from './components/modals/CommunityModal';
 import {WhatsNewModal} from './components/modals/WhatsNewModal';
 import {AiApprovalGate} from './components/modals/AiApprovalGate';
 import {PluginInstallConfirmModal} from './components/modals/PluginInstallConfirmModal';
 import {SshAskpassGate} from './components/modals/SshAskpassGate';
+import {TeamShareGate} from './components/modals/TeamShareGate';
+import {IamMfaGate} from './components/modals/IamMfaGate';
 import {BrowserPlatformDialogs} from './components/modals/BrowserPlatformDialogs';
 import {useUpdate} from './hooks/useUpdate';
 import {useChangelog} from './hooks/useChangelog';
@@ -153,6 +156,7 @@ export function App() {
                 <BrowserPlatformDialogs />
                 <BrowserRouter basename={WEB_UI_BASE_PATH}>
                     <ConnectionHealthMonitor />
+                    <TabTransactionMonitor />
                     <PluginRuntimeWarningToasts />
                     <KeybindingsProvider>
                         <PluginSlotProvider>
@@ -253,6 +257,8 @@ export function App() {
 
             <AiApprovalGate />
             <SshAskpassGate />
+            <TeamShareGate />
+            <IamMfaGate />
 
             <PluginInstallConfirmModal
                 key={

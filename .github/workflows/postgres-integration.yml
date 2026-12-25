@@ -39,6 +39,7 @@ jobs:
           # One port for TCP and for the socket file name (.s.PGSQL.54320).
           PGPORT: "54320"
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --volume /tmp/tabularis-pg-socket:/var/run/postgresql
           --health-cmd "pg_isready -U postgres -d testdb"
           --health-interval 5s
@@ -52,16 +53,11 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache cargo registry and build
-        uses: actions/cache@v6
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: ${{ runner.os }}-cargo-postgres-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-postgres-
+          workspaces: src-tauri
+          shared-key: postgres-integration
 
       - name: Install system dependencies
         run: |
@@ -107,6 +103,12 @@ jobs:
         env:
           RUST_TEST_THREADS: "1"
         run: cargo test --test postgres_plugin_delete_impact -- --include-ignored
+
+      - name: Row count and preview through the plugin
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+        run: cargo test --test postgres_plugin_dml_preview -- --include-ignored
 
       - name: Release schema changes at the transaction boundary through the plugin
         working-directory: src-tauri

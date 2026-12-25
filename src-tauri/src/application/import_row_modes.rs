@@ -6,12 +6,13 @@
 //! the key is the table's only unique key (MySQL skips insert each missing row
 //! with `INSERT ... WHERE NOT EXISTS`), `MERGE` for SQL Server. Any other
 //! driver, plugin drivers included, gets an `UPDATE` and an `INSERT ...
-//! WHERE NOT EXISTS` per row. Each batch also starts with a count of its rows
-//! whose key already exists, and runs in one transaction, which gives exact
-//! inserted, updated and skipped counts without relying on affected-row
-//! numbers.
+//! WHERE NOT EXISTS` per row, and so does an import that leaves a required
+//! column out (see [`leaves_required_column_out`]). Each batch also starts
+//! with a count of its rows whose key already exists, and runs in one
+//! transaction, which gives exact inserted, updated and skipped counts without
+//! relying on affected-row numbers.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
@@ -45,13 +46,42 @@ pub enum Strategy {
 /// The strategy for `dialect`. MySQL's `ON DUPLICATE KEY UPDATE` reacts to a
 /// duplicate in any unique key, so it is only used when the import's key is
 /// the table's only one.
-pub fn strategy(dialect: Option<SqlDialect>, key_is_only_unique: bool) -> Strategy {
+///
+/// PostgreSQL, SQLite and MySQL check `NOT NULL` on the proposed row before
+/// they look for a conflict, so with `required_left_out` (see
+/// [`leaves_required_column_out`]) their single statement fails even when every
+/// row exists. The statements per row only insert the rows that are missing.
+pub fn strategy(
+    dialect: Option<SqlDialect>,
+    key_is_only_unique: bool,
+    required_left_out: bool,
+) -> Strategy {
     match dialect {
+        Some(SqlDialect::Postgres | SqlDialect::Sqlite | SqlDialect::Mysql)
+            if required_left_out =>
+        {
+            Strategy::UpdateThenInsert
+        }
         Some(SqlDialect::Postgres | SqlDialect::Sqlite) => Strategy::OnConflict,
         Some(SqlDialect::Mysql) if key_is_only_unique => Strategy::OnDuplicateKey,
         Some(SqlDialect::Mssql) => Strategy::Merge,
         _ => Strategy::UpdateThenInsert,
     }
+}
+
+/// Whether the import leaves out a column that a new row needs a value for:
+/// `NOT NULL`, without a default, and not filled in by the database. A driver
+/// that does not report one of those makes the import write row by row, which
+/// is slower but writes the same rows.
+pub fn leaves_required_column_out(columns: &[String], table_columns: &[TableColumn]) -> bool {
+    table_columns.iter().any(|c| {
+        !c.is_nullable
+            && !c.is_auto_increment
+            && !c.is_generated
+            && c.default_value.is_none()
+            && c.default_sql.is_none()
+            && !columns.contains(&c.name)
+    })
 }
 
 /// The table's unique keys: its primary key, then each unique index that
@@ -131,15 +161,56 @@ fn find_key<'a>(requested: &[String], keys: &'a [Vec<String>]) -> Option<&'a Vec
     matching.next().filter(|_| matching.next().is_none())
 }
 
+/// Whether a column of `data_type` holds integers, so that the database treats
+/// `1` and `01` as one value. Matches the type's name words, so `bigint
+/// unsigned`, `int(11)` and SQLite's `UNSIGNED BIG INT` count while
+/// `interval` or `point` do not.
+pub fn is_integer_type(data_type: &str) -> bool {
+    const INTEGER_TYPES: [&str; 15] = [
+        "int",
+        "integer",
+        "int2",
+        "int4",
+        "int8",
+        "smallint",
+        "bigint",
+        "tinyint",
+        "mediumint",
+        "serial",
+        "serial2",
+        "serial4",
+        "serial8",
+        "smallserial",
+        "bigserial",
+    ];
+    data_type
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| INTEGER_TYPES.contains(&word))
+}
+
+/// A key value as the duplicate check compares it: an integer literal of an
+/// integer column in its canonical form (`01` and `+1` become `1`), anything
+/// else unchanged, for the database to judge.
+pub fn key_value(value: &str, is_integer: bool) -> String {
+    match value.parse::<i128>() {
+        Ok(n) if is_integer => n.to_string(),
+        _ => value.to_string(),
+    }
+}
+
 /// Checks an import in `mode` against the table's unique keys and returns the
 /// positions of the key columns among `columns`. The key has to be one of
 /// `keys`, every key column has to be imported and filled in every row, no two
-/// rows may share a key, and updating needs a column besides the key.
+/// rows may share a key, and updating needs a column besides the key. Key
+/// values of integer columns in `table_columns` are compared as numbers, the
+/// way the database compares them.
 pub fn check(
     mode: RowMode,
     key_columns: &[String],
     columns: &[String],
     keys: &[Vec<String>],
+    table_columns: &[TableColumn],
     rows: &[Vec<Option<String>>],
 ) -> Result<Vec<usize>, String> {
     let Some(table_key) = find_key(key_columns, keys) else {
@@ -175,12 +246,22 @@ pub fn check(
             columns.len()
         ));
     }
-    let mut seen = HashSet::with_capacity(rows.len());
+    let integer_key: Vec<bool> = positions
+        .iter()
+        .map(|&position| {
+            table_columns
+                .iter()
+                .find(|c| c.name == columns[position])
+                .is_some_and(|c| is_integer_type(&c.data_type))
+        })
+        .collect();
+    let mut seen: HashMap<Vec<String>, usize> = HashMap::with_capacity(rows.len());
     for (n, row) in rows.iter().enumerate() {
         let mut key = Vec::with_capacity(positions.len());
-        for (&position, name) in positions.iter().zip(key_columns) {
+        for ((&position, name), &is_integer) in positions.iter().zip(key_columns).zip(&integer_key)
+        {
             match row.get(position) {
-                Some(Some(value)) if !value.is_empty() => key.push(value.as_str()),
+                Some(Some(value)) if !value.is_empty() => key.push(key_value(value, is_integer)),
                 _ => {
                     return Err(format!(
                         "Row {} has no value for the key column '{name}'",
@@ -189,8 +270,12 @@ pub fn check(
                 }
             }
         }
-        if !seen.insert(key) {
-            return Err(format!("Row {} repeats the key of an earlier row", n + 1));
+        if let Some(first) = seen.insert(key, n) {
+            return Err(format!(
+                "Row {} repeats the key of row {}",
+                n + 1,
+                first + 1
+            ));
         }
     }
     Ok(positions)

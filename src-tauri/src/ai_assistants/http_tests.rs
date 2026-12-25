@@ -12,9 +12,9 @@ use std::{
 };
 
 #[derive(Clone)]
-struct FixtureState {
+pub(super) struct FixtureState {
     responses: Arc<Mutex<VecDeque<(StatusCode, Value)>>>,
-    captured: Arc<Mutex<Vec<(String, HeaderMap, Value)>>>,
+    pub(super) captured: Arc<Mutex<Vec<(String, HeaderMap, Value)>>>,
 }
 
 async fn handle(
@@ -33,7 +33,7 @@ async fn handle(
     (status, Json(body))
 }
 
-async fn fixture(
+pub(super) async fn fixture(
     responses: Vec<(StatusCode, Value)>,
 ) -> (
     std::net::SocketAddr,
@@ -331,7 +331,7 @@ impl crate::runtime::secrets::RuntimeSecrets for CacheSecrets {
     }
 }
 
-fn cache_provider(
+pub(super) fn cache_provider(
     runtime: &crate::runtime::RuntimeContext,
     id: &str,
     addr: std::net::SocketAddr,

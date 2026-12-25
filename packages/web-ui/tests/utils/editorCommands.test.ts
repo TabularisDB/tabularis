@@ -10,6 +10,12 @@ const labels = {
     closeTab: 'Close tab',
     aiGenerate: 'AI Assist: Generate SQL',
     aiExplain: 'AI Assist: Explain',
+    toggleBookmark: 'Toggle Bookmark',
+    nextBookmark: 'Go to Next Bookmark',
+    previousBookmark: 'Go to Previous Bookmark',
+    clearBookmarks: 'Clear Bookmarks',
+    expandWildcards: 'Expand SELECT *',
+    insertSemicolons: 'Insert missing semicolons',
 };
 
 const actions = () => ({
@@ -20,6 +26,12 @@ const actions = () => ({
     closeTab: vi.fn(),
     aiGenerate: vi.fn(),
     aiExplain: vi.fn(),
+    toggleBookmark: vi.fn(),
+    nextBookmark: vi.fn(),
+    previousBookmark: vi.fn(),
+    clearBookmarks: vi.fn(),
+    expandWildcards: vi.fn(),
+    insertSemicolons: vi.fn(),
 });
 
 describe('createActiveEditorCommands', () => {
@@ -83,6 +95,84 @@ describe('createActiveEditorCommands', () => {
         });
 
         expect(Object.keys(commands)).toEqual(['closeTab']);
+    });
+
+    it('offers the bookmark commands when the editor has bookmarks, even read-only', () => {
+        const bookmarkKeys = [
+            'toggleBookmark',
+            'nextBookmark',
+            'previousBookmark',
+            'clearBookmarks',
+        ];
+        const create = (hasBookmarks: boolean) =>
+            createActiveEditorCommands({
+                tabType: 'console',
+                hasConnection: true,
+                hasRunnableQuery: true,
+                isReadOnly: true,
+                isLoading: false,
+                canSaveSqlFile: false,
+                statementCount: 1,
+                aiEnabled: false,
+                hasBookmarks,
+                labels,
+                actions: actions(),
+            });
+
+        expect(Object.keys(create(true))).toEqual(['closeTab', ...bookmarkKeys]);
+        expect(create(true).nextBookmark?.label).toBe('Go to Next Bookmark');
+        expect(Object.keys(create(false))).toEqual(['closeTab']);
+    });
+
+    it('leaves the bookmark commands out on a table tab, whose editor is hidden', () => {
+        const commands = createActiveEditorCommands({
+            tabType: 'table',
+            hasConnection: true,
+            hasRunnableQuery: true,
+            isReadOnly: false,
+            isLoading: false,
+            canSaveSqlFile: false,
+            statementCount: 0,
+            aiEnabled: false,
+            hasBookmarks: true,
+            labels,
+            actions: actions(),
+        });
+
+        expect(commands.toggleBookmark).toBeUndefined();
+        expect(commands.nextBookmark).toBeUndefined();
+        expect(commands.clearBookmarks).toBeUndefined();
+    });
+
+    it('offers the SQL actions in an editable console with text', () => {
+        const create = (overrides: {
+            hasSqlActions?: boolean;
+            isReadOnly?: boolean;
+            hasRunnableQuery?: boolean;
+        }) =>
+            createActiveEditorCommands({
+                tabType: 'console',
+                hasConnection: false,
+                hasRunnableQuery: overrides.hasRunnableQuery ?? true,
+                isReadOnly: overrides.isReadOnly ?? false,
+                isLoading: false,
+                canSaveSqlFile: false,
+                statementCount: 1,
+                aiEnabled: false,
+                hasSqlActions: overrides.hasSqlActions ?? true,
+                labels,
+                actions: actions(),
+            });
+
+        expect(Object.keys(create({}))).toEqual([
+            'closeTab',
+            'expandWildcards',
+            'insertSemicolons',
+        ]);
+        expect(create({}).expandWildcards?.label).toBe('Expand SELECT *');
+        expect(Object.keys(create({hasSqlActions: false}))).toEqual(['closeTab']);
+        expect(Object.keys(create({isReadOnly: true}))).toEqual(['closeTab']);
+        expect(Object.keys(create({hasRunnableQuery: false}))).toEqual(['closeTab']);
     });
 
     it('should run table tabs without SQL text but omit console-only commands', () => {

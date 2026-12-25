@@ -22,14 +22,16 @@ pub(super) fn apply_database_override(
         });
     }
 
-    // An empty selection is not an unrestricted allowlist. Compare exact
-    // names: normalization could grant access to a different database.
-    if !params
-        .database
-        .as_vec()
-        .iter()
-        .any(|configured| configured == database)
-    {
+    // An empty selection is the saved form of "All databases", except where the
+    // connection string names the database or there is nothing to select.
+    let selection = params.database.as_vec();
+    let all_databases = selection.is_empty()
+        && !capabilities.no_connection_required
+        && !params.connection_uri_in_keychain.unwrap_or(false)
+        && params.connection_uri.as_deref().unwrap_or("").is_empty();
+
+    // Compare exact names: normalization could grant access to a different database.
+    if !all_databases && !selection.iter().any(|configured| configured == database) {
         return Err(JsonRpcError {
             code: -32602,
             message: "Database is not in the configured database selection for this connection"

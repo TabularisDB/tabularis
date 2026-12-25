@@ -43,6 +43,7 @@ fn column(name: &str, is_pk: bool, is_generated: bool) -> TableColumn {
         is_nullable: !is_pk,
         is_auto_increment: false,
         is_generated,
+        is_invisible: false,
         default_value: None,
         default_sql: None,
         on_update: None,
@@ -665,6 +666,7 @@ mod sqlite_round_trip {
                     tag_ids: None,
                     environment: None,
                     managed: false,
+                    managed_by: None,
                 }
             })
             .collect();

@@ -1200,6 +1200,7 @@ describe('DataGrid touch interactions and row editor', () => {
                             [1, 7],
                             [2, 8],
                         ]}
+                        tableName="posts"
                         foreignKeys={[fk]}
                         onForeignKeyNavigate={navigate}
                     />

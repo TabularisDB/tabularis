@@ -296,8 +296,9 @@ impl DatabaseDriver for FakeTenantDriver {
         _limit: Option<u32>,
         _page: u32,
         _schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
     ) -> Result<(QueryResult, bool), String> {
+        let session_id = session.map(|session| session.id);
         let in_tx = if let Some(sid) = session_id {
             self.active_sessions.lock().unwrap().insert(sid.to_string());
             true
@@ -412,12 +413,13 @@ impl TenantTestHarness {
     async fn start(access_scope: AccessScope) -> Self {
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(temp.path().join("index.html"), "<html>Tabularis</html>").unwrap();
+        let events = WebEventBus::default();
         let runtime = RuntimeContext::new(
             Arc::new(FixedRuntimePaths::new(
                 temp.path().into(),
                 temp.path().into(),
             )),
-            Arc::new(NoopRuntimeEvents),
+            Arc::new(events.clone()),
             Arc::new(MemorySecrets::default()),
         );
         let state = Arc::new(ApplicationState::default());
@@ -443,7 +445,6 @@ impl TenantTestHarness {
         )
         .unwrap();
 
-        let events = WebEventBus::default();
         let (tx, rx) = oneshot::channel();
         let server_task = tokio::spawn(server::serve_with_configuration_and_scope(
             listener,
@@ -906,15 +907,9 @@ async fn two_tenants_isolation_direct_rpc_bypass_and_shared_stores() {
         }
     }
 
-    // Shared workspace stores at Session/Database authorization level fail closed
-    // with 403 tenant_access_denied in M1.
-    for (cmd, payload) in [
-        ("get_saved_queries", json!({})),
-        ("get_query_history", json!({})),
-        ("list_notebooks", json!({})),
-        ("get_ui_state", json!({})),
-        ("get_ai_schema_context", json!({"connectionId": conn_a})),
-    ] {
+    // Unpartitioned database-level AI context continues to fail closed
+    // with 403 tenant_access_denied.
+    for (cmd, payload) in [("get_ai_schema_context", json!({"connectionId": conn_a}))] {
         let (status, body) = harness
             .rpc(
                 &alice_cookie,
@@ -2092,4 +2087,322 @@ async fn another_tenants_grant_change_does_not_perturb_open_transaction_session_
         commit_key, begin_key,
         "another tenant's grant change must not change Alice's query_sessions key"
     );
+}
+
+#[tokio::test]
+async fn tenant_workspace_storage_is_isolated_per_principal_and_enforces_grants() {
+    let driver = FakeTenantDriver::new("fake_tenant_workspace", true);
+    crate::drivers::registry::register_driver(driver.clone()).await;
+
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let conn_a = harness
+        .provision_connection("cust-a", "fake_tenant_workspace", json!("app_prod"))
+        .await;
+    let conn_b = harness
+        .provision_connection("cust-b", "fake_tenant_workspace", json!("billing"))
+        .await;
+
+    // Grant both Alice and Carol (same tenant!) access to conn_a (scoped to app_prod),
+    // and Bob (different tenant) access to conn_b.
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &conn_a, Some(vec!["app_prod"]))
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "carol", &conn_a, Some(vec!["app_prod"]))
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        harness
+            .put_grant("tenant-b", "bob", &conn_b, Some(vec!["billing"]))
+            .await
+            .status(),
+        200
+    );
+
+    let (alice_cookie, alice_csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
+    let (carol_cookie, carol_csrf, _) = harness.sign_in(Some("tenant-a"), "carol").await;
+    let (bob_cookie, bob_csrf, _) = harness.sign_in(Some("tenant-b"), "bob").await;
+
+    // 1. Saved queries: Alice saves on conn_a; Carol (same tenant, same connection) sees [];
+    // Bob (different tenant) gets 403 tenant_access_denied on conn_a.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "save_query",
+            json!({
+                "connectionId": conn_a,
+                "name": "Alice Report",
+                "sql": "SELECT 1",
+                "database": "app_prod"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice save_query: {body}");
+    let saved_id = body["data"]["id"]
+        .as_str()
+        .expect("saved query id")
+        .to_string();
+
+    // Disallowed database on save_query is rejected.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "save_query",
+            json!({
+                "connectionId": conn_a,
+                "name": "Forbidden DB",
+                "sql": "SELECT 2",
+                "database": "reporting"
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "save_query disallowed db: {body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // Cross-tenant connectionId on update_saved_query fails closed in tenant mode.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "update_saved_query",
+            json!({
+                "connectionId": conn_b,
+                "id": saved_id,
+                "name": "Hijack",
+                "sql": "SELECT 99"
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "update_saved_query cross-tenant: {body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_saved_queries",
+            json!({"connectionId": conn_a}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+
+    let (status, body) = harness
+        .rpc(
+            &carol_cookie,
+            &carol_csrf,
+            Some("tenant-a"),
+            "carol",
+            "get_saved_queries",
+            json!({"connectionId": conn_a}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["data"].as_array().unwrap().len(),
+        0,
+        "Carol must not see Alice's saved queries even on a shared connection"
+    );
+
+    let (status, body) = harness
+        .rpc(
+            &bob_cookie,
+            &bob_csrf,
+            Some("tenant-b"),
+            "bob",
+            "get_saved_queries",
+            json!({"connectionId": conn_a}),
+        )
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // 2. Query history: isolated per principal and grant-checked.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "add_query_history_entry",
+            json!({
+                "connectionId": conn_a,
+                "sql": "SELECT * FROM users",
+                "executedAt": "2026-12-18T00:00:00Z",
+                "status": "success",
+                "database": "app_prod"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice add_query_history_entry: {body}");
+
+    let (status, body) = harness
+        .rpc(
+            &carol_cookie,
+            &carol_csrf,
+            Some("tenant-a"),
+            "carol",
+            "get_query_history",
+            json!({"connectionId": conn_a}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["entries"].as_array().unwrap().len(), 0);
+
+    // 3. Notebooks: isolated per principal and grant-checked.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "create_notebook",
+            json!({
+                "connectionId": conn_a,
+                "notebookId": "nb-1",
+                "content": "{\"title\":\"Alice NB\",\"cells\":[]}"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice create_notebook: {body}");
+
+    let (status, body) = harness
+        .rpc(
+            &carol_cookie,
+            &carol_csrf,
+            Some("tenant-a"),
+            "carol",
+            "list_notebooks",
+            json!({"connectionId": conn_a}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"].as_array().unwrap().len(), 0);
+
+    let (status, body) = harness
+        .rpc(
+            &bob_cookie,
+            &bob_csrf,
+            Some("tenant-b"),
+            "bob",
+            "list_notebooks",
+            json!({"connectionId": conn_a}),
+        )
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // 4. UI state: isolated per principal + ui-state://changed scoped to caller session.
+    let mut alice_ws = harness.connect_ws(&alice_cookie, "tenant-a", "alice").await;
+    let mut bob_ws = harness.connect_ws(&bob_cookie, "tenant-b", "bob").await;
+    let sub = tokio_tungstenite::tungstenite::Message::Text(
+        json!({"type": "subscribe", "events": ["ui-state://changed"]}).to_string(),
+    );
+    futures::SinkExt::send(&mut alice_ws, sub.clone())
+        .await
+        .unwrap();
+    futures::SinkExt::send(&mut bob_ws, sub).await.unwrap();
+    // Consume the initial subscribed acknowledgements before triggering set_ui_state.
+    let _ = tokio::time::timeout(Duration::from_secs(2), alice_ws.next())
+        .await
+        .expect("alice subscribe ack");
+    let _ = tokio::time::timeout(Duration::from_secs(2), bob_ws.next())
+        .await
+        .expect("bob subscribe ack");
+
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "set_ui_state",
+            json!({"key": "tabularis_sidebar_width", "value": 320}),
+        )
+        .await;
+    assert_eq!(status, 200, "alice set_ui_state: {body}");
+
+    // Alice receives her own ui-state://changed event; Bob must not.
+    let alice_event = tokio::time::timeout(Duration::from_secs(2), alice_ws.next())
+        .await
+        .expect("alice should receive ui-state://changed")
+        .expect("ws frame")
+        .expect("ws ok");
+    assert!(
+        alice_event.to_string().contains("ui-state://changed"),
+        "unexpected event: {alice_event}"
+    );
+    let bob_recv = tokio::time::timeout(Duration::from_millis(200), bob_ws.next()).await;
+    assert!(
+        bob_recv.is_err(),
+        "Bob must NOT receive Alice's ui-state://changed event: {bob_recv:?}"
+    );
+
+    let (status, body) = harness
+        .rpc(
+            &carol_cookie,
+            &carol_csrf,
+            Some("tenant-a"),
+            "carol",
+            "get_ui_state",
+            json!({"keys": ["tabularis_sidebar_width"]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body["data"].get("tabularis_sidebar_width").is_none(),
+        "Carol must not see Alice's UI state: {body}"
+    );
+
+    // 5. Revoking Alice's grant for conn_a immediately blocks workspace commands on conn_a,
+    // while Carol's grant on conn_a continues working.
+    assert_eq!(
+        harness
+            .delete_grant("tenant-a", "alice", &conn_a)
+            .await
+            .status(),
+        204
+    );
+    for cmd in ["get_saved_queries", "get_query_history", "list_notebooks"] {
+        let (status, body) = harness
+            .rpc(
+                &alice_cookie,
+                &alice_csrf,
+                Some("tenant-a"),
+                "alice",
+                cmd,
+                json!({"connectionId": conn_a}),
+            )
+            .await;
+        assert_eq!(status, 403, "revoked {cmd}: {body}");
+        assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+    }
+    let (status, body) = harness
+        .rpc(
+            &carol_cookie,
+            &carol_csrf,
+            Some("tenant-a"),
+            "carol",
+            "list_notebooks",
+            json!({"connectionId": conn_a}),
+        )
+        .await;
+    assert_eq!(status, 200, "Carol unaffected after Alice revoked: {body}");
 }

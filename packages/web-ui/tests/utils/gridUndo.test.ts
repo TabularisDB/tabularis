@@ -396,5 +396,63 @@ describe('gridUndo', () => {
             expect(undone!.pendingChanges).toBeUndefined();
             expect(canUndoGrid(undone!.history)).toBe(false);
         });
+
+        it('preserves and restores pendingOriginalValues across undo, redo, and rollback transitions', () => {
+            const orig1 = {[pkKey1]: {name: 'Alice'}};
+            const origMulti = {
+                [pkKey1]: {name: 'Alice'},
+                '{"id":2}': {role: 'viewer'},
+            };
+
+            let h = createGridHistory();
+            h = recordGridEdit(
+                h,
+                {pendingChanges: state0, pendingOriginalValues: undefined},
+                {pendingChanges: state1, pendingOriginalValues: orig1},
+                1000,
+                {coalesce: false},
+            );
+            h = recordGridEdit(
+                h,
+                {pendingChanges: state1, pendingOriginalValues: orig1},
+                {pendingChanges: stateMulti, pendingOriginalValues: origMulti},
+                2000,
+                {coalesce: false},
+            );
+            // Rollback everything clears both changes and originals.
+            h = recordGridEdit(
+                h,
+                {pendingChanges: stateMulti, pendingOriginalValues: origMulti},
+                undefined,
+                3000,
+                {coalesce: false},
+            );
+
+            // Undo rollback: both changes and captured originals must come back.
+            const undoRollback = undoGridEdit(h, undefined);
+            expect(undoRollback!.pendingChanges).toEqual(stateMulti);
+            expect(undoRollback!.pendingOriginalValues).toEqual(origMulti);
+
+            // Undo row 2 edit: only row 1's change and original remain.
+            const undoRow2 = undoGridEdit(undoRollback!.history, {
+                pendingChanges: undoRollback!.pendingChanges,
+                pendingOriginalValues: undoRollback!.pendingOriginalValues,
+            });
+            expect(undoRow2!.pendingChanges).toEqual(state1);
+            expect(undoRow2!.pendingOriginalValues).toEqual(orig1);
+
+            // Undo initial edit: cached original must be cleared so subsequent edits rebase cleanly.
+            const undoInitial = undoGridEdit(undoRow2!.history, {
+                pendingChanges: undoRow2!.pendingChanges,
+                pendingOriginalValues: undoRow2!.pendingOriginalValues,
+            });
+            expect(undoInitial!.pendingChanges).toBeUndefined();
+            expect(undoInitial!.pendingOriginalValues).toBeUndefined();
+
+            // Redo restores both edited value and original value.
+            const redo1 = redoGridEdit(undoInitial!.history, undefined);
+            expect(redo1!.pendingChanges).toEqual(state1);
+            expect(redo1!.pendingOriginalValues).toEqual(orig1);
+        });
     });
 });

@@ -155,6 +155,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
 | `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
+| `server_session_cancel` | bool | `true` if the driver supports cancelling a running query on another session without terminating it (`cancel_server_session`). Also accepted as camelCase `serverSessionCancel`. Defaults to `true` when `server_sessions` is enabled; set to `false` for engines that only support full session termination (e.g., SQL Server `KILL`) so the UI hides query-only cancellation while keeping termination available. |
 | `server_session_blocking_chains` | bool | `true` if the driver supports reporting session-to-session lock wait relationships via `list_server_session_waits` so the Sessions view can trace blocking chains. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
@@ -176,7 +177,8 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `alter_primary_key` | bool | `true` if the database supports altering primary keys after table creation. |
 | `manage_tables` | bool | `true` to enable table and column management UI (Create Table, Add/Modify/Drop Column, Drop Table). Does not control index or FK operations. Defaults to `true`. |
 | `readonly` | bool | When `true`, the driver is read-only: all data modification operations (INSERT, UPDATE, DELETE) are disabled in the UI. The add/delete row buttons, inline cell editing, and context menu edit actions are hidden. Table and column management is also hidden regardless of `manage_tables`. Defaults to `false`. |
-| `read_only_queries` | bool | Implements the optional database-enforced `execute_read_only_query` RPC, allowing users to enable read-only mode per connection. Defaults to `false`. See [Optional protected read-only queries](#optional-protected-read-only-queries). |
+| `read_only_queries` | bool | Implements the optional database-enforced `execute_read_only_query` RPC, allowing users to enable read-only mode per connection. The row count and preview in the MCP approval dialog also need it, together with `sql_dialect: "postgres"`: they read the table before anyone has approved the write. Defaults to `false`. See [Optional protected read-only queries](#optional-protected-read-only-queries). |
+| `manual_commit` | bool | Supports the editor's Manual commit mode: a tab's statements share one transaction until Commit or Rollback. Requires `commit_session`, `rollback_session` and `get_session_state`. Defaults to `false`: the editor stays in auto-commit. See [Manual Commit](#manual-commit-optional). |
 | `table_copy` | bool | Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so the host can copy a table row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to `false`. See [Table copy](#table-copy-optional). |
 | `table_export` | bool | Offers **Export table to SQL...** on table nodes. Defaults to `true`; set `false` for non-SQL plugins. See [Table Export and Import](#table-export-and-import). |
 | `table_import` | bool | Offers **Import table from SQL...** on database and schema nodes. Defaults to `true`; set `false` for non-SQL plugins. Always off when `readonly` is `true`. |
@@ -184,6 +186,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `unix_socket` | bool | `true` if the driver supports connecting through a local Unix socket file instead of TCP host:port. When enabled, the connection form allows toggling between Host/Port and Socket Path. When connecting over a local socket, the plugin receives the socket path in `unix_socket_path` in `ConnectionParams` (and `host`/`port` are omitted or bypassed). Over an SSH tunnel, the SSH server forwards the connection to the socket path, and the plugin receives an established local TCP forward port without seeing `unix_socket_path`. Defaults to `false`. |
 | `supports_ssl` | bool | `true` to show the SSL/TLS configuration tab (mode + CA/client cert/key) in the connection modal. The values are forwarded to the plugin as `ssl_mode`, `ssl_ca`, `ssl_cert`, and `ssl_key` in `ConnectionParams`. Network drivers only. Also accepted as camelCase `supportsSsl`. Defaults to `false`. |
 | `query_timeout` | bool | `true` when the driver honours `query_timeout_secs` — stops a statement on the server once the limit passes. Shows the query-timeout field in the connection modal. Built-in PostgreSQL, MySQL and SQLite set this; plugins that can cancel a running statement should opt in. Defaults to `false`. |
+| `optimistic_concurrency` | bool | `true` when the driver checks optional `expected_values` in `update_record` and returns `0` affected rows if any checked column changed or the row was deleted on the server. Built-in PostgreSQL, MySQL and SQLite set this. Plugins that omit it default to `false` and get a best-effort SQL preflight check when using a generic SQL dialect, or `0`-row conflict reporting otherwise. |
 | `socks5_proxy` | bool | `true` when the driver sends every database connection through the SOCKS5 proxy the host passes in `socks5_proxy_host` / `socks5_proxy_port` (and `socks5_proxy_username` / `socks5_proxy_password` when set). With SSH enabled, the host then opens a dynamic forward instead of rewriting `host` / `port`, so a connection that names several endpoints (an SRV seedlist, a replica set) reaches all of them. Also accepted as camelCase `socks5Proxy`. Defaults to `false`. See [SSH Tunnels through a SOCKS5 Proxy](#ssh-tunnels-through-a-socks5-proxy). |
 
 For drivers with several URL forms, declare the single example as the placeholder and add selectable presets:
@@ -1134,6 +1137,7 @@ When a call exceeds the configured plugin call timeout, or its awaiting task is 
 - **Do not reply.** A notification has no response; writing one would put an unexpected line on `stdout`.
 - **Ignore unknown ids** (already finished, already cancelled, or not cancellable). A late or duplicate cancel must never be treated as an error.
 - **Keep reading `stdin` while a request runs.** A plugin that processes requests strictly one at a time only sees the cancel after the long call has finished.
+- An MCP client can run a read in the background and cancel it. That sends this notification too. Such a call has no default timeout: only one configured for the plugin applies, and the host cancels it after 30 minutes. Since a cancel is never answered, the client is told that it was requested but not confirmed.
 - Disabling the timeout (`0`) disables automatic deadline cancellation; explicit caller cancellation still sends the notification. Calls abandoned before dispatch are not sent to the plugin.
 
 ### Session State Refresh (Optional)
@@ -1141,6 +1145,45 @@ When a call exceeds the configured plugin call timeout, or its awaiting task is 
 Session-aware drivers can implement `get_session_state` with params `{ "session_id": "..." }` and result `{ "in_transaction": true }` (or `false`). Report the actual retained session state after earlier requests have settled; an unknown or released session reports `false`. This RPC must not create a new transaction or execute the original query again.
 
 The host uses this read-only probe after a failed or cancelled query/batch, because the abandoned response may have carried a transaction-state change. It waits at most five seconds. Return JSON-RPC `-32601` when unsupported. Unsupported, failed or malformed probes retain the last cached state, if any; an unavailable probe does not prove that a transaction closed. Cancellation may preserve or abort a transaction depending on the driver, so the host does not infer the state solely from cancellation.
+
+### Manual Commit (Optional)
+
+In Manual commit, an editor tab works like a JDBC connection after `setAutoCommit(false)`: its statements accumulate in one transaction until the user clicks **Commit** or **Rollback**. The host never sends `BEGIN`, `COMMIT` or `ROLLBACK` itself. It tells the driver the mode and asks it to end the transaction, so each driver uses its own mechanism (`BEGIN`, turning autocommit off, an Oracle-style implicit start).
+
+Declare `capabilities.manual_commit: true` only if the plugin keeps these promises:
+
+1. In a run with `manual_commit`, every statement runs in one transaction on the session's own connection, from the tab's first statement until the transaction ends. An `UPDATE` and a later `SELECT` in the same tab see the same uncommitted data.
+2. `rollback_session` undoes everything since the transaction started, and `commit_session` makes it permanent.
+3. `in_transaction` is the real state after every run. When the transaction ends any other way (a typed `COMMIT`, an implicit commit such as DDL on MySQL, an error after which the driver rolled it back, a lost connection), the next response and `get_session_state` report `false`. A failed transaction block the session still holds (PostgreSQL after an error, until `ROLLBACK`) reports `true`, because it still has to be ended. Report the server's state where the protocol gives it, not only what the statement keywords suggest.
+
+Without the capability the host never sends `manual_commit` and refuses Manual commit runs, so the editor stays in auto-commit, production connections included. A read-only connection never runs in Manual commit.
+
+**Runs.** `execute_query` and `execute_query_batch` carry `"manual_commit": true` next to `session_id` for a tab in Manual commit. Auto-commit requests do not carry the field, so they are unchanged. When no transaction is open on the session, start one before the first statement and keep the connection pinned to the session. A run whose first statement opens a transaction itself (`BEGIN ISOLATION LEVEL SERIALIZABLE`) may start it that way. After a `COMMIT` or `ROLLBACK` typed by the user, the session has no transaction, and the next statement starts a new one.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "execute_query",
+  "params": {
+    "params": {"driver": "example", "database": "shop"},
+    "query": "UPDATE customer SET active = false WHERE id = 42",
+    "limit": 100,
+    "page": 1,
+    "schema": null,
+    "session_id": "<session key>",
+    "manual_commit": true
+  }
+}
+```
+
+Answer with the session-aware shape: `{ "result": QueryResult, "in_transaction": true }`, or `{ "results": [...], "in_transaction": true }` for a batch.
+
+**Ending the transaction.** `commit_session` and `rollback_session` take `{ "session_id": "..." }`, end the session's transaction, release its connection and return `{ "in_transaction": false }`. A session with no transaction has nothing to end: return the same result. On failure, return a JSON-RPC error; the host then asks `get_session_state`, because a failed commit may have ended the transaction (PostgreSQL rolls it back) or left it open. `release_session` is unchanged: the host calls it when a tab closes, and it rolls back and releases without reporting errors.
+
+**Order.** Handle the calls of one session in the order you receive them, even if several workers serve requests. The host sends `release_session` or `rollback_session` only after the runs it is still waiting for, but a run whose request it abandoned (a timeout) may still be queued in the plugin: if the release ran first, that run would pin a transaction nobody ends.
+
+**Idle transactions.** The host rolls back a Manual commit transaction left without a run for 30 minutes, through `rollback_session`, and tells the user. A driver's own idle sweep may stay as a backstop.
 
 ---
 
@@ -1239,7 +1282,7 @@ Get column information for a table.
 >
 > **Type precision/length fields:** `character_maximum_length`, `numeric_precision`, and `numeric_scale` are optional additive fields (same backward-compatibility rules as `comment`). When present, Tabularis preserves them in generated `CREATE TABLE` DDL — e.g. `numeric(10,2)` or `varchar(50)` instead of the bare type name — and the host may surface them in the column inspector. Omit them or return `null` for types that have no such modifier.
 >
-> **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`; keep the base type name in `data_type`, since value handling, editing and DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
+> **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`, and for a driver with the `mysql` SQL dialect, Generate SQL → Create Table writes it as the column type. Keep the base type name in `data_type`, since value handling, editing and other DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
 >
 > **Defaults for the column editor:** `default_sql` and `on_update` are optional additive fields (same backward-compatibility rules as `comment`). `default_sql` is the column default as SQL that can follow `DEFAULT` unchanged (`'new'`, `CURRENT_TIMESTAMP`, `(uuid())`), and `on_update` is the column's `ON UPDATE` expression. When `default_sql` is present, the Modify Column dialog starts with it as the default and sends it back in both `old_column.default_value` and `new_column.default_value`, so a rename keeps the default; `on_update` is passed through as `ColumnDefinition.on_update`. Without `default_sql` the default field starts empty, as before. `default_value` keeps whatever the server reports.
 >
@@ -1662,7 +1705,22 @@ Execute a SQL query and return results.
 | `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
 | `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
 
-If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
+If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins; the host decides what is editable. It only does so for a result whose columns come from more than one table instance (two tables, or the same table under two aliases): a result whose reported origins all name one table instance, such as `SELECT o.id, o.total FROM orders o JOIN customers c ...`, stays read-only with no lock icons, because the join can repeat or drop that table's rows. For such a multi-table result it:
+
+- fetches the structure of each reported table with `get_columns`, and keeps a column read-only unless it is a real, non-generated column of that table;
+- edits a column only when the table's full primary key is also in the result; primary keys themselves stay read-only;
+- keeps views, CTEs and derived tables, `UNION`/`INTERSECT`/`EXCEPT` results, and tables outside the query's schema read-only (MySQL reports a CTE as its base table with the CTE name as `table_alias`, so the host checks the statement as well);
+- treats a table that appears twice in the query as ambiguous, and keeps its columns read-only, unless the driver reports `table_alias` for it;
+- keeps a cell read-only in a row where its table's primary key is `NULL` (a `LEFT JOIN` without a match);
+- writes through the normal `update_record` RPC, one call per table row and column (with `expected_values` when the driver declares `optimistic_concurrency`, as for a single table), and never inserts or deletes rows in such a result.
+
+Locked columns show a lock icon in the result header with the reason.
+
+The same origins drive the foreign key actions of a result with no single table (a JOIN, aliased or grouped columns, including read-only connections): a column read straight from a table column with a single-column foreign key gets the link icon, "Preview related record" and "Open referenced row", using `get_foreign_keys` of that table. This needs a single `SELECT`: a subquery, a CTE or `UNION`/`INTERSECT`/`EXCEPT` turns it off, and a column counts only when the statement lists its table under the reported `table_alias` (or by name, without one), because MySQL reports a subquery, CTE or view column by its base table even after a rename.
+
+A table listed only after `STRAIGHT_JOIN` or an opening parenthesis (`FROM (orders o JOIN users u ON ...)`) gets no link, and neither does a column whose name another result column also has, because the grid finds a column's key by its name.
+
+Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 
@@ -1883,6 +1941,8 @@ Update a single field in a row.
   "new_val": "Robert"
 }
 ```
+
+When the plugin declares `capabilities.optimistic_concurrency: true`, the host also passes an optional `"expected_values": { "name": "Bob" }` map containing the original loaded values of comparable edited columns. The driver should restrict the update with those expected values (using `IS NULL` for `null`) and return `0` affected rows when no row matched.
 
 **Result:** Number of affected rows (e.g. `1`), or an error.
 
@@ -2701,6 +2761,21 @@ The legacy path — a pull request adding an entry to `plugins/registry.json` (f
 > **Note:** `min_tabularis_version` is specified per-release inside the `releases[]` array,
 > not at the root plugin level. This allows older Tabularis installs to install an older
 > compatible release even when a newer release requires a higher app version.
+
+### AI assistant of a cloud service
+
+If the service behind your driver has an AI gateway, declare `ai_assistant` in the
+manifest and Tabularis lists it in **Settings → AI** next to the other providers.
+It is installed, disabled and removed together with the driver. The user picks one
+of your plugin's saved connections, and the host reads the API key and the URL from
+its secrets, so nothing is typed twice. A plugin UI can preselect the connection by
+saving its id in the `ai_connection_id` plugin setting.
+
+The optional `response_method` names an extension method that turns a raw model
+reply into text. The host calls it with scope `ai-response` and neither connection
+parameters nor credentials. See
+[Assistants inside a driver plugin](./ai-assistants/README.md#assistants-inside-a-driver-plugin)
+for the contract.
 
 ### Connection-bound editor workspaces
 

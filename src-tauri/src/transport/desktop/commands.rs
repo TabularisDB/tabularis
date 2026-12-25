@@ -123,6 +123,7 @@ pub async fn save_connection<R: Runtime>(
 pub async fn update_connection<R: Runtime>(
     app: AppHandle<R>,
     id: String,
+    expected_connection: Option<serde_json::Value>,
     name: String,
     params: ConnectionParams,
     plugin_secret_changes: Option<crate::plugin_secrets::PluginSecretChanges>,
@@ -133,6 +134,7 @@ pub async fn update_connection<R: Runtime>(
         &app,
         crate::application::connections::ConnectionCommand::UpdateConnection {
             id,
+            expected_connection,
             name,
             params,
             plugin_secret_changes,
@@ -192,6 +194,11 @@ pub async fn open_saved_connection<R: Runtime>(
         crate::application::connections::ConnectionCommand::OpenSavedConnection { connection_id },
     )
     .await
+}
+
+#[tauri::command]
+pub fn respond_iam_mfa_prompt(id: u64, code: Option<String>) -> Result<(), String> {
+    crate::rds_iam_auth::respond_mfa_prompt(id, code)
 }
 
 #[tauri::command]
@@ -550,8 +557,9 @@ fn lookup_saved_connection<R: Runtime>(
         }
         crate::connection_cache::CacheLookup::Cold => {
             let path = get_config_path(app)?;
+            let generation = persistence::file_generation(&path);
             let conn_file = persistence::load_connections_file(&path).unwrap_or_default();
-            conn_cache.populate(&conn_file.connections);
+            conn_cache.populate_from(&conn_file.connections, &path, generation);
             conn_file
                 .connections
                 .into_iter()
@@ -576,6 +584,17 @@ pub fn find_connection_metadata_by_id<R: Runtime>(
     id: &str,
 ) -> Result<SavedConnection, String> {
     let mut conn = lookup_saved_connection(app, id)?;
+
+    // A managed connection gets its credentials from its source, never from
+    // the keychain. While the source is unavailable (a locked team share) this
+    // fails on purpose: falling back to anything else would defeat it.
+    if conn.is_managed() {
+        crate::managed::resolve_connection_secrets(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &mut conn,
+        )?;
+        return Ok(conn);
+    }
 
     let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
     restore_runtime_connection_uri(&cache, &conn.id, &mut conn.params)?;
@@ -643,6 +662,19 @@ pub fn find_connection_by_id<R: Runtime>(
     }
     let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
     crate::plugin_secrets::hydrate_connection(&cache, &mut conn);
+    let runtime = app.state::<crate::runtime::RuntimeContext>();
+    let conn_name = conn.name.clone();
+    // Apply (and silently refresh when expired) the active in-memory RDS IAM
+    // session token. Non-interactive (`allow_mfa_prompt = false`) so desktop
+    // health-check pings never pop up an unsolicited MFA dialog.
+    let _ = crate::rds_iam_auth::apply_active_session_token(
+        &runtime,
+        None,
+        id,
+        &conn_name,
+        &mut conn.params,
+        false,
+    );
     Ok(conn)
 }
 
@@ -1028,6 +1060,7 @@ async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
                             allow_passphrase_prompt: None,
                             save_in_keychain: conn.params.save_in_keychain,
                             jump_host_id: None,
+                            managed_by: None,
                         };
 
                         ssh_connections.push(new_ssh_conn);
@@ -1050,9 +1083,11 @@ async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
             migrated_connections.push(conn);
         }
 
-        // Save migrated SSH connections
-        let ssh_json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
-        persistence::write_private_file(&ssh_path, ssh_json)?;
+        // Save migrated SSH connections through the managed-aware writer, so a
+        // shared profile already in the file keeps its secrets out of it.
+        crate::application::tunnels::with_ssh_profiles_exclusive(|| {
+            persistence::write_ssh_connections_file(&ssh_path, &ssh_connections)
+        })?;
 
         // Save migrated connections using new format (preserving groups)
         conn_file.connections = migrated_connections;
@@ -1182,6 +1217,19 @@ pub async fn test_ssh_connection<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn list_docker_containers<R: Runtime>(
+    app: AppHandle<R>,
+    ssh: Option<SshTestParams>,
+) -> Result<Vec<crate::ssh_docker::DockerContainerInfo>, String> {
+    crate::application::tunnels::list_docker_containers(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        ssh,
+        None,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_k8s_connections<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Vec<K8sConnection>, String> {
@@ -1242,6 +1290,7 @@ pub async fn test_k8s_connection_cmd<R: Runtime>(
     namespace: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
@@ -1250,6 +1299,7 @@ pub async fn test_k8s_connection_cmd<R: Runtime>(
             context,
             namespace,
             options,
+            ssh,
         },
     )
     .await
@@ -1260,11 +1310,12 @@ pub async fn get_k8s_contexts_cmd<R: Runtime>(
     app: AppHandle<R>,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
         &app,
-        crate::application::tunnels::TunnelCommand::GetK8sContexts { options },
+        crate::application::tunnels::TunnelCommand::GetK8sContexts { options, ssh },
     )
     .await
 }
@@ -1275,11 +1326,16 @@ pub async fn get_k8s_namespaces_cmd<R: Runtime>(
     context: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
         &app,
-        crate::application::tunnels::TunnelCommand::GetK8sNamespaces { context, options },
+        crate::application::tunnels::TunnelCommand::GetK8sNamespaces {
+            context,
+            options,
+            ssh,
+        },
     )
     .await
 }
@@ -1292,6 +1348,7 @@ pub async fn get_k8s_resources_cmd<R: Runtime>(
     resource_type: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
@@ -1301,6 +1358,7 @@ pub async fn get_k8s_resources_cmd<R: Runtime>(
             namespace,
             resource_type,
             options,
+            ssh,
         },
     )
     .await
@@ -1315,6 +1373,7 @@ pub async fn get_k8s_resource_ports_cmd<R: Runtime>(
     resource_name: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 ) -> Result<serde_json::Value, String> {
     let options = crate::k8s_tunnel::K8sCommandOptions::new(kubectl_path, kubeconfig_path);
     execute_tunnel_command(
@@ -1325,6 +1384,7 @@ pub async fn get_k8s_resource_ports_cmd<R: Runtime>(
             resource_type,
             resource_name,
             options,
+            ssh,
         },
     )
     .await
@@ -1501,6 +1561,7 @@ pub async fn delete_record<R: Runtime>(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn update_record<R: Runtime>(
     window: Window<R>,
@@ -1510,6 +1571,7 @@ pub async fn update_record<R: Runtime>(
     pk_map: std::collections::HashMap<String, serde_json::Value>,
     col_name: String,
     new_val: serde_json::Value,
+    expected_values: Option<std::collections::HashMap<String, serde_json::Value>>,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
@@ -1522,6 +1584,7 @@ pub async fn update_record<R: Runtime>(
             pk_map,
             col_name,
             new_val,
+            expected_values,
             schema,
             database,
         )
@@ -1691,9 +1754,11 @@ pub async fn execute_query<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
     session_id: Option<String>,
+    manual_commit: Option<bool>,
+    read_only: Option<bool>,
 ) -> Result<QueryResult, String> {
     in_caller_window(&window, async move {
-        crate::application::queries::execute_query(
+        crate::application::queries::run_single_query(
             &app.state::<crate::runtime::RuntimeContext>(),
             &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
             &state,
@@ -1705,6 +1770,8 @@ pub async fn execute_query<R: Runtime>(
             page,
             schema,
             session_id,
+            manual_commit.unwrap_or(false),
+            read_only.unwrap_or(false),
             database,
         )
         .await
@@ -1756,6 +1823,52 @@ pub async fn release_query_session<R: Runtime>(
     .await
 }
 
+/// The open transactions of the editor tabs on a connection, so the editor
+/// can check them before a tab closes or after it lost track of the
+/// `session-transaction-state` events.
+#[tauri::command]
+pub fn get_open_transactions(
+    connection_id: String,
+) -> Vec<crate::application::query_sessions::OpenTransaction> {
+    crate::application::query_sessions::open_transactions(None, &connection_id)
+}
+
+/// Commits the transaction an editor tab holds in Manual commit mode.
+#[tauri::command]
+pub async fn commit_query_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::query_sessions::end_transaction(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        &session_id,
+        crate::application::query_sessions::TransactionEnd::Commit,
+        Default::default(),
+    )
+    .await
+}
+
+/// Rolls back the transaction an editor tab holds in Manual commit mode.
+#[tauri::command]
+pub async fn rollback_query_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::query_sessions::end_transaction(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        &session_id,
+        crate::application::query_sessions::TransactionEnd::Rollback,
+        Default::default(),
+    )
+    .await
+}
+
 /// Runs a sequence of statements that share a single physical database
 /// connection. Use this — not multiple parallel `execute_query` calls —
 /// whenever statements depend on connection-local session state
@@ -1781,6 +1894,7 @@ pub async fn execute_query_batch<R: Runtime>(
     database: Option<String>,
     batch_id: Option<String>,
     session_id: Option<String>,
+    manual_commit: Option<bool>,
 ) -> Result<Vec<BatchStatementResult>, String> {
     in_caller_window(&window, async move {
         crate::application::queries::execute_query_batch(
@@ -1795,6 +1909,7 @@ pub async fn execute_query_batch<R: Runtime>(
             page,
             schema,
             session_id,
+            manual_commit.unwrap_or(false),
             batch_id,
             database,
         )

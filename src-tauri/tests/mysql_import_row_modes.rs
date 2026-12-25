@@ -82,7 +82,20 @@ async fn import(
     mode: RowMode,
     rows: &[[&str; 2]],
 ) -> Result<usize, String> {
-    let columns = vec!["`id`".to_string(), "`name`".to_string()];
+    let strategy = strategy(Some(SqlDialect::Mysql), true, false);
+    assert_eq!(strategy, Strategy::OnDuplicateKey);
+    import_columns(params, mode, strategy, ["`id`", "`name`"], rows).await
+}
+
+/// [`import`] into `columns`, the first being the key.
+async fn import_columns(
+    params: &ConnectionParams,
+    mode: RowMode,
+    strategy: Strategy,
+    columns: [&str; 2],
+    rows: &[[&str; 2]],
+) -> Result<usize, String> {
+    let columns = columns.map(String::from).to_vec();
     let rows: Vec<Vec<String>> = rows
         .iter()
         .map(|r| r.iter().map(|v| v.to_string()).collect())
@@ -93,8 +106,6 @@ async fn import(
         key: &[0],
         rows: &rows,
     };
-    let strategy = strategy(Some(SqlDialect::Mysql), true);
-    assert_eq!(strategy, Strategy::OnDuplicateKey);
     let mut statements = vec![count_existing(&batch)];
     statements.extend(write_statements(
         mode,
@@ -251,4 +262,63 @@ async fn update_refuses_a_table_without_transactions_before_writing() {
         "unexpected error: {error}"
     );
     assert_eq!(items, vec!["1=a", "2=b"]);
+}
+
+/// `name` is NOT NULL without a default and the import leaves it out: rows
+/// that exist are still updated or skipped, and only a new row fails (#1916).
+/// MariaDB is left out: it checks the columns of an `INSERT ... SELECT` before
+/// it reads a row, so there the statement fails even when it inserts nothing.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL server with TLS"]
+async fn existing_rows_are_written_without_a_value_for_a_required_column() {
+    let database = format!("tabularis_row_modes_{}", uuid::Uuid::new_v4().simple());
+    let (mut connection, params) = connect(&database).await;
+    let version: String = connection
+        .fetch_one(sqlx::raw_sql("SELECT VERSION()"))
+        .await
+        .expect("read the server version")
+        .get(0);
+    if version.contains("MariaDB") {
+        return;
+    }
+    tabularis_lib::drivers::registry::register_driver(MysqlDriver::new()).await;
+    execute(
+        &mut connection,
+        &format!("CREATE DATABASE `{database}` CHARACTER SET utf8mb4"),
+    )
+    .await;
+    let outcome = AssertUnwindSafe(async {
+        for sql in [
+            format!("CREATE TABLE `{database}`.items (id INT PRIMARY KEY, name VARCHAR(50) NOT NULL, price INT)"),
+            format!("INSERT INTO `{database}`.items VALUES (1, 'Old', 1)"),
+        ] {
+            execute(&mut connection, &sql).await;
+        }
+        let strategy = strategy(Some(SqlDialect::Mysql), true, true);
+        let columns = ["`id`", "`price`"];
+        for (mode, want) in [(RowMode::Skip, "1=Old/1"), (RowMode::Upsert, "1=Old/5")] {
+            let existing = import_columns(&params, mode, strategy, columns, &[["1", "5"]]).await;
+            assert_eq!(existing, Ok(1), "{mode:?}");
+            let new = import_columns(&params, mode, strategy, columns, &[["2", "5"]]).await;
+            assert!(new.is_err(), "{mode:?}: a new row needs a name");
+            let items: Vec<String> = connection
+                .fetch_all(sqlx::raw_sql(&format!(
+                    "SELECT CONCAT(id, '=', name, '/', price) FROM `{database}`.items ORDER BY id"
+                )))
+                .await
+                .expect("read items")
+                .iter()
+                .map(|row| row.get::<String, _>(0))
+                .collect();
+            assert_eq!(items, vec![want], "{mode:?}");
+        }
+    })
+    .catch_unwind()
+    .await;
+    close_pool(&params).await;
+    let dropped = connection
+        .execute(sqlx::raw_sql(&format!("DROP DATABASE `{database}`")))
+        .await;
+    outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    dropped.expect("drop the test database");
 }

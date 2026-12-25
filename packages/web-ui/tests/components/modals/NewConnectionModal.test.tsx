@@ -1,6 +1,6 @@
 import {useState, type ComponentProps, type ReactNode} from 'react';
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
-import {act, render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {act, render, screen, fireEvent, waitFor, within} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
 const save = vi.hoisted(() => vi.fn());
 const settingsState = vi.hoisted(() => ({
@@ -61,6 +61,7 @@ const k8sMocks = vi.hoisted(() => ({
 const sshMocks = vi.hoisted(() => ({
     loadSshConnections: vi.fn(),
     testSshConnection: vi.fn(),
+    listDockerContainers: vi.fn(),
 }));
 
 const credentialProfileMocks = vi.hoisted(() => ({
@@ -256,6 +257,26 @@ vi.mock('@/hooks/useDrivers', () => ({
                     connection_string: true,
                 },
             },
+            {
+                // A cloud plugin that needs no host, as Firestore does.
+                id: 'firestore',
+                name: 'Firestore',
+                version: '1.0.0',
+                is_builtin: false,
+                capabilities: {
+                    file_based: false,
+                    folder_based: false,
+                    no_connection_required: true,
+                },
+            },
+            {
+                // A plugin that opens a local folder.
+                id: 'csv-folder',
+                name: 'CSV Folder',
+                version: '1.0.0',
+                is_builtin: false,
+                capabilities: {file_based: false, folder_based: true},
+            },
         ],
         allDrivers: [],
         installedPlugins: [],
@@ -336,6 +357,10 @@ vi.mock('@/hooks/useConnectionCatalogue', () => ({
 vi.mock('@/utils/ssh', () => ({
     loadSshConnections: () => sshMocks.loadSshConnections(),
     testSshConnection: (ssh: unknown, options: unknown) => sshMocks.testSshConnection(ssh, options),
+    listDockerContainers: (ssh: unknown, options: unknown) =>
+        sshMocks.listDockerContainers(ssh, options),
+    sshProfileRequest: (ssh: {id: string}) => ({...ssh, connection_id: ssh.id}),
+    formatJumpChainLabel: () => null,
 }));
 
 vi.mock('@/utils/credentialProfiles', () => ({
@@ -399,7 +424,12 @@ vi.mock('@/utils/k8s', () => ({
 }));
 
 vi.mock('@/components/modals/SshConnectionsModal', () => ({
-    SshConnectionsModal: () => null,
+    SshConnectionsModal: ({isOpen, onClose}: {isOpen: boolean; onClose: () => void}) =>
+        isOpen ? (
+            <button type="button" onClick={onClose}>
+                close-ssh-manager
+            </button>
+        ) : null,
 }));
 
 vi.mock('@/components/modals/K8sConnectionsModal', () => ({
@@ -646,6 +676,101 @@ describe('NewConnectionModal layout', () => {
         });
     });
 
+    it('requires a password when recovering a missing one', async () => {
+        const snapshot = createInitialConnection({host: 'orders.example', username: 'demo'});
+        render(
+            <NewConnectionModal
+                isOpen
+                onClose={vi.fn()}
+                initialConnection={snapshot}
+                promptForPassword
+            />,
+        );
+        await screen.findByDisplayValue('orders.example');
+        fireEvent.click(screen.getByText('newConnection.save'));
+        expect(
+            await screen.findByText('credentialProfiles.errors.passwordRequired'),
+        ).toBeInTheDocument();
+        expect(invoke).not.toHaveBeenCalledWith('update_connection', expect.anything());
+    });
+
+    it.each(['set_connection_appearance', 'set_connection_tags'])(
+        'retries recovery with its own committed snapshot after %s fails',
+        async (failedCommand) => {
+            const snapshot = createInitialConnection({host: 'orders.example', username: 'demo'});
+            const updated = {...snapshot, params: {...snapshot.params, save_in_keychain: true}};
+            let failed = false;
+            vi.mocked(invoke).mockImplementation(async (command) => {
+                if (command === 'update_connection') return updated;
+                if (!failed && command === failedCommand) {
+                    failed = true;
+                    throw new Error('persistence failed');
+                }
+                return 'ok';
+            });
+            const onClose = vi.fn();
+            render(
+                <NewConnectionModal
+                    isOpen
+                    onClose={onClose}
+                    initialConnection={snapshot}
+                    promptForPassword
+                />,
+            );
+            await screen.findByDisplayValue('orders.example');
+            fireEvent.change(document.querySelector('input[type="password"]')!, {
+                target: {value: 'test-password'},
+            });
+            const save = screen.getByText('newConnection.save');
+            fireEvent.click(save);
+            await waitFor(() => {
+                expect(failed).toBe(true);
+                expect(save).toBeEnabled();
+            });
+            expect(onClose).not.toHaveBeenCalled();
+            fireEvent.click(save);
+            await waitFor(() => expect(onClose).toHaveBeenCalled());
+            const updates = vi
+                .mocked(invoke)
+                .mock.calls.filter(([cmd]) => cmd === 'update_connection');
+            expect(updates).toHaveLength(2);
+            expect(updates[0][1]).toMatchObject({expectedConnection: snapshot});
+            expect(updates[1][1]).toMatchObject({expectedConnection: updated});
+            expect(invoke).not.toHaveBeenCalledWith('get_connection_by_id', expect.anything());
+        },
+    );
+
+    it('binds password recovery to the redacted connection that failed', async () => {
+        const snapshot = createInitialConnection({host: 'orders.example', username: 'demo'});
+        render(
+            <NewConnectionModal
+                isOpen
+                onClose={vi.fn()}
+                initialConnection={snapshot}
+                promptForPassword
+            />,
+        );
+        expect(await screen.findByDisplayValue('orders.example')).toBeInTheDocument();
+        expect(invoke).not.toHaveBeenCalledWith('get_connection_by_id', expect.anything());
+        fireEvent.change(document.querySelector('input[type="password"]')!, {
+            target: {value: 'test-password'},
+        });
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    expectedConnection: snapshot,
+                    params: expect.objectContaining({
+                        host: 'orders.example',
+                        password: 'test-password',
+                    }),
+                }),
+            ),
+        );
+        expect(snapshot.params.password).toBeUndefined();
+    });
+
     it('saves a passthrough connection whose URI only lives in the keychain', async () => {
         // The browser receives a redacted connection: the URI stays on the server.
         driverState.uriPassthrough = true;
@@ -696,6 +821,124 @@ describe('NewConnectionModal layout', () => {
         );
     });
 
+    it('picks the tunnel on the General tab, one route at a time', async () => {
+        renderModal();
+        pickEngineFromCatalogue();
+
+        for (const tab of ['SSH', 'Kubernetes', 'AWS SSM']) {
+            expect(screen.queryByRole('button', {name: tab})).not.toBeInTheDocument();
+        }
+        const direct = screen.getByRole('radio', {name: 'newConnection.connectDirect'});
+        expect(direct).toBeChecked();
+
+        fireEvent.click(screen.getByRole('radio', {name: 'SSH'}));
+        expect(screen.getByText('newConnection.createInlineSsh')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('radio', {name: 'AWS SSM'}));
+        expect(screen.getByRole('radio', {name: 'SSH'})).not.toBeChecked();
+        expect(screen.queryByText('newConnection.createInlineSsh')).not.toBeInTheDocument();
+
+        fireEvent.click(direct);
+        fillSaveFields();
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'save_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        ssh_enabled: false,
+                        k8s_enabled: false,
+                        ssm_enabled: false,
+                    }),
+                }),
+            );
+        });
+    });
+
+    it('turns off every tunnel of an older connection when Direct is chosen', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                k8s_enabled: true,
+                ssm_enabled: true,
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'newConnection.connectDirect'}));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        ssh_enabled: false,
+                        k8s_enabled: false,
+                        ssm_enabled: false,
+                    }),
+                }),
+            );
+        });
+    });
+
+    it('keeps only the shown tunnel of an older connection with several enabled', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                ssm_enabled: true,
+            }),
+        );
+        expect(await screen.findByRole('radio', {name: 'SSH'})).toBeChecked();
+        // The hidden SSM tunnel has no target; it must not block the save.
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'update_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        ssh_enabled: true,
+                        k8s_enabled: false,
+                        ssm_enabled: false,
+                    }),
+                }),
+            );
+        });
+    });
+
+    it.each(['postgresql', 'surrealdb', 'redis'])(
+        'offers the tunnel routes on the General tab for the %s network plugin',
+        async (driver) => {
+            vi.mocked(invoke).mockImplementation(async (command) =>
+                ['list_databases', 'list_connection_tags'].includes(String(command)) ? [] : 'ok',
+            );
+            renderModal(createInitialConnection({driver, host: 'db.internal', username: 'u'}));
+
+            fireEvent.click(await screen.findByRole('radio', {name: 'SSH'}));
+            expect(screen.getByText('newConnection.createInlineSsh')).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
+            expect(screen.getByRole('radio', {name: 'SSH'})).not.toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
+        },
+    );
+
+    it.each(['firestore', 'csv-folder', 'sqlite'])(
+        'shows no tunnel routes for the %s driver, which has no network endpoint',
+        async (driver) => {
+            renderModal(createInitialConnection({driver}));
+
+            expect(await screen.findByTestId('modal')).toBeInTheDocument();
+            expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
+            expect(screen.queryByRole('radio', {name: 'SSH'})).not.toBeInTheDocument();
+        },
+    );
+
     it('keeps the dialog shell at a stable viewport-bounded height', () => {
         const {container} = renderModal();
         const shell = container.querySelector('fieldset');
@@ -743,8 +986,7 @@ describe('NewConnectionModal layout', () => {
 async function openInlineK8s() {
     const view = renderModal();
     pickEngineFromCatalogue();
-    fireEvent.click(screen.getByText('Kubernetes'));
-    fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+    fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
     fireEvent.click(screen.getByText('newConnection.createInlineK8s'));
 
     await waitFor(() => {
@@ -766,7 +1008,6 @@ function fillSaveFields() {
     fireEvent.change(screen.getByPlaceholderText('newConnection.dbNamePlaceholder'), {
         target: {value: 'database'},
     });
-    fireEvent.click(screen.getByText('Kubernetes'));
 }
 
 async function chooseServiceResource() {
@@ -833,6 +1074,284 @@ describe('NewConnectionModal K8s port defaults', () => {
                 }),
             );
         });
+    });
+
+    it('restores the retained Kubernetes setup of an older SSH connection', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                k8s_enabled: true,
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'Kubernetes'}));
+
+        expect(await screen.findByRole('option', {name: 'db'})).toBeInTheDocument();
+        expect(await screen.findByRole('option', {name: 'mysql-svc'})).toBeInTheDocument();
+        await waitFor(() => {
+            expect(k8sMocks.getK8sResourcePorts).toHaveBeenCalledWith(
+                'ctx',
+                'db',
+                'service',
+                'mysql-svc',
+            );
+        });
+    });
+
+    it('runs kubectl on the SSH host of a saved SSH profile', async () => {
+        sshMocks.loadSshConnections.mockResolvedValue([
+            {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+        ]);
+        await openInlineK8s();
+        k8sMocks.getK8sContexts.mockClear();
+
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.k8sKubectlRemote'}));
+        expect(screen.queryByText('k8sConnections.advancedSettings')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('-- newConnection.selectSshConnection --'), {
+            target: {value: 'bastion'},
+        });
+
+        await waitFor(() => {
+            expect(k8sMocks.getK8sContexts).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    ssh: {
+                        mode: 'remote',
+                        ssh: expect.objectContaining({connection_id: 'bastion'}),
+                    },
+                }),
+            );
+        });
+        await chooseServiceResource();
+        expect(k8sMocks.getK8sNamespaces).toHaveBeenLastCalledWith(
+            'ctx',
+            expect.objectContaining({ssh: expect.objectContaining({mode: 'remote'})}),
+        );
+        fillSaveFields();
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            expect(invoke).toHaveBeenCalledWith(
+                'save_connection',
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        k8s_enabled: true,
+                        k8s_ssh_mode: 'remote',
+                        ssh_enabled: false,
+                        ssh_connection_id: 'bastion',
+                    }),
+                }),
+            );
+        });
+    });
+
+    it('needs an SSH profile to reach the cluster through', async () => {
+        await openInlineK8s();
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.k8sKubectlRemote'}));
+        fillSaveFields();
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        expect(await screen.findByText('newConnection.k8sSshProfileRequired')).toBeInTheDocument();
+        expect(invoke).not.toHaveBeenCalledWith('save_connection', expect.anything());
+    });
+
+    it('drops an inline SSH login once the cluster goes through an SSH profile', async () => {
+        sshMocks.loadSshConnections.mockResolvedValue([
+            {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'old-host',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'Kubernetes'}));
+        fireEvent.click(screen.getByText('newConnection.createInlineK8s'));
+        await screen.findByRole('option', {name: 'ctx'});
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.k8sKubectlRemote'}));
+        fireEvent.change(screen.getByLabelText('-- newConnection.selectSshConnection --'), {
+            target: {value: 'bastion'},
+        });
+        // Contexts reload through the profile once it is picked.
+        await screen.findByLabelText('newConnection.chooseContext');
+        await chooseServiceResource();
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() => {
+            const saved = vi
+                .mocked(invoke)
+                .mock.calls.find(([command]) =>
+                    ['save_connection', 'update_connection'].includes(command as string),
+                );
+            expect(saved?.[1]).toEqual(
+                expect.objectContaining({
+                    params: expect.objectContaining({
+                        k8s_ssh_mode: 'remote',
+                        ssh_connection_id: 'bastion',
+                        ssh_host: undefined,
+                        ssh_user: undefined,
+                    }),
+                }),
+            );
+        });
+    });
+
+    it('opens a saved Kubernetes-over-SSH connection with discovery through that login', async () => {
+        sshMocks.loadSshConnections.mockResolvedValue([
+            {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                k8s_enabled: true,
+                k8s_ssh_mode: 'remote',
+                ssh_connection_id: 'bastion',
+                ssh_user: 'override',
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        const route = {
+            ssh: {
+                mode: 'remote',
+                ssh: expect.objectContaining({connection_id: 'bastion', user: 'override'}),
+            },
+        };
+
+        await waitFor(() => {
+            expect(k8sMocks.getK8sNamespaces).toHaveBeenCalledWith(
+                'ctx',
+                expect.objectContaining(route),
+            );
+            expect(k8sMocks.getK8sResources).toHaveBeenCalledWith(
+                'ctx',
+                'db',
+                'service',
+                expect.objectContaining(route),
+            );
+        });
+        // Nothing went to the local kubectl.
+        expect(k8sMocks.getK8sNamespaces).not.toHaveBeenCalledWith('ctx', undefined);
+        expect(k8sMocks.getK8sContexts).toHaveBeenCalledWith(expect.objectContaining(route));
+        expect(k8sMocks.getK8sContexts).not.toHaveBeenCalledWith(undefined);
+    });
+
+    it('drops the saved SSH route discovery once kubectl is switched to this machine', async () => {
+        let resolveProfiles: (value: unknown[]) => void = () => {};
+        sshMocks.loadSshConnections.mockReturnValue(
+            new Promise((resolve) => {
+                resolveProfiles = resolve;
+            }),
+        );
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                k8s_enabled: true,
+                k8s_ssh_mode: 'remote',
+                ssh_connection_id: 'bastion',
+                k8s_context: 'ctx',
+            }),
+        );
+        fireEvent.click(await screen.findByRole('radio', {name: 'newConnection.k8sKubectlLocal'}));
+        await act(async () => {
+            resolveProfiles([
+                {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+            ]);
+        });
+
+        expect(k8sMocks.getK8sContexts).not.toHaveBeenCalledWith(
+            expect.objectContaining({ssh: expect.anything()}),
+        );
+    });
+
+    it('drops the cluster picked through an SSH profile once Manage points it elsewhere', async () => {
+        const bastion = {id: 'bastion', name: 'Bastion', port: 22, user: 'ops'};
+        sshMocks.loadSshConnections.mockResolvedValue([{...bastion, host: 'b.example'}]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                k8s_enabled: true,
+                k8s_ssh_mode: 'remote',
+                ssh_connection_id: 'bastion',
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        await waitFor(() => expect(k8sMocks.getK8sContexts).toHaveBeenCalled());
+
+        fireEvent.click(screen.getByRole('radio', {name: 'SSH'}));
+        fireEvent.click(screen.getByText('newConnection.manageSshConnections'));
+        sshMocks.loadSshConnections.mockResolvedValue([{...bastion, host: 'c.example'}]);
+        await act(async () => {
+            fireEvent.click(screen.getByText('close-ssh-manager'));
+        });
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await act(async () => {});
+        expect(invoke).not.toHaveBeenCalledWith(
+            'update_connection',
+            expect.objectContaining({
+                params: expect.objectContaining({k8s_context: 'ctx'}),
+            }),
+        );
+    });
+
+    it('drops the cluster picked through an SSH profile once its user override changes', async () => {
+        sshMocks.loadSshConnections.mockResolvedValue([
+            {id: 'bastion', name: 'Bastion', host: 'b.example', port: 22, user: 'ops'},
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                k8s_enabled: true,
+                k8s_ssh_mode: 'remote',
+                ssh_connection_id: 'bastion',
+                k8s_context: 'ctx',
+                k8s_namespace: 'db',
+                k8s_resource_type: 'service',
+                k8s_resource_name: 'mysql-svc',
+            }),
+        );
+        await waitFor(() => expect(k8sMocks.getK8sContexts).toHaveBeenCalled());
+
+        fireEvent.click(screen.getByRole('radio', {name: 'SSH'}));
+        fireEvent.change(await screen.findByPlaceholderText('ops'), {target: {value: 'admin'}});
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await act(async () => {});
+        expect(invoke).not.toHaveBeenCalledWith(
+            'update_connection',
+            expect.objectContaining({
+                params: expect.objectContaining({k8s_context: 'ctx'}),
+            }),
+        );
+    });
+
+    it('offers kubectl over SSH only to local administrators', async () => {
+        localAdmin.mockReturnValue(false);
+        try {
+            await openInlineK8s();
+            expect(
+                screen.queryByRole('radio', {name: 'newConnection.k8sKubectlRemote'}),
+            ).not.toBeInTheDocument();
+        } finally {
+            localAdmin.mockReturnValue(true);
+        }
     });
 
     it('clearing a manual K8s port re-enables single-port auto-prefill', async () => {
@@ -936,8 +1455,7 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
         );
         renderModal();
         pickEngineFromCatalogue();
-        fireEvent.click(screen.getByText('Kubernetes'));
-        fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
         fireEvent.click(screen.getByText('newConnection.createInlineK8s'));
 
         await waitFor(() => {
@@ -1080,9 +1598,8 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
         });
         render(<ClosableModalHarness initialConnection={initialConnection} />);
 
-        fireEvent.click(screen.getByText('Kubernetes'));
         await waitFor(() => {
-            expect(screen.getByLabelText('newConnection.useK8s')).toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
         });
         const kubectlInput = openAdvancedSettings();
         fireEvent.change(kubectlInput, {target: {value: '/late/kubectl'}});
@@ -1093,7 +1610,6 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
             validation.resolve();
         });
         fireEvent.click(screen.getByText('reopen'));
-        fireEvent.click(screen.getByText('Kubernetes'));
         const reopenedKubectlInput = openAdvancedSettings();
         expect(reopenedKubectlInput).toHaveValue('');
         expect(k8sMocks.getK8sContexts).not.toHaveBeenCalledWith(
@@ -1145,9 +1661,8 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
                 }),
             );
         });
-        fireEvent.click(screen.getByText('Kubernetes'));
 
-        expect(screen.getByLabelText('newConnection.useK8s')).not.toBeChecked();
+        expect(screen.getByRole('radio', {name: 'Kubernetes'})).not.toBeChecked();
     });
 
     it('suppresses a saved K8s test result after switching connections', async () => {
@@ -1177,8 +1692,7 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
         ]);
         renderModal();
         pickEngineFromCatalogue();
-        fireEvent.click(screen.getByText('Kubernetes'));
-        fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
 
         await waitFor(() => {
             expect(screen.getByRole('option', {name: /Cluster A/})).toBeInTheDocument();
@@ -1254,7 +1768,6 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
                 }),
             );
 
-            fireEvent.click(screen.getByText('Kubernetes'));
             await waitFor(() => {
                 expect(screen.getByRole('option', {name: 'ctx-next'})).toBeInTheDocument();
             });
@@ -1381,7 +1894,7 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
                 expect.objectContaining({kubectl_path: '/opt/kubectl'}),
             );
         });
-        fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.connectDirect'}));
         fillSaveFields();
         fireEvent.click(screen.getByText('newConnection.save'));
 
@@ -1414,8 +1927,7 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
             expect(k8sMocks.loadK8sConnections).toHaveBeenCalledTimes(1);
         });
 
-        fireEvent.click(screen.getByText('Kubernetes'));
-        fireEvent.click(screen.getByLabelText('newConnection.useK8s'));
+        fireEvent.click(screen.getByRole('radio', {name: 'Kubernetes'}));
         const reopenedKubectlInput = openAdvancedSettings();
         expect(reopenedKubectlInput).toHaveValue('/opt/kubectl');
     });
@@ -1485,9 +1997,8 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
             }),
         );
 
-        fireEvent.click(screen.getByText('Kubernetes'));
         await waitFor(() => {
-            expect(screen.getByLabelText('newConnection.useK8s')).toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
         });
         const kubectlInput = openAdvancedSettings();
         expect(kubectlInput).toHaveValue('/opt/kubectl');
@@ -1537,9 +2048,8 @@ describe('NewConnectionModal advanced inline K8s paths', () => {
             }),
         );
 
-        fireEvent.click(screen.getByText('Kubernetes'));
         await waitFor(() => {
-            expect(screen.getByLabelText('newConnection.useK8s')).toBeChecked();
+            expect(screen.getByRole('radio', {name: 'Kubernetes'})).toBeChecked();
         });
         fireEvent.click(screen.getByText('newConnection.save'));
         await waitFor(() => {
@@ -2364,6 +2874,264 @@ describe('NewConnectionModal keychain default', () => {
         expect(listDatabasesParams).not.toHaveProperty('unix_socket_path');
     });
 
+    it('sends the SSH Docker container target with list_databases', async () => {
+        let listDatabasesParams: Record<string, unknown> | undefined;
+        vi.mocked(invoke).mockImplementation(async (command, args) => {
+            if (command === 'list_databases') {
+                const req = args as {request?: {params?: Record<string, unknown>}};
+                listDatabasesParams = req.request?.params;
+                return ['app_db'];
+            }
+            if (command === 'get_connection_by_id') {
+                throw new Error('use initial params');
+            }
+            return 'ok';
+        });
+
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                // The Docker target replaces the host, so it may stay empty.
+                host: '',
+                port: 3306,
+                ssh_enabled: true,
+                docker_container: 'app-db-1',
+                docker_network: 'backend',
+            }),
+        );
+
+        fireEvent.click(await screen.findByText('newConnection.loadDatabases'));
+
+        await waitFor(() => {
+            expect(listDatabasesParams).toBeDefined();
+        });
+        expect(listDatabasesParams?.docker_container).toBe('app-db-1');
+        expect(listDatabasesParams?.docker_network).toBe('backend');
+    });
+
+    it('keeps the Docker section collapsed until opened', async () => {
+        renderModal(createInitialConnection({driver: 'mysql', ssh_enabled: true}));
+
+        fireEvent.click(await screen.findByText('SSH'));
+        const toggle = await screen.findByRole('button', {name: /newConnection.docker/});
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByPlaceholderText('myapp-postgres-1')).not.toBeInTheDocument();
+
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByPlaceholderText('myapp-postgres-1')).toBeInTheDocument();
+    });
+
+    it('opens the Docker section for a saved Docker target', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                docker_container: 'app-db-1',
+            }),
+        );
+
+        fireEvent.click(await screen.findByText('SSH'));
+        expect(await screen.findByDisplayValue('app-db-1')).toBeInTheDocument();
+    });
+
+    it('offers Docker targets only to local administrators', async () => {
+        localAdmin.mockReturnValue(false);
+        try {
+            renderModal(createInitialConnection({driver: 'mysql', ssh_enabled: true}));
+            fireEvent.click(await screen.findByText('SSH'));
+            expect(
+                screen.queryByRole('button', {name: /newConnection.docker$/}),
+            ).not.toBeInTheDocument();
+        } finally {
+            localAdmin.mockReturnValue(true);
+        }
+    });
+
+    it('does not save a container name and a Compose service together', async () => {
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+                docker_container: 'app-db-1',
+                docker_compose_service: 'db',
+            }),
+        );
+        await screen.findByDisplayValue('app-db-1');
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        expect(await screen.findByText('newConnection.dockerSelectorConflict')).toBeInTheDocument();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(invoke).not.toHaveBeenCalledWith('update_connection', expect.anything());
+    });
+
+    it('drops detected containers once the SSH login changes', async () => {
+        sshMocks.listDockerContainers.mockResolvedValue([
+            {
+                name: 'cache',
+                image: 'redis:7',
+                compose_project: null,
+                compose_service: null,
+                ports: [6379],
+                networks: ['bridge'],
+            },
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+            }),
+        );
+        fireEvent.click(await screen.findByText('SSH'));
+        fireEvent.click(await screen.findByRole('button', {name: /newConnection.docker$/}));
+        fireEvent.click(screen.getByRole('button', {name: /newConnection.dockerDetect/}));
+        await screen.findByRole('list', {name: 'newConnection.dockerDetected'});
+
+        fireEvent.change(screen.getByDisplayValue('bastion'), {target: {value: 'other-host'}});
+
+        expect(
+            screen.queryByRole('list', {name: 'newConnection.dockerDetected'}),
+        ).not.toBeInTheDocument();
+    });
+
+    it('detects containers and fills a Compose selection', async () => {
+        sshMocks.listDockerContainers.mockResolvedValue([
+            {
+                name: 'cache',
+                image: 'redis:7',
+                compose_project: null,
+                compose_service: null,
+                ports: [6379],
+                networks: ['bridge'],
+            },
+            {
+                name: 'myapp-db-1',
+                image: 'postgres:17',
+                compose_project: 'myapp',
+                compose_service: 'db',
+                ports: [5432],
+                networks: ['myapp_default'],
+            },
+        ]);
+        renderModal(
+            createInitialConnection({
+                driver: 'mysql',
+                port: 5432,
+                ssh_enabled: true,
+                ssh_host: 'bastion',
+                ssh_user: 'deploy',
+                ssh_port: 22,
+            }),
+        );
+
+        fireEvent.click(await screen.findByText('SSH'));
+        fireEvent.click(await screen.findByRole('button', {name: /newConnection.docker$/}));
+        fireEvent.click(screen.getByRole('button', {name: /newConnection.dockerDetect/}));
+
+        const list = await screen.findByRole('list', {name: 'newConnection.dockerDetected'});
+        const options = within(list).getAllByRole('button');
+        // The container exposing the database port is listed first.
+        expect(options[0]).toHaveTextContent('myapp/db');
+        expect(sshMocks.listDockerContainers).toHaveBeenCalledWith(
+            expect.objectContaining({host: 'bastion', user: 'deploy'}),
+            expect.anything(),
+        );
+
+        const filter = screen.getByRole('searchbox', {name: 'newConnection.dockerFilter'});
+        fireEvent.change(filter, {target: {value: 'REDIS'}});
+        expect(
+            within(list)
+                .getAllByRole('button')
+                .map((option) => option.textContent),
+        ).toEqual([expect.stringContaining('cache')]);
+        fireEvent.change(filter, {target: {value: 'nothing-here'}});
+        expect(screen.getByText('newConnection.dockerNoMatch')).toBeInTheDocument();
+        fireEvent.change(filter, {target: {value: ''}});
+
+        const filteredList = screen.getByRole('list', {name: 'newConnection.dockerDetected'});
+        const all = within(filteredList).getAllByRole('button');
+        fireEvent.click(all[0]);
+        expect(all[0]).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByPlaceholderText('myapp')).toHaveValue('myapp');
+        expect(screen.getByPlaceholderText('postgres')).toHaveValue('db');
+        expect(screen.getByPlaceholderText('myapp-postgres-1')).toHaveValue('');
+    });
+
+    it('uses a local Docker relay on the Direct route', async () => {
+        sshMocks.listDockerContainers.mockResolvedValue([
+            {
+                name: 'local-db',
+                image: 'postgres:17',
+                compose_project: null,
+                compose_service: null,
+                ports: [5432],
+                networks: ['bridge'],
+            },
+        ]);
+        let listDatabasesParams: Record<string, unknown> | undefined;
+        vi.mocked(invoke).mockImplementation(async (command, args) => {
+            if (command === 'list_databases') {
+                const req = args as {request?: {params?: Record<string, unknown>}};
+                listDatabasesParams = req.request?.params;
+                return ['postgres'];
+            }
+            if (command === 'get_connection_by_id') {
+                throw new Error('use initial params');
+            }
+            return 'ok';
+        });
+        renderModal(createInitialConnection({driver: 'mysql', host: '', port: 5432}));
+
+        expect(screen.getByRole('radio', {name: 'newConnection.connectDirect'})).toBeChecked();
+        fireEvent.click(await screen.findByRole('button', {name: /newConnection.docker$/}));
+        expect(screen.getByText('newConnection.dockerHintLocal')).toBeInTheDocument();
+        expect(screen.queryByText('newConnection.dockerNetwork')).not.toBeInTheDocument();
+        expect(screen.getByRole('radio', {name: 'newConnection.dockerRelayExec'})).toBeChecked();
+
+        fireEvent.click(screen.getByRole('button', {name: /newConnection.dockerDetect/}));
+        const list = await screen.findByRole('list', {name: 'newConnection.dockerDetectedLocal'});
+        // No SSH login: the containers on this machine.
+        expect(sshMocks.listDockerContainers.mock.calls[0][0]).toBeNull();
+        fireEvent.click(within(list).getByRole('button'));
+        fireEvent.click(screen.getByRole('radio', {name: 'newConnection.dockerRelayRun'}));
+
+        // The relay replaces the host, so Load Databases works without one.
+        fireEvent.click(screen.getByText('newConnection.loadDatabases'));
+        await waitFor(() => {
+            expect(listDatabasesParams).toBeDefined();
+        });
+        expect(listDatabasesParams).toMatchObject({
+            docker_container: 'local-db',
+            docker_relay: 'run',
+        });
+        expect(listDatabasesParams?.ssh_enabled).toBeFalsy();
+    });
+
+    it('warns when both a Docker container and a Compose service are set', async () => {
+        renderModal(createInitialConnection({driver: 'mysql', ssh_enabled: true}));
+
+        fireEvent.click(await screen.findByText('SSH'));
+        fireEvent.click(await screen.findByRole('button', {name: /newConnection.docker$/}));
+        fireEvent.change(await screen.findByPlaceholderText('myapp-postgres-1'), {
+            target: {value: 'app-db-1'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('postgres'), {
+            target: {value: 'postgres'},
+        });
+        expect(screen.getByText('newConnection.dockerSelectorConflict')).toBeInTheDocument();
+
+        fireEvent.change(screen.getByPlaceholderText('myapp-postgres-1'), {
+            target: {value: ''},
+        });
+        expect(screen.queryByText('newConnection.dockerSelectorConflict')).not.toBeInTheDocument();
+    });
+
     it("keeps an existing connection's stored keychain setting", async () => {
         renderModal(
             createInitialConnection({
@@ -3142,6 +3910,7 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(screen.queryByRole('button', {name: 'environment.label'})).not.toBeInTheDocument();
         expect(screen.queryByPlaceholderText('localhost')).not.toBeInTheDocument();
         expect(screen.queryByText('newConnection.connectionString')).not.toBeInTheDocument();
+        expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
         expect(
             screen.queryByRole('button', {name: 'newConnection.general'}),
         ).not.toBeInTheDocument();
@@ -3235,6 +4004,7 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(screen.queryByPlaceholderText('localhost')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'SSL'})).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'SSH'})).not.toBeInTheDocument();
+        expect(screen.queryByText('newConnection.connectVia')).not.toBeInTheDocument();
         expect(
             screen.queryByRole('button', {name: 'newConnection.testConnection'}),
         ).not.toBeInTheDocument();

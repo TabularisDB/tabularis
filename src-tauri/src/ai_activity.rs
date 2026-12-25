@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use std::borrow::Cow;
 
@@ -46,6 +47,12 @@ pub struct AiActivityEvent {
     pub error: Option<String>,
     pub client_hint: Option<String>,
     pub approval_id: Option<String>,
+    /// The `SELECT` of the last row preview the reviewer saw before deciding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_sql: Option<String>,
+    /// That preview was for a different text than `query`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_stale: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -308,7 +315,10 @@ fn build_summary(session_id: &str, events: &[AiActivityEvent]) -> SessionSummary
         .map(|e| e.timestamp.clone())
         .max()
         .unwrap_or_default();
-    let run_query_count = events.iter().filter(|e| e.tool == "run_query").count();
+    let run_query_count = events
+        .iter()
+        .filter(|e| matches!(e.tool.as_str(), "run_query" | "start_query"))
+        .count();
     let mut names = HashSet::new();
     for e in events {
         if let Some(n) = &e.connection_name {
@@ -333,7 +343,10 @@ fn build_summary(session_id: &str, events: &[AiActivityEvent]) -> SessionSummary
 // Public default-dir wrappers (used at runtime)
 // ---------------------------------------------------------------------------
 
+/// Background queries are logged from tasks of their own, so writers take turns.
 pub fn append_and_rotate(event: &AiActivityEvent, max_entries: usize) -> Result<(), String> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     append_and_rotate_in(&get_app_config_dir(), event, max_entries)
 }
 

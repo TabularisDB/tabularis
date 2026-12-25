@@ -1,6 +1,7 @@
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {
     approvalConnectionLabel,
+    approvalEdit,
     buildVisualExplainDeepLink,
     defaultExportFilename,
     eventConnectionLabel,
@@ -407,6 +408,22 @@ describe('approvalConnectionLabel', () => {
     });
 });
 
+describe('approvalEdit', () => {
+    const request = {query: 'DELETE FROM t WHERE id = 1'} as PendingApproval;
+
+    it('is the typed text while the editor is unlocked', () => {
+        expect(approvalEdit(request, true, 'DELETE FROM t WHERE id = 2')).toBe(
+            'DELETE FROM t WHERE id = 2',
+        );
+    });
+
+    it('is nothing when the request would run as it was made', () => {
+        expect(approvalEdit(request, true, request.query)).toBeUndefined();
+        expect(approvalEdit(request, true, `  ${request.query}\n`)).toBeUndefined();
+        expect(approvalEdit(request, false, 'DELETE FROM t WHERE id = 2')).toBeUndefined();
+    });
+});
+
 describe('eventConnectionLabel', () => {
     it('shows the connection alone when no database was picked', () => {
         expect(eventConnectionLabel(baseEvent())).toBe('dev');
@@ -470,12 +487,13 @@ describe('sortAiEvents', () => {
         expect(input.map((e) => e.id)).toEqual(['a', 'b', 'c']);
     });
 
-    it('orders status from success → blocked → denied → error → timeout', () => {
+    it('orders status from success → blocked → denied → error → timeout → cancelled', () => {
         const s1 = baseEvent({id: 'ok', status: 'success'});
         const s2 = baseEvent({id: 'err', status: 'error'});
         const s3 = baseEvent({id: 'den', status: 'denied'});
-        const result = sortAiEvents([s2, s3, s1], 'status', 'asc');
-        expect(result.map((e) => e.id)).toEqual(['ok', 'den', 'err']);
+        const s4 = baseEvent({id: 'can', status: 'cancelled'});
+        const result = sortAiEvents([s4, s2, s3, s1], 'status', 'asc');
+        expect(result.map((e) => e.id)).toEqual(['ok', 'den', 'err', 'can']);
     });
 });
 

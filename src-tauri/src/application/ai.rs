@@ -1,3 +1,7 @@
+mod approval_preview;
+
+pub use approval_preview::CompletedPreview;
+
 use crate::ai::{
     AiCellNameRequest, AiExplainRequest, AiGenerateRequest, AiSuggestTableNameRequest,
     AiTabRenameRequest,
@@ -70,6 +74,10 @@ pub enum AiCommand {
         reason: Option<String>,
         edited_query: Option<String>,
     },
+    PreviewPendingApproval {
+        approval_id: String,
+        edited_query: Option<String>,
+    },
 }
 
 pub async fn execute(
@@ -91,7 +99,7 @@ pub async fn execute(
             .and_then(|value| value.get("pending").cloned())
             .unwrap_or_else(|| serde_json::json!([]));
             Ok(
-                serde_json::json!({"providers":crate::ai_assistants::list_installed(&runtime.paths.plugins_dir()), "pendingMigration":pending}),
+                serde_json::json!({"providers":crate::ai_assistants::list_available(runtime), "pendingMigration":pending}),
             )
         }
         AiCommand::MigrateProviders => {
@@ -108,10 +116,10 @@ pub async fn execute(
             Ok(Value::Null)
         }
         AiCommand::CheckKey { provider } => {
-            json(get_api_key(runtime, &state.credential_cache, &provider).is_ok())
+            json(provider_status(runtime, &state.credential_cache, &provider).configured)
         }
         AiCommand::CheckKeyStatus { provider } => {
-            json(key_status(runtime, &state.credential_cache, &provider))
+            json(provider_status(runtime, &state.credential_cache, &provider))
         }
         AiCommand::GetModels { force_refresh } => {
             json(crate::ai::get_models(runtime, &state.credential_cache, force_refresh).await?)
@@ -219,6 +227,13 @@ pub async fn execute(
             .await?;
             Ok(Value::Null)
         }
+        AiCommand::PreviewPendingApproval {
+            approval_id,
+            edited_query,
+        } => json(
+            approval_preview::preview(runtime, state, web_session_id, &approval_id, edited_query)
+                .await?,
+        ),
     }
 }
 
@@ -271,6 +286,21 @@ pub fn get_api_key(
     }
 
     environment_key(runtime, provider).ok_or_else(|| missing_key_error(provider))
+}
+
+/// Status of any provider: its own key, or the connection of a driver plugin.
+pub fn provider_status(
+    runtime: &RuntimeContext,
+    cache: &CredentialCache,
+    provider: &str,
+) -> AiKeyStatus {
+    match crate::ai_assistants::connection_ready(runtime, provider) {
+        Some(configured) => AiKeyStatus {
+            configured,
+            from_env: false,
+        },
+        None => key_status(runtime, cache, provider),
+    }
 }
 
 pub fn key_status(
@@ -379,6 +409,30 @@ pub(crate) fn claim_pending_for_session(
     }
 }
 
+/// Reads a request that waits for approval, if this caller may act on it.
+async fn owned_pending(
+    runtime: &RuntimeContext,
+    state: &ApplicationState,
+    web_session_id: Option<Uuid>,
+    approval_id: &str,
+) -> Result<PendingApproval, String> {
+    let config_dir = runtime.paths.config_dir().to_path_buf();
+    let pending_id = approval_id.to_string();
+    let pending = tokio::task::spawn_blocking(move || {
+        crate::ai_approval::read_pending_in(&config_dir, &pending_id)
+    })
+    .await
+    .map_err(|error| error.to_string())??
+    .ok_or_else(|| "The pending AI approval no longer exists".to_string())?;
+
+    if let Some(session_id) = web_session_id {
+        if !claim_pending_for_session(state, session_id, &pending) {
+            return Err("The AI approval belongs to another authorized session".to_string());
+        }
+    }
+    Ok(pending)
+}
+
 async fn decide_pending_approval(
     runtime: &RuntimeContext,
     state: &ApplicationState,
@@ -394,28 +448,28 @@ async fn decide_pending_approval(
         ));
     }
 
+    let pending = owned_pending(runtime, state, web_session_id, &approval_id).await?;
+    // The text the audit entry will show: an edit runs only when approved,
+    // and a blank one counts as none.
+    let decided_query = edited_query
+        .as_deref()
+        .filter(|edited| decision == "approve" && !edited.trim().is_empty())
+        .unwrap_or(&pending.query);
+    let preview =
+        approval_preview::record_for_decision(state, web_session_id, &pending, decided_query);
+    let (preview_sql, preview_stale) = preview
+        .map(|record| (record.preview_sql, record.stale))
+        .unzip();
+
     let config_dir = runtime.paths.config_dir().to_path_buf();
-    let pending_id = approval_id.clone();
-    let pending = tokio::task::spawn_blocking({
-        let config_dir = config_dir.clone();
-        move || crate::ai_approval::read_pending_in(&config_dir, &pending_id)
-    })
-    .await
-    .map_err(|error| error.to_string())??
-    .ok_or_else(|| "The pending AI approval no longer exists".to_string())?;
-
-    if let Some(session_id) = web_session_id {
-        if !claim_pending_for_session(state, session_id, &pending) {
-            return Err("The AI approval belongs to another authorized session".to_string());
-        }
-    }
-
     let payload = ApprovalDecision {
         approval_id: approval_id.clone(),
         decided_at: crate::ai_activity::now_iso8601(),
         decision,
         reason,
         edited_query,
+        preview_sql,
+        preview_stale,
     };
     tokio::task::spawn_blocking(move || {
         crate::ai_approval::write_decision_in(&config_dir, &payload)
@@ -427,6 +481,7 @@ async fn decide_pending_approval(
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(&approval_id);
+    approval_preview::forget(state, &approval_id);
     Ok(())
 }
 

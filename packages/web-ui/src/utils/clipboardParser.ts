@@ -8,6 +8,13 @@ export type InferredSqlType =
 
 export interface InferredColumn {
     name: string;
+    /**
+     * The header as the source wrote it, before `name` was sanitized for a
+     * new table (lowercased, `_` for other characters). Used to map the
+     * column onto an existing table, whose columns can differ only in case.
+     * Missing when the source has no header row.
+     */
+    sourceName?: string;
     sqlType: InferredSqlType;
     nullable: boolean;
     sampleValues: string[];
@@ -72,6 +79,12 @@ function parseTsv(text: string): string[][] {
     const rows: string[][] = [];
     let cells: string[] = [];
     let current = '';
+    let quotedField = false;
+    const finishField = () => {
+        cells.push(quotedField ? current : current.trim());
+        current = '';
+        quotedField = false;
+    };
     // Strip only surrounding line breaks: a leading or trailing tab is an empty
     // cell (a range copied with an empty top-left cell starts with one), and
     // trimming it would shift that row's cells one column to the left.
@@ -80,22 +93,21 @@ function parseTsv(text: string): string[][] {
         const ch = input[i];
         const quoted = ch === '"' && current === '' ? readQuotedTsvField(input, i) : null;
         if (quoted) {
+            quotedField = true;
             current = quoted.text;
             i = quoted.end - 1;
         } else if (ch === '\t') {
-            cells.push(current.trim());
-            current = '';
+            finishField();
         } else if (ch === '\n' || ch === '\r') {
             if (ch === '\r' && input[i + 1] === '\n') i++;
-            cells.push(current.trim());
+            finishField();
             rows.push(cells);
             cells = [];
-            current = '';
         } else {
             current += ch;
         }
     }
-    cells.push(current.trim());
+    finishField();
     rows.push(cells);
     return rows;
 }
@@ -132,30 +144,44 @@ function parseCsv(text: string): string[][] {
     let cells: string[] = [];
     let current = '';
     let inQuotes = false;
+    let quotedField = false;
+    const finishField = () => {
+        cells.push(quotedField ? current : current.trim());
+        current = '';
+        quotedField = false;
+    };
     // Keep quote state across physical lines: a quoted newline is cell data.
     for (let i = 0; i < input.length; i++) {
         const ch = input[i];
-        if (ch === '"' && (inQuotes || current.trim() === '')) {
-            if (inQuotes && input[i + 1] === '"') {
+        if (ch === '"' && !quotedField && current.trim() === '') {
+            current = ''; // Discard padding before the opening quote only.
+            quotedField = true;
+            inQuotes = true;
+        } else if (ch === '"' && inQuotes) {
+            if (input[i + 1] === '"') {
                 current += '"';
                 i++;
-            } else inQuotes = !inQuotes;
+            } else inQuotes = false;
         } else if (ch === separator && !inQuotes) {
-            cells.push(current.trim());
-            current = '';
+            finishField();
         } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
             if (ch === '\r' && input[i + 1] === '\n') i++;
-            cells.push(current.trim());
+            finishField();
             rows.push(cells);
             cells = [];
-            current = '';
-        } else {
+        } else if (inQuotes || !quotedField || ch.trim() !== '') {
             current += ch;
         }
     }
-    cells.push(current.trim());
+    finishField();
     rows.push(cells);
     return rows;
+}
+
+function nonEmptyRows(rows: string[][], format: ClipboardFormat): string[][] {
+    // CSV and TSV parsers already trimmed unquoted fields. Remaining whitespace is data.
+    const delimited = format === 'csv' || format === 'tsv';
+    return rows.filter((row) => row.some((cell) => (delimited ? cell : cell.trim()) !== ''));
 }
 
 function jsonRowFields(row: Node): Record<string, Node> {
@@ -246,6 +272,11 @@ function sanitizeColumnName(name: string, index: number): string {
     return sanitized || `col_${index + 1}`;
 }
 
+function sourceNameAt(sourceNames: string[] | null, index: number): {sourceName?: string} {
+    const sourceName = sourceNames?.[index]?.trim();
+    return sourceName ? {sourceName} : {};
+}
+
 function deduplicateNames(names: string[]): string[] {
     // Reserve every original name so a generated suffix cannot steal a later header.
     const used = new Set(names);
@@ -271,10 +302,16 @@ const INTEGER_RE = /^-?\d+$/;
 // `007`, `01234` or `00.5`: codes (ZIP codes, phone numbers, ids) whose leading zeros
 // a numeric column would drop.
 const LEADING_ZERO_RE = /^-?0\d/;
-const REAL_RE = /^-?(?:\d*[.,]\d+|\d+(?:[.,]\d+)?[eE][+-]?\d+)$/;
+// Values are inserted as written, so only types the database reads directly are inferred;
+// decimal commas (`1,5`) and day/month dates (`31/12/2024`) stay TEXT.
+const REAL_RE = /^-?(?:\d*\.\d+|\d+(?:\.\d+)?[eE][+-]?\d+)$/;
 const BOOL_VALUES = new Set(['true', 'false', 'yes', 'no', '1', '0']);
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$|^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+// Header detection still reads those values as data: a first row of `1,5` or
+// `31/12/2024` is not a row of column names.
+const LOCALE_REAL_RE = /^-?(?:\d*,\d+|\d+(?:,\d+)?[eE][+-]?\d+)$/;
+const LOCALE_DATE_RE = /^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
 
 type RawType = InferredSqlType;
 
@@ -284,7 +321,7 @@ function classifyValue(v: string): RawType {
     if (DATE_RE.test(v)) return 'DATE';
     if (LEADING_ZERO_RE.test(v)) return 'TEXT';
     if (INTEGER_RE.test(v)) return 'INTEGER';
-    if (REAL_RE.test(v.replace(',', '.'))) return 'REAL';
+    if (REAL_RE.test(v)) return 'REAL';
     if (BOOL_VALUES.has(lv)) return 'BOOLEAN';
     if (
         (v.startsWith('{') || v.startsWith('[')) &&
@@ -301,11 +338,23 @@ function classifyValue(v: string): RawType {
     return 'TEXT';
 }
 
-function inferType(values: string[]): {type: InferredSqlType; confidence: 'high' | 'low'} {
+/** Like `classifyValue`, but also reads decimal commas and day/month dates as data. */
+function classifyValueShape(v: string): RawType {
+    const type = classifyValue(v);
+    if (type !== 'TEXT') return type;
+    if (LOCALE_DATE_RE.test(v)) return 'DATE';
+    if (LOCALE_REAL_RE.test(v) && !LEADING_ZERO_RE.test(v)) return 'REAL';
+    return type;
+}
+
+function inferType(
+    values: string[],
+    classify: (v: string) => RawType = classifyValue,
+): {type: InferredSqlType; confidence: 'high' | 'low'} {
     const nonEmpty = values.filter((v) => v !== '');
     if (nonEmpty.length === 0) return {type: 'TEXT', confidence: 'low'};
 
-    const types = nonEmpty.map(classifyValue);
+    const types = nonEmpty.map(classify);
     const unique = new Set(types);
 
     if (unique.size === 1) return {type: types[0], confidence: 'high'};
@@ -342,8 +391,8 @@ function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
     firstRow.forEach((h, i) => {
         const colValues = sample.map((r) => r[i] ?? '').filter(Boolean);
         if (colValues.length === 0) return;
-        const {type: colType} = inferType(colValues);
-        const {type: headerType} = inferType([h]);
+        const {type: colType} = inferType(colValues, classifyValueShape);
+        const {type: headerType} = inferType([h], classifyValueShape);
         if (colType !== 'TEXT' && headerType === colType) headerMatchesDataType++;
     });
     return headerMatchesDataType < firstRow.length / 2;
@@ -392,7 +441,7 @@ export function parseClipboardText(
     }
 
     const before = rawRows.length;
-    rawRows = rawRows.filter((r) => r.some((c) => c.trim() !== ''));
+    rawRows = nonEmptyRows(rawRows, format);
     const skipped = before - rawRows.length;
     if (skipped > 0) warnings.push(`${skipped} empty rows skipped`);
 
@@ -411,10 +460,12 @@ export function parseClipboardText(
     rawRows = normalizeRows(rawRows);
 
     let headers: string[];
+    let sourceNames: string[] | null = null;
     let dataRows: string[][];
 
     if (presetHeaders) {
         headers = deduplicateNames(presetHeaders.map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = presetHeaders;
         dataRows = rawRows;
         hasHeaderRow = false;
     } else {
@@ -424,6 +475,7 @@ export function parseClipboardText(
 
         if (hasHeaderRow) {
             headers = deduplicateNames(firstRow.map((h, i) => sanitizeColumnName(h, i)));
+            sourceNames = firstRow;
             dataRows = rest;
         } else {
             headers = Array.from({length: rawRows[0].length}, (_, i) => `col_${i + 1}`);
@@ -442,7 +494,14 @@ export function parseClipboardText(
         if (confidence === 'low') {
             warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
         }
-        return {name, sqlType: type, nullable, sampleValues: nonEmpty.slice(0, 5), confidence};
+        return {
+            name,
+            ...sourceNameAt(sourceNames, i),
+            sqlType: type,
+            nullable,
+            sampleValues: nonEmpty.slice(0, 5),
+            confidence,
+        };
     });
 
     return {
@@ -480,19 +539,22 @@ export function reParseWithHeaderOption(
             .split('\n')
             .map((l) => [l.trim()]);
 
-    rawRows = rawRows.filter((r) => r.some((c) => c.trim() !== ''));
+    rawRows = nonEmptyRows(rawRows, format);
     if (rawRows.length === 0) return {...existingParsed, headers: [], rows: [], rowCount: 0};
 
     rawRows = normalizeRows(rawRows);
 
     let headers: string[];
+    let sourceNames: string[] | null = null;
     let dataRows: string[][];
 
     if (presetHeaders) {
         headers = deduplicateNames(presetHeaders.map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = presetHeaders;
         dataRows = rawRows;
     } else if (hasHeaderRow) {
         headers = deduplicateNames(rawRows[0].map((h, i) => sanitizeColumnName(h, i)));
+        sourceNames = rawRows[0];
         dataRows = rawRows.slice(1);
     } else {
         headers = Array.from({length: rawRows[0].length}, (_, i) => `col_${i + 1}`);
@@ -506,7 +568,14 @@ export function reParseWithHeaderOption(
         const nonEmpty = values.filter((v) => v !== '');
         const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
-        return {name, sqlType: type, nullable, sampleValues: nonEmpty.slice(0, 5), confidence};
+        return {
+            name,
+            ...sourceNameAt(sourceNames, i),
+            sqlType: type,
+            nullable,
+            sampleValues: nonEmpty.slice(0, 5),
+            confidence,
+        };
     });
 
     return {

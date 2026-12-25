@@ -51,6 +51,12 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         name: Install pnpm
 
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
       - name: Install Rust/Tauri dependencies
         run: |
           sudo apt-get update
@@ -107,8 +113,19 @@ jobs:
             exit 1
           fi
 
-  web-e2e:
+  web-e2e-browser:
     runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+            projects: "--project=chromium --project=phone-chromium --project=phone-landscape-chromium --project=tablet-chromium"
+          - browser: firefox
+            projects: "--project=firefox"
+          - browser: webkit
+            projects: "--project=webkit --project=phone-webkit --project=phone-narrow-webkit"
 
     services:
       postgres:
@@ -120,6 +137,7 @@ jobs:
         ports:
           - 45432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --health-cmd "pg_isready -U postgres -d tabularis_e2e"
           --health-interval 2s
           --health-timeout 3s
@@ -144,15 +162,22 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         name: Install pnpm
 
-      - name: Install Rust/Tauri dependencies
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install server build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev build-essential curl wget file libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libdbus-1-dev pkg-config
 
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          shared-key: web-e2e-server
 
       - name: Install dependencies
         run: pnpm install
@@ -165,21 +190,33 @@ jobs:
           unzip -o /tmp/pg-plugin.zip -d e2e/web/fixtures/plugins/postgresql/
           chmod +x e2e/web/fixtures/plugins/postgresql/postgresql-plugin
 
-      - name: Install browser engines
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Install browser engine
+        run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
 
-      - name: Run real-database browser matrix
+      - name: Run real-database browser tests (${{ matrix.browser }})
         env:
           TABULARIS_E2E_MANAGED_DATABASES: "1"
-        run: pnpm test:web-e2e:browsers
+        run: bash e2e/web/run.sh ${{ matrix.projects }}
 
       - name: Upload browser E2E artifacts
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: web-e2e-artifacts
+          name: web-e2e-artifacts-${{ matrix.browser }}
           path: |
             e2e/web/.runtime/test-results
             e2e/web/.runtime/report
           if-no-files-found: ignore
           include-hidden-files: true
+
+  web-e2e:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    needs: [web-e2e-browser]
+    if: always()
+    steps:
+      - name: Verify web-e2e matrix
+        run: |
+          if [ "${{ needs.web-e2e-browser.result }}" != "success" ]; then
+            echo "web-e2e-browser ended with status: ${{ needs.web-e2e-browser.result }}"
+            exit 1
+          fi

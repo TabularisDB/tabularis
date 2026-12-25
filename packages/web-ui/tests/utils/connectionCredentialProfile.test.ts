@@ -53,6 +53,18 @@ describe('connectionCredentialProfile', () => {
         ).toBe(true);
     });
 
+    it('hides the password field when IAM auto-generates tokens via AWS CLI', () => {
+        expect(
+            shouldShowDatabasePasswordField({
+                credentialProfileId: undefined,
+                credentialFieldsHidden: false,
+                passwordFieldHidden: false,
+                useIamAuth: true,
+                iamAutoGenerateToken: true,
+            }),
+        ).toBe(false);
+    });
+
     it('applies profile metadata when selecting a shared profile', () => {
         expect(
             applySelectedCredentialProfile({
@@ -104,6 +116,23 @@ describe('connectionCredentialProfile', () => {
     });
 
     describe('connection save persistence errors', () => {
+        it('rolls back a newly created profile on a rejected recovery snapshot', () => {
+            const state = {
+                createdProfileId: 'new-profile',
+                connectionPersistenceCommitted: false,
+                persistenceOutcomeUncertain: false,
+            };
+            applySaveAsPersistenceErrorToRollbackState(
+                state,
+                new Error(
+                    'The connection changed. Close the editor and reload the connection before saving.',
+                ),
+            );
+            expect(shouldRollbackSaveAsCredentialProfile(state)).toBe(true);
+            state.connectionPersistenceCommitted = true;
+            expect(shouldRollbackSaveAsCredentialProfile(state)).toBe(false);
+        });
+
         it('treats backend validation failures as provably pre-persistence', () => {
             expect(
                 isProvablyPrePersistenceConnectionSaveError(

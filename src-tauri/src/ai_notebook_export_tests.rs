@@ -29,6 +29,8 @@ mod tests {
             error: None,
             client_hint: Some("claude-desktop".to_string()),
             approval_id: None,
+            preview_sql: None,
+            preview_stale: None,
         }
     }
 
@@ -57,7 +59,48 @@ mod tests {
         assert!(nb.cells[0].content.contains("AI Session s"));
         assert_eq!(nb.cells[1].cell_type, "sql");
         assert_eq!(nb.cells[1].content, "SELECT 1");
-        assert_eq!(nb.cells[1].schema.as_deref(), Some("dev"));
+        assert_eq!(nb.cells[1].schema, None);
+    }
+
+    #[test]
+    fn a_cell_runs_on_the_database_the_query_ran_on() {
+        let tmp = TempDir::new().unwrap();
+        for (id, tool, database) in [
+            ("1", "run_query", Some("reporting")),
+            ("2", "start_query", Some("archive")),
+            ("3", "start_query", None),
+        ] {
+            let mut event = ev(
+                id,
+                "s",
+                tool,
+                &format!("2026-04-24T10:0{id}:00Z"),
+                Some("SELECT 1"),
+                "Production",
+            );
+            event.database = database.map(str::to_string);
+            append(tmp.path(), event);
+        }
+        let nb = export_session_in(tmp.path(), "s", None).unwrap();
+        let databases: Vec<_> = nb.cells[1..].iter().map(|c| c.schema.as_deref()).collect();
+        assert_eq!(databases, [Some("reporting"), Some("archive"), None]);
+        assert!(nb.cells[0].content.contains("Production"));
+    }
+
+    #[test]
+    fn background_queries_are_exported_too() {
+        let tmp = TempDir::new().unwrap();
+        for (id, tool) in [("1", "start_query"), ("2", "query_status")] {
+            let query = (tool == "start_query").then_some("SELECT 1");
+            append(
+                tmp.path(),
+                ev(id, "s", tool, "2026-04-24T10:00:00Z", query, "dev"),
+            );
+        }
+        let nb = export_session_in(tmp.path(), "s", None).unwrap();
+        let sql: Vec<_> = nb.cells.iter().filter(|c| c.cell_type == "sql").collect();
+        assert_eq!(sql.len(), 1);
+        assert_eq!(sql[0].content, "SELECT 1");
     }
 
     #[test]

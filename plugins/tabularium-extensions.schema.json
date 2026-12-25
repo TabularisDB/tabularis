@@ -145,6 +145,11 @@
           "default": false,
           "description": "Driver honours query_timeout_secs (stops a statement on the server once the limit passes). Shows the query-timeout field in the connection modal."
         },
+        "optimistic_concurrency": {
+          "type": "boolean",
+          "default": false,
+          "description": "Driver enforces expected_values in update_record and returns 0 rows affected when the server row changed or was deleted."
+        },
         "unix_socket": {
           "type": "boolean",
           "default": false,
@@ -479,6 +484,261 @@
             "maxLength": 120,
             "description": "Optional human-readable label for format pickers."
           }
+        }
+      }
+    },
+    "ai_assistant": {
+      "type": "object",
+      "description": "Optional AI assistant backed by this driver's service. Same contract as an ai-assistant package (plugins/ai-assistants/manifest.schema.json), plus connection and response_method.",
+      "required": ["api_version", "authentication", "connection", "generate", "models"],
+      "additionalProperties": false,
+      "properties": {
+"api_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "authentication": {
+          "type": "string",
+          "const": "api-key"
+        },
+        "api_key_env": {
+          "type": "string",
+          "pattern": "^[A-Z_][A-Z0-9_]*$",
+          "maxLength": 100
+        },
+        "default_models": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        },
+        "optional_api_key": {
+          "type": "boolean"
+        },
+        "api_key_header": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "api_key_prefix": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "direct": {
+          "type": "boolean"
+        },
+        "generate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requests", "response"],
+          "properties": {
+            "requests": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["url"],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "append_path": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "headers": {
+                    "type": "object",
+                    "maxProperties": 16,
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 2048
+                    }
+                  },
+                  "body": {
+                    "type": "object"
+                  },
+                  "authenticated": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            },
+            "response": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path"],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "select": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    "equals": {},
+                    "contains": {},
+                    "starts_with": {
+                      "type": "string",
+                      "maxLength": 256
+                    },
+                    "missing_matches": {
+                      "type": "boolean"
+                    },
+                    "prefixes": {
+                      "type": "array",
+                      "maxItems": 16,
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      }
+                    }
+                  }
+                },
+                "value_path": {
+                  "type": "string",
+                  "maxLength": 2048
+                }
+              }
+            }
+          }
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sources"],
+          "properties": {
+            "sources": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["request", "items_path", "id_path"],
+                "properties": {
+                  "request": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["url"],
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      "append_path": {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      "headers": {
+                        "type": "object",
+                        "maxProperties": 16,
+                        "additionalProperties": {
+                          "type": "string",
+                          "maxLength": 2048
+                        }
+                      },
+                      "body": {
+                        "type": "object"
+                      },
+                      "authenticated": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "items_path": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "id_path": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "filters": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["path"],
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        "equals": {},
+                        "contains": {},
+                        "starts_with": {
+                          "type": "string",
+                          "maxLength": 256
+                        },
+                        "missing_matches": {
+                          "type": "boolean"
+                        },
+                        "prefixes": {
+                          "type": "array",
+                          "maxItems": 16,
+                          "items": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "cache_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400
+            },
+            "fallback": {
+              "type": "boolean"
+            }
+          }
+        },
+        "auto_select_priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "require_explicit_model": {
+          "type": "boolean",
+          "default": false,
+          "description": "Require a saved or explicitly selected model instead of choosing the first discovered model."
+        },
+        "connection": {
+          "type": "object",
+          "description": "Names of the connection secrets the assistant reads.",
+          "required": ["api_key"],
+          "additionalProperties": false,
+          "properties": {
+            "api_key": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Secret used as the API key."
+            },
+            "settings": {
+              "type": "object",
+              "description": "Secret to read for each {{settings.field}} of the recipes.",
+              "additionalProperties": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "response_method": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Extension method that turns a raw model reply into text."
         }
       }
     },

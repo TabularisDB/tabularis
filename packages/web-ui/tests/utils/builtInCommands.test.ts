@@ -382,6 +382,52 @@ describe('createBuiltInCommandItems', () => {
         expect(aiExplain).toHaveBeenCalledOnce();
     });
 
+    it('should list the bookmark commands with their shortcuts', async () => {
+        const nextBookmark = vi.fn();
+        const scope = createScope({
+            getEditorCommands: () => ({
+                toggleBookmark: {label: 'Toggle Bookmark', execute: vi.fn()},
+                nextBookmark: {label: 'Go to Next Bookmark', execute: nextBookmark},
+                previousBookmark: {label: 'Go to Previous Bookmark', execute: vi.fn()},
+                clearBookmarks: {label: 'Clear Bookmarks', execute: vi.fn()},
+            }),
+        });
+
+        const items = createBuiltInCommandItems(scope, labels, modals(), getShortcut);
+
+        expect(findItem(items, 'editor.toggle-bookmark').shortcut).toBe(
+            'Shortcut for toggle_bookmark',
+        );
+        expect(findItem(items, 'editor.previous-bookmark').shortcut).toBe(
+            'Shortcut for previous_bookmark',
+        );
+        expect(findItem(items, 'editor.clear-bookmarks').keywords).toContain('bookmark');
+        const next = findItem(items, 'editor.next-bookmark');
+        expect(next.group).toBe('Editor');
+        expect(next.shortcut).toBe('Shortcut for next_bookmark');
+        await next.primaryAction.execute();
+        expect(nextBookmark).toHaveBeenCalledOnce();
+    });
+
+    it('should list the SQL actions in the editor group', async () => {
+        const insertSemicolons = vi.fn();
+        const scope = createScope({
+            getEditorCommands: () => ({
+                expandWildcards: {label: 'Expand SELECT *', execute: vi.fn()},
+                insertSemicolons: {label: 'Insert missing semicolons', execute: insertSemicolons},
+            }),
+        });
+
+        const items = createBuiltInCommandItems(scope, labels, modals(), getShortcut);
+
+        expect(findItem(items, 'editor.expand-wildcards').keywords).toContain('wildcard');
+        const insert = findItem(items, 'editor.insert-semicolons');
+        expect(insert.group).toBe('Editor');
+        expect(insert.title).toBe('Insert missing semicolons');
+        await insert.primaryAction.execute();
+        expect(insertSemicolons).toHaveBeenCalledOnce();
+    });
+
     it('should expose a word wrap toggle in the editor group', () => {
         const toggleWordWrap = vi.fn();
         const scope = createScope();

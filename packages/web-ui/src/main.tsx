@@ -12,6 +12,7 @@ import {SettingsProvider} from '@/contexts/SettingsProvider';
 import {SavedQueriesProvider} from '@/contexts/SavedQueriesProvider';
 import {QueryHistoryProvider} from '@/contexts/QueryHistoryProvider';
 import {EditorProvider} from '@/contexts/EditorProvider';
+import {TransactionGuardProvider} from '@/contexts/TransactionGuardProvider';
 import {ThemeProvider} from '@/contexts/ThemeProvider';
 import {UpdateProvider} from '@/contexts/UpdateProvider';
 import {WebSessionProvider} from '@/contexts/WebSessionProvider';
@@ -60,11 +61,13 @@ async function startApplication() {
                                                     <DatabaseProvider>
                                                         <SavedQueriesProvider>
                                                             <QueryHistoryProvider>
-                                                                <EditorProvider>
-                                                                    <ProductionGuardProvider>
-                                                                        <App />
-                                                                    </ProductionGuardProvider>
-                                                                </EditorProvider>
+                                                                <TransactionGuardProvider>
+                                                                    <EditorProvider>
+                                                                        <ProductionGuardProvider>
+                                                                            <App />
+                                                                        </ProductionGuardProvider>
+                                                                    </EditorProvider>
+                                                                </TransactionGuardProvider>
                                                             </QueryHistoryProvider>
                                                         </SavedQueriesProvider>
                                                     </DatabaseProvider>

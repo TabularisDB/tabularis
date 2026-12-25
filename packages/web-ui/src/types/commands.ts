@@ -33,6 +33,12 @@ export interface EditorCommands {
     closeTab?: EditorCommand;
     aiGenerate?: EditorCommand;
     aiExplain?: EditorCommand;
+    toggleBookmark?: EditorCommand;
+    nextBookmark?: EditorCommand;
+    previousBookmark?: EditorCommand;
+    clearBookmarks?: EditorCommand;
+    expandWildcards?: EditorCommand;
+    insertSemicolons?: EditorCommand;
 }
 
 interface CountedResultCommand extends ResultCommand {

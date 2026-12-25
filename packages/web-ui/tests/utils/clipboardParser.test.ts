@@ -193,6 +193,30 @@ describe('CSV parsing', () => {
         ]);
     });
 
+    it.each([',', ';'])('preserves whitespace inside CSV quotes with %s', (sep) => {
+        const text = `id${sep}note\n1${sep}  "  A  "  \n2${sep}"   "\n3${sep}"\r\nx""y\n"`;
+        const rows = [
+            ['1', '  A  '],
+            ['2', '   '],
+            ['3', '\r\nx"y\n'],
+        ];
+        const parsed = parseClipboardText(text);
+        expect(parsed.rows).toEqual(rows);
+        expect(parseClipboardText(text, 'csv').rows).toEqual(rows);
+        expect(reParseWithHeaderOption(text, true, parsed).rows).toEqual(rows);
+    });
+
+    it('keeps CSV records made entirely of quoted spaces but skips blank lines', () => {
+        const text = 'id,note\n1, first \n  ,  \n"  "," "';
+        const parsed = parseClipboardText(text, 'csv');
+        const rows = [
+            ['1', 'first'],
+            ['  ', ' '],
+        ];
+        expect(parsed.rows).toEqual(rows);
+        expect(reParseWithHeaderOption(text, true, parsed).rows).toEqual(rows);
+    });
+
     it('keeps escaped quotes and CRLF inside quoted cells', () => {
         const result = parseClipboardText('id,note\r\n1,"first ""quoted""\r\nsecond"\r\n2,end\r\n');
         expect(result.rows).toEqual([
@@ -403,6 +427,32 @@ describe('file format hints', () => {
 });
 
 describe('cells copied from a spreadsheet', () => {
+    it('preserves quoted TSV whitespace at tabs, line breaks and EOF', () => {
+        const text =
+            'id\tnote\ttag\n1\t"  red  "\t  plain  \n2\t"   "\t"\nblue\n"\n3\tx\t"\r\ny\r\n"';
+        const expected = [
+            ['1', '  red  ', 'plain'],
+            ['2', '   ', '\nblue\n'],
+            ['3', 'x', '\r\ny\r\n'],
+        ];
+        const result = parseClipboardText(text);
+        expect(result.rows).toEqual(expected);
+        expect(parseClipboardText(text, 'tsv').rows).toEqual(expected);
+        const withoutHeaders = reParseWithHeaderOption(text, false, result);
+        expect(withoutHeaders.rows.slice(1)).toEqual(expected);
+        expect(reParseWithHeaderOption(text, true, withoutHeaders).rows).toEqual(expected);
+    });
+
+    it('keeps TSV records of quoted spaces but skips blank and unquoted whitespace rows', () => {
+        const text = 'a\tb\n1\tx\n\n   \t  \n"  "\t" "';
+        const result = parseClipboardText(text, 'tsv');
+        expect(result.rows).toEqual([
+            ['1', 'x'],
+            ['  ', ' '],
+        ]);
+        expect(reParseWithHeaderOption(text, true, result).rows).toEqual(result.rows);
+    });
+
     it('keeps a quoted cell with a line break in one cell', () => {
         const result = parseClipboardText('name\tnote\nAlice\t"line 1\nline 2"\nBob\tok');
         expect(result.rows).toEqual([
@@ -452,6 +502,36 @@ describe('cells copied from a spreadsheet', () => {
     });
 });
 
+describe('values the database reads as written', () => {
+    const typeOf = (text: string) => parseClipboardText(text, 'tsv').inferredColumns[0].sqlType;
+
+    it('keeps decimal commas as TEXT, since `1,234` may be a thousands separator', () => {
+        expect(typeOf('price\n1,5\n29,99')).toBe('TEXT');
+        expect(typeOf('total\n1,234\n5,678')).toBe('TEXT');
+        expect(typeOf('price\n1.5\n29.99')).toBe('REAL');
+        expect(typeOf('n\n1e3\n-2.5E-2')).toBe('REAL');
+    });
+
+    it('infers DATE only for ISO dates', () => {
+        expect(typeOf('day\n31/12/2024\n15/06/2024')).toBe('TEXT');
+        expect(typeOf('day\n12/31/2024\n06/15/2024')).toBe('TEXT');
+        expect(typeOf('day\n31-12-2024\n15-06-2024')).toBe('TEXT');
+        expect(typeOf('day\n2024-12-31\n2024-06-15')).toBe('DATE');
+    });
+
+    it('still reads a first row of decimal commas or day/month dates as data', () => {
+        for (const text of [
+            '1,5\n2,5\n3,5',
+            '31/12/2024\n15/06/2024\n01/01/2025',
+            'Alice\t31/12/2024\t1,5\nBob\t15/06/2024\t2,5',
+        ]) {
+            const result = parseClipboardText(text, 'tsv');
+            expect(result.hasHeaderRow).toBe(false);
+            expect(result.rowCount).toBe(text.split('\n').length);
+        }
+    });
+});
+
 describe('leading zeros', () => {
     it('infers TEXT for codes with leading zeros, so they are kept', () => {
         const result = parseClipboardText(
@@ -468,5 +548,34 @@ describe('leading zeros', () => {
         const type = (name: string) => result.inferredColumns.find((c) => c.name === name)?.sqlType;
         expect(type('n')).toBe('INTEGER');
         expect(type('r')).toBe('REAL');
+    });
+});
+
+describe('Source header names', () => {
+    it('keeps each header as the source wrote it next to the sanitized name', () => {
+        const result = parseClipboardText('ID\tCustomer Name\n1\tAda\n2\tBob');
+        expect(result.headers).toEqual(['id', 'customer_name']);
+        expect(result.inferredColumns.map((c) => c.sourceName)).toEqual(['ID', 'Customer Name']);
+    });
+
+    it('keeps JSON keys and headers that sanitize to the same name', () => {
+        const result = parseClipboardText('[{"ID":42,"id":7,"v":"x"}]');
+        expect(result.headers).toEqual(['id', 'id_1', 'v']);
+        expect(result.inferredColumns.map((c) => c.sourceName)).toEqual(['ID', 'id', 'v']);
+    });
+
+    it('has no source name for generated headers', () => {
+        const text = 'Ada\t1\nBob\t2';
+        const parsed = parseClipboardText(text);
+        const result = reParseWithHeaderOption(text, false, parsed);
+        expect(result.headers).toEqual(['col_1', 'col_2']);
+        expect(result.inferredColumns.every((c) => c.sourceName === undefined)).toBe(true);
+    });
+
+    it('keeps the source names when the header row is turned back on', () => {
+        const text = 'ID\tName\n1\tAda';
+        const parsed = reParseWithHeaderOption(text, false, parseClipboardText(text));
+        const result = reParseWithHeaderOption(text, true, parsed);
+        expect(result.inferredColumns.map((c) => c.sourceName)).toEqual(['ID', 'Name']);
     });
 });

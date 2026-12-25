@@ -53,6 +53,11 @@ const STATUS_STYLES: Record<AiActivityStatus, BadgeStyle> = {
         text: 'text-accent-warning',
         border: 'border-accent-warning/20',
     },
+    cancelled: {
+        bg: 'bg-surface-secondary',
+        text: 'text-muted',
+        border: 'border-default',
+    },
 };
 
 const QUERY_KIND_STYLES: Record<AiQueryKind, BadgeStyle> = {
@@ -308,6 +313,16 @@ export function isDestructiveApproval(p: PendingApproval): boolean {
     return p.queryKind === 'write' || p.queryKind === 'ddl' || p.queryKind === 'unknown';
 }
 
+/// The edit an approval would send, or `undefined` when the request runs as
+/// it was made. A text typed and then locked away again is not an edit.
+export function approvalEdit(
+    p: PendingApproval,
+    editing: boolean,
+    editedQuery: string,
+): string | undefined {
+    return editing && editedQuery.trim() !== p.query.trim() ? editedQuery : undefined;
+}
+
 /// Connection shown to the approver: `connection / database` when the MCP
 /// caller picked a database other than the connection's default, so a write
 /// can't land somewhere the approver didn't expect.
@@ -336,6 +351,7 @@ const STATUS_ORDER: Record<AiActivityStatus, number> = {
     denied: 3,
     error: 4,
     timeout: 5,
+    cancelled: 6,
 };
 
 // Returns 0 when both values are present, otherwise a non-zero sentinel that

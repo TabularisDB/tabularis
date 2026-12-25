@@ -562,6 +562,35 @@ describe('clipboard utils', () => {
         });
     });
 
+    describe('MySQL values with a backslash or NUL', () => {
+        // JSON.stringify writes {"a":"x\"y"}, with a backslash.
+        const json = {a: 'x"y'};
+        const jsonHex = '7b2261223a22785c2279227d';
+
+        it('writes them as hex literals in INSERT, UPDATE and IN lists', () => {
+            const rows = [[1, 'C:\\new\\table\\', json]];
+            const cols = ['id', 'path', 'doc'];
+            const path = "_utf8mb4 X'433a5c6e65775c7461626c655c'";
+            for (const driver of ['mysql', 'mariadb']) {
+                expect(rowsToSqlInsert(rows, cols, 't', driver)).toBe(
+                    `INSERT INTO \`t\` (\`id\`, \`path\`, \`doc\`) VALUES (1, ${path}, _utf8mb4 X'${jsonHex}');`,
+                );
+                expect(rowsToSqlUpdate(rows, cols, 't', ['path'], driver)).toBe(
+                    `UPDATE \`t\` SET \`id\` = 1, \`doc\` = _utf8mb4 X'${jsonHex}' WHERE \`path\` = ${path};`,
+                );
+                expect(columnValuesToInClause([["it\\'s"], ['plain'], [null]], 0, driver)).toBe(
+                    "_utf8mb4 X'69745c2773', 'plain', NULL",
+                );
+            }
+        });
+
+        it('keeps the standard form for PostgreSQL, SQLite and no driver', () => {
+            for (const driver of ['postgres', 'sqlite', undefined]) {
+                expect(columnValuesToInClause([["C:\\it's\\"]], 0, driver)).toBe("'C:\\it''s\\'");
+            }
+        });
+    });
+
     describe('sqlUpdateBlocker', () => {
         it('allows a result with its whole key and at least one other column', () => {
             expect(sqlUpdateBlocker(['id', 'name'], ['id'])).toBeNull();
@@ -683,6 +712,13 @@ describe('clipboard utils', () => {
 });
 
 describe('CSV clipboard quoting', () => {
+    it('distinguishes an empty string record from no records', () => {
+        expect(rowsToCSVWithHeaders([], ['v'])).toBe('v');
+        expect(rowsToCSVWithHeaders([['']], ['v'])).toBe('v\n""');
+        expect(rowsToCSV([[''], ['A'], [''], ['']])).toBe('""\nA\n""\n""');
+        expect(rowToCSV(['', 'B'])).toBe(',B');
+    });
+
     it('quotes a value that contains the delimiter', () => {
         expect(rowToCSV(['Rome, Italy', 3])).toBe('"Rome, Italy",3');
     });
@@ -725,6 +761,12 @@ describe('rowsToMarkdown', () => {
     it('renders null/undefined cells with the null label', () => {
         const result = rowsToMarkdown([[null, undefined]], ['a', 'b']);
         expect(result).toBe('| a | b |\n| --- | --- |\n| null | null |');
+    });
+
+    it('keeps mixed line endings inside Markdown headers and cells', () => {
+        expect(rowsToMarkdown([['a\rb\r\nc\nd', 42]], ['v\rname', 'n'])).toBe(
+            '| v<br>name | n |\n| --- | --- |\n| a<br>b<br>c<br>d | 42 |',
+        );
     });
 
     it('escapes pipes and converts newlines to <br>', () => {
