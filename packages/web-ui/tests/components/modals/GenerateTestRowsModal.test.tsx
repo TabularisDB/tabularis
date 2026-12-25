@@ -475,6 +475,41 @@ describe('GenerateTestRowsModal', () => {
         expect(enumInput.value).toBe('active, ');
     });
 
+    it('keeps a JSON object with commas as one enum value', async () => {
+        mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'get_columns') {
+                return [
+                    {
+                        name: 'status',
+                        data_type: 'enum',
+                        full_type: "enum('active')",
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (cmd === 'get_foreign_keys') return [];
+            return null;
+        });
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-1"
+                tableName="users"
+            />,
+        );
+
+        const enumInput = (await screen.findByLabelText(
+            'testRows.enumValuesLabel',
+        )) as HTMLInputElement;
+        fireEvent.change(enumInput, {target: {value: '{"a":1,"b":2}, [1,2],x'}});
+        fireEvent.blur(enumInput);
+        expect(enumInput.value).toBe('{"a":1,"b":2}, [1,2], x');
+    });
+
     it('disables insert on read-only connections', async () => {
         mocks.activeCapabilities.readonly = true;
 

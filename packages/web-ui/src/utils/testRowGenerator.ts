@@ -45,6 +45,8 @@ export interface ColumnGeneratorConfig {
     nullable: boolean;
     isAutoIncrement: boolean;
     isGenerated: boolean;
+    /** The column has a non-NULL default, which a skipped column takes in every row. */
+    hasDefault?: boolean;
     kind: GeneratorKind;
     /** Percentage 0..100 for NULL values when nullable is true. */
     nullRatio: number;
@@ -202,6 +204,55 @@ export function parseEnumValues(typeString: string): string[] {
     return values;
 }
 
+/**
+ * The values typed in the Enum input, split on commas. A value that starts a
+ * valid JSON object or array, such as `{"a":1,"b":2}`, keeps its commas.
+ */
+export function splitEnumDraft(draft: string): string[] {
+    const values: string[] = [];
+    let jsonFrom = 0;
+    for (let start = 0; start <= draft.length;) {
+        const close = start >= jsonFrom ? jsonContainerClose(draft, start) : NOT_JSON;
+        const isJson = close >= 0 && isJsonText(draft.slice(start, close + 1));
+        // A non-JSON bracket span is scanned once; values starting inside it are plain text.
+        if (close !== NOT_JSON && !isJson) {
+            jsonFrom = close === UNCLOSED ? draft.length + 1 : close + 1;
+        }
+        const end = enumValueEnd(draft, isJson ? close + 1 : start);
+        values.push(draft.slice(start, end));
+        start = end + 1;
+    }
+    return values.map((v) => v.trim()).filter(Boolean);
+}
+
+/** Index of the first comma at or after `from`, or the end of the draft. */
+function enumValueEnd(draft: string, from: number): number {
+    const comma = draft.indexOf(',', from);
+    return comma < 0 ? draft.length : comma;
+}
+
+const NOT_JSON = -1;
+const UNCLOSED = -2;
+
+/** Index of the bracket that closes a JSON object or array opened at `start`, else NOT_JSON or UNCLOSED. */
+function jsonContainerClose(draft: string, start: number): number {
+    let open = start;
+    while (open < draft.length && /\s/.test(draft[open])) open += 1;
+    if (draft[open] !== '[' && draft[open] !== '{') return NOT_JSON;
+    let depth = 0;
+    let inString = false;
+    for (let i = open; i < draft.length; i += 1) {
+        const ch = draft[i];
+        if (inString) {
+            if (ch === '\\') i += 1;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === '[' || ch === '{') depth += 1;
+        else if ((ch === ']' || ch === '}') && --depth === 0) return i;
+    }
+    return UNCLOSED;
+}
+
 function inferKindFromTypeAndName(
     col: TableColumn,
     enumValues: string[],
@@ -351,6 +402,7 @@ export function suggestColumnGenerator(
         nullable: col.is_nullable,
         isAutoIncrement: col.is_auto_increment,
         isGenerated,
+        hasDefault: hasNonNullDefault(col),
         kind,
         nullRatio: col.is_nullable && !isSkippedBySchema ? 10 : 0,
         intMin: 1,
@@ -376,6 +428,11 @@ export function suggestColumnGenerator(
               }
             : {}),
     };
+}
+
+function hasNonNullDefault(col: TableColumn): boolean {
+    const sql = col.default_sql?.trim();
+    return !!sql && sql.toUpperCase() !== 'NULL';
 }
 
 /**
@@ -633,6 +690,31 @@ function generateRow(
     return row;
 }
 
+function isSkipped(col: ColumnGeneratorConfig | undefined): boolean {
+    return !col || col.kind === 'skip' || col.isGenerated;
+}
+
+/** A skipped column that gets the same non-NULL value in every row: NOT NULL, or a non-NULL default. */
+function takesOneValue(col: ColumnGeneratorConfig | undefined): boolean {
+    return !!col && !col.isAutoIncrement && !col.isGenerated && (!col.nullable || !!col.hasDefault);
+}
+
+/**
+ * The key columns to keep distinct, or null when there is nothing to check.
+ * A skipped column takes its default: an auto-increment value is new in each
+ * row, a generated one cannot be computed and NULLs may repeat, so the key is
+ * dropped; one non-NULL default leaves the other columns to differ.
+ */
+function keyPartsToCheck(
+    key: UniqueKey,
+    configByName: ReadonlyMap<string, ColumnGeneratorConfig>,
+): UniqueKey | null {
+    const skipped = key.filter((part) => isSkipped(configByName.get(part.column)));
+    if (!skipped.every((part) => takesOneValue(configByName.get(part.column)))) return null;
+    const parts = key.filter((part) => !skipped.includes(part));
+    return parts.length > 0 ? parts : null;
+}
+
 /** Draws the row again while one of its keys repeats an earlier row's; throws when it keeps repeating. */
 function generateDistinctRow(
     columns: readonly ColumnGeneratorConfig[],
@@ -666,10 +748,11 @@ export function generateTestRows({
 }: GeneratedRowsOptions): Record<string, unknown>[] {
     const count = Math.max(0, Math.trunc(rowCount));
     const rng = createPrng(seed);
-    const activeColumns = columns.filter((col) => col.kind !== 'skip' && !col.isGenerated);
-    // A key over a skipped column (auto-increment, identity, generated) is already distinct.
-    const activeNames = new Set(activeColumns.map((col) => col.columnName));
-    const keys = uniqueKeys.filter((key) => key.every((part) => activeNames.has(part.column)));
+    const activeColumns = columns.filter((col) => !isSkipped(col));
+    const configByName = new Map(columns.map((col) => [col.columnName, col]));
+    const keys = uniqueKeys
+        .map((key) => keyPartsToCheck(key, configByName))
+        .filter((key): key is UniqueKey => key !== null);
     const usedValuesByKey = keys.map(() => new Set<string>());
     const rows: Record<string, unknown>[] = [];
 
