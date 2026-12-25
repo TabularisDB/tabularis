@@ -1137,6 +1137,7 @@ When a call exceeds the configured plugin call timeout, or its awaiting task is 
 - **Do not reply.** A notification has no response; writing one would put an unexpected line on `stdout`.
 - **Ignore unknown ids** (already finished, already cancelled, or not cancellable). A late or duplicate cancel must never be treated as an error.
 - **Keep reading `stdin` while a request runs.** A plugin that processes requests strictly one at a time only sees the cancel after the long call has finished.
+- An MCP client can run a read in the background and cancel it. That sends this notification too. Such a call has no default timeout: only one configured for the plugin applies, and the host cancels it after 30 minutes. Since a cancel is never answered, the client is told that it was requested but not confirmed.
 - Disabling the timeout (`0`) disables automatic deadline cancellation; explicit caller cancellation still sends the notification. Calls abandoned before dispatch are not sent to the plugin.
 
 ### Session State Refresh (Optional)

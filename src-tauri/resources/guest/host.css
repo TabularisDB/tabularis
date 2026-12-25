@@ -6793,6 +6793,15 @@
       }
     }
   }
+  .enabled\:hover\:bg-surface-tertiary {
+    &:enabled {
+      &:hover {
+        @media (hover: hover) {
+          background-color: var(--color-surface-tertiary);
+        }
+      }
+    }
+  }
   .enabled\:hover\:bg-surface-tertiary\/50 {
     &:enabled {
       &:hover {

@@ -1066,6 +1066,7 @@ fn column(name: &str, data_type: &str) -> TableColumn {
         is_nullable: true,
         is_auto_increment: false,
         is_generated: false,
+        is_invisible: false,
         default_value: None,
         character_maximum_length: None,
         comment: None,

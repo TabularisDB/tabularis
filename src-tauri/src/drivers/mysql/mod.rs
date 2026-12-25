@@ -22,11 +22,15 @@ mod cancel_tests;
 #[cfg(test)]
 mod column_comment_tests;
 #[cfg(test)]
+mod row_count_tests;
+#[cfg(test)]
 mod stmt_classify_tests;
 
 #[cfg(test)]
 mod tests;
 
+use crate::commands::TransactionalCancelSignal;
+use crate::drivers::cancellable::{Cancellable, CancellableQuery};
 use crate::drivers::common::parse_unsafe_bigint_string;
 use crate::models::{
     ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo, RoutineParameter,
@@ -39,10 +43,11 @@ use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
-    mysql_default_sql, mysql_on_update, mysql_reports_hex_binary_defaults, mysql_row_max_length,
-    mysql_row_str, mysql_row_str_opt, mysql_server_flags, mysql_spatial_column_type,
-    mysql_spatial_srs_ids, mysql_spatial_srs_lookup, mysql_string_literal,
-    mysql_supports_srs_lookup, qualified_name, sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
+    mysql_default_sql, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
+    mysql_row_max_length, mysql_row_str, mysql_row_str_opt, mysql_server_flags,
+    mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
+    sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
 use row_identity::get_where_column_types;
 use sqlx::{Column, Row};
@@ -566,6 +571,7 @@ pub async fn get_columns(
                 is_nullable: null_str == "YES",
                 is_auto_increment,
                 is_generated: false,
+                is_invisible: mysql_is_invisible(&extra),
                 default_value,
                 character_maximum_length,
                 numeric_precision,
@@ -723,6 +729,7 @@ pub async fn get_all_columns_batch(
             is_nullable: null_str == "YES",
             is_auto_increment,
             is_generated: false,
+            is_invisible: mysql_is_invisible(&extra),
             default_value,
             character_maximum_length,
             numeric_precision,
@@ -1599,6 +1606,7 @@ pub async fn get_view_columns(
                 is_nullable: null_str == "YES",
                 is_auto_increment,
                 is_generated: false,
+                is_invisible: false,
                 default_value,
                 character_maximum_length,
                 numeric_precision,
@@ -2009,19 +2017,73 @@ pub async fn execute_read_only_query(
     page: u32,
     schema: Option<&str>,
 ) -> Result<QueryResult, String> {
+    let mut run = begin_read_only(params, schema).await?;
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    let outcome = run
+        .exec_within_query_timeout(params, query, limit, page, text)
+        .await?;
+    end_read_only(run).await;
+    outcome
+}
+
+async fn begin_read_only(
+    params: &ConnectionParams,
+    schema: Option<&str>,
+) -> Result<cancel::InFlight, String> {
     use sqlx::Executor as _;
     let mut run = acquire_mysql_conn(params, schema).await?;
     run.conn()
         .execute(sqlx::raw_sql("START TRANSACTION READ ONLY"))
         .await
         .map_err(|e| e.to_string())?;
-    let text = TextProto::protocol_only(force_text_protocol(params));
-    let outcome = run
-        .exec_within_query_timeout(params, query, limit, page, text)
-        .await?;
-    match run.conn().execute(sqlx::raw_sql("ROLLBACK")).await {
+    Ok(run)
+}
+
+/// Rolls back without chaining, so `completion_type` CHAIN can't hand the pool
+/// a connection still inside a read-only transaction.
+async fn end_read_only(mut run: cancel::InFlight) {
+    use sqlx::Executor as _;
+    match run
+        .conn()
+        .execute(sqlx::raw_sql(tab_session::ROLLBACK))
+        .await
+    {
         Ok(_) => run.release(),
         Err(e) => log::warn!("MySQL: ROLLBACK after a read-only query failed: {e}"),
+    }
+}
+
+/// Runs a query until it ends or `cancel` is signalled. A stopped statement
+/// is reported only once the server has ended it. The stop is a `KILL QUERY`
+/// for the connection this query runs on, never for another session.
+pub async fn execute_cancellable(
+    query: CancellableQuery<'_>,
+    cancel: &TransactionalCancelSignal,
+) -> Result<Cancellable<QueryResult>, String> {
+    let params = query.params;
+    let start = async {
+        if query.read_only {
+            begin_read_only(params, query.schema).await
+        } else {
+            acquire_mysql_conn(params, query.schema).await
+        }
+    };
+    let mut run = tokio::select! {
+        biased;
+        // The query has not been sent yet.
+        _ = cancel.notified() => return Ok(Cancellable::Stopped),
+        run = start => run?,
+    };
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    let (outcome, ended) = run
+        .exec_until_cancelled(params, query.query, query.limit, text, cancel)
+        .await;
+    if ended {
+        if query.read_only {
+            end_read_only(run).await;
+        } else {
+            run.release();
+        }
     }
     outcome
 }
@@ -3387,6 +3449,14 @@ impl DatabaseDriver for MysqlDriver {
         schema: Option<&str>,
     ) -> Result<crate::models::QueryResult, String> {
         execute_read_only_query(params, query, limit, page, schema).await
+    }
+
+    async fn execute_cancellable(
+        &self,
+        query: CancellableQuery<'_>,
+        cancel: &TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        execute_cancellable(query, cancel).await
     }
 
     async fn count_rows_by_reading(

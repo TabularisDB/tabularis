@@ -329,8 +329,8 @@ fn keeps_trigger_and_event_lookalikes_out_of_text_protocol_classifier() {
 
 mod column_default_sql_tests {
     use super::super::helpers::{
-        mysql_default_sql, mysql_on_update, mysql_reports_hex_binary_defaults, mysql_server_flags,
-        sql_mode_has_no_backslash_escapes,
+        mysql_default_sql, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
+        mysql_server_flags, sql_mode_has_no_backslash_escapes,
     };
 
     fn mysql(raw: Option<&str>, extra: &str, data_type: &str) -> Option<String> {
@@ -501,6 +501,15 @@ mod column_default_sql_tests {
         );
         assert_eq!(mysql_on_update("auto_increment"), None);
         assert_eq!(mysql_on_update(""), None);
+    }
+
+    #[test]
+    fn reads_invisible_from_extra() {
+        assert!(mysql_is_invisible("INVISIBLE"));
+        assert!(mysql_is_invisible("DEFAULT_GENERATED INVISIBLE"));
+        assert!(mysql_is_invisible("invisible"));
+        assert!(!mysql_is_invisible("auto_increment"));
+        assert!(!mysql_is_invisible(""));
     }
 
     #[test]

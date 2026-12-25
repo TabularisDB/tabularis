@@ -12,6 +12,7 @@ import type {DistinctValue} from './filterBar';
 import {isGeometricType} from './geometry';
 import {quoteIdentifier, quoteTableRef} from './identifiers';
 import {isJsonColumn} from './json';
+import {breakTrailingLineComment} from './sqlSyntax';
 
 // ─── Column statistics (issue #1001) ──────────────────────────────────────────
 
@@ -120,7 +121,7 @@ export function buildColumnStatsQuery({
     const filter = where?.trim();
     return (
         `SELECT ${select.join(', ')} FROM ${quoteTableRef(table, driver, schema)}` +
-        (filter ? ` WHERE (${filter})` : '')
+        (filter ? ` WHERE (${breakTrailingLineComment(filter, driver)})` : '')
     );
 }
 

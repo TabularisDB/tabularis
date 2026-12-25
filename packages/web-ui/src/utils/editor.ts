@@ -3,7 +3,7 @@ import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {quoteTableRef} from './identifiers';
 import {optionsFor, scanNonCodeSpans, type DialectInput} from './sqlSplitter';
 import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
-import {resolveSqlSyntax} from './sqlSyntax';
+import {breakTrailingLineComment, resolveSqlSyntax} from './sqlSyntax';
 import type {TypedCommandCaller} from '@/api/contract';
 import {cleanTabForStorage, restoreTabFromStorage} from './tabCleaner';
 import {filterTabsByConnection, getActiveTabForConnection} from './tabFilters';
@@ -471,7 +471,9 @@ export function reconstructTableQuery(
     const limitClause =
         options?.limitOverride !== undefined ? options.limitOverride : tab.limitClause;
 
-    const filter = filterClause ? `WHERE ${normalizeSmartQuotes(filterClause)}` : '';
+    const filter = filterClause
+        ? `WHERE ${breakTrailingLineComment(normalizeSmartQuotes(filterClause), driver)}`
+        : '';
     const sort = sortClause ? `ORDER BY ${normalizeSmartQuotes(sortClause)}` : '';
     const quotedTable = quoteTableRef(tab.activeTable, driver, tab.schema);
     const dialect = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);

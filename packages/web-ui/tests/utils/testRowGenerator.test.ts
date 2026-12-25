@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import type {DriverCapabilities} from '@/types/plugins';
 import type {ForeignKey, TableColumn} from '@/types/schema';
 import {
@@ -8,6 +8,7 @@ import {
     generateTestRows,
     groupForeignKeys,
     parseEnumValues,
+    splitEnumDraft,
     suggestColumnGenerator,
     transactionStatementsForDriver,
 } from '@/utils/testRowGenerator';
@@ -92,6 +93,54 @@ describe('testRowGenerator', () => {
             'closed',
         ]);
         expect(parseEnumValues('varchar(255)')).toEqual([]);
+    });
+
+    it('splits Enum input on commas outside JSON objects and arrays', () => {
+        expect(splitEnumDraft(' a, b,,c ')).toEqual(['a', 'b', 'c']);
+        expect(splitEnumDraft('{"a":1,"b":2}, [1,[2,3]], x')).toEqual([
+            '{"a":1,"b":2}',
+            '[1,[2,3]]',
+            'x',
+        ]);
+        expect(splitEnumDraft('{"k":"},{"}, "plain, text"')).toEqual([
+            '{"k":"},{"}',
+            '"plain',
+            'text"',
+        ]);
+        expect(splitEnumDraft('{"k":"a\\"b,c"}')).toEqual(['{"k":"a\\"b,c"}']);
+    });
+
+    it('splits plain values that hold an unclosed bracket', () => {
+        expect(splitEnumDraft('a[, b')).toEqual(['a[', 'b']);
+        expect(splitEnumDraft('[a, b')).toEqual(['[a', 'b']);
+        expect(splitEnumDraft('{x, y}, z')).toEqual(['{x', 'y}', 'z']);
+    });
+
+    it('parses a long JSON array once instead of once per comma', () => {
+        const array = `[${Array.from({length: 1000}, (_, i) => i).join(',')}]`;
+        const parse = vi.spyOn(JSON, 'parse');
+        expect(splitEnumDraft(`${array}, x`)).toEqual([array, 'x']);
+        expect(parse).toHaveBeenCalledTimes(1);
+        parse.mockRestore();
+    });
+
+    it('reads the rest as plain text after an unclosed bracket', () => {
+        expect(splitEnumDraft('[a, {"k":1,"j":2}')).toEqual(['[a', '{"k":1', '"j":2}']);
+        expect(splitEnumDraft('[a,'.repeat(1000))).toHaveLength(1000);
+    });
+
+    it('reads values inside a closed bracket that is not JSON as plain text, parsing it once', () => {
+        expect(splitEnumDraft('[a, {"k":1,"j":2}], {"k":1,"j":2}')).toEqual([
+            '[a',
+            '{"k":1',
+            '"j":2}]',
+            '{"k":1,"j":2}',
+        ]);
+        const parse = vi.spyOn(JSON, 'parse');
+        const values = splitEnumDraft('[a,'.repeat(1000) + ']'.repeat(1000));
+        expect(values).toEqual([...Array(1000).fill('[a'), ']'.repeat(1000)]);
+        expect(parse).toHaveBeenCalledTimes(1);
+        parse.mockRestore();
     });
 
     it('suggests generators from schema types, column names and foreign keys, skipping identity/generated', () => {

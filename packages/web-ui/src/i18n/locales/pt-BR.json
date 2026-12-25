@@ -2559,6 +2559,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Apenas {{loaded}} linhas carregadas foram exportadas. O resultado tem mais linhas do que as carregadas. Navegue pelas páginas do resultado ou execute uma consulta mais restrita antes de exportar se precisar de mais linhas.",
     "queryParameters": "Parâmetros da Consulta",
     "formatSql": "Formatar SQL",
+    "expandWildcards": "Expandir SELECT *",
+    "insertSemicolons": "Inserir pontos e vírgulas ausentes",
+    "expandWildcardsNothing": "Nenhum SELECT * para expandir com colunas conhecidas",
+    "insertSemicolonsNothing": "Nenhum ponto e vírgula ausente",
+    "sqlActions": "Mais ações SQL",
     "selectCurrentStatement": "Selecionar a instrução atual",
     "statementOutline": {
       "title": "Instruções",
@@ -4023,7 +4028,8 @@
       "blocked_pending_approval": "Aguardando aprovação",
       "denied": "Negado",
       "error": "Erro",
-      "timeout": "Tempo esgotado"
+      "timeout": "Tempo esgotado",
+      "cancelled": "Cancelada"
     },
     "queryKind": {
       "select": "Select",

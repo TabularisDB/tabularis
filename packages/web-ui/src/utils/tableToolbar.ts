@@ -6,8 +6,9 @@
 import {formatSqlIdentifier, shouldQuoteIdentifiers} from './identifiers';
 import {isDialect, optionsFor} from './sqlSplitter';
 import type {DialectOptions} from './sqlSplitter';
-import {maskSqlComments} from './sqlSplitter/comments';
+import {endsInsideLineComment, maskSqlComments} from './sqlSplitter/comments';
 import type {SqlCommentSpan} from './sqlSplitter/comments';
+import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {resolveSqlSyntax} from './sqlSyntax';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {DefaultSortDirection} from '@/contexts/SettingsContext';
@@ -260,7 +261,49 @@ export function flattenPastedFilter(
     if (!/[\r\n]/.test(text)) return null;
     const comments = pastedLineComments(text, before, pastedFilterRules(driver));
     if (comments.length === 0) return null;
-    return dropLineComments(text, comments).replace(/\r\n|[\r\n]/g, ' ');
+    return joinLines(dropLineComments(text, comments));
+}
+
+/** `text` with each line break turned into one space, as the WHERE input does. */
+function joinLines(text: string): string {
+    return text.replace(/\r\n|[\r\n]/g, ' ');
+}
+
+/**
+ * `text` with each line break outside strings, quoted identifiers and
+ * comments turned into one space.
+ */
+function joinCodeLines(text: string, rules: DialectOptions): string {
+    let joined = '';
+    let start = 0;
+    for (const span of collectNonCodeSpans(text, rules)) {
+        joined += joinLines(text.slice(start, span.start)) + text.slice(span.start, span.end);
+        start = span.end;
+    }
+    return joined + joinLines(text.slice(start));
+}
+
+/**
+ * A filter clause without line comments, its code on one line, so it reads
+ * the same after a round trip through the WHERE input, which drops line
+ * breaks. A line break inside a string is data and stays.
+ */
+export function flattenFilterClause(
+    clause: string,
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): string {
+    const rules = pastedFilterRules(driver);
+    const comments = pastedLineComments(clause, '', rules);
+    const code = joinCodeLines(dropLineComments(clause, comments), rules).trim();
+    return dropTrailingBareDashes(code, rules);
+}
+
+/**
+ * `code` without a bare `--` at its end. MySQL reads it as a comment only
+ * where the text ends, so SQL glued after it (`--) AND …`) is a syntax error.
+ */
+function dropTrailingBareDashes(code: string, rules: DialectOptions): string {
+    return endsInsideLineComment(code, rules) ? code.slice(0, -2).trimEnd() : code;
 }
 
 /**

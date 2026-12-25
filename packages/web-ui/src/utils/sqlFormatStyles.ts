@@ -130,7 +130,7 @@ const IDENT_ATOM = '(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\\[(?:\\]\\]|[^\\]])*\\]|[A
  * Normalizes a dialect or resolved `SqlSyntax` so `scanNonCodeSpans` never
  * degrades to an empty span list for undeclared/unknown dialects.
  */
-function normalizeScanDialect(dialect?: DialectInput | SqlSyntax): DialectInput {
+export function normalizeScanDialect(dialect?: DialectInput | SqlSyntax): DialectInput {
     if (!dialect) return 'generic';
     if (typeof dialect === 'object') {
         if (!dialect.declared && dialect.dialect === undefined) {
@@ -141,7 +141,7 @@ function normalizeScanDialect(dialect?: DialectInput | SqlSyntax): DialectInput 
     return KNOWN_SPLITTER_DIALECTS.has(dialect) ? dialect : 'generic';
 }
 
-function isCommentSpan(spanText: string): boolean {
+export function isCommentSpan(spanText: string): boolean {
     return spanText.startsWith('--') || spanText.startsWith('/*') || spanText.startsWith('#');
 }
 
@@ -152,9 +152,9 @@ function extractCapabilities(
     return 'capabilities' in capabilities ? capabilities.capabilities : capabilities;
 }
 
-type SqlDialectKind = 'postgres' | 'mysql' | 'sqlite' | 'mssql' | 'oracle' | 'generic';
+export type SqlDialectKind = 'postgres' | 'mysql' | 'sqlite' | 'mssql' | 'oracle' | 'generic';
 
-function resolveSqlDialectKind(
+export function resolveSqlDialectKind(
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
 ): SqlDialectKind {
     if (isPostgresDialect(driver)) return 'postgres';
@@ -166,7 +166,19 @@ function resolveSqlDialectKind(
     return 'generic';
 }
 
-function resolveIdentifierDriver(
+/**
+ * The name a dialect stores for an identifier: PostgreSQL folds an unquoted
+ * name to lower case and Oracle to upper case. Quoted names, and names in
+ * other dialects, are kept as written.
+ */
+export function foldIdentifier(name: string, quoted: boolean, dialectKind: SqlDialectKind): string {
+    if (quoted) return name;
+    if (dialectKind === 'postgres') return name.toLowerCase();
+    if (dialectKind === 'oracle') return name.toUpperCase();
+    return name;
+}
+
+export function resolveIdentifierDriver(
     context?: SqlFormatContext,
     dialect?: DialectInput | SqlSyntax,
 ): string | PluginManifest | DriverCapabilities {
@@ -210,7 +222,7 @@ function resolveIdentifierDriver(
     return 'generic';
 }
 
-function effectiveIdentifierQuoteRules(
+export function effectiveIdentifierQuoteRules(
     normDialect: DialectInput,
     capabilities?: DriverCapabilities | PluginManifest | string | null,
 ): QuoteRule[] {
@@ -228,7 +240,7 @@ function effectiveIdentifierQuoteRules(
     return rules;
 }
 
-function unquoteQuotedIdentifier(
+export function unquoteQuotedIdentifier(
     raw: string,
     identifierRules: readonly QuoteRule[],
 ): string | null {
@@ -269,7 +281,7 @@ function hasControlChars(value: string): boolean {
     return false;
 }
 
-function formatIdentifierForSql(
+export function formatIdentifierForSql(
     identifier: string,
     idDriver: string | PluginManifest | DriverCapabilities,
 ): string | null {
@@ -283,7 +295,7 @@ function formatIdentifierForSql(
  * Collects spans of comments, string literals, and quoted identifiers so regex
  * and token rewrites never touch protected SQL regions.
  */
-function buildProtectedSpans(
+export function buildProtectedSpans(
     sql: string,
     dialect?: DialectInput | SqlSyntax,
     identifierRules?: readonly QuoteRule[],
@@ -654,12 +666,7 @@ function findTableColumns(
     dialectKind: SqlDialectKind = 'generic',
 ): string[] | undefined {
     if (!tableColumns) return undefined;
-    const preferred =
-        !quoted && dialectKind === 'postgres'
-            ? tableName.toLowerCase()
-            : !quoted && dialectKind === 'oracle'
-              ? tableName.toUpperCase()
-              : tableName;
+    const preferred = foldIdentifier(tableName, quoted, dialectKind);
     const preferredCols = Object.hasOwn(tableColumns, preferred)
         ? tableColumns[preferred]
         : undefined;
@@ -691,12 +698,8 @@ function findColumnName(
     cols: readonly string[],
     dialectKind: SqlDialectKind,
 ): string | undefined {
-    if (dialectKind === 'postgres') {
-        const target = quoted ? rawName : rawName.toLowerCase();
-        return cols.find((c) => c === target);
-    }
-    if (dialectKind === 'oracle') {
-        const target = quoted ? rawName : rawName.toUpperCase();
+    if (dialectKind === 'postgres' || dialectKind === 'oracle') {
+        const target = foldIdentifier(rawName, quoted, dialectKind);
         return cols.find((c) => c === target);
     }
     const exact = cols.find((c) => c === rawName);
@@ -1555,14 +1558,34 @@ export function shouldInsertSemicolonsForSelection(
  * to `utils/sqlSplitter` so the formatter and runner never disagree.
  */
 export function insertMissingSemicolons(sql: string, dialect?: DialectInput | SqlSyntax): string {
-    if (!sql.trim()) {
+    const insertions = findMissingSemicolons(sql, dialect);
+    if (insertions.length === 0) {
         return sql;
+    }
+
+    const chunks: string[] = [];
+    let cursor = 0;
+    for (const pos of insertions) {
+        chunks.push(sql.slice(cursor, pos), ';');
+        cursor = pos;
+    }
+    chunks.push(sql.slice(cursor));
+    return chunks.join('');
+}
+
+/**
+ * Offsets where `insertMissingSemicolons` adds a `;`, in ascending order: the
+ * end of each `splitBatches` statement that has no delimiter yet.
+ */
+export function findMissingSemicolons(sql: string, dialect?: DialectInput | SqlSyntax): number[] {
+    if (!sql.trim()) {
+        return [];
     }
 
     const normDialect = normalizeScanDialect(dialect);
     const statements = splitBatches(sql, normDialect);
     if (statements.length === 0) {
-        return sql;
+        return [];
     }
 
     const nonCodeSpans = scanNonCodeSpans(sql, normDialect);
@@ -1609,18 +1632,7 @@ export function insertMissingSemicolons(sql: string, dialect?: DialectInput | Sq
         insertions.push(lastCodeEnd);
     }
 
-    if (insertions.length === 0) {
-        return sql;
-    }
-
-    const chunks: string[] = [];
-    let cursor = 0;
-    for (const pos of insertions) {
-        chunks.push(sql.slice(cursor, pos), ';');
-        cursor = pos;
-    }
-    chunks.push(sql.slice(cursor));
-    return chunks.join('');
+    return insertions;
 }
 
 /**

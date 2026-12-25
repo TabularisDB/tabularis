@@ -10,6 +10,7 @@ import {
     formatSortClause,
     getNextSortClause,
     getSortButtonAction,
+    flattenFilterClause,
     flattenPastedFilter,
     insertIntoInput,
 } from '@/utils/tableToolbar';
@@ -479,6 +480,62 @@ describe('tableToolbar utils', () => {
         it('keeps comment markers inside strings and MySQL --1', () => {
             expect(flattenPastedFilter("name = 'a -- b'\nAND id > 1", 'mysql')).toBeNull();
             expect(flattenPastedFilter('id = 3--1\nAND id > 1', 'mysql')).toBeNull();
+        });
+    });
+
+    describe('flattenFilterClause', () => {
+        it('drops a trailing # or -- comment on MySQL', () => {
+            expect(flattenFilterClause('qty > 2 # big orders', 'mysql')).toBe('qty > 2');
+            expect(flattenFilterClause('qty > 2 -- big orders', 'mysql')).toBe('qty > 2');
+            expect(flattenFilterClause('qty > 2 #note', 'mysql')).toBe('qty > 2');
+        });
+
+        it('drops a trailing -- comment on SQLite and PostgreSQL', () => {
+            expect(flattenFilterClause('qty > 2 -- big orders', 'sqlite')).toBe('qty > 2');
+            expect(flattenFilterClause('qty > 2--note', 'postgres')).toBe('qty > 2');
+        });
+
+        it('drops a bare -- that ends the clause on MySQL', () => {
+            expect(flattenFilterClause('qty > 2 --', 'mysql')).toBe('qty > 2');
+            expect(flattenFilterClause('qty > 2 --\nAND id = 1 --', 'mysql')).toBe(
+                'qty > 2 AND id = 1',
+            );
+            expect(flattenFilterClause('--', 'mysql')).toBe('');
+        });
+
+        it('reads # as code where it is not a comment', () => {
+            expect(flattenFilterClause("tags ? 'a' # 'b'", 'postgres')).toBe("tags ? 'a' # 'b'");
+        });
+
+        it('keeps comment markers inside strings and quoted identifiers', () => {
+            expect(flattenFilterClause("note = 'a -- b # c'", 'mysql')).toBe("note = 'a -- b # c'");
+            expect(flattenFilterClause('"a--b" = 1 -- x', 'postgres')).toBe('"a--b" = 1');
+            expect(flattenFilterClause('`a#b` = 1 # x', 'mysql')).toBe('`a#b` = 1');
+        });
+
+        it('drops every line comment of a multi-line clause and joins its lines', () => {
+            expect(flattenFilterClause('id > 5 -- a\r\nAND id < 9 # b\nOR id = 1', 'mysql')).toBe(
+                'id > 5 AND id < 9 OR id = 1',
+            );
+        });
+
+        it('keeps a block comment and MySQL 3--1', () => {
+            expect(flattenFilterClause('id > 5 /* note */', 'mysql')).toBe('id > 5 /* note */');
+            expect(flattenFilterClause('id = 3--1', 'mysql')).toBe('id = 3--1');
+        });
+
+        it('is empty for a clause that is only a comment', () => {
+            expect(flattenFilterClause('  -- nothing', 'sqlite')).toBe('');
+        });
+
+        it('keeps line breaks inside strings and quoted identifiers', () => {
+            expect(flattenFilterClause("name = 'a\nb'", 'mysql')).toBe("name = 'a\nb'");
+            expect(flattenFilterClause("name = 'a\r\nb' -- x\nAND id = 1", 'sqlite')).toBe(
+                "name = 'a\r\nb' AND id = 1",
+            );
+            expect(flattenFilterClause('`a\nb` = 1 # x\nOR id = 2', 'mysql')).toBe(
+                '`a\nb` = 1 OR id = 2',
+            );
         });
     });
 
