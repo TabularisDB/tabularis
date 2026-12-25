@@ -31,6 +31,8 @@ mod tests {
             approval_id: None,
             preview_sql: None,
             preview_stale: None,
+            undo: None,
+            undo_of: None,
         }
     }
 

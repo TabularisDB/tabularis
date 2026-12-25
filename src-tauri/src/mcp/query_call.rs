@@ -475,6 +475,8 @@ impl ActivityLog {
             approval_id: audit.approval_id.clone(),
             preview_sql: audit.preview_sql.clone(),
             preview_stale: audit.preview_stale,
+            undo: None,
+            undo_of: None,
         };
         if let Err(e) = ai_activity::append_and_rotate(&event, self.max_entries) {
             eprintln!("[MCP] Failed to write audit log: {}", e);
