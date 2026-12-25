@@ -4869,6 +4869,8 @@
     "kindUuid": "UUID",
     "kindDate": "نطاق التواريخ",
     "kindDatetime": "نطاق الطوابع الزمنية",
+    "kindTime": "الوقت",
+    "kindYear": "نطاق السنوات",
     "kindBoolean": "قيمة منطقية",
     "kindEnum": "قيم التعداد",
     "kindForeignKey": "عينة مفتاح أجنبي",
@@ -4889,5 +4891,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "يُرسل إلى مضيف Tabularis ويُمرّر إلى AWS CLI عبر stdin ولا يُحفظ أبدًا.",
     "submit": "مصادقة"
+  },
+  "tenant": {
+    "accessDenied": "تم إلغاء الوصول إلى هذا الاتصال أو قاعدة البيانات أو أنه غير مسموح به لحسابك."
   }
 }

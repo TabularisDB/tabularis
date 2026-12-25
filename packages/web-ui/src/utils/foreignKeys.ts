@@ -103,7 +103,7 @@ export interface ForeignKeyPreviewOptions {
 export function getForeignKeyForPreview(
     columnName: string,
     value: unknown,
-    fksByColumn: Map<string, ForeignKey>,
+    fksByColumn: ReadonlyMap<string, ForeignKey>,
     options?: ForeignKeyPreviewOptions,
 ): ForeignKey | null {
     if (options?.isPendingDelete || options?.isInsertion) {

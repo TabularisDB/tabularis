@@ -4640,6 +4640,8 @@
     "kindUuid": "UUID",
     "kindDate": "Ngày",
     "kindDatetime": "Ngày giờ",
+    "kindTime": "Giờ",
+    "kindYear": "Năm",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum",
     "kindForeignKey": "Khóa ngoại",
@@ -4723,5 +4725,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "Được gửi tới máy chủ Tabularis và truyền tới AWS CLI qua stdin. Không bao giờ được lưu.",
     "submit": "Xác thực"
+  },
+  "tenant": {
+    "accessDenied": "Quyền truy cập vào kết nối hoặc cơ sở dữ liệu này đã bị thu hồi hoặc không được phép cho tài khoản của bạn."
   }
 }
