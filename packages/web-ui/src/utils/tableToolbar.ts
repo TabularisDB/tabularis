@@ -6,7 +6,7 @@
 import {formatSqlIdentifier, shouldQuoteIdentifiers} from './identifiers';
 import {isDialect, optionsFor} from './sqlSplitter';
 import type {DialectOptions} from './sqlSplitter';
-import {maskSqlComments} from './sqlSplitter/comments';
+import {endsInsideLineComment, maskSqlComments} from './sqlSplitter/comments';
 import type {SqlCommentSpan} from './sqlSplitter/comments';
 import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {resolveSqlSyntax} from './sqlSyntax';
@@ -294,7 +294,16 @@ export function flattenFilterClause(
 ): string {
     const rules = pastedFilterRules(driver);
     const comments = pastedLineComments(clause, '', rules);
-    return joinCodeLines(dropLineComments(clause, comments), rules).trim();
+    const code = joinCodeLines(dropLineComments(clause, comments), rules).trim();
+    return dropTrailingBareDashes(code, rules);
+}
+
+/**
+ * `code` without a bare `--` at its end. MySQL reads it as a comment only
+ * where the text ends, so SQL glued after it (`--) AND …`) is a syntax error.
+ */
+function dropTrailingBareDashes(code: string, rules: DialectOptions): string {
+    return endsInsideLineComment(code, rules) ? code.slice(0, -2).trimEnd() : code;
 }
 
 /**

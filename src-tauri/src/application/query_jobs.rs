@@ -237,12 +237,9 @@ impl<S: Clone, R: Clone> JobTicket<S, R> {
         self.id
     }
 
-    pub fn view(&self) -> JobView<S, R> {
-        let mut state = self.shared.lock();
-        let job = state
-            .find(self.id)
-            .expect("a job stays while its ticket exists");
-        job.view()
+    /// `None` once the job was dropped, which can happen after it ended.
+    pub fn view(&self) -> Option<JobView<S, R>> {
+        self.shared.lock().find(self.id).map(|job| job.view())
     }
 
     /// Set once the job was asked to stop, for the query to listen to.

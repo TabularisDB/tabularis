@@ -317,6 +317,12 @@ describe('cellValueFilter', () => {
             );
         });
 
+        it("drops the existing clause's trailing bare -- on MySQL", () => {
+            expect(combineFilterClauses('qty > 2 --', added, 'mysql')).toBe(
+                `(qty > 2) AND ${added}`,
+            );
+        });
+
         it('keeps a line break inside a string of the existing clause', () => {
             expect(combineFilterClauses("`name` = 'a\nb'", added, 'mysql')).toBe(
                 `(\`name\` = 'a\nb') AND ${added}`,

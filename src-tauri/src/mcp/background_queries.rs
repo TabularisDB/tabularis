@@ -10,11 +10,9 @@
 use super::approval::QueryApproval;
 use super::output::ToolOutputFormat;
 use super::protocol::{JsonRpcError, Tool};
+use super::query_call::{approve_query, prepare_query, ActivityLog, PreparedQuery, QueryCall};
 use super::result_pages::{self, invalid_params, PageReply, Paging, Source};
-use super::{
-    approve_query, output_format_schema, prepare_query, tool_result, ActivityLog, CallAudit,
-    PreparedQuery, QueryCall,
-};
+use super::{output_format_schema, tool_result, CallAudit};
 use crate::application::query_jobs::{
     JobLimits, JobState, JobTicket, JobView, QueryJobs, StartRefused,
 };
@@ -36,7 +34,7 @@ pub(super) const CANCEL_TOOL: &str = "cancel_query";
 
 const READS_ONLY: &str = "start_query only runs read queries. Use run_query for this statement.";
 
-const LIMITS: JobLimits = JobLimits {
+pub(super) const LIMITS: JobLimits = JobLimits {
     active: 4,
     ended: 64,
     lifetime: Duration::from_secs(15 * 60),
@@ -92,7 +90,8 @@ pub(super) async fn tool_start_query(
     let ticket = jobs()
         .start(query.source.clone(), needs_approval)
         .map_err(refused)?;
-    let reply = StatusReply::new(ticket.id(), &ticket.view());
+    let view = ticket.view().ok_or_else(unknown_job)?;
+    let reply = StatusReply::new(ticket.id(), &view);
 
     // From here on the job writes the entry for this call, when it ends.
     let job = Job {
@@ -366,7 +365,7 @@ pub(super) fn tools(default_output_format: &str) -> [Tool; 3] {
     [
         Tool {
             name: START_TOOL.to_string(),
-            description: Some("Start a read query in the background and return a job_id at once, for queries that take long. Other tools work while it runs. Follow it with query_status and stop it with cancel_query. Up to 4 run at a time, for up to 30 minutes each. Writes are refused: use run_query for them.".to_string()),
+            description: Some(format!("Start a read query in the background and return a job_id at once, for queries that take long. Other tools work while it runs. Follow it with query_status and stop it with cancel_query. Up to {} run at a time, for up to {} minutes each. Writes are refused: use run_query for them.", LIMITS.active, LIMITS.run_time.as_secs() / 60)),
             input_schema: json!({
                 "type": "object",
                 "properties": {
