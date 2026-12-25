@@ -220,7 +220,7 @@ export const GenerateTestRowsModal = ({
             if (!mountedRef.current || sessionTokenRef.current !== requestToken) return;
             setFkSampleErrors(sampleErrors);
             setSampledFkColumns(okColumns);
-            const tableColumns = markSqliteRowidColumn(cols, indexes ?? [], driverRef);
+            const tableColumns = markSqliteRowidColumn(cols, indexes, fks, driverRef);
             setUniqueKeys(findUniqueKeys(tableColumns, indexes ?? []));
             setColumnConfigs(
                 tableColumns.map((col) =>

@@ -412,34 +412,61 @@ describe('testRowGenerator', () => {
             is_unique: true,
             is_primary: true,
         };
-        const kinds = (columns: TableColumn[], driver: string, indexes: Index[] = []) =>
-            markSqliteRowidColumn(columns, indexes, driver).map(
-                (col) => suggestColumnGenerator(col).kind,
+        const kinds = (
+            columns: TableColumn[],
+            driver: string,
+            indexes: Index[] | null = [],
+            foreignKeys: ForeignKey[] = [],
+        ) =>
+            markSqliteRowidColumn(columns, indexes, foreignKeys, driver).map(
+                (col) => suggestColumnGenerator(col, foreignKeys).kind,
             );
+        const sku = column('sku', 'TEXT');
 
         it('leaves a lone INTEGER PRIMARY KEY to SQLite, NOT NULL or not', () => {
-            const columns = [column('id', 'INTEGER', {is_pk: true}), column('sku', 'TEXT')];
+            const columns = [column('id', 'INTEGER', {is_pk: true}), sku];
             expect(kinds(columns, 'sqlite')).toEqual(['skip', 'text']);
-            expect(kinds([column('id', 'integer', {is_pk: true})], 'sqlite')).toEqual(['skip']);
+            expect(kinds([column('id', 'integer', {is_pk: true}), sku], 'sqlite')).toEqual([
+                'skip',
+                'text',
+            ]);
             const notNull = column('id', 'INTEGER', {is_pk: true, is_nullable: false});
-            expect(kinds([notNull], 'sqlite')).toEqual(['skip']);
+            expect(kinds([notNull, sku], 'sqlite')).toEqual(['skip', 'text']);
         });
 
         it('keeps generating keys SQLite does not fill in', () => {
-            const notRowid: Array<[TableColumn[], Index[]]> = [
-                [[column('id', 'INT', {is_pk: true})], []],
-                [[column('id', 'INTEGER', {is_pk: true})], [pkIndex]],
+            const id = column('id', 'INTEGER', {is_pk: true});
+            const notRowid: Array<[TableColumn[], Index[] | null]> = [
+                [[column('id', 'INT', {is_pk: true}), sku], []],
+                [[id, sku], [pkIndex]],
                 [
                     [column('a', 'INTEGER', {is_pk: true}), column('b', 'INTEGER', {is_pk: true})],
                     [],
                 ],
+                // The indexes failed to load: a WITHOUT ROWID table cannot be ruled out.
+                [[id, sku], null],
+                // The rowid is the only column: an INSERT needs a value for it.
+                [[id], []],
+                [[id, column('total', 'INTEGER', {is_generated: true})], []],
             ];
             for (const [columns, indexes] of notRowid) {
-                expect(kinds(columns, 'sqlite', indexes)).not.toContain('skip');
+                expect(kinds(columns, 'sqlite', indexes)[0]).toBe('integer');
             }
-            expect(kinds([column('id', 'integer', {is_pk: true})], 'postgres')).toEqual([
+            expect(kinds([column('id', 'integer', {is_pk: true}), sku], 'postgres')).toEqual([
                 'integer',
+                'text',
             ]);
+        });
+
+        it('samples a rowid that references a parent from the parent table', () => {
+            const parentFk: ForeignKey = {
+                name: 'fk_parent',
+                column_name: 'id',
+                ref_table: 'parent',
+                ref_column: 'id',
+            };
+            const columns = [column('id', 'INTEGER', {is_pk: true}), sku];
+            expect(kinds(columns, 'sqlite', [], [parentFk])).toEqual(['foreignKey', 'text']);
         });
     });
 
