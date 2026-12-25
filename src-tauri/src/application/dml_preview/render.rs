@@ -63,15 +63,7 @@ pub fn build(statement: &Statement, limit: u32) -> Result<PreviewQuery, Rejectio
     let range = target.alias.as_ref().unwrap_or(&target.table);
     sample.push_str(&quote(&range.0));
 
-    let mut source = target_name(target);
-    if let Some(alias) = &target.alias {
-        source.push_str(" AS ");
-        source.push_str(&quote(&alias.0));
-    }
-    if let Some(filter) = filter {
-        source.push_str(" WHERE ");
-        source.push_str(&expr(filter, target)?);
-    }
+    let source = source(target, filter.as_ref())?;
     let count = quote(COUNT_COLUMN);
     Ok(PreviewQuery {
         sql: format!(
@@ -82,6 +74,20 @@ pub fn build(statement: &Statement, limit: u32) -> Result<PreviewQuery, Rejectio
         assigned_columns,
         has_filter: filter.is_some(),
     })
+}
+
+/// The target and the `WHERE` of a statement, as they follow `FROM`.
+pub fn source(target: &Target, filter: Option<&Expr>) -> Result<String, Rejection> {
+    let mut source = target_name(target);
+    if let Some(alias) = &target.alias {
+        source.push_str(" AS ");
+        source.push_str(&quote(&alias.0));
+    }
+    if let Some(filter) = filter {
+        source.push_str(" WHERE ");
+        source.push_str(&expr(filter, target)?);
+    }
+    Ok(source)
 }
 
 pub fn quote(name: &str) -> String {

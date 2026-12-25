@@ -1878,7 +1878,7 @@ pub trait DatabaseDriver: Send + Sync {
 }
 
 /// Spawns the held future when dropped, so it outlives a cancelled caller.
-struct SpawnOnDrop(Option<futures::future::BoxFuture<'static, ()>>);
+pub(crate) struct SpawnOnDrop(pub(crate) Option<futures::future::BoxFuture<'static, ()>>);
 
 impl Drop for SpawnOnDrop {
     fn drop(&mut self) {
