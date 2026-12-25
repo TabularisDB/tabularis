@@ -1,5 +1,6 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import type {DriverCapabilities} from '@/types/plugins';
+import {isWord} from '@/utils/sqlActions/tokens';
 import {
     analyzeSqlSmells,
     disabledSmellRules,
@@ -7,7 +8,20 @@ import {
     type SqlSmellRule,
 } from '@/utils/sqlSmells/analyze';
 
+// Counts keyword checks, so a test can measure how the work grows with the script.
+vi.mock('@/utils/sqlActions/tokens', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/utils/sqlActions/tokens')>();
+    return {...actual, isWord: vi.fn(actual.isWord)};
+});
+
 const DIALECTS = ['postgres', 'mysql', 'mssql', 'sqlite', 'oracle'] as const;
+
+/** Keyword checks made while every rule reads `sql`. */
+function keywordChecks(sql: string, dialect: string): number {
+    vi.mocked(isWord).mockClear();
+    analyzeSqlSmells(sql, dialect, {disabledRules: []});
+    return vi.mocked(isWord).mock.calls.length;
+}
 
 /** The text each smell of `rule` marks. */
 function marked(sql: string, rule: SqlSmellRule, dialect?: string): string[] {
@@ -170,11 +184,16 @@ describe('analyzeSqlSmells', () => {
             expect(marked(union, 'selectStar', 'mssql')).toEqual([]);
         });
 
-        it('splits a long semicolonless T-SQL batch in linear time', () => {
-            const sql = 'SET NOCOUNT ON\n'.repeat(40000) + 'SELECT * FROM t';
-            const started = performance.now();
-            expect(marked(sql, 'selectStar', 'mssql')).toEqual(['*']);
-            expect(performance.now() - started).toBeLessThan(4000);
+        it('reads a semicolonless T-SQL batch in work that grows linearly with it', () => {
+            const sets = (n: number) => 'SET NOCOUNT ON\n'.repeat(n) + 'SELECT * FROM t';
+            const inserts = (n: number) =>
+                Array.from({length: n}, (_, i) => `INSERT INTO t (a) VALUES (${i})\n`).join('');
+            for (const batch of [sets, inserts]) {
+                // Twice the statements take about twice the checks, not four times.
+                const checks = keywordChecks(batch(200), 'mssql');
+                expect(keywordChecks(batch(400), 'mssql')).toBeLessThan(2.2 * checks);
+            }
+            expect(marked(sets(400), 'selectStar', 'mssql')).toEqual(['*']);
         });
 
         it('ignores * inside strings, comments and quoted identifiers', () => {
@@ -308,8 +327,13 @@ describe('analyzeSqlSmells', () => {
 
         it('reads merge as a column outside T-SQL', () => {
             for (const dialect of ['mysql', 'postgres', 'sqlite']) {
-                const filtered = 'UPDATE t SET merge = 1 WHERE id = 1';
-                expect(marked(filtered, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
+                for (const filtered of [
+                    'UPDATE t SET merge = 1 WHERE id = 1',
+                    'UPDATE t SET a = 1, merge = 2 WHERE id = 1',
+                    'DELETE FROM merge WHERE id = 1',
+                ]) {
+                    expect(marked(filtered, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
+                }
                 const sql = 'UPDATE t SET merge = 1';
                 const [smell] = analyzeSqlSmells(sql, dialect, {
                     disabledRules: ['missingSemicolon'],
