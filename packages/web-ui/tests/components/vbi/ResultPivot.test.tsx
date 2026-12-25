@@ -4,6 +4,8 @@ import type {VBIChartBuilder} from '@visactor/vbi';
 import {ResultPivot} from '@/components/vbi/ResultPivot';
 import {ResultEntryContent} from '@/components/ui/ResultEntryContent';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
+import {themeRegistry} from '@/themes/themeRegistry';
+import {buildCategoricalSeries} from '@/utils/chartPalette';
 import type {QueryResult, QueryResultEntry, TableColumn} from '@/types/editor';
 
 let capturedBuilder: VBIChartBuilder | null = null;
@@ -56,93 +58,29 @@ vi.mock('@/hooks/useSettings', () => ({
 
 vi.mock('@/hooks/useTheme', () => ({
     useTheme: () => ({
-        currentTheme: {
-            id: 'tabularis-dark',
-            name: 'Tabularis Dark',
-            isPreset: true,
-            isReadOnly: true,
-            colors: {
-                bg: {
-                    base: '#0f172a',
-                    elevated: '#1e293b',
-                    overlay: '#020617',
-                    input: '#0f172a',
-                    tooltip: '#1e293b',
-                },
-                surface: {
-                    primary: '#0f172a',
-                    secondary: '#1e293b',
-                    tertiary: '#334155',
-                    hover: '#334155',
-                    active: '#475569',
-                    disabled: '#1e293b',
-                },
-                text: {
-                    primary: '#f8fafc',
-                    secondary: '#cbd5e1',
-                    muted: '#94a3b8',
-                    disabled: '#64748b',
-                    accent: '#38bdf8',
-                    inverse: '#0f172a',
-                },
-                accent: {
-                    primary: '#38bdf8',
-                    secondary: '#818cf8',
-                    success: '#4ade80',
-                    warning: '#fbbf24',
-                    error: '#f87171',
-                    info: '#38bdf8',
-                },
-                border: {
-                    subtle: '#1e293b',
-                    default: '#334155',
-                    strong: '#475569',
-                    focus: '#38bdf8',
-                },
-                semantic: {
-                    string: '#4ade80',
-                    number: '#38bdf8',
-                    boolean: '#c084fc',
-                    date: '#fbbf24',
-                    null: '#64748b',
-                    primaryKey: '#fbbf24',
-                    foreignKey: '#38bdf8',
-                    index: '#818cf8',
-                    connectionActive: '#4ade80',
-                    connectionInactive: '#64748b',
-                    modified: '#fbbf24',
-                    deleted: '#f87171',
-                    new: '#4ade80',
-                },
-            },
-            typography: {
-                fontFamily: {base: 'Inter', mono: 'monospace'},
-                fontSize: {xs: '11px', sm: '12px', base: '14px', lg: '16px', xl: '18px'},
-            },
-            layout: {
-                borderRadius: {sm: '4px', base: '6px', lg: '8px', xl: '12px'},
-                spacing: {xs: '4px', sm: '8px', base: '12px', lg: '16px', xl: '24px'},
-            },
-            monacoTheme: {base: 'vs-dark', inherit: true},
-        },
+        currentTheme: themeRegistry.getPreset('tabularis-dark')!,
     }),
 }));
 
 vi.mock('@/hooks/useChartPalette', () => ({
-    useChartPalette: () => ({
-        series: ['#38bdf8', '#4ade80', '#fbbf24', '#f87171'],
-        categorical: ['#38bdf8', '#4ade80', '#fbbf24', '#f87171'],
-        grid: '#1e293b',
-        tick: '#94a3b8',
-        axis: '#334155',
-        surface: '#0f172a',
-        cursor: '#334155',
-        tooltipBackground: '#1e293b',
-        tooltipBorder: '#334155',
-        tooltipText: '#f8fafc',
-        radius: '6px',
-        barRadius: 4,
-    }),
+    useChartPalette: () => {
+        const theme = themeRegistry.getPreset('tabularis-dark')!;
+        const categorical = buildCategoricalSeries(theme.colors);
+        return {
+            series: categorical,
+            categorical,
+            grid: theme.colors.border.subtle,
+            tick: theme.colors.text.muted,
+            axis: theme.colors.border.default,
+            surface: theme.colors.bg.base,
+            cursor: theme.colors.surface.hover,
+            tooltipBackground: theme.colors.bg.tooltip,
+            tooltipBorder: theme.colors.border.default,
+            tooltipText: theme.colors.text.primary,
+            radius: theme.layout.borderRadius.base,
+            barRadius: 4,
+        };
+    },
     chartTooltipStyle: () => ({}),
 }));
 
@@ -448,5 +386,91 @@ describe('ResultPivot', () => {
         );
         await screen.findByTestId('mock-vbi-chart-editor');
         expect(container.firstElementChild).toHaveAttribute('aria-busy', 'true');
+    });
+
+    it('keeps the incomplete-scope notice and Load all rows action on final later pages (page > 1, has_more = false)', async () => {
+        const finalPageResult: QueryResult = {
+            columns: ['region', 'sales'],
+            rows: [['West', 42]],
+            affected_rows: 0,
+            truncated: false,
+            pagination: {page: 2, page_size: 100, total_rows: 101, has_more: false},
+        };
+        const onLoadAllRows = vi.fn();
+
+        render(
+            <ResultPivot
+                result={finalPageResult}
+                snapshot={null}
+                onSnapshotChange={vi.fn()}
+                onLoadAllRows={onLoadAllRows}
+            />,
+        );
+
+        await screen.findByTestId('mock-vbi-chart-editor');
+        expect(screen.getByText('editor.resultChart.scopeMore')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.loadAllRows'}));
+        expect(onLoadAllRows).toHaveBeenCalledTimes(1);
+    });
+
+    it('resets Pivot snapshot when a reused ResultEntryContent slot runs a different query with identical headers', async () => {
+        const result1: QueryResult = {
+            columns: ['region', 'month', 'sales'],
+            rows: [['North', '2026-01', 120]],
+            affected_rows: 0,
+        };
+        const result2: QueryResult = {
+            columns: ['region', 'month', 'sales'],
+            rows: [['South', '2026-02', 240]],
+            affected_rows: 0,
+        };
+        const makeEntry = (query: string, result: QueryResult): QueryResultEntry => ({
+            id: 'slot-0',
+            queryIndex: 0,
+            query,
+            isLoading: false,
+            error: '',
+            executionTime: 10,
+            page: 1,
+            activeTable: null,
+            pkColumns: null,
+            result,
+        });
+
+        const {rerender} = render(
+            <ResultEntryContent
+                entry={makeEntry('SELECT region, month, sales FROM orders_2025', result1)}
+                connectionId="conn-1"
+                copyFormat="csv"
+                csvDelimiter=","
+                csvIncludeHeaders={true}
+                onPageChange={vi.fn()}
+                allowChart
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.viewPivot'}));
+        await screen.findByTestId('mock-vbi-chart-editor');
+        fireEvent.click(screen.getByRole('button', {name: 'switch-to-column'}));
+        expect(capturedBuilder!.chartType.getChartType()).toBe('column');
+
+        // Re-running a DIFFERENT statement in the same slot with identical headers resets to default pivotTable
+        rerender(
+            <ResultEntryContent
+                entry={makeEntry('SELECT region, month, sales FROM orders_2026', result2)}
+                connectionId="conn-1"
+                copyFormat="csv"
+                csvDelimiter=","
+                csvIncludeHeaders={true}
+                onPageChange={vi.fn()}
+                allowChart
+            />,
+        );
+        await waitFor(() => {
+            expect(screen.getByTestId('mock-vbi-chart-editor')).toHaveAttribute(
+                'data-chart-type',
+                'pivotTable',
+            );
+        });
     });
 });

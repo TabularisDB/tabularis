@@ -75,8 +75,8 @@ export interface VbiDatasetPreparation {
     readonly maskedCount: number;
     readonly precisionWarningColumns: readonly string[];
     readonly fieldTypeByName: ReadonlyMap<string, VBIFieldType>;
-    readonly hasLiteralNullTokenByField: ReadonlyMap<string, boolean>;
-    readonly hasLiteralEmptyTokenByField: ReadonlyMap<string, boolean>;
+    readonly nullDisplayTokenByField: ReadonlyMap<string, string>;
+    readonly emptyDisplayTokenByField: ReadonlyMap<string, string>;
 }
 
 export type PivotUnavailableReason = 'noRows' | 'allMasked';
@@ -104,6 +104,8 @@ export interface ResultPivotSnapshot {
     readonly dsl: VBIChartDSLInput;
     /** Original column headers when the snapshot was captured, for safe re-run validation. */
     readonly columns: readonly string[];
+    /** Normalized SQL statement when captured, so a different query in the same slot resets stale filters. */
+    readonly queryKey?: string;
 }
 
 const ID_COLUMN_PATTERN = /(^id$|_id$)/i;
@@ -123,6 +125,14 @@ export function resolveSqlColumnMetadata(
     columnMetadata?: readonly TableColumn[],
 ): TableColumn | undefined {
     if (!columnMetadata || columnMetadata.length === 0) return undefined;
+    const hasAlignedSources =
+        Array.isArray(result.column_sources) &&
+        result.column_sources.length === result.columns.length;
+    if (hasAlignedSources && result.column_sources![colIndex] == null) {
+        // Driver explicitly reported this column is an expression/literal with no source table column.
+        return undefined;
+    }
+
     const header = result.columns[colIndex];
     const sourceCol = result.column_sources?.[colIndex]?.column;
 
@@ -280,9 +290,65 @@ function uniqueFieldName(base: string, taken: ReadonlySet<string>): string {
 }
 
 /**
+ * Allocates stable, unique positional field names across every original SQL column
+ * before masking is applied, so masking a column never shifts a later duplicate column
+ * into a previously masked column's identity.
+ */
+function allocateResultFieldNames(columns: readonly string[]): string[] {
+    const labels = getChartColumnLabels(columns);
+    const taken = new Set<string>();
+    const allocated: string[] = new Array(columns.length);
+    for (let colIndex = 0; colIndex < columns.length; colIndex++) {
+        const baseLabel = labels[colIndex] || `col_${colIndex + 1}`;
+        const field = uniqueFieldName(baseLabel, taken);
+        taken.add(field);
+        allocated[colIndex] = field;
+    }
+    return allocated;
+}
+
+/** Own-property-safe setter so arbitrary SQL column names like `__proto__` are never dropped. */
+function defineOwnField<T extends Record<string, unknown>>(
+    target: T,
+    key: string,
+    value: T[string],
+): void {
+    Object.defineProperty(target, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+    });
+}
+
+function hasOwnField(target: Record<string, unknown>, key: string): boolean {
+    return Object.prototype.hasOwnProperty.call(target, key);
+}
+
+/**
+ * Selects a display token for NULL or empty-string dimension keys that does not collide
+ * with any literal string present in the column (including fallback forms like `(NULL) [null]`).
+ */
+function pickUniqueDisplayToken(
+    baseToken: string,
+    fallbackTag: string,
+    takenLiterals: ReadonlySet<string> | null,
+): string {
+    if (!takenLiterals || !takenLiterals.has(baseToken)) return baseToken;
+    const firstFallback = `${baseToken} [${fallbackTag}]`;
+    if (!takenLiterals.has(firstFallback)) return firstFallback;
+    let suffix = 2;
+    while (takenLiterals.has(`${baseToken} [${fallbackTag} #${suffix}]`)) {
+        suffix += 1;
+    }
+    return `${baseToken} [${fallbackTag} #${suffix}]`;
+}
+
+/**
  * Prepares all loaded rows of a `QueryResult` for `@visactor/vquery`:
  * - Identifies every column by position and assigns unique human-readable labels
- *   (`id`, `id (2)`) so duplicate SQL column names never collide in VQuery or the UI.
+ *   (`id`, `id (2)`) across all original columns before excluding masked columns so
+ *   masking never shifts surviving column identities.
  * - Excludes masked columns completely so masked values are never grouped, aggregated, or exported.
  * - Classifies column types (`number`, `date`, `datetime`, `string`) across ALL loaded rows
  *   (not capped at 1,000), unlocking VBI date granularities and statistical aggregations.
@@ -295,14 +361,14 @@ export function prepareVbiDataset(
     rowCountLabel = VBI_ROW_COUNT_LABEL,
     columnMetadata?: readonly TableColumn[],
 ): VbiDatasetPreparation {
-    const labels = getChartColumnLabels(result.columns);
+    const allocatedFields = allocateResultFieldNames(result.columns);
+    const takenFields = new Set<string>(allocatedFields);
     const rowCount = result.rows.length;
     const columns: VbiColumnMeta[] = [];
     const precisionWarningColumns: string[] = [];
     const fieldTypeByName = new Map<string, VBIFieldType>();
-    const hasLiteralNullTokenByField = new Map<string, boolean>();
-    const hasLiteralEmptyTokenByField = new Map<string, boolean>();
-    const takenFields = new Set<string>();
+    const nullDisplayTokenByField = new Map<string, string>();
+    const emptyDisplayTokenByField = new Map<string, string>();
     let maskedCount = 0;
 
     for (let colIndex = 0; colIndex < result.columns.length; colIndex++) {
@@ -318,20 +384,20 @@ export function prepareVbiDataset(
         let allTemporal = true;
         let hasTimeComponent = false;
         let precisionWarning = false;
-        let literalNullToken = false;
-        let literalEmptyToken = false;
+        let collidingLiterals: Set<string> | null = null;
 
         for (let r = 0; r < rowCount; r++) {
             const value = result.rows[r]?.[colIndex];
             if (value === null || value === undefined) continue;
             seenNonNull = true;
-            if (value === VBI_NULL_DISPLAY) literalNullToken = true;
-            if (value === VBI_EMPTY_DISPLAY) literalEmptyToken = true;
-            if (declaredType === 'number') {
-                if (!precisionWarning && exceedsSafePrecision(value)) {
-                    precisionWarning = true;
-                }
-            } else if (declaredType === null) {
+            if (
+                typeof value === 'string' &&
+                (value.startsWith(VBI_NULL_DISPLAY) || value.startsWith(VBI_EMPTY_DISPLAY))
+            ) {
+                collidingLiterals ??= new Set<string>();
+                collidingLiterals.add(value);
+            }
+            if (declaredType === 'number' || declaredType === null) {
                 if (allNumeric) {
                     if (!isNumericValue(value)) {
                         allNumeric = false;
@@ -349,29 +415,42 @@ export function prepareVbiDataset(
             }
         }
 
-        const fieldType: VBIFieldType =
-            declaredType !== null
-                ? declaredType
-                : !seenNonNull
-                  ? 'string'
-                  : allNumeric
-                    ? 'number'
-                    : allTemporal
-                      ? hasTimeComponent
-                          ? 'datetime'
-                          : 'date'
-                      : 'string';
+        // Guard against misclassifying non-numeric values as `number` if a query aliases
+        // a text expression to a numeric table column name: keep `number` for all-NULL
+        // numeric columns (e.g. DECIMAL) and valid numeric values, otherwise fall back.
+        const inferredFromValues: VBIFieldType = !seenNonNull
+            ? 'string'
+            : allNumeric
+              ? 'number'
+              : allTemporal
+                ? hasTimeComponent
+                    ? 'datetime'
+                    : 'date'
+                : 'string';
 
-        const baseLabel = labels[colIndex] || `col_${colIndex + 1}`;
-        const field = uniqueFieldName(baseLabel, takenFields);
-        takenFields.add(field);
+        const fieldType: VBIFieldType =
+            declaredType === 'number'
+                ? !seenNonNull || allNumeric
+                    ? 'number'
+                    : inferredFromValues
+                : declaredType !== null
+                  ? declaredType
+                  : inferredFromValues;
+
+        const field = allocatedFields[colIndex];
         fieldTypeByName.set(field, fieldType);
 
         if (precisionWarning && fieldType === 'number') {
             precisionWarningColumns.push(field);
         }
-        hasLiteralNullTokenByField.set(field, literalNullToken);
-        hasLiteralEmptyTokenByField.set(field, literalEmptyToken);
+        nullDisplayTokenByField.set(
+            field,
+            pickUniqueDisplayToken(VBI_NULL_DISPLAY, 'null', collidingLiterals),
+        );
+        emptyDisplayTokenByField.set(
+            field,
+            pickUniqueDisplayToken(VBI_EMPTY_DISPLAY, '""', collidingLiterals),
+        );
 
         columns.push({
             field,
@@ -408,13 +487,17 @@ export function prepareVbiDataset(
     const rows: Record<string, string | number | null>[] = new Array(rowCount);
     for (let r = 0; r < rowCount; r++) {
         const sourceRow = result.rows[r] ?? [];
-        const record: Record<string, string | number | null> = rowCountField
-            ? {[rowCountField]: 1}
-            : {};
+        const record: Record<string, string | number | null> = {};
+        if (rowCountField) {
+            defineOwnField(record, rowCountField, 1);
+        }
         for (const col of columns) {
             const raw = sourceRow[col.index];
-            record[col.field] =
-                col.fieldType === 'number' ? toVQueryNumber(raw) : toVQueryDimensionValue(raw);
+            defineOwnField(
+                record,
+                col.field,
+                col.fieldType === 'number' ? toVQueryNumber(raw) : toVQueryDimensionValue(raw),
+            );
         }
         rows[r] = record;
     }
@@ -427,8 +510,8 @@ export function prepareVbiDataset(
         maskedCount,
         precisionWarningColumns,
         fieldTypeByName,
-        hasLiteralNullTokenByField,
-        hasLiteralEmptyTokenByField,
+        nullDisplayTokenByField,
+        emptyDisplayTokenByField,
     };
 }
 
@@ -456,7 +539,10 @@ export function getPivotScope(
     }
     return {
         loaded: result.rows.length,
-        hasMore: !!result.pagination?.has_more || !!result.truncated,
+        hasMore:
+            !!result.pagination?.has_more ||
+            (result.pagination?.page ?? 1) > 1 ||
+            !!result.truncated,
         maskedColumns: maskedCount,
     };
 }
@@ -464,14 +550,16 @@ export function getPivotScope(
 /** Formats NULL and empty-string dimension values into distinct non-colliding display tokens. */
 export function formatDimensionKeyValue(
     value: unknown,
-    hasLiteralNullToken = false,
-    hasLiteralEmptyToken = false,
+    nullToken: string | boolean = VBI_NULL_DISPLAY,
+    emptyToken: string | boolean = VBI_EMPTY_DISPLAY,
 ): string | number | boolean | null | undefined {
     if (value === null || value === undefined) {
-        return hasLiteralNullToken ? `${VBI_NULL_DISPLAY} [null]` : VBI_NULL_DISPLAY;
+        if (typeof nullToken === 'string') return nullToken;
+        return nullToken ? `${VBI_NULL_DISPLAY} [null]` : VBI_NULL_DISPLAY;
     }
     if (value === '') {
-        return hasLiteralEmptyToken ? `${VBI_EMPTY_DISPLAY} [""]` : VBI_EMPTY_DISPLAY;
+        if (typeof emptyToken === 'string') return emptyToken;
+        return emptyToken ? `${VBI_EMPTY_DISPLAY} [""]` : VBI_EMPTY_DISPLAY;
     }
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
         return value;
@@ -558,25 +646,32 @@ function normalizeConnectorDataset(
 
         for (const {alias, field} of dimensionFields) {
             const key = alias || field;
-            if (!(key in row)) continue;
+            if (!hasOwnField(row, key)) continue;
             const fieldType = prepared.fieldTypeByName.get(field);
             if (fieldType === 'number') {
                 // Keep numeric columns numeric (and null as null) in Detail mode.
                 const value = row[key];
-                normalized[key] =
-                    value === null || value === undefined ? null : normalizeMeasureOutput(value);
+                defineOwnField(
+                    normalized,
+                    key,
+                    value === null || value === undefined ? null : normalizeMeasureOutput(value),
+                );
             } else {
-                normalized[key] = formatDimensionKeyValue(
-                    row[key],
-                    prepared.hasLiteralNullTokenByField.get(field) ?? false,
-                    prepared.hasLiteralEmptyTokenByField.get(field) ?? false,
+                defineOwnField(
+                    normalized,
+                    key,
+                    formatDimensionKeyValue(
+                        row[key],
+                        prepared.nullDisplayTokenByField.get(field) ?? VBI_NULL_DISPLAY,
+                        prepared.emptyDisplayTokenByField.get(field) ?? VBI_EMPTY_DISPLAY,
+                    ),
                 );
             }
         }
 
         for (const {alias, field, aggrFunc} of measureFields) {
             const key = alias || field;
-            if (!(key in row)) continue;
+            if (!hasOwnField(row, key)) continue;
             const fieldType = prepared.fieldTypeByName.get(field);
             const expectsNumeric =
                 fieldType === 'number' ||
@@ -586,7 +681,7 @@ function normalizeConnectorDataset(
                 if (value === null) {
                     delete normalized[key];
                 } else {
-                    normalized[key] = value;
+                    defineOwnField(normalized, key, value);
                 }
             } else {
                 // Non-numeric MIN/MAX: preserve original string/date value (including "") without Number() coercion.
@@ -594,7 +689,7 @@ function normalizeConnectorDataset(
                 if (value === null || value === undefined) {
                     delete normalized[key];
                 } else {
-                    normalized[key] = value;
+                    defineOwnField(normalized, key, value);
                 }
             }
         }
@@ -628,10 +723,14 @@ export function checkPivotCardinality(
 
     for (const row of dataset) {
         if (rowDims.length > 0) {
-            rowKeys.add(JSON.stringify(rowDims.map((d) => row[d.id] ?? null)));
+            rowKeys.add(
+                JSON.stringify(rowDims.map((d) => (hasOwnField(row, d.id) ? row[d.id] : null))),
+            );
         }
         if (colDims.length > 0) {
-            colKeys.add(JSON.stringify(colDims.map((d) => row[d.id] ?? null)));
+            colKeys.add(
+                JSON.stringify(colDims.map((d) => (hasOwnField(row, d.id) ? row[d.id] : null))),
+            );
         }
     }
 
@@ -679,6 +778,105 @@ export interface QueryResultVbiSession {
 
 let sessionCounter = 0;
 
+function rewriteProtoConditions(node: unknown, safeKey: string): unknown {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) {
+        return node.map((item) => rewriteProtoConditions(item, safeKey));
+    }
+    const obj = node as Record<string, unknown>;
+    const next: Record<string, unknown> = {...obj};
+    if (obj.field === '__proto__') {
+        next.field = safeKey;
+    }
+    if (Array.isArray(obj.conditions)) {
+        next.conditions = obj.conditions.map((item) => rewriteProtoConditions(item, safeKey));
+    }
+    return next;
+}
+
+/**
+ * Rewrites `'__proto__'` column references to a safe internal VQuery identifier because
+ * `@visactor/vquery`'s in-memory loader assigns `shaped[col.name] = ...` on plain objects.
+ */
+function rewriteVQueryDslForProto(
+    dsl: VQueryDSL<Record<string, QueryValue>>,
+    safeKey: string,
+): VQueryDSL<Record<string, QueryValue>> {
+    const raw = dsl as unknown as Record<string, unknown>;
+    const next: Record<string, unknown> = {...raw};
+
+    if (raw.from && typeof raw.from === 'object') {
+        next.from = rewriteVQueryDslForProto(
+            raw.from as VQueryDSL<Record<string, QueryValue>>,
+            safeKey,
+        );
+    }
+    if (Array.isArray(raw.select)) {
+        next.select = raw.select.map((item) => {
+            if (typeof item === 'string') {
+                return item === '__proto__' ? {field: safeKey, alias: safeKey} : item;
+            }
+            if (!item || typeof item !== 'object') return item;
+            const entry = item as Record<string, unknown>;
+            const field = entry.field === '__proto__' ? safeKey : entry.field;
+            const alias =
+                entry.alias === '__proto__' ||
+                (entry.alias === undefined && entry.field === '__proto__')
+                    ? safeKey
+                    : entry.alias;
+            return {
+                ...entry,
+                ...(field !== undefined ? {field} : {}),
+                ...(alias !== undefined ? {alias} : {}),
+            };
+        });
+    }
+    if (Array.isArray(raw.groupBy)) {
+        next.groupBy = raw.groupBy.map((item) => {
+            if (typeof item === 'string') return item === '__proto__' ? safeKey : item;
+            if (
+                item &&
+                typeof item === 'object' &&
+                (item as Record<string, unknown>).field === '__proto__'
+            ) {
+                return {...(item as Record<string, unknown>), field: safeKey};
+            }
+            return item;
+        });
+    }
+    if (Array.isArray(raw.orderBy)) {
+        next.orderBy = raw.orderBy.map((item) => {
+            if (
+                item &&
+                typeof item === 'object' &&
+                (item as Record<string, unknown>).field === '__proto__'
+            ) {
+                return {...(item as Record<string, unknown>), field: safeKey};
+            }
+            return item;
+        });
+    }
+    if (raw.where) {
+        next.where = rewriteProtoConditions(raw.where, safeKey);
+    }
+    if (raw.having) {
+        next.having = rewriteProtoConditions(raw.having, safeKey);
+    }
+
+    return next as unknown as VQueryDSL<Record<string, QueryValue>>;
+}
+
+function restoreProtoKeyInRows(rows: LocalRow[], safeKey: string): LocalRow[] {
+    return rows.map((row) => {
+        if (!hasOwnField(row, safeKey)) return row;
+        const restored: LocalRow = {};
+        for (const [k, v] of Object.entries(row)) {
+            defineOwnField(restored, k === safeKey ? '__proto__' : k, v);
+        }
+        return restored;
+    });
+}
+
 /**
  * Creates an isolated Headless VBI + `@visactor/vquery` (`InMemoryQueryAdapter`) session
  * over a loaded `QueryResult`. Caches the connected `Dataset` once per session so repeated
@@ -696,6 +894,10 @@ export function createQueryResultVbiSession(
     const prepared = prepareVbiDataset(result, masked, rowCountLabel, columnMetadata);
     sessionCounter += 1;
     const connectorId = `tabularis-result-${sessionCounter}`;
+    const hasProtoField = prepared.schema.some((col) => col.name === '__proto__');
+    const vqueryProtoKey = hasProtoField
+        ? uniqueFieldName('__vquery_proto__', new Set(prepared.schema.map((col) => col.name)))
+        : null;
     let connectedDataset: Dataset | null = null;
     let loadingPromise: Promise<Dataset | null> | null = null;
     let disposed = false;
@@ -707,8 +909,22 @@ export function createQueryResultVbiSession(
             return loadingPromise;
         }
         loadingPromise = (async () => {
-            await vquery.createDataset(connectorId, [...prepared.schema], {
-                rawDataset: prepared.rows as Record<string, unknown>[],
+            const vquerySchema = vqueryProtoKey
+                ? prepared.schema.map((col) =>
+                      col.name === '__proto__' ? {...col, name: vqueryProtoKey} : col,
+                  )
+                : [...prepared.schema];
+            const vqueryRows = vqueryProtoKey
+                ? prepared.rows.map((row) => {
+                      const remapped: Record<string, unknown> = {};
+                      for (const [k, v] of Object.entries(row)) {
+                          remapped[k === '__proto__' ? vqueryProtoKey : k] = v;
+                      }
+                      return remapped;
+                  })
+                : (prepared.rows as Record<string, unknown>[]);
+            await vquery.createDataset(connectorId, vquerySchema, {
+                rawDataset: vqueryRows,
                 type: 'json',
             } as RawDatasetSource);
             if (disposed) return null;
@@ -741,17 +957,19 @@ export function createQueryResultVbiSession(
                 return {dataset: []};
             }
             const typedDSL = queryDSL as VQueryDSL<Record<string, QueryValue>>;
-            const queryResult = await dataset.query(typedDSL, {signal});
+            const effectiveDSL = vqueryProtoKey
+                ? rewriteVQueryDslForProto(typedDSL, vqueryProtoKey)
+                : typedDSL;
+            const queryResult = await dataset.query(effectiveDSL, {signal});
             signal?.throwIfAborted();
             if (disposed) {
                 return {dataset: []};
             }
+            const rawRows = vqueryProtoKey
+                ? restoreProtoKeyInRows(queryResult.dataset as LocalRow[], vqueryProtoKey)
+                : (queryResult.dataset as LocalRow[]);
             return {
-                dataset: normalizeConnectorDataset(
-                    typedDSL,
-                    queryResult.dataset as LocalRow[],
-                    prepared,
-                ),
+                dataset: normalizeConnectorDataset(typedDSL, rawRows, prepared),
             };
         },
     };
@@ -812,7 +1030,7 @@ function countDistinctFieldValues(
 ): number {
     const distinct = new Set<string>();
     for (const row of rows) {
-        const value = row[field];
+        const value = hasOwnField(row, field) ? row[field] : undefined;
         distinct.add(value === null || value === undefined ? '\u0000NULL' : `S:${String(value)}`);
         if (distinct.size > stopAt) return distinct.size;
     }
@@ -889,6 +1107,7 @@ export function buildDefaultVbiDsl(
         measures,
         whereFilter: {id: 'root', op: 'and', conditions: []},
         havingFilter: {id: 'root', op: 'and', conditions: []},
+        limit: MAX_PIVOT_CELLS,
         theme: 'dark',
         locale: 'en-US',
         version: 1,
@@ -972,8 +1191,14 @@ export function reconcileVbiSnapshot(
     result: QueryResult,
     prepared: VbiDatasetPreparation,
     connectorId: string,
+    queryKey?: string | null,
 ): VBIChartDSLInput {
     if (!snapshot || !snapshot.dsl || typeof snapshot.dsl !== 'object') {
+        return buildDefaultVbiDsl(prepared, connectorId);
+    }
+
+    const normalizedQueryKey = queryKey?.trim() || undefined;
+    if (normalizedQueryKey && snapshot.queryKey && snapshot.queryKey !== normalizedQueryKey) {
         return buildDefaultVbiDsl(prepared, connectorId);
     }
 
@@ -992,8 +1217,8 @@ export function reconcileVbiSnapshot(
 
     const removedNodeIds = new Set<string>();
     const removedFieldNames = new Set<string>();
-    for (const label of getChartColumnLabels(result.columns)) {
-        if (!validFields.has(label)) removedFieldNames.add(label);
+    for (const fieldName of allocateResultFieldNames(result.columns)) {
+        if (!validFields.has(fieldName)) removedFieldNames.add(fieldName);
     }
 
     const isValidDimNode = (item: unknown): item is VBIDimension => {

@@ -262,6 +262,7 @@ export function ResultEntryContent({
                     onShowGrid={() => chartState.setView('grid')}
                     tableName={entry.activeTable}
                     connectionId={connectionId}
+                    queryKey={entry.query}
                 />
             ) : chartEnabled && chartState.view === 'chart' ? (
                 <LazyResultChart

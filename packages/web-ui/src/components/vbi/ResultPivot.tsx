@@ -41,6 +41,8 @@ export interface ResultPivotProps {
     connectionId?: string | null;
     /** SQL column metadata resolved by Tabularis (active table schema or JOIN model). */
     columnMetadata?: readonly TableColumn[];
+    /** Normalized SQL statement identity for safe snapshot restoration across different queries. */
+    queryKey?: string | null;
     /** Loads every row of a paginated result via Tabularis's native page-size override. */
     onLoadAllRows?: () => void;
 }
@@ -98,6 +100,7 @@ export function ResultPivot({
     tableName,
     connectionId,
     columnMetadata,
+    queryKey,
     onLoadAllRows,
 }: ResultPivotProps) {
     const {t, i18n} = useTranslation();
@@ -138,10 +141,12 @@ export function ResultPivot({
     );
     const vbiLocale = useMemo(() => mapLocaleToVbi(locale), [locale]);
     const rowCountLabel = t('editor.resultPivot.rowCount');
+    const normalizedQueryKey = queryKey?.trim() || undefined;
 
     const [activeState, setActiveState] = useState<ActiveBuilderState | null>(null);
     const snapshotRef = useRef(snapshot);
     const onSnapshotChangeRef = useRef(onSnapshotChange);
+    const queryKeyRef = useRef(normalizedQueryKey);
 
     useEffect(() => {
         snapshotRef.current = snapshot;
@@ -152,10 +157,15 @@ export function ResultPivot({
     }, [onSnapshotChange]);
 
     useEffect(() => {
+        queryKeyRef.current = normalizedQueryKey;
+    }, [normalizedQueryKey]);
+
+    useEffect(() => {
         if (unavailable) {
             return;
         }
 
+        const capturedQueryKey = queryKeyRef.current;
         const session = createQueryResultVbiSession(
             result,
             stableMaskedColumns,
@@ -167,6 +177,7 @@ export function ResultPivot({
             result,
             session.prepared,
             session.connectorId,
+            capturedQueryKey,
         );
         let builder: VBIChartBuilder;
         try {
@@ -185,6 +196,7 @@ export function ResultPivot({
             onSnapshotChangeRef.current({
                 dsl: nextDsl,
                 columns: result.columns,
+                ...(capturedQueryKey ? {queryKey: capturedQueryKey} : {}),
             });
         });
 

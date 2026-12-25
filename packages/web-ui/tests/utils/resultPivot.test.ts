@@ -302,6 +302,60 @@ describe('resultPivot', () => {
             expect(formatDimensionKeyValue(null, true, false)).toBe(`${VBI_NULL_DISPLAY} [null]`);
             expect(formatDimensionKeyValue('', false, false)).toBe(VBI_EMPTY_DISPLAY);
             expect(formatDimensionKeyValue('', false, true)).toBe(`${VBI_EMPTY_DISPLAY} [""]`);
+            expect(formatDimensionKeyValue(null, '(NULL) [null #2]', VBI_EMPTY_DISPLAY)).toBe(
+                '(NULL) [null #2]',
+            );
+            expect(formatDimensionKeyValue('', VBI_NULL_DISPLAY, '(empty) ["" #2]')).toBe(
+                '(empty) ["" #2]',
+            );
+        });
+
+        it('keeps NULL and empty groups distinct even when literal "(NULL) [null]" and "(empty) [\\"\\"]" exist', async () => {
+            const result: QueryResult = {
+                columns: ['tag', 'amount'],
+                rows: [
+                    [null, 1],
+                    [VBI_NULL_DISPLAY, 2],
+                    [`${VBI_NULL_DISPLAY} [null]`, 3],
+                    ['', 4],
+                    [VBI_EMPTY_DISPLAY, 5],
+                    [`${VBI_EMPTY_DISPLAY} [""]`, 6],
+                ],
+                affected_rows: 0,
+            };
+
+            const session = createQueryResultVbiSession(result);
+            try {
+                expect(session.prepared.nullDisplayTokenByField.get('tag')).toBe(
+                    '(NULL) [null #2]',
+                );
+                expect(session.prepared.emptyDisplayTokenByField.get('tag')).toBe(
+                    '(empty) ["" #2]',
+                );
+
+                const builder = session.createChartBuilder(
+                    buildDefaultVbiDsl(session.prepared, session.connectorId),
+                );
+                const vseed = (await builder.buildVSeed()) as VSeed;
+                const dataset = vseed.dataset as Record<string, unknown>[];
+                expect(dataset).toHaveLength(6);
+
+                const dimId = builder.dimensions.toJSON()[0].id;
+                const meaId = builder.measures.toJSON()[0].id;
+                const byTag = new Map(dataset.map((row) => [row[dimId], row[meaId]]));
+
+                expect(byTag.get('(NULL) [null #2]')).toBe(1);
+                expect(byTag.get(VBI_NULL_DISPLAY)).toBe(2);
+                expect(byTag.get(`${VBI_NULL_DISPLAY} [null]`)).toBe(3);
+                expect(byTag.get('(empty) ["" #2]')).toBe(4);
+                expect(byTag.get(VBI_EMPTY_DISPLAY)).toBe(5);
+                expect(byTag.get(`${VBI_EMPTY_DISPLAY} [""]`)).toBe(6);
+
+                builder.undoManager.destroy();
+                builder.doc.destroy();
+            } finally {
+                await session.dispose();
+            }
         });
 
         it('distinguishes missing sparse combinations from measured zeros', async () => {
@@ -902,6 +956,212 @@ describe('resultPivot', () => {
             });
             expect(error.message).toContain('32000 cells');
             expect(error.message).toContain('max 25000 cells');
+        });
+    });
+
+    describe('CodeRabbit regression guards', () => {
+        it('allocates stable field identities across all columns before excluding masked columns', () => {
+            const result: QueryResult = {
+                columns: ['id', 'id', 'id (2)'],
+                rows: [['a', 'b', 'c']],
+                affected_rows: 0,
+            };
+
+            const unmasked = prepareVbiDataset(result);
+            expect(unmasked.columns.map((c) => c.field)).toEqual(['id', 'id (2)', 'id (2) (2)']);
+
+            // Masking both `id` columns must NOT shift the 3rd column into `id (2)`
+            const masked = prepareVbiDataset(result, new Set([0, 1]));
+            expect(masked.columns.map((c) => c.field)).toEqual(['id (2) (2)']);
+
+            // A saved snapshot referencing the 2nd column (`id (2)`) must be pruned rather than
+            // silently rebinding to the 3rd column.
+            const savedDsl = {
+                ...buildDefaultVbiDsl(unmasked, 'conn-1'),
+                dimensions: [
+                    {id: 'd_second', field: 'id (2)', alias: 'id (2)', encoding: 'row' as const},
+                ],
+                measures: [
+                    {
+                        id: 'm_count',
+                        field: unmasked.rowCountField!,
+                        alias: unmasked.rowCountField!,
+                        encoding: 'column' as const,
+                        aggregate: {func: 'count' as const},
+                    },
+                ],
+            };
+
+            const reconciled = reconcileVbiSnapshot(
+                {dsl: savedDsl, columns: result.columns},
+                result,
+                masked,
+                'conn-2',
+            );
+            expect(reconciled.dimensions?.map((d) => ('field' in d ? d.field : ''))).toEqual([]);
+
+            // Masking a column literally named "Row count" reserves its name for the synthetic count
+            const maskedRowCount = prepareVbiDataset(
+                {columns: ['Row count', 'region'], rows: [['x', 'North']], affected_rows: 0},
+                new Set([0]),
+                'Row count',
+            );
+            expect(maskedRowCount.rowCountField).toBe('Row count (2)');
+        });
+
+        it('safely retains arbitrary SQL column names such as __proto__ as own properties', async () => {
+            const result: QueryResult = {
+                columns: ['__proto__', 'amount'],
+                rows: [
+                    ['North', 10],
+                    ['North', 15],
+                    ['South', 20],
+                ],
+                affected_rows: 0,
+            };
+
+            const prepared = prepareVbiDataset(result);
+            expect(Object.prototype.hasOwnProperty.call(prepared.rows[0], '__proto__')).toBe(true);
+            expect(Object.keys(prepared.rows[0])).toEqual(['__proto__', 'amount']);
+            expect(prepared.rows[0]['__proto__']).toBe('North');
+            expect(prepared.rows[0].amount).toBe(10);
+
+            const session = createQueryResultVbiSession(result);
+            try {
+                const builder = session.createChartBuilder(
+                    buildDefaultVbiDsl(session.prepared, session.connectorId),
+                );
+                const vseed = (await builder.buildVSeed()) as VSeed;
+                const dataset = vseed.dataset as Record<string, unknown>[];
+                const dimId = builder.dimensions.toJSON()[0].id;
+                const meaId = builder.measures.toJSON()[0].id;
+                const byProto = new Map(dataset.map((row) => [row[dimId], row[meaId]]));
+
+                expect(byProto.get('North')).toBe(25);
+                expect(byProto.get('South')).toBe(20);
+
+                builder.undoManager.destroy();
+                builder.doc.destroy();
+            } finally {
+                await session.dispose();
+            }
+        });
+
+        it('keeps the partial-scope notice on later pages even when has_more and truncated are false', () => {
+            const finalPageResult: QueryResult = {
+                columns: ['region', 'amount'],
+                rows: [['West', 50]],
+                affected_rows: 0,
+                truncated: false,
+                pagination: {
+                    page: 2,
+                    page_size: 100,
+                    total_rows: 101,
+                    has_more: false,
+                },
+            };
+
+            expect(getPivotScope(finalPageResult)).toEqual({
+                loaded: 1,
+                hasMore: true,
+                maskedColumns: 0,
+            });
+        });
+
+        it('never coerces text values to null if numeric metadata is stale or mismatched, and skips unsourced expressions', () => {
+            const intMeta: TableColumn[] = [
+                {
+                    name: 'x',
+                    data_type: 'integer',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ];
+
+            // Unsourced expression (`SELECT 'hello' AS x FROM nums`) with aligned column_sources
+            const exprResult: QueryResult = {
+                columns: ['x'],
+                rows: [['hello']],
+                affected_rows: 0,
+                column_sources: [null],
+            };
+            expect(resolveSqlColumnMetadata(exprResult, 0, intMeta)).toBeUndefined();
+
+            // Even without column_sources, non-numeric values fall back to string instead of null
+            const textAliasedAsInt: QueryResult = {
+                columns: ['x'],
+                rows: [['hello'], ['world']],
+                affected_rows: 0,
+            };
+            const prepared = prepareVbiDataset(textAliasedAsInt, new Set(), 'Row count', intMeta);
+            expect(prepared.columns[0].fieldType).toBe('string');
+            expect(prepared.rows[0].x).toBe('hello');
+            expect(prepared.rows[1].x).toBe('world');
+        });
+
+        it('resets snapshot reconciliation when queryKey changes even if headers match', () => {
+            const result: QueryResult = {
+                columns: ['region', 'amount'],
+                rows: [['North', 100]],
+                affected_rows: 0,
+            };
+            const prepared = prepareVbiDataset(result);
+            const savedDsl = {
+                ...buildDefaultVbiDsl(prepared, 'conn-1'),
+                chartType: 'column',
+                whereFilter: {
+                    id: 'root',
+                    op: 'and' as const,
+                    conditions: [{id: 'w1', field: 'region', op: '=', value: 'North'}],
+                },
+            };
+
+            const sameQuery = reconcileVbiSnapshot(
+                {dsl: savedDsl, columns: result.columns, queryKey: 'SELECT region, amount FROM a'},
+                result,
+                prepared,
+                'conn-2',
+                'SELECT region, amount FROM a',
+            );
+            expect(sameQuery.chartType).toBe('column');
+            expect(sameQuery.whereFilter?.conditions).toHaveLength(1);
+
+            const differentQuery = reconcileVbiSnapshot(
+                {dsl: savedDsl, columns: result.columns, queryKey: 'SELECT region, amount FROM a'},
+                result,
+                prepared,
+                'conn-2',
+                'SELECT region, amount FROM b',
+            );
+            expect(differentQuery.chartType).toBe('pivotTable');
+            expect(differentQuery.whereFilter?.conditions).toEqual([]);
+        });
+
+        it('does not silently truncate valid pivots above 1,000 aggregated tuples', async () => {
+            const rows: unknown[][] = [];
+            for (let r = 0; r < 120; r++) {
+                for (let c = 0; c < 10; c++) {
+                    rows.push([`R-${r}`, `C-${c}`, 1]);
+                }
+            }
+            const result: QueryResult = {
+                columns: ['row_key', 'col_key', 'val'],
+                rows,
+                affected_rows: 0,
+            };
+            const session = createQueryResultVbiSession(result);
+            try {
+                const builder = session.createChartBuilder(
+                    buildDefaultVbiDsl(session.prepared, session.connectorId),
+                );
+                const vseed = (await builder.buildVSeed()) as VSeed;
+                expect((vseed.dataset as unknown[]).length).toBe(1_200);
+                builder.undoManager.destroy();
+                builder.doc.destroy();
+            } finally {
+                await session.dispose();
+            }
         });
     });
 });
