@@ -98,10 +98,14 @@ pub(super) async fn undo(
         let max_entries = crate::config::get_cached_config()
             .ai_audit_max_entries
             .unwrap_or(DEFAULT_AI_AUDIT_MAX_ENTRIES) as usize;
-        if let Err(error) =
-            crate::ai_activity::append_and_rotate_in(&config_dir, &entry, max_entries)
-        {
+        let logged = crate::ai_activity::append_and_rotate_in(&config_dir, &entry, max_entries);
+        if let Err(error) = logged {
             log::warn!("Could not log the undo of {event_id}: {error}");
+            if matches!(outcome, Ok(UndoOutcome::Undone { .. })) {
+                return Err(format!(
+                    "The rows were restored, but the undo could not be added to the activity log: {error}"
+                ));
+            }
         }
         outcome.map_err(|error| {
             if error.uncertain {
