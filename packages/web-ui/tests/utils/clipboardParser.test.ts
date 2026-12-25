@@ -502,6 +502,36 @@ describe('cells copied from a spreadsheet', () => {
     });
 });
 
+describe('values the database reads as written', () => {
+    const typeOf = (text: string) => parseClipboardText(text, 'tsv').inferredColumns[0].sqlType;
+
+    it('keeps decimal commas as TEXT, since `1,234` may be a thousands separator', () => {
+        expect(typeOf('price\n1,5\n29,99')).toBe('TEXT');
+        expect(typeOf('total\n1,234\n5,678')).toBe('TEXT');
+        expect(typeOf('price\n1.5\n29.99')).toBe('REAL');
+        expect(typeOf('n\n1e3\n-2.5E-2')).toBe('REAL');
+    });
+
+    it('infers DATE only for ISO dates', () => {
+        expect(typeOf('day\n31/12/2024\n15/06/2024')).toBe('TEXT');
+        expect(typeOf('day\n12/31/2024\n06/15/2024')).toBe('TEXT');
+        expect(typeOf('day\n31-12-2024\n15-06-2024')).toBe('TEXT');
+        expect(typeOf('day\n2024-12-31\n2024-06-15')).toBe('DATE');
+    });
+
+    it('still reads a first row of decimal commas or day/month dates as data', () => {
+        for (const text of [
+            '1,5\n2,5\n3,5',
+            '31/12/2024\n15/06/2024\n01/01/2025',
+            'Alice\t31/12/2024\t1,5\nBob\t15/06/2024\t2,5',
+        ]) {
+            const result = parseClipboardText(text, 'tsv');
+            expect(result.hasHeaderRow).toBe(false);
+            expect(result.rowCount).toBe(text.split('\n').length);
+        }
+    });
+});
+
 describe('leading zeros', () => {
     it('infers TEXT for codes with leading zeros, so they are kept', () => {
         const result = parseClipboardText(
