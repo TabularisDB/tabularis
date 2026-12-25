@@ -587,3 +587,11 @@ async fn an_unconfirmed_commit_warns_that_the_write_may_have_happened() {
     assert!(error.contains("no answer"), "{error}");
     assert_eq!(times(&log, "plain"), 0);
 }
+
+#[tokio::test]
+async fn a_commit_that_the_database_refused_keeps_its_message() {
+    let (driver, _) =
+        plugin(|step, _| (step == "commit").then(|| Err("ERROR: duplicate key value".to_string())));
+    let error = run(&driver, UPDATE).await.unwrap_err();
+    assert_eq!(error, "ERROR: duplicate key value");
+}

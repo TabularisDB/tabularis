@@ -100,13 +100,10 @@ pub async fn execute(call: WriteCall<'_>) -> Result<Written, String> {
             }
         }
     };
-    // A lost reply doesn't say whether the commit happened.
-    transaction.commit().await.map_err(|error| {
-        format!(
-            "The write may already be committed. Check the table before running it again: {}",
-            plain_error(error)
-        )
-    })?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| commit_error(plain_error(error)))?;
     Ok(Written { result, undo })
 }
 
@@ -117,6 +114,18 @@ async fn start_over(transaction: Transaction<'_>, call: &WriteCall<'_>) -> Resul
         format!("The write was not committed, and its transaction did not end cleanly: {error}")
     })?;
     run_plain(call, NoUndo::CaptureFailed).await
+}
+
+/// An `ERROR` from the database means nothing was committed. Anything else,
+/// such as a lost reply, doesn't say.
+fn commit_error(error: String) -> String {
+    if error.starts_with("ERROR:") {
+        error
+    } else {
+        format!(
+            "The write may already be committed. Check the table before running it again: {error}"
+        )
+    }
 }
 
 fn unknown_outcome() -> String {
