@@ -13,6 +13,7 @@ import {
 } from '@/utils/editorFontSize';
 import {useTheme} from '@/hooks/useTheme';
 import {resolveTabLayout} from '@/utils/tabLayout';
+import {disabledSmellRules, SQL_SMELL_RULES, toggleSmellRule} from '@/utils/sqlSmells/analyze';
 import {DEFAULT_RESULT_FONT_FAMILY, RESULT_FONT_INHERIT, getFontCSS} from '@/utils/settings';
 import {
     SettingSection,
@@ -30,6 +31,7 @@ import {SqlFormatStyleSection} from './SqlFormatStyleSection';
 export function AppearanceTab() {
     const {t} = useTranslation();
     const {settings, updateSetting} = useSettings();
+    const disabledRules = disabledSmellRules(settings.sqlSmellsDisabledRules);
     const platform = usePlatformCapabilities();
     const {allThemes} = useTheme();
     const [subTab, setSubTab] = useState<'general' | 'editor'>('general');
@@ -459,6 +461,29 @@ export function AppearanceTab() {
                                 onChange={(v) => updateSetting('sqlDiagnosticsEnabled', v)}
                             />
                         </SettingRow>
+                        <SettingRow
+                            label={t('settings.smells_enabled')}
+                            description={t('settings.smells_enabledDesc')}
+                        >
+                            <SettingToggle
+                                checked={settings.sqlSmellsEnabled ?? false}
+                                onChange={(v) => updateSetting('sqlSmellsEnabled', v)}
+                            />
+                        </SettingRow>
+                        {settings.sqlSmellsEnabled &&
+                            SQL_SMELL_RULES.map((rule) => (
+                                <SettingRow key={rule} label={t(`settings.smells_rule_${rule}`)}>
+                                    <SettingToggle
+                                        checked={!disabledRules.includes(rule)}
+                                        onChange={(on) =>
+                                            updateSetting(
+                                                'sqlSmellsDisabledRules',
+                                                toggleSmellRule(disabledRules, rule, on),
+                                            )
+                                        }
+                                    />
+                                </SettingRow>
+                            ))}
                     </SettingSection>
 
                     <SqlFormatStyleSection />

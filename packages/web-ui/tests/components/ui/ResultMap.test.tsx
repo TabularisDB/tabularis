@@ -402,6 +402,124 @@ describe('ResultMap', () => {
     });
 });
 
+describe('ResultMap with a geometry column', () => {
+    const zone = 'POLYGON((0 0,10 0,10 10,0 10,0 0),(2 2,4 2,4 4,2 4,2 2))';
+    const districts = result(
+        ['id', 'name', 'boundary'],
+        [
+            [1, 'Center', `SRID=4326;${zone}`],
+            [2, 'Route', 'SRID=4326;LINESTRING(20 0,30 5)'],
+            [3, 'Twin', `SRID=4326;${zone}`],
+            [4, 'Depot', 'SRID=4326;POINT(40 5)'],
+            [5, 'Broken', 'POLYGON((0 0,1 1'],
+        ],
+    );
+    const picked = (geometry: number, wgs84?: boolean) => ({
+        lat: -1,
+        lon: -1,
+        geometry,
+        ...(wgs84 && {wgs84}),
+    });
+    const paths = (container: HTMLElement) =>
+        [...container.querySelectorAll('svg path')].slice(1).map((path) => path.getAttribute('d'));
+
+    it('draws the shapes, leaves holes open and reports what it skipped', () => {
+        const {container, map} = renderMap({result: districts});
+        expect(paths(container)).toHaveLength(2);
+        expect(paths(container)[0]!.match(/M/g)).toHaveLength(2);
+        expect(container.querySelector('path[fill-rule="evenodd"]')).toBeInTheDocument();
+        expect(map().querySelectorAll('circle')).toHaveLength(1);
+        const scope = screen.getByTestId('map-scope').textContent;
+        expect(scope).toContain('{"plotted":"4","loaded":"5"}');
+        expect(scope).toContain('editor.resultMap.skipInvalid {"count":1');
+        expect(scope).not.toContain('skipBlank');
+    });
+
+    it('walks the shapes with the keyboard and leads to the row of each identical one', () => {
+        const {map, onShowRow} = renderMap({result: districts});
+        fireEvent.keyDown(map(), {key: 'ArrowRight'});
+        expect(screen.getByText(/shapeStatus/).textContent).toContain('"kind":"Polygon"');
+        expect(screen.getByText('Center', {exact: false})).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: /showRow \{"row":3\}/}));
+        expect(onShowRow).toHaveBeenCalledWith(2);
+        fireEvent.keyDown(map(), {key: 'End'});
+        expect(screen.getByText(/pointStatus/).textContent).toContain('"lon":"40"');
+    });
+
+    it('starts with an obvious pair and lets the user switch both ways', () => {
+        const both = result(['lat', 'lon', 'area'], [[1, 2, `SRID=4326;${zone}`]]);
+        const {container, onColumnsChange, rerender} = renderMap({result: both});
+        expect(paths(container)).toHaveLength(0);
+        chooseOption(screen.getByLabelText('editor.resultMap.plot'), 'area');
+        const columns = {...picked(2), columns: both.columns};
+        expect(onColumnsChange).toHaveBeenLastCalledWith(columns);
+
+        rerender(
+            <ResultMap
+                result={both}
+                columns={columns}
+                onColumnsChange={onColumnsChange}
+                onShowRow={vi.fn()}
+            />,
+        );
+        expect(paths(container)).toHaveLength(1);
+        expect(screen.queryByLabelText('editor.resultMap.latitude')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('editor.resultMap.exportGeoJson')).not.toBeInTheDocument();
+        chooseOption(screen.getByLabelText('editor.resultMap.plot'), 'editor.resultMap.plotPair');
+        expect(onColumnsChange).toHaveBeenLastCalledWith({lat: 0, lon: 1, columns: both.columns});
+    });
+
+    it('draws values of an unknown reference system only after the user confirms it', () => {
+        const plain = result(['shape'], [['LINESTRING(1 1,2 2)'], ['SRID=3857;POINT(1 1)']]);
+        const {container, onColumnsChange, rerender} = renderMap({result: plain});
+        expect(screen.getByText('editor.resultMap.emptyUnconfirmedTitle')).toBeInTheDocument();
+        expect(screen.getByTestId('map-scope').textContent).toContain('"systems":"SRID 3857"');
+        fireEvent.click(screen.getByRole('checkbox', {name: 'editor.resultMap.assumeWgs84'}));
+        const columns = {...picked(0, true), columns: plain.columns};
+        expect(onColumnsChange).toHaveBeenLastCalledWith(columns);
+
+        rerender(
+            <ResultMap
+                result={plain}
+                columns={columns}
+                onColumnsChange={onColumnsChange}
+                onShowRow={vi.fn()}
+            />,
+        );
+        expect(paths(container)).toHaveLength(1);
+        fireEvent.click(screen.getByRole('checkbox', {name: 'editor.resultMap.assumeWgs84'}));
+        expect(onColumnsChange).toHaveBeenLastCalledWith({...picked(0), columns: plain.columns});
+    });
+
+    it('asks again when another geometry column is picked', () => {
+        const two = result(['from', 'to'], [['LINESTRING(1 1,2 2)', 'LINESTRING(3 3,4 4)']]);
+        const {container, onColumnsChange} = renderMap({
+            result: two,
+            columns: {...picked(0, true), columns: two.columns},
+        });
+        expect(paths(container)).toHaveLength(1);
+        chooseOption(screen.getByLabelText('editor.resultMap.plot'), 'to');
+        expect(onColumnsChange).toHaveBeenLastCalledWith({...picked(1), columns: two.columns});
+    });
+
+    it('never offers or draws a masked geometry column', () => {
+        settings.current = {columnMaskingEnabled: true, columnMaskingPatterns: ['geom']};
+        const {container} = renderMap({
+            result: result(['id', 'geom'], [[1, `SRID=4326;${zone}`]]),
+            columns: picked(1),
+        });
+        expect(screen.getByText('editor.resultMap.emptyMaskedTitle')).toBeInTheDocument();
+        expect(screen.queryByLabelText('editor.resultMap.plot')).not.toBeInTheDocument();
+        expect(container.innerHTML).not.toContain('POLYGON');
+    });
+
+    it('does not repeat the geometry next to its row', () => {
+        const {map} = renderMap({result: districts});
+        fireEvent.keyDown(map(), {key: 'ArrowRight'});
+        expect(screen.queryByText(/SRID=4326/)).not.toBeInTheDocument();
+    });
+});
+
 describe('ResultMap GeoJSON export', () => {
     const exportButton = () => screen.getByRole('button', {name: 'editor.resultMap.exportGeoJson'});
     const openExport = () => {
