@@ -550,7 +550,8 @@ describe('testRowGenerator', () => {
                 });
 
             // A quoted string or a number, maybe in SQLite's parentheses, is the same in every row.
-            for (const defaultSql of ["'x'", "'it''s'", "'0'", '0', '(-7)', '1.5e3']) {
+            // SQLite and PostgreSQL read `'x\'` as the string `x\`.
+            for (const defaultSql of ["'x'", "'it''s'", "'x\\'", "'0'", '0', '(-7)', '1.5e3']) {
                 expect(repeatedColumns(generate(skipped(defaultSql)))).toEqual(['a', 'b']);
             }
             // Anything else may differ per row or be NULL, so the database decides.
@@ -560,7 +561,9 @@ describe('testRowGenerator', () => {
                 '(uuid())',
                 'CURRENT_TIMESTAMP',
                 "'x'::text",
-                "'x\\'",
+                // A backslash escape is not read: `'a\' || NULL` would look like one string.
+                "'it\\'s'",
+                "('a\\' || NULL --'\n)",
                 'TRUE',
                 '0x1F',
                 '(NULL)',
