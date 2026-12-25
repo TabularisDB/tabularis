@@ -1449,8 +1449,9 @@ async fn a_postgres_script_that_commits_and_begins_again_announces_what_it_commi
 ///
 /// `TABULARIS_TEST_MYSQL_{HOST,PORT,USER,PASSWORD,DB}` override the defaults.
 ///
-/// Saves connection `id`, plus `{id}-ro` (read-only) and `{id}-1s` (1 s query
-/// timeout). Give each test its own `id`: a pool outlives the runtime that made it.
+/// Saves connection `id`, plus `{id}-ro` (read-only), `{id}-1s` (1 s query
+/// timeout) and `{id}-chain` (`completion_type` CHAIN). Give each test its
+/// own `id`: a pool outlives the runtime that made it.
 async fn live_mysql_runtime(
     dir: &std::path::Path,
     id: &str,
@@ -1476,12 +1477,15 @@ async fn live_mysql_runtime(
     read_only["read_only"] = true.into();
     let mut timed = params.clone();
     timed["query_timeout_secs"] = 1.into();
+    let mut chained = params.clone();
+    chained["startup_script"] = "SET SESSION completion_type = 'CHAIN'".into();
     let saved = serde_json::json!({
         "groups": [],
         "connections": [
             { "id": id, "name": "scratch", "params": params },
             { "id": format!("{id}-ro"), "name": "scratch (read-only)", "params": read_only },
-            { "id": format!("{id}-1s"), "name": "scratch (1 s timeout)", "params": timed }
+            { "id": format!("{id}-1s"), "name": "scratch (1 s timeout)", "params": timed },
+            { "id": format!("{id}-chain"), "name": "scratch (chained)", "params": chained }
         ]
     });
     let paths = crate::runtime::paths::FixedRuntimePaths::new(dir.to_path_buf(), dir.to_path_buf());
@@ -1990,4 +1994,128 @@ async fn live_mysql_count_query_never_commits_a_write_made_by_a_function() {
         ],
     )
     .await;
+}
+
+/// The read that counts a result ends its read-only transaction without
+/// chaining: under `completion_type` CHAIN a plain `ROLLBACK` would hand the
+/// pool a connection still in a read-only transaction, refusing the next write.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_count_query_leaves_no_transaction_under_a_chained_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-count-ct").await else {
+        return;
+    };
+    let chained = "my-count-ct-chain";
+    my_setup(
+        &runtime,
+        chained,
+        &[
+            "DROP TABLE IF EXISTS tabularis_count_ct",
+            "CREATE TABLE tabularis_count_ct (id INT PRIMARY KEY)",
+        ],
+    )
+    .await;
+
+    let repeated = "SELECT id, id FROM tabularis_count_ct";
+    for id in 0..3 {
+        assert_eq!(my_count(&runtime, chained, repeated, None).await, Ok(id));
+        let insert = format!("INSERT INTO tabularis_count_ct VALUES ({id})");
+        my_run_on(&runtime, chained, "setup", &insert)
+            .await
+            .unwrap();
+    }
+
+    my_setup(
+        &runtime,
+        chained,
+        &["DROP TABLE IF EXISTS tabularis_count_ct"],
+    )
+    .await;
+}
+
+/// A count the query timeout stops while the server checks its wrapper, here
+/// waiting for a table another session locked, returns the timeout's error.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_count_by_reading_reports_a_timeout_while_checking_its_wrapper() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-count-lk").await else {
+        return;
+    };
+    my_setup(
+        &runtime,
+        "my-count-lk",
+        &[
+            "DROP TABLE IF EXISTS tabularis_count_lk",
+            "CREATE TABLE tabularis_count_lk (id INT PRIMARY KEY)",
+        ],
+    )
+    .await;
+    let (_, params, _) = driver_and_params(&runtime, None, "my-count-lk", None)
+        .await
+        .unwrap();
+    let pool = crate::pool_manager::get_mysql_pool(&params).await.unwrap();
+    let mut locker = pool.acquire().await.unwrap();
+    let lock = |sql: &'static str| sqlx::raw_sql(sql);
+    lock("LOCK TABLES tabularis_count_lk WRITE")
+        .execute(&mut *locker)
+        .await
+        .unwrap();
+
+    let (driver, timed, _) = driver_and_params(&runtime, None, "my-count-lk-1s", None)
+        .await
+        .unwrap();
+    let counted = driver
+        .count_rows_by_reading(&timed, "SELECT id, id FROM tabularis_count_lk", None)
+        .await;
+    lock("UNLOCK TABLES").execute(&mut *locker).await.unwrap();
+    drop(locker);
+    let error = counted.unwrap_err();
+    assert!(error.contains("stopped after 1 s"), "{error}");
+
+    my_setup(
+        &runtime,
+        "my-count-lk",
+        &["DROP TABLE IF EXISTS tabularis_count_lk"],
+    )
+    .await;
+}
+
+/// A read-only query ends its transaction without chaining: under
+/// `completion_type` CHAIN a plain `ROLLBACK` would hand the pool a connection
+/// still in a read-only transaction, refusing the next write.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_read_only_query_leaves_no_transaction_under_a_chained_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-ro-ct").await else {
+        return;
+    };
+    let chained = "my-ro-ct-chain";
+    my_setup(
+        &runtime,
+        chained,
+        &[
+            "DROP TABLE IF EXISTS tabularis_ro_ct",
+            "CREATE TABLE tabularis_ro_ct (id INT PRIMARY KEY)",
+        ],
+    )
+    .await;
+    let (driver, params, _) = driver_and_params(&runtime, None, chained, None)
+        .await
+        .unwrap();
+
+    for id in 0..3 {
+        driver
+            .execute_read_only_query(&params, "SELECT id FROM tabularis_ro_ct", None, 1, None)
+            .await
+            .unwrap();
+        let insert = format!("INSERT INTO tabularis_ro_ct VALUES ({id})");
+        my_run_on(&runtime, chained, "setup", &insert)
+            .await
+            .unwrap();
+    }
+
+    my_setup(&runtime, chained, &["DROP TABLE IF EXISTS tabularis_ro_ct"]).await;
 }
