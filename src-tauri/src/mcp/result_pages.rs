@@ -48,9 +48,29 @@ const STORE_LIMITS: StoreLimits = StoreLimits {
     lifetime: Duration::from_secs(15 * 60),
 };
 
+/// Background results have room of their own, so they never push out what
+/// `run_query` returned. There is a slot for every job that can still answer.
+const BACKGROUND_LIMITS: StoreLimits = StoreLimits {
+    snapshots: background_queries::LIMITS.ended,
+    ..STORE_LIMITS
+};
+
 fn results() -> &'static SnapshotStore<Source> {
     static RESULTS: OnceLock<SnapshotStore<Source>> = OnceLock::new();
     RESULTS.get_or_init(|| SnapshotStore::new(STORE_LIMITS))
+}
+
+fn background_results() -> &'static SnapshotStore<Source> {
+    static RESULTS: OnceLock<SnapshotStore<Source>> = OnceLock::new();
+    RESULTS.get_or_init(|| SnapshotStore::new(BACKGROUND_LIMITS))
+}
+
+/// The store that issued `handle`, also if its result is gone by now.
+fn store_of(handle: Uuid) -> &'static SnapshotStore<Source> {
+    match results().get(handle) {
+        Err(HandleError::Unknown) => background_results(),
+        _ => results(),
+    }
 }
 
 /// Where a snapshot was read, to check on every fetch that the client may
@@ -191,9 +211,9 @@ impl Paging {
     }
 }
 
-/// Keeps `snapshot` and returns its handle.
+/// Keeps the result of a background query and returns its handle.
 pub(super) fn keep(source: Source, snapshot: ResultSnapshot) -> Uuid {
-    results().insert(source, snapshot).0
+    background_results().insert(source, snapshot).0
 }
 
 /// Text of a page reply. The handle comes first, next to what it is good for.
@@ -233,12 +253,13 @@ pub(super) fn open(
     config: &AppConfig,
     audit: &mut CallAudit,
 ) -> Result<HeldSnapshot<Source>, JsonRpcError> {
-    let held = results().get(handle).map_err(handle_error)?;
+    let store = store_of(handle);
+    let held = store.get(handle).map_err(handle_error)?;
     let conn = held.source.saved_connection();
     held.source.record(conn.as_ref().ok(), audit);
     if let Err(error) = conn.and_then(|conn| held.source.ensure_accessible(&conn, config)) {
         // Gone for good: giving access back does not bring old rows back.
-        let _ = results().end(handle, Ended::Revoked);
+        let _ = store.end(handle, Ended::Revoked);
         return Err(error);
     }
     Ok(held)
@@ -265,7 +286,9 @@ pub(super) fn tool_close_result(
     format: ToolOutputFormat,
 ) -> Result<Value, JsonRpcError> {
     let handle = handle_argument(args)?;
-    let held = results().end(handle, Ended::Closed).map_err(handle_error)?;
+    let held = store_of(handle)
+        .end(handle, Ended::Closed)
+        .map_err(handle_error)?;
     let conn = held.source.saved_connection().ok();
     held.source.record(conn.as_ref(), audit);
     tool_result(&json!({ "closed": true }), format)
@@ -274,6 +297,7 @@ pub(super) fn tool_close_result(
 /// Releases every result, when the client disconnects or starts over.
 pub(super) fn release_all() {
     results().clear();
+    background_results().clear();
 }
 
 pub(super) fn tools(default_output_format: &str) -> [Tool; 2] {
