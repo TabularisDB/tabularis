@@ -2,7 +2,7 @@ import type {QueryResult} from '@/types/editor';
 import {contrastRatio, TEXT_CONTRAST} from '@/utils/themeContrast';
 
 /** Which presentation a result panel shows. */
-export type ResultView = 'grid' | 'chart' | 'map';
+export type ResultView = 'grid' | 'chart' | 'pivot' | 'map';
 
 /** Chart types offered for ordinary query results. */
 export const RESULT_CHART_TYPES = ['bar', 'line', 'area', 'scatter', 'pie', 'histogram'] as const;

@@ -1,0 +1,255 @@
+import {describe, it, expect, vi, beforeEach} from 'vitest';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import type {VBIChartBuilder} from '@visactor/vbi';
+import {ResultPivot} from '@/components/vbi/ResultPivot';
+import {ResultEntryContent} from '@/components/ui/ResultEntryContent';
+import {resetResultChartStates} from '@/hooks/useResultChartState';
+import type {QueryResult, QueryResultEntry} from '@/types/editor';
+
+let capturedBuilder: VBIChartBuilder | null = null;
+
+vi.mock('@visactor/vbi-component/chart-editor', () => ({
+    ChartEditor: ({
+        builder,
+        theme,
+        chartTheme,
+        locale,
+        defaultMode,
+    }: {
+        builder?: VBIChartBuilder;
+        theme?: string;
+        chartTheme?: string;
+        locale?: string;
+        defaultMode?: string;
+    }) => {
+        capturedBuilder = builder ?? null;
+        return (
+            <div
+                data-testid="mock-vbi-chart-editor"
+                data-chart-type={builder?.chartType.getChartType() ?? ''}
+                data-theme={theme}
+                data-chart-theme={chartTheme}
+                data-locale={locale}
+                data-default-mode={defaultMode}
+            >
+                <button type="button" onClick={() => builder?.chartType.changeChartType('column')}>
+                    switch-to-column
+                </button>
+            </div>
+        );
+    },
+}));
+
+vi.mock('@/components/ui/DataGrid', () => ({
+    DataGrid: () => <div data-testid="mock-data-grid" />,
+}));
+
+vi.mock('@/hooks/useSettings', () => ({
+    useSettings: () => ({
+        settings: {columnMaskingEnabled: true, columnMaskingPatterns: ['secret']},
+    }),
+}));
+
+vi.mock('@/hooks/useTheme', () => ({
+    useTheme: () => ({
+        currentTheme: {
+            id: 'tabularis-dark',
+            name: 'Tabularis Dark',
+            isPreset: true,
+            isReadOnly: true,
+            colors: {
+                bg: {
+                    base: '#0f172a',
+                    elevated: '#1e293b',
+                    overlay: '#020617',
+                    input: '#0f172a',
+                    tooltip: '#1e293b',
+                },
+                surface: {
+                    primary: '#0f172a',
+                    secondary: '#1e293b',
+                    tertiary: '#334155',
+                    hover: '#334155',
+                    active: '#475569',
+                    disabled: '#1e293b',
+                },
+                text: {
+                    primary: '#f8fafc',
+                    secondary: '#cbd5e1',
+                    muted: '#94a3b8',
+                    disabled: '#64748b',
+                    accent: '#38bdf8',
+                    inverse: '#0f172a',
+                },
+                accent: {
+                    primary: '#38bdf8',
+                    secondary: '#818cf8',
+                    success: '#4ade80',
+                    warning: '#fbbf24',
+                    error: '#f87171',
+                    info: '#38bdf8',
+                },
+                border: {
+                    subtle: '#1e293b',
+                    default: '#334155',
+                    strong: '#475569',
+                    focus: '#38bdf8',
+                },
+                semantic: {
+                    string: '#4ade80',
+                    number: '#38bdf8',
+                    boolean: '#c084fc',
+                    date: '#fbbf24',
+                    null: '#64748b',
+                    primaryKey: '#fbbf24',
+                    foreignKey: '#38bdf8',
+                    index: '#818cf8',
+                    connectionActive: '#4ade80',
+                    connectionInactive: '#64748b',
+                    modified: '#fbbf24',
+                    deleted: '#f87171',
+                    new: '#4ade80',
+                },
+            },
+            typography: {
+                fontFamily: {base: 'Inter', mono: 'monospace'},
+                fontSize: {xs: '11px', sm: '12px', base: '14px', lg: '16px', xl: '18px'},
+            },
+            layout: {
+                borderRadius: {sm: '4px', base: '6px', lg: '8px', xl: '12px'},
+                spacing: {xs: '4px', sm: '8px', base: '12px', lg: '16px', xl: '24px'},
+            },
+            monacoTheme: {base: 'vs-dark', inherit: true},
+        },
+    }),
+}));
+
+vi.mock('@/hooks/useChartPalette', () => ({
+    useChartPalette: () => ({
+        series: ['#38bdf8', '#4ade80', '#fbbf24', '#f87171'],
+        categorical: ['#38bdf8', '#4ade80', '#fbbf24', '#f87171'],
+        grid: '#1e293b',
+        tick: '#94a3b8',
+        axis: '#334155',
+        surface: '#0f172a',
+        cursor: '#334155',
+        tooltipBackground: '#1e293b',
+        tooltipBorder: '#334155',
+        tooltipText: '#f8fafc',
+        radius: '6px',
+        barRadius: 4,
+    }),
+    chartTooltipStyle: () => ({}),
+}));
+
+const sampleResult: QueryResult = {
+    columns: ['region', 'month', 'sales', 'secret_token'],
+    rows: [
+        ['North', '2026-01', 120, 'tok-1'],
+        ['North', '2026-02', 180, 'tok-2'],
+        ['South', '2026-01', 90, 'tok-3'],
+    ],
+    affected_rows: 0,
+};
+
+describe('ResultPivot', () => {
+    beforeEach(() => {
+        capturedBuilder = null;
+        resetResultChartStates();
+    });
+
+    it('mounts ChartEditor with PivotTable builder, host theme tokens, masked exclusion, and snapshot sync', async () => {
+        const onSnapshotChange = vi.fn();
+        render(
+            <ResultPivot
+                result={sampleResult}
+                snapshot={null}
+                onSnapshotChange={onSnapshotChange}
+            />,
+        );
+
+        const editor = await screen.findByTestId('mock-vbi-chart-editor');
+        expect(editor).toHaveAttribute('data-chart-type', 'pivotTable');
+        expect(editor).toHaveAttribute('data-theme', 'dark');
+        expect(editor).toHaveAttribute('data-chart-theme', 'tabularis-tabularis-dark-dark');
+        expect(editor).toHaveAttribute('data-locale', 'en-US');
+        expect(editor).toHaveAttribute('data-default-mode', 'edit');
+
+        // Scope & masked column badges shown
+        expect(screen.getByText('editor.resultPivot.maskedExcluded')).toBeInTheDocument();
+
+        // Schema exposed to ChartEditor excludes masked `secret_token`
+        expect(capturedBuilder).not.toBeNull();
+        const schema = await capturedBuilder!.getSchema();
+        expect(schema.map((col) => col.name)).toEqual(['region', 'month', 'sales']);
+
+        // Mutating chart type via builder triggers snapshot persistence
+        fireEvent.click(screen.getByRole('button', {name: 'switch-to-column'}));
+        expect(onSnapshotChange).toHaveBeenCalled();
+        expect(capturedBuilder!.chartType.getChartType()).toBe('column');
+
+        // Reset restores PivotTable
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.reset'}));
+        expect(capturedBuilder!.chartType.getChartType()).toBe('pivotTable');
+    });
+
+    it('shows empty state when all columns are masked', () => {
+        const allMaskedResult: QueryResult = {
+            columns: ['secret_key'],
+            rows: [['hidden']],
+            affected_rows: 0,
+        };
+        const onShowGrid = vi.fn();
+        render(
+            <ResultPivot
+                result={allMaskedResult}
+                snapshot={null}
+                onSnapshotChange={vi.fn()}
+                onShowGrid={onShowGrid}
+            />,
+        );
+
+        expect(screen.getByText('editor.resultPivot.emptyAllMaskedTitle')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultChart.showGrid'}));
+        expect(onShowGrid).toHaveBeenCalledTimes(1);
+    });
+
+    it('switches cleanly between Grid and Pivot in ResultEntryContent without altering grid state', async () => {
+        const entry: QueryResultEntry = {
+            id: 'entry-pivot-1',
+            queryIndex: 0,
+            query: 'SELECT region, month, sales FROM orders',
+            isLoading: false,
+            error: '',
+            executionTime: 12,
+            page: 1,
+            activeTable: null,
+            pkColumns: null,
+            result: sampleResult,
+        };
+
+        render(
+            <ResultEntryContent
+                entry={entry}
+                connectionId="conn-1"
+                copyFormat="csv"
+                csvDelimiter=","
+                csvIncludeHeaders={true}
+                onPageChange={vi.fn()}
+                allowChart
+            />,
+        );
+
+        expect(screen.getByTestId('mock-data-grid')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.viewPivot'}));
+        await waitFor(() => {
+            expect(screen.getByTestId('mock-vbi-chart-editor')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('mock-data-grid')).not.toBeInTheDocument();
+
+        // Switch back to Grid — original data grid is restored unchanged
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultChart.viewGrid'}));
+        expect(screen.getByTestId('mock-data-grid')).toBeInTheDocument();
+    });
+});

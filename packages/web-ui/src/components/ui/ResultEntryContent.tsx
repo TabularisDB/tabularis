@@ -7,6 +7,7 @@ import {ErrorDisplay} from './ErrorDisplay';
 import {PaginationControls} from './PaginationControls';
 import {LazyResultChart} from './LazyResultChart';
 import {LazyResultMap} from './LazyResultMap';
+import {LazyResultPivot} from './LazyResultPivot';
 import {useRevealRow} from '@/hooks/useRevealRow';
 import {ResultViewToggle} from './ResultViewToggle';
 import {HiddenColumnsIndicator} from './HiddenColumnsIndicator';
@@ -252,6 +253,17 @@ export function ResultEntryContent({
                     }}
                     onShowGrid={() => chartState.setView('grid')}
                     connectionId={connectionId}
+                />
+            ) : chartEnabled && chartState.view === 'pivot' ? (
+                <LazyResultPivot
+                    result={entry.result}
+                    snapshot={chartState.pivotSnapshot}
+                    onSnapshotChange={chartState.setPivotSnapshot}
+                    onShowGrid={() => chartState.setView('grid')}
+                    tableName={entry.activeTable}
+                    connectionId={connectionId}
+                    csvDelimiter={csvDelimiter}
+                    csvIncludeHeaders={csvIncludeHeaders}
                 />
             ) : chartEnabled && chartState.view === 'chart' ? (
                 <LazyResultChart

@@ -1,0 +1,831 @@
+import {
+    createVBI,
+    getAvailableChartTypes,
+    getMissingRequiredChannels,
+    getSupportedAggregatesForFieldType,
+    getSupportedDimensionEncodingsForChartType,
+    getSupportedMeasureEncodingsForChartType,
+    type VBIChartBuilder,
+    type VBIChartDSL,
+    type VBIChartDSLInput,
+    type VBIConnector,
+    type VBIDimension,
+    type VBIFieldType,
+    type VBIInstance,
+    type VBIMeasure,
+} from '@visactor/vbi';
+import {VQuery, type DatasetColumn, type RawDatasetSource, type VQueryDSL} from '@visactor/vquery';
+import type {Locale, VSeed} from '@visactor/vseed';
+import type {QueryResult} from '@/types/editor';
+import {getChartColumnLabels, isNumericValue, isTemporalValue} from '@/utils/resultChart';
+
+/** Default label for the synthetic always-non-null row-count column on text-only results. */
+export const VBI_ROW_COUNT_LABEL = 'Row count';
+
+/** Display tokens keeping NULL and empty-string dimension keys visually distinct. */
+export const VBI_NULL_DISPLAY = '(NULL)';
+export const VBI_EMPTY_DISPLAY = '(empty)';
+
+/**
+ * Explicit cardinality limits for 2D PivotTable cross-tabs so massive cardinalities
+ * produce a clear warning instead of silently dropping groups or stalling Canvas layout.
+ */
+export const MAX_PIVOT_ROW_GROUPS = 500;
+export const MAX_PIVOT_COL_GROUPS = 100;
+export const MAX_PIVOT_CELLS = 25_000;
+
+/** Positional metadata for one non-masked column of a QueryResult. */
+export interface VbiColumnMeta {
+    /**
+     * Unique field identifier in VQuery and VBI Field Sidebar, derived positionally
+     * via `getChartColumnLabels` (`id`, `id (2)`, ...) so duplicate SQL column labels
+     * never collide while staying human-readable in the visual workbench.
+     */
+    readonly field: string;
+    /** Zero-based index into `QueryResult.columns` and each row tuple. */
+    readonly index: number;
+    /** Original SQL column header. */
+    readonly name: string;
+    /** Disambiguated display label (`id`, `id (2)`). */
+    readonly label: string;
+    /** Inferred VBI field type across ALL loaded rows. */
+    readonly fieldType: VBIFieldType;
+    /** True when any numeric value in this column exceeds JS safe integer precision. */
+    readonly hasPrecisionWarning: boolean;
+}
+
+export interface VbiDatasetPreparation {
+    readonly columns: readonly VbiColumnMeta[];
+    readonly schema: readonly DatasetColumn[];
+    readonly rows: readonly Record<string, string | number | null>[];
+    /** Name of the synthetic row-count field when added for text-only results, else null. */
+    readonly rowCountField: string | null;
+    readonly maskedCount: number;
+    readonly precisionWarningColumns: readonly string[];
+    readonly hasLiteralNullTokenByField: ReadonlyMap<string, boolean>;
+    readonly hasLiteralEmptyTokenByField: ReadonlyMap<string, boolean>;
+}
+
+export type PivotUnavailableReason = 'noRows' | 'allMasked';
+
+export interface PivotScope {
+    /** Total rows loaded into memory and analyzed (no 1,000-row SVG truncation). */
+    readonly loaded: number;
+    /** True when the server has more rows or the batch snapshot was truncated. */
+    readonly hasMore: boolean;
+    /** Count of columns excluded due to column-masking rules. */
+    readonly maskedColumns: number;
+}
+
+export interface PivotCardinalityExceeded {
+    readonly rowGroups: number;
+    readonly colGroups: number;
+    readonly cells: number;
+    readonly maxRowGroups: number;
+    readonly maxColGroups: number;
+    readonly maxCells: number;
+}
+
+/** Stored per-tab/per-entry VBI snapshot so switching views preserves the user's configuration. */
+export interface ResultPivotSnapshot {
+    readonly dsl: VBIChartDSLInput;
+    /** Original column headers when the snapshot was captured, for safe re-run validation. */
+    readonly columns: readonly string[];
+}
+
+const ID_COLUMN_PATTERN = /(^id$|_id$)/i;
+const DATETIME_PATTERN = /[ T]\d{2}:\d{2}/;
+
+const DATE_AGGREGATE_FUNCTIONS = new Set([
+    'to_year',
+    'to_quarter',
+    'to_month',
+    'to_week',
+    'to_day',
+    'to_hour',
+    'to_minute',
+    'to_second',
+]);
+
+/** Maps a Tabularis i18next language code to a supported `@visactor/vbi-component` locale. */
+export function mapLocaleToVbi(language: string | undefined): Locale {
+    const normalized = (language ?? 'en').toLowerCase();
+    if (normalized.startsWith('zh')) return 'zh-CN';
+    if (normalized.startsWith('ja')) return 'ja-JP';
+    if (normalized.startsWith('de')) return 'de-DE';
+    if (normalized.startsWith('fr')) return 'fr-FR';
+    if (normalized.startsWith('ko')) return 'ko-KR';
+    if (normalized.startsWith('id')) return 'id-ID';
+    if (normalized.startsWith('vi')) return 'vi-VN';
+    return 'en-US';
+}
+
+function exceedsSafePrecision(value: unknown): boolean {
+    if (typeof value === 'bigint') {
+        return value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER);
+    }
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!isNumericValue(trimmed)) return false;
+        const digits = trimmed
+            .replace(/^-/, '')
+            .replace(/[eE].*$/, '')
+            .replace('.', '');
+        const significant = digits.replace(/^0+/, '');
+        if (significant.length > 15) return true;
+        const asNumber = Number(trimmed);
+        return !Number.isFinite(asNumber);
+    }
+    return false;
+}
+
+function toVQueryNumber(value: unknown): number | null {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'bigint') {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : null;
+    }
+    if (typeof value === 'string' && isNumericValue(value)) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : null;
+    }
+    return null;
+}
+
+function toVQueryDimensionValue(value: unknown): string | null {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+        return String(value);
+    }
+    try {
+        return JSON.stringify(value);
+    } catch {
+        return String(value);
+    }
+}
+
+function uniqueFieldName(base: string, taken: ReadonlySet<string>): string {
+    if (!taken.has(base)) return base;
+    let suffix = 2;
+    while (taken.has(`${base} (${suffix})`)) suffix++;
+    return `${base} (${suffix})`;
+}
+
+/**
+ * Prepares all loaded rows of a `QueryResult` for `@visactor/vquery`:
+ * - Identifies every column by position and assigns unique human-readable labels
+ *   (`id`, `id (2)`) so duplicate SQL column names never collide in VQuery or the UI.
+ * - Excludes masked columns completely so masked values are never grouped, aggregated, or exported.
+ * - Classifies column types (`number`, `date`, `datetime`, `string`) across ALL loaded rows
+ *   (not capped at 1,000), unlocking VBI date granularities and statistical aggregations.
+ * - Adds a synthetic row-count column (`1` per row) when no numeric column exists so
+ *   text-only results still open directly into a row-count Pivot Table.
+ */
+export function prepareVbiDataset(
+    result: QueryResult,
+    masked: ReadonlySet<number> = new Set(),
+    rowCountLabel = VBI_ROW_COUNT_LABEL,
+): VbiDatasetPreparation {
+    const labels = getChartColumnLabels(result.columns);
+    const rowCount = result.rows.length;
+    const columns: VbiColumnMeta[] = [];
+    const precisionWarningColumns: string[] = [];
+    const hasLiteralNullTokenByField = new Map<string, boolean>();
+    const hasLiteralEmptyTokenByField = new Map<string, boolean>();
+    const takenFields = new Set<string>();
+    let maskedCount = 0;
+
+    for (let colIndex = 0; colIndex < result.columns.length; colIndex++) {
+        if (masked.has(colIndex)) {
+            maskedCount++;
+            continue;
+        }
+        let seenNonNull = false;
+        let allNumeric = true;
+        let allTemporal = true;
+        let hasTimeComponent = false;
+        let precisionWarning = false;
+        let literalNullToken = false;
+        let literalEmptyToken = false;
+
+        for (let r = 0; r < rowCount; r++) {
+            const value = result.rows[r]?.[colIndex];
+            if (value === null || value === undefined) continue;
+            seenNonNull = true;
+            if (value === VBI_NULL_DISPLAY) literalNullToken = true;
+            if (value === VBI_EMPTY_DISPLAY) literalEmptyToken = true;
+            if (allNumeric) {
+                if (!isNumericValue(value)) {
+                    allNumeric = false;
+                } else if (!precisionWarning && exceedsSafePrecision(value)) {
+                    precisionWarning = true;
+                }
+            }
+            if (allTemporal) {
+                if (!isTemporalValue(value)) {
+                    allTemporal = false;
+                } else if (typeof value === 'string' && DATETIME_PATTERN.test(value)) {
+                    hasTimeComponent = true;
+                }
+            }
+        }
+
+        const fieldType: VBIFieldType = !seenNonNull
+            ? 'string'
+            : allNumeric
+              ? 'number'
+              : allTemporal
+                ? hasTimeComponent
+                    ? 'datetime'
+                    : 'date'
+                : 'string';
+
+        const baseLabel = labels[colIndex] || `col_${colIndex + 1}`;
+        const field = uniqueFieldName(baseLabel, takenFields);
+        takenFields.add(field);
+
+        if (precisionWarning && fieldType === 'number') {
+            precisionWarningColumns.push(field);
+        }
+        hasLiteralNullTokenByField.set(field, literalNullToken);
+        hasLiteralEmptyTokenByField.set(field, literalEmptyToken);
+
+        columns.push({
+            field,
+            index: colIndex,
+            name: result.columns[colIndex],
+            label: field,
+            fieldType,
+            hasPrecisionWarning: precisionWarning && fieldType === 'number',
+        });
+    }
+
+    const hasNumeric = columns.some((c) => c.fieldType === 'number');
+    const rowCountField =
+        !hasNumeric && columns.length > 0 ? uniqueFieldName(rowCountLabel, takenFields) : null;
+
+    const schema: DatasetColumn[] = [
+        ...columns.map((col): DatasetColumn => ({
+            name: col.field,
+            type:
+                col.fieldType === 'number'
+                    ? 'number'
+                    : col.fieldType === 'datetime'
+                      ? 'datetime'
+                      : col.fieldType === 'date'
+                        ? 'date'
+                        : 'string',
+        })),
+        ...(rowCountField ? [{name: rowCountField, type: 'number' as const}] : []),
+    ];
+
+    const rows: Record<string, string | number | null>[] = new Array(rowCount);
+    for (let r = 0; r < rowCount; r++) {
+        const sourceRow = result.rows[r] ?? [];
+        const record: Record<string, string | number | null> = rowCountField
+            ? {[rowCountField]: 1}
+            : {};
+        for (const col of columns) {
+            const raw = sourceRow[col.index];
+            record[col.field] =
+                col.fieldType === 'number' ? toVQueryNumber(raw) : toVQueryDimensionValue(raw);
+        }
+        rows[r] = record;
+    }
+
+    return {
+        columns,
+        schema,
+        rows,
+        rowCountField,
+        maskedCount,
+        precisionWarningColumns,
+        hasLiteralNullTokenByField,
+        hasLiteralEmptyTokenByField,
+    };
+}
+
+/** Returns why a result cannot be opened in the Pivot & Visual BI view, or null when ready. */
+export function getPivotUnavailableReason(
+    result: QueryResult,
+    masked: ReadonlySet<number> = new Set(),
+): PivotUnavailableReason | null {
+    if (result.columns.length === 0 || result.rows.length === 0) return 'noRows';
+    let unmasked = 0;
+    for (let i = 0; i < result.columns.length; i++) {
+        if (!masked.has(i)) unmasked++;
+    }
+    return unmasked === 0 ? 'allMasked' : null;
+}
+
+/** Loaded scope of a query result for the VBI explorer (no 1,000-row cap). */
+export function getPivotScope(
+    result: QueryResult,
+    masked: ReadonlySet<number> = new Set(),
+): PivotScope {
+    let maskedCount = 0;
+    for (let i = 0; i < result.columns.length; i++) {
+        if (masked.has(i)) maskedCount++;
+    }
+    return {
+        loaded: result.rows.length,
+        hasMore: !!result.pagination?.has_more || !!result.truncated,
+        maskedColumns: maskedCount,
+    };
+}
+
+/** Formats NULL and empty-string dimension values into distinct non-colliding display tokens. */
+export function formatDimensionKeyValue(
+    value: unknown,
+    hasLiteralNullToken = false,
+    hasLiteralEmptyToken = false,
+): string | number | boolean | null | undefined {
+    if (value === null || value === undefined) {
+        return hasLiteralNullToken ? `${VBI_NULL_DISPLAY} [null]` : VBI_NULL_DISPLAY;
+    }
+    if (value === '') {
+        return hasLiteralEmptyToken ? `${VBI_EMPTY_DISPLAY} [""]` : VBI_EMPTY_DISPLAY;
+    }
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return value;
+    }
+    return String(value);
+}
+
+type QueryValue = string | number;
+type LocalRow = Record<string, string | number | boolean | null | undefined>;
+
+function splitSelectFields(queryDSL: VQueryDSL<Record<string, QueryValue>>): {
+    dimensionFields: {alias: string; field: string}[];
+    measureFields: {alias: string; field: string}[];
+} {
+    const dimensionFields: {alias: string; field: string}[] = [];
+    const measureFields: {alias: string; field: string}[] = [];
+
+    for (const item of queryDSL.select ?? []) {
+        if (typeof item === 'string') {
+            dimensionFields.push({alias: item, field: item});
+            continue;
+        }
+        if (!item || typeof item !== 'object') continue;
+        const field = item.field;
+        const alias = item.alias ?? field;
+        if (!field || !alias) continue;
+        if (item.aggr?.func && !DATE_AGGREGATE_FUNCTIONS.has(item.aggr.func)) {
+            measureFields.push({alias, field});
+        } else {
+            dimensionFields.push({alias, field});
+        }
+    }
+
+    return {dimensionFields, measureFields};
+}
+
+function normalizeMeasureOutput(value: unknown): number | null {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'bigint') return Number(value);
+    if (typeof value === 'string') {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+}
+
+function normalizeConnectorDataset(
+    queryDSL: VQueryDSL<Record<string, QueryValue>>,
+    dataset: LocalRow[],
+    prepared: VbiDatasetPreparation,
+): LocalRow[] {
+    const {dimensionFields, measureFields} = splitSelectFields(queryDSL);
+    if (dimensionFields.length === 0 && measureFields.length === 0) return dataset;
+
+    return dataset.map((row) => {
+        const normalized: LocalRow = {};
+        for (const {alias, field} of dimensionFields) {
+            const key = alias || field;
+            if (key in row) {
+                normalized[key] = formatDimensionKeyValue(
+                    row[key],
+                    prepared.hasLiteralNullTokenByField.get(field) ?? false,
+                    prepared.hasLiteralEmptyTokenByField.get(field) ?? false,
+                );
+            }
+        }
+        for (const {alias, field} of measureFields) {
+            const key = alias || field;
+            if (key in row) {
+                const value = normalizeMeasureOutput(row[key]);
+                if (value !== null) {
+                    normalized[key] = value;
+                }
+            }
+        }
+        return normalized;
+    });
+}
+
+/**
+ * Checks whether a PivotTable cross-tab exceeds explicit row/column/cell limits.
+ * Operates on the post-query aggregated dataset so active WHERE/HAVING filters are respected.
+ * Never silently omits groups — callers surface an explicit notice when non-null.
+ */
+export function checkPivotCardinality(
+    dsl: Pick<VBIChartDSL, 'chartType' | 'dimensions'>,
+    dataset: readonly Record<string, unknown>[],
+    limits = {
+        maxRowGroups: MAX_PIVOT_ROW_GROUPS,
+        maxColGroups: MAX_PIVOT_COL_GROUPS,
+        maxCells: MAX_PIVOT_CELLS,
+    },
+): PivotCardinalityExceeded | null {
+    if (dsl.chartType !== 'pivotTable' || dataset.length === 0) return null;
+
+    const dims = dsl.dimensions.filter((d): d is VBIDimension => 'field' in d);
+    const rowDims = dims.filter((d) => d.encoding === 'row');
+    const colDims = dims.filter((d) => d.encoding === 'column');
+
+    const rowKeys = new Set<string>();
+    const colKeys = new Set<string>();
+
+    for (const row of dataset) {
+        if (rowDims.length > 0) {
+            rowKeys.add(JSON.stringify(rowDims.map((d) => row[d.id] ?? null)));
+        }
+        if (colDims.length > 0) {
+            colKeys.add(JSON.stringify(colDims.map((d) => row[d.id] ?? null)));
+        }
+    }
+
+    const rowGroups = rowDims.length > 0 ? rowKeys.size : 1;
+    const colGroups = colDims.length > 0 ? colKeys.size : 1;
+    const cells = rowGroups * colGroups;
+
+    if (
+        rowGroups > limits.maxRowGroups ||
+        colGroups > limits.maxColGroups ||
+        cells > limits.maxCells
+    ) {
+        return {
+            rowGroups,
+            colGroups,
+            cells,
+            maxRowGroups: limits.maxRowGroups,
+            maxColGroups: limits.maxColGroups,
+            maxCells: limits.maxCells,
+        };
+    }
+
+    return null;
+}
+
+export class PivotCardinalityError extends Error {
+    public readonly detail: PivotCardinalityExceeded;
+
+    constructor(detail: PivotCardinalityExceeded) {
+        super(
+            `Pivot table exceeds display limit: ${detail.rowGroups} row groups × ${detail.colGroups} column groups (limit: ${detail.maxRowGroups} rows × ${detail.maxColGroups} columns). Add a filter or switch chart type so no groups are silently dropped.`,
+        );
+        this.name = 'PivotCardinalityError';
+        this.detail = detail;
+    }
+}
+
+export interface QueryResultVbiSession {
+    readonly vbi: VBIInstance;
+    readonly connectorId: string;
+    readonly prepared: VbiDatasetPreparation;
+    readonly createChartBuilder: (dsl: VBIChartDSLInput) => VBIChartBuilder;
+    readonly dispose: () => Promise<void>;
+}
+
+let sessionCounter = 0;
+
+/**
+ * Creates an isolated Headless VBI + `@visactor/vquery` (`InMemoryQueryAdapter`) session
+ * over a loaded `QueryResult`. Caller must invoke `dispose()` when tearing down.
+ */
+export function createQueryResultVbiSession(
+    result: QueryResult,
+    masked: ReadonlySet<number> = new Set(),
+    rowCountLabel = VBI_ROW_COUNT_LABEL,
+): QueryResultVbiSession {
+    const vbi = createVBI();
+    const vquery = new VQuery();
+    const prepared = prepareVbiDataset(result, masked, rowCountLabel);
+    sessionCounter += 1;
+    const connectorId = `tabularis-result-${sessionCounter}`;
+    let datasetReady = false;
+    let loadingPromise: Promise<void> | null = null;
+    let disposed = false;
+
+    const ensureDatasetLoaded = async () => {
+        if (datasetReady) return;
+        if (loadingPromise) {
+            await loadingPromise;
+            return;
+        }
+        loadingPromise = (async () => {
+            if (prepared.rows.length === 0) return;
+            await vquery.createDataset(connectorId, [...prepared.schema], {
+                rawDataset: prepared.rows as Record<string, unknown>[],
+                type: 'json',
+            } as RawDatasetSource);
+            datasetReady = true;
+        })();
+        try {
+            await loadingPromise;
+        } finally {
+            loadingPromise = null;
+        }
+    };
+
+    const connector: VBIConnector = {
+        discoverSchema: async () =>
+            prepared.schema.map((col) => ({
+                name: col.name,
+                type: col.type,
+            })),
+        query: async ({queryDSL, signal}) => {
+            signal?.throwIfAborted();
+            if (disposed || prepared.rows.length === 0) {
+                return {dataset: []};
+            }
+            await ensureDatasetLoaded();
+            signal?.throwIfAborted();
+            if (disposed || !datasetReady) {
+                return {dataset: []};
+            }
+            const dataset = await vquery.connectDataset(connectorId);
+            const typedDSL = queryDSL as VQueryDSL<Record<string, QueryValue>>;
+            const queryResult = await dataset.query(typedDSL, {signal});
+            return {
+                dataset: normalizeConnectorDataset(
+                    typedDSL,
+                    queryResult.dataset as LocalRow[],
+                    prepared,
+                ),
+            };
+        },
+    };
+
+    vbi.connectors.register(connectorId, async () => connector);
+
+    const createChartBuilder = (dsl: VBIChartDSLInput): VBIChartBuilder => {
+        const builder = vbi.chart.create({
+            ...dsl,
+            connectorId,
+        });
+        // Enforce explicit PivotTable cardinality guard before VSeed rendering so groups
+        // are never silently omitted when users put high-cardinality fields on rows/columns.
+        const defaultBuildVSeed = builder.adapters.buildVSeed;
+        builder.adapters.buildVSeed = async (context) => {
+            const vseed = await defaultBuildVSeed(context);
+            const dataset = Array.isArray(vseed.dataset)
+                ? (vseed.dataset as Record<string, unknown>[])
+                : [];
+            const violation = checkPivotCardinality(context.vbiDSL, dataset);
+            if (violation) {
+                throw new PivotCardinalityError(violation);
+            }
+            return vseed;
+        };
+        return builder;
+    };
+
+    const dispose = async () => {
+        if (disposed) return;
+        disposed = true;
+        vbi.connectors.unregister(connectorId);
+        try {
+            if (datasetReady && (await vquery.hasDataset(connectorId))) {
+                await vquery.dropDataset(connectorId);
+            }
+        } catch {
+            // Ignore cleanup errors if the adapter is already closed.
+        }
+        try {
+            await vquery.close();
+        } catch {
+            // Ignore close errors during teardown.
+        }
+    };
+
+    return {vbi, connectorId, prepared, createChartBuilder, dispose};
+}
+
+function countDistinctFieldValues(
+    rows: readonly Record<string, string | number | null>[],
+    field: string,
+    stopAt: number,
+): number {
+    const distinct = new Set<string>();
+    for (const row of rows) {
+        const value = row[field];
+        distinct.add(value === null || value === undefined ? '\u0000NULL' : `S:${String(value)}`);
+        if (distinct.size > stopAt) return distinct.size;
+    }
+    return distinct.size;
+}
+
+/**
+ * Picks a sensible default VBI chart DSL starting on `pivotTable` (#1861):
+ * - Row dimension: first non-masked categorical or temporal column (or first column).
+ * - Column dimension: second low-cardinality categorical/temporal column when available.
+ * - Measure: first non-id numeric column with `SUM`, else `Row count` (`COUNT`).
+ */
+export function buildDefaultVbiDsl(
+    prepared: VbiDatasetPreparation,
+    connectorId: string,
+): VBIChartDSLInput {
+    const categorical = prepared.columns.filter((c) => c.fieldType !== 'number');
+    const numeric = prepared.columns.filter((c) => c.fieldType === 'number');
+    const nonIdNumeric = numeric.filter((c) => !ID_COLUMN_PATTERN.test(c.name));
+
+    const rowDim = categorical[0] ?? prepared.columns[0];
+    const colDim = categorical.find(
+        (col) =>
+            col.field !== rowDim?.field &&
+            countDistinctFieldValues(prepared.rows, col.field, MAX_PIVOT_COL_GROUPS) <=
+                MAX_PIVOT_COL_GROUPS,
+    );
+
+    const dimensions: VBIDimension[] = [];
+    if (rowDim) {
+        dimensions.push({
+            id: `dim-row-${rowDim.index}`,
+            field: rowDim.field,
+            alias: rowDim.label,
+            encoding: 'row',
+        });
+    }
+    if (colDim) {
+        dimensions.push({
+            id: `dim-col-${colDim.index}`,
+            field: colDim.field,
+            alias: colDim.label,
+            encoding: 'column',
+        });
+    }
+
+    const defaultMeasureCol = nonIdNumeric[0] ?? numeric[0];
+    const measures: VBIMeasure[] = defaultMeasureCol
+        ? [
+              {
+                  id: `mea-${defaultMeasureCol.index}-sum`,
+                  field: defaultMeasureCol.field,
+                  alias: defaultMeasureCol.label,
+                  encoding: 'column',
+                  aggregate: {func: 'sum'},
+              },
+          ]
+        : prepared.rowCountField
+          ? [
+                {
+                    id: 'mea-row-count',
+                    field: prepared.rowCountField,
+                    alias: prepared.rowCountField,
+                    encoding: 'column',
+                    aggregate: {func: 'count'},
+                },
+            ]
+          : [];
+
+    return {
+        connectorId,
+        chartType: 'pivotTable',
+        dimensions,
+        measures,
+        whereFilter: {id: 'root', op: 'and', conditions: []},
+        havingFilter: {id: 'root', op: 'and', conditions: []},
+        theme: 'dark',
+        locale: 'en-US',
+        version: 1,
+    };
+}
+
+/**
+ * Reconciles a saved snapshot against a refreshed `QueryResult`. If columns changed
+ * or any referenced field was masked/removed, falls back cleanly to defaults.
+ */
+export function reconcileVbiSnapshot(
+    snapshot: ResultPivotSnapshot | null,
+    result: QueryResult,
+    prepared: VbiDatasetPreparation,
+    connectorId: string,
+): VBIChartDSLInput {
+    if (!snapshot) {
+        return buildDefaultVbiDsl(prepared, connectorId);
+    }
+
+    const sameHeaders =
+        snapshot.columns.length === result.columns.length &&
+        snapshot.columns.every((name, idx) => name === result.columns[idx]);
+    if (!sameHeaders) {
+        return buildDefaultVbiDsl(prepared, connectorId);
+    }
+
+    const validFields = new Set<string>([
+        ...prepared.columns.map((c) => c.field),
+        ...(prepared.rowCountField ? [prepared.rowCountField] : []),
+    ]);
+
+    const isValidDimNode = (item: unknown): item is VBIDimension =>
+        typeof item === 'object' &&
+        item !== null &&
+        'field' in item &&
+        typeof (item as {field?: unknown}).field === 'string' &&
+        validFields.has((item as {field: string}).field);
+
+    const isValidMeaNode = (item: unknown): item is VBIMeasure =>
+        typeof item === 'object' &&
+        item !== null &&
+        'field' in item &&
+        typeof (item as {field?: unknown}).field === 'string' &&
+        validFields.has((item as {field: string}).field);
+
+    const dimensions = (snapshot.dsl.dimensions ?? []).filter(isValidDimNode);
+    const measures = (snapshot.dsl.measures ?? []).filter(isValidMeaNode);
+
+    if (dimensions.length === 0 && measures.length === 0) {
+        return buildDefaultVbiDsl(prepared, connectorId);
+    }
+
+    return {
+        ...snapshot.dsl,
+        connectorId,
+        dimensions,
+        measures,
+    };
+}
+
+/** Supported measure aggregate options for a given column metadata (or synthetic row count). */
+export function getAllowedMeasureAggregates(col: VbiColumnMeta | null): readonly string[] {
+    if (!col) return ['count'];
+    return getSupportedAggregatesForFieldType(col.fieldType).measure;
+}
+
+/** Checks missing required dimension/measure channels for the active chart type. */
+export function getVbiMissingChannels(dsl: VBIChartDSL): {
+    dimensions: string[];
+    measures: string[];
+} {
+    const dims = dsl.dimensions.filter((d): d is VBIDimension => 'field' in d);
+    const meas = dsl.measures.filter((m): m is VBIMeasure => 'field' in m);
+    return getMissingRequiredChannels(dsl.chartType, {
+        dimensions: dims,
+        measures: meas,
+    });
+}
+
+/** Re-exported VBI capability helpers. */
+export {
+    getAvailableChartTypes,
+    getSupportedDimensionEncodingsForChartType,
+    getSupportedMeasureEncodingsForChartType,
+};
+
+function escapeCsvCell(value: unknown, delimiter: string): string {
+    if (value === null || value === undefined) return '';
+    const text = String(value);
+    if (
+        text.includes(delimiter) ||
+        text.includes('"') ||
+        text.includes('\n') ||
+        text.includes('\r')
+    ) {
+        return `"${text.replace(/"/g, '""')}"`;
+    }
+    return text;
+}
+
+/**
+ * Serializes the aggregated VBI query dataset (the current Pivot/Chart view) into CSV
+ * without mutating or interfering with the underlying SQL grid export.
+ */
+export function vseedDatasetToCsv(vseed: VSeed, delimiter = ',', includeHeaders = true): string {
+    const dataset = Array.isArray(vseed.dataset)
+        ? (vseed.dataset as Record<string, unknown>[])
+        : [];
+    const dims = (vseed.dimensions ?? []).filter(
+        (d): d is {id: string; alias?: string} => typeof d === 'object' && d !== null && 'id' in d,
+    );
+    const meas = (vseed.measures ?? []).filter(
+        (m): m is {id: string; alias?: string} => typeof m === 'object' && m !== null && 'id' in m,
+    );
+    const columns = [...dims, ...meas];
+    if (columns.length === 0) return '';
+
+    const lines: string[] = [];
+    if (includeHeaders) {
+        lines.push(
+            columns.map((col) => escapeCsvCell(col.alias ?? col.id, delimiter)).join(delimiter),
+        );
+    }
+    for (const row of dataset) {
+        lines.push(columns.map((col) => escapeCsvCell(row[col.id], delimiter)).join(delimiter));
+    }
+    return lines.join('\n');
+}

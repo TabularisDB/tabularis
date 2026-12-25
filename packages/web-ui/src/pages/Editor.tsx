@@ -186,6 +186,7 @@ import {RowRangeLabel} from '@/components/ui/RowRangeLabel';
 import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchSnapshot';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {LazyResultMap} from '@/components/ui/LazyResultMap';
+import {LazyResultPivot} from '@/components/ui/LazyResultPivot';
 import {useRevealRow} from '@/hooks/useRevealRow';
 import {TransposeIcon} from '@/components/icons/TransposeIcon';
 import {HiddenColumnsIndicator} from '@/components/ui/HiddenColumnsIndicator';
@@ -901,9 +902,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
     const resultChart = useResultChartState(resultChartEnabled ? activeTab.id : null);
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
+    const showResultPivot = resultChartEnabled && resultChart.view === 'pivot';
     const showResultMap = resultChartEnabled && resultChart.view === 'map';
-    // Chart and Map replace the grid, so the grid's own toolbars step aside for both.
-    const showNonGridResult = showResultChart || showResultMap;
+    // Chart, Pivot and Map replace the grid, so the grid's own toolbars step aside for them.
+    const showNonGridResult = showResultChart || showResultPivot || showResultMap;
     const {request: revealRow, reveal: revealGridRow, clear: clearRevealRow} = useRevealRow();
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
@@ -9050,6 +9052,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             isRefreshing={!!activeTab.isLoading}
                                             tableName={activeTab.activeTable}
                                             connectionId={activeConnectionId}
+                                        />
+                                    ) : showResultPivot && activeTab.result ? (
+                                        <LazyResultPivot
+                                            result={activeTab.result}
+                                            snapshot={resultChart.pivotSnapshot}
+                                            onSnapshotChange={resultChart.setPivotSnapshot}
+                                            onShowGrid={() => resultChart.setView('grid')}
+                                            isRefreshing={!!activeTab.isLoading}
+                                            tableName={activeTab.activeTable}
+                                            connectionId={activeConnectionId}
+                                            csvDelimiter={csvDelimiter}
+                                            csvIncludeHeaders={csvIncludeHeaders}
                                         />
                                     ) : showResultChart && activeTab.result ? (
                                         <LazyResultChart
