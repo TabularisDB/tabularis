@@ -187,22 +187,24 @@ export function parseEnumValues(typeString: string): string[] {
  */
 export function splitEnumDraft(draft: string): string[] {
     const values: string[] = [];
-    let jsonAllowed = true;
+    let jsonFrom = 0;
     for (let start = 0; start <= draft.length;) {
-        const close = jsonAllowed ? jsonContainerClose(draft, start) : NOT_JSON;
-        // An unclosed bracket was scanned to the end, so the rest is plain text.
-        if (close === UNCLOSED) jsonAllowed = false;
-        const end = enumValueEnd(draft, start, close);
+        const close = start >= jsonFrom ? jsonContainerClose(draft, start) : NOT_JSON;
+        const isJson = close >= 0 && isJsonText(draft.slice(start, close + 1));
+        // A non-JSON bracket span is scanned once; values starting inside it are plain text.
+        if (close !== NOT_JSON && !isJson) {
+            jsonFrom = close === UNCLOSED ? draft.length + 1 : close + 1;
+        }
+        const end = enumValueEnd(draft, isJson ? close + 1 : start);
         values.push(draft.slice(start, end));
         start = end + 1;
     }
     return values.map((v) => v.trim()).filter(Boolean);
 }
 
-/** Index of the comma, or the end, that ends the value starting at `start`. */
-function enumValueEnd(draft: string, start: number, close: number): number {
-    const keepsCommas = close >= 0 && isJsonText(draft.slice(start, close + 1));
-    const comma = draft.indexOf(',', keepsCommas ? close + 1 : start);
+/** Index of the first comma at or after `from`, or the end of the draft. */
+function enumValueEnd(draft: string, from: number): number {
+    const comma = draft.indexOf(',', from);
     return comma < 0 ? draft.length : comma;
 }
 

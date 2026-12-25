@@ -129,6 +129,20 @@ describe('testRowGenerator', () => {
         expect(splitEnumDraft('[a,'.repeat(1000))).toHaveLength(1000);
     });
 
+    it('reads values inside a closed bracket that is not JSON as plain text, parsing it once', () => {
+        expect(splitEnumDraft('[a, {"k":1,"j":2}], {"k":1,"j":2}')).toEqual([
+            '[a',
+            '{"k":1',
+            '"j":2}]',
+            '{"k":1,"j":2}',
+        ]);
+        const parse = vi.spyOn(JSON, 'parse');
+        const values = splitEnumDraft('[a,'.repeat(1000) + ']'.repeat(1000));
+        expect(values).toEqual([...Array(1000).fill('[a'), ']'.repeat(1000)]);
+        expect(parse).toHaveBeenCalledTimes(1);
+        parse.mockRestore();
+    });
+
     it('suggests generators from schema types, column names and foreign keys, skipping identity/generated', () => {
         const configs = SAMPLE_COLUMNS.map((col) =>
             suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [10, 20, 30]}),
