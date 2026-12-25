@@ -1749,6 +1749,10 @@ describe('editor', () => {
             expect(mergeStoredTabs([live], [stored], [held])[0]).toBe(live);
         });
 
+        it('takes the stored tabs when none are held', () => {
+            expect(mergeStoredTabs([], [stored], [held])).toEqual([stored]);
+        });
+
         it('takes the stored tab when another window changed it', () => {
             const changed = {...stored, query: 'SELECT 2'};
             expect(mergeStoredTabs([held], [changed], [held])).toEqual([changed]);

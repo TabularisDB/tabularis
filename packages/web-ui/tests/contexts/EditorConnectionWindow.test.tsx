@@ -286,6 +286,16 @@ describe('tabs of a connection used in another window (main window reconnects)',
         expect(stored('A')).toEqual([OLD]);
     });
 
+    it('restores the tabs when the only open connection reconnects', async () => {
+        const main = appWindow();
+        await connect(main, 'A');
+        await type(main, OLD);
+        await disconnect(main, 'A');
+        await connect(main, 'A');
+        expect(shown(main)).toEqual([OLD]);
+        expect(stored('A')).toEqual([OLD]);
+    });
+
     it('does not read storage again on an ordinary connection switch', async () => {
         const main = await mainWithBoth();
         loads = [];

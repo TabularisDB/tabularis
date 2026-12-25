@@ -60,6 +60,9 @@ function savedForm(tab: Tab): string {
  * where the stored one did not change.
  */
 export function mergeStoredTabs(held: Tab[], stored: Tab[], lastSaved: Tab[]): Tab[] {
+    // Leaving the last open connection clears the tabs held here.
+    if (held.length === 0) return stored;
+
     const storedForms = stored.map(savedForm);
     const savedForms = lastSaved.map(savedForm);
     // The form holds the id, so this also compares membership and order.
