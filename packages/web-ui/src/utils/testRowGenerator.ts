@@ -380,7 +380,8 @@ export function suggestColumnGenerator(
 
 /**
  * The primary key and unique indexes as keys over their columns. Expression
- * indexes are left out: their values cannot be computed here.
+ * and partial indexes are left out: their values and WHERE clauses cannot be
+ * computed here.
  */
 export function findUniqueKeys(
     columns: readonly TableColumn[],
@@ -392,7 +393,7 @@ export function findUniqueKeys(
         partsByIndex.set(index.name, [...(partsByIndex.get(index.name) ?? []), index]);
     }
     const keys = [...partsByIndex.values()]
-        .filter((parts) => !parts.some((part) => part.is_expression))
+        .filter((parts) => !parts.some((part) => part.is_expression || part.is_partial))
         .map((parts) =>
             parts.map((part) => ({
                 column: part.column_name,
@@ -437,11 +438,18 @@ export function markSqliteRowidColumn(
 
 const MAX_UNIQUE_ATTEMPTS = 100;
 
+/** MySQL index prefixes count characters (code points), not UTF-16 units. */
+function leadingCharacters(value: string, count: number): string {
+    return Array.from(value).slice(0, count).join('');
+}
+
 /** The row's value for a key, or null when a key column is NULL (NULLs may repeat). */
 function uniqueKeyValue(row: Record<string, unknown>, key: UniqueKey): string | null {
     const values = key.map(({column, prefixLength}) => {
         const value = row[column];
-        return typeof value === 'string' && prefixLength ? value.slice(0, prefixLength) : value;
+        return typeof value === 'string' && prefixLength
+            ? leadingCharacters(value, prefixLength)
+            : value;
     });
     return values.some((value) => value === null || value === undefined)
         ? null

@@ -271,6 +271,7 @@ describe('testRowGenerator', () => {
                 index('uq_c', 'c', {prefix_length: 10}),
                 index('ix_c', 'c', {is_unique: false}),
                 index('uq_lower_c', 'lower(c)', {is_expression: true}),
+                index('uq_active_c', 'c', {is_partial: true}),
             ];
             expect(findUniqueKeys(columns, indexes)).toEqual([
                 [{column: 'a'}, {column: 'b'}],
@@ -311,6 +312,21 @@ describe('testRowGenerator', () => {
             });
             const prefixes = rows.map((row) => String(row.email).slice(0, 10));
             expect(new Set(prefixes).size).toBe(50);
+        });
+
+        it('counts a prefix in characters, as MySQL does', () => {
+            const emoji = {
+                ...suggestColumnGenerator(column('code', 'varchar')),
+                kind: 'enum' as const,
+                enumValues: ['\u{1F600}x', '\u{1F601}x'],
+            };
+            const rows = generateTestRows({
+                columns: [emoji],
+                rowCount: 2,
+                seed: 'emoji',
+                uniqueKeys: [[{column: 'code', prefixLength: 1}]],
+            });
+            expect(new Set(rows.map((row) => row.code)).size).toBe(2);
         });
 
         it('lets NULLs repeat and ignores keys over skipped columns', () => {
