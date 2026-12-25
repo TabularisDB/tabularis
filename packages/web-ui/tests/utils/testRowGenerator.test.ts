@@ -404,13 +404,12 @@ describe('testRowGenerator', () => {
             ).toBe(rows.filter((row) => row.email !== null).length);
         });
 
-        it('keeps the other key columns distinct when a skipped column gets one non-NULL default', () => {
+        it('keeps the other key columns distinct when a skipped column gets one literal default', () => {
             const [a] = configsFor([column('a', 'int')]).map((config) => ({...config, intMax: 5}));
             const skipped = (col: TableColumn) => ({
                 ...suggestColumnGenerator(col),
                 kind: 'skip' as const,
             });
-            const notNull = skipped(column('b', 'varchar'));
             const withDefault = skipped({
                 ...column('c', 'varchar'),
                 is_nullable: true,
@@ -429,10 +428,54 @@ describe('testRowGenerator', () => {
                 });
 
             // MySQL rejects `INSERT INTO t (a) VALUES (1), (1)` for UNIQUE(a, b) when b defaults to 'x'.
-            expect(repeatedColumns(generate(notNull))).toEqual(['a']);
-            expect(repeatedColumns(generate(withDefault))).toEqual(['a']);
+            expect(repeatedColumns(generate(withDefault))).toEqual(['a', 'c']);
             // A NULL default may repeat, so `a` may too.
             expect(repeatedColumns(generate(nullDefault))).toBeNull();
+        });
+
+        it('lets a skipped column with an expression default or no default decide in the database', () => {
+            const [a] = configsFor([column('a', 'int')]).map((config) => ({
+                ...config,
+                intMin: 1,
+                intMax: 1,
+            }));
+            const skipped = (default_sql?: string, is_nullable = true) => ({
+                ...suggestColumnGenerator({...column('b', 'int'), is_nullable, default_sql}),
+                kind: 'skip' as const,
+            });
+            const generate = (b: ColumnGeneratorConfig) => () =>
+                generateTestRows({
+                    columns: [a, b],
+                    rowCount: 2,
+                    uniqueKeys: [[{column: 'a'}, {column: 'b'}]],
+                });
+
+            // SQLite reports `DEFAULT ((NULL))` as `(NULL)`.
+            expect(repeatedColumns(generate(skipped('(NULL)')))).toBeNull();
+            // SQLite accepts `INSERT INTO t (a) VALUES (1), (1)` with `b DEFAULT (random())`.
+            expect(repeatedColumns(generate(skipped('(random())')))).toBeNull();
+            expect(repeatedColumns(generate(skipped('CURRENT_TIMESTAMP')))).toBeNull();
+            // A plugin may not report the default (`NOT NULL DEFAULT gen_random_uuid()`).
+            expect(repeatedColumns(generate(skipped(undefined, false)))).toBeNull();
+            expect(repeatedColumns(generate(skipped('(-7)')))).toEqual(['a', 'b']);
+        });
+
+        it('allows one row when every column of a key is skipped with a literal default', () => {
+            const skipped = {
+                ...suggestColumnGenerator({...column('code', 'varchar'), default_sql: "'x'"}),
+                kind: 'skip' as const,
+            };
+            const [name] = configsFor([column('name', 'varchar')]);
+            const generate = (rowCount: number) => () =>
+                generateTestRows({
+                    columns: [skipped, name],
+                    rowCount,
+                    uniqueKeys: [[{column: 'code'}]],
+                });
+
+            expect(repeatedColumns(generate(1))).toBeNull();
+            // Every row gets code = 'x', which the database rejects from the second row.
+            expect(repeatedColumns(generate(2))).toEqual(['code']);
         });
 
         it('names the key columns when the values run out', () => {

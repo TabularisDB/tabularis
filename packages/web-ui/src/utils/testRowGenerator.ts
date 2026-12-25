@@ -45,8 +45,8 @@ export interface ColumnGeneratorConfig {
     nullable: boolean;
     isAutoIncrement: boolean;
     isGenerated: boolean;
-    /** The column has a non-NULL default, which a skipped column takes in every row. */
-    hasDefault?: boolean;
+    /** The default is a literal (`'x'`, `0`), which a skipped column takes in every row. */
+    hasLiteralDefault?: boolean;
     kind: GeneratorKind;
     /** Percentage 0..100 for NULL values when nullable is true. */
     nullRatio: number;
@@ -402,7 +402,7 @@ export function suggestColumnGenerator(
         nullable: col.is_nullable,
         isAutoIncrement: col.is_auto_increment,
         isGenerated,
-        hasDefault: hasNonNullDefault(col),
+        hasLiteralDefault: hasLiteralDefault(col),
         kind,
         nullRatio: col.is_nullable && !isSkippedBySchema ? 10 : 0,
         intMin: 1,
@@ -430,9 +430,13 @@ export function suggestColumnGenerator(
     };
 }
 
-function hasNonNullDefault(col: TableColumn): boolean {
-    const sql = col.default_sql?.trim();
-    return !!sql && sql.toUpperCase() !== 'NULL';
+/** A quoted string or a number, maybe in parentheses (SQLite keeps them). NULL and expressions are not. */
+function hasLiteralDefault(col: TableColumn): boolean {
+    let sql = col.default_sql?.trim() ?? '';
+    while (sql.startsWith('(') && sql.endsWith(')')) sql = sql.slice(1, -1).trim();
+    return (
+        /^'(?:[^'\\]|''|\\.)*'$/s.test(sql) || /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(sql)
+    );
 }
 
 /**
@@ -646,25 +650,28 @@ function isSkipped(col: ColumnGeneratorConfig | undefined): boolean {
     return !col || col.kind === 'skip' || col.isGenerated;
 }
 
-/** A skipped column that gets the same non-NULL value in every row: NOT NULL, or a non-NULL default. */
-function takesOneValue(col: ColumnGeneratorConfig | undefined): boolean {
-    return !!col && !col.isAutoIncrement && !col.isGenerated && (!col.nullable || !!col.hasDefault);
+/** A key's columns, and the parts the generated rows must keep distinct. */
+interface CheckedKey {
+    columns: string[];
+    parts: UniqueKey;
 }
 
 /**
- * The key columns to keep distinct, or null when there is nothing to check.
- * A skipped column takes its default: an auto-increment value is new in each
- * row, a generated one cannot be computed and NULLs may repeat, so the key is
- * dropped; one non-NULL default leaves the other columns to differ.
+ * The key to check, or null when the database decides. A skipped column with
+ * a literal default has that value in every row, so only the other parts must
+ * differ (none at all: one row only). Any other skipped column may differ per
+ * row (auto-increment, an expression) or be NULL, so the key is dropped.
  */
-function keyPartsToCheck(
+function keyToCheck(
     key: UniqueKey,
     configByName: ReadonlyMap<string, ColumnGeneratorConfig>,
-): UniqueKey | null {
+): CheckedKey | null {
     const skipped = key.filter((part) => isSkipped(configByName.get(part.column)));
-    if (!skipped.every((part) => takesOneValue(configByName.get(part.column)))) return null;
-    const parts = key.filter((part) => !skipped.includes(part));
-    return parts.length > 0 ? parts : null;
+    if (!skipped.every((part) => configByName.get(part.column)?.hasLiteralDefault)) return null;
+    return {
+        columns: key.map((part) => part.column),
+        parts: key.filter((part) => !skipped.includes(part)),
+    };
 }
 
 /** Draws the row again while one of its keys repeats an earlier row's; throws when it keeps repeating. */
@@ -672,12 +679,12 @@ function generateDistinctRow(
     columns: readonly ColumnGeneratorConfig[],
     rowIndex: number,
     rng: () => number,
-    keys: readonly UniqueKey[],
+    keys: readonly CheckedKey[],
     usedValuesByKey: ReadonlyArray<Set<string>>,
 ): Record<string, unknown> {
     for (let attempt = 1; ; attempt += 1) {
         const row = generateRow(columns, rowIndex, rng);
-        const values = keys.map((key) => uniqueKeyValue(row, key));
+        const values = keys.map((key) => uniqueKeyValue(row, key.parts));
         const repeated = values.findIndex(
             (value, k) => value !== null && usedValuesByKey[k].has(value),
         );
@@ -686,7 +693,7 @@ function generateDistinctRow(
             return row;
         }
         if (attempt >= MAX_UNIQUE_ATTEMPTS) {
-            throw new RepeatedUniqueKeyError(keys[repeated].map((part) => part.column));
+            throw new RepeatedUniqueKeyError(keys[repeated].columns);
         }
     }
 }
@@ -703,8 +710,8 @@ export function generateTestRows({
     const activeColumns = columns.filter((col) => !isSkipped(col));
     const configByName = new Map(columns.map((col) => [col.columnName, col]));
     const keys = uniqueKeys
-        .map((key) => keyPartsToCheck(key, configByName))
-        .filter((key): key is UniqueKey => key !== null);
+        .map((key) => keyToCheck(key, configByName))
+        .filter((key): key is CheckedKey => key !== null);
     const usedValuesByKey = keys.map(() => new Set<string>());
     const rows: Record<string, unknown>[] = [];
 
