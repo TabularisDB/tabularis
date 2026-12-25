@@ -62,6 +62,7 @@ import type {
     AiProviderModels,
     AiSessionSummary,
     AiTableNameRequest,
+    AiUndoOutcome,
     ApprovalDecisionPayload,
     PendingApproval,
 } from '@/types/ai';
@@ -1727,6 +1728,7 @@ export interface CommandMap {
         DmlPreview,
         'sensitive'
     >;
+    undo_ai_write: CommandDefinition<{eventId: string}, AiUndoOutcome, 'sensitive'>;
 
     get_config: CommandDefinition<undefined, PersistedConfig, 'local-admin'>;
     save_config: CommandDefinition<{config: PersistedConfig}, void, 'local-admin'>;
