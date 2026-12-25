@@ -1,7 +1,6 @@
 //! `tabularis --mcp` ends its background queries when it exits, both on a
 //! normal shutdown (stdin closed) and on SIGTERM, and a job id means nothing
 //! to the server of another client (issue #2015).
-#![cfg(unix)]
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Lines, Write};
@@ -143,6 +142,7 @@ fn closing_stdin_ends_the_background_queries() {
     queries_end_when_the_server_exits(|server| drop(server.stdin.take()));
 }
 
+#[cfg(unix)]
 #[test]
 fn sigterm_ends_the_background_queries() {
     queries_end_when_the_server_exits(|server| {
