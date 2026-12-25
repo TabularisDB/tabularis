@@ -45,6 +45,8 @@ export interface ColumnGeneratorConfig {
     nullable: boolean;
     isAutoIncrement: boolean;
     isGenerated: boolean;
+    /** The column has a non-NULL default, which a skipped column takes in every row. */
+    hasDefault?: boolean;
     kind: GeneratorKind;
     /** Percentage 0..100 for NULL values when nullable is true. */
     nullRatio: number;
@@ -400,6 +402,7 @@ export function suggestColumnGenerator(
         nullable: col.is_nullable,
         isAutoIncrement: col.is_auto_increment,
         isGenerated,
+        hasDefault: hasNonNullDefault(col),
         kind,
         nullRatio: col.is_nullable && !isSkippedBySchema ? 10 : 0,
         intMin: 1,
@@ -425,6 +428,11 @@ export function suggestColumnGenerator(
               }
             : {}),
     };
+}
+
+function hasNonNullDefault(col: TableColumn): boolean {
+    const sql = col.default_sql?.trim();
+    return !!sql && sql.toUpperCase() !== 'NULL';
 }
 
 /**
@@ -634,6 +642,31 @@ function generateRow(
     return row;
 }
 
+function isSkipped(col: ColumnGeneratorConfig | undefined): boolean {
+    return !col || col.kind === 'skip' || col.isGenerated;
+}
+
+/** A skipped column that gets the same non-NULL value in every row: NOT NULL, or a non-NULL default. */
+function takesOneValue(col: ColumnGeneratorConfig | undefined): boolean {
+    return !!col && !col.isAutoIncrement && !col.isGenerated && (!col.nullable || !!col.hasDefault);
+}
+
+/**
+ * The key columns to keep distinct, or null when there is nothing to check.
+ * A skipped column takes its default: an auto-increment value is new in each
+ * row, a generated one cannot be computed and NULLs may repeat, so the key is
+ * dropped; one non-NULL default leaves the other columns to differ.
+ */
+function keyPartsToCheck(
+    key: UniqueKey,
+    configByName: ReadonlyMap<string, ColumnGeneratorConfig>,
+): UniqueKey | null {
+    const skipped = key.filter((part) => isSkipped(configByName.get(part.column)));
+    if (!skipped.every((part) => takesOneValue(configByName.get(part.column)))) return null;
+    const parts = key.filter((part) => !skipped.includes(part));
+    return parts.length > 0 ? parts : null;
+}
+
 /** Draws the row again while one of its keys repeats an earlier row's; throws when it keeps repeating. */
 function generateDistinctRow(
     columns: readonly ColumnGeneratorConfig[],
@@ -667,10 +700,11 @@ export function generateTestRows({
 }: GeneratedRowsOptions): Record<string, unknown>[] {
     const count = Math.max(0, Math.trunc(rowCount));
     const rng = createPrng(seed);
-    const activeColumns = columns.filter((col) => col.kind !== 'skip' && !col.isGenerated);
-    // A key over a skipped column (auto-increment, identity, generated) is already distinct.
-    const activeNames = new Set(activeColumns.map((col) => col.columnName));
-    const keys = uniqueKeys.filter((key) => key.every((part) => activeNames.has(part.column)));
+    const activeColumns = columns.filter((col) => !isSkipped(col));
+    const configByName = new Map(columns.map((col) => [col.columnName, col]));
+    const keys = uniqueKeys
+        .map((key) => keyPartsToCheck(key, configByName))
+        .filter((key): key is UniqueKey => key !== null);
     const usedValuesByKey = keys.map(() => new Set<string>());
     const rows: Record<string, unknown>[] = [];
 

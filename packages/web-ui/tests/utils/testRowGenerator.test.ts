@@ -13,6 +13,7 @@ import {
     splitEnumDraft,
     suggestColumnGenerator,
     transactionStatementsForDriver,
+    type ColumnGeneratorConfig,
 } from '@/utils/testRowGenerator';
 
 const SAMPLE_COLUMNS: TableColumn[] = [
@@ -401,6 +402,37 @@ describe('testRowGenerator', () => {
                     ['email'],
                 ),
             ).toBe(rows.filter((row) => row.email !== null).length);
+        });
+
+        it('keeps the other key columns distinct when a skipped column gets one non-NULL default', () => {
+            const [a] = configsFor([column('a', 'int')]).map((config) => ({...config, intMax: 5}));
+            const skipped = (col: TableColumn) => ({
+                ...suggestColumnGenerator(col),
+                kind: 'skip' as const,
+            });
+            const notNull = skipped(column('b', 'varchar'));
+            const withDefault = skipped({
+                ...column('c', 'varchar'),
+                is_nullable: true,
+                default_sql: "'x'",
+            });
+            const nullDefault = skipped({
+                ...column('d', 'varchar'),
+                is_nullable: true,
+                default_sql: 'NULL',
+            });
+            const generate = (b: ColumnGeneratorConfig) => () =>
+                generateTestRows({
+                    columns: [a, b],
+                    rowCount: 6,
+                    uniqueKeys: [[{column: 'a'}, {column: b.columnName}]],
+                });
+
+            // MySQL rejects `INSERT INTO t (a) VALUES (1), (1)` for UNIQUE(a, b) when b defaults to 'x'.
+            expect(repeatedColumns(generate(notNull))).toEqual(['a']);
+            expect(repeatedColumns(generate(withDefault))).toEqual(['a']);
+            // A NULL default may repeat, so `a` may too.
+            expect(repeatedColumns(generate(nullDefault))).toBeNull();
         });
 
         it('names the key columns when the values run out', () => {
