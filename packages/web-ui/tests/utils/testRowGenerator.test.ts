@@ -562,7 +562,7 @@ describe('testRowGenerator', () => {
             expect(repeatedColumns(generate(skipped('(NULL)')))).toBeNull();
         });
 
-        it('leaves a skipped primary key or auto-increment column to the database, even with a default', () => {
+        it('leaves a skipped auto-increment or nullable key column to the database', () => {
             const [name] = configsFor([column('name', 'varchar')]);
             const skipped = (col: TableColumn) => ({
                 ...suggestColumnGenerator(col),
@@ -575,18 +575,18 @@ describe('testRowGenerator', () => {
                     uniqueKeys: [[{column: 'id'}]],
                 });
 
-            // SQLite assigns rowids for `id INTEGER PRIMARY KEY DEFAULT 0` and
-            // `INTEGER PRIMARY KEY AUTOINCREMENT DEFAULT 1`; its driver reports neither as auto-increment.
-            for (const default_sql of ['0', '1']) {
-                const rowid = skipped({...column('id', 'INTEGER', true), default_sql});
-                expect(repeatedColumns(generate(rowid))).toBeNull();
-            }
             const auto = skipped({
-                ...column('id', 'int'),
+                ...column('id', 'int', true),
                 is_auto_increment: true,
                 default_sql: '0',
             });
             expect(repeatedColumns(generate(auto))).toBeNull();
+            // SQLite reports `id INTEGER PRIMARY KEY` as nullable and assigns the rowid.
+            const rowid = skipped({...column('id', 'INTEGER', true), is_nullable: true});
+            expect(repeatedColumns(generate(rowid))).toBeNull();
+            // `id TEXT PRIMARY KEY DEFAULT 'x'` gets 'x' in every row, so the second row repeats it.
+            const textKey = skipped({...column('id', 'TEXT', true), default_sql: "'x'"});
+            expect(repeatedColumns(generate(textKey))).toEqual(['id']);
         });
 
         it('allows one row when every column of a key is skipped with a default', () => {

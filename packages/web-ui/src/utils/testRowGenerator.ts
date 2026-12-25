@@ -47,7 +47,6 @@ export interface ColumnGeneratorConfig {
     nullable: boolean;
     isAutoIncrement: boolean;
     isGenerated: boolean;
-    isPrimaryKey?: boolean;
     /** The column has a default other than NULL. */
     hasDefault?: boolean;
     kind: GeneratorKind;
@@ -421,7 +420,6 @@ export function suggestColumnGenerator(
         nullable: col.is_nullable,
         isAutoIncrement: col.is_auto_increment,
         isGenerated,
-        isPrimaryKey: col.is_pk,
         hasDefault: hasNonNullDefault(col),
         kind,
         nullRatio: col.is_nullable && !isSkippedBySchema ? 10 : 0,
@@ -774,12 +772,11 @@ interface CheckedKey {
 }
 
 /**
- * The database fills a skipped column per row: auto-increment, generated, a
- * primary key (SQLite rowid, sequence or UUID default), or NULL. Any other
- * skipped column gets one value, its default, in every row.
+ * The database fills a skipped column per row when it is auto-increment,
+ * generated, or NULL. Any other skipped column gets its default in every row.
  */
 function filledPerRow(col: ColumnGeneratorConfig | undefined): boolean {
-    if (!col || col.isAutoIncrement || col.isGenerated || col.isPrimaryKey) return true;
+    if (!col || col.isAutoIncrement || col.isGenerated) return true;
     return col.nullable && !col.hasDefault;
 }
 
