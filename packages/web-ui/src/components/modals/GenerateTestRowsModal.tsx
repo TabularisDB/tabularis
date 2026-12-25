@@ -16,6 +16,7 @@ import {
     findUniqueKeys,
     generateTestRows,
     groupForeignKeys,
+    keepRowidInserted,
     markSqliteRowidColumn,
     RepeatedUniqueKeyError,
     splitEnumDraft,
@@ -91,6 +92,8 @@ export const GenerateTestRowsModal = ({
     const [totalTargetRows, setTotalTargetRows] = useState(0);
     const [error, setError] = useState('');
     const [uniqueKeys, setUniqueKeys] = useState<UniqueKey[]>([]);
+    /** The SQLite rowid column left to SQLite, if any. */
+    const [rowidColumn, setRowidColumn] = useState<string | null>(null);
     const [repeatedKeyError, setRepeatedKeyError] = useState<{
         message: string;
         settings: unknown;
@@ -222,6 +225,8 @@ export const GenerateTestRowsModal = ({
             setFkSampleErrors(sampleErrors);
             setSampledFkColumns(okColumns);
             const tableColumns = markSqliteRowidColumn(cols, indexes, fks, driverRef);
+            // The marked rowid is the one column the call replaced.
+            setRowidColumn(tableColumns.find((col, i) => col !== cols[i])?.name ?? null);
             setUniqueKeys(findUniqueKeys(tableColumns, indexes ?? []));
             setColumnConfigs(
                 tableColumns.map((col) =>
@@ -248,10 +253,13 @@ export const GenerateTestRowsModal = ({
     const updateConfig = useCallback(
         (columnName: string, patch: Partial<ColumnGeneratorConfig>) => {
             setColumnConfigs((prev) =>
-                prev.map((cfg) => (cfg.columnName === columnName ? {...cfg, ...patch} : cfg)),
+                keepRowidInserted(
+                    prev.map((cfg) => (cfg.columnName === columnName ? {...cfg, ...patch} : cfg)),
+                    rowidColumn,
+                ),
             );
         },
-        [],
+        [rowidColumn],
     );
 
     const generatorLabels = useMemo<Record<string, string>>(

@@ -8,6 +8,7 @@ import {
     findUniqueKeys,
     generateTestRows,
     groupForeignKeys,
+    keepRowidInserted,
     markSqliteRowidColumn,
     parseEnumValues,
     RepeatedUniqueKeyError,
@@ -556,6 +557,24 @@ describe('testRowGenerator', () => {
             const columns = [column('id', 'INTEGER', {is_pk: true}), sku];
             expect(kinds(columns, plugin('sqlite'))).toEqual(['skip', 'text']);
             expect(kinds(columns, plugin('generic'))).toEqual(['integer', 'text']);
+        });
+
+        it('generates the rowid again once every other column is skipped', () => {
+            const configs = markSqliteRowidColumn(
+                [column('id', 'INTEGER', {is_pk: true}), sku],
+                [],
+                [],
+                'sqlite',
+            ).map((col) => suggestColumnGenerator(col));
+            const skipSku = configs.map((cfg) =>
+                cfg.columnName === 'sku' ? {...cfg, kind: 'skip' as const} : cfg,
+            );
+            const kindsOf = (list: ColumnGeneratorConfig[]) => list.map((cfg) => cfg.kind);
+
+            expect(kindsOf(keepRowidInserted(configs, 'id'))).toEqual(['skip', 'text']);
+            // An INSERT needs one column, so the rowid takes values again.
+            expect(kindsOf(keepRowidInserted(skipSku, 'id'))).toEqual(['integer', 'skip']);
+            expect(kindsOf(keepRowidInserted(skipSku, null))).toEqual(['skip', 'skip']);
         });
 
         it('samples a rowid that references a parent from the parent table', () => {

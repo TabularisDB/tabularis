@@ -503,6 +503,23 @@ export function markSqliteRowidColumn(
     return columns.map((col) => (col === rowidColumn ? {...col, is_auto_increment: true} : col));
 }
 
+/**
+ * Gives the skipped rowid integer values again once every other column is
+ * skipped: an INSERT needs one column.
+ */
+export function keepRowidInserted(
+    configs: ColumnGeneratorConfig[],
+    rowid: string | null,
+): ColumnGeneratorConfig[] {
+    const othersSkipped = configs.every(
+        (cfg) => cfg.columnName === rowid || cfg.kind === 'skip' || cfg.isGenerated,
+    );
+    if (!rowid || !othersSkipped) return configs;
+    return configs.map((cfg) =>
+        cfg.columnName === rowid && cfg.kind === 'skip' ? {...cfg, kind: 'integer'} : cfg,
+    );
+}
+
 /** A key that is also a foreign key takes its values from the parent table. */
 function referencesParent(col: TableColumn, foreignKeys: readonly ForeignKey[]): boolean {
     return foreignKeys.some((fk) => fk.column_name.toLowerCase() === col.name.toLowerCase());
