@@ -3,7 +3,7 @@ import {loadTableColumns} from '@/utils/sqlActions/tableColumns';
 import type {SqlTextEdit, TextRange} from '@/utils/sqlActions/textEdits';
 import type {SqlActionMetadata} from '@/utils/sqlEditorActions';
 import type {DialectInput} from '@/utils/sqlSplitter';
-import type {SqlSmell} from './analyze';
+import {readSmellStatements, type SqlSmell} from './analyze';
 
 // One select list rarely reads more tables; the cap bounds metadata requests per fix.
 const MAX_FIX_TABLES = 25;
@@ -54,12 +54,14 @@ export async function selectStarFix(
     metadata: SqlActionMetadata,
 ): Promise<SqlTextEdit[]> {
     const capabilities = metadata.capabilities ?? null;
-    const tables = findWildcardTables(sql, dialect, capabilities, smell);
+    // The statements the analyzer marked, so a `*` expands only from its own statement.
+    const script = readSmellStatements(sql, dialect, capabilities);
+    const tables = findWildcardTables(sql, dialect, capabilities, smell, script);
     if (tables.length === 0) return [];
     const tableColumns = await loadTableColumns(
         metadata.resolveRelation,
         tables.slice(0, MAX_FIX_TABLES),
         {starColumns: true},
     );
-    return findWildcardEdits(sql, {tableColumns, capabilities}, dialect, {range: smell});
+    return findWildcardEdits(sql, {tableColumns, capabilities}, dialect, {range: smell, script});
 }

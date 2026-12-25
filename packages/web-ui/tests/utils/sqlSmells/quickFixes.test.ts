@@ -4,7 +4,11 @@ import type {RelationResolver} from '@/utils/sqlDiagnostics';
 import {analyzeSqlSmells, type SqlSmell, type SqlSmellRule} from '@/utils/sqlSmells/analyze';
 import {selectStarFix, semicolonFix, whereFix} from '@/utils/sqlSmells/quickFixes';
 
-const COLUMNS: Record<string, string[]> = {users: ['id', 'email'], orders: ['id', 'total']};
+const COLUMNS: Record<string, string[]> = {
+    users: ['id', 'email'],
+    orders: ['id', 'total'],
+    details: ['id'],
+};
 
 const resolver = (): RelationResolver =>
     vi.fn(async ({name}) =>
@@ -79,6 +83,13 @@ describe('selectStarFix', () => {
         expect(await fixStar('SELECT TOP 5 * FROM users', 0, 'mssql')).toBe(
             'SELECT TOP 5 id, email FROM users',
         );
+    });
+
+    it('expands * only from its own statement of a T-SQL batch without ;', async () => {
+        const sql =
+            'DELETE FROM archive\nSELECT * FROM users u\n' +
+            'SELECT o.id FROM orders o JOIN details d ON d.id = o.id';
+        expect(await fixStar(sql, 0, 'mssql')).toBe(sql.replace('*', 'id, email'));
     });
 
     it('offers nothing for unknown tables; CTEs and derived tables are not marked', async () => {

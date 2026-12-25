@@ -55,6 +55,8 @@ interface NameRules {
 interface ExpandOptions {
     /** Only rewrite items inside this range of `sql`. */
     range?: TextRange;
+    /** `sql` already split into statements, when the caller cuts them differently. */
+    script?: TokenizedScript;
 }
 
 // Words before the first select item that are not part of it.
@@ -519,7 +521,7 @@ export function findWildcardEdits(
 ): SqlTextEdit[] {
     if (!context?.tableColumns || !sql.trim()) return [];
     const env: ExpandEnv = {
-        scan: scanWildcards(sql, dialect, context),
+        scan: scanWildcards(sql, dialect, context, options.script),
         tableColumns: context.tableColumns,
         idDriver: resolveIdentifierDriver(context, dialect),
     };
@@ -546,15 +548,17 @@ export function expandWildcards(
 /**
  * Tables whose columns `findWildcardEdits` needs for the `*` items in `range`
  * (the whole text when omitted). CTEs and tables the script creates are left out.
+ * `script` is `sql` already split into statements, as in `ExpandOptions`.
  */
 export function findWildcardTables(
     sql: string,
     dialect?: DialectInput | SqlSyntax,
     capabilities?: SqlFormatContext['capabilities'],
     range?: TextRange,
+    script?: TokenizedScript,
 ): RelationRequest[] {
     if (!sql.trim()) return [];
-    const scan = scanWildcards(sql, dialect, {capabilities});
+    const scan = scanWildcards(sql, dialect, {capabilities}, script);
     const tables = new Map<string, RelationRequest>();
     for (const select of scan.selects) {
         for (const item of select.items) {
