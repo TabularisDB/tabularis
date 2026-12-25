@@ -317,6 +317,43 @@ async fn use_does_not_stay_after_an_editor_tab_run() {
     .await;
 }
 
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_still_applies_later_in_a_script() {
+    with_fixture(|f| async move {
+        let mut script = use_other(&f);
+        script.push("SELECT DATABASE()".to_string());
+        let results = mysql::execute_batch(&f.params, &script, None, 1, None, None)
+            .await
+            .expect("run the script");
+        let selected = results[1].result.as_ref().expect("a result");
+        assert_eq!(selected.rows[0][0], json!(f.other));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_lasts_as_long_as_the_tab_s_transaction() {
+    with_fixture(|mut f| async move {
+        let tab = QuerySession {
+            id: "use-transaction",
+            manual_commit: false,
+        };
+        let sql = use_other(&f);
+        editor(&f.params, "BEGIN", tab).await;
+        editor(&f.params, &sql[0], tab).await;
+        let rows = editor(&f.params, "SELECT DATABASE()", tab).await;
+        assert_eq!(rows[0][0], json!(f.other), "later in the transaction");
+        let other = f.other.clone();
+        assert_eq!(f.connections_on(&other).await, 1, "only the tab's own");
+
+        tab_session::commit(tab.id).await.expect("commit");
+        f.assert_other_database_is_left().await;
+    })
+    .await;
+}
+
 /// A connection for all databases has none selected until the user picks one.
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
