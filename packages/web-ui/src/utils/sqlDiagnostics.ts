@@ -48,8 +48,11 @@ export interface RelationRequest {
     name: string;
 }
 
+/** `invisible`: columns that `SELECT *` leaves out (MySQL `INVISIBLE`). */
 export type RelationLookup =
-    {status: 'found'; columns: readonly string[]} | {status: 'missing'} | {status: 'unknown'};
+    | {status: 'found'; columns: readonly string[]; invisible?: readonly string[]}
+    | {status: 'missing'}
+    | {status: 'unknown'};
 
 export type RelationResolver = (request: RelationRequest) => Promise<RelationLookup>;
 

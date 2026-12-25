@@ -39,8 +39,11 @@ function RegistryConsumer({onRegistry}: {onRegistry: (r: PluginSlotRegistryType)
 
 const settingsValue = {
     settings: DEFAULT_SETTINGS,
-    updateSetting: () => {},
+    updateSetting: async () => {},
+    updateSettings: async () => {},
     isLoading: false,
+    isLanguageReady: true,
+    isLanguageSettled: true,
 };
 
 const renderWithSettings = (ui: React.ReactNode, value = settingsValue) =>

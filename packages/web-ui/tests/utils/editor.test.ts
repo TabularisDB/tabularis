@@ -1045,6 +1045,40 @@ describe('editor', () => {
             },
         );
 
+        it.each([
+            [
+                'mysql',
+                'id > 0 -- all rows',
+                'SELECT * FROM `users` WHERE id > 0 -- all rows\n ORDER BY name ASC',
+            ],
+            [
+                'mysql',
+                'id > 0 # all rows',
+                'SELECT * FROM `users` WHERE id > 0 # all rows\n ORDER BY name ASC',
+            ],
+            [
+                'postgres',
+                'id > 0 --all rows',
+                'SELECT * FROM "users" WHERE id > 0 --all rows\n ORDER BY name ASC',
+            ],
+        ])(
+            'keeps ORDER BY out of a trailing filter comment (%s: %s)',
+            (driver, filterClause, expected) => {
+                const tab = createMockTab({filterClause, sortClause: 'name ASC'});
+                expect(reconstructTableQuery(tab, driver)).toBe(expected);
+            },
+        );
+
+        it('keeps a filter without a trailing line comment on one line', () => {
+            const tab = createMockTab({
+                filterClause: "id > 0 --1 AND note <> 'a -- b' /* -- c */",
+                sortClause: 'name ASC',
+            });
+            expect(reconstructTableQuery(tab, 'mysql')).toBe(
+                "SELECT * FROM `users` WHERE id > 0 --1 AND note <> 'a -- b' /* -- c */ ORDER BY name ASC",
+            );
+        });
+
         it('still appends MySQL LIMIT inline after subtraction with no comment boundary', () => {
             const tab = createMockTab({sortClause: 'balance--1 ASC', limitClause: 100});
 

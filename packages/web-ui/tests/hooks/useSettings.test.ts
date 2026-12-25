@@ -26,7 +26,10 @@ describe('useSettings', () => {
         const mockContextValue: SettingsContextType = {
             settings: mockSettings,
             updateSetting: vi.fn(),
+            updateSettings: vi.fn(),
             isLoading: false,
+            isLanguageReady: true,
+            isLanguageSettled: true,
         };
 
         const wrapper = ({children}: {children: ReactNode}) =>
@@ -44,7 +47,10 @@ describe('useSettings', () => {
         const mockContextValue: SettingsContextType = {
             settings: DEFAULT_SETTINGS,
             updateSetting: vi.fn(),
+            updateSettings: vi.fn(),
             isLoading: true,
+            isLanguageReady: false,
+            isLanguageSettled: false,
         };
 
         const wrapper = ({children}: {children: ReactNode}) =>

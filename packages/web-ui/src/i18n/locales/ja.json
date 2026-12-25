@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "クリスマスに Tabularis へ少額の寄付をしませんか",
     "connections": "接続",
     "settings": "設定",
     "savedQueries": "保存済みクエリ",
@@ -906,6 +907,8 @@
     "rowEditorFollowSelection": "行エディターが選択に追従",
     "rowEditorFollowSelectionDesc": "行エディターのサイドバーが開いているとき、新しく選択された行を自動的に表示します。",
     "sidebarSection": "サイドバー",
+    "christmasMode": "クリスマスモード",
+    "christmasModeDesc": "ロゴにサンタ帽を付け、クリスマスページへのリンクを表示します。",
     "groupSidebarConnectionsByFolder": "開いている接続をフォルダーごとにまとめる",
     "groupSidebarConnectionsByFolderDesc": "サイドバーで開いている接続を、フラットな一覧ではなく接続フォルダーごとに表示します。",
     "cellDoubleClickAction": "セルのダブルクリック動作",
@@ -2396,6 +2399,7 @@
     "pageOf": "{{current}} / {{total}} ページ",
     "page": "{{current}} ページ",
     "loadRowCount": "行数を読み込む",
+    "rowCountFailed": "行数を取得できませんでした: {{error}}",
     "rowCount": "{{total}} 行",
     "executePrompt": "クエリを実行すると結果が表示されます",
     "results": {
@@ -2502,6 +2506,11 @@
     "exportLoadedRowsWarningUnknownTotal": "読み込み済みの {{loaded}} 行のみをエクスポートしました。結果には読み込まれた行より多くの行があります。さらに多くの行が必要な場合は、結果をページ送りするか、より絞り込んだクエリを実行してからエクスポートしてください。",
     "queryParameters": "クエリパラメータ",
     "formatSql": "SQLをフォーマット",
+    "expandWildcards": "SELECT * を展開",
+    "insertSemicolons": "不足しているセミコロンを挿入",
+    "expandWildcardsNothing": "既知の列で展開できる SELECT * はありません",
+    "insertSemicolonsNothing": "不足しているセミコロンはありません",
+    "sqlActions": "その他の SQL 操作",
     "selectCurrentStatement": "現在のステートメントを選択",
     "statementOutline": {
       "title": "ステートメント",
@@ -3938,7 +3947,8 @@
       "blocked_pending_approval": "承認待ち",
       "denied": "拒否",
       "error": "エラー",
-      "timeout": "タイムアウト"
+      "timeout": "タイムアウト",
+      "cancelled": "キャンセル済み"
     },
     "queryKind": {
       "select": "SELECT",
@@ -4566,6 +4576,8 @@
     "kindUuid": "UUID",
     "kindDate": "日付",
     "kindDatetime": "日時",
+    "kindTime": "時刻",
+    "kindYear": "年",
     "kindBoolean": "真偽値",
     "kindEnum": "Enum",
     "kindForeignKey": "外部キー",

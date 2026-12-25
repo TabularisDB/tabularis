@@ -251,6 +251,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Faça uma pequena doação de Natal ao Tabularis",
     "connections": "Conexões",
     "settings": "Configurações",
     "savedQueries": "Consultas Salvas",
@@ -889,6 +890,8 @@
     "rowEditorFollowSelection": "Editor de linha acompanha a seleção",
     "rowEditorFollowSelectionDesc": "Quando a barra lateral do editor de linha estiver aberta, atualizá-la automaticamente para mostrar a linha recém-selecionada.",
     "sidebarSection": "Barra lateral",
+    "christmasMode": "Modo de Natal",
+    "christmasModeDesc": "Mostra um gorro de Papai Noel no logotipo e um link para a página de Natal.",
     "groupSidebarConnectionsByFolder": "Agrupar conexões abertas por pasta",
     "groupSidebarConnectionsByFolderDesc": "Mostra as conexões abertas na barra lateral dentro de suas pastas em vez de uma lista simples.",
     "cellDoubleClickAction": "Ação de clique duplo na célula",
@@ -2427,6 +2430,7 @@
     "pageOf": "Página {{current}} de {{total}}",
     "page": "Página {{current}}",
     "loadRowCount": "Carregar contagem de linhas",
+    "rowCountFailed": "Não foi possível contar as linhas: {{error}}",
     "rowCount": "{{total}} linhas",
     "executePrompt": "Execute uma consulta para ver os resultados",
     "tableRunPrompt": "Pressione Executar (Ctrl/Command+F5) para carregar os dados da tabela",
@@ -2555,6 +2559,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Apenas {{loaded}} linhas carregadas foram exportadas. O resultado tem mais linhas do que as carregadas. Navegue pelas páginas do resultado ou execute uma consulta mais restrita antes de exportar se precisar de mais linhas.",
     "queryParameters": "Parâmetros da Consulta",
     "formatSql": "Formatar SQL",
+    "expandWildcards": "Expandir SELECT *",
+    "insertSemicolons": "Inserir pontos e vírgulas ausentes",
+    "expandWildcardsNothing": "Nenhum SELECT * para expandir com colunas conhecidas",
+    "insertSemicolonsNothing": "Nenhum ponto e vírgula ausente",
+    "sqlActions": "Mais ações SQL",
     "selectCurrentStatement": "Selecionar a instrução atual",
     "statementOutline": {
       "title": "Instruções",
@@ -4019,7 +4028,8 @@
       "blocked_pending_approval": "Aguardando aprovação",
       "denied": "Negado",
       "error": "Erro",
-      "timeout": "Tempo esgotado"
+      "timeout": "Tempo esgotado",
+      "cancelled": "Cancelada"
     },
     "queryKind": {
       "select": "Select",
@@ -4694,6 +4704,8 @@
     "kindUuid": "UUID",
     "kindDate": "Data",
     "kindDatetime": "Data/hora",
+    "kindTime": "Hora",
+    "kindYear": "Ano",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
     "kindForeignKey": "Chave estrangeira",

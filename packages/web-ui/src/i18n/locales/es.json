@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Haz una pequeña donación a Tabularis por Navidad",
     "historyViewList": "Entradas",
     "historyViewInsights": "Estadísticas",
     "historyInsightsWindowFilter": "Intervalo de comparación",
@@ -937,6 +938,8 @@
     "rowEditorFollowSelection": "El editor de filas sigue la selección",
     "rowEditorFollowSelectionDesc": "Cuando la barra lateral del editor de filas está abierta, se actualiza automáticamente para mostrar la fila recién seleccionada.",
     "sidebarSection": "Barra lateral",
+    "christmasMode": "Modo navideño",
+    "christmasModeDesc": "Muestra un gorro de Papá Noel sobre el logotipo y un enlace a la página de Navidad.",
     "groupSidebarConnectionsByFolder": "Agrupar conexiones abiertas por carpeta",
     "groupSidebarConnectionsByFolderDesc": "Muestra las conexiones abiertas en la barra lateral dentro de sus carpetas en lugar de una lista plana.",
     "cellDoubleClickAction": "Acción de doble clic en celda",
@@ -2537,6 +2540,7 @@
     "pageOf": "Página {{current}} de {{total}}",
     "page": "Página {{current}}",
     "loadRowCount": "Cargar conteo de filas",
+    "rowCountFailed": "No se pudieron contar las filas: {{error}}",
     "rowCount": "{{total}} filas",
     "executePrompt": "Ejecuta una consulta para ver resultados",
     "tableRunPrompt": "Pulsa Ejecutar (Ctrl/Command+F5) para cargar los datos de la tabla",
@@ -2647,6 +2651,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Solo se exportaron {{loaded}} filas cargadas. El resultado tiene más filas de las cargadas. Recorre las páginas del resultado o ejecuta una consulta más específica antes de exportar si necesitas más filas.",
     "queryParameters": "Parámetros de Consulta",
     "formatSql": "Formatear SQL",
+    "expandWildcards": "Expandir SELECT *",
+    "insertSemicolons": "Insertar los puntos y coma que faltan",
+    "expandWildcardsNothing": "No hay ningún SELECT * que expandir con columnas conocidas",
+    "insertSemicolonsNothing": "No falta ningún punto y coma",
+    "sqlActions": "Más acciones SQL",
     "selectCurrentStatement": "Seleccionar la instrucción actual",
     "statementOutline": {
       "title": "Instrucciones",
@@ -4039,7 +4048,8 @@
       "blocked_pending_approval": "Pendiente",
       "denied": "Denegada",
       "error": "Error",
-      "timeout": "Tiempo agotado"
+      "timeout": "Tiempo agotado",
+      "cancelled": "Cancelada"
     },
     "queryKind": {
       "select": "Lectura",
@@ -4690,6 +4700,8 @@
     "kindUuid": "UUID",
     "kindDate": "Fecha",
     "kindDatetime": "Fecha y hora",
+    "kindTime": "Hora",
+    "kindYear": "Año",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
     "kindForeignKey": "Clave foránea",

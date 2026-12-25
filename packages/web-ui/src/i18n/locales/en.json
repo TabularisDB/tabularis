@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Make a small Christmas donation to Tabularis",
     "connections": "Connections",
     "settings": "Settings",
     "savedQueries": "Saved Queries",
@@ -911,6 +912,8 @@
     "rowEditorFollowSelection": "Row editor follows selection",
     "rowEditorFollowSelectionDesc": "When the row editor sidebar is open, automatically update it to show the newly selected row.",
     "sidebarSection": "Sidebar",
+    "christmasMode": "Christmas mode",
+    "christmasModeDesc": "Show a Santa hat on the logo and a link to the Christmas page.",
     "groupSidebarConnectionsByFolder": "Group open connections by folder",
     "groupSidebarConnectionsByFolderDesc": "Show open connections in the sidebar inside their connection folders instead of a flat list.",
     "cellDoubleClickAction": "Cell double-click action",
@@ -2446,6 +2449,7 @@
     "pageOf": "Page {{current}} of {{total}}",
     "page": "Page {{current}}",
     "loadRowCount": "Load row count",
+    "rowCountFailed": "Could not count the rows: {{error}}",
     "rowCount": "{{total}} rows",
     "executePrompt": "Execute a query to see results",
     "tableRunPrompt": "Press Run (Ctrl/Command+F5) to load table data",
@@ -2574,6 +2578,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Only {{loaded}} loaded rows were exported. The result has more rows than were loaded. Page through the result or run a narrower query before exporting if you need more rows.",
     "queryParameters": "Query Parameters",
     "formatSql": "Format SQL",
+    "expandWildcards": "Expand SELECT *",
+    "insertSemicolons": "Insert missing semicolons",
+    "expandWildcardsNothing": "No SELECT * to expand with known columns",
+    "insertSemicolonsNothing": "No missing semicolons",
+    "sqlActions": "More SQL actions",
     "selectCurrentStatement": "Select current statement",
     "statementOutline": {
       "title": "Statements",
@@ -4037,7 +4046,8 @@
       "blocked_pending_approval": "Pending approval",
       "denied": "Denied",
       "error": "Error",
-      "timeout": "Timeout"
+      "timeout": "Timeout",
+      "cancelled": "Cancelled"
     },
     "queryKind": {
       "select": "Select",
@@ -4690,6 +4700,8 @@
     "kindUuid": "UUID",
     "kindDate": "Date range",
     "kindDatetime": "Timestamp range",
+    "kindTime": "Time",
+    "kindYear": "Year range",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum values",
     "kindForeignKey": "Foreign key sample",

@@ -27,7 +27,10 @@ function cell(vim: boolean) {
             value={{
                 settings: {...DEFAULT_SETTINGS, aiEnabled: false, editorVimMode: vim},
                 updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
                 isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
             }}
         >
             <SqlCellEditor {...props} />
@@ -94,7 +97,10 @@ describe('SqlCellEditor reference completion', () => {
                 value={{
                     settings: {...DEFAULT_SETTINGS, aiEnabled: false},
                     updateSetting: vi.fn(),
+                    updateSettings: vi.fn(),
                     isLoading: false,
+                    isLanguageReady: true,
+                    isLanguageSettled: true,
                 }}
             >
                 <SqlCellEditor

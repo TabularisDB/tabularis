@@ -437,7 +437,7 @@ pub async fn execute_query_in_session(
 
 /// Explicit about chaining, so a server's `completion_type` can neither open
 /// a new transaction nor close the connection.
-const ROLLBACK: &str = "ROLLBACK AND NO CHAIN NO RELEASE";
+pub(super) const ROLLBACK: &str = "ROLLBACK AND NO CHAIN NO RELEASE";
 
 /// Commit or roll back the transaction `session_id` holds, and give its
 /// connection back to the pool. A tab with no transaction has nothing to

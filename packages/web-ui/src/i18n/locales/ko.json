@@ -224,6 +224,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "크리스마스를 맞아 Tabularis에 작은 기부를 해 주세요",
     "connections": "연결",
     "settings": "설정",
     "savedQueries": "저장된 쿼리",
@@ -830,6 +831,8 @@
     "rowEditorFollowSelection": "행 편집기가 선택을 따라감",
     "rowEditorFollowSelectionDesc": "행 편집기 사이드바가 열려 있을 때 새로 선택한 행을 자동으로 표시합니다.",
     "sidebarSection": "사이드바",
+    "christmasMode": "크리스마스 모드",
+    "christmasModeDesc": "로고에 산타 모자를 씌우고 크리스마스 페이지 링크를 표시합니다.",
     "groupSidebarConnectionsByFolder": "열린 연결을 폴더별로 묶기",
     "groupSidebarConnectionsByFolderDesc": "사이드바에서 열린 연결을 단일 목록 대신 연결 폴더별로 표시합니다.",
     "cellDoubleClickAction": "셀 더블클릭 동작",
@@ -2315,6 +2318,7 @@
     "pageOf": "{{total}}페이지 중 {{current}}",
     "page": "{{current}}페이지",
     "loadRowCount": "행 개수 불러오기",
+    "rowCountFailed": "행 개수를 셀 수 없습니다: {{error}}",
     "rowCount": "{{total}}행",
     "executePrompt": "쿼리를 실행하여 결과를 확인하세요",
     "tableRunPrompt": "Run(Ctrl/Cmd+F5)을 눌러 테이블 데이터를 불러오세요",
@@ -2440,6 +2444,11 @@
     "exportLoadedRowsWarningUnknownTotal": "로드된 {{loaded}}개 행만 내보냈습니다. 결과에는 로드된 행보다 더 많은 행이 있습니다. 더 많은 행이 필요하면 결과 페이지를 넘기거나 더 좁은 쿼리를 실행한 뒤 내보내세요.",
     "queryParameters": "쿼리 매개변수",
     "formatSql": "SQL 포맷",
+    "expandWildcards": "SELECT * 펼치기",
+    "insertSemicolons": "누락된 세미콜론 삽입",
+    "expandWildcardsNothing": "알려진 열로 펼칠 SELECT *가 없습니다",
+    "insertSemicolonsNothing": "누락된 세미콜론이 없습니다",
+    "sqlActions": "기타 SQL 작업",
     "selectCurrentStatement": "현재 문 선택",
     "statementOutline": {
       "title": "SQL 문",
@@ -3901,7 +3910,8 @@
       "blocked_pending_approval": "승인 대기 중",
       "denied": "거부됨",
       "error": "오류",
-      "timeout": "시간 초과"
+      "timeout": "시간 초과",
+      "cancelled": "취소됨"
     },
     "queryKind": {
       "select": "Select",
@@ -4494,6 +4504,8 @@
     "kindUuid": "UUID",
     "kindDate": "날짜",
     "kindDatetime": "날짜/시간",
+    "kindTime": "시간",
+    "kindYear": "연도",
     "kindBoolean": "불리언",
     "kindEnum": "Enum",
     "kindForeignKey": "외래 키",

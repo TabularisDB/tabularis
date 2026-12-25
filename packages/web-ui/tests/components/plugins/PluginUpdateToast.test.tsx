@@ -51,6 +51,9 @@ describe('PluginUpdateToast persistence', () => {
                     typeof value === 'function' ? value(settingsState.settings[key]) : value;
                 settingsState.settings = {...settingsState.settings, [key]: next};
             }),
+            updateSettings: vi.fn(async (patch) => {
+                settingsState.settings = {...settingsState.settings, ...patch};
+            }),
         };
         vi.mocked(useSettings).mockImplementation(() => settingsState);
         vi.mocked(useToast).mockReturnValue({showToast});

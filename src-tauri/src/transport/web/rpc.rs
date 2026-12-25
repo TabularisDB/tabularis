@@ -1277,6 +1277,8 @@ struct ExecuteQueryRequest {
     session_id: Option<String>,
     #[serde(default)]
     manual_commit: bool,
+    #[serde(default)]
+    read_only: bool,
     database: Option<String>,
 }
 
@@ -4148,6 +4150,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 schema: request.schema,
                 query_session_id: request.session_id,
                 manual_commit: request.manual_commit,
+                read_only: request.read_only,
                 database: request.database,
             }
         }

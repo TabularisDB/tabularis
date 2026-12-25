@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Unterstütze Tabularis zu Weihnachten mit einer kleinen Spende",
     "historyViewList": "Einträge",
     "historyViewInsights": "Statistiken",
     "historyInsightsWindowFilter": "Vergleichszeitraum",
@@ -896,6 +897,8 @@
     "rowEditorFollowSelection": "Zeileneditor folgt der Auswahl",
     "rowEditorFollowSelectionDesc": "Wenn die Zeileneditor-Seitenleiste geöffnet ist, wird sie automatisch aktualisiert, um die neu ausgewählte Zeile anzuzeigen.",
     "sidebarSection": "Seitenleiste",
+    "christmasMode": "Weihnachtsmodus",
+    "christmasModeDesc": "Zeigt eine Weihnachtsmütze auf dem Logo und einen Link zur Weihnachtsseite.",
     "groupSidebarConnectionsByFolder": "Offene Verbindungen nach Ordner gruppieren",
     "groupSidebarConnectionsByFolderDesc": "Zeigt offene Verbindungen in der Seitenleiste in ihren Verbindungsordnern statt in einer flachen Liste.",
     "cellDoubleClickAction": "Doppelklick-Aktion für Zellen",
@@ -2394,6 +2397,7 @@
     "pageOf": "Seite {{current}} von {{total}}",
     "page": "Seite {{current}}",
     "loadRowCount": "Zeilenanzahl laden",
+    "rowCountFailed": "Die Zeilen konnten nicht gezählt werden: {{error}}",
     "rowCount": "{{total}} Zeilen",
     "executePrompt": "Führe eine Abfrage aus, um Ergebnisse zu sehen",
     "results": {
@@ -2504,6 +2508,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Es wurden nur {{loaded}} geladene Zeilen exportiert. Das Ergebnis enthält mehr Zeilen als geladen wurden. Blättere durch das Ergebnis oder führe eine eingeschränktere Abfrage aus, wenn du mehr Zeilen exportieren musst.",
     "queryParameters": "Abfrageparameter",
     "formatSql": "SQL formatieren",
+    "expandWildcards": "SELECT * erweitern",
+    "insertSemicolons": "Fehlende Semikolons einfügen",
+    "expandWildcardsNothing": "Kein SELECT * mit bekannten Spalten zum Erweitern",
+    "insertSemicolonsNothing": "Keine fehlenden Semikolons",
+    "sqlActions": "Weitere SQL-Aktionen",
     "selectCurrentStatement": "Aktuelle Anweisung auswählen",
     "statementOutline": {
       "title": "Anweisungen",
@@ -3922,7 +3931,8 @@
       "blocked_pending_approval": "Ausstehend",
       "denied": "Abgelehnt",
       "error": "Fehler",
-      "timeout": "Zeitüberschreitung"
+      "timeout": "Zeitüberschreitung",
+      "cancelled": "Abgebrochen"
     },
     "queryKind": {
       "select": "Lesen",
@@ -4558,6 +4568,8 @@
     "kindUuid": "UUID",
     "kindDate": "Datum",
     "kindDatetime": "Zeitstempel",
+    "kindTime": "Uhrzeit",
+    "kindYear": "Jahr",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum-Werte",
     "kindForeignKey": "Fremdschlüssel",

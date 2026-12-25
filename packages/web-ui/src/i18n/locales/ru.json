@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Поддержите Tabularis небольшим пожертвованием к Рождеству",
     "connections": "Подключения",
     "settings": "Настройки",
     "savedQueries": "Сохранённые запросы",
@@ -890,6 +891,8 @@
     "rowEditorFollowSelection": "Редактор строки следует за выделением",
     "rowEditorFollowSelectionDesc": "Когда боковая панель редактора строки открыта, она автоматически обновляется, показывая вновь выбранную строку.",
     "sidebarSection": "Боковая панель",
+    "christmasMode": "Рождественский режим",
+    "christmasModeDesc": "Показывать на логотипе колпак Санта-Клауса и ссылку на рождественскую страницу.",
     "groupSidebarConnectionsByFolder": "Группировать открытые подключения по папкам",
     "groupSidebarConnectionsByFolderDesc": "Показывать открытые подключения на боковой панели внутри их папок, а не единым списком.",
     "cellDoubleClickAction": "Действие при двойном щелчке по ячейке",
@@ -2407,6 +2410,7 @@
     "pageOf": "Страница {{current}} из {{total}}",
     "page": "Страница {{current}}",
     "loadRowCount": "Загрузить количество строк",
+    "rowCountFailed": "Не удалось подсчитать строки: {{error}}",
     "rowCount": "{{total}} строк",
     "executePrompt": "Выполните запрос, чтобы увидеть результаты",
     "results": {
@@ -2520,6 +2524,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Экспортированы только {{loaded}} загруженных строк. В результате строк больше, чем загружено. Если нужны дополнительные строки, пролистайте результат или выполните более узкий запрос перед экспортом.",
     "queryParameters": "Параметры запроса",
     "formatSql": "Форматировать SQL",
+    "expandWildcards": "Развернуть SELECT *",
+    "insertSemicolons": "Вставить недостающие точки с запятой",
+    "expandWildcardsNothing": "Нет SELECT *, который можно развернуть по известным столбцам",
+    "insertSemicolonsNothing": "Недостающих точек с запятой нет",
+    "sqlActions": "Другие действия SQL",
     "selectCurrentStatement": "Выбрать текущий оператор",
     "statementOutline": {
       "title": "Операторы",
@@ -4019,7 +4028,8 @@
       "blocked_pending_approval": "Ожидает подтверждения",
       "denied": "Отклонено",
       "error": "Ошибка",
-      "timeout": "Таймаут"
+      "timeout": "Таймаут",
+      "cancelled": "Отменено"
     },
     "queryKind": {
       "select": "Чтение",
@@ -4604,6 +4614,8 @@
     "kindUuid": "UUID",
     "kindDate": "Дата (диапазон)",
     "kindDatetime": "Дата и время",
+    "kindTime": "Время",
+    "kindYear": "Год (диапазон)",
     "kindBoolean": "Логический (Bool)",
     "kindEnum": "Enum-значения",
     "kindForeignKey": "Выборка по внешнему ключу",

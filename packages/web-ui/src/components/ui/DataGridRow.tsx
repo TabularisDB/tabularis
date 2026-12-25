@@ -46,7 +46,7 @@ export interface RowCtx {
      */
     resultColorClassMap: Map<string, string> | null;
     isJsonCellTarget: (colType: string | undefined, value: unknown) => boolean;
-    fksByColumn: Map<string, ForeignKey>;
+    fksByColumn: ReadonlyMap<string, ForeignKey>;
     t: (key: string, opts?: Record<string, unknown>) => string;
     mergedRows: MergedRow[];
     pkIndexMaps: number[];

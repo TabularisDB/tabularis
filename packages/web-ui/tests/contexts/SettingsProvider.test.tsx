@@ -618,6 +618,73 @@ describe('SettingsProvider', () => {
         });
     });
 
+    it('atomically persists a batch patch via updateSettings in one save_config call', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => {
+            expect(result.current.isLoading).toBe(false);
+        });
+
+        await act(async () => {
+            await result.current.updateSettings({
+                formatterPreset: 'compact',
+                formatterKeywordCase: 'lower',
+                formatterDenseOperators: true,
+                formatterInsertSemicolons: true,
+            });
+        });
+
+        expect(invoke).toHaveBeenCalledWith('save_config', {
+            config: {
+                formatterPreset: 'compact',
+                formatterKeywordCase: 'lower',
+                formatterDenseOperators: true,
+                formatterInsertSemicolons: true,
+            },
+        });
+        expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'save_config')).toHaveLength(
+            1,
+        );
+        expect(result.current.settings.formatterPreset).toBe('compact');
+        expect(result.current.settings.formatterKeywordCase).toBe('lower');
+        expect(result.current.settings.formatterDenseOperators).toBe(true);
+        expect(result.current.settings.formatterInsertSemicolons).toBe(true);
+    });
+
+    it('leaves local state unchanged and rejects when updateSettings fails to persist', async () => {
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_config') return Promise.resolve({});
+            if (cmd === 'save_config') return Promise.reject(new Error('disk full'));
+            if (cmd === 'check_ai_key') return Promise.resolve(false);
+            if (cmd === 'get_ai_models') return Promise.resolve({});
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(SettingsProvider, null, children);
+
+        const {result} = renderHook(() => useSettings(), {wrapper});
+
+        await waitFor(() => {
+            expect(result.current.isLoading).toBe(false);
+        });
+
+        await expect(
+            act(async () => {
+                await result.current.updateSettings({
+                    formatterPreset: 'compact',
+                    formatterDenseOperators: true,
+                });
+            }),
+        ).rejects.toThrow('disk full');
+
+        expect(result.current.settings.formatterPreset).toBe('tabularis-default');
+        expect(result.current.settings.formatterDenseOperators).toBe(false);
+    });
+
     it("resolves an updater-function value against the current setting, not a stale render's snapshot", async () => {
         // The bug this guards: a caller that reads `settings.foo` once and
         // reuses that snapshot across several `updateSetting` calls made in a

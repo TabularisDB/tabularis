@@ -281,6 +281,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Fai una piccola donazione a Tabularis per Natale",
     "historyViewList": "Voci",
     "historyViewInsights": "Statistiche",
     "historyInsightsWindowFilter": "Intervallo di confronto",
@@ -932,6 +933,8 @@
     "rowEditorFollowSelection": "L'editor di riga segue la selezione",
     "rowEditorFollowSelectionDesc": "Quando la barra laterale dell'editor di riga è aperta, si aggiorna automaticamente per mostrare la riga appena selezionata.",
     "sidebarSection": "Barra laterale",
+    "christmasMode": "Modalità natalizia",
+    "christmasModeDesc": "Mostra il cappellino di Babbo Natale sul logo e il link alla pagina di Natale.",
     "groupSidebarConnectionsByFolder": "Raggruppa le connessioni aperte per cartella",
     "groupSidebarConnectionsByFolderDesc": "Mostra le connessioni aperte nella barra laterale dentro le loro cartelle invece che in un elenco unico.",
     "cellDoubleClickAction": "Azione doppio clic sulla cella",
@@ -2441,6 +2444,7 @@
     "pageOf": "Pagina {{current}} di {{total}}",
     "page": "Pagina {{current}}",
     "loadRowCount": "Carica conteggio righe",
+    "rowCountFailed": "Impossibile contare le righe: {{error}}",
     "rowCount": "{{total}} righe",
     "executePrompt": "Esegui una query per vedere i risultati",
     "tableRunPrompt": "Premi Esegui (Ctrl/Command+F5) per caricare i dati della tabella",
@@ -2565,6 +2569,11 @@
     "exportLoadedRowsWarningUnknownTotal": "Sono state esportate solo {{loaded}} righe caricate. Il risultato contiene più righe di quelle caricate. Scorri le pagine del risultato o esegui una query più mirata prima di esportare se ti servono più righe.",
     "queryParameters": "Parametri Query",
     "formatSql": "Formatta SQL",
+    "expandWildcards": "Espandi SELECT *",
+    "insertSemicolons": "Inserisci i punti e virgola mancanti",
+    "expandWildcardsNothing": "Nessun SELECT * da espandere con colonne note",
+    "insertSemicolonsNothing": "Nessun punto e virgola mancante",
+    "sqlActions": "Altre azioni SQL",
     "selectCurrentStatement": "Seleziona istruzione corrente",
     "statementOutline": {
       "title": "Istruzioni",
@@ -3958,7 +3967,8 @@
       "blocked_pending_approval": "In attesa",
       "denied": "Negata",
       "error": "Errore",
-      "timeout": "Timeout"
+      "timeout": "Timeout",
+      "cancelled": "Annullata"
     },
     "queryKind": {
       "select": "Lettura",
@@ -4586,6 +4596,8 @@
     "kindUuid": "UUID",
     "kindDate": "Data",
     "kindDatetime": "Data/ora",
+    "kindTime": "Ora",
+    "kindYear": "Anno",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
     "kindForeignKey": "Chiave esterna",

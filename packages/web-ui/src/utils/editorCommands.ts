@@ -12,6 +12,8 @@ interface CreateActiveEditorCommandsOptions {
     aiEnabled: boolean;
     /** The tab's editor has line bookmarks (#1868); they work in read-only tabs too. */
     hasBookmarks?: boolean;
+    /** The tab's editor has the SQL actions (#1777): expand `*`, insert missing `;`. */
+    hasSqlActions?: boolean;
     labels: {
         run: string;
         runStatementAndAdvance: string;
@@ -24,6 +26,8 @@ interface CreateActiveEditorCommandsOptions {
         nextBookmark?: string;
         previousBookmark?: string;
         clearBookmarks?: string;
+        expandWildcards?: string;
+        insertSemicolons?: string;
     };
     actions: {
         run: () => void | Promise<void>;
@@ -37,6 +41,8 @@ interface CreateActiveEditorCommandsOptions {
         nextBookmark?: () => void;
         previousBookmark?: () => void;
         clearBookmarks?: () => void;
+        expandWildcards?: () => void;
+        insertSemicolons?: () => void;
     };
 }
 
@@ -50,6 +56,7 @@ export function createActiveEditorCommands({
     statementCount,
     aiEnabled,
     hasBookmarks = false,
+    hasSqlActions = false,
     labels,
     actions,
 }: CreateActiveEditorCommandsOptions): EditorCommands {
@@ -88,6 +95,16 @@ export function createActiveEditorCommands({
         }
     }
 
+    // They rewrite the SQL text, so only an editable console with text gets them.
+    const sqlActionCommands: EditorCommands = {};
+    if (hasSqlActions && tabType === 'console' && !isReadOnly && hasRunnableQuery) {
+        for (const key of ['expandWildcards', 'insertSemicolons'] as const) {
+            const label = labels[key];
+            const execute = actions[key];
+            if (label && execute) sqlActionCommands[key] = {label, execute};
+        }
+    }
+
     const canRun =
         hasConnection &&
         hasRunnableQuery &&
@@ -99,7 +116,13 @@ export function createActiveEditorCommands({
         tabType !== 'plugin-workspace';
 
     if (!canRun) {
-        return {...closeTabCommand, ...saveSqlFileCommand, ...aiCommands, ...bookmarkCommands};
+        return {
+            ...closeTabCommand,
+            ...saveSqlFileCommand,
+            ...aiCommands,
+            ...bookmarkCommands,
+            ...sqlActionCommands,
+        };
     }
 
     return {
@@ -107,6 +130,7 @@ export function createActiveEditorCommands({
         ...saveSqlFileCommand,
         ...aiCommands,
         ...bookmarkCommands,
+        ...sqlActionCommands,
         run: {label: labels.run, execute: actions.run},
         // Statement-based, so only SQL consoles; offered for any statement count
         // to keep its shortcut discoverable (on one statement it just runs it).

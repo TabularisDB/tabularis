@@ -79,6 +79,22 @@ export function quoteSqlString(value: string, driver: DriverRef): string {
     return quoteSqlStringWithStyle(value, stringEscapeStyle(driver));
 }
 
+/**
+ * Quotes `value` for the driver. MySQL text with `\` or NUL becomes `_utf8mb4 X'<hex>'`,
+ * which reads the same with or without NO_BACKSLASH_ESCAPES.
+ */
+export function quoteSqlStringAnyMode(value: string, driver: DriverRef): string {
+    const style = stringEscapeStyle(driver);
+    if (style === 'mysql' && /[\\\0]/.test(value)) return utf8HexLiteral(value);
+    return quoteSqlStringWithStyle(value, style === 'backslash' ? style : 'standard');
+}
+
+function utf8HexLiteral(value: string): string {
+    const bytes = new TextEncoder().encode(value);
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `_utf8mb4 X'${hex}'`;
+}
+
 function escapeBackslashString(value: string): string {
     return value
         .replace(/[\\']/g, (ch) => `\\${ch}`)
