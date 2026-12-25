@@ -159,6 +159,24 @@ describe('analyzeSqlSmells', () => {
             expect(marked(insert, 'selectStar', 'mssql')).toEqual([]);
         });
 
+        it('reads each statement of a T-SQL batch without ;', () => {
+            const afterDelete = 'DELETE FROM Orders\nSELECT * FROM Customers WHERE Id = 1';
+            expect(marked(afterDelete, 'selectStar', 'mssql')).toEqual(['*']);
+            const afterInsert = 'SET NOCOUNT ON INSERT INTO b SELECT id FROM c SELECT * FROM a';
+            expect(marked(afterInsert, 'selectStar', 'mssql')).toEqual(['*']);
+            const insertLast = 'SET NOCOUNT ON SELECT id FROM a INSERT INTO b SELECT * FROM c';
+            expect(marked(insertLast, 'selectStar', 'mssql')).toEqual([]);
+            const union = 'INSERT INTO b SELECT 1 UNION ALL SELECT * FROM c';
+            expect(marked(union, 'selectStar', 'mssql')).toEqual([]);
+        });
+
+        it('splits a long semicolonless T-SQL batch in linear time', () => {
+            const sql = 'SET NOCOUNT ON\n'.repeat(40000) + 'SELECT * FROM t';
+            const started = performance.now();
+            expect(marked(sql, 'selectStar', 'mssql')).toEqual(['*']);
+            expect(performance.now() - started).toBeLessThan(4000);
+        });
+
         it('ignores * inside strings, comments and quoted identifiers', () => {
             expect(marked("SELECT '*' FROM t -- SELECT * FROM t", 'selectStar')).toEqual([]);
             expect(marked('SELECT id /* SELECT * */ FROM t', 'selectStar')).toEqual([]);
@@ -282,6 +300,39 @@ describe('analyzeSqlSmells', () => {
                     'UPDATE o SET o.x = s.x FROM orders o INNER JOIN staging s ON s.id = o.id',
                     'mssql',
                 ],
+            ];
+            for (const [sql, dialect] of joined) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
+            }
+        });
+
+        it('reads merge as a column outside T-SQL', () => {
+            for (const dialect of ['mysql', 'postgres', 'sqlite']) {
+                const filtered = 'UPDATE t SET merge = 1 WHERE id = 1';
+                expect(marked(filtered, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
+                const sql = 'UPDATE t SET merge = 1';
+                const [smell] = analyzeSqlSmells(sql, dialect, {
+                    disabledRules: ['missingSemicolon'],
+                });
+                expect(sql.slice(0, smell.insertAt)).toBe(sql);
+            }
+        });
+
+        it('marks writes whose join leaves the target out: it still changes every row', () => {
+            const crossed = [
+                ['UPDATE t SET a = 1 FROM u JOIN v ON u.id = v.id', 'postgres'],
+                ['UPDATE t AS x SET a = 1 FROM u AS w JOIN v ON w.id = v.id', 'postgres'],
+                ['UPDATE t SET a = 1 FROM u JOIN v ON u.id = v.id', 'mssql'],
+                ['DELETE FROM t USING u JOIN v ON u.id = v.id', 'postgres'],
+                ['DELETE FROM t USING u JOIN v USING (id)', 'postgres'],
+            ];
+            for (const [sql, dialect] of crossed) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toHaveLength(1);
+            }
+            const joined = [
+                ['DELETE FROM t USING t JOIN u ON u.id = t.id', 'mysql'],
+                ['DELETE FROM t FROM t JOIN u ON u.id = t.id', 'mssql'],
+                ['UPDATE "T" SET a = 1 FROM "T" JOIN u ON u.id = "T".id', 'mssql'],
             ];
             for (const [sql, dialect] of joined) {
                 expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
@@ -476,6 +527,16 @@ describe('analyzeSqlSmells', () => {
             expect(marked("SET @a = 1\nSHOW TABLES LIKE '%x'", 'leadingWildcard', 'mysql')).toEqual(
                 [],
             );
+        });
+
+        it('marks dollar-quoted strings (postgres)', () => {
+            const plain = 'SELECT a FROM t WHERE a LIKE $$%x$$';
+            expect(marked(plain, 'leadingWildcard', 'postgres')).toEqual(['$$%x$$']);
+            const tagged = 'SELECT a FROM t WHERE a LIKE $tag$%x$tag$';
+            expect(marked(tagged, 'leadingWildcard', 'postgres')).toEqual(['$tag$%x$tag$']);
+            expect(
+                marked('SELECT a FROM t WHERE a LIKE $$x%$$', 'leadingWildcard', 'postgres'),
+            ).toEqual([]);
         });
 
         it("marks N'...' and E'...' strings", () => {
