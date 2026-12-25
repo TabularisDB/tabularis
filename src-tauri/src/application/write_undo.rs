@@ -128,4 +128,4 @@ fn plain_error(error: String) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
