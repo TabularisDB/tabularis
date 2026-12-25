@@ -448,16 +448,11 @@ export function suggestColumnGenerator(
     };
 }
 
-/**
- * A quoted string or a number, maybe in parentheses (SQLite keeps them).
- * Function calls, casts, NULL and other forms are not.
- */
+/** A quoted string (only `''` escapes a quote) or a number, maybe in SQLite's parentheses. */
 function hasLiteralDefault(col: TableColumn): boolean {
     let sql = col.default_sql?.trim() ?? '';
     while (sql.startsWith('(') && sql.endsWith(')')) sql = sql.slice(1, -1).trim();
-    return (
-        /^'(?:[^'\\]|''|\\.)*'$/s.test(sql) || /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(sql)
-    );
+    return /^'(?:[^']|'')*'$/.test(sql) || /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(sql);
 }
 
 /**
