@@ -268,6 +268,23 @@ async fn use_does_not_stay_after_a_query() {
 
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_does_not_stay_when_it_is_not_the_first_statement() {
+    with_fixture(|mut f| async move {
+        for sql in [
+            format!("BEGIN; USE `{}`; COMMIT", f.other),
+            format!("/*!50001 USE `{}` */", f.other),
+        ] {
+            mysql::execute_query(&f.params, &sql, None, 1, None)
+                .await
+                .unwrap_or_else(|error| panic!("`{sql}` failed: {error}"));
+            f.assert_other_database_is_left().await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn use_does_not_stay_after_a_script() {
     with_fixture(|mut f| async move {
         let sql = use_other(&f);

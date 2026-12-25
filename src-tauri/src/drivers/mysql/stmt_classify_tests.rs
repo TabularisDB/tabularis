@@ -1,5 +1,6 @@
 use super::stmt_classify::{
-    find_first_top_level_object_keyword, is_single_statement, is_text_protocol_stmt, is_use_stmt,
+    find_first_top_level_object_keyword, is_single_statement, is_text_protocol_stmt,
+    may_switch_database,
 };
 
 #[test]
@@ -104,7 +105,7 @@ fn is_single_statement_refuses_a_separator_it_cannot_place() {
 }
 
 #[test]
-fn is_use_stmt_reads_the_first_keyword() {
+fn may_switch_database_reads_the_first_keyword() {
     for sql in [
         "USE shop",
         "  use `shop`;",
@@ -113,7 +114,7 @@ fn is_use_stmt_reads_the_first_keyword() {
         "# switch\nUSE shop",
         "/* switch */ USE shop",
     ] {
-        assert!(is_use_stmt(sql), "{sql}");
+        assert!(may_switch_database(sql), "{sql}");
     }
     for sql in [
         "SELECT * FROM t USE INDEX (i)",
@@ -122,6 +123,30 @@ fn is_use_stmt_reads_the_first_keyword() {
         "-- USE shop",
         "",
     ] {
-        assert!(!is_use_stmt(sql), "{sql}");
+        assert!(!may_switch_database(sql), "{sql}");
+    }
+}
+
+#[test]
+fn may_switch_database_finds_a_use_further_in() {
+    for sql in [
+        "BEGIN; USE b; COMMIT",
+        "SELECT 1;use`b`",
+        "/*!50001 USE b */",
+        "/*!50001USE b*/",
+        "/*M!100100 USE b */",
+        "SELECT 1 /*! ; USE b */",
+        // Not a statement, but only the server's sql_mode could tell.
+        "SELECT 'a; USE b'",
+    ] {
+        assert!(may_switch_database(sql), "{sql}");
+    }
+    for sql in [
+        "SELECT * FROM t USE INDEX (i);",
+        "SELECT 'how to use it'",
+        "BEGIN; UPDATE users SET a = 1; COMMIT",
+        "SELECT /*!40001 SQL_NO_CACHE */ * FROM t",
+    ] {
+        assert!(!may_switch_database(sql), "{sql}");
     }
 }
