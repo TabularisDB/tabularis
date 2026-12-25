@@ -89,6 +89,8 @@ const NON_ALIAS_WORDS = new Set([
     'PIVOT',
     'UNPIVOT',
     'SET',
+    // SQLite `NOT INDEXED`.
+    'NOT',
 ]);
 
 export function isName(token: SqlToken | undefined): token is SqlToken {
@@ -127,14 +129,22 @@ export function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): n
     return -1;
 }
 
+/** A word after a table that is a keyword there, such as SQLite `INDEXED BY`. */
+function isSourceKeyword(tokens: readonly SqlToken[], k: number): boolean {
+    const token = tokens[k];
+    if (token.kind !== 'word') return false;
+    return (
+        NON_ALIAS_WORDS.has(token.upper) ||
+        (isWord(token, 'INDEXED') && isWord(tokens[k + 1], 'BY'))
+    );
+}
+
 /** Reads an optional `[AS] alias` at `k`; returns the alias token and the next index. */
 function readAlias(tokens: readonly SqlToken[], k: number): [SqlToken | null, number] {
     const hasAs = isWord(tokens[k], 'AS');
     const candidate = tokens[hasAs ? k + 1 : k];
     if (!isName(candidate)) return [null, k];
-    if (candidate.kind === 'word' && NON_ALIAS_WORDS.has(candidate.upper) && !hasAs) {
-        return [null, k];
-    }
+    if (!hasAs && isSourceKeyword(tokens, k)) return [null, k];
     return [candidate, hasAs ? k + 2 : k + 1];
 }
 
@@ -198,11 +208,20 @@ function readSource(
 
 /**
  * Skips the hints that may follow a table and its alias: MySQL index hints
- * (`USE INDEX (...)`), SQL Server `WITH (NOLOCK)` and `TABLESAMPLE ... (...)`.
+ * (`USE INDEX (...)`), SQL Server `WITH (NOLOCK)`, `TABLESAMPLE ... (...)` and
+ * SQLite `INDEXED BY idx` / `NOT INDEXED`.
  */
 function skipTableHints(tokens: readonly SqlToken[], k: number): number {
     let idx = k;
     for (;;) {
+        if (isWord(tokens[idx], 'INDEXED') && isWord(tokens[idx + 1], 'BY')) {
+            idx += 3;
+            continue;
+        }
+        if (isWord(tokens[idx], 'NOT') && isWord(tokens[idx + 1], 'INDEXED')) {
+            idx += 2;
+            continue;
+        }
         if (
             isWord(tokens[idx], 'USE', 'FORCE', 'IGNORE') &&
             isWord(tokens[idx + 1], 'INDEX', 'KEY')
@@ -290,5 +309,16 @@ export function readFromClause(
         }
     }
     // Either reading of `FINAL` is safe while no qualifier is written.
-    return {sources, partial: partial || (sawFinal && sources.length > 1)};
+    const unsure = (sawFinal && sources.length > 1) || endsAtAlias(tokens, k, depth);
+    return {sources, partial: partial || unsure};
+}
+
+/**
+ * A clause word followed by `,` or a join is an alias (`users prewhere JOIN …`):
+ * the tables after it are not read.
+ */
+function endsAtAlias(tokens: readonly SqlToken[], k: number, depth: number): boolean {
+    const token = tokens[k];
+    if (token?.depth !== depth || !isWord(token)) return false;
+    return isSymbol(tokens[k + 1], ',') || isJoinWord(tokens, k + 1);
 }

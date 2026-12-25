@@ -43,6 +43,28 @@ describe('fromClause', () => {
             });
         });
 
+        it('reads SQLite INDEXED BY and NOT INDEXED as hints, not aliases', () => {
+            const read = sources(
+                'SELECT 1 FROM users INDEXED BY idx JOIN orders NOT INDEXED ON true',
+                'sqlite',
+            );
+            expect(read.partial).toBe(false);
+            expect(read.sources.map(({name, alias}) => [name, alias])).toEqual([
+                ['users', null],
+                ['orders', null],
+            ]);
+        });
+
+        it('marks the clause partial after an alias named like a clause', () => {
+            for (const sql of [
+                'SELECT 1 FROM users prewhere JOIN orders o ON true',
+                'SELECT 1 FROM users offset, orders',
+            ]) {
+                expect(sources(sql, 'sqlite').partial).toBe(true);
+            }
+            expect(sources('SELECT 1 FROM users PREWHERE id = 1').partial).toBe(false);
+        });
+
         it('reads a derived table after JOIN, and a table function, without a table', () => {
             expect(
                 sources(
