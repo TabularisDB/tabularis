@@ -272,15 +272,16 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
                 }
 
                 if (cancelled) return;
-                if (loadedTabs.length > 0) {
-                    // Merge loaded tabs with tabs from other connections
-                    const lastSaved = lastSavedTabsRef.current.get(activeConnectionId) ?? [];
-                    const merge = (all: Tab[]) =>
-                        mergeStoredTabs(
-                            all.filter((t) => t.connectionId === activeConnectionId),
-                            loadedTabs,
-                            lastSaved,
-                        );
+                // Merge loaded tabs with tabs from other connections
+                const lastSaved = lastSavedTabsRef.current.get(activeConnectionId) ?? [];
+                const merge = (all: Tab[]) =>
+                    mergeStoredTabs(
+                        all.filter((t) => t.connectionId === activeConnectionId),
+                        loadedTabs,
+                        lastSaved,
+                    );
+                const ids = merge(tabsRef.current).map((t) => t.id);
+                if (ids.length > 0) {
                     setTabs((prev) =>
                         keepPinnedTabsFirst(
                             [
@@ -291,7 +292,6 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
                         ),
                     );
                     // The stored selection may be a tab that was closed here since.
-                    const ids = merge(tabsRef.current).map((t) => t.id);
                     setActiveTabIds((prev) => ({
                         ...prev,
                         [activeConnectionId]:

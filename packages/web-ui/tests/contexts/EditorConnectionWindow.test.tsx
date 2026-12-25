@@ -338,6 +338,24 @@ describe('tabs of a connection used in another window (main window reconnects)',
         expect(stored('A')).toEqual([NEW]);
     });
 
+    it('keeps a new tab whose save failed after all tabs were closed', async () => {
+        const main = await mainWithBoth();
+        await act(async () => {
+            const {tabs, closeTab} = main.result.current.editor;
+            closeTab(tabs[0].id);
+        });
+        await waitFor(() => expect(stored('A')).toEqual([]));
+        saveFails = true;
+        await act(async () => {
+            main.result.current.editor.addTab({title: 'New', query: NEW}, {forceNew: true});
+        });
+        await disconnect(main, 'A');
+        saveFails = false;
+        await connect(main, 'A');
+        expect(shown(main)).toEqual([NEW]);
+        expect(stored('A')).toEqual([NEW]);
+    });
+
     it('selects a tab that is still open when the stored selection was closed', async () => {
         const main = await mainWithBoth();
         const kept = main.result.current.editor.tabs[0].id;
