@@ -4716,6 +4716,8 @@
     "kindUuid": "UUID",
     "kindDate": "Rentang tanggal",
     "kindDatetime": "Rentang stempel waktu",
+    "kindTime": "Waktu",
+    "kindYear": "Rentang tahun",
     "kindBoolean": "Boolean",
     "kindEnum": "Nilai enum",
     "kindForeignKey": "Sampel kunci asing",
@@ -4737,5 +4739,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "Dikirim ke host Tabularis dan diteruskan ke AWS CLI melalui stdin. Tidak pernah disimpan.",
     "submit": "Autentikasi"
+  },
+  "tenant": {
+    "accessDenied": "Akses ke koneksi atau basis data ini telah dicabut atau tidak diizinkan untuk akun Anda."
   }
 }

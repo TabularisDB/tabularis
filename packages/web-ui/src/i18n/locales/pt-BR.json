@@ -4704,6 +4704,8 @@
     "kindUuid": "UUID",
     "kindDate": "Data",
     "kindDatetime": "Data/hora",
+    "kindTime": "Hora",
+    "kindYear": "Ano",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
     "kindForeignKey": "Chave estrangeira",
@@ -4788,5 +4790,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "Enviado ao host do Tabularis e passado para a AWS CLI via stdin. Nunca armazenado.",
     "submit": "Autenticar"
+  },
+  "tenant": {
+    "accessDenied": "O acesso a esta conexão ou banco de dados foi revogado ou não é permitido para sua conta."
   }
 }
