@@ -2,6 +2,7 @@ import type {DriverCapabilities} from '@/types/plugins';
 import {findTableWildcards} from '@/utils/sqlActions/expandWildcards';
 import {readCteList} from '@/utils/sqlActions/scriptTables';
 import {
+    findClosingParen,
     isSymbol,
     isWord,
     tokenizeScript,
@@ -49,7 +50,8 @@ export interface SqlSmellOptions {
 }
 
 // A string literal (maybe an `E'...'` escape string or a `$tag$` dollar string) that starts with `%`.
-const LEADING_WILDCARD = /^(?:E?['"]|\$\w*\$)%/i;
+// Dollar tags follow the splitter's rule (`DOLLAR_TAG_RE`), Unicode letters included.
+const LEADING_WILDCARD = /^(?:E?['"]|\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)%/iu;
 
 // Clauses that come after `WHERE` in a DELETE or UPDATE; T-SQL `OPTION` only before `(`.
 const AFTER_WHERE = ['RETURNING', 'ORDER', 'LIMIT'];
@@ -119,14 +121,17 @@ function splitBatch({tokens}: TokenizedStatement): TokenizedStatement[] {
 }
 
 /**
- * The script's statements. T-SQL (a dialect with `GO` batches) can omit `;`, so
- * its ranges are cut at statement starts; other dialects use the splitter's
- * ranges as they are, where `merge` or `select` can be a column name.
+ * The script's statements, as the smell rules read them. T-SQL (a dialect with
+ * `GO` batches) can omit `;`, so its ranges are cut at statement starts; other
+ * dialects use the splitter's ranges as they are, where `merge` or `select` can
+ * be a column name.
  */
-function readStatements(
-    script: TokenizedScript,
+export function readSmellStatements(
+    sql: string,
     dialect: DialectInput | SqlSyntax | undefined,
+    capabilities?: DriverCapabilities | null,
 ): TokenizedScript {
+    const script = tokenizeScript(sql, dialect, capabilities);
     if (!optionsFor(normalizeScanDialect(dialect)).goDelimiter) return script;
     return {...script, statements: script.statements.flatMap(splitBatch)};
 }
@@ -144,9 +149,27 @@ function nameKey(token: SqlToken): string | null {
 }
 
 /**
+ * Table names and aliases of a table list in `tokens[from, to)`: the last part
+ * of each dotted name (`public.t` is `t`), skipping `ON` join conditions.
+ */
+function relationNames(tokens: readonly SqlToken[], from: number, to: number): Set<string> {
+    const names = new Set<string>();
+    let inCondition = false;
+    for (let k = from; k < to; k += 1) {
+        const token = tokens[k];
+        if (token.depth !== 0) continue;
+        if (isWord(token, 'ON')) inCondition = true;
+        else if (isWord(token, 'JOIN') || isSymbol(token, ',')) inCondition = false;
+        const key = nameKey(token);
+        if (key && !inCondition && !isSymbol(tokens[k + 1], '.')) names.add(key);
+    }
+    return names;
+}
+
+/**
  * The write's target takes part in the join at `join`, so a join condition
- * limits its rows: the join is in the `UPDATE` table list (MySQL), or a name
- * before the `FROM` / `USING` list comes back in it (`DELETE a FROM a JOIN b`).
+ * limits its rows: the join is in the `UPDATE` table list (MySQL), or a table
+ * or alias before the `FROM` / `USING` list is one of its tables (`DELETE a FROM a JOIN b`).
  * In `UPDATE t ... FROM u JOIN v ON ...` (PostgreSQL) every row of `t` changes.
  */
 function targetJoined(tokens: readonly SqlToken[], main: number, join: number): boolean {
@@ -157,9 +180,9 @@ function targetJoined(tokens: readonly SqlToken[], main: number, join: number): 
         if (tokens[k].depth === 0 && isWord(tokens[k], 'FROM', 'USING')) sources = k;
     }
     if (sources === -1) return true;
-    const targets = new Set(tokens.slice(main + 1, set === -1 ? sources : set).map(nameKey));
-    targets.delete(null);
-    return tokens.slice(sources + 1).some((token) => targets.has(nameKey(token)));
+    const targets = relationNames(tokens, main + 1, set === -1 ? sources : set);
+    const joined = relationNames(tokens, sources + 1, tokens.length);
+    return [...targets].some((name) => joined.has(name));
 }
 
 /** A top-level `ON`, or `USING (...)`, after the `JOIN` at `join`. */
@@ -213,6 +236,23 @@ function findUnfilteredWrite(tokens: readonly SqlToken[]): SmellRange | null {
     };
 }
 
+/** The tokens inside the parentheses opened at `open`, as a statement of their own (depth 0). */
+function innerTokens(tokens: readonly SqlToken[], open: number): SqlToken[] {
+    return tokens
+        .slice(open + 1, findClosingParen(tokens, open))
+        .map((token) => ({...token, depth: token.depth - tokens[open].depth - 1}));
+}
+
+/** Unfiltered writes of a statement, and of the CTE bodies that write (`WITH d AS (DELETE ...)`). */
+function findUnfilteredWrites(tokens: readonly SqlToken[]): SmellRange[] {
+    let k = 0;
+    while (isSymbol(tokens[k], '(')) k += 1;
+    const bodies = isWord(tokens[k], 'WITH') ? readCteList(tokens, k).bodies : [];
+    return [tokens, ...bodies.map((open) => innerTokens(tokens, open))].flatMap(
+        (statement) => findUnfilteredWrite(statement) ?? [],
+    );
+}
+
 /** The string after the `LIKE` at `k`, from its `N` prefix (T-SQL) when it has one. */
 function readLikePattern(tokens: readonly SqlToken[], k: number): TextRange | null {
     const next = tokens[k + 1];
@@ -259,13 +299,12 @@ export function analyzeSqlSmells(
     options: SqlSmellOptions = {},
 ): SqlSmell[] {
     if (!sql.trim()) return [];
-    const script = readStatements(tokenizeScript(sql, dialect, options.capabilities), dialect);
+    const script = readSmellStatements(sql, dialect, options.capabilities);
     const statements = script.statements.map(({tokens}) => tokens);
     const found: Record<SqlSmellRule, () => SmellRange[]> = {
         selectStar: () => findTableWildcards(sql, dialect, script, isQuery),
         missingSemicolon: () => findMissingSemicolonSmells(sql, dialect, script),
-        deleteUpdateWithoutWhere: () =>
-            statements.flatMap((tokens) => findUnfilteredWrite(tokens) ?? []),
+        deleteUpdateWithoutWhere: () => statements.flatMap(findUnfilteredWrites),
         leadingWildcard: () => statements.flatMap(findLeadingWildcards),
     };
     const disabled = new Set(options.disabledRules ?? []);

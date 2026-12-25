@@ -342,6 +342,19 @@ describe('analyzeSqlSmells', () => {
             }
         });
 
+        it('marks a write in a CTE body by its own WHERE, not the outer one (postgres)', () => {
+            const sql = 'WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id = 1';
+            const smells = analyzeSqlSmells(sql, 'postgres', {
+                disabledRules: ['missingSemicolon'],
+            }).filter((smell) => smell.rule === 'deleteUpdateWithoutWhere');
+            expect(smells.map((smell) => sql.slice(smell.start, smell.end))).toEqual(['DELETE']);
+            expect(sql.slice(0, smells[0].insertAt)).toBe('WITH d AS (DELETE FROM t');
+            const update = 'WITH u AS (UPDATE t SET a = 1 RETURNING id) SELECT id FROM u';
+            expect(marked(update, 'deleteUpdateWithoutWhere', 'postgres')).toEqual(['UPDATE']);
+            const filtered = 'WITH d AS (DELETE FROM t WHERE a = 1 RETURNING *) SELECT * FROM d';
+            expect(marked(filtered, 'deleteUpdateWithoutWhere', 'postgres')).toEqual([]);
+        });
+
         it('marks writes whose join leaves the target out: it still changes every row', () => {
             const crossed = [
                 ['UPDATE t SET a = 1 FROM u JOIN v ON u.id = v.id', 'postgres'],
@@ -349,6 +362,12 @@ describe('analyzeSqlSmells', () => {
                 ['UPDATE t SET a = 1 FROM u JOIN v ON u.id = v.id', 'mssql'],
                 ['DELETE FROM t USING u JOIN v ON u.id = v.id', 'postgres'],
                 ['DELETE FROM t USING u JOIN v USING (id)', 'postgres'],
+                // The schema and a column named like the target are not the target.
+                [
+                    'UPDATE public.t SET a = 1 FROM public.u JOIN public.v ON u.id = v.id',
+                    'postgres',
+                ],
+                ['UPDATE t SET a = 1 FROM u JOIN v ON u.t = v.t', 'postgres'],
             ];
             for (const [sql, dialect] of crossed) {
                 expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toHaveLength(1);
@@ -357,6 +376,7 @@ describe('analyzeSqlSmells', () => {
                 ['DELETE FROM t USING t JOIN u ON u.id = t.id', 'mysql'],
                 ['DELETE FROM t FROM t JOIN u ON u.id = t.id', 'mssql'],
                 ['UPDATE "T" SET a = 1 FROM "T" JOIN u ON u.id = "T".id', 'mssql'],
+                ['UPDATE dbo.t SET a = 1 FROM dbo.t JOIN u ON u.id = t.id', 'mssql'],
             ];
             for (const [sql, dialect] of joined) {
                 expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
@@ -558,6 +578,10 @@ describe('analyzeSqlSmells', () => {
             expect(marked(plain, 'leadingWildcard', 'postgres')).toEqual(['$$%x$$']);
             const tagged = 'SELECT a FROM t WHERE a LIKE $tag$%x$tag$';
             expect(marked(tagged, 'leadingWildcard', 'postgres')).toEqual(['$tag$%x$tag$']);
+            const unicode = 'SELECT a FROM t WHERE a LIKE $función$%x$función$';
+            expect(marked(unicode, 'leadingWildcard', 'postgres')).toEqual([
+                '$función$%x$función$',
+            ]);
             expect(
                 marked('SELECT a FROM t WHERE a LIKE $$x%$$', 'leadingWildcard', 'postgres'),
             ).toEqual([]);

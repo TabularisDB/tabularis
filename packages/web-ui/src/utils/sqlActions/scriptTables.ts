@@ -39,19 +39,24 @@ function skipSearchCycle(tokens: readonly SqlToken[], k: number): number {
     return idx;
 }
 
-/** The name tokens of the CTE list of the `WITH` at `withIdx`, and the index after the list. */
+/**
+ * The CTE list of the `WITH` at `withIdx`: its name tokens, the index of the
+ * `(` that opens each body, and the index after the list.
+ */
 export function readCteList(
     tokens: readonly SqlToken[],
     withIdx: number,
-): {names: SqlToken[]; end: number} {
+): {names: SqlToken[]; bodies: number[]; end: number} {
     const names: SqlToken[] = [];
+    const bodies: number[] = [];
     let k = isWord(tokens[withIdx + 1], 'RECURSIVE') ? withIdx + 2 : withIdx + 1;
     for (;;) {
         const body = findCteBody(tokens, k + 1);
-        if (!isNameToken(tokens[k]) || body === -1) return {names, end: k};
+        if (!isNameToken(tokens[k]) || body === -1) return {names, bodies, end: k};
         names.push(tokens[k]);
+        bodies.push(body);
         k = skipSearchCycle(tokens, findClosingParen(tokens, body) + 1);
-        if (!isSymbol(tokens[k], ',')) return {names, end: k};
+        if (!isSymbol(tokens[k], ',')) return {names, bodies, end: k};
         k += 1;
     }
 }
