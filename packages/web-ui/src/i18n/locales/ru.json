@@ -4614,6 +4614,8 @@
     "kindUuid": "UUID",
     "kindDate": "Дата (диапазон)",
     "kindDatetime": "Дата и время",
+    "kindTime": "Время",
+    "kindYear": "Год (диапазон)",
     "kindBoolean": "Логический (Bool)",
     "kindEnum": "Enum-значения",
     "kindForeignKey": "Выборка по внешнему ключу",

@@ -4700,6 +4700,8 @@
     "kindUuid": "UUID",
     "kindDate": "Fecha",
     "kindDatetime": "Fecha y hora",
+    "kindTime": "Hora",
+    "kindYear": "Año",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
     "kindForeignKey": "Clave foránea",

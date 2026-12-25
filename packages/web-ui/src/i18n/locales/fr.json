@@ -4699,6 +4699,8 @@
     "kindUuid": "UUID",
     "kindDate": "Date",
     "kindDatetime": "Horodatage",
+    "kindTime": "Heure",
+    "kindYear": "Année",
     "kindBoolean": "Booléen",
     "kindEnum": "Enum",
     "kindForeignKey": "Clé étrangère",

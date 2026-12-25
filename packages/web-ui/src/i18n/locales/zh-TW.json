@@ -4678,6 +4678,8 @@
     "kindUuid": "UUID",
     "kindDate": "日期",
     "kindDatetime": "時間戳記",
+    "kindTime": "時間",
+    "kindYear": "年份",
     "kindBoolean": "布林值",
     "kindEnum": "列舉",
     "kindForeignKey": "外來鍵",

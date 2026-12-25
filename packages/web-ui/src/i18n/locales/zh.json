@@ -4493,6 +4493,8 @@
     "kindUuid": "UUID",
     "kindDate": "日期",
     "kindDatetime": "时间戳",
+    "kindTime": "时间",
+    "kindYear": "年份",
     "kindBoolean": "布尔值",
     "kindEnum": "枚举",
     "kindForeignKey": "外键",
