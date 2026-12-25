@@ -97,6 +97,87 @@ pub async fn validate_query(
     )
 }
 
+/// Editor queries may change Trino properties scoped to their own query
+/// session. Do not classify these as reads: the read-only execution,
+/// export, and MCP policies must not inherit this exception.
+pub(super) async fn validate_session_query(
+    driver: &dyn DatabaseDriver,
+    params: &ConnectionParams,
+    query: &str,
+    has_session: bool,
+) -> Result<(), String> {
+    let manifest = driver.manifest();
+    if has_session
+        && !params.read_only
+        && manifest.id == "trino"
+        && manifest.capabilities.readonly
+        && is_trino_session_statement(query)
+    {
+        return Ok(());
+    }
+    validate_query(driver, params, query).await
+}
+
+/// Accept only one SET/RESET SESSION, with a simple property name and a
+/// literal value. In particular, do not admit expressions/subqueries or a
+/// second statement, and use Trino's doubled-quote escaping (no backslashes).
+fn is_trino_session_statement(query: &str) -> bool {
+    let query = query.trim();
+    let query = query.strip_suffix(';').unwrap_or(query).trim_end();
+    let Some((verb, rest)) = query.split_once(|c: char| c.is_ascii_whitespace()) else {
+        return false;
+    };
+    let Some((session, args)) = rest
+        .trim_start()
+        .split_once(|c: char| c.is_ascii_whitespace())
+    else {
+        return false;
+    };
+    if !session.eq_ignore_ascii_case("SESSION") {
+        return false;
+    }
+    let valid_name = |name: &str| {
+        let mut parts = name.trim().split('.');
+        let valid_part = |part: &str| {
+            let mut bytes = part.bytes();
+            bytes
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        };
+        parts.next().is_some_and(valid_part)
+            && parts.next().map_or(true, valid_part)
+            && parts.next().is_none()
+    };
+    if verb.eq_ignore_ascii_case("RESET") {
+        return valid_name(args);
+    }
+    if !verb.eq_ignore_ascii_case("SET") {
+        return false;
+    }
+    let Some((name, value)) = args.split_once('=') else {
+        return false;
+    };
+    let value = value.trim();
+    if !valid_name(name) {
+        return false;
+    }
+    if let Some(inner) = value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        // The string must end at the last quote; any earlier quote must be doubled.
+        let mut rest = inner;
+        while let Some((_, after_quote)) = rest.split_once('\'') {
+            let Some(after_pair) = after_quote.strip_prefix('\'') else {
+                return false;
+            };
+            rest = after_pair;
+        }
+        return true;
+    }
+    value.eq_ignore_ascii_case("true")
+        || value.eq_ignore_ascii_case("false")
+        || value.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
 /// Classification is only a preflight: the driver must also reject side
 /// effects hidden in reads (for example a SELECT calling a write function).
 pub async fn execute_query(
