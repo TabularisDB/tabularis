@@ -15,6 +15,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::net::IpAddr;
 use std::panic::AssertUnwindSafe;
+use std::time::Duration;
+use tabularis_lib::commands::TransactionalCancelSignal;
 use tabularis_lib::drivers::driver_trait::QuerySession;
 use tabularis_lib::drivers::mysql::{self, tab_session};
 use tabularis_lib::models::{ConnectionParams, DatabaseSelection};
@@ -37,6 +39,31 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// How many of the server's connections have `database` selected.
+    async fn connections_on(&mut self, database: &str) -> i64 {
+        let sql =
+            format!("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE DB = '{database}'");
+        self.observer
+            .fetch_one(sqlx::raw_sql(&sql))
+            .await
+            .expect("read the process list")
+            .try_get(0)
+            .expect("a count")
+    }
+
+    /// No connection stays on the other database. A closed one takes a
+    /// moment to leave the process list.
+    async fn assert_other_database_is_left(&mut self) {
+        let other = self.other.clone();
+        for _ in 0..40 {
+            if self.connections_on(&other).await == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("a pooled connection is still on the other database");
+    }
+
     async fn rows(&mut self, database: &str) -> Vec<String> {
         let sql = format!("SELECT CONCAT(id, ':', name) FROM `{database}`.items ORDER BY id");
         self.observer
@@ -218,6 +245,90 @@ async fn grid_writes_after_use_change_the_connection_s_database() {
 
         assert_eq!(f.rows(&f.own.clone()).await, rows_after_grid_writes());
         assert_eq!(f.rows(&f.other.clone()).await, seeded_rows());
+    })
+    .await;
+}
+
+fn use_other(f: &Fixture) -> Vec<String> {
+    vec![format!("/* switch */ use `{}`", f.other)]
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_does_not_stay_after_a_query() {
+    with_fixture(|mut f| async move {
+        let sql = use_other(&f);
+        mysql::execute_query(&f.params, &sql[0], None, 1, None)
+            .await
+            .expect("execute_query");
+        f.assert_other_database_is_left().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_does_not_stay_after_a_script() {
+    with_fixture(|mut f| async move {
+        let sql = use_other(&f);
+        mysql::execute_batch(&f.params, &sql, None, 1, None, None)
+            .await
+            .expect("execute_batch");
+        f.assert_other_database_is_left().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_does_not_stay_after_a_transaction() {
+    with_fixture(|mut f| async move {
+        let sql = use_other(&f);
+        mysql::execute_in_transaction(&f.params, &sql, None)
+            .await
+            .expect("execute_in_transaction");
+        f.assert_other_database_is_left().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_does_not_stay_after_a_transactional_batch() {
+    with_fixture(|mut f| async move {
+        let sql = use_other(&f);
+        let cancel = TransactionalCancelSignal::new();
+        mysql::execute_transactional_batch(&f.params, &sql, None, &cancel, None)
+            .await
+            .expect("execute_transactional_batch");
+        f.assert_other_database_is_left().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_does_not_stay_after_an_editor_tab_run() {
+    with_fixture(|mut f| async move {
+        let sql = use_other(&f);
+        editor(&f.params, &sql[0], auto("use-run")).await;
+        f.assert_other_database_is_left().await;
+    })
+    .await;
+}
+
+/// A connection for all databases has none selected until the user picks one.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn use_does_not_stay_on_a_connection_without_a_database() {
+    with_fixture(|mut f| async move {
+        let mut params = f.params.clone();
+        params.database = DatabaseSelection::Single(String::new());
+
+        let sql = use_other(&f);
+        editor(&params, &sql[0], auto("use-none")).await;
+        f.assert_other_database_is_left().await;
+        close_pool(&params).await;
     })
     .await;
 }
