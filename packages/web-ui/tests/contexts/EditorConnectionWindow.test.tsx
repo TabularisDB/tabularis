@@ -3,8 +3,12 @@ import {renderHook, waitFor, act} from '@testing-library/react';
 import React from 'react';
 import {DatabaseProvider} from '@/contexts/DatabaseProvider';
 import {EditorProvider} from '@/contexts/EditorProvider';
-import {TransactionGuardContext} from '@/contexts/TransactionGuardContext';
+import {
+    TransactionGuardContext,
+    type TransactionGuardContextType,
+} from '@/contexts/TransactionGuardContext';
 import {PlatformCapabilitiesContext} from '@/contexts/PlatformCapabilitiesContext';
+import type {PlatformCapabilities} from '@/platform/capabilities';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useEditor} from '@/hooks/useEditor';
 import {useOpenConnectionInNewWindow} from '@/hooks/useOpenConnectionInNewWindow';
@@ -31,7 +35,16 @@ const manifest = {
     capabilities: {schemas: false, views: false, routines: false, identifier_quote: '`'},
 };
 
-async function backend(command: string, args: any): Promise<any> {
+interface SavedPreferences {
+    tabs: {query: string}[];
+}
+interface BackendArgs {
+    connectionId: string;
+    sessionId: string;
+    preferences: SavedPreferences;
+}
+
+async function backend(command: string, args: BackendArgs): Promise<unknown> {
     switch (command) {
         case 'get_connections':
             return connections;
@@ -52,7 +65,7 @@ async function backend(command: string, args: any): Promise<any> {
             disk.set(args.connectionId, JSON.stringify(args.preferences));
             saves.push({
                 connectionId: args.connectionId,
-                queries: args.preferences.tabs.map((t: any) => t.query),
+                queries: args.preferences.tabs.map((t) => t.query),
             });
             return null;
         case 'release_query_session':
@@ -79,7 +92,7 @@ vi.mock('@tauri-apps/api/event', () => ({listen: vi.fn(() => Promise.resolve(() 
 vi.mock('@/utils/autocomplete', () => ({clearAutocompleteCache: vi.fn()}));
 vi.mock('@/hooks/useTabularisClient', () => {
     const client = {
-        call: (command: string, request: unknown) => backend(command, request),
+        call: (command: string, request: BackendArgs) => backend(command, request),
         subscribe: vi.fn(() => Promise.resolve(() => {})),
     };
     return {useTabularisClient: () => client};
@@ -89,13 +102,21 @@ vi.mock('@/hooks/useSettings', () => {
     return {useSettings: () => value};
 });
 
-const platform = {openConnectionRoute: vi.fn(async () => {}), closeRoute: vi.fn(async () => {})};
-const guard = {guardTabs: (_tabs: unknown, run: () => void) => run()};
+const platform = {
+    openConnectionRoute: vi.fn(async () => {}),
+    closeRoute: vi.fn(async () => {}),
+} as unknown as PlatformCapabilities;
+// What the guard does with a close: run it at once, unless a test holds it back.
+let onGuarded = (run: () => void) => run();
+const guard: TransactionGuardContextType = {
+    guardTabs: (_tabs, run) => onGuarded(run),
+    guardConnection: (_id, run) => run(),
+};
 
 const appWindow = () => {
     const wrapper = ({children}: {children: React.ReactNode}) => (
-        <PlatformCapabilitiesContext.Provider value={platform as any}>
-            <TransactionGuardContext.Provider value={guard as any}>
+        <PlatformCapabilitiesContext.Provider value={platform}>
+            <TransactionGuardContext.Provider value={guard}>
                 <DatabaseProvider>
                     <EditorProvider>{children}</EditorProvider>
                 </DatabaseProvider>
@@ -113,8 +134,10 @@ const appWindow = () => {
 };
 type Win = ReturnType<typeof appWindow>;
 
-const stored = (id: string): string[] =>
-    JSON.parse(disk.get(id) ?? '{"tabs":[]}').tabs.map((t: any) => t.query);
+const stored = (id: string): string[] => {
+    const preferences: SavedPreferences = JSON.parse(disk.get(id) ?? '{"tabs":[]}');
+    return preferences.tabs.map((t) => t.query);
+};
 
 async function connect(win: Win, id: string) {
     await act(async () => {
@@ -170,6 +193,7 @@ beforeEach(() => {
     released = [];
     loadFails = false;
     saveFails = false;
+    onGuarded = (run) => run();
     localStorage.clear();
 });
 
@@ -327,7 +351,7 @@ describe('tabs of a connection used in another window (main window reconnects)',
         const {tabs, closeTab} = main.result.current.editor;
         // The close waits for the transaction guard while the user switches away.
         let proceed = () => {};
-        guard.guardTabs = (_tabs, run) => {
+        onGuarded = (run) => {
             proceed = run;
         };
         await act(async () => closeTab(tabs[1].id));
@@ -335,7 +359,6 @@ describe('tabs of a connection used in another window (main window reconnects)',
             main.result.current.db.switchConnection('B');
         });
         await act(async () => proceed());
-        guard.guardTabs = (_tabs, run) => run();
         await disconnect(main, 'A');
         await connect(main, 'A');
         expect(shown(main)).toEqual([OLD]);
