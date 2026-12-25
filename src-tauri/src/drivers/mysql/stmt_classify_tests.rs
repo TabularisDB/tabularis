@@ -1,5 +1,5 @@
 use super::stmt_classify::{
-    find_first_top_level_object_keyword, is_single_statement, is_text_protocol_stmt,
+    find_first_top_level_object_keyword, is_single_statement, is_text_protocol_stmt, is_use_stmt,
 };
 
 #[test]
@@ -100,5 +100,28 @@ fn is_single_statement_refuses_a_separator_it_cannot_place() {
         "SELECT `a;b` FROM t",
     ] {
         assert!(!is_single_statement(sql), "{sql}");
+    }
+}
+
+#[test]
+fn is_use_stmt_reads_the_first_keyword() {
+    for sql in [
+        "USE shop",
+        "  use `shop`;",
+        "Use`shop`",
+        "-- switch\nUSE shop",
+        "# switch\nUSE shop",
+        "/* switch */ USE shop",
+    ] {
+        assert!(is_use_stmt(sql), "{sql}");
+    }
+    for sql in [
+        "SELECT * FROM t USE INDEX (i)",
+        "USER",
+        "UPDATE users SET a = 1",
+        "-- USE shop",
+        "",
+    ] {
+        assert!(!is_use_stmt(sql), "{sql}");
     }
 }

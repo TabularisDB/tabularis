@@ -220,6 +220,13 @@ fn token_matches(tok: &str, kw: &str) -> bool {
     }
 }
 
+/// Whether `query` changes the connection's current database.
+pub(super) fn is_use_stmt(query: &str) -> bool {
+    let head = crate::drivers::common::strip_leading_sql_comments_for(query, *HASH_COMMENTS)
+        .to_uppercase();
+    starts_with_keywords(&head, &["USE"])
+}
+
 /// Whether `query` has to bypass the prepared-statement protocol, which
 /// rejects it with server error 1295: transaction control, table locks, and
 /// the DDL of stored programs (procedures, functions, triggers and events).
