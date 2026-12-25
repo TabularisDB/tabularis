@@ -265,6 +265,26 @@ describe('testRowGenerator', () => {
             expect(new Set(narrowedRows.map((row) => row.y))).toEqual(new Set([1999]));
         });
 
+        it('generates year-month values for PostgreSQL year/month intervals', () => {
+            const valuesFor = (fullType: string) =>
+                generateTestRows({
+                    columns: [suggestColumnGenerator(column('interval', fullType))],
+                    rowCount: 50,
+                    seed: 5,
+                }).map((row) => row.c);
+
+            for (const fullType of ['interval year to month', 'interval month', 'interval year']) {
+                for (const value of valuesFor(fullType)) {
+                    expect(value).toMatch(/^\d+ years ([1-9]|1[01]) months$/);
+                }
+            }
+            for (const fullType of ['interval', 'interval day to second', 'interval(3)']) {
+                for (const value of valuesFor(fullType)) {
+                    expect(value).toMatch(/^\d\d:\d\d:\d\d$/);
+                }
+            }
+        });
+
         it('keeps years inside the MySQL YEAR range 1901-2155', () => {
             const year = suggestColumnGenerator(column('year'));
             const yearsFor = (dateMin: string, dateMax: string) =>

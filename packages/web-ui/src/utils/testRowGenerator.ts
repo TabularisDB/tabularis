@@ -183,7 +183,7 @@ export function parseEnumValues(typeString: string): string[] {
     return values;
 }
 
-/** TIME / TIMETZ, plus INTERVAL: both take 'HH:MM:SS', and INTERVAL must not match "int". */
+/** TIME / TIMETZ, plus INTERVAL: most take 'HH:MM:SS', and INTERVAL must not match "int". */
 function isTimeOfDayType(baseType: string): boolean {
     return (
         baseType === 'time' ||
@@ -476,6 +476,16 @@ function formatTimeOfDay(totalSeconds: number): string {
     return [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':');
 }
 
+/** PostgreSQL INTERVAL YEAR / MONTH / YEAR TO MONTH drops any time of day, so it needs years and months. */
+function isYearMonthInterval(dataType: string): boolean {
+    return /^interval\s+(year|month)\b/i.test(dataType);
+}
+
+/** 'N years M months', never zero even when only the year field is kept. */
+function randomYearMonthInterval(rng: () => number): string {
+    return `${randomInt(rng, 1, 9)} years ${randomInt(rng, 1, 11)} months`;
+}
+
 function generateValueForColumn(
     col: ColumnGeneratorConfig,
     rowIndex: number,
@@ -538,6 +548,7 @@ function generateValueForColumn(
         case 'datetime':
             return new Date(randomDateMs(col, rng)).toISOString().slice(0, 19).replace('T', ' ');
         case 'time':
+            if (isYearMonthInterval(col.dataType)) return randomYearMonthInterval(rng);
             return formatTimeOfDay(randomInt(rng, 0, SECONDS_PER_DAY - 1));
         case 'year':
             return randomMysqlYear(col, rng);
