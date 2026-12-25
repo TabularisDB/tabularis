@@ -23,15 +23,19 @@ export function generateTabId(): string {
 export async function loadEditorPreferences(
     client: TypedCommandCaller,
     connectionId: string | null,
+    /** Called when the read failed or nothing has been saved for the connection. */
+    onNothingRead?: () => void,
 ): Promise<{tabs: Tab[]; activeTabId: string | null}> {
     if (!connectionId) return {tabs: [], activeTabId: null};
 
     try {
         const prefs = await client.call('load_editor_preferences', {connectionId});
+        if (!prefs) onNothingRead?.();
         const tabs = (prefs?.tabs || []).map(restoreTabFromStorage);
         return {tabs, activeTabId: prefs?.active_tab_id || null};
     } catch (e) {
         console.error('Failed to load editor preferences', e);
+        onNothingRead?.();
         return {tabs: [], activeTabId: null};
     }
 }
