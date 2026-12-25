@@ -15,6 +15,7 @@ use crate::application::read_only::WRITE_BLOCKED;
 use crate::drivers::driver_trait::SqlDialect;
 use crate::models::DatabaseSelection;
 use crate::plugins::driver::{test_driver_with_manifest, test_manifest};
+use crate::{ai_approval, heartbeat};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

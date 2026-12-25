@@ -22,6 +22,8 @@ mod cancel_tests;
 #[cfg(test)]
 mod column_comment_tests;
 #[cfg(test)]
+mod row_count_tests;
+#[cfg(test)]
 mod stmt_classify_tests;
 
 #[cfg(test)]
@@ -2037,9 +2039,15 @@ async fn begin_read_only(
     Ok(run)
 }
 
+/// Rolls back without chaining, so `completion_type` CHAIN can't hand the pool
+/// a connection still inside a read-only transaction.
 async fn end_read_only(mut run: cancel::InFlight) {
     use sqlx::Executor as _;
-    match run.conn().execute(sqlx::raw_sql("ROLLBACK")).await {
+    match run
+        .conn()
+        .execute(sqlx::raw_sql(tab_session::ROLLBACK))
+        .await
+    {
         Ok(_) => run.release(),
         Err(e) => log::warn!("MySQL: ROLLBACK after a read-only query failed: {e}"),
     }

@@ -132,6 +132,8 @@ fn only_sidecars_of_dead_processes_on_this_host_are_orphaned() {
 
 /// A cached relay without a listener, for the cache rules.
 fn cache(key: &str, owners: &[&str]) -> Arc<AtomicBool> {
+    // ensure_relay would otherwise start the real orphan sweep (`docker ps`).
+    ORPHAN_SWEEP.call_once(|| {});
     let stopped = Arc::new(AtomicBool::new(false));
     relays().lock().unwrap().insert(
         key.to_string(),
@@ -141,6 +143,8 @@ fn cache(key: &str, owners: &[&str]) -> Arc<AtomicBool> {
                 stopped: Arc::clone(&stopped),
             },
             owners: owners.iter().map(|o| o.to_string()).collect(),
+            leases: 0,
+            released: false,
         },
     );
     stopped
@@ -171,6 +175,47 @@ fn disconnecting_retires_only_relays_it_was_the_last_user_of() {
     assert!(relays.contains_key("tbx-release-shared"));
     assert!(!relays.contains_key("tbx-release-own"));
     assert!(relays.contains_key("tbx-release-test"));
+}
+
+#[test]
+fn a_disconnect_leaves_the_relay_to_a_connection_test_using_it() {
+    let target = named("tbx-lease-db");
+    let key = format!("{}|Exec", target.cache_key());
+    let stopped = cache(&key, &["tbx-lease-saved"]);
+    // A connection test reuses the saved connection's relay.
+    let lease = ensure_relay(&target, RelayMode::Exec, None).unwrap();
+    release_relays("tbx-lease-saved");
+    assert!(!stopped.load(Ordering::SeqCst), "stopped under the test");
+    assert!(relays().lock().unwrap().contains_key(&key));
+    drop(lease);
+    assert!(stopped.load(Ordering::SeqCst), "outlived its last user");
+    assert!(!relays().lock().unwrap().contains_key(&key));
+}
+
+#[test]
+fn returning_a_lease_stops_no_relay_a_saved_connection_still_uses() {
+    let owned = named("tbx-lease-owned");
+    let owned_stopped = cache(&format!("{}|Exec", owned.cache_key()), &["tbx-lease-a"]);
+    drop(ensure_relay(&owned, RelayMode::Exec, None).unwrap());
+    assert!(!owned_stopped.load(Ordering::SeqCst));
+
+    // One only connection tests used lives until shutdown, as before.
+    let test_only = named("tbx-lease-test-only");
+    let test_only_stopped = cache(&format!("{}|Exec", test_only.cache_key()), &[]);
+    drop(ensure_relay(&test_only, RelayMode::Exec, None).unwrap());
+    assert!(!test_only_stopped.load(Ordering::SeqCst));
+
+    // Disconnected during a test, then connected again before it ended.
+    let reconnected = named("tbx-lease-reconnected");
+    let reconnected_stopped = cache(
+        &format!("{}|Exec", reconnected.cache_key()),
+        &["tbx-lease-b"],
+    );
+    let lease = ensure_relay(&reconnected, RelayMode::Exec, None).unwrap();
+    release_relays("tbx-lease-b");
+    ensure_relay(&reconnected, RelayMode::Exec, Some("tbx-lease-b")).unwrap();
+    drop(lease);
+    assert!(!reconnected_stopped.load(Ordering::SeqCst));
 }
 
 #[test]

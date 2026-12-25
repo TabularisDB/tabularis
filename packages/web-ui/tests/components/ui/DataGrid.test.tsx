@@ -6047,3 +6047,49 @@ describe('DataGrid transposed layout (#561)', () => {
         expect(transposedText).toBe(await copyAll(false));
     });
 });
+
+describe('DataGrid foreign keys of a result without a table (#1946)', () => {
+    const fk = {
+        name: 'orders_user_fk',
+        column_name: 'user_id',
+        ref_table: 'users',
+        ref_column: 'id',
+    };
+
+    it("offers each column's own foreign key and navigates with its value", async () => {
+        const onForeignKeyNavigate = vi.fn();
+        const {container} = render(
+            <DataGrid
+                columns={['buyer', 'name']}
+                data={[[2, 'Bob']]}
+                readonly
+                columnForeignKeys={new Map([['buyer', fk]])}
+                onForeignKeyNavigate={onForeignKeyNavigate}
+            />,
+        );
+        fireEvent.contextMenu(container.querySelector('td[data-col-index="0"]')!);
+        fireEvent.click(await screen.findByText('dataGrid.openReferenced'));
+        expect(onForeignKeyNavigate).toHaveBeenCalledWith(fk, 2);
+
+        fireEvent.contextMenu(container.querySelector('td[data-col-index="1"]')!);
+        await screen.findByText('dataGrid.copyColumnValues');
+        expect(screen.queryByText('dataGrid.openReferenced')).toBeNull();
+    });
+
+    it('keeps a table result on its own foreign keys', async () => {
+        const {container} = render(
+            <DataGrid
+                columns={['buyer']}
+                data={[[2]]}
+                tableName="orders"
+                readonly
+                foreignKeys={[]}
+                columnForeignKeys={new Map([['buyer', fk]])}
+                onForeignKeyNavigate={vi.fn()}
+            />,
+        );
+        fireEvent.contextMenu(container.querySelector('td[data-col-index="0"]')!);
+        await screen.findByText('dataGrid.copyColumnValues');
+        expect(screen.queryByText('dataGrid.openReferenced')).toBeNull();
+    });
+});
