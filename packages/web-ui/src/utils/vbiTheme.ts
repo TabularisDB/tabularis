@@ -68,6 +68,19 @@ function withAlpha(hexColor: string, alpha: number): string {
     return hexColor;
 }
 
+function hashThemeSignature(parts: readonly string[]): string {
+    let hash = 0x811c9dc5;
+    for (const part of parts) {
+        for (let i = 0; i < part.length; i++) {
+            hash ^= part.charCodeAt(i);
+            hash = Math.imul(hash, 0x01000193);
+        }
+        hash ^= 0x1f;
+        hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(36);
+}
+
 /**
  * Registers a VSeed custom theme synced to Tabularis's active theme tokens and
  * categorical chart palette, returning its registered theme key.
@@ -76,7 +89,29 @@ export function registerTabularisVseedTheme(theme: Theme, palette: ChartPalette)
     const {colors} = theme;
     const mode = resolveTabularisThemeMode(theme);
     const isLight = mode === 'light';
-    const themeKey = `tabularis-${theme.id}-${mode}`;
+    const colorScheme = palette.categorical.length > 0 ? palette.categorical : palette.series;
+    const baseThemeKey = `tabularis-${theme.id}-${mode}`;
+    // Preset themes are read-only; custom themes include a deterministic color signature
+    // so live edits in the Theme Editor immediately repaint Canvas charts and pivot tables.
+    const themeKey = theme.isPreset
+        ? baseThemeKey
+        : `${baseThemeKey}-${hashThemeSignature([
+              colors.bg.base,
+              colors.border.default,
+              colors.border.strong,
+              colors.text.primary,
+              colors.text.secondary,
+              colors.surface.secondary,
+              colors.surface.tertiary,
+              colors.surface.hover,
+              colors.accent.primary,
+              colors.accent.success,
+              colors.accent.error,
+              palette.tick,
+              palette.axis,
+              palette.grid,
+              ...colorScheme,
+          ])}`;
 
     registerCustomTheme(themeKey, ({lightTheme, darkTheme}): CustomThemeConfig => {
         const base = isLight ? lightTheme : darkTheme;
@@ -104,8 +139,6 @@ export function registerTabularisVseedTheme(theme: Theme, palette: ChartPalette)
 
         nextConfig.table = tableTheme;
         nextConfig.pivotTable = tableTheme;
-
-        const colorScheme = palette.categorical.length > 0 ? palette.categorical : palette.series;
 
         for (const [chartKey, chartCfg] of Object.entries(baseConfig)) {
             if (chartKey === 'table' || chartKey === 'pivotTable') continue;

@@ -312,7 +312,7 @@ describe('ResultPivot', () => {
         expect(onShowGrid).toHaveBeenCalledTimes(1);
     });
 
-    it('switches cleanly between Grid and Pivot in ResultEntryContent without altering grid state', async () => {
+    it('switches cleanly between Grid and Pivot in ResultEntryContent and preserves pivot state', async () => {
         const entry: QueryResultEntry = {
             id: 'entry-pivot-1',
             queryIndex: 0,
@@ -346,7 +346,107 @@ describe('ResultPivot', () => {
         });
         expect(screen.queryByTestId('mock-data-grid')).not.toBeInTheDocument();
 
+        // Mutate chart type inside Pivot, switch back to Grid, then return to Pivot
+        fireEvent.click(screen.getByRole('button', {name: 'switch-to-column'}));
+        expect(capturedBuilder!.chartType.getChartType()).toBe('column');
+
         fireEvent.click(screen.getByRole('button', {name: 'editor.resultChart.viewGrid'}));
         expect(screen.getByTestId('mock-data-grid')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.viewPivot'}));
+        const restoredEditor = await screen.findByTestId('mock-vbi-chart-editor');
+        expect(restoredEditor).toHaveAttribute('data-chart-type', 'column');
+    });
+
+    it('keeps Pivot snapshots and view choices isolated across multi-result entries', async () => {
+        const resultA: QueryResult = {
+            columns: ['region', 'month', 'sales'],
+            rows: [['North', '2026-01', 120]],
+            affected_rows: 0,
+        };
+        const resultB: QueryResult = {
+            columns: ['team', 'quarter', 'revenue'],
+            rows: [['Core', 'Q1', 500]],
+            affected_rows: 0,
+        };
+        const makeEntry = (id: string, result: QueryResult): QueryResultEntry => ({
+            id,
+            queryIndex: 0,
+            query: 'SELECT *',
+            isLoading: false,
+            error: '',
+            executionTime: 10,
+            page: 1,
+            activeTable: null,
+            pkColumns: null,
+            result,
+        });
+
+        const {rerender} = render(
+            <ResultEntryContent
+                entry={makeEntry('multi-a', resultA)}
+                connectionId="conn-1"
+                copyFormat="csv"
+                csvDelimiter=","
+                csvIncludeHeaders={true}
+                onPageChange={vi.fn()}
+                allowChart
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.viewPivot'}));
+        await screen.findByTestId('mock-vbi-chart-editor');
+        fireEvent.click(screen.getByRole('button', {name: 'switch-to-column'}));
+
+        // Switching to a second result entry starts on Grid, and switching it to Pivot starts on pivotTable
+        rerender(
+            <ResultEntryContent
+                entry={makeEntry('multi-b', resultB)}
+                connectionId="conn-1"
+                copyFormat="csv"
+                csvDelimiter=","
+                csvIncludeHeaders={true}
+                onPageChange={vi.fn()}
+                allowChart
+            />,
+        );
+        expect(screen.getByTestId('mock-data-grid')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.viewPivot'}));
+        expect(await screen.findByTestId('mock-vbi-chart-editor')).toHaveAttribute(
+            'data-chart-type',
+            'pivotTable',
+        );
+
+        // Returning to entry A restores its column snapshot without leaking entry B's state
+        rerender(
+            <ResultEntryContent
+                entry={makeEntry('multi-a', resultA)}
+                connectionId="conn-1"
+                copyFormat="csv"
+                csvDelimiter=","
+                csvIncludeHeaders={true}
+                onPageChange={vi.fn()}
+                allowChart
+            />,
+        );
+        await waitFor(() => {
+            expect(screen.getByTestId('mock-vbi-chart-editor')).toHaveAttribute(
+                'data-chart-type',
+                'column',
+            );
+        });
+    });
+
+    it('marks the pivot surface aria-busy while refreshing', async () => {
+        const {container} = render(
+            <ResultPivot
+                result={sampleResult}
+                snapshot={null}
+                onSnapshotChange={vi.fn()}
+                isRefreshing
+            />,
+        );
+        await screen.findByTestId('mock-vbi-chart-editor');
+        expect(container.firstElementChild).toHaveAttribute('aria-busy', 'true');
     });
 });

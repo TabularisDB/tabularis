@@ -3231,13 +3231,13 @@
       "viewPivot": "Pivot",
       "reset": "Ansicht zurücksetzen",
       "scopeLoaded": "Analysierte Zeilen: {{count}}",
-      "maskedExcluded": "{{count}} masked excluded",
-      "precisionWarning": "Precision",
+      "maskedExcluded": "{{count}} maskiert ausgeschlossen",
+      "precisionWarning": "Genauigkeit",
       "precisionWarningHint": "Werte mit mehr als 15 Ziffern können bei der Aggregation gerundet werden: {{columns}}",
       "rowCount": "Zeilenanzahl",
       "emptyNoRowsTitle": "Keine Zeilen zum Analysieren",
       "emptyAllMaskedTitle": "Alle Spalten sind maskiert",
-      "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
+      "emptyAllMaskedHint": "Maskierte Spalten werden von Pivot-Tabellen und Aggregationen ausgeschlossen. Ändere die Spaltenmaskierung in den Datenschutzeinstellungen, um sie anzuzeigen.",
       "loadFailed": "Pivot-Ansicht konnte nicht geladen werden",
       "loadAllRows": "Alle Zeilen laden"
     }

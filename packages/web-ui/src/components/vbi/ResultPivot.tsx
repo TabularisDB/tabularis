@@ -265,9 +265,10 @@ export function ResultPivot({
 
     return (
         <div
+            aria-busy={isRefreshing || undefined}
             className={clsx(
-                'flex-1 min-h-0 min-w-0 flex flex-col bg-base transition-opacity',
-                isRefreshing && 'opacity-50 pointer-events-none',
+                'flex-1 min-h-0 min-w-0 flex flex-col bg-base transition-opacity duration-200',
+                isRefreshing && 'opacity-60 pointer-events-none',
             )}
         >
             {/* Compact Tabularis Scope & Privacy Header */}
@@ -289,9 +290,8 @@ export function ResultPivot({
                         disabled={isRefreshing}
                         title={t('pagination.allRowsHint')}
                         className={clsx(
-                            'px-2 py-0.5 rounded border border-strong bg-base text-accent hover:bg-surface-secondary transition-colors text-[10px] font-medium',
+                            'px-2 py-0.5 rounded border border-strong bg-base text-accent enabled:hover:bg-surface-secondary transition-colors text-[10px] font-medium disabled:opacity-50 disabled:cursor-not-allowed',
                             FOCUS_RING,
-                            isRefreshing && 'opacity-50 cursor-not-allowed',
                         )}
                     >
                         {t('editor.resultPivot.loadAllRows')}
@@ -320,9 +320,8 @@ export function ResultPivot({
                     aria-label={t('editor.resultPivot.reset')}
                     title={t('editor.resultPivot.reset')}
                     className={clsx(
-                        'ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded border border-default bg-base text-secondary hover:text-primary hover:bg-surface-secondary transition-colors',
+                        'ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded border border-default bg-base text-secondary enabled:hover:text-primary enabled:hover:bg-surface-secondary transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
                         FOCUS_RING,
-                        !currentActiveState && 'opacity-50 cursor-not-allowed',
                     )}
                 >
                     <RotateCcw size={11} aria-hidden="true" />

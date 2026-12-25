@@ -224,6 +224,9 @@ export function mapLocaleToVbi(language: string | undefined): Locale {
 }
 
 function exceedsSafePrecision(value: unknown): boolean {
+    if (typeof value === 'number') {
+        return !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
+    }
     if (typeof value === 'bigint') {
         return value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER);
     }
@@ -659,7 +662,7 @@ export class PivotCardinalityError extends Error {
 
     constructor(detail: PivotCardinalityExceeded) {
         super(
-            `Pivot table exceeds display limit: ${detail.rowGroups} row groups × ${detail.colGroups} column groups (limit: ${detail.maxRowGroups} rows × ${detail.maxColGroups} columns). Add a filter or switch chart type so no groups are silently dropped.`,
+            `Pivot table exceeds display limit: ${detail.rowGroups} row groups × ${detail.colGroups} column groups (${detail.cells} cells; limit: ${detail.maxRowGroups} rows × ${detail.maxColGroups} columns, max ${detail.maxCells} cells). Add a filter or switch chart type so no groups are silently dropped.`,
         );
         this.name = 'PivotCardinalityError';
         this.detail = detail;

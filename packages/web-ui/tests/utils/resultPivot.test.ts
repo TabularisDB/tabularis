@@ -879,4 +879,29 @@ describe('resultPivot', () => {
             ]);
         });
     });
+
+    describe('precision and cardinality error clarity', () => {
+        it('flags unsafe JavaScript integers returned as number values', () => {
+            const result: QueryResult = {
+                columns: ['label', 'snowflake_id'],
+                rows: [['a', Number.MAX_SAFE_INTEGER + 100]],
+                affected_rows: 0,
+            };
+            const prepared = prepareVbiDataset(result);
+            expect(prepared.precisionWarningColumns).toEqual(['snowflake_id']);
+        });
+
+        it('includes the cell cap in PivotCardinalityError messages', () => {
+            const error = new PivotCardinalityError({
+                rowGroups: 400,
+                colGroups: 80,
+                cells: 32_000,
+                maxRowGroups: MAX_PIVOT_ROW_GROUPS,
+                maxColGroups: MAX_PIVOT_COL_GROUPS,
+                maxCells: 25_000,
+            });
+            expect(error.message).toContain('32000 cells');
+            expect(error.message).toContain('max 25000 cells');
+        });
+    });
 });

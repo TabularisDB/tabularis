@@ -3229,13 +3229,13 @@
       "viewPivot": "ピボット",
       "reset": "ビューをリセット",
       "scopeLoaded": "分析行数: {{count}}",
-      "maskedExcluded": "{{count}} masked excluded",
-      "precisionWarning": "Precision",
+      "maskedExcluded": "マスク済み {{count}} 列を除外",
+      "precisionWarning": "精度",
       "precisionWarningHint": "15 桁を超える数値は集計時に丸められる場合があります: {{columns}}",
       "rowCount": "行数",
       "emptyNoRowsTitle": "分析する行がありません",
       "emptyAllMaskedTitle": "すべての列がマスクされています",
-      "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
+      "emptyAllMaskedHint": "マスクされた列はピボットテーブルおよび集計から除外されます。確認するにはプライバシー設定で列のマスクを調整してください。",
       "loadFailed": "ピボットビューを読み込めませんでした",
       "loadAllRows": "すべての行を読み込む"
     }

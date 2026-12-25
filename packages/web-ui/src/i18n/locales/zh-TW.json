@@ -3272,7 +3272,7 @@
       "rowCount": "列數計數",
       "emptyNoRowsTitle": "沒有可分析的資料列",
       "emptyAllMaskedTitle": "所有欄位皆已遮罩",
-      "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
+      "emptyAllMaskedHint": "遮罩欄位不會參與樞紐分析表與彙總計算。請在隱私設定中調整欄位遮蔽規則以進行檢視。",
       "loadFailed": "無法載入樞紐檢視",
       "loadAllRows": "載入所有資料列"
     }

@@ -3375,13 +3375,13 @@
       "viewPivot": "Dinámica",
       "reset": "Restablecer vista",
       "scopeLoaded": "Filas analizadas: {{count}}",
-      "maskedExcluded": "{{count}} masked excluded",
-      "precisionWarning": "Precision",
+      "maskedExcluded": "{{count}} enmascaradas excluidas",
+      "precisionWarning": "Precisión",
       "precisionWarningHint": "Los valores con más de 15 dígitos pueden redondearse al agregarse: {{columns}}",
       "rowCount": "Recuento de filas",
       "emptyNoRowsTitle": "No hay filas para analizar",
       "emptyAllMaskedTitle": "Todas las columnas están enmascaradas",
-      "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
+      "emptyAllMaskedHint": "Las columnas enmascaradas se excluyen de las tablas dinámicas y agregaciones. Ajusta el enmascaramiento de columnas en los ajustes de privacidad para inspeccionarlas.",
       "loadFailed": "No se pudo cargar la vista dinámica",
       "loadAllRows": "Cargar todas las filas"
     }

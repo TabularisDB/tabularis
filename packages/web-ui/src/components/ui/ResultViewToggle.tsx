@@ -52,7 +52,7 @@ export function ResultViewToggle({view, onChange, className}: ResultViewTogglePr
                         aria-label={label}
                         title={label}
                         onClick={() => onChange(option)}
-                        // Hovering or focusing Chart or Map fetches its chunk, so it is
+                        // Hovering or focusing Chart, Pivot or Map fetches its chunk, so it is
                         // usually ready by the time the click lands.
                         onPointerEnter={PRELOADS[option]}
                         onFocus={PRELOADS[option]}

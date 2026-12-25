@@ -3293,13 +3293,13 @@
       "viewPivot": "Pivot",
       "reset": "Reimposta vista",
       "scopeLoaded": "Righe analizzate: {{count}}",
-      "maskedExcluded": "{{count}} masked excluded",
-      "precisionWarning": "Precision",
+      "maskedExcluded": "{{count}} mascherate escluse",
+      "precisionWarning": "Precisione",
       "precisionWarningHint": "I valori con più di 15 cifre potrebbero essere arrotondati durante l’aggregazione: {{columns}}",
       "rowCount": "Conteggio righe",
       "emptyNoRowsTitle": "Nessuna riga da analizzare",
       "emptyAllMaskedTitle": "Tutte le colonne sono mascherate",
-      "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
+      "emptyAllMaskedHint": "Le colonne mascherate sono escluse dalle tabelle pivot e dalle aggregazioni. Modifica il mascheramento delle colonne nelle impostazioni sulla privacy per ispezionarle.",
       "loadFailed": "Impossibile caricare la vista Pivot",
       "loadAllRows": "Carica tutte le righe"
     }
