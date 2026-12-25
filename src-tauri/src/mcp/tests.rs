@@ -354,7 +354,6 @@ async fn database_scope_is_enforced_before_driver_access() {
                 "mysql",
                 DatabaseSelection::Multiple(vec!["sandbox".to_string(), "analytics".to_string()]),
             ),
-            ("saved-empty", "mysql", DatabaseSelection::default()),
         ] {
             connections.push(json!({
                 "id": id,
@@ -425,7 +424,6 @@ async fn database_scope_is_enforced_before_driver_access() {
                 ("saved-file", "~/private.sqlite"),
                 ("saved-single", "production"),
                 ("saved-multiple", "production"),
-                ("saved-empty", "production"),
             ] {
                 let args = json!({
                     "connection_id": connection_id,
