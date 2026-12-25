@@ -615,6 +615,8 @@
       "approvalTimeoutDesc": "MCP サブプロセスがリクエストをタイムアウトさせる前にユーザーの判断を待つ時間。",
       "preflightExplain": "プリフライト EXPLAIN",
       "preflightExplainDesc": "承認モーダルを表示する前にクエリに対して EXPLAIN を実行し、ユーザーに実行計画を表示します。",
+      "undoCapture": "元に戻すために行を保存",
+      "undoCaptureDesc": "PostgreSQL で承認された UPDATE または DELETE が変更する行をこのコンピューターのファイルに保存し、AI アクティビティから元に戻せるようにします。ファイルには実際の値が含まれ、アクティビティの記録と一緒に削除されます。",
       "approvalAlwaysOnTop": "承認ダイアログを最前面に表示",
       "approvalAlwaysOnTopDesc": "読み取り以外の MCP アクションに承認が必要なとき、Tabularis を前面に出して一時的に他のウィンドウより上に表示します。",
       "approvalNotifySound": "通知を送信して音を鳴らす",

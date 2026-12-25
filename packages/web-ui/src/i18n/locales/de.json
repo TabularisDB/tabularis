@@ -602,6 +602,8 @@
       "approvalTimeoutDesc": "Wie lange gewartet wird, bevor abgebrochen wird.",
       "preflightExplain": "Vorab-EXPLAIN",
       "preflightExplainDesc": "Führt vor dem Modal ein EXPLAIN aus, damit der Plan sichtbar ist.",
+      "undoCapture": "Zeilen zum Rückgängigmachen speichern",
+      "undoCaptureDesc": "Speichert die Zeilen, die ein genehmigtes UPDATE oder DELETE auf PostgreSQL ändert, in einer Datei auf diesem Computer, damit Sie es in der KI-Aktivität rückgängig machen können. Die Datei enthält die echten Werte und wird mit ihrem Aktivitätseintrag gelöscht.",
       "approvalAlwaysOnTop": "Freigabedialog in den Vordergrund holen",
       "approvalAlwaysOnTopDesc": "Wenn eine nicht lesende MCP-Aktion eine Freigabe benötigt, bringt Tabularis sich in den Vordergrund und bleibt vorübergehend über anderen Fenstern.",
       "approvalNotifySound": "Benachrichtigung senden und Ton abspielen",

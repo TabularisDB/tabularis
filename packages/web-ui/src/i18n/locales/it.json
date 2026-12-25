@@ -636,6 +636,8 @@
       "approvalTimeoutDesc": "Quanti secondi il processo MCP attende la decisione dell'utente prima di abortire.",
       "preflightExplain": "EXPLAIN preliminare",
       "preflightExplainDesc": "Esegui un EXPLAIN della query prima di mostrare il modal di approvazione, così l'utente vede il piano di esecuzione.",
+      "undoCapture": "Salva le righe per l'annullamento",
+      "undoCaptureDesc": "Salva in un file su questo computer le righe modificate da un UPDATE o DELETE approvato su PostgreSQL, così puoi annullarlo da Attività AI. Il file contiene i valori reali e viene eliminato con la relativa voce di attività.",
       "approvalAlwaysOnTop": "Porta il dialogo di approvazione in primo piano",
       "approvalAlwaysOnTopDesc": "Quando un’azione MCP diversa dalla sola lettura richiede approvazione, porta Tabularis in primo piano e tienilo temporaneamente sopra le altre finestre.",
       "approvalNotifySound": "Invia notifica e riproduci un suono",

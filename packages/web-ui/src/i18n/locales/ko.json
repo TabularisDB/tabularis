@@ -566,6 +566,8 @@
       "approvalTimeoutDesc": "MCP 하위 프로세스가 요청 실패로 처리하기 전까지 사용자의 결정을 기다리는 시간입니다.",
       "preflightExplain": "사전 EXPLAIN 실행",
       "preflightExplainDesc": "승인 모달을 표시하기 전에 쿼리에 대해 EXPLAIN을 실행하여 사용자가 실행 계획을 볼 수 있게 합니다.",
+      "undoCapture": "실행 취소용 행 저장",
+      "undoCaptureDesc": "PostgreSQL에서 승인된 UPDATE 또는 DELETE가 변경하는 행을 이 컴퓨터의 파일에 저장하여 AI 활동에서 실행 취소할 수 있게 합니다. 파일에는 실제 값이 들어 있으며 해당 활동 항목과 함께 삭제됩니다.",
       "approvalAlwaysOnTop": "승인 대화상자를 맨 앞으로 가져오기",
       "approvalAlwaysOnTopDesc": "읽기가 아닌 MCP 작업에 승인이 필요할 때 Tabularis를 맨 앞으로 가져와 잠시 다른 창 위에 유지합니다.",
       "approvalNotifySound": "알림 및 소리 재생",

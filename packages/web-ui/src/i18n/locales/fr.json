@@ -615,6 +615,8 @@
       "approvalTimeoutDesc": "Temps d'attente avant échec.",
       "preflightExplain": "EXPLAIN préalable",
       "preflightExplainDesc": "Exécute EXPLAIN avant d'afficher le modal pour montrer le plan.",
+      "undoCapture": "Enregistrer les lignes pour l'annulation",
+      "undoCaptureDesc": "Enregistre dans un fichier sur cet ordinateur les lignes modifiées par un UPDATE ou un DELETE approuvé sur PostgreSQL, afin de pouvoir l'annuler depuis l'activité IA. Le fichier contient les valeurs réelles et est supprimé avec son entrée d'activité.",
       "approvalAlwaysOnTop": "Mettre la boîte d’approbation au premier plan",
       "approvalAlwaysOnTopDesc": "Quand une action MCP autre qu’en lecture nécessite une approbation, Tabularis passe au premier plan et reste temporairement au-dessus des autres fenêtres.",
       "approvalNotifySound": "Envoyer une notification et jouer un son",

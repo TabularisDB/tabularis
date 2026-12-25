@@ -613,6 +613,8 @@
       "approvalTimeoutDesc": "Tiến trình con MCP sẽ chờ người dùng quyết định trong bao lâu trước khi hủy yêu cầu.",
       "preflightExplain": "Chạy EXPLAIN trước",
       "preflightExplainDesc": "Chạy EXPLAIN cho truy vấn trước khi hiện hộp thoại phê duyệt, để người dùng thấy kế hoạch thực thi.",
+      "undoCapture": "Lưu hàng để hoàn tác",
+      "undoCaptureDesc": "Lưu các hàng mà câu UPDATE hoặc DELETE đã duyệt thay đổi trên PostgreSQL vào một tệp trên máy tính này để bạn có thể hoàn tác từ Hoạt động AI. Tệp chứa giá trị thật và bị xóa cùng mục hoạt động của nó.",
       "approvalAlwaysOnTop": "Đưa hộp thoại phê duyệt lên trên cùng",
       "approvalAlwaysOnTopDesc": "Khi một thao tác MCP không phải đọc cần phê duyệt, đưa Tabularis lên trước và tạm thời giữ nó trên các cửa sổ khác.",
       "approvalNotifySound": "Gửi thông báo và phát âm thanh",
