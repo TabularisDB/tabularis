@@ -59,9 +59,11 @@ const STATEMENT_STARTS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'];
 // Words that make a following write part of their statement: upserts, `MERGE`, `FOR UPDATE`.
 const WRITE_OWNERS = ['THEN', 'DO', 'KEY', 'FOR'];
 
-/** Index of the statement's main keyword, after a leading `WITH` list and `(`s. */
+/** Index of the statement's main keyword, after `(`s and a leading `WITH` list. */
 function mainKeywordIndex(tokens: readonly SqlToken[]): number {
-    let k = isWord(tokens[0], 'WITH') ? readCteList(tokens, 0).end : 0;
+    let k = 0;
+    while (isSymbol(tokens[k], '(')) k += 1;
+    if (isWord(tokens[k], 'WITH')) k = readCteList(tokens, k).end;
     while (isSymbol(tokens[k], '(')) k += 1;
     return k;
 }
@@ -72,7 +74,7 @@ function mainKeyword(tokens: readonly SqlToken[]): SqlToken | undefined {
 
 /** A query: its main keyword is `SELECT`. `INSERT ... SELECT *` copies columns on purpose. */
 function isQuery(tokens: readonly SqlToken[]): boolean {
-    return isWord(mainKeyword(tokens), 'SELECT');
+    return isWord(mainKeyword(afterLeadingSets(tokens)), 'SELECT');
 }
 
 /**
@@ -112,6 +114,13 @@ function splitBatch(tokens: readonly SqlToken[]): (readonly SqlToken[])[] {
     const next = tokens.findIndex((_, k) => k > main && startsStatement(tokens, main, k));
     if (next === -1) return [tokens];
     return [tokens.slice(0, next), ...splitBatch(tokens.slice(next))];
+}
+
+/** The tokens after the leading `SET` statements of a T-SQL batch without `;` (`SET NOCOUNT ON`). */
+function afterLeadingSets(tokens: readonly SqlToken[]): readonly SqlToken[] {
+    const [first, ...rest] = splitBatch(tokens);
+    if (rest.length === 0 || !isWord(mainKeyword(first), 'SET')) return tokens;
+    return afterLeadingSets(tokens.slice(first.length));
 }
 
 /** A clause that follows `WHERE`; T-SQL `OPTION (...)` needs its `(`, so a table named `option` is not one. */
@@ -207,7 +216,7 @@ export function analyzeSqlSmells(
         missingSemicolon: () => findMissingSemicolonSmells(sql, dialect, script),
         deleteUpdateWithoutWhere: () =>
             statements.flatMap(splitBatch).flatMap((tokens) => findUnfilteredWrite(tokens) ?? []),
-        leadingWildcard: () => statements.flatMap(findLeadingWildcards),
+        leadingWildcard: () => statements.map(afterLeadingSets).flatMap(findLeadingWildcards),
     };
     const disabled = new Set(options.disabledRules ?? []);
     return SQL_SMELL_RULES.filter((rule) => !disabled.has(rule))

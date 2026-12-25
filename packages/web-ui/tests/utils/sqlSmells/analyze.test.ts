@@ -147,6 +147,18 @@ describe('analyzeSqlSmells', () => {
             expect(marked('DELETE FROM t RETURNING *', 'selectStar')).toEqual([]);
         });
 
+        it('marks a query in parentheses after a WITH list', () => {
+            const sql = '(WITH c AS (SELECT 1) SELECT * FROM users)';
+            expect(marked(sql, 'selectStar', 'postgres')).toEqual(['*']);
+        });
+
+        it('marks a query after leading SET statements of a T-SQL batch', () => {
+            const sql = 'SET NOCOUNT ON\nSET XACT_ABORT ON\nSELECT * FROM t';
+            expect(marked(sql, 'selectStar', 'mssql')).toEqual(['*']);
+            const insert = 'SET NOCOUNT ON\nINSERT INTO t SELECT * FROM s';
+            expect(marked(insert, 'selectStar', 'mssql')).toEqual([]);
+        });
+
         it('ignores * inside strings, comments and quoted identifiers', () => {
             expect(marked("SELECT '*' FROM t -- SELECT * FROM t", 'selectStar')).toEqual([]);
             expect(marked('SELECT id /* SELECT * */ FROM t', 'selectStar')).toEqual([]);
@@ -451,6 +463,19 @@ describe('analyzeSqlSmells', () => {
         it('marks queries after a WITH list', () => {
             const sql = "WITH c AS (SELECT 1) SELECT a FROM t WHERE a LIKE '%x'";
             expect(marked(sql, 'leadingWildcard', 'postgres')).toEqual(["'%x'"]);
+        });
+
+        it('marks a query in parentheses after a WITH list', () => {
+            const sql = "(WITH c AS (SELECT 1) SELECT a FROM t WHERE a LIKE '%x')";
+            expect(marked(sql, 'leadingWildcard', 'postgres')).toEqual(["'%x'"]);
+        });
+
+        it('marks a query after a leading SET statement of a T-SQL batch', () => {
+            const sql = "SET NOCOUNT ON\nSELECT a FROM t WHERE a LIKE '%x'";
+            expect(marked(sql, 'leadingWildcard', 'mssql')).toEqual(["'%x'"]);
+            expect(marked("SET @a = 1\nSHOW TABLES LIKE '%x'", 'leadingWildcard', 'mysql')).toEqual(
+                [],
+            );
         });
 
         it("marks N'...' and E'...' strings", () => {
