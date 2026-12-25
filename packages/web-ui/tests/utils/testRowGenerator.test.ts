@@ -751,21 +751,24 @@ describe('testRowGenerator', () => {
             expect(kindsOf(keepRowidInserted(insertSku, 'id'))).toEqual(['skip', 'text']);
         });
 
-        it('inserts several rows when the rowid has a default', () => {
-            // SQLite numbers `id INTEGER PRIMARY KEY DEFAULT 0` and ignores the default.
-            const columns = markSqliteRowidColumn(
-                [column('id', 'INTEGER', {is_pk: true, default_sql: '0'}), sku],
-                [],
-                [],
-                'sqlite',
-            );
-            const rows = generateTestRows({
-                columns: columns.map((col) => suggestColumnGenerator(col)),
-                rowCount: 2,
-                uniqueKeys: findUniqueKeys(columns, []),
-            });
-            expect(rows).toHaveLength(2);
-            expect(rows.every((row) => !('id' in row))).toBe(true);
+        it('inserts several rows when the rowid is NOT NULL or has a default', () => {
+            // SQLite numbers the rowid in each of these forms and ignores the default.
+            const rowids = [
+                column('id', 'INTEGER', {is_pk: true, is_nullable: false}),
+                column('id', 'INTEGER', {is_pk: true, default_sql: '0'}),
+                // `id INTEGER PRIMARY KEY AUTOINCREMENT DEFAULT 1`
+                column('id', 'INTEGER', {is_pk: true, default_sql: '1'}),
+            ];
+            for (const rowid of rowids) {
+                const columns = markSqliteRowidColumn([rowid, sku], [], [], 'sqlite');
+                const rows = generateTestRows({
+                    columns: columns.map((col) => suggestColumnGenerator(col)),
+                    rowCount: 2,
+                    uniqueKeys: findUniqueKeys(columns, []),
+                });
+                expect(rows).toHaveLength(2);
+                expect(rows.every((row) => !('id' in row))).toBe(true);
+            }
         });
 
         it('samples a rowid that references a parent from the parent table', () => {
