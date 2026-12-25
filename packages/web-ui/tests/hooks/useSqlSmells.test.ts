@@ -313,24 +313,29 @@ describe('useSqlSmells', () => {
             title: 'editor.smells.fixAddWhere',
             edit: {
                 edits: [
-                    {textEdit: {range: {startColumn: 14, endColumn: 14}, text: ' WHERE condition'}},
+                    {
+                        textEdit: {
+                            range: {startColumn: 14, endColumn: 14},
+                            text: ' WHERE <condition>',
+                        },
+                    },
                 ],
             },
-            command: {arguments: [20, 29, 'condition']},
+            command: {arguments: [20, 31, '<condition>']},
         });
         // Monaco runs the command after the edit; the text here is the edited one.
-        fake.edit('DELETE FROM t WHERE condition RETURNING id;');
+        fake.edit('DELETE FROM t WHERE <condition> RETURNING id;');
         const select = fake.commands.get(action.command?.id ?? '');
-        select?.({}, 20, 29, 'condition');
+        select?.({}, 20, 31, '<condition>');
         expect(fake.setSelection).toHaveBeenCalledWith({
             startLineNumber: 1,
             startColumn: 21,
             endLineNumber: 1,
-            endColumn: 30,
+            endColumn: 32,
         });
         // A refused edit leaves other text there: nothing is selected.
         fake.edit('DELETE FROM t RETURNING id;');
-        select?.({}, 20, 29, 'condition');
+        select?.({}, 20, 31, '<condition>');
         expect(fake.setSelection).toHaveBeenCalledTimes(1);
     });
 

@@ -100,26 +100,26 @@ describe('whereFix', () => {
 
     it('inserts a WHERE placeholder before the semicolon and selects it', () => {
         expect(fixWhere('DELETE FROM t;')).toEqual({
-            fixed: 'DELETE FROM t WHERE condition;',
-            selected: 'condition',
+            fixed: 'DELETE FROM t WHERE <condition>;',
+            selected: '<condition>',
         });
-        expect(fixWhere('UPDATE t SET a = 1')?.fixed).toBe('UPDATE t SET a = 1 WHERE condition');
+        expect(fixWhere('UPDATE t SET a = 1')?.fixed).toBe('UPDATE t SET a = 1 WHERE <condition>');
     });
 
     it('inserts it before RETURNING, ORDER BY and LIMIT', () => {
         expect(fixWhere('DELETE FROM t RETURNING id;')?.fixed).toBe(
-            'DELETE FROM t WHERE condition RETURNING id;',
+            'DELETE FROM t WHERE <condition> RETURNING id;',
         );
         expect(fixWhere('DELETE FROM t ORDER BY id LIMIT 10', 'mysql')).toEqual({
-            fixed: 'DELETE FROM t WHERE condition ORDER BY id LIMIT 10',
-            selected: 'condition',
+            fixed: 'DELETE FROM t WHERE <condition> ORDER BY id LIMIT 10',
+            selected: '<condition>',
         });
     });
 
     it('keeps a space before a clause written right after the last token', () => {
         expect(fixWhere('UPDATE t SET x=(1)RETURNING x')).toEqual({
-            fixed: 'UPDATE t SET x=(1) WHERE condition RETURNING x',
-            selected: 'condition',
+            fixed: 'UPDATE t SET x=(1) WHERE <condition> RETURNING x',
+            selected: '<condition>',
         });
     });
 

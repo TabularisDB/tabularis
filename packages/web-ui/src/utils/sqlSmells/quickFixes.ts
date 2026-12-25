@@ -13,9 +13,10 @@ export function semicolonFix(smell: SqlSmell): SqlTextEdit[] {
     return [{start: smell.end, end: smell.end, text: ';'}];
 }
 
-// The `WHERE` quick-fix inserts this text; the user overwrites the placeholder.
+// The `WHERE` quick-fix inserts this text. The placeholder is a syntax error until the user
+// types over it, so running the unedited fix fails instead of passing the missing-WHERE check.
 const WHERE_PREFIX = ' WHERE ';
-const WHERE_PLACEHOLDER = 'condition';
+const WHERE_PLACEHOLDER = '<condition>';
 
 /** Text to select once a fix is applied, where it should then be. */
 export interface FixSelection extends TextRange {
@@ -23,7 +24,7 @@ export interface FixSelection extends TextRange {
 }
 
 /**
- * Inserts ` WHERE condition` where a `deleteUpdateWithoutWhere` smell's clause
+ * Inserts ` WHERE <condition>` where a `deleteUpdateWithoutWhere` smell's clause
  * belongs, plus a space when a word follows (`(1)RETURNING`). `select` is the
  * placeholder after the edit, selected for typing.
  */
