@@ -15,6 +15,7 @@ import {
     suggestColumnGenerator,
     transactionStatementsForDriver,
     type ColumnGeneratorConfig,
+    type DriverRef,
 } from '@/utils/testRowGenerator';
 
 const SAMPLE_COLUMNS: TableColumn[] = [
@@ -495,7 +496,7 @@ describe('testRowGenerator', () => {
         };
         const kinds = (
             columns: TableColumn[],
-            driver: string,
+            driver: DriverRef,
             indexes: Index[] | null = [],
             foreignKeys: ForeignKey[] = [],
         ) =>
@@ -537,6 +538,24 @@ describe('testRowGenerator', () => {
                 'integer',
                 'text',
             ]);
+        });
+
+        it('reads the SQL dialect a plugin declares', () => {
+            const plugin = (
+                sql_dialect: DriverCapabilities['sql_dialect'],
+            ): DriverCapabilities => ({
+                schemas: false,
+                views: true,
+                routines: false,
+                file_based: true,
+                folder_based: false,
+                identifier_quote: '"',
+                alter_primary_key: false,
+                sql_dialect,
+            });
+            const columns = [column('id', 'INTEGER', {is_pk: true}), sku];
+            expect(kinds(columns, plugin('sqlite'))).toEqual(['skip', 'text']);
+            expect(kinds(columns, plugin('generic'))).toEqual(['integer', 'text']);
         });
 
         it('samples a rowid that references a parent from the parent table', () => {
