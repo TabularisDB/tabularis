@@ -451,6 +451,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         mcp_approval_mode,
         mcp_approval_timeout_seconds,
         mcp_preflight_explain,
+        mcp_undo_capture,
         mcp_approval_always_on_top,
         mcp_approval_notify_sound,
         backup_mode,
