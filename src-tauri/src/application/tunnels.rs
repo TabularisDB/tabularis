@@ -957,7 +957,7 @@ pub fn resolve_connection_params(
     params: &ConnectionParams,
     session_id: Option<Uuid>,
 ) -> Result<ConnectionParams, String> {
-    resolve_connection_params_with_lease(runtime, params, session_id).map(|(params, _)| params)
+    resolve_connection_params_with_lease(runtime, params, session_id).map(without_lease)
 }
 
 /// Resolved params and the lease on the local Docker relay they point at,
@@ -966,6 +966,15 @@ pub type LeasedParams = (ConnectionParams, Option<crate::docker_relay::RelayLeas
 
 fn unleased(params: ConnectionParams) -> LeasedParams {
     (params, None)
+}
+
+/// For a caller that dials the params only after it returns and so cannot
+/// hold the lease: a Docker relay they point at stays up for it.
+fn without_lease((params, lease): LeasedParams) -> ConnectionParams {
+    if let Some(lease) = lease {
+        lease.keep_until_shutdown();
+    }
+    params
 }
 
 /// [`resolve_connection_params`] for an operation that dials the result
@@ -987,8 +996,7 @@ pub fn resolve_expanded_connection_params(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
 ) -> Result<ConnectionParams, String> {
-    resolve_expanded_connection_params_with_hops(params, askpass_server, None)
-        .map(|(params, _)| params)
+    resolve_expanded_connection_params_with_hops(params, askpass_server, None).map(without_lease)
 }
 
 type HopAskpassFactory<'a> = &'a (dyn Fn(&SshJumpHop) -> Result<Option<crate::askpass::AskpassServer>, String>
