@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {
     ArrowDown,
@@ -58,7 +58,16 @@ export function AiActivityEventsTab() {
     const [detail, setDetail] = useState<AiActivityEvent | null>(null);
     const [explainTarget, setExplainTarget] = useState<ExplainTarget | null>(null);
     const [undoTarget, setUndoTarget] = useState<AiActivityEvent | null>(null);
+    const [undoneCount, setUndoneCount] = useState(0);
+    const tabRef = useRef<HTMLDivElement>(null);
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+
+    // The dialog gives focus back to the undo button, which goes away once the
+    // events are read again.
+    useEffect(() => {
+        if (undoneCount > 0) tabRef.current?.focus();
+    }, [undoneCount]);
+
     const {events, loading, refetch} = useAiActivityEvents(filter);
 
     const stats = useMemo(() => {
@@ -118,7 +127,7 @@ export function AiActivityEventsTab() {
     };
 
     return (
-        <div className="space-y-4 min-w-0">
+        <div ref={tabRef} tabIndex={-1} className="space-y-4 min-w-0 focus:outline-none">
             <FiltersBar
                 filter={filter}
                 onFilterChange={setFilter}
@@ -174,6 +183,7 @@ export function AiActivityEventsTab() {
                     onClose={() => setUndoTarget(null)}
                     onUndone={(rows) => {
                         setUndoTarget(null);
+                        setUndoneCount((count) => count + 1);
                         showAlert(t('aiActivity.undo.done', {rows}), {kind: 'info'});
                     }}
                     onSettled={refetch}

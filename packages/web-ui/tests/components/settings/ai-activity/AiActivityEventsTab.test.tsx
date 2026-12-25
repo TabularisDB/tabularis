@@ -101,6 +101,21 @@ describe('AiActivityEventsTab', () => {
         ).not.toBeInTheDocument();
     });
 
+    it('keeps focus in the tab after an undo, whose button goes away', async () => {
+        mocks.events = [event({queryKind: 'write', undo: {available: true}})];
+        mocks.undo.mockResolvedValue({status: 'undone', rows: 3});
+        const {container, rerender} = render(<AiActivityEventsTab />);
+        const undo = screen.getByRole('button', {name: 'aiActivity.undo.action'});
+        undo.focus();
+        fireEvent.click(undo);
+        fireEvent.click(screen.getByRole('button', {name: 'aiActivity.undo.confirm'}));
+        await waitFor(() => expect(container.firstElementChild).toHaveFocus());
+
+        mocks.events = [event({queryKind: 'write', undo: {available: false, reason: 'undone'}})];
+        rerender(<AiActivityEventsTab />);
+        expect(container.firstElementChild).toHaveFocus();
+    });
+
     it.each([undefined, {available: false, reason: 'undone'}])(
         'has no undo button for an entry with %o',
         (undo) => {
