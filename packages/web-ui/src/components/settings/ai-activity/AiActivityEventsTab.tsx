@@ -127,7 +127,11 @@ export function AiActivityEventsTab() {
     };
 
     return (
-        <div ref={tabRef} tabIndex={-1} className="space-y-4 min-w-0 focus:outline-none">
+        <div
+            ref={tabRef}
+            tabIndex={-1}
+            className="space-y-4 min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        >
             <FiltersBar
                 filter={filter}
                 onFilterChange={setFilter}
