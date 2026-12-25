@@ -210,6 +210,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     const previousOpenIdsRef = useRef(new Set<string>());
     const staleTabsRef = useRef(new Set<string>());
     const lastSavedTabsRef = useRef(new Map<string, Tab[]>());
+    const runningSavesRef = useRef(new Map<string, Promise<void>>());
     useEffect(() => {
         const open = new Set(openConnectionIds);
         for (const id of previousOpenIdsRef.current) {
@@ -244,6 +245,10 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const loadPreferences = async () => {
             setIsLoading(true);
             try {
+                // What is read has to be compared with the last save, so let it finish.
+                const runningSave = runningSavesRef.current.get(activeConnectionId);
+                if (runningSave) await runningSave;
+                if (cancelled) return;
                 let nothingRead = false;
                 const {tabs: loadedTabs, activeTabId: loadedActiveTabId} =
                     await loadEditorPreferences(client, activeConnectionId, () => {
@@ -372,11 +377,18 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const connectionTabs = tabs.filter((t) => t.connectionId === activeConnectionId);
         const activeTabId = activeTabIds[activeConnectionId] || null;
 
-        void saveTabsToStorage(client, activeConnectionId, connectionTabs, activeTabId).then(
-            (saved) => {
-                if (saved) lastSavedTabsRef.current.set(activeConnectionId, connectionTabs);
-            },
-        );
+        const save = saveTabsToStorage(
+            client,
+            activeConnectionId,
+            connectionTabs,
+            activeTabId,
+        ).then((saved) => {
+            if (saved) lastSavedTabsRef.current.set(activeConnectionId, connectionTabs);
+            if (runningSavesRef.current.get(activeConnectionId) === save) {
+                runningSavesRef.current.delete(activeConnectionId);
+            }
+        });
+        runningSavesRef.current.set(activeConnectionId, save);
     }, [client, tabs, activeTabIds, activeConnectionId, isLoading]);
 
     const activeTabId = activeConnectionId ? activeTabIds[activeConnectionId] || null : null;

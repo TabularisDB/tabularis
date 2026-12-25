@@ -18,6 +18,8 @@ const disk = new Map<string, string>();
 const saves: {connectionId: string; queries: string[]}[] = [];
 let loadFails = false;
 let saveFails = false;
+// Holds back the answer to a save that is already on disk.
+let saveAnswer = Promise.resolve();
 let loads: string[] = [];
 let released: string[] = [];
 
@@ -67,6 +69,7 @@ async function backend(command: string, args: BackendArgs): Promise<unknown> {
                 connectionId: args.connectionId,
                 queries: args.preferences.tabs.map((t) => t.query),
             });
+            await saveAnswer;
             return null;
         case 'release_query_session':
             released.push(args.sessionId);
@@ -193,6 +196,7 @@ beforeEach(() => {
     released = [];
     loadFails = false;
     saveFails = false;
+    saveAnswer = Promise.resolve();
     onGuarded = (run) => run();
     localStorage.clear();
 });
@@ -353,6 +357,28 @@ describe('tabs of a connection used in another window (main window reconnects)',
         saveFails = false;
         await connect(main, 'A');
         expect(shown(main)).toEqual([NEW]);
+        expect(stored('A')).toEqual([NEW]);
+    });
+
+    it('keeps a later change when the last save has not been answered yet', async () => {
+        const main = await mainWithBoth();
+        const {tabs, updateTab} = main.result.current.editor;
+        let answer = () => {};
+        saveAnswer = new Promise((resolve) => {
+            answer = resolve;
+        });
+        await act(async () => updateTab(tabs[0].id, {query: 'SELECT 1'}));
+        expect(stored('A')).toEqual(['SELECT 1']);
+        await act(async () => {
+            main.result.current.db.switchConnection('B');
+        });
+        await act(async () => updateTab(tabs[0].id, {query: NEW}));
+        await disconnect(main, 'A');
+        await act(async () => {
+            await main.result.current.db.connect('A');
+        });
+        await act(async () => answer());
+        await waitFor(() => expect(shown(main)).toEqual([NEW]));
         expect(stored('A')).toEqual([NEW]);
     });
 
