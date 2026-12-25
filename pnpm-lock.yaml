@@ -54,7 +54,7 @@ importers:
         specifier: 0.10.2
         version: 0.10.2(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(immer@11.1.4)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(use-sync-external-store@1.6.0(react@19.2.4))
       '@visactor/vchart':
-        specifier: ^2.1.7
+        specifier: 2.1.7
         version: 2.1.7
       '@visactor/vquery':
         specifier: 0.10.2
@@ -63,7 +63,7 @@ importers:
         specifier: 0.10.2
         version: 0.10.2
       '@visactor/vtable':
-        specifier: ^1.23.1
+        specifier: 1.23.1
         version: 1.23.1
       '@xyflow/react':
         specifier: ^12.10.2
