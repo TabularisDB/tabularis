@@ -495,6 +495,14 @@ describe('tableToolbar utils', () => {
             expect(flattenFilterClause('qty > 2--note', 'postgres')).toBe('qty > 2');
         });
 
+        it('drops a bare -- that ends the clause on MySQL', () => {
+            expect(flattenFilterClause('qty > 2 --', 'mysql')).toBe('qty > 2');
+            expect(flattenFilterClause('qty > 2 --\nAND id = 1 --', 'mysql')).toBe(
+                'qty > 2 AND id = 1',
+            );
+            expect(flattenFilterClause('--', 'mysql')).toBe('');
+        });
+
         it('reads # as code where it is not a comment', () => {
             expect(flattenFilterClause("tags ? 'a' # 'b'", 'postgres')).toBe("tags ? 'a' # 'b'");
         });
