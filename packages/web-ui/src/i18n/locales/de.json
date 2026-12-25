@@ -3233,7 +3233,7 @@
       "scopeLoaded": "Analysierte Zeilen: {{count}}",
       "maskedExcluded": "{{count}} masked excluded",
       "precisionWarning": "Precision",
-      "precisionWarningHint": "Columns with >15 significant digits may lose precision in JavaScript numbers: {{columns}}",
+      "precisionWarningHint": "Werte mit mehr als 15 Ziffern können bei der Aggregation gerundet werden: {{columns}}",
       "rowCount": "Zeilenanzahl",
       "emptyNoRowsTitle": "Keine Zeilen zum Analysieren",
       "emptyAllMaskedTitle": "Alle Spalten sind maskiert",

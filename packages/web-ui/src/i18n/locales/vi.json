@@ -3256,12 +3256,12 @@
       "scopeLoaded": "Số dòng phân tích: {{count}}",
       "maskedExcluded": "{{count}} masked excluded",
       "precisionWarning": "Precision",
-      "precisionWarningHint": "Columns with >15 significant digits may lose precision in JavaScript numbers: {{columns}}",
+      "precisionWarningHint": "Values with more than 15 digits may be rounded when aggregated: {{columns}}",
       "rowCount": "Số dòng",
       "emptyNoRowsTitle": "No rows to analyze",
       "emptyAllMaskedTitle": "All columns are masked",
       "emptyAllMaskedHint": "Masked columns are excluded from pivot tables and aggregations. Adjust column masking in privacy settings to inspect them.",
-      "loadFailed": "Couldn't load the Pivot & Visual BI view",
+      "loadFailed": "Couldn't load the pivot view",
       "loadAllRows": "Tải tất cả các dòng"
     }
   },

@@ -3307,7 +3307,7 @@
       "scopeLoaded": "Lignes analysées : {{count}}",
       "maskedExcluded": "{{count}} masked excluded",
       "precisionWarning": "Precision",
-      "precisionWarningHint": "Columns with >15 significant digits may lose precision in JavaScript numbers: {{columns}}",
+      "precisionWarningHint": "Les valeurs de plus de 15 chiffres peuvent être arrondies lors de l’agrégation : {{columns}}",
       "rowCount": "Nombre de lignes",
       "emptyNoRowsTitle": "Aucune ligne à analyser",
       "emptyAllMaskedTitle": "Toutes les colonnes sont masquées",

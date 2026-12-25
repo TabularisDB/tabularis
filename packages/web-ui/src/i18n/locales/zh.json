@@ -3179,12 +3179,12 @@
       "scopeLoaded": "已分析行数：{{count}}",
       "maskedExcluded": "已排除 {{count}} 个脱敏列",
       "precisionWarning": "精度提示",
-      "precisionWarningHint": "超过 15 位有效数字的列在 JavaScript 数值聚合中可能存在精度损失：{{columns}}",
+      "precisionWarningHint": "超过 15 位数字的列在聚合计算时可能会被四舍五入：{{columns}}",
       "rowCount": "行数计数",
       "emptyNoRowsTitle": "暂无可分析的数据行",
       "emptyAllMaskedTitle": "所有列均已脱敏",
       "emptyAllMaskedHint": "脱敏列不会参与透视表或聚合计算。请在隐私设置中调整列脱敏规则。",
-      "loadFailed": "无法加载透视与可视化视图",
+      "loadFailed": "无法加载透视视图",
       "loadAllRows": "加载全部行"
     }
   },

@@ -3168,7 +3168,7 @@
       "scopeLoaded": "분석된 행: {{count}}",
       "maskedExcluded": "{{count}} masked excluded",
       "precisionWarning": "Precision",
-      "precisionWarningHint": "Columns with >15 significant digits may lose precision in JavaScript numbers: {{columns}}",
+      "precisionWarningHint": "15자리를 초과하는 숫자는 집계 시 반올림될 수 있습니다: {{columns}}",
       "rowCount": "행 개수",
       "emptyNoRowsTitle": "분석할 행이 없습니다",
       "emptyAllMaskedTitle": "모든 열이 마스킹되어 있습니다",

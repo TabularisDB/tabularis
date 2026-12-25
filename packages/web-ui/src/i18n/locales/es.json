@@ -3377,7 +3377,7 @@
       "scopeLoaded": "Filas analizadas: {{count}}",
       "maskedExcluded": "{{count}} masked excluded",
       "precisionWarning": "Precision",
-      "precisionWarningHint": "Columns with >15 significant digits may lose precision in JavaScript numbers: {{columns}}",
+      "precisionWarningHint": "Los valores con más de 15 dígitos pueden redondearse al agregarse: {{columns}}",
       "rowCount": "Recuento de filas",
       "emptyNoRowsTitle": "No hay filas para analizar",
       "emptyAllMaskedTitle": "Todas las columnas están enmascaradas",
