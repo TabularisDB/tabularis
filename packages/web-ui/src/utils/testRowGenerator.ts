@@ -202,6 +202,55 @@ export function parseEnumValues(typeString: string): string[] {
     return values;
 }
 
+/**
+ * The values typed in the Enum input, split on commas. A value that starts a
+ * valid JSON object or array, such as `{"a":1,"b":2}`, keeps its commas.
+ */
+export function splitEnumDraft(draft: string): string[] {
+    const values: string[] = [];
+    let jsonFrom = 0;
+    for (let start = 0; start <= draft.length;) {
+        const close = start >= jsonFrom ? jsonContainerClose(draft, start) : NOT_JSON;
+        const isJson = close >= 0 && isJsonText(draft.slice(start, close + 1));
+        // A non-JSON bracket span is scanned once; values starting inside it are plain text.
+        if (close !== NOT_JSON && !isJson) {
+            jsonFrom = close === UNCLOSED ? draft.length + 1 : close + 1;
+        }
+        const end = enumValueEnd(draft, isJson ? close + 1 : start);
+        values.push(draft.slice(start, end));
+        start = end + 1;
+    }
+    return values.map((v) => v.trim()).filter(Boolean);
+}
+
+/** Index of the first comma at or after `from`, or the end of the draft. */
+function enumValueEnd(draft: string, from: number): number {
+    const comma = draft.indexOf(',', from);
+    return comma < 0 ? draft.length : comma;
+}
+
+const NOT_JSON = -1;
+const UNCLOSED = -2;
+
+/** Index of the bracket that closes a JSON object or array opened at `start`, else NOT_JSON or UNCLOSED. */
+function jsonContainerClose(draft: string, start: number): number {
+    let open = start;
+    while (open < draft.length && /\s/.test(draft[open])) open += 1;
+    if (draft[open] !== '[' && draft[open] !== '{') return NOT_JSON;
+    let depth = 0;
+    let inString = false;
+    for (let i = open; i < draft.length; i += 1) {
+        const ch = draft[i];
+        if (inString) {
+            if (ch === '\\') i += 1;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === '[' || ch === '{') depth += 1;
+        else if ((ch === ']' || ch === '}') && --depth === 0) return i;
+    }
+    return UNCLOSED;
+}
+
 function inferKindFromTypeAndName(
     col: TableColumn,
     enumValues: string[],

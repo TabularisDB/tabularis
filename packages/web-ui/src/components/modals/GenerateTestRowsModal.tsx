@@ -17,6 +17,7 @@ import {
     generateTestRows,
     groupForeignKeys,
     RepeatedUniqueKeyError,
+    splitEnumDraft,
     suggestColumnGenerator,
     type ColumnGeneratorConfig,
     type GeneratorKind,
@@ -301,10 +302,7 @@ export const GenerateTestRowsModal = ({
                 if (draft === undefined) return cfg;
                 return {
                     ...cfg,
-                    enumValues: draft
-                        .split(',')
-                        .map((v) => v.trim())
-                        .filter(Boolean),
+                    enumValues: splitEnumDraft(draft),
                 };
             }),
         [columnConfigs, enumDrafts],
@@ -880,10 +878,7 @@ export const GenerateTestRowsModal = ({
                                                                 const raw =
                                                                     enumDrafts[cfg.columnName];
                                                                 updateConfig(cfg.columnName, {
-                                                                    enumValues: raw
-                                                                        .split(',')
-                                                                        .map((v) => v.trim())
-                                                                        .filter(Boolean),
+                                                                    enumValues: splitEnumDraft(raw),
                                                                 });
                                                                 setEnumDrafts((prev) => {
                                                                     const next = {...prev};
