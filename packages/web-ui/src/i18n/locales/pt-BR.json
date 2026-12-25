@@ -1061,6 +1061,12 @@
     "diagnostics_title": "Diagnósticos SQL",
     "diagnostics_enabled": "Destacar referências não resolvidas",
     "diagnostics_enabledDesc": "Marca tabelas, colunas e aliases desconhecidos em instruções SELECT do PostgreSQL usando os metadados já carregados da conexão. O servidor continua sendo a autoridade e nada é executado.",
+    "smells_enabled": "Marcar SQL smells",
+    "smells_enabledDesc": "Avisa sobre SQL arriscado ou frágil enquanto você digita, como SELECT * ou DELETE sem WHERE. Escolha as regras abaixo. Alguns avisos oferecem uma correção rápida. Nada é executado.",
+    "smells_rule_selectStar": "SELECT * em uma consulta",
+    "smells_rule_missingSemicolon": "Instrução sem ponto e vírgula final",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE ou UPDATE sem WHERE",
+    "smells_rule_leadingWildcard": "Padrão LIKE que começa com %",
     "editConfigJson": "Editar config.json",
     "editConfigJsonDesc": "Editar diretamente o arquivo de configuração bruto. É necessário reiniciar para aplicar as alterações.",
     "configJsonModal": {
@@ -2563,6 +2569,14 @@
     "insertSemicolons": "Inserir pontos e vírgulas ausentes",
     "expandWildcardsNothing": "Nenhum SELECT * para expandir com colunas conhecidas",
     "insertSemicolonsNothing": "Nenhum ponto e vírgula ausente",
+    "smells": {
+      "selectStar": "SELECT * lê todas as colunas. Liste as colunas de que a consulta precisa.",
+      "missingSemicolon": "Esta instrução não termina com ponto e vírgula.",
+      "deleteUpdateWithoutWhere": "Esta instrução não tem cláusula WHERE, então não filtra as linhas que altera.",
+      "leadingWildcard": "Um padrão LIKE que começa com % não pode usar um índice comum (B-tree) na coluna.",
+      "fixInsertSemicolon": "Inserir ponto e vírgula",
+      "fixAddWhere": "Adicionar cláusula WHERE"
+    },
     "sqlActions": "Mais ações SQL",
     "selectCurrentStatement": "Selecionar a instrução atual",
     "statementOutline": {

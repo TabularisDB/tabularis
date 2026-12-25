@@ -1,20 +1,25 @@
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {RelationRequest} from '@/utils/sqlDiagnostics';
 import {
-    buildProtectedSpans,
-    effectiveIdentifierQuoteRules,
     foldIdentifier,
     formatIdentifierForSql,
-    normalizeScanDialect,
     resolveIdentifierDriver,
     resolveSqlDialectKind,
     type SqlFormatContext,
 } from '@/utils/sqlFormatStyles';
-import {splitStatements, type DialectInput, type QuoteRule} from '@/utils/sqlSplitter';
+import type {DialectInput, QuoteRule} from '@/utils/sqlSplitter';
 import type {SqlSyntax} from '@/utils/sqlSyntax';
-import {createLocalTableChecker, type LocalTableChecker} from './scriptTables';
+import {createLocalTableChecker, readCteList, type LocalTableChecker} from './scriptTables';
 import {applyTextEdits, isWithinRange, type SqlTextEdit, type TextRange} from './textEdits';
-import {findClosingParen, isSymbol, isWord, tokenName, tokenizeSql, type SqlToken} from './tokens';
+import {
+    findClosingParen,
+    isSymbol,
+    isWord,
+    tokenizeScript,
+    tokenName,
+    type SqlToken,
+    type TokenizedScript,
+} from './tokens';
 
 /** A table in a `FROM` clause, or a derived table / table function (`table` unset). */
 interface WildcardSource {
@@ -37,6 +42,8 @@ interface WildcardSelect {
     sources: WildcardSource[];
     /** The `FROM` clause held a construct that was not understood, or `NATURAL`/`USING`. */
     partial: boolean;
+    /** The select is an `EXISTS (...)` test, where `*` reads no column. */
+    inExists: boolean;
 }
 
 /** How a dialect reads names: its quote rules, and the stored name of a table-name token. */
@@ -48,6 +55,8 @@ interface NameRules {
 interface ExpandOptions {
     /** Only rewrite items inside this range of `sql`. */
     range?: TextRange;
+    /** `sql` already split into statements, when the caller cuts them differently. */
+    script?: TokenizedScript;
 }
 
 // Words before the first select item that are not part of it.
@@ -172,9 +181,19 @@ function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): number {
     return -1;
 }
 
+/** Index after a T-SQL `TOP n` / `TOP (n)` `[PERCENT] [WITH TIES]` at `k`, or `k`. */
+function skipTop(item: readonly SqlToken[], k: number): number {
+    // `top.*` names a table or alias called `top`.
+    if (!isWord(item[k], 'TOP') || isSymbol(item[k + 1], '.')) return k;
+    let next = isSymbol(item[k + 1], '(') ? findClosingParen(item, k + 1) + 1 : k + 2;
+    if (isWord(item[next], 'PERCENT')) next += 1;
+    if (isWord(item[next], 'WITH') && isWord(item[next + 1], 'TIES')) next += 2;
+    return next;
+}
+
 /**
- * Recognizes `*` and `q.*` items, skipping `DISTINCT`-like words before the
- * first item. A `q.*` with a comment inside is skipped, so the edit keeps it.
+ * Recognizes `*` and `q.*` items, skipping `DISTINCT`-like words and `TOP`
+ * before the first item. A `q.*` with a comment inside is skipped, so the edit keeps it.
  */
 function toWildcardItem(
     sql: string,
@@ -182,7 +201,11 @@ function toWildcardItem(
     first: boolean,
 ): WildcardItem | null {
     let from = 0;
-    while (first && from < item.length && SELECT_MODIFIERS.has(item[from].upper)) from += 1;
+    while (first && from < item.length) {
+        const next = SELECT_MODIFIERS.has(item[from].upper) ? from + 1 : skipTop(item, from);
+        if (next === from) break;
+        from = next;
+    }
     const rest = item.slice(from);
     const star = rest[rest.length - 1];
     if (!isSymbol(star, '*')) return null;
@@ -320,19 +343,33 @@ function readFromClause(
     return {sources, partial: partial || unsure};
 }
 
+/** Indexes of the main `SELECT` of each `EXISTS (...)`, after a leading `WITH` list. */
+function findExistsSelects(tokens: readonly SqlToken[]): Set<number> {
+    const found = new Set<number>();
+    tokens.forEach((token, idx) => {
+        if (!isWord(token, 'EXISTS') || !isSymbol(tokens[idx + 1], '(')) return;
+        const first = idx + 2;
+        found.add(isWord(tokens[first], 'WITH') ? readCteList(tokens, first).end : first);
+    });
+    return found;
+}
+
 /** Every `SELECT` of one statement that has `*` items, with its `FROM` sources. */
 function findWildcardSelects(
     sql: string,
     tokens: readonly SqlToken[],
     names: NameRules,
 ): WildcardSelect[] {
+    const existsSelects = findExistsSelects(tokens);
     const selects: WildcardSelect[] = [];
     tokens.forEach((token, idx) => {
         if (!isWord(token, 'SELECT')) return;
         const fromIdx = findFromIndex(tokens, idx);
         if (fromIdx === -1) return;
         const items = findWildcardItems(sql, tokens, idx, fromIdx);
-        if (items.length > 0) selects.push({items, ...readFromClause(tokens, fromIdx, names)});
+        if (items.length === 0) return;
+        const inExists = existsSelects.has(idx);
+        selects.push({items, inExists, ...readFromClause(tokens, fromIdx, names)});
     });
     return selects;
 }
@@ -350,13 +387,17 @@ interface ExpandEnv {
     idDriver: string | PluginManifest | DriverCapabilities;
 }
 
+/** Statements whose selects are read; the others still define CTEs and tables. */
+type StatementFilter = (tokens: readonly SqlToken[]) => boolean;
+
 function scanWildcards(
     sql: string,
     dialect: DialectInput | SqlSyntax | undefined,
     context: SqlFormatContext | undefined,
+    script = tokenizeScript(sql, dialect, context?.capabilities),
+    readStatement: StatementFilter = () => true,
 ): ScanResult {
-    const normDialect = normalizeScanDialect(dialect);
-    const rules = effectiveIdentifierQuoteRules(normDialect, context?.capabilities);
+    const {rules, statements} = script;
     // Table names are folded as the database stores them (#2044), so `Users` in
     // PostgreSQL is looked up as `users` and `"Users"` as written.
     const dialectKind = resolveSqlDialectKind(resolveIdentifierDriver(context, dialect));
@@ -365,13 +406,10 @@ function scanWildcards(
         fold: (token) =>
             foldIdentifier(tokenName(token, rules), token.kind === 'ident', dialectKind),
     };
-    const spans = buildProtectedSpans(sql, normDialect, rules);
-    const statements = splitStatements(sql, normDialect).map(({range}) => ({
-        range,
-        tokens: tokenizeSql(sql, range.start, range.end, spans, rules),
-    }));
     const isLocalTable = createLocalTableChecker(statements, rules, context?.excludedCtes);
-    const selects = statements.flatMap(({tokens}) => findWildcardSelects(sql, tokens, names));
+    const selects = statements.flatMap(({tokens}) =>
+        readStatement(tokens) ? findWildcardSelects(sql, tokens, names) : [],
+    );
     return {selects, rules, isLocalTable};
 }
 
@@ -393,10 +431,19 @@ function findLoadedColumns(
     return columns?.length ? columns : undefined;
 }
 
-function sourceColumns(source: WildcardSource, env: ExpandEnv): string[] | undefined {
+/** A source that names a table the database stores. */
+type DatabaseSource = WildcardSource & {table: RelationRequest; qualifier: SqlToken};
+
+/** A table the database stores: not a CTE, derived table, table function or script table. */
+function isDatabaseTable(source: WildcardSource, scan: ScanResult): source is DatabaseSource {
     const {table, qualifier} = source;
-    if (!table || !qualifier || env.scan.isLocalTable(table, qualifier.start)) return undefined;
-    return findLoadedColumns(table, env.tableColumns);
+    return Boolean(table && qualifier && !scan.isLocalTable(table, qualifier.start));
+}
+
+/** The sources a `q.*` item can name, compared case-insensitively. */
+function sourcesNamed(qualifier: SqlToken, select: WildcardSelect, rules: readonly QuoteRule[]) {
+    const wanted = tokenName(qualifier, rules).toLowerCase();
+    return select.sources.filter((source) => source.name?.toLowerCase() === wanted);
 }
 
 /** Quoted column names, each prefixed with `qualifier.` when one is given. */
@@ -416,36 +463,43 @@ function qualifierText(token: SqlToken, env: ExpandEnv): string | null {
     return formatIdentifierForSql(tokenName(token, env.scan.rules), env.idDriver);
 }
 
-/** `q.*`: the columns of the one source named `q`. */
-function expandQualifiedItem(
-    qualifier: SqlToken,
-    select: WildcardSelect,
-    env: ExpandEnv,
-): string | null {
-    const wanted = tokenName(qualifier, env.scan.rules).toLowerCase();
-    const matches = select.sources.filter((source) => source.name?.toLowerCase() === wanted);
-    const columns = matches.length === 1 ? sourceColumns(matches[0], env) : undefined;
-    const prefix = qualifierText(qualifier, env);
-    if (!columns || !prefix) return null;
-    return formatColumns(columns, env, prefix)?.join(', ') ?? null;
-}
-
 /** Two sources with one qualifier (`a.users JOIN b.users`) would make `users.id` ambiguous. */
 function hasSharedQualifier(sources: readonly WildcardSource[]): boolean {
     const names = sources.map((source) => source.name?.toLowerCase());
     return new Set(names).size < names.length;
 }
 
-/** Bare `*`: every source's columns, qualified when there is more than one source. */
-function expandBareItem(select: WildcardSelect, env: ExpandEnv): string | null {
-    const {sources} = select;
-    if (select.partial || sources.length === 0 || hasSharedQualifier(sources)) return null;
+/**
+ * The database tables `item` expands to, or null when Expand SELECT * leaves it
+ * alone whatever columns load: a bare `*` needs every source to be a table, `q.*` one source.
+ */
+function expandableSources(
+    item: WildcardItem,
+    select: WildcardSelect,
+    scan: ScanResult,
+): DatabaseSource[] | null {
+    const sources = item.qualifier
+        ? sourcesNamed(item.qualifier, select, scan.rules)
+        : select.sources;
+    if (item.qualifier ? sources.length !== 1 : select.partial || hasSharedQualifier(sources))
+        return null;
+    const tables = sources.filter((source) => isDatabaseTable(source, scan));
+    return tables.length > 0 && tables.length === sources.length ? tables : null;
+}
+
+/**
+ * The column list that replaces `item`: `q.*` keeps its qualifier, and a bare
+ * `*` over several tables is qualified per table.
+ */
+function expandItem(item: WildcardItem, select: WildcardSelect, env: ExpandEnv): string | null {
+    const sources = expandableSources(item, select, env.scan);
+    if (!sources) return null;
     const parts: string[] = [];
     for (const source of sources) {
-        const columns = sourceColumns(source, env);
-        if (!columns || !source.qualifier) return null;
-        const prefix = sources.length > 1 ? qualifierText(source.qualifier, env) : null;
-        if (sources.length > 1 && !prefix) return null;
+        const columns = findLoadedColumns(source.table, env.tableColumns);
+        const qualifier = item.qualifier ?? (sources.length > 1 ? source.qualifier : null);
+        const prefix = qualifier ? qualifierText(qualifier, env) : null;
+        if (!columns || (qualifier && !prefix)) return null;
         const formatted = formatColumns(columns, env, prefix);
         if (!formatted) return null;
         parts.push(...formatted);
@@ -467,7 +521,7 @@ export function findWildcardEdits(
 ): SqlTextEdit[] {
     if (!context?.tableColumns || !sql.trim()) return [];
     const env: ExpandEnv = {
-        scan: scanWildcards(sql, dialect, context),
+        scan: scanWildcards(sql, dialect, context, options.script),
         tableColumns: context.tableColumns,
         idDriver: resolveIdentifierDriver(context, dialect),
     };
@@ -475,9 +529,7 @@ export function findWildcardEdits(
         select.items
             .filter((item) => !options.range || isWithinRange(item, options.range))
             .flatMap((item) => {
-                const text = item.qualifier
-                    ? expandQualifiedItem(item.qualifier, select, env)
-                    : expandBareItem(select, env);
+                const text = expandItem(item, select, env);
                 return text === null ? [] : [{start: item.start, end: item.end, text}];
             }),
     );
@@ -496,33 +548,46 @@ export function expandWildcards(
 /**
  * Tables whose columns `findWildcardEdits` needs for the `*` items in `range`
  * (the whole text when omitted). CTEs and tables the script creates are left out.
+ * `script` is `sql` already split into statements, as in `ExpandOptions`.
  */
 export function findWildcardTables(
     sql: string,
     dialect?: DialectInput | SqlSyntax,
     capabilities?: SqlFormatContext['capabilities'],
     range?: TextRange,
+    script?: TokenizedScript,
 ): RelationRequest[] {
     if (!sql.trim()) return [];
-    const scan = scanWildcards(sql, dialect, {capabilities});
+    const scan = scanWildcards(sql, dialect, {capabilities}, script);
     const tables = new Map<string, RelationRequest>();
     for (const select of scan.selects) {
-        const items = select.items.filter((item) => !range || isWithinRange(item, range));
-        for (const {table, qualifier, name} of select.sources) {
-            if (!table || !qualifier || scan.isLocalTable(table, qualifier.start)) continue;
-            if (!items.some((item) => itemNeedsSource(item, name, scan.rules))) continue;
-            tables.set(wildcardTableKey(table), table);
+        for (const item of select.items) {
+            if (range && !isWithinRange(item, range)) continue;
+            for (const {table} of expandableSources(item, select, scan) ?? []) {
+                tables.set(wildcardTableKey(table), table);
+            }
         }
     }
     return [...tables.values()];
 }
 
-/** A bare `*` reads every source; `q.*` only the source named `q`. */
-function itemNeedsSource(
-    item: WildcardItem,
-    sourceName: string | null,
-    rules: readonly QuoteRule[],
-): boolean {
-    if (!item.qualifier) return true;
-    return tokenName(item.qualifier, rules).toLowerCase() === sourceName?.toLowerCase();
+/**
+ * `*` and `q.*` items that Expand SELECT * can rewrite, in the statements
+ * `readStatement` accepts. Items over CTEs, derived tables, tables the script
+ * creates and `EXISTS (...)` tests are left out: their columns are listed
+ * elsewhere or not read.
+ */
+export function findTableWildcards(
+    sql: string,
+    dialect: DialectInput | SqlSyntax | undefined,
+    script: TokenizedScript,
+    readStatement?: StatementFilter,
+): TextRange[] {
+    const scan = scanWildcards(sql, dialect, undefined, script, readStatement);
+    return scan.selects
+        .filter((select) => !select.inExists)
+        .flatMap((select) =>
+            select.items.filter((item) => expandableSources(item, select, scan) !== null),
+        )
+        .map(({start, end}) => ({start, end}));
 }

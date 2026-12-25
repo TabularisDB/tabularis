@@ -1071,6 +1071,12 @@
     "diagnostics_title": "Chẩn đoán SQL",
     "diagnostics_enabled": "Đánh dấu tham chiếu chưa xác định",
     "diagnostics_enabledDesc": "Đánh dấu bảng, cột và bí danh không xác định trong câu lệnh SELECT của PostgreSQL bằng siêu dữ liệu đã tải cho kết nối. Máy chủ vẫn là nguồn quyết định và không có gì được thực thi.",
+    "smells_enabled": "Đánh dấu SQL smell",
+    "smells_enabledDesc": "Cảnh báo SQL rủi ro hoặc dễ hỏng khi bạn gõ, chẳng hạn SELECT * hoặc DELETE không có WHERE. Chọn các quy tắc bên dưới. Một số cảnh báo có cách sửa nhanh. Không có gì được thực thi.",
+    "smells_rule_selectStar": "SELECT * trong truy vấn",
+    "smells_rule_missingSemicolon": "Câu lệnh không có dấu chấm phẩy kết thúc",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE hoặc UPDATE không có WHERE",
+    "smells_rule_leadingWildcard": "Mẫu LIKE bắt đầu bằng %",
     "editConfigJson": "Sửa config.json",
     "editConfigJsonDesc": "Sửa trực tiếp tệp cấu hình gốc. Cần khởi động lại để áp dụng thay đổi.",
     "configJsonModal": {
@@ -2540,6 +2546,14 @@
     "insertSemicolons": "Chèn dấu chấm phẩy còn thiếu",
     "expandWildcardsNothing": "Không có SELECT * nào để mở rộng bằng các cột đã biết",
     "insertSemicolonsNothing": "Không thiếu dấu chấm phẩy nào",
+    "smells": {
+      "selectStar": "SELECT * đọc mọi cột. Hãy liệt kê các cột mà truy vấn cần.",
+      "missingSemicolon": "Câu lệnh này không kết thúc bằng dấu chấm phẩy.",
+      "deleteUpdateWithoutWhere": "Câu lệnh này không có mệnh đề WHERE nên không lọc các hàng mà nó thay đổi.",
+      "leadingWildcard": "Mẫu LIKE bắt đầu bằng % không thể dùng chỉ mục thông thường (B-tree) trên cột.",
+      "fixInsertSemicolon": "Chèn dấu chấm phẩy",
+      "fixAddWhere": "Thêm mệnh đề WHERE"
+    },
     "sqlActions": "Thêm thao tác SQL",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
     "statementOutline": {

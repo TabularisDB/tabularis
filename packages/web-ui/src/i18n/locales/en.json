@@ -1083,6 +1083,12 @@
     "diagnostics_title": "SQL diagnostics",
     "diagnostics_enabled": "Highlight unresolved references",
     "diagnostics_enabledDesc": "Mark unknown tables, columns and aliases in PostgreSQL SELECT statements using the metadata already loaded for the connection. The server stays authoritative and nothing is executed.",
+    "smells_enabled": "Mark SQL smells",
+    "smells_enabledDesc": "Warn about risky or fragile SQL while you type, such as SELECT * or DELETE without WHERE. Pick the rules below. Some warnings offer a quick fix. Nothing is executed.",
+    "smells_rule_selectStar": "SELECT * in a query",
+    "smells_rule_missingSemicolon": "Statement without a closing semicolon",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE or UPDATE without WHERE",
+    "smells_rule_leadingWildcard": "LIKE pattern that starts with %",
     "editConfigJson": "Edit config.json",
     "editConfigJsonDesc": "Directly edit the raw configuration file. A restart is required to apply changes.",
     "configJsonModal": {
@@ -2582,6 +2588,14 @@
     "insertSemicolons": "Insert missing semicolons",
     "expandWildcardsNothing": "No SELECT * to expand with known columns",
     "insertSemicolonsNothing": "No missing semicolons",
+    "smells": {
+      "selectStar": "SELECT * reads every column. List the columns the query needs.",
+      "missingSemicolon": "This statement does not end with a semicolon.",
+      "deleteUpdateWithoutWhere": "This statement has no WHERE clause, so it does not filter the rows it changes.",
+      "leadingWildcard": "A LIKE pattern that starts with % cannot use an ordinary (B-tree) index on the column.",
+      "fixInsertSemicolon": "Insert semicolon",
+      "fixAddWhere": "Add WHERE clause"
+    },
     "sqlActions": "More SQL actions",
     "selectCurrentStatement": "Select current statement",
     "statementOutline": {

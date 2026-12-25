@@ -1047,6 +1047,12 @@
     "diagnostics_title": "SQL-Diagnose",
     "diagnostics_enabled": "Nicht aufgelöste Verweise hervorheben",
     "diagnostics_enabledDesc": "Markiert unbekannte Tabellen, Spalten und Aliase in PostgreSQL-SELECT-Anweisungen anhand der bereits geladenen Metadaten der Verbindung. Der Server bleibt maßgeblich, es wird nichts ausgeführt.",
+    "smells_enabled": "SQL-Smells markieren",
+    "smells_enabledDesc": "Warnt beim Tippen vor riskantem oder fragilem SQL, etwa SELECT * oder DELETE ohne WHERE. Wählen Sie die Regeln unten. Einige Warnungen bieten eine Schnellkorrektur. Es wird nichts ausgeführt.",
+    "smells_rule_selectStar": "SELECT * in einer Abfrage",
+    "smells_rule_missingSemicolon": "Anweisung ohne abschließendes Semikolon",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE oder UPDATE ohne WHERE",
+    "smells_rule_leadingWildcard": "LIKE-Muster, das mit % beginnt",
     "editConfigJson": "config.json bearbeiten",
     "editConfigJsonDesc": "Bearbeite die rohe Konfigurationsdatei direkt. Ein Neustart ist erforderlich, um Änderungen anzuwenden.",
     "configJsonModal": {
@@ -2512,6 +2518,14 @@
     "insertSemicolons": "Fehlende Semikolons einfügen",
     "expandWildcardsNothing": "Kein SELECT * mit bekannten Spalten zum Erweitern",
     "insertSemicolonsNothing": "Keine fehlenden Semikolons",
+    "smells": {
+      "selectStar": "SELECT * liest jede Spalte. Geben Sie die Spalten an, die die Abfrage braucht.",
+      "missingSemicolon": "Diese Anweisung endet nicht mit einem Semikolon.",
+      "deleteUpdateWithoutWhere": "Diese Anweisung hat keine WHERE-Klausel und filtert daher nicht, welche Zeilen sie ändert.",
+      "leadingWildcard": "Ein LIKE-Muster, das mit % beginnt, kann keinen normalen (B-Tree-)Index auf der Spalte nutzen.",
+      "fixInsertSemicolon": "Semikolon einfügen",
+      "fixAddWhere": "WHERE-Klausel hinzufügen"
+    },
     "sqlActions": "Weitere SQL-Aktionen",
     "selectCurrentStatement": "Aktuelle Anweisung auswählen",
     "statementOutline": {

@@ -1077,6 +1077,12 @@
     "diagnostics_title": "SQL 診斷",
     "diagnostics_enabled": "標示未解析的參照",
     "diagnostics_enabledDesc": "使用連線已載入的中繼資料，標示 PostgreSQL SELECT 陳述式中未知的資料表、欄位與別名。最終仍以伺服器為準，且不會執行任何 SQL。",
+    "smells_enabled": "標記 SQL 壞味道",
+    "smells_enabledDesc": "在輸入時提示有風險或容易出錯的 SQL，例如 SELECT * 或沒有 WHERE 的 DELETE。請在下方選擇規則。部分提示提供快速修正。不會執行任何內容。",
+    "smells_rule_selectStar": "查詢中的 SELECT *",
+    "smells_rule_missingSemicolon": "未以分號結尾的陳述式",
+    "smells_rule_deleteUpdateWithoutWhere": "沒有 WHERE 的 DELETE 或 UPDATE",
+    "smells_rule_leadingWildcard": "以 % 開頭的 LIKE 模式",
     "editConfigJson": "編輯 config.json",
     "editConfigJsonDesc": "直接編輯原始設定檔。需要重新啟動才能套用變更。",
     "configJsonModal": {
@@ -2549,6 +2555,14 @@
     "insertSemicolons": "插入缺少的分號",
     "expandWildcardsNothing": "沒有可依已知欄位展開的 SELECT *",
     "insertSemicolonsNothing": "沒有缺少的分號",
+    "smells": {
+      "selectStar": "SELECT * 會讀取所有欄位。請列出查詢需要的欄位。",
+      "missingSemicolon": "此陳述式未以分號結尾。",
+      "deleteUpdateWithoutWhere": "此陳述式沒有 WHERE 子句，不會篩選要修改的列。",
+      "leadingWildcard": "以 % 開頭的 LIKE 模式無法使用該欄位上的一般 (B-tree) 索引。",
+      "fixInsertSemicolon": "插入分號",
+      "fixAddWhere": "新增 WHERE 子句"
+    },
     "sqlActions": "更多 SQL 動作",
     "selectCurrentStatement": "選擇目前語句",
     "statementOutline": {

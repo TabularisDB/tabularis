@@ -1077,6 +1077,12 @@
     "diagnostics_title": "SQL diagnostics",
     "diagnostics_enabled": "I-highlight ang mga hindi nareresolbang reference",
     "diagnostics_enabledDesc": "Minamarkahan ang mga hindi kilalang table, column, at alias sa mga PostgreSQL SELECT statement gamit ang metadata na na-load na para sa koneksyon. Ang server pa rin ang masusunod at walang isinasagawa.",
+    "smells_enabled": "Markahan ang mga SQL smell",
+    "smells_enabledDesc": "Nagbababala habang nagta-type tungkol sa mapanganib o marupok na SQL, gaya ng SELECT * o DELETE na walang WHERE. Piliin ang mga patakaran sa ibaba. May quick fix ang ilang babala. Walang pinapatakbo.",
+    "smells_rule_selectStar": "SELECT * sa isang query",
+    "smells_rule_missingSemicolon": "Statement na walang pangwakas na semicolon",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE o UPDATE na walang WHERE",
+    "smells_rule_leadingWildcard": "LIKE pattern na nagsisimula sa %",
     "editConfigJson": "I-edit ang config.json",
     "editConfigJsonDesc": "Direktang i-edit ang raw configuration file. Kailangan ng restart para mailapat ang mga pagbabago.",
     "configJsonModal": {
@@ -2531,6 +2537,14 @@
     "insertSemicolons": "Ilagay ang mga nawawalang semicolon",
     "expandWildcardsNothing": "Walang SELECT * na mapapalawak gamit ang mga kilalang column",
     "insertSemicolonsNothing": "Walang nawawalang semicolon",
+    "smells": {
+      "selectStar": "Binabasa ng SELECT * ang bawat column. Ilista ang mga column na kailangan ng query.",
+      "missingSemicolon": "Hindi nagtatapos sa semicolon ang statement na ito.",
+      "deleteUpdateWithoutWhere": "Walang WHERE clause ang statement na ito, kaya hindi nito sinasala ang mga row na binabago nito.",
+      "leadingWildcard": "Hindi makakagamit ng karaniwang (B-tree) index sa column ang LIKE pattern na nagsisimula sa %.",
+      "fixInsertSemicolon": "Magsingit ng semicolon",
+      "fixAddWhere": "Magdagdag ng WHERE clause"
+    },
     "sqlActions": "Iba pang aksyon sa SQL",
     "selectCurrentStatement": "Piliin ang kasalukuyang statement",
     "statementOutline": {
