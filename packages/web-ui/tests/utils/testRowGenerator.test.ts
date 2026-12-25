@@ -717,6 +717,11 @@ describe('testRowGenerator', () => {
             // An INSERT needs one column, so the rowid takes values again.
             expect(kindsOf(keepRowidInserted(skipSku, 'id'))).toEqual(['integer', 'skip']);
             expect(kindsOf(keepRowidInserted(skipSku, null))).toEqual(['skip', 'skip']);
+            // Inserting sku again leaves the rowid to SQLite again.
+            const insertSku = keepRowidInserted(skipSku, 'id').map((cfg) =>
+                cfg.columnName === 'sku' ? {...cfg, kind: 'text' as const} : cfg,
+            );
+            expect(kindsOf(keepRowidInserted(insertSku, 'id'))).toEqual(['skip', 'text']);
         });
 
         it('samples a rowid that references a parent from the parent table', () => {

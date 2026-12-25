@@ -482,6 +482,20 @@ describe('GenerateTestRowsModal', () => {
 
         expect(idKind).toHaveTextContent('testRows.kindInteger');
         expect(screen.getByRole('button', {name: 'testRows.insertButton'})).toBeEnabled();
+
+        // Inserting sku again leaves the rowid to SQLite again.
+        fireEvent.click(screen.getByRole('button', {name: 'sku testRows.generatorHeader'}));
+        fireEvent.click(screen.getByRole('option', {name: 'testRows.kindText'}));
+        expect(idKind).toHaveTextContent('testRows.kindSkip');
+
+        // A generator the user picks for the rowid stays.
+        fireEvent.click(idKind);
+        fireEvent.click(screen.getByRole('option', {name: 'testRows.kindInteger'}));
+        fireEvent.click(screen.getByRole('button', {name: 'sku testRows.generatorHeader'}));
+        fireEvent.click(screen.getByRole('option', {name: 'testRows.kindSkip'}));
+        fireEvent.click(screen.getByRole('button', {name: 'sku testRows.generatorHeader'}));
+        fireEvent.click(screen.getByRole('option', {name: 'testRows.kindText'}));
+        expect(idKind).toHaveTextContent('testRows.kindInteger');
     });
 
     it('preserves raw enum text while editing without stripping trailing commas', async () => {

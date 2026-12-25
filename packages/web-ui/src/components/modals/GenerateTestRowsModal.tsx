@@ -254,10 +254,13 @@ export const GenerateTestRowsModal = ({
 
     const updateConfig = useCallback(
         (columnName: string, patch: Partial<ColumnGeneratorConfig>) => {
+            // Once the user edits the rowid's own generator, it stays as set.
+            const rowidEdited = columnName === rowidColumn;
+            if (rowidEdited) setRowidColumn(null);
             setColumnConfigs((prev) =>
                 keepRowidInserted(
                     prev.map((cfg) => (cfg.columnName === columnName ? {...cfg, ...patch} : cfg)),
-                    rowidColumn,
+                    rowidEdited ? null : rowidColumn,
                 ),
             );
         },
