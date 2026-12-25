@@ -532,7 +532,7 @@ describe('testRowGenerator', () => {
             expect(repeatedColumns(generate(nullDefault))).toBeNull();
         });
 
-        it('counts a skipped NOT NULL column or one with a default as one value for every row', () => {
+        it('counts a skipped column as one value only when its default is a literal', () => {
             const [a] = configsFor([column('a', 'int')]).map((config) => ({
                 ...config,
                 intMin: 1,
@@ -549,14 +549,44 @@ describe('testRowGenerator', () => {
                     uniqueKeys: [[{column: 'a'}, {column: 'b'}]],
                 });
 
-            // The default's text is not read: any default, or NOT NULL, counts as one value.
-            for (const defaultSql of ["'x\\'", 'TRUE', '0x1F', '(-7)', '(random())']) {
+            // A quoted string or a number, maybe in SQLite's parentheses, is the same in every row.
+            for (const defaultSql of ["'x'", "'it''s'", "'0'", '0', '(-7)', '1.5e3']) {
                 expect(repeatedColumns(generate(skipped(defaultSql)))).toEqual(['a', 'b']);
             }
-            expect(repeatedColumns(generate(skipped(undefined, false)))).toEqual(['a', 'b']);
-            // NULLs may repeat: no default, or SQLite's `DEFAULT ((NULL))` reported as `(NULL)`.
+            // Anything else may differ per row or be NULL, so the database decides.
+            for (const defaultSql of [
+                '(random())',
+                'gen_random_uuid()',
+                '(uuid())',
+                'CURRENT_TIMESTAMP',
+                "'x'::text",
+                "'x\\'",
+                'TRUE',
+                '0x1F',
+                '(NULL)',
+            ]) {
+                expect(repeatedColumns(generate(skipped(defaultSql)))).toBeNull();
+            }
+            // NOT NULL without a reported default, or no default at all.
+            expect(repeatedColumns(generate(skipped(undefined, false)))).toBeNull();
             expect(repeatedColumns(generate(skipped(undefined)))).toBeNull();
-            expect(repeatedColumns(generate(skipped('(NULL)')))).toBeNull();
+        });
+
+        it('inserts several rows when a skipped uuid primary key has a function default', () => {
+            const [name] = configsFor([column('name', 'varchar')]);
+            for (const default_sql of ['gen_random_uuid()', '(uuid())']) {
+                const id = {
+                    ...suggestColumnGenerator({...column('id', 'uuid', true), default_sql}),
+                    kind: 'skip' as const,
+                };
+                const rows = generateTestRows({
+                    columns: [id, name],
+                    rowCount: 10,
+                    uniqueKeys: [[{column: 'id'}]],
+                });
+                expect(rows).toHaveLength(10);
+                expect(rows.every((row) => !('id' in row))).toBe(true);
+            }
         });
 
         it('leaves a skipped auto-increment or nullable key column to the database', () => {
