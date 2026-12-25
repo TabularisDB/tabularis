@@ -11,6 +11,7 @@ use crate::ai_activity::{AiActivityEvent, EventFilter};
 use crate::ai_undo::{self, NoUndo, Recovery, Server};
 use crate::application::write_undo::restore::{restore, UndoError, UndoOutcome};
 use crate::config::DEFAULT_AI_AUDIT_MAX_ENTRIES;
+use crate::models::ConnectionParams;
 use crate::runtime::{state::ApplicationState, RuntimeContext};
 
 /// The tool name of an undo in the activity log.
@@ -46,16 +47,7 @@ pub(super) async fn undo(
     if !may_use(state, web_session_id, &connection_id) {
         return Err("Open this connection first, then undo the write.".to_string());
     }
-    let connections_file = runtime.paths.connections_file();
-    let saved_id = connection_id.clone();
-    let saved = tokio::task::spawn_blocking(move || {
-        crate::application::connections::load_connections(&connections_file)
-    })
-    .await
-    .map_err(|error| error.to_string())??
-    .into_iter()
-    .find(|connection| connection.id == saved_id)
-    .ok_or_else(|| "The connection of this write no longer exists.".to_string())?;
+    let saved = saved_params(runtime, &connection_id).await?;
 
     // Applies a temporary write unlock of the caller's window, so it has to
     // happen before the work moves to a task of its own.
@@ -67,7 +59,13 @@ pub(super) async fn undo(
         Some(recovery.captured.table.database.clone()),
     )
     .await?;
-    if Server::of(&saved.params, &params) != recovery.server {
+    // Read again: an edit in between would pair the old address with `params`
+    // that lead to the new one.
+    let saved_after = saved_params(runtime, &connection_id).await?;
+    if [saved, saved_after]
+        .iter()
+        .any(|saved| Server::of(saved, &params) != recovery.server)
+    {
         return Ok(UndoOutcome::Refused {
             reason: NoUndo::ConnectionChanged,
         });
@@ -118,6 +116,24 @@ pub(super) async fn undo(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// The settings of a connection as they are saved now.
+async fn saved_params(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+) -> Result<ConnectionParams, String> {
+    let connections_file = runtime.paths.connections_file();
+    let connection_id = connection_id.to_string();
+    tokio::task::spawn_blocking(move || {
+        crate::application::connections::load_connections(&connections_file)
+    })
+    .await
+    .map_err(|error| error.to_string())??
+    .into_iter()
+    .find(|connection| connection.id == connection_id)
+    .map(|connection| connection.params)
+    .ok_or_else(|| "The connection of this write no longer exists.".to_string())
 }
 
 /// On the web, only a session that has the connection open may write to it.
