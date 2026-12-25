@@ -27,6 +27,7 @@ pub(super) fn apply_database_override(
     let selection = params.database.as_vec();
     let all_databases = selection.is_empty()
         && !capabilities.no_connection_required
+        && !params.connection_uri_in_keychain.unwrap_or(false)
         && params.connection_uri.as_deref().unwrap_or("").is_empty();
 
     // Compare exact names: normalization could grant access to a different database.
