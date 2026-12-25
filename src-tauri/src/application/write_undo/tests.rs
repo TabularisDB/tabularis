@@ -564,3 +564,17 @@ fn literals_survive_both_string_settings() {
     assert_eq!(sql::literal("it's"), "'it''s'");
     assert_eq!(sql::literal(r"a\'b"), r"E'a\\''b'");
 }
+
+#[tokio::test]
+async fn the_write_does_not_run_while_the_capture_may_still_hold_its_locks() {
+    let mut layout = layout();
+    layout["kind"] = json!("v");
+    let (driver, log) = plugin(move |step, _| match step {
+        "layout" => Some(Ok(result(json!([[layout.to_string()]]), 0))),
+        "rollback" => Some(Err("no answer".to_string())),
+        _ => None,
+    });
+    let error = run(&driver, UPDATE).await.unwrap_err();
+    assert!(error.contains("did not run"), "{error}");
+    assert_eq!(times(&log, "plain"), 0);
+}

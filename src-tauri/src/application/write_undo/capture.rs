@@ -53,9 +53,13 @@ pub async fn execute(call: WriteCall<'_>) -> Result<Written, String> {
                 _ => NoUndo::CaptureFailed,
             };
             // Nothing was written yet, so the write can start over.
-            if let Err(error) = transaction.rollback().await {
-                log::warn!("Undo capture could not end its transaction: {error}");
-            }
+            // Its row locks would block the plain write, so the end has to be
+            // confirmed.
+            transaction.rollback().await.map_err(|error| {
+                format!(
+                    "The write did not run: the transaction that read its rows did not end cleanly: {error}"
+                )
+            })?;
             return run_plain(&call, reason).await;
         }
     };
