@@ -218,6 +218,24 @@ describe('renameAlias', () => {
         });
     });
 
+    describe('a column named top and names right after a keyword', () => {
+        it('reads top as a column outside SQL Server', () => {
+            expect(rename('SELECT top AS total| FROM t ORDER BY total', 'sum_total', 'mysql')).toBe(
+                'SELECT top AS sum_total FROM t ORDER BY sum_total',
+            );
+        });
+
+        it('adds a space when the new name would join the word before or after it', () => {
+            expect(rename('SELECT a.id FROM t AS"a|"', 'b')).toBe('SELECT b.id FROM t AS b');
+            expect(rename('SELECT id AS c| FROM t ORDER BY"c"', 'd')).toBe(
+                'SELECT id AS d FROM t ORDER BY d',
+            );
+            expect(rename('SELECT "a".id FROM t "a|"WHERE "a".id = 1', 'b')).toBe(
+                'SELECT b.id FROM t b WHERE b.id = 1',
+            );
+        });
+    });
+
     describe('findRenameTarget', () => {
         it('refuses table names, columns, other statements and non-SELECT statements', () => {
             const cases = [

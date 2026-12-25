@@ -15,7 +15,7 @@ import {
     type SqlScan,
 } from './selectScopes';
 import {findSourceColumns, findSourceTables} from './tableColumns';
-import {applyTextEdits, type SqlTextEdit, type TextRange} from './textEdits';
+import {applyTextEdits, spacedEdit, type SqlTextEdit, type TextRange} from './textEdits';
 import {findClosingParen, isSymbol, isWord, tokenName, type SqlToken} from './tokens';
 
 interface QualifyOptions {
@@ -25,6 +25,7 @@ interface QualifyOptions {
 
 /** What qualifying one statement needs besides its tokens. */
 interface QualifyEnv {
+    sql: string;
     scan: SqlScan;
     tableColumns: Record<string, string[]>;
     range?: TextRange;
@@ -254,14 +255,14 @@ function qualifyScope(statement: ParsedStatement, scope: SelectScope, env: Quali
             region !== 'condition' ||
             (match.source.index < k && match.source.index > lastFromComma(tokens, scope, k));
         if (!visible) continue;
-        edits.push({start: token.start, end: token.start, text: `${match.qualifier}.`});
+        edits.push(spacedEdit(env.sql, token.start, token.start, `${match.qualifier}.`));
     }
     return edits;
 }
 
 function parseStatements(scan: SqlScan): ParsedStatement[] {
     return scan.statements.map(({tokens}) => {
-        const scopes = findSelectScopes(tokens, scan.names);
+        const scopes = findSelectScopes(tokens, scan);
         return {
             tokens,
             scopes,
@@ -294,6 +295,7 @@ export function findQualifyEdits(
 ): SqlTextEdit[] {
     if (!context?.tableColumns || !sql.trim()) return [];
     const env: QualifyEnv = {
+        sql,
         scan: scanSqlStatements(sql, dialect, context),
         tableColumns: context.tableColumns,
         range: options.range,
@@ -326,7 +328,7 @@ export function findQualifyTables(
     if (!sql.trim()) return [];
     const scan = scanSqlStatements(sql, dialect, {capabilities});
     const sources = scan.statements.flatMap(({tokens}) =>
-        findSelectScopes(tokens, scan.names)
+        findSelectScopes(tokens, scan)
             .filter((scope) => overlapsRange(tokens, scope, range))
             .flatMap((scope) => scope.sources),
     );

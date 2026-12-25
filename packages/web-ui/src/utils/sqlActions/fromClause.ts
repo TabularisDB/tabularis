@@ -245,14 +245,16 @@ function skipTableHints(tokens: readonly SqlToken[], k: number): number {
 
 /**
  * Parses the `FROM` clause after `fromIdx`: its sources and whether it was
- * fully understood. Anything after a source other than a hint, `ON ...`, a
- * comma or a join (a `PIVOT`, `FOR SYSTEM_TIME`, a nested `ON`) marks it
- * partial, so no alias can hide in skipped text.
+ * fully understood. When `strict`, anything after a source other than a hint,
+ * `ON ...`, a comma or a join (a `PIVOT`, `OPTION (...)`, a nested `ON`) marks
+ * it partial, so no alias can hide in skipped text. Expand SELECT * only needs
+ * the tables, so it reads the clause loosely and refuses only on `FOR` and `SAMPLE`.
  */
 export function readFromClause(
     tokens: readonly SqlToken[],
     fromIdx: number,
     names: NameRules,
+    strict = false,
 ): FromClause {
     const depth = tokens[fromIdx].depth;
     const sources: FromSource[] = [];
@@ -270,9 +272,9 @@ export function readFromClause(
         const read = readSource(tokens, k, names);
         if (!read) return {sources, partial: true};
         sources.push(read[0]);
-        k = skipTableHints(tokens, read[1]);
+        k = strict ? skipTableHints(tokens, read[1]) : read[1];
         // ClickHouse `t FINAL`; elsewhere `final` may be the alias.
-        if (isWord(tokens[k], 'FINAL')) {
+        if (strict && isWord(tokens[k], 'FINAL')) {
             sawFinal = true;
             k += 1;
         }
@@ -293,7 +295,11 @@ export function readFromClause(
                 }
                 break;
             }
-            if (atDepth(k) && isWord(token, 'ON')) {
+            if (!strict) {
+                // `USE INDEX FOR JOIN (…)`, `FOR SYSTEM_TIME`, `SAMPLE` hints can hide a later join.
+                if (atDepth(k) && isWord(token, 'FOR', 'SAMPLE')) partial = true;
+                if (atDepth(k) && isWord(token, 'FINAL')) sawFinal = true;
+            } else if (atDepth(k) && isWord(token, 'ON')) {
                 // `a JOIN b JOIN c ON x ON y`: nested joins see fewer tables than the clause.
                 if (inCondition) partial = true;
                 inCondition = true;

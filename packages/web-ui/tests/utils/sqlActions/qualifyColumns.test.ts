@@ -298,6 +298,44 @@ describe('qualifyColumns', () => {
         });
     });
 
+    describe('a column named top and quoted names right after a keyword', () => {
+        const TOP = {t: ['top', 'x', 'y']};
+        const run = (sql: string, dialect: string) =>
+            qualifyColumns(sql, {tableColumns: TOP}, dialect);
+
+        it('reads top as a column outside SQL Server', () => {
+            for (const op of ['+', '-', '*', '>', 'AND', '=']) {
+                const sql = `SELECT top ${op} x FROM t`;
+                expect(run(sql, 'mysql')).toBe(sql);
+            }
+            expect(run('SELECT top AS y FROM t WHERE y = 1', 'mysql')).toBe(
+                'SELECT t.top AS y FROM t WHERE y = 1',
+            );
+            expect(run('SELECT top + x FROM t', 'mssql')).toBe('SELECT top + x FROM t');
+        });
+
+        it('skips a SQL Server TOP n, TOP (n) and TOP @n, so the item after it is no alias', () => {
+            for (const top of ['TOP 5', 'TOP (5)', 'TOP @n']) {
+                expect(run(`SELECT ${top} x FROM t WHERE x = 1`, 'mssql')).toBe(
+                    `SELECT ${top} x FROM t WHERE t.x = 1`,
+                );
+            }
+            expect(run('SELECT TOP 5 PERCENT WITH TIES x FROM t WHERE x = 1', 'mssql')).toBe(
+                'SELECT TOP 5 PERCENT WITH TIES t.x FROM t WHERE t.x = 1',
+            );
+        });
+
+        it('adds a space when the qualifier would join the word before it', () => {
+            expect(run('SELECT"x" FROM t', 'postgres')).toBe('SELECT t."x" FROM t');
+            expect(run('SELECT x FROM t WHERE 1 = 1 AND[x] = 1', 'mssql')).toBe(
+                'SELECT t.x FROM t WHERE 1 = 1 AND t.[x] = 1',
+            );
+            expect(run('SELECT x FROM t WHERE 1 = 1 OR`x` = 1', 'mysql')).toBe(
+                'SELECT t.x FROM t WHERE 1 = 1 OR t.`x` = 1',
+            );
+        });
+    });
+
     describe('findQualifyEdits', () => {
         it('inserts the qualifier before the column and never rewrites it', () => {
             expect(

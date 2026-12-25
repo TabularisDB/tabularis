@@ -15,7 +15,7 @@ import {
 function parse(sql: string, dialect = 'postgres') {
     const scan = scanSqlStatements(sql, dialect, undefined);
     const {tokens} = scan.statements[0];
-    return {scan, tokens, scopes: findSelectScopes(tokens, scan.names)};
+    return {scan, tokens, scopes: findSelectScopes(tokens, scan)};
 }
 
 describe('selectScopes', () => {

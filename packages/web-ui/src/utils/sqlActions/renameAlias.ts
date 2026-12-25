@@ -25,7 +25,7 @@ import {
     type SelectScope,
 } from './selectScopes';
 import {readCteList} from './scriptTables';
-import type {SqlTextEdit, TextRange} from './textEdits';
+import {spacedEdit, type SqlTextEdit, type TextRange} from './textEdits';
 import {isSymbol, isWord, tokenName, type SqlToken} from './tokens';
 
 /** Why F2 cannot rename the name under the cursor. */
@@ -314,7 +314,7 @@ function parseStatementAt(
     const scan = scanSqlStatements(sql, dialect, context);
     const scanned = findStatementAtOffset(scan.statements, offset);
     if (!scanned) return null;
-    const scopes = findSelectScopes(scanned.tokens, scan.names);
+    const scopes = findSelectScopes(scanned.tokens, scan);
     return {
         tokens: scanned.tokens,
         rules: scan.rules,
@@ -387,7 +387,7 @@ export function findRenameEdits(
     const text = formatIdentifierForSql(target, resolveIdentifierDriver(context, dialect));
     if (!text) return {rejection: 'invalidName'};
     return {
-        edits: lookup.target.occurrences.map(({start, end}) => ({start, end, text})),
+        edits: lookup.target.occurrences.map(({start, end}) => spacedEdit(sql, start, end, text)),
     };
 }
 

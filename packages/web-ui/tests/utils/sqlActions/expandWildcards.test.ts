@@ -156,18 +156,21 @@ describe('expandWildcards', () => {
             }
         });
 
-        it('keeps the tables joined after a MySQL index hint with FOR', () => {
-            const hints = [
-                'USE INDEX FOR JOIN (PRIMARY)',
-                'FORCE INDEX FOR ORDER BY (PRIMARY)',
-                'IGNORE INDEX FOR GROUP BY (PRIMARY)',
+        it('never drops a table joined after a FOR hint (MySQL index hints)', () => {
+            const unchanged = [
+                'SELECT * FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
+                'SELECT * FROM users u FORCE INDEX FOR ORDER BY (PRIMARY) JOIN orders o ON o.user_id = u.id',
+                'SELECT * FROM users u IGNORE INDEX FOR GROUP BY (PRIMARY) JOIN orders o ON o.user_id = u.id',
             ];
-            for (const hint of hints) {
-                const sql = `SELECT * FROM users u ${hint} JOIN orders o ON o.user_id = u.id`;
-                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(
-                    `SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u ${hint} JOIN orders o ON o.user_id = u.id`,
-                );
+            for (const sql of unchanged) {
+                expect(expandWildcards(sql, {tableColumns: COLUMNS}, 'mysql')).toBe(sql);
             }
+            // `o.*` still expands: the table after the hint is still read.
+            const qualified =
+                'SELECT o.* FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id';
+            expect(expandWildcards(qualified, {tableColumns: COLUMNS}, 'mysql')).toBe(
+                'SELECT o.id, o.user_id, o.total FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
+            );
         });
 
         it('never drops a table joined after FOR SYSTEM_TIME (SQL Server)', () => {
@@ -375,6 +378,85 @@ describe('expandWildcards', () => {
             expect(
                 expandWildcards('SELECT top.* FROM users top', {tableColumns: COLUMNS}, 'postgres'),
             ).toBe('SELECT top.id, top.email FROM users top');
+        });
+    });
+
+    describe('same output as before the FROM parser was shared', () => {
+        const TABLES = {...COLUMNS, t: ['id', 'x']};
+
+        it.each([
+            [
+                'mssql',
+                'SELECT * FROM users u OPTION (RECOMPILE)',
+                'SELECT id, email FROM users u OPTION (RECOMPILE)',
+            ],
+            [
+                'mssql',
+                'SELECT * FROM users u JOIN orders o ON o.user_id = u.id OPTION (RECOMPILE)',
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u JOIN orders o ON o.user_id = u.id OPTION (RECOMPILE)',
+            ],
+            [
+                'generic',
+                'SELECT * FROM users u GLOBAL JOIN orders o ON o.user_id = u.id',
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u GLOBAL JOIN orders o ON o.user_id = u.id',
+            ],
+            [
+                'generic',
+                'SELECT * FROM users u ASOF JOIN orders o ON o.user_id = u.id',
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u ASOF JOIN orders o ON o.user_id = u.id',
+            ],
+            [
+                'generic',
+                'SELECT * FROM users u LEFT SEMI JOIN orders o ON o.user_id = u.id',
+                'SELECT * FROM users u LEFT SEMI JOIN orders o ON o.user_id = u.id',
+            ],
+            [
+                'postgres',
+                'SELECT * FROM users u, unnest(u.tags) WITH ORDINALITY',
+                'SELECT * FROM users u, unnest(u.tags) WITH ORDINALITY',
+            ],
+            [
+                'postgres',
+                'SELECT u.* FROM users u, unnest(u.tags) WITH ORDINALITY AS a(v, n)',
+                'SELECT u.id, u.email FROM users u, unnest(u.tags) WITH ORDINALITY AS a(v, n)',
+            ],
+            [
+                'postgres',
+                'SELECT * FROM users u JOIN orders o JOIN t ON t.id = o.id ON o.user_id = u.id',
+                'SELECT u.id, u.email, o.id, o.user_id, o.total, t.id, t.x FROM users u JOIN orders o JOIN t ON t.id = o.id ON o.user_id = u.id',
+            ],
+            [
+                'postgres',
+                'SELECT DISTINCT ON (id) * FROM users',
+                'SELECT DISTINCT ON (id) * FROM users',
+            ],
+            [
+                'mysql',
+                'SELECT * FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
+                'SELECT * FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
+            ],
+            [
+                'mysql',
+                'SELECT * FROM users u FORCE INDEX FOR ORDER BY (PRIMARY)',
+                'SELECT * FROM users u FORCE INDEX FOR ORDER BY (PRIMARY)',
+            ],
+            ['mssql', 'SELECT TOP 5 * FROM users', 'SELECT TOP 5 id, email FROM users'],
+        ])('%s: %s', (dialect, sql, expected) => {
+            expect(expandWildcards(sql, {tableColumns: TABLES}, dialect)).toBe(expected);
+        });
+
+        it('qualifies with the alias after a MySQL PARTITION list, not the table name', () => {
+            const sql = 'SELECT * FROM users PARTITION (p0) u JOIN orders o ON o.user_id = u.id';
+            expect(expandWildcards(sql, {tableColumns: TABLES}, 'mysql')).toBe(
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users PARTITION (p0) u JOIN orders o ON o.user_id = u.id',
+            );
+            expect(
+                expandWildcards(
+                    'SELECT u.* FROM users PARTITION (p0) u',
+                    {tableColumns: TABLES},
+                    'mysql',
+                ),
+            ).toBe('SELECT u.id, u.email FROM users PARTITION (p0) u');
         });
     });
 

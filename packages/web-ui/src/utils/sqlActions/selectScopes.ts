@@ -132,36 +132,53 @@ export function scanSqlStatements(
     return {rules, names, dialectKind, isLocalTable, statements};
 }
 
-/** Index after a T-SQL `TOP n` / `TOP (n)` `[PERCENT] [WITH TIES]` at `k`, or `k`. */
-function skipTop(tokens: readonly SqlToken[], k: number): number {
-    // `top.*` names a table or alias called `top`.
-    if (!isWord(tokens[k], 'TOP') || isSymbol(tokens[k + 1], '.')) return k;
-    let next = isSymbol(tokens[k + 1], '(') ? findClosingParen(tokens, k + 1) + 1 : k + 2;
+/** A T-SQL `TOP` clause at `k`: `TOP` then a number, `(` or `@var`; not a column named `top`. */
+function isTopClause(tokens: readonly SqlToken[], k: number): boolean {
+    const next = tokens[k + 1];
+    if (!isWord(tokens[k], 'TOP') || !next) return false;
+    return (
+        isSymbol(next, '(') ||
+        isSymbol(next, '@') ||
+        (next.kind === 'literal' && /^\d/.test(next.text))
+    );
+}
+
+/** Index after a T-SQL `TOP n` / `TOP (n)` / `TOP @n` `[PERCENT] [WITH TIES]` at `k`, or `k`. */
+export function skipTop(tokens: readonly SqlToken[], k: number): number {
+    if (!isTopClause(tokens, k)) return k;
+    const after = tokens[k + 1];
+    let next = isSymbol(after, '(')
+        ? findClosingParen(tokens, k + 1) + 1
+        : k + (isSymbol(after, '@') ? 3 : 2);
     if (isWord(tokens[next], 'PERCENT')) next += 1;
     if (isWord(tokens[next], 'WITH') && isWord(tokens[next + 1], 'TIES')) next += 2;
     return next;
 }
 
-/** Index after the modifier at `k` (`DISTINCT`, `DISTINCT ON (...)`, `TOP n`), or `k`. */
-function skipSelectModifier(tokens: readonly SqlToken[], k: number): number {
-    if (!isWord(tokens[k]) || !SELECT_MODIFIERS.has(tokens[k].upper)) return skipTop(tokens, k);
+/** Index after the modifier at `k` (`DISTINCT`, `DISTINCT ON (...)`, T-SQL `TOP n`), or `k`. */
+function skipSelectModifier(tokens: readonly SqlToken[], k: number, tsql: boolean): number {
+    if (!isWord(tokens[k]) || !SELECT_MODIFIERS.has(tokens[k].upper)) {
+        return tsql ? skipTop(tokens, k) : k;
+    }
     const distinctOn = isWord(tokens[k], 'DISTINCT') && isWord(tokens[k + 1], 'ON');
     return distinctOn && isSymbol(tokens[k + 2], '(') ? findClosingParen(tokens, k + 2) + 1 : k + 1;
 }
 
 /**
  * Splits the select list `(selectIdx, endIdx)` into items at the `SELECT`'s
- * depth. Modifiers such as `DISTINCT`, `DISTINCT ON (...)` or `TOP n` are left out.
+ * depth. Modifiers such as `DISTINCT`, `DISTINCT ON (...)` or, in T-SQL
+ * (`tsql`), `TOP n` are left out; elsewhere `top` is a column.
  */
 export function splitSelectItems(
     tokens: readonly SqlToken[],
     selectIdx: number,
     endIdx: number,
+    tsql = false,
 ): SqlToken[][] {
     const depth = tokens[selectIdx].depth;
     let k = selectIdx + 1;
     while (k < endIdx) {
-        const next = skipSelectModifier(tokens, k);
+        const next = skipSelectModifier(tokens, k, tsql);
         if (next === k) break;
         k = next;
     }
@@ -229,7 +246,10 @@ function firstClauseIndex(tokens: readonly SqlToken[], selectIdx: number, end: n
 }
 
 /** Every `SELECT` block of one statement's tokens, outermost first. */
-export function findSelectScopes(tokens: readonly SqlToken[], names: NameRules): SelectScope[] {
+export function findSelectScopes(
+    tokens: readonly SqlToken[],
+    {names, dialectKind}: Pick<SqlScan, 'names' | 'dialectKind'>,
+): SelectScope[] {
     const scopes: SelectScope[] = [];
     tokens.forEach((token, select) => {
         if (!isWord(token, 'SELECT')) return;
@@ -238,9 +258,9 @@ export function findSelectScopes(tokens: readonly SqlToken[], names: NameRules):
         const fromClause: FromClause =
             from === -1 || from >= end
                 ? {sources: [], partial: false}
-                : readFromClause(tokens, from, names);
+                : readFromClause(tokens, from, names, true);
         const listEnd = from === -1 || from >= end ? firstClauseIndex(tokens, select, end) : from;
-        const items = splitSelectItems(tokens, select, listEnd)
+        const items = splitSelectItems(tokens, select, listEnd, dialectKind === 'mssql')
             .filter((item) => item.length > 0)
             .map((item) => readSelectItem(item, token.depth));
         scopes.push({

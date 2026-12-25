@@ -13,10 +13,10 @@ function tokensOf(sql: string, dialect = 'postgres') {
     return {tokens: scan.statements[0].tokens, names: scan.names};
 }
 
-/** The sources of the first `FROM` of `sql`, as `name<-table` text. */
-function sources(sql: string, dialect = 'postgres') {
+/** The sources of the first `FROM` of `sql`, read strictly unless `strict` is false. */
+function sources(sql: string, dialect = 'postgres', strict = true) {
     const {tokens, names} = tokensOf(sql, dialect);
-    const from = readFromClause(tokens, findFromIndex(tokens, 0), names);
+    const from = readFromClause(tokens, findFromIndex(tokens, 0), names, strict);
     return {
         partial: from.partial,
         sources: from.sources.map(({name, alias, table, nameTokens}) => ({
@@ -107,6 +107,16 @@ describe('fromClause', () => {
                 'SELECT 1 FROM a WITH ORDINALITY',
             ];
             for (const sql of partial) expect(sources(sql).partial).toBe(true);
+        });
+
+        it('reads loosely for Expand SELECT *: only FOR and SAMPLE hints mark it partial', () => {
+            const loose = (sql: string) => sources(sql, 'postgres', false).partial;
+            expect(loose('SELECT 1 FROM a x OPTION (RECOMPILE)')).toBe(false);
+            expect(loose('SELECT 1 FROM a JOIN b JOIN c ON c.id = b.id ON b.id = a.id')).toBe(
+                false,
+            );
+            expect(loose('SELECT 1 FROM a x USE INDEX FOR JOIN (PRIMARY) JOIN b')).toBe(true);
+            expect(loose('SELECT 1 FROM a x SAMPLE 0.1 JOIN b ON true')).toBe(true);
         });
 
         it('marks PIVOT after a join condition as partial', () => {

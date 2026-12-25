@@ -16,7 +16,7 @@ import {
     type NameRules,
 } from './fromClause';
 import {readCteList, type LocalTableChecker} from './scriptTables';
-import {formatQualifier, scanSqlStatements, splitSelectItems} from './selectScopes';
+import {formatQualifier, scanSqlStatements, SELECT_MODIFIERS, skipTop} from './selectScopes';
 import {
     findLoadedColumns,
     findSourceTables,
@@ -46,8 +46,23 @@ interface ExpandOptions {
     script?: TokenizedScript;
 }
 
-/** Recognizes `*` and `q.*` items; a `q.*` with a comment inside is skipped, so the edit keeps it. */
-function toWildcardItem(sql: string, rest: readonly SqlToken[]): WildcardItem | null {
+/**
+ * Recognizes `*` and `q.*` items, skipping `DISTINCT`-like words and `TOP`
+ * before the first item. A `q.*` with a comment inside is skipped, so the edit keeps it.
+ */
+function toWildcardItem(
+    sql: string,
+    item: readonly SqlToken[],
+    first: boolean,
+): WildcardItem | null {
+    let from = 0;
+    // `TOP n` is skipped in every dialect: `top 5 *` is no valid item outside T-SQL.
+    while (first && from < item.length) {
+        const next = SELECT_MODIFIERS.has(item[from].upper) ? from + 1 : skipTop(item, from);
+        if (next === from) break;
+        from = next;
+    }
+    const rest = item.slice(from);
     const star = rest[rest.length - 1];
     if (!isSymbol(star, '*')) return null;
     if (rest.length === 1) return {start: star.start, end: star.end, qualifier: null};
@@ -64,9 +79,13 @@ function findWildcardItems(
     selectIdx: number,
     fromIdx: number,
 ) {
-    return splitSelectItems(tokens, selectIdx, fromIdx).flatMap(
-        (item) => toWildcardItem(sql, item) ?? [],
-    );
+    const depth = tokens[selectIdx].depth;
+    const groups: SqlToken[][] = [[]];
+    for (let k = selectIdx + 1; k < fromIdx; k += 1) {
+        if (tokens[k].depth === depth && isSymbol(tokens[k], ',')) groups.push([]);
+        else groups[groups.length - 1].push(tokens[k]);
+    }
+    return groups.flatMap((group, idx) => toWildcardItem(sql, group, idx === 0) ?? []);
 }
 
 /** Indexes of the main `SELECT` of each `EXISTS (...)`, after a leading `WITH` list. */
