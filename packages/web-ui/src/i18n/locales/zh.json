@@ -2483,7 +2483,7 @@
       "selectStar": "SELECT * 会读取所有列。请列出查询需要的列。",
       "missingSemicolon": "此语句未以分号结尾。",
       "deleteUpdateWithoutWhere": "此语句没有 WHERE 子句，不会筛选要修改的行。",
-      "leadingWildcard": "以 % 开头的 LIKE 模式无法使用该列上的索引。",
+      "leadingWildcard": "以 % 开头的 LIKE 模式无法使用该列上的普通 (B-tree) 索引。",
       "fixInsertSemicolon": "插入分号",
       "fixAddWhere": "添加 WHERE 子句"
     },

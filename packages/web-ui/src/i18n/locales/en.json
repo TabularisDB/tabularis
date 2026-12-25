@@ -2592,7 +2592,7 @@
       "selectStar": "SELECT * reads every column. List the columns the query needs.",
       "missingSemicolon": "This statement does not end with a semicolon.",
       "deleteUpdateWithoutWhere": "This statement has no WHERE clause, so it does not filter the rows it changes.",
-      "leadingWildcard": "A LIKE pattern that starts with % cannot use an index on the column.",
+      "leadingWildcard": "A LIKE pattern that starts with % cannot use an ordinary (B-tree) index on the column.",
       "fixInsertSemicolon": "Insert semicolon",
       "fixAddWhere": "Add WHERE clause"
     },

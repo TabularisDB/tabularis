@@ -2573,7 +2573,7 @@
       "selectStar": "SELECT * lê todas as colunas. Liste as colunas de que a consulta precisa.",
       "missingSemicolon": "Esta instrução não termina com ponto e vírgula.",
       "deleteUpdateWithoutWhere": "Esta instrução não tem cláusula WHERE, então não filtra as linhas que altera.",
-      "leadingWildcard": "Um padrão LIKE que começa com % não pode usar um índice na coluna.",
+      "leadingWildcard": "Um padrão LIKE que começa com % não pode usar um índice comum (B-tree) na coluna.",
       "fixInsertSemicolon": "Inserir ponto e vírgula",
       "fixAddWhere": "Adicionar cláusula WHERE"
     },

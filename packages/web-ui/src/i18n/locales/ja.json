@@ -2520,7 +2520,7 @@
       "selectStar": "SELECT * はすべての列を読み取ります。クエリに必要な列を列挙してください。",
       "missingSemicolon": "この文はセミコロンで終わっていません。",
       "deleteUpdateWithoutWhere": "この文には WHERE 句がないため、変更する行が絞り込まれません。",
-      "leadingWildcard": "% で始まる LIKE パターンは列のインデックスを使用できません。",
+      "leadingWildcard": "% で始まる LIKE パターンは列の通常の (B-tree) インデックスを使用できません。",
       "fixInsertSemicolon": "セミコロンを挿入",
       "fixAddWhere": "WHERE 句を追加"
     },

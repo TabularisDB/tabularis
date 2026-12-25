@@ -2549,7 +2549,7 @@
       "selectStar": "SELECT * membaca semua kolom. Sebutkan kolom yang dibutuhkan kueri.",
       "missingSemicolon": "Pernyataan ini tidak diakhiri titik koma.",
       "deleteUpdateWithoutWhere": "Pernyataan ini tidak memiliki klausa WHERE, sehingga tidak menyaring baris yang diubahnya.",
-      "leadingWildcard": "Pola LIKE yang diawali % tidak dapat memakai indeks pada kolom.",
+      "leadingWildcard": "Pola LIKE yang diawali % tidak dapat memakai indeks biasa (B-tree) pada kolom.",
       "fixInsertSemicolon": "Sisipkan titik koma",
       "fixAddWhere": "Tambahkan klausa WHERE"
     },

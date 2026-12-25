@@ -107,7 +107,7 @@ function findFix(
     if (smell.rule === 'missingSemicolon')
         return {title: t('editor.smells.fixInsertSemicolon'), edits: semicolonFix(smell)};
     if (smell.rule === 'deleteUpdateWithoutWhere') {
-        const fix = whereFix(smell);
+        const fix = whereFix(smell, sql);
         return fix && {title: t('editor.smells.fixAddWhere'), ...fix};
     }
     const metadata = options.getMetadata();

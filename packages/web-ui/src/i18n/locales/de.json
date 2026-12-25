@@ -2522,7 +2522,7 @@
       "selectStar": "SELECT * liest jede Spalte. Geben Sie die Spalten an, die die Abfrage braucht.",
       "missingSemicolon": "Diese Anweisung endet nicht mit einem Semikolon.",
       "deleteUpdateWithoutWhere": "Diese Anweisung hat keine WHERE-Klausel und filtert daher nicht, welche Zeilen sie ändert.",
-      "leadingWildcard": "Ein LIKE-Muster, das mit % beginnt, kann keinen Index auf der Spalte nutzen.",
+      "leadingWildcard": "Ein LIKE-Muster, das mit % beginnt, kann keinen normalen (B-Tree-)Index auf der Spalte nutzen.",
       "fixInsertSemicolon": "Semikolon einfügen",
       "fixAddWhere": "WHERE-Klausel hinzufügen"
     },

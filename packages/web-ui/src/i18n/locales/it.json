@@ -2583,7 +2583,7 @@
       "selectStar": "SELECT * legge tutte le colonne. Elenca le colonne che servono alla query.",
       "missingSemicolon": "Questa istruzione non termina con un punto e virgola.",
       "deleteUpdateWithoutWhere": "Questa istruzione non ha una clausola WHERE, quindi non filtra le righe che modifica.",
-      "leadingWildcard": "Un pattern LIKE che inizia con % non può usare un indice sulla colonna.",
+      "leadingWildcard": "Un pattern LIKE che inizia con % non può usare un indice normale (B-tree) sulla colonna.",
       "fixInsertSemicolon": "Inserisci punto e virgola",
       "fixAddWhere": "Aggiungi clausola WHERE"
     },

@@ -24,15 +24,19 @@ export interface FixSelection extends TextRange {
 
 /**
  * Inserts ` WHERE condition` where a `deleteUpdateWithoutWhere` smell's clause
- * belongs. `select` is the placeholder after the edit, selected for typing.
+ * belongs, plus a space when a word follows (`(1)RETURNING`). `select` is the
+ * placeholder after the edit, selected for typing.
  */
-export function whereFix(smell: SqlSmell): {edits: SqlTextEdit[]; select: FixSelection} | null {
-    if (smell.insertAt === undefined) return null;
-    const start = smell.insertAt + WHERE_PREFIX.length;
+export function whereFix(
+    smell: SqlSmell,
+    sql: string,
+): {edits: SqlTextEdit[]; select: FixSelection} | null {
+    const at = smell.insertAt;
+    if (at === undefined) return null;
+    const start = at + WHERE_PREFIX.length;
+    const suffix = /\w/.test(sql.charAt(at)) ? ' ' : '';
     return {
-        edits: [
-            {start: smell.insertAt, end: smell.insertAt, text: WHERE_PREFIX + WHERE_PLACEHOLDER},
-        ],
+        edits: [{start: at, end: at, text: WHERE_PREFIX + WHERE_PLACEHOLDER + suffix}],
         select: {start, end: start + WHERE_PLACEHOLDER.length, text: WHERE_PLACEHOLDER},
     };
 }

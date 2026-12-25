@@ -92,7 +92,7 @@ describe('selectStarFix', () => {
 describe('whereFix', () => {
     const fixWhere = (sql: string, dialect = 'postgres') => {
         const [smell] = smellsOf(sql, 'deleteUpdateWithoutWhere', dialect);
-        const fix = whereFix(smell);
+        const fix = whereFix(smell, sql);
         if (!fix) return null;
         const fixed = applyTextEdits(sql, fix.edits);
         return {fixed, selected: fixed.slice(fix.select.start, fix.select.end)};
@@ -116,7 +116,16 @@ describe('whereFix', () => {
         });
     });
 
+    it('keeps a space before a clause written right after the last token', () => {
+        expect(fixWhere('UPDATE t SET x=(1)RETURNING x')).toEqual({
+            fixed: 'UPDATE t SET x=(1) WHERE condition RETURNING x',
+            selected: 'condition',
+        });
+    });
+
     it('offers nothing without an insert position', () => {
-        expect(whereFix({rule: 'deleteUpdateWithoutWhere', start: 0, end: 6})).toBeNull();
+        expect(
+            whereFix({rule: 'deleteUpdateWithoutWhere', start: 0, end: 6}, 'DELETE FROM t'),
+        ).toBeNull();
     });
 });

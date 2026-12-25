@@ -2541,7 +2541,7 @@
       "selectStar": "Binabasa ng SELECT * ang bawat column. Ilista ang mga column na kailangan ng query.",
       "missingSemicolon": "Hindi nagtatapos sa semicolon ang statement na ito.",
       "deleteUpdateWithoutWhere": "Walang WHERE clause ang statement na ito, kaya hindi nito sinasala ang mga row na binabago nito.",
-      "leadingWildcard": "Hindi makakagamit ng index sa column ang LIKE pattern na nagsisimula sa %.",
+      "leadingWildcard": "Hindi makakagamit ng karaniwang (B-tree) index sa column ang LIKE pattern na nagsisimula sa %.",
       "fixInsertSemicolon": "Magsingit ng semicolon",
       "fixAddWhere": "Magdagdag ng WHERE clause"
     },

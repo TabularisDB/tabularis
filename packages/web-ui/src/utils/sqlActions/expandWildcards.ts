@@ -9,7 +9,7 @@ import {
 } from '@/utils/sqlFormatStyles';
 import type {DialectInput, QuoteRule} from '@/utils/sqlSplitter';
 import type {SqlSyntax} from '@/utils/sqlSyntax';
-import {createLocalTableChecker, type LocalTableChecker} from './scriptTables';
+import {createLocalTableChecker, readCteList, type LocalTableChecker} from './scriptTables';
 import {applyTextEdits, isWithinRange, type SqlTextEdit, type TextRange} from './textEdits';
 import {
     findClosingParen,
@@ -341,12 +341,24 @@ function readFromClause(
     return {sources, partial: partial || unsure};
 }
 
+/** Indexes of the main `SELECT` of each `EXISTS (...)`, after a leading `WITH` list. */
+function findExistsSelects(tokens: readonly SqlToken[]): Set<number> {
+    const found = new Set<number>();
+    tokens.forEach((token, idx) => {
+        if (!isWord(token, 'EXISTS') || !isSymbol(tokens[idx + 1], '(')) return;
+        const first = idx + 2;
+        found.add(isWord(tokens[first], 'WITH') ? readCteList(tokens, first).end : first);
+    });
+    return found;
+}
+
 /** Every `SELECT` of one statement that has `*` items, with its `FROM` sources. */
 function findWildcardSelects(
     sql: string,
     tokens: readonly SqlToken[],
     names: NameRules,
 ): WildcardSelect[] {
+    const existsSelects = findExistsSelects(tokens);
     const selects: WildcardSelect[] = [];
     tokens.forEach((token, idx) => {
         if (!isWord(token, 'SELECT')) return;
@@ -354,7 +366,7 @@ function findWildcardSelects(
         if (fromIdx === -1) return;
         const items = findWildcardItems(sql, tokens, idx, fromIdx);
         if (items.length === 0) return;
-        const inExists = isSymbol(tokens[idx - 1], '(') && isWord(tokens[idx - 2], 'EXISTS');
+        const inExists = existsSelects.has(idx);
         selects.push({items, inExists, ...readFromClause(tokens, fromIdx, names)});
     });
     return selects;
@@ -417,18 +429,13 @@ function findLoadedColumns(
     return columns?.length ? columns : undefined;
 }
 
+/** A source that names a table the database stores. */
+type DatabaseSource = WildcardSource & {table: RelationRequest; qualifier: SqlToken};
+
 /** A table the database stores: not a CTE, derived table, table function or script table. */
-function isDatabaseTable(
-    source: WildcardSource,
-    scan: ScanResult,
-): source is WildcardSource & {table: RelationRequest; qualifier: SqlToken} {
+function isDatabaseTable(source: WildcardSource, scan: ScanResult): source is DatabaseSource {
     const {table, qualifier} = source;
     return Boolean(table && qualifier && !scan.isLocalTable(table, qualifier.start));
-}
-
-function sourceColumns(source: WildcardSource, env: ExpandEnv): string[] | undefined {
-    if (!isDatabaseTable(source, env.scan)) return undefined;
-    return findLoadedColumns(source.table, env.tableColumns);
 }
 
 /** The sources a `q.*` item can name, compared case-insensitively. */
@@ -454,35 +461,43 @@ function qualifierText(token: SqlToken, env: ExpandEnv): string | null {
     return formatIdentifierForSql(tokenName(token, env.scan.rules), env.idDriver);
 }
 
-/** `q.*`: the columns of the one source named `q`. */
-function expandQualifiedItem(
-    qualifier: SqlToken,
-    select: WildcardSelect,
-    env: ExpandEnv,
-): string | null {
-    const matches = sourcesNamed(qualifier, select, env.scan.rules);
-    const columns = matches.length === 1 ? sourceColumns(matches[0], env) : undefined;
-    const prefix = qualifierText(qualifier, env);
-    if (!columns || !prefix) return null;
-    return formatColumns(columns, env, prefix)?.join(', ') ?? null;
-}
-
 /** Two sources with one qualifier (`a.users JOIN b.users`) would make `users.id` ambiguous. */
 function hasSharedQualifier(sources: readonly WildcardSource[]): boolean {
     const names = sources.map((source) => source.name?.toLowerCase());
     return new Set(names).size < names.length;
 }
 
-/** Bare `*`: every source's columns, qualified when there is more than one source. */
-function expandBareItem(select: WildcardSelect, env: ExpandEnv): string | null {
-    const {sources} = select;
-    if (select.partial || sources.length === 0 || hasSharedQualifier(sources)) return null;
+/**
+ * The database tables `item` expands to, or null when Expand SELECT * leaves it
+ * alone whatever columns load: a bare `*` needs every source to be a table, `q.*` one source.
+ */
+function expandableSources(
+    item: WildcardItem,
+    select: WildcardSelect,
+    scan: ScanResult,
+): DatabaseSource[] | null {
+    const sources = item.qualifier
+        ? sourcesNamed(item.qualifier, select, scan.rules)
+        : select.sources;
+    if (item.qualifier ? sources.length !== 1 : select.partial || hasSharedQualifier(sources))
+        return null;
+    const tables = sources.filter((source) => isDatabaseTable(source, scan));
+    return tables.length > 0 && tables.length === sources.length ? tables : null;
+}
+
+/**
+ * The column list that replaces `item`: `q.*` keeps its qualifier, and a bare
+ * `*` over several tables is qualified per table.
+ */
+function expandItem(item: WildcardItem, select: WildcardSelect, env: ExpandEnv): string | null {
+    const sources = expandableSources(item, select, env.scan);
+    if (!sources) return null;
     const parts: string[] = [];
     for (const source of sources) {
-        const columns = sourceColumns(source, env);
-        if (!columns || !source.qualifier) return null;
-        const prefix = sources.length > 1 ? qualifierText(source.qualifier, env) : null;
-        if (sources.length > 1 && !prefix) return null;
+        const columns = findLoadedColumns(source.table, env.tableColumns);
+        const qualifier = item.qualifier ?? (sources.length > 1 ? source.qualifier : null);
+        const prefix = qualifier ? qualifierText(qualifier, env) : null;
+        if (!columns || (qualifier && !prefix)) return null;
         const formatted = formatColumns(columns, env, prefix);
         if (!formatted) return null;
         parts.push(...formatted);
@@ -512,9 +527,7 @@ export function findWildcardEdits(
         select.items
             .filter((item) => !options.range || isWithinRange(item, options.range))
             .flatMap((item) => {
-                const text = item.qualifier
-                    ? expandQualifiedItem(item.qualifier, select, env)
-                    : expandBareItem(select, env);
+                const text = expandItem(item, select, env);
                 return text === null ? [] : [{start: item.start, end: item.end, text}];
             }),
     );
@@ -544,31 +557,21 @@ export function findWildcardTables(
     const scan = scanWildcards(sql, dialect, {capabilities});
     const tables = new Map<string, RelationRequest>();
     for (const select of scan.selects) {
-        const items = select.items.filter((item) => !range || isWithinRange(item, range));
-        for (const {table, qualifier, name} of select.sources) {
-            if (!table || !qualifier || scan.isLocalTable(table, qualifier.start)) continue;
-            if (!items.some((item) => itemNeedsSource(item, name, scan.rules))) continue;
-            tables.set(wildcardTableKey(table), table);
+        for (const item of select.items) {
+            if (range && !isWithinRange(item, range)) continue;
+            for (const {table} of expandableSources(item, select, scan) ?? []) {
+                tables.set(wildcardTableKey(table), table);
+            }
         }
     }
     return [...tables.values()];
 }
 
-/** A bare `*` reads every source; `q.*` only the source named `q`. */
-function itemNeedsSource(
-    item: WildcardItem,
-    sourceName: string | null,
-    rules: readonly QuoteRule[],
-): boolean {
-    if (!item.qualifier) return true;
-    return tokenName(item.qualifier, rules).toLowerCase() === sourceName?.toLowerCase();
-}
-
 /**
- * `*` and `q.*` items that read every column of a database table, in the
- * statements `readStatement` accepts. Items over CTEs, derived tables, tables
- * the script creates and `EXISTS (...)` tests are left out: their columns are
- * listed elsewhere or not read.
+ * `*` and `q.*` items that Expand SELECT * can rewrite, in the statements
+ * `readStatement` accepts. Items over CTEs, derived tables, tables the script
+ * creates and `EXISTS (...)` tests are left out: their columns are listed
+ * elsewhere or not read.
  */
 export function findTableWildcards(
     sql: string,
@@ -580,12 +583,7 @@ export function findTableWildcards(
     return scan.selects
         .filter((select) => !select.inExists)
         .flatMap((select) =>
-            select.items.filter((item) => {
-                const sources = item.qualifier
-                    ? sourcesNamed(item.qualifier, select, scan.rules)
-                    : select.sources;
-                return sources.some((source) => isDatabaseTable(source, scan));
-            }),
+            select.items.filter((item) => expandableSources(item, select, scan) !== null),
         )
         .map(({start, end}) => ({start, end}));
 }

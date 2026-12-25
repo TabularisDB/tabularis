@@ -401,11 +401,16 @@ describe('expandWildcards', () => {
     describe('findWildcardTables', () => {
         it('lists the tables of selects with * items, without CTEs', () => {
             const sql =
-                'WITH recent AS (SELECT 1) SELECT * FROM users u JOIN sales.invoices i ON true JOIN recent r ON true;\nSELECT id FROM orders';
+                'WITH recent AS (SELECT 1) SELECT u.*, i.*, r.* FROM users u JOIN sales.invoices i ON true JOIN recent r ON true;\nSELECT id FROM orders';
             expect(findWildcardTables(sql, 'postgres')).toEqual([
                 {name: 'users'},
                 {name: 'invoices', schema: 'sales'},
             ]);
+        });
+
+        it('lists no table for a * that Expand leaves alone', () => {
+            const sql = 'SELECT * FROM users JOIN (SELECT 1 AS n) d ON true';
+            expect(findWildcardTables(sql, 'postgres')).toEqual([]);
         });
 
         it('limits the tables to the * items inside the range', () => {
@@ -421,8 +426,8 @@ describe('expandWildcards', () => {
             expect(findWildcardTables(sql, 'postgres')).toEqual([{name: 'orders'}]);
             const mixed = 'SELECT o.*, * FROM users u JOIN orders o ON true';
             expect(findWildcardTables(mixed, 'postgres')).toEqual([
-                {name: 'users'},
                 {name: 'orders'},
+                {name: 'users'},
             ]);
         });
 
@@ -454,9 +459,8 @@ describe('expandWildcards', () => {
                 sql.slice(start, end),
             );
 
-        it('lists * items that read a database table', () => {
+        it('lists only the * items Expand SELECT * can rewrite', () => {
             expect(find('SELECT *, u.* FROM users u JOIN (SELECT 1 AS n) d ON true')).toEqual([
-                '*',
                 'u.*',
             ]);
         });

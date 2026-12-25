@@ -50,11 +50,14 @@ export interface SqlSmellOptions {
 // A string literal, maybe an `E'...'` escape string, that starts with `%`.
 const LEADING_WILDCARD = /^E?['"]%/i;
 
-// Clauses that come after `WHERE` in a DELETE or UPDATE.
-const AFTER_WHERE = ['RETURNING', 'ORDER', 'LIMIT', 'OPTION'];
+// Clauses that come after `WHERE` in a DELETE or UPDATE; T-SQL `OPTION` only before `(`.
+const AFTER_WHERE = ['RETURNING', 'ORDER', 'LIMIT'];
 
 // Top-level words that start the next statement when T-SQL batches omit `;`.
 const STATEMENT_STARTS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'];
+
+// Words that make a following write part of their statement: upserts, `MERGE`, `FOR UPDATE`.
+const WRITE_OWNERS = ['THEN', 'DO', 'KEY', 'FOR'];
 
 /** Index of the statement's main keyword, after a leading `WITH` list and `(`s. */
 function mainKeywordIndex(tokens: readonly SqlToken[]): number {
@@ -83,19 +86,46 @@ function filtersRows(tokens: readonly SqlToken[], k: number, joined: boolean): b
     return joined && isWord(token, 'USING') && isSymbol(tokens[k + 1], '(');
 }
 
-/** The tokens of the write at `main`, up to a later statement in the same range. */
-function writeTokens(tokens: readonly SqlToken[], main: number): readonly SqlToken[] {
-    const next = tokens.findIndex(
-        (token, k) => k > main && token.depth === 0 && isWord(token, ...STATEMENT_STARTS),
+/**
+ * A top-level word at `k` that starts the next statement of a T-SQL batch without
+ * `;`: a write or query not owned by the one before, or a `SET` that is not the
+ * first `SET` of an `UPDATE` / `INSERT` (`SET NOCOUNT ON`).
+ */
+function startsStatement(tokens: readonly SqlToken[], main: number, k: number): boolean {
+    const token = tokens[k];
+    if (token.depth !== 0) return false;
+    if (isWord(token, ...STATEMENT_STARTS)) return !isWord(tokens[k - 1], ...WRITE_OWNERS);
+    if (!isWord(token, 'SET')) return false;
+    const ownSet =
+        isWord(tokens[main], 'UPDATE', 'INSERT') &&
+        !tokens.some((other, j) => j > main && j < k && other.depth === 0 && isWord(other, 'SET'));
+    return !ownSet;
+}
+
+/**
+ * The statements of one range: a T-SQL batch can omit `;`. Only DML and `SET`
+ * are split, so `ON DELETE SET NULL` in DDL stays one statement.
+ */
+function splitBatch(tokens: readonly SqlToken[]): (readonly SqlToken[])[] {
+    const main = mainKeywordIndex(tokens);
+    if (!isWord(tokens[main], ...STATEMENT_STARTS, 'SET')) return [tokens];
+    const next = tokens.findIndex((_, k) => k > main && startsStatement(tokens, main, k));
+    if (next === -1) return [tokens];
+    return [tokens.slice(0, next), ...splitBatch(tokens.slice(next))];
+}
+
+/** A clause that follows `WHERE`; T-SQL `OPTION (...)` needs its `(`, so a table named `option` is not one. */
+function isAfterWhereClause(tokens: readonly SqlToken[], k: number): boolean {
+    const token = tokens[k];
+    if (token.depth !== 0) return false;
+    return (
+        isWord(token, ...AFTER_WHERE) || (isWord(token, 'OPTION') && isSymbol(tokens[k + 1], '('))
     );
-    return next === -1 ? tokens : tokens.slice(0, next);
 }
 
 /** Offset after the last token before a clause that follows `WHERE`, or after the statement. */
 function findWhereInsertAt(tokens: readonly SqlToken[], from: number): number {
-    const clause = tokens.findIndex(
-        (token, k) => k > from && token.depth === 0 && isWord(token, ...AFTER_WHERE),
-    );
+    const clause = tokens.findIndex((_, k) => k > from && isAfterWhereClause(tokens, k));
     return tokens[clause === -1 ? tokens.length - 1 : clause - 1].end;
 }
 
@@ -103,9 +133,8 @@ function findWhereInsertAt(tokens: readonly SqlToken[], from: number): number {
  * The keyword of a `DELETE` or `UPDATE ... SET` with no `WHERE` and no join
  * condition. `LIMIT` and `TOP` bound how many rows change, not which ones.
  */
-function findUnfilteredWrite(statement: readonly SqlToken[]): SmellRange | null {
-    const main = mainKeywordIndex(statement);
-    const tokens = writeTokens(statement, main);
+function findUnfilteredWrite(tokens: readonly SqlToken[]): SmellRange | null {
+    const main = mainKeywordIndex(tokens);
     const verb = tokens[main];
     const after = (test: (token: SqlToken, k: number) => boolean) =>
         tokens.some((token, k) => k > main && test(token, k));
@@ -177,7 +206,7 @@ export function analyzeSqlSmells(
         selectStar: () => findTableWildcards(sql, dialect, script, isQuery),
         missingSemicolon: () => findMissingSemicolonSmells(sql, dialect, script),
         deleteUpdateWithoutWhere: () =>
-            statements.flatMap((tokens) => findUnfilteredWrite(tokens) ?? []),
+            statements.flatMap(splitBatch).flatMap((tokens) => findUnfilteredWrite(tokens) ?? []),
         leadingWildcard: () => statements.flatMap(findLeadingWildcards),
     };
     const disabled = new Set(options.disabledRules ?? []);

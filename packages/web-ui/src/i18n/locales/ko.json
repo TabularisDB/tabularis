@@ -2458,7 +2458,7 @@
       "selectStar": "SELECT *는 모든 열을 읽습니다. 쿼리에 필요한 열을 나열하세요.",
       "missingSemicolon": "이 문은 세미콜론으로 끝나지 않습니다.",
       "deleteUpdateWithoutWhere": "이 문에는 WHERE 절이 없으므로 변경할 행을 거르지 않습니다.",
-      "leadingWildcard": "%로 시작하는 LIKE 패턴은 열의 인덱스를 사용할 수 없습니다.",
+      "leadingWildcard": "%로 시작하는 LIKE 패턴은 열의 일반 (B-tree) 인덱스를 사용할 수 없습니다.",
       "fixInsertSemicolon": "세미콜론 삽입",
       "fixAddWhere": "WHERE 절 추가"
     },

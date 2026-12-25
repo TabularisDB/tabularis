@@ -2559,7 +2559,7 @@
       "selectStar": "SELECT * 會讀取所有欄位。請列出查詢需要的欄位。",
       "missingSemicolon": "此陳述式未以分號結尾。",
       "deleteUpdateWithoutWhere": "此陳述式沒有 WHERE 子句，不會篩選要修改的列。",
-      "leadingWildcard": "以 % 開頭的 LIKE 模式無法使用該欄位上的索引。",
+      "leadingWildcard": "以 % 開頭的 LIKE 模式無法使用該欄位上的一般 (B-tree) 索引。",
       "fixInsertSemicolon": "插入分號",
       "fixAddWhere": "新增 WHERE 子句"
     },

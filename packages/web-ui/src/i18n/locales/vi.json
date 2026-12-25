@@ -2550,7 +2550,7 @@
       "selectStar": "SELECT * đọc mọi cột. Hãy liệt kê các cột mà truy vấn cần.",
       "missingSemicolon": "Câu lệnh này không kết thúc bằng dấu chấm phẩy.",
       "deleteUpdateWithoutWhere": "Câu lệnh này không có mệnh đề WHERE nên không lọc các hàng mà nó thay đổi.",
-      "leadingWildcard": "Mẫu LIKE bắt đầu bằng % không thể dùng chỉ mục trên cột.",
+      "leadingWildcard": "Mẫu LIKE bắt đầu bằng % không thể dùng chỉ mục thông thường (B-tree) trên cột.",
       "fixInsertSemicolon": "Chèn dấu chấm phẩy",
       "fixAddWhere": "Thêm mệnh đề WHERE"
     },

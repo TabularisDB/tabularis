@@ -2665,7 +2665,7 @@
       "selectStar": "SELECT * lee todas las columnas. Enumera las columnas que necesita la consulta.",
       "missingSemicolon": "Esta sentencia no termina con punto y coma.",
       "deleteUpdateWithoutWhere": "Esta sentencia no tiene cláusula WHERE, así que no filtra las filas que cambia.",
-      "leadingWildcard": "Un patrón LIKE que empieza por % no puede usar un índice sobre la columna.",
+      "leadingWildcard": "Un patrón LIKE que empieza por % no puede usar un índice normal (B-tree) sobre la columna.",
       "fixInsertSemicolon": "Insertar punto y coma",
       "fixAddWhere": "Añadir cláusula WHERE"
     },

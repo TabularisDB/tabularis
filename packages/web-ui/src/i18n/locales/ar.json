@@ -2643,7 +2643,7 @@
       "selectStar": "يقرأ SELECT * كل الأعمدة. اذكر الأعمدة التي يحتاجها الاستعلام.",
       "missingSemicolon": "لا تنتهي هذه العبارة بفاصلة منقوطة.",
       "deleteUpdateWithoutWhere": "لا تحتوي هذه العبارة على شرط WHERE، لذا لا تُصفّي الصفوف التي تغيّرها.",
-      "leadingWildcard": "لا يمكن لنمط LIKE يبدأ بـ % استخدام فهرس على العمود.",
+      "leadingWildcard": "لا يمكن لنمط LIKE يبدأ بـ % استخدام فهرس عادي (B-tree) على العمود.",
       "fixInsertSemicolon": "إدراج فاصلة منقوطة",
       "fixAddWhere": "إضافة شرط WHERE"
     },

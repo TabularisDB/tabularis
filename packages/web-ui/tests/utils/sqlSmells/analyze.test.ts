@@ -49,6 +49,13 @@ describe('analyzeSqlSmells', () => {
             expect(marked('SELECT a FROM t WHERE b = 2 * 3', 'selectStar')).toEqual([]);
         });
 
+        it('leaves an EXISTS test that starts with a WITH list alone', () => {
+            const sql = 'SELECT 1 WHERE EXISTS (WITH c AS (SELECT 1) SELECT * FROM orders)';
+            expect(marked(sql, 'selectStar', 'sqlite')).toEqual([]);
+            const body = 'SELECT 1 WHERE EXISTS (WITH c AS (SELECT * FROM t) SELECT * FROM c)';
+            expect(marked(body, 'selectStar', 'postgres')).toEqual(['*']);
+        });
+
         it('marks queries that start with WITH or a parenthesis', () => {
             expect(
                 marked('WITH c AS (SELECT 1 AS n) SELECT * FROM users', 'selectStar', 'postgres'),
@@ -111,6 +118,15 @@ describe('analyzeSqlSmells', () => {
                 '*',
                 '*',
             ]);
+        });
+
+        it('marks only the * items that Expand SELECT * can rewrite', () => {
+            const derived = 'SELECT * FROM users JOIN (SELECT 1 AS n) d ON true';
+            expect(marked(derived, 'selectStar', 'postgres')).toEqual([]);
+            const qualified = 'SELECT u.* FROM users u JOIN (SELECT 1 AS n) d ON true';
+            expect(marked(qualified, 'selectStar', 'postgres')).toEqual(['u.*']);
+            const cte = 'WITH c AS (SELECT 1 AS n) SELECT * FROM users, c';
+            expect(marked(cte, 'selectStar', 'postgres')).toEqual([]);
         });
 
         it('leaves tables the script creates alone', () => {
@@ -229,6 +245,22 @@ describe('analyzeSqlSmells', () => {
             expect(marked('UPDATE STATISTICS t', 'deleteUpdateWithoutWhere', 'mssql')).toEqual([]);
         });
 
+        it('leaves upserts, MERGE actions and foreign-key actions alone', () => {
+            const cases = [
+                ['INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET n = 2', 'postgres'],
+                ['INSERT INTO t SET a = 1 ON DUPLICATE KEY UPDATE a = 2', 'mysql'],
+                [
+                    'MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET n = s.n ' +
+                        'WHEN NOT MATCHED BY SOURCE THEN DELETE',
+                    'mssql',
+                ],
+                ['CREATE TABLE c (p INT REFERENCES p(id) ON DELETE SET NULL)', 'postgres'],
+            ];
+            for (const [sql, dialect] of cases) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
+            }
+        });
+
         it('leaves writes filtered by a join condition alone', () => {
             const joined = [
                 ['UPDATE orders o JOIN tmp t ON t.id = o.id SET o.status = t.status', 'mysql'],
@@ -290,6 +322,27 @@ describe('analyzeSqlSmells', () => {
             expect(sql.slice(0, smell.insertAt)).toBe('DELETE FROM Orders');
         });
 
+        it('reads a standalone SET as the next statement of a T-SQL batch', () => {
+            const sql = 'DELETE FROM t\nSET NOCOUNT ON';
+            expect(marked(sql, 'deleteUpdateWithoutWhere', 'mssql')).toEqual(['DELETE']);
+            const update = 'UPDATE t SET a = 1\nSET NOCOUNT ON';
+            expect(marked(update, 'deleteUpdateWithoutWhere', 'mssql')).toEqual(['UPDATE']);
+            const between = 'SET NOCOUNT ON\nDELETE FROM a\nSET NOCOUNT OFF\nDELETE FROM b';
+            expect(marked(between, 'deleteUpdateWithoutWhere', 'mssql')).toEqual([
+                'DELETE',
+                'DELETE',
+            ]);
+        });
+
+        it('checks every write of a T-SQL batch without ;', () => {
+            const sql = 'SELECT 1\nDELETE FROM a\nDELETE FROM b\nUPDATE c SET n = 1 WHERE id = 2';
+            const smells = analyzeSqlSmells(sql, 'mssql', {disabledRules: ['missingSemicolon']});
+            expect(smells.map((smell) => sql.slice(smell.start, smell.insertAt))).toEqual([
+                'DELETE FROM a',
+                'DELETE FROM b',
+            ]);
+        });
+
         it('marks writes bounded by LIMIT or TOP: they still pick rows unfiltered', () => {
             expect(
                 marked('DELETE FROM t LIMIT 10', 'deleteUpdateWithoutWhere', 'mysql'),
@@ -318,6 +371,18 @@ describe('analyzeSqlSmells', () => {
             expect(insertAt('UPDATE t SET a = 1 OPTION (MAXDOP 1)', 'mssql')).toBe(
                 'UPDATE t SET a = 1',
             );
+        });
+
+        it.each(['postgres', 'sqlite'])('reads a table named option as a table (%s)', (dialect) => {
+            const insertAt = (sql: string) => {
+                const [smell] = analyzeSqlSmells(sql, dialect, {
+                    disabledRules: ['missingSemicolon'],
+                });
+                return sql.slice(0, smell?.insertAt);
+            };
+            expect(insertAt('UPDATE option SET x = 1')).toBe('UPDATE option SET x = 1');
+            expect(insertAt('DELETE FROM option')).toBe('DELETE FROM option');
+            expect(insertAt('UPDATE t SET option = 1')).toBe('UPDATE t SET option = 1');
         });
 
         it('marks qualified and aliased single-table writes', () => {

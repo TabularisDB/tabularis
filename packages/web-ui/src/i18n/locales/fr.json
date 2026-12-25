@@ -2594,7 +2594,7 @@
       "selectStar": "SELECT * lit toutes les colonnes. Listez les colonnes dont la requête a besoin.",
       "missingSemicolon": "Cette instruction ne se termine pas par un point-virgule.",
       "deleteUpdateWithoutWhere": "Cette instruction n'a pas de clause WHERE et ne filtre donc pas les lignes qu'elle modifie.",
-      "leadingWildcard": "Un motif LIKE qui commence par % ne peut pas utiliser d'index sur la colonne.",
+      "leadingWildcard": "Un motif LIKE qui commence par % ne peut pas utiliser d'index ordinaire (B-tree) sur la colonne.",
       "fixInsertSemicolon": "Insérer un point-virgule",
       "fixAddWhere": "Ajouter une clause WHERE"
     },
