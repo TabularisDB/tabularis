@@ -186,23 +186,40 @@ export function parseEnumValues(typeString: string): string[] {
  * valid JSON object or array, such as `{"a":1,"b":2}`, keeps its commas.
  */
 export function splitEnumDraft(draft: string): string[] {
-    const parts = draft.split(',');
     const values: string[] = [];
-    for (let i = 0; i < parts.length; i += 1) {
-        const end = jsonContainerEnd(parts, i);
-        values.push(parts.slice(i, end + 1).join(','));
-        i = end;
+    for (let start = 0; start <= draft.length;) {
+        const end = enumValueEnd(draft, start);
+        values.push(draft.slice(start, end));
+        start = end + 1;
     }
     return values.map((v) => v.trim()).filter(Boolean);
 }
 
-/** Index of the part that closes a JSON object or array opened at `start`, else `start`. */
-function jsonContainerEnd(parts: string[], start: number): number {
-    if (!/^\s*[[{]/.test(parts[start])) return start;
-    for (let end = start; end < parts.length; end += 1) {
-        if (isJsonText(parts.slice(start, end + 1).join(','))) return end;
+/** Index of the comma, or the end, that ends the value starting at `start`. */
+function enumValueEnd(draft: string, start: number): number {
+    const close = jsonContainerClose(draft, start);
+    const keepsCommas = close >= 0 && isJsonText(draft.slice(start, close + 1));
+    const comma = draft.indexOf(',', keepsCommas ? close + 1 : start);
+    return comma < 0 ? draft.length : comma;
+}
+
+/** Index of the bracket that closes a JSON object or array opened at `start`, else -1. */
+function jsonContainerClose(draft: string, start: number): number {
+    let open = start;
+    while (open < draft.length && /\s/.test(draft[open])) open += 1;
+    if (draft[open] !== '[' && draft[open] !== '{') return -1;
+    let depth = 0;
+    let inString = false;
+    for (let i = open; i < draft.length; i += 1) {
+        const ch = draft[i];
+        if (inString) {
+            if (ch === '\\') i += 1;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === '[' || ch === '{') depth += 1;
+        else if ((ch === ']' || ch === '}') && --depth === 0) return i;
     }
-    return start;
+    return -1;
 }
 
 function inferKindFromTypeAndName(

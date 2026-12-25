@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import type {DriverCapabilities} from '@/types/plugins';
 import type {ForeignKey, TableColumn} from '@/types/schema';
 import {
@@ -114,6 +114,14 @@ describe('testRowGenerator', () => {
         expect(splitEnumDraft('a[, b')).toEqual(['a[', 'b']);
         expect(splitEnumDraft('[a, b')).toEqual(['[a', 'b']);
         expect(splitEnumDraft('{x, y}, z')).toEqual(['{x', 'y}', 'z']);
+    });
+
+    it('parses a long JSON array once instead of once per comma', () => {
+        const array = `[${Array.from({length: 1000}, (_, i) => i).join(',')}]`;
+        const parse = vi.spyOn(JSON, 'parse');
+        expect(splitEnumDraft(`${array}, x`)).toEqual([array, 'x']);
+        expect(parse).toHaveBeenCalledTimes(1);
+        parse.mockRestore();
     });
 
     it('suggests generators from schema types, column names and foreign keys, skipping identity/generated', () => {
