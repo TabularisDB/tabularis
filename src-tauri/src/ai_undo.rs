@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -29,6 +30,8 @@ use crate::models::ConnectionParams;
 use crate::persistence::write_private_file;
 
 pub const UNDO_DIR: &str = "ai_undo";
+const HISTORY_FILENAME: &str = "ai_activity.id";
+const LOCK_FILENAME: &str = "lock";
 /// All recovery files together. The oldest ones go first.
 const MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
 const FILE_VERSION: u32 = 1;
@@ -229,6 +232,7 @@ fn route(saved: &ConnectionParams, resolved: &ConnectionParams) -> String {
             resolved.k8s_resource_name,
             resolved.k8s_port,
             resolved.k8s_kubeconfig_path,
+            saved.k8s_ssh_mode,
         ])
     });
     let ssm = saved
@@ -246,11 +250,25 @@ fn route(saved: &ConnectionParams, resolved: &ConnectionParams) -> String {
     format!("{:x}", Sha256::digest(parts.to_string().as_bytes()))
 }
 
-/// The hosts of a connection URI, without its login, path and options.
-fn uri_address(uri: &str) -> &str {
+/// Where a connection URI leads: its hosts and the options that can change
+/// them, without its login, path and other options.
+fn uri_address(uri: &str) -> String {
     let rest = uri.split_once("://").map_or(uri, |(_, rest)| rest);
     let authority = rest.split(['/', '?']).next().unwrap_or(rest);
-    authority.rsplit('@').next().unwrap_or(authority)
+    let mut address = authority
+        .rsplit('@')
+        .next()
+        .unwrap_or(authority)
+        .to_string();
+    let options = rest.split_once('?').map_or("", |(_, options)| options);
+    for option in options.split('&') {
+        let name = option.split('=').next().unwrap_or(option);
+        if ["host", "hostaddr", "port", "service"].contains(&name) {
+            address.push('&');
+            address.push_str(option);
+        }
+    }
+    address
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -273,8 +291,35 @@ impl Recovery {
     }
 }
 
+/// Each activity history has its own folder, so clearing or rotating one can't
+/// remove the rows of another, although all of them stay on this computer.
 fn folder(log_dir: &Path) -> PathBuf {
-    crate::storage_location::local_dir_for(log_dir).join(UNDO_DIR)
+    crate::storage_location::local_dir_for(log_dir)
+        .join(UNDO_DIR)
+        .join(history_id(log_dir))
+}
+
+/// Kept beside the log, so that it moves with it.
+fn history_id(log_dir: &Path) -> String {
+    let marker = log_dir.join(HISTORY_FILENAME);
+    let read = || {
+        let id = fs::read_to_string(&marker).ok()?;
+        uuid::Uuid::parse_str(id.trim()).ok()
+    };
+    if let Some(id) = read() {
+        return id.to_string();
+    }
+    let id = uuid::Uuid::new_v4();
+    let created = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&marker)
+        .and_then(|mut file| file.write_all(id.to_string().as_bytes()));
+    match created {
+        Ok(()) => id.to_string(),
+        // Another process was first.
+        Err(_) => read().map_or_else(|| "default".to_string(), |id| id.to_string()),
+    }
 }
 
 /// The path of an event's file. Event ids reach this from the UI, so only a
@@ -290,6 +335,38 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    #[cfg(windows)]
+    restrict_to_owner(dir)?;
+    Ok(())
+}
+
+/// Replaces the inherited access rules of `dir` with one for its owner. The
+/// files written into it take that rule over.
+#[cfg(windows)]
+fn restrict_to_owner(dir: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let icacls = Path::new(&system).join("System32\\icacls.exe");
+    // The reset drops rules set on the folder itself, which would otherwise stay.
+    // `S-1-3-4` is "owner rights".
+    let steps: [&[&str]; 2] = [
+        &["/reset", "/q"],
+        &["/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F", "/q"],
+    ];
+    for args in steps {
+        let status = std::process::Command::new(&icacls)
+            .arg(dir)
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("The recovery folder could not be restricted to its owner".to_string());
+        }
     }
     Ok(())
 }
@@ -308,6 +385,8 @@ fn save_capped_in(
     let content = serde_json::to_vec(recovery).map_err(|e| e.to_string())?;
     let undo_dir = folder(dir);
     ensure_private_dir(&undo_dir)?;
+    // Held until the file is in place, or two saves could both take the last room.
+    let _lock = lock_folder(&undo_dir)?;
     make_room(&undo_dir, content.len() as u64, max_total)?;
     // Written under another name first: a half-written file is never offered.
     let partial = path.with_extension(PARTIAL);
@@ -316,6 +395,19 @@ fn save_capped_in(
         .inspect_err(|_| {
             let _ = fs::remove_file(&partial);
         })
+}
+
+/// Held until the returned file is dropped.
+fn lock_folder(undo_dir: &Path) -> Result<fs::File, String> {
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        // Windows can't lock a file that is only open for appending.
+        .write(true)
+        .open(undo_dir.join(LOCK_FILENAME))
+        .map_err(|e| e.to_string())?;
+    fs2::FileExt::lock_exclusive(&lock).map_err(|e| e.to_string())?;
+    Ok(lock)
 }
 
 fn make_room(undo_dir: &Path, needed: u64, max_total: u64) -> Result<(), String> {
@@ -401,6 +493,8 @@ pub fn read_in(dir: &Path, event_id: &str) -> Result<Recovery, String> {
 /// left it in.
 pub fn claim_in(dir: &Path, event_id: &str) -> Result<(), NoUndo> {
     let rename = || {
+        // Windows lets several renames of one file succeed at the same time.
+        let _lock = lock_folder(&folder(dir)).ok()?;
         let from = path_in(dir, event_id, AVAILABLE)?;
         let to = path_in(dir, event_id, CLAIMED)?;
         fs::rename(from, to).ok()
@@ -447,6 +541,9 @@ pub fn remove_orphans_in(dir: &Path, known: &std::collections::HashSet<String>) 
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        if path.file_name().is_some_and(|name| name == LOCK_FILENAME) {
+            continue;
+        }
         let logged = path
             .file_stem()
             .is_some_and(|stem| known.contains(stem.to_string_lossy().as_ref()));
@@ -458,10 +555,16 @@ pub fn remove_orphans_in(dir: &Path, known: &std::collections::HashSet<String>) 
 }
 
 pub fn clear_in(dir: &Path) -> Result<(), String> {
-    match fs::remove_dir_all(folder(dir)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
-        _ => Ok(()),
+    let history = folder(dir);
+    match fs::remove_dir_all(&history) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.to_string()),
+        _ => {}
     }
+    // Goes only when no other history has rows in it.
+    if let Some(parent) = history.parent() {
+        let _ = fs::remove_dir(parent);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

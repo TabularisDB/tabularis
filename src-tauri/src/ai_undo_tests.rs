@@ -41,7 +41,7 @@ pub(crate) fn recovery() -> Recovery {
 }
 
 fn file(dir: &Path, event_id: &str, state: &str) -> PathBuf {
-    dir.join(UNDO_DIR).join(format!("{event_id}.{state}"))
+    folder(dir).join(format!("{event_id}.{state}"))
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn only_the_owner_can_read_recovery_files() {
     let tmp = TempDir::new().unwrap();
     fs::create_dir(tmp.path().join(UNDO_DIR)).unwrap();
     save_in(tmp.path(), EVENT, &recovery()).unwrap();
-    assert_eq!(mode(&tmp.path().join(UNDO_DIR)), 0o700);
+    assert_eq!(mode(&folder(tmp.path())), 0o700);
     assert_eq!(mode(&file(tmp.path(), EVENT, AVAILABLE)), 0o600);
     claim_in(tmp.path(), EVENT).unwrap();
     assert_eq!(mode(&file(tmp.path(), EVENT, CLAIMED)), 0o600);
@@ -244,4 +244,45 @@ fn a_half_written_file_is_removed() {
     fs::write(&partial, "{").unwrap();
     remove_in(tmp.path(), OTHER);
     assert!(!partial.exists());
+}
+
+#[test]
+fn one_history_does_not_remove_the_rows_of_another() {
+    let local = tempfile::tempdir().unwrap();
+    let (first, second) = (local.path().join("first"), local.path().join("second"));
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    assert_ne!(history_id(&first), history_id(&second));
+    assert_eq!(history_id(&first), history_id(&first));
+}
+
+#[test]
+fn a_uri_option_that_moves_the_server_is_part_of_its_address() {
+    let plain = uri_address("postgres://u:p@one/db?sslmode=require");
+    assert_eq!(plain, "one");
+    assert_eq!(
+        uri_address("postgres://u@one/db?host=two&password=x"),
+        "one&host=two"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn only_the_owner_has_access_to_the_saved_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    save_in(tmp.path(), &id, &recovery()).unwrap();
+    for path in [folder(tmp.path()), file(tmp.path(), &id, AVAILABLE)] {
+        let listed = std::process::Command::new("icacls")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let rules = String::from_utf8_lossy(&listed.stdout).to_string();
+        assert_eq!(rules.matches(":(").count(), 1, "{rules}");
+        assert!(rules.contains("OWNER RIGHTS"), "{rules}");
+    }
+    assert_eq!(read_in(tmp.path(), &id).unwrap(), recovery());
+    claim_in(tmp.path(), &id).unwrap();
+    finish_in(tmp.path(), &id).unwrap();
+    clear_in(tmp.path()).unwrap();
 }
