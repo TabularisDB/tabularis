@@ -382,6 +382,12 @@ describe('analyzeSqlSmells', () => {
                     'postgres',
                 ],
                 ['UPDATE t SET a = 1 FROM u JOIN v ON u.t = v.t', 'postgres'],
+                // Same table name in another schema.
+                [
+                    'UPDATE public.t AS target SET a = 1 FROM archive.t AS other ' +
+                        'JOIN public.v AS v ON other.id = v.id',
+                    'postgres',
+                ],
             ];
             for (const [sql, dialect] of crossed) {
                 expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toHaveLength(1);
@@ -391,6 +397,8 @@ describe('analyzeSqlSmells', () => {
                 ['DELETE FROM t FROM t JOIN u ON u.id = t.id', 'mssql'],
                 ['UPDATE "T" SET a = 1 FROM "T" JOIN u ON u.id = "T".id', 'mssql'],
                 ['UPDATE dbo.t SET a = 1 FROM dbo.t JOIN u ON u.id = t.id', 'mssql'],
+                ['UPDATE dbo.t SET a = 1 FROM shop.dbo.t JOIN u ON u.id = t.id', 'mssql'],
+                ['UPDATE t SET a = 1 FROM dbo.t JOIN u ON u.id = t.id', 'mssql'],
             ];
             for (const [sql, dialect] of joined) {
                 expect(marked(sql, 'deleteUpdateWithoutWhere', dialect)).toEqual([]);
@@ -482,14 +490,33 @@ describe('analyzeSqlSmells', () => {
             expect(insertAt('DELETE FROM t\nIF @@ROWCOUNT > 0 PRINT 1')).toBe('DELETE FROM t');
         });
 
+        it('ends table DDL at the next statement of a T-SQL batch', () => {
+            const cases = [
+                'CREATE TABLE t (id int)\nDELETE FROM t',
+                'ALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p(id) ON DELETE CASCADE\nDELETE FROM t',
+                'ALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p ON UPDATE SET NULL\nDELETE FROM t',
+                'CREATE INDEX ix ON t (a)\nUPDATE t SET a = 1',
+            ];
+            for (const sql of cases) {
+                expect(marked(sql, 'deleteUpdateWithoutWhere', 'mssql')).toHaveLength(1);
+            }
+            const star = 'CREATE TABLE t (id int)\nSELECT * FROM u';
+            expect(marked(star, 'selectStar', 'mssql')).toEqual(['*']);
+        });
+
         it('keeps DDL, permissions and blocks of a T-SQL batch whole', () => {
             const cases = [
                 'DECLARE @n int\nALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p ON DELETE SET NULL',
                 'SET NOCOUNT ON\nALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p ON UPDATE SET NULL',
+                'ALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p(id) ON DELETE NO ACTION ON UPDATE CASCADE',
                 'SET NOCOUNT ON\nGRANT SELECT, DELETE ON t TO bob',
                 'CREATE TRIGGER tr ON a AFTER DELETE AS UPDATE b SET n = 0',
                 'CREATE PROCEDURE p AS SET NOCOUNT ON DELETE FROM t',
+                'ALTER PROC p AS DELETE FROM t',
+                'CREATE OR ALTER VIEW v AS SELECT * FROM t',
+                'CREATE FUNCTION f() RETURNS TABLE AS RETURN SELECT * FROM t',
                 'IF @x = 1 BEGIN DELETE FROM t END',
+                'WHILE @i < 3 DELETE FROM t',
                 'DECLARE c CURSOR FOR SELECT * FROM t FOR UPDATE',
             ];
             for (const sql of cases) {

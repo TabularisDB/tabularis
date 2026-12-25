@@ -56,9 +56,15 @@ const LEADING_WILDCARD = /^(?:E?['"]|\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)%/iu;
 // Clauses that come after `WHERE` in a DELETE or UPDATE; T-SQL `OPTION` only before `(`.
 const AFTER_WHERE = ['RETURNING', 'ORDER', 'LIMIT'];
 
-// Statements that run to the end of a T-SQL batch: routine bodies do, a block ends at an
-// `END` that a `CASE` can also close, and in `ON DELETE` or `GRANT UPDATE` the word starts nothing.
-const WHOLE_BATCH_STARTS = ['CREATE', 'ALTER', 'GRANT', 'REVOKE', 'DENY', 'IF', 'WHILE', 'BEGIN'];
+// Statements that run to the end of a T-SQL batch: a block ends at an `END` that a
+// `CASE` can also close, and in `GRANT UPDATE` the word starts nothing.
+const WHOLE_BATCH_STARTS = ['GRANT', 'REVOKE', 'DENY', 'IF', 'WHILE', 'BEGIN'];
+
+// Objects that T-SQL keeps alone in their batch: their `CREATE` or `ALTER` runs to its end.
+const BATCH_OBJECTS = ['PROCEDURE', 'PROC', 'FUNCTION', 'TRIGGER', 'VIEW'];
+
+// What follows `ON DELETE` or `ON UPDATE` in a foreign key.
+const REFERENTIAL_ACTIONS = ['CASCADE', 'SET', 'NO', 'RESTRICT'];
 
 // Top-level words that start the next statement when T-SQL batches omit `;`.
 const STATEMENT_STARTS = [
@@ -76,6 +82,8 @@ const STATEMENT_STARTS = [
     'DROP',
     'COMMIT',
     'ROLLBACK',
+    'CREATE',
+    'ALTER',
     ...WHOLE_BATCH_STARTS,
 ];
 
@@ -99,20 +107,40 @@ function isQuery(tokens: readonly SqlToken[]): boolean {
     return isWord(tokens[mainKeywordIndex(tokens)], 'SELECT');
 }
 
+/** The statement with its main keyword at `main` runs to the batch end: a block, permissions or a routine. */
+function runsToBatchEnd(tokens: readonly SqlToken[], main: number): boolean {
+    if (isWord(tokens[main], ...WHOLE_BATCH_STARTS)) return true;
+    const object = isWord(tokens[main + 1], 'OR') ? main + 3 : main + 1;
+    return isWord(tokens[main], 'CREATE', 'ALTER') && isWord(tokens[object], ...BATCH_OBJECTS);
+}
+
+/** The `DELETE` or `UPDATE` at `k` is a foreign-key action: `ON DELETE SET NULL`, `ON UPDATE CASCADE`. */
+function isReferentialAction(tokens: readonly SqlToken[], k: number): boolean {
+    return (
+        isWord(tokens[k - 1], 'ON') &&
+        isWord(tokens[k], 'DELETE', 'UPDATE') &&
+        isWord(tokens[k + 1], ...REFERENTIAL_ACTIONS)
+    );
+}
+
 /**
  * Index after the statement at `start` in a T-SQL batch that omits `;`: the next
  * top-level statement word that the statement does not own. An `UPDATE` owns its
- * first `SET`, an `INSERT` its first `SELECT`, and a word after `THEN`, `FOR` or a
- * set operator stays in its statement.
+ * first `SET`, an `INSERT` its first `SELECT`, a word after `THEN`, `FOR` or a
+ * set operator stays in its statement, and so does a foreign-key action.
  */
 function batchStatementEnd(tokens: readonly SqlToken[], start: number): number {
     const main = mainKeywordIndex(tokens, start);
-    if (isWord(tokens[main], ...WHOLE_BATCH_STARTS)) return tokens.length;
+    if (runsToBatchEnd(tokens, main)) return tokens.length;
     let awaitsSet = isWord(tokens[main], 'UPDATE');
     let awaitsRows = isWord(tokens[main], 'INSERT');
     for (let k = main + 1; k < tokens.length; k += 1) {
         const token = tokens[k];
         if (token.depth !== 0 || token.kind !== 'word') continue;
+        if (isReferentialAction(tokens, k)) {
+            k += 1; // the action's `SET` too
+            continue;
+        }
         if (isWord(token, ...INSERT_ROWS)) awaitsRows = false;
         if (!isWord(token, ...STATEMENT_STARTS)) continue;
         if (awaitsSet && isWord(token, 'SET')) awaitsSet = false;
@@ -167,11 +195,11 @@ function nameKey(token: SqlToken): string | null {
 }
 
 /**
- * Table names and aliases of a table list in `tokens[from, to)`: the last part
- * of each dotted name (`public.t` is `t`), skipping `ON` join conditions.
+ * Table names and aliases of a table list in `tokens[from, to)`, each as its
+ * dotted parts (`public.t` is `PUBLIC`, `T`), skipping `ON` join conditions.
  */
-function relationNames(tokens: readonly SqlToken[], from: number, to: number): Set<string> {
-    const names = new Set<string>();
+function relationNames(tokens: readonly SqlToken[], from: number, to: number): string[][] {
+    const names: string[][] = [];
     let inCondition = false;
     for (let k = from; k < to; k += 1) {
         const token = tokens[k];
@@ -179,9 +207,19 @@ function relationNames(tokens: readonly SqlToken[], from: number, to: number): S
         if (isWord(token, 'ON')) inCondition = true;
         else if (isWord(token, 'JOIN') || isSymbol(token, ',')) inCondition = false;
         const key = nameKey(token);
-        if (key && !inCondition && !isSymbol(tokens[k + 1], '.')) names.add(key);
+        if (!key || inCondition) continue;
+        const last = names.at(-1);
+        if (last && isSymbol(tokens[k - 1], '.')) last.push(key);
+        else names.push([key]);
     }
     return names;
+}
+
+/** Two names can be one table: one ends with the other (`t`, `dbo.t`, `shop.dbo.t`), unlike `public.t` and `archive.t`. */
+function sameRelation(a: readonly string[], b: readonly string[]): boolean {
+    const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+    const offset = long.length - short.length;
+    return short.every((part, i) => part === long[offset + i]);
 }
 
 /**
@@ -200,7 +238,7 @@ function targetJoined(tokens: readonly SqlToken[], main: number, join: number): 
     if (sources === -1) return true;
     const targets = relationNames(tokens, main + 1, set === -1 ? sources : set);
     const joined = relationNames(tokens, sources + 1, tokens.length);
-    return [...targets].some((name) => joined.has(name));
+    return targets.some((target) => joined.some((name) => sameRelation(target, name)));
 }
 
 /** Index of the first top-level inner `JOIN` after `from`, or -1. An outer join keeps every row of one side. */
