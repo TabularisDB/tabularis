@@ -4700,5 +4700,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "傳送至 Tabularis 主機並透過 stdin 傳遞給 AWS CLI，絕不會儲存。",
     "submit": "驗證"
+  },
+  "tenant": {
+    "accessDenied": "此連線或資料庫的存取權限已被撤銷，或您的帳號無權存取。"
   }
 }

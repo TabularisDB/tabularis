@@ -66,6 +66,34 @@ pub fn validate_identifier(value: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Deterministic, filesystem-safe private workspace root for one authenticated principal:
+/// `<base_config_dir>/tenants/<sha256_hex(tenant_id)>/users/<sha256_hex(user_id)>`.
+///
+/// Hashing both identifiers prevents path traversal, case-folding collisions,
+/// and OS filename limits while keeping storage partitioned per `(tenant_id, user_id)`.
+pub fn principal_workspace_dir(
+    base_config_dir: &Path,
+    principal: &AuthenticatedPrincipal,
+) -> PathBuf {
+    base_config_dir
+        .join("tenants")
+        .join(sha256_hex(&principal.tenant_id))
+        .join("users")
+        .join(sha256_hex(&principal.user_id))
+}
+
+fn sha256_hex(input: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+
+    let digest = Sha256::digest(input.as_bytes());
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
 /// Unique key for one grant record.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -778,9 +806,12 @@ impl AccessGrantStore {
         persist_grants_atomically(config_dir, &next_grants)?;
         let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
         state.grants = next_grants;
-        state
-            .epochs
-            .retain(|k, _| valid_connection_ids.contains(&k.connection_id));
+        // Keep monotonic epochs intact (and advance them for pruned keys) so a
+        // recreated connection ID can never reset its epoch back to 1.
+        for key in &pruned_keys {
+            let entry = state.epochs.entry(key.clone()).or_insert(1);
+            *entry = entry.saturating_add(1);
+        }
         Ok(pruned_keys.len())
     }
 

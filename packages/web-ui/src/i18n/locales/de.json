@@ -4653,5 +4653,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "Wird an den Tabularis-Host gesendet und per stdin an die AWS CLI übergeben. Niemals gespeichert.",
     "submit": "Authentifizieren"
+  },
+  "tenant": {
+    "accessDenied": "Der Zugriff auf diese Verbindung oder Datenbank wurde widerrufen oder ist für Ihr Konto nicht zulässig."
   }
 }
