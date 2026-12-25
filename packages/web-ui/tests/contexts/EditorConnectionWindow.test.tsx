@@ -314,6 +314,34 @@ describe('tabs of a connection used in another window (main window reconnects)',
         expect(stored('A')).toEqual([NEW]);
     });
 
+    it('selects a tab that is still open when the stored selection was closed', async () => {
+        const main = await mainWithBoth();
+        const kept = main.result.current.editor.tabs[0].id;
+        await act(async () => {
+            main.result.current.editor.addTab(
+                {title: 'Extra', query: 'SELECT 3'},
+                {forceNew: true},
+            );
+        });
+        await waitFor(() => expect(stored('A')).toEqual([OLD, 'SELECT 3']));
+        const {tabs, closeTab} = main.result.current.editor;
+        // The close waits for the transaction guard while the user switches away.
+        let proceed = () => {};
+        guard.guardTabs = (_tabs, run) => {
+            proceed = run;
+        };
+        await act(async () => closeTab(tabs[1].id));
+        await act(async () => {
+            main.result.current.db.switchConnection('B');
+        });
+        await act(async () => proceed());
+        guard.guardTabs = (_tabs, run) => run();
+        await disconnect(main, 'A');
+        await connect(main, 'A');
+        expect(shown(main)).toEqual([OLD]);
+        expect(main.result.current.editor.activeTabId).toBe(kept);
+    });
+
     it('does not read storage again on an ordinary connection switch', async () => {
         const main = await mainWithBoth();
         loads = [];

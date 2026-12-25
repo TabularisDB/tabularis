@@ -274,23 +274,30 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
                 if (cancelled) return;
                 if (loadedTabs.length > 0) {
                     // Merge loaded tabs with tabs from other connections
-                    setTabs((prev) => {
-                        const tabsFromOtherConnections = prev.filter(
-                            (t) => t.connectionId !== activeConnectionId,
+                    const lastSaved = lastSavedTabsRef.current.get(activeConnectionId) ?? [];
+                    const merge = (all: Tab[]) =>
+                        mergeStoredTabs(
+                            all.filter((t) => t.connectionId === activeConnectionId),
+                            loadedTabs,
+                            lastSaved,
                         );
-                        const held = prev.filter((t) => t.connectionId === activeConnectionId);
-                        const lastSaved = lastSavedTabsRef.current.get(activeConnectionId) ?? [];
-                        return keepPinnedTabsFirst(
+                    setTabs((prev) =>
+                        keepPinnedTabsFirst(
                             [
-                                ...tabsFromOtherConnections,
-                                ...mergeStoredTabs(held, loadedTabs, lastSaved),
+                                ...prev.filter((t) => t.connectionId !== activeConnectionId),
+                                ...merge(prev),
                             ],
                             activeConnectionId,
-                        );
-                    });
+                        ),
+                    );
+                    // The stored selection may be a tab that was closed here since.
+                    const ids = merge(tabsRef.current).map((t) => t.id);
                     setActiveTabIds((prev) => ({
                         ...prev,
-                        [activeConnectionId]: loadedActiveTabId || loadedTabs[0].id,
+                        [activeConnectionId]:
+                            [loadedActiveTabId, prev[activeConnectionId]].find(
+                                (id) => id && ids.includes(id),
+                            ) ?? ids[0],
                     }));
                 } else {
                     // Create initial tab if no tabs exist, preserving other connections' tabs
