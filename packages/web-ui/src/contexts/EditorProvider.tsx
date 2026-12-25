@@ -365,8 +365,11 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const connectionTabs = tabs.filter((t) => t.connectionId === activeConnectionId);
         const activeTabId = activeTabIds[activeConnectionId] || null;
 
-        lastSavedTabsRef.current.set(activeConnectionId, connectionTabs);
-        saveTabsToStorage(client, activeConnectionId, connectionTabs, activeTabId);
+        void saveTabsToStorage(client, activeConnectionId, connectionTabs, activeTabId).then(
+            (saved) => {
+                if (saved) lastSavedTabsRef.current.set(activeConnectionId, connectionTabs);
+            },
+        );
     }, [client, tabs, activeTabIds, activeConnectionId, isLoading]);
 
     const activeTabId = activeConnectionId ? activeTabIds[activeConnectionId] || null : null;

@@ -13,6 +13,7 @@ import {useOpenConnectionInNewWindow} from '@/hooks/useOpenConnectionInNewWindow
 const disk = new Map<string, string>();
 const saves: {connectionId: string; queries: string[]}[] = [];
 let loadFails = false;
+let saveFails = false;
 let loads: string[] = [];
 let released: string[] = [];
 
@@ -47,6 +48,7 @@ async function backend(command: string, args: any): Promise<any> {
             return raw ? JSON.parse(raw) : null;
         }
         case 'save_editor_preferences':
+            if (saveFails) throw new Error('No space left on device');
             disk.set(args.connectionId, JSON.stringify(args.preferences));
             saves.push({
                 connectionId: args.connectionId,
@@ -167,6 +169,7 @@ beforeEach(() => {
     loads = [];
     released = [];
     loadFails = false;
+    saveFails = false;
     localStorage.clear();
 });
 
@@ -294,6 +297,21 @@ describe('tabs of a connection used in another window (main window reconnects)',
         await connect(main, 'A');
         expect(shown(main)).toEqual([OLD]);
         expect(stored('A')).toEqual([OLD]);
+    });
+
+    it('keeps SQL whose save failed', async () => {
+        const main = await mainWithBoth();
+        saveFails = true;
+        await act(async () => {
+            const {tabs, updateTab} = main.result.current.editor;
+            updateTab(tabs[0].id, {query: NEW});
+        });
+        expect(stored('A')).toEqual([OLD]);
+        await disconnect(main, 'A');
+        saveFails = false;
+        await connect(main, 'A');
+        expect(shown(main)).toEqual([NEW]);
+        expect(stored('A')).toEqual([NEW]);
     });
 
     it('does not read storage again on an ordinary connection switch', async () => {

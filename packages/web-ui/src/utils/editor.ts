@@ -95,12 +95,13 @@ export async function loadActiveTabId(
     return (await loadEditorPreferences(client, connectionId)).activeTabId;
 }
 
+/** Saves the tabs of a connection. Returns whether they were saved. */
 export async function saveTabsToStorage(
     client: TypedCommandCaller,
     connectionId: string,
     tabs: Tab[],
     activeTabId: string | null,
-): Promise<void> {
+): Promise<boolean> {
     try {
         // Clean tabs before saving: remove temporary data like results, errors, etc.
         const cleanedTabs = tabs.map(cleanTabForStorage);
@@ -112,8 +113,10 @@ export async function saveTabsToStorage(
                 active_tab_id: activeTabId,
             },
         });
+        return true;
     } catch (e) {
         console.error('Failed to save tabs to storage', e);
+        return false;
     }
 }
 
