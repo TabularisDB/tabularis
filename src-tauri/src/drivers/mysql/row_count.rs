@@ -8,6 +8,7 @@ use sqlx::{Executor as _, MySqlConnection};
 
 use super::cancel::{is_stopped, within_query_timeout};
 use super::stmt_classify::is_single_statement;
+use super::tab_session::ROLLBACK;
 use super::{acquire_mysql_conn, force_text_protocol};
 use crate::drivers::common::build_count_query;
 use crate::models::ConnectionParams;
@@ -61,7 +62,7 @@ async fn count_read_only(
     if wrapper_repeats_a_column(conn, query).await? {
         count = Some(count_streamed_rows(conn, query, params).await?);
     }
-    run_sql(conn, "ROLLBACK AND NO CHAIN NO RELEASE").await?;
+    run_sql(conn, ROLLBACK).await?;
     Ok(count)
 }
 

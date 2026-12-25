@@ -2081,3 +2081,41 @@ async fn live_mysql_count_by_reading_reports_a_timeout_while_checking_its_wrappe
     )
     .await;
 }
+
+/// A read-only query ends its transaction without chaining: under
+/// `completion_type` CHAIN a plain `ROLLBACK` would hand the pool a connection
+/// still in a read-only transaction, refusing the next write.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_read_only_query_leaves_no_transaction_under_a_chained_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, _)) = live_mysql_runtime(dir.path(), "my-ro-ct").await else {
+        return;
+    };
+    let chained = "my-ro-ct-chain";
+    my_setup(
+        &runtime,
+        chained,
+        &[
+            "DROP TABLE IF EXISTS tabularis_ro_ct",
+            "CREATE TABLE tabularis_ro_ct (id INT PRIMARY KEY)",
+        ],
+    )
+    .await;
+    let (driver, params, _) = driver_and_params(&runtime, None, chained, None)
+        .await
+        .unwrap();
+
+    for id in 0..3 {
+        driver
+            .execute_read_only_query(&params, "SELECT id FROM tabularis_ro_ct", None, 1, None)
+            .await
+            .unwrap();
+        let insert = format!("INSERT INTO tabularis_ro_ct VALUES ({id})");
+        my_run_on(&runtime, chained, "setup", &insert)
+            .await
+            .unwrap();
+    }
+
+    my_setup(&runtime, chained, &["DROP TABLE IF EXISTS tabularis_ro_ct"]).await;
+}
