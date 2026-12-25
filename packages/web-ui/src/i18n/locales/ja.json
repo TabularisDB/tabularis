@@ -4576,6 +4576,8 @@
     "kindUuid": "UUID",
     "kindDate": "日付",
     "kindDatetime": "日時",
+    "kindTime": "時刻",
+    "kindYear": "年",
     "kindBoolean": "真偽値",
     "kindEnum": "Enum",
     "kindForeignKey": "外部キー",
@@ -4659,5 +4661,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "Tabularis ホストに送信され、標準入力経由で AWS CLI に渡されます。保存されることはありません。",
     "submit": "認証"
+  },
+  "tenant": {
+    "accessDenied": "この接続またはデータベースへのアクセスは取り消されたか、アカウントに許可されていません。"
   }
 }

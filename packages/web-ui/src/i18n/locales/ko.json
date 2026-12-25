@@ -4504,6 +4504,8 @@
     "kindUuid": "UUID",
     "kindDate": "날짜",
     "kindDatetime": "날짜/시간",
+    "kindTime": "시간",
+    "kindYear": "연도",
     "kindBoolean": "불리언",
     "kindEnum": "Enum",
     "kindForeignKey": "외래 키",
@@ -4587,5 +4589,8 @@
     "codePlaceholder": "000000",
     "ephemeralHint": "Tabularis 호스트로 전송되어 stdin을 통해 AWS CLI에 전달됩니다. 저장되지 않습니다.",
     "submit": "인증"
+  },
+  "tenant": {
+    "accessDenied": "이 연결 또는 데이터베이스에 대한 액세스가 취소되었거나 계정에 허용되지 않습니다."
   }
 }
