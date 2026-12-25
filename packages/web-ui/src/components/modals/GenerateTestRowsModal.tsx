@@ -378,6 +378,8 @@ export const GenerateTestRowsModal = ({
             setError(t('testRows.invalidIntegerRange', {column: invalidIntColumn.columnName}));
             return;
         }
+        // A new attempt: an older error must not hide this attempt's result.
+        setError('');
         setRepeatedKeyError(null);
         const clampedCount = Math.max(1, Math.min(MAX_ROW_COUNT, Math.trunc(rowCount || 1)));
         let rows: Record<string, unknown>[];

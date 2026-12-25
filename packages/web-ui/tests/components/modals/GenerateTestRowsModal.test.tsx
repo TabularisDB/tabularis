@@ -368,13 +368,14 @@ describe('GenerateTestRowsModal', () => {
         );
     });
 
-    it('hides a repeated-key insert error once the settings change', async () => {
+    // A unique integer over 1-5: the 5-row preview fits, 6 inserted rows cannot.
+    function mockUniqueIntegerColumn() {
         mocks.call.mockImplementation(async (cmd: string) => {
             if (cmd === 'get_columns') {
                 return [
                     {
-                        name: 'flag',
-                        data_type: 'boolean',
+                        name: 'n',
+                        data_type: 'integer',
                         is_pk: false,
                         is_nullable: false,
                         is_auto_increment: false,
@@ -383,31 +384,60 @@ describe('GenerateTestRowsModal', () => {
             }
             if (cmd === 'get_foreign_keys') return [];
             if (cmd === 'get_indexes') {
-                return [{name: 'uq_flag', column_name: 'flag', is_unique: true, is_primary: false}];
+                return [{name: 'uq_n', column_name: 'n', is_unique: true, is_primary: false}];
             }
             return null;
         });
+    }
 
+    async function renderUniqueIntegerModal(min: string, max: string) {
         render(
             <GenerateTestRowsModal
                 isOpen
                 onClose={vi.fn()}
                 connectionId="conn-1"
-                tableName="flags"
+                tableName="nums"
             />,
         );
-
-        const insert = await screen.findByRole('button', {name: 'testRows.insertButton'});
+        fireEvent.change(await screen.findByLabelText('testRows.minLabel'), {
+            target: {value: min},
+        });
+        fireEvent.change(screen.getByLabelText('testRows.maxLabel'), {target: {value: max}});
+        fireEvent.change(screen.getByLabelText('testRows.seedLabel'), {target: {value: 'fixed'}});
+        fireEvent.change(screen.getByLabelText('testRows.rowCount'), {target: {value: '6'}});
+        const insert = screen.getByRole('button', {name: 'testRows.insertButton'});
         await waitFor(() => expect(insert).toBeEnabled());
+        return insert;
+    }
+
+    it('hides a repeated-key insert error once the settings change', async () => {
+        mockUniqueIntegerColumn();
+        const insert = await renderUniqueIntegerModal('1', '5');
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
         fireEvent.click(insert);
         expect(await screen.findByRole('alert')).toHaveTextContent('testRows.repeatedUniqueKey');
 
-        fireEvent.change(screen.getByLabelText('testRows.rowCount'), {target: {value: '1'}});
-        expect(screen.queryByText('testRows.repeatedUniqueKey')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('testRows.rowCount'), {target: {value: '5'}});
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         expect(mocks.call).not.toHaveBeenCalledWith(
             'execute_transactional_batch',
             expect.anything(),
             expect.anything(),
+        );
+    });
+
+    it('replaces an earlier invalid-range error with the repeated-key error', async () => {
+        mockUniqueIntegerColumn();
+        const insert = await renderUniqueIntegerModal('1.2', '1.8');
+        fireEvent.click(insert);
+        expect(await screen.findByRole('alert')).toHaveTextContent('testRows.invalidIntegerRange');
+
+        fireEvent.change(screen.getByLabelText('testRows.minLabel'), {target: {value: '1'}});
+        fireEvent.change(screen.getByLabelText('testRows.maxLabel'), {target: {value: '5'}});
+        fireEvent.click(insert);
+        await waitFor(() =>
+            expect(screen.getByRole('alert')).toHaveTextContent('testRows.repeatedUniqueKey'),
         );
     });
 
