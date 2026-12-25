@@ -47,8 +47,9 @@ export interface ColumnGeneratorConfig {
     nullable: boolean;
     isAutoIncrement: boolean;
     isGenerated: boolean;
-    /** The default is a literal (`'x'`, `0`), which a skipped column takes in every row. */
-    hasLiteralDefault?: boolean;
+    isPrimaryKey?: boolean;
+    /** The column has a default other than NULL. */
+    hasDefault?: boolean;
     kind: GeneratorKind;
     /** Percentage 0..100 for NULL values when nullable is true. */
     nullRatio: number;
@@ -420,7 +421,8 @@ export function suggestColumnGenerator(
         nullable: col.is_nullable,
         isAutoIncrement: col.is_auto_increment,
         isGenerated,
-        hasLiteralDefault: hasLiteralDefault(col),
+        isPrimaryKey: col.is_pk,
+        hasDefault: hasNonNullDefault(col),
         kind,
         nullRatio: col.is_nullable && !isSkippedBySchema ? 10 : 0,
         intMin: 1,
@@ -448,13 +450,10 @@ export function suggestColumnGenerator(
     };
 }
 
-/** A quoted string or a number, maybe in parentheses (SQLite keeps them). NULL and expressions are not. */
-function hasLiteralDefault(col: TableColumn): boolean {
-    let sql = col.default_sql?.trim() ?? '';
-    while (sql.startsWith('(') && sql.endsWith(')')) sql = sql.slice(1, -1).trim();
-    return (
-        /^'(?:[^'\\]|''|\\.)*'$/s.test(sql) || /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(sql)
-    );
+/** A default other than NULL; SQLite reports `DEFAULT ((NULL))` as `(NULL)`. */
+function hasNonNullDefault(col: TableColumn): boolean {
+    const sql = col.default_sql?.replace(/[\s()]/g, '') ?? '';
+    return sql !== '' && sql.toUpperCase() !== 'NULL';
 }
 
 /**
@@ -775,17 +774,26 @@ interface CheckedKey {
 }
 
 /**
- * The key to check, or null when the database decides. A skipped column with
- * a literal default has that value in every row, so only the other parts must
- * differ (none at all: one row only). Any other skipped column may differ per
- * row (auto-increment, an expression) or be NULL, so the key is dropped.
+ * The database fills a skipped column per row: auto-increment, generated, a
+ * primary key (SQLite rowid, sequence or UUID default), or NULL. Any other
+ * skipped column gets one value, its default, in every row.
+ */
+function filledPerRow(col: ColumnGeneratorConfig | undefined): boolean {
+    if (!col || col.isAutoIncrement || col.isGenerated || col.isPrimaryKey) return true;
+    return col.nullable && !col.hasDefault;
+}
+
+/**
+ * The key to check, or null when the database decides. Skipped columns with
+ * one value in every row leave only the other parts to differ (none at all:
+ * one row only).
  */
 function keyToCheck(
     key: UniqueKey,
     configByName: ReadonlyMap<string, ColumnGeneratorConfig>,
 ): CheckedKey | null {
     const skipped = key.filter((part) => isSkipped(configByName.get(part.column)));
-    if (!skipped.every((part) => configByName.get(part.column)?.hasLiteralDefault)) return null;
+    if (skipped.some((part) => filledPerRow(configByName.get(part.column)))) return null;
     return {
         columns: key.map((part) => part.column),
         parts: key.filter((part) => !skipped.includes(part)),
