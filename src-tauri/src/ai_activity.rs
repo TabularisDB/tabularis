@@ -1,12 +1,15 @@
 //! AI Activity audit log.
 //!
-//! Records every MCP tool call to a JSON Lines file. The MCP subprocess is
-//! the only writer; the main Tauri app is the reader. No IPC required —
-//! both processes touch the same files.
+//! Records every MCP tool call to a JSON Lines file. The MCP subprocess
+//! writes the calls and the main app reads them; the app adds an entry when
+//! the user undoes a write (see `ai_undo`). No IPC required — both processes
+//! touch the same files, and a lock file keeps their writes apart.
 //!
 //! Storage layout under the application config directory:
 //!   - `ai_activity.jsonl` — active log (append-only, one event per line)
 //!   - `ai_activity.{1..5}.jsonl` — rotated archives (1 = most recent)
+//!   - `ai_activity.lock` — held while the log is appended to or rotated
+//!   - `ai_undo/` — rows saved to undo a write, removed with their events
 //!   - `.mcp_session_state.json` — current session id + last activity timestamp
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,7 @@ use crate::drivers::sql_syntax::SqlSyntax;
 use crate::paths::get_app_config_dir;
 
 const ACTIVITY_FILENAME: &str = "ai_activity.jsonl";
+const LOCK_FILENAME: &str = "ai_activity.lock";
 const SESSION_STATE_FILENAME: &str = ".mcp_session_state.json";
 const MAX_ROTATED_FILES: usize = 5;
 
@@ -53,6 +57,13 @@ pub struct AiActivityEvent {
     /// That preview was for a different text than `query`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_stale: Option<bool>,
+    /// Whether a write can be undone, or why not. Absent for entries that are
+    /// not a write that ran, and in logs from older builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<crate::ai_undo::UndoInfo>,
+    /// For an undo: the id of the entry whose write it reverted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -110,6 +121,18 @@ fn ensure_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Keeps other processes out of the log while it is appended to, rotated or
+/// cleared. Best effort: a file system without locks must not stop the log.
+fn lock_log_in(dir: &Path) -> Option<fs::File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(LOCK_FILENAME))
+        .ok()?;
+    fs2::FileExt::lock_exclusive(&file).ok()?;
+    Some(file)
+}
+
 // ---------------------------------------------------------------------------
 // Append + rotation (testable; take a directory)
 // ---------------------------------------------------------------------------
@@ -117,13 +140,15 @@ fn ensure_dir(dir: &Path) -> Result<(), String> {
 pub fn append_event_in(dir: &Path, event: &AiActivityEvent) -> Result<(), String> {
     ensure_dir(dir)?;
     let path = activity_path_in(dir);
-    let line = serde_json::to_string(event).map_err(|e| e.to_string())?;
+    let mut line = serde_json::to_string(event).map_err(|e| e.to_string())?;
+    line.push('\n');
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)
         .map_err(|e| e.to_string())?;
-    writeln!(file, "{}", line).map_err(|e| e.to_string())
+    // One write, so an entry of another process cannot land inside the line.
+    file.write_all(line.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn count_lines(path: &Path) -> Result<usize, String> {
@@ -148,7 +173,13 @@ pub fn rotate_if_needed_in(dir: &Path, max_entries: usize) -> Result<bool, Strin
         let src = rotated_path_in(dir, i);
         if i == MAX_ROTATED_FILES {
             if src.exists() {
+                // An archive that cannot be read must not stop the rotation. Its
+                // files are cleaned up as orphans.
+                let dropped = read_events_file(&src).unwrap_or_default();
                 fs::remove_file(&src).map_err(|e| e.to_string())?;
+                for event in dropped.iter().filter(|event| event.undo.is_some()) {
+                    crate::ai_undo::remove_in(dir, &event.id);
+                }
             }
         } else if src.exists() {
             let dst = rotated_path_in(dir, i + 1);
@@ -159,6 +190,11 @@ pub fn rotate_if_needed_in(dir: &Path, max_entries: usize) -> Result<bool, Strin
         let dst = rotated_path_in(dir, 1);
         fs::rename(&active, &dst).map_err(|e| e.to_string())?;
     }
+    // Without the whole log nobody knows which files are left over.
+    if let Ok(events) = read_all_events_in(dir) {
+        let known = events.into_iter().map(|e| e.id).collect();
+        crate::ai_undo::remove_orphans_in(dir, &known);
+    }
     Ok(true)
 }
 
@@ -167,9 +203,15 @@ pub fn append_and_rotate_in(
     event: &AiActivityEvent,
     max_entries: usize,
 ) -> Result<(), String> {
+    ensure_dir(dir)?;
+    let _lock = lock_log_in(dir);
     append_event_in(dir, event)?;
+    // The entry is logged by now, so a failed rotation is not the caller's
+    // error: it would drop what belongs to the entry.
     if max_entries > 0 {
-        rotate_if_needed_in(dir, max_entries)?;
+        if let Err(error) = rotate_if_needed_in(dir, max_entries) {
+            log::warn!("Could not rotate the activity log: {error}");
+        }
     }
     Ok(())
 }
@@ -195,22 +237,27 @@ fn read_all_events_in(dir: &Path) -> Result<Vec<AiActivityEvent>, String> {
 
     let mut events: Vec<AiActivityEvent> = Vec::new();
     for p in paths {
-        let file = fs::File::open(&p).map_err(|e| e.to_string())?;
-        let reader = BufReader::new(file);
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<AiActivityEvent>(trimmed) {
-                Ok(ev) => events.push(ev),
-                Err(_) => {
-                    log::warn!("Skipping unparsable ai_activity entry");
-                }
+        events.extend(read_events_file(&p)?);
+    }
+    Ok(events)
+}
+
+fn read_events_file(path: &Path) -> Result<Vec<AiActivityEvent>, String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut events = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => continue,
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<AiActivityEvent>(trimmed) {
+            Ok(ev) => events.push(ev),
+            Err(_) => {
+                log::warn!("Skipping unparsable ai_activity entry");
             }
         }
     }
@@ -250,6 +297,9 @@ pub fn read_sessions_in(dir: &Path) -> Result<Vec<SessionSummary>, String> {
 }
 
 pub fn clear_in(dir: &Path) -> Result<(), String> {
+    let _lock = lock_log_in(dir);
+    // The saved rows go first: they are the sensitive part.
+    crate::ai_undo::clear_in(dir)?;
     let active = activity_path_in(dir);
     if active.exists() {
         fs::remove_file(&active).map_err(|e| e.to_string())?;

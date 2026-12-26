@@ -110,6 +110,12 @@ jobs:
           RUST_TEST_THREADS: "1"
         run: cargo test --test postgres_plugin_dml_preview -- --include-ignored
 
+      - name: Undo a committed MCP write through the plugin
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+        run: cargo test --test postgres_plugin_write_undo -- --include-ignored
+
       - name: Release schema changes at the transaction boundary through the plugin
         working-directory: src-tauri
         run: cargo test --test postgres_plugin_schema_changed -- --ignored --nocapture

@@ -303,6 +303,9 @@ pub struct AppConfig {
     pub mcp_approval_timeout_seconds: Option<u32>,
     /// Run a pre-flight EXPLAIN before opening the approval modal. Default: true.
     pub mcp_preflight_explain: Option<bool>,
+    /// Keep the rows an approved write changes in a local file, so the user can
+    /// undo it from AI Activity. Default: true.
+    pub mcp_undo_capture: Option<bool>,
     /// Bring the main window to the foreground and make it temporarily top-most
     /// while an MCP approval is pending. Default: true.
     pub mcp_approval_always_on_top: Option<bool>,
@@ -445,6 +448,7 @@ pub const DEFAULT_MCP_DISABLED_DEFAULT: bool = false;
 pub const DEFAULT_MCP_APPROVAL_MODE: &str = "writes_only";
 pub const DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS: u32 = 120;
 pub const DEFAULT_MCP_PREFLIGHT_EXPLAIN: bool = true;
+pub const DEFAULT_MCP_UNDO_CAPTURE: bool = true;
 pub const DEFAULT_MCP_APPROVAL_ALWAYS_ON_TOP: bool = true;
 pub const DEFAULT_MCP_APPROVAL_NOTIFY_SOUND: bool = true;
 
@@ -884,6 +888,7 @@ mod tests {
         assert!(config.mcp_approval_mode.is_none());
         assert!(config.mcp_approval_timeout_seconds.is_none());
         assert!(config.mcp_preflight_explain.is_none());
+        assert!(config.mcp_undo_capture.is_none());
         assert!(config.mcp_approval_always_on_top.is_none());
         assert!(config.mcp_approval_notify_sound.is_none());
     }
@@ -903,6 +908,7 @@ mod tests {
         config.mcp_approval_mode = Some("all".into());
         config.mcp_approval_timeout_seconds = Some(60);
         config.mcp_preflight_explain = Some(false);
+        config.mcp_undo_capture = Some(false);
         config.mcp_approval_always_on_top = Some(true);
         config.mcp_approval_notify_sound = Some(true);
 
@@ -919,6 +925,7 @@ mod tests {
         assert!(json.contains("mcpApprovalMode"));
         assert!(json.contains("mcpApprovalTimeoutSeconds"));
         assert!(json.contains("mcpPreflightExplain"));
+        assert!(json.contains("mcpUndoCapture"));
         assert!(json.contains("mcpApprovalAlwaysOnTop"));
         assert!(json.contains("mcpApprovalNotifySound"));
     }
@@ -938,6 +945,7 @@ mod tests {
             "mcpApprovalMode": "writes_only",
             "mcpApprovalTimeoutSeconds": 90,
             "mcpPreflightExplain": true,
+            "mcpUndoCapture": false,
             "mcpApprovalAlwaysOnTop": false,
             "mcpApprovalNotifySound": true
         }"#;
@@ -963,6 +971,7 @@ mod tests {
         assert_eq!(config.mcp_approval_mode.as_deref(), Some("writes_only"));
         assert_eq!(config.mcp_approval_timeout_seconds, Some(90));
         assert_eq!(config.mcp_preflight_explain, Some(true));
+        assert_eq!(config.mcp_undo_capture, Some(false));
         assert_eq!(config.mcp_approval_always_on_top, Some(false));
         assert_eq!(config.mcp_approval_notify_sound, Some(true));
     }

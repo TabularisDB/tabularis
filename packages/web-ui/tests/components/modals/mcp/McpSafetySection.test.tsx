@@ -146,3 +146,22 @@ describe('McpSafetySection connection access', () => {
         });
     });
 });
+
+describe('McpSafetySection undo capture', () => {
+    const updateSetting = vi.fn();
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockInvoke.mockResolvedValue([]);
+    });
+
+    it('is on by default and can be turned off', () => {
+        vi.mocked(useSettings).mockReturnValue({settings: {}, updateSetting} as never);
+        render(<McpSafetySection />);
+
+        const toggle = screen.getByRole('checkbox', {name: 'mcp.safety.undoCapture'});
+        expect(toggle).toBeChecked();
+        fireEvent.click(toggle);
+        expect(updateSetting).toHaveBeenCalledWith('mcpUndoCapture', false);
+    });
+});
