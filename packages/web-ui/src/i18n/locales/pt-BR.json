@@ -3310,6 +3310,20 @@
       "batchSuccessTitle": "Executar Tudo concluído",
       "batchErrorTitle": "Executar Tudo concluído com erros",
       "batchBody": "{{tab}} · {{succeeded}} com sucesso, {{failed}} com falha · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "Dinâmica",
+      "reset": "Redefinir visualização",
+      "scopeLoaded": "Linhas analisadas: {{count}}",
+      "maskedExcluded": "{{count}} mascaradas excluídas",
+      "precisionWarning": "Precisão",
+      "precisionWarningHint": "Valores com mais de 15 dígitos podem ser arredondados ao agregar: {{columns}}",
+      "rowCount": "Contagem de linhas",
+      "emptyNoRowsTitle": "Nenhuma linha para analisar",
+      "emptyAllMaskedTitle": "Todas as colunas estão mascaradas",
+      "emptyAllMaskedHint": "Colunas mascaradas são excluídas de tabelas dinâmicas e agregações. Ajuste o mascaramento de colunas nas configurações de privacidade para inspecioná-las.",
+      "loadFailed": "Não foi possível carregar a visualização dinâmica",
+      "loadAllRows": "Carregar todas as linhas"
     }
   },
   "createTable": {

@@ -281,6 +281,7 @@ vi.mock('lucide-react', () => ({
     BookOpen: () => null,
     CheckCircle2: () => null,
     Undo2: () => null,
+    TableProperties: () => null,
     FolderPlus: () => null,
     FlaskConical: () => null,
     Home: () => null,

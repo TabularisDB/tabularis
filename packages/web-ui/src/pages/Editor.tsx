@@ -186,6 +186,7 @@ import {RowRangeLabel} from '@/components/ui/RowRangeLabel';
 import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchSnapshot';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {LazyResultMap} from '@/components/ui/LazyResultMap';
+import {LazyResultPivot} from '@/components/ui/LazyResultPivot';
 import {useRevealRow} from '@/hooks/useRevealRow';
 import {TransposeIcon} from '@/components/icons/TransposeIcon';
 import {HiddenColumnsIndicator} from '@/components/ui/HiddenColumnsIndicator';
@@ -901,9 +902,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
     const resultChart = useResultChartState(resultChartEnabled ? activeTab.id : null);
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
+    const showResultPivot = resultChartEnabled && resultChart.view === 'pivot';
     const showResultMap = resultChartEnabled && resultChart.view === 'map';
-    // Chart and Map replace the grid, so the grid's own toolbars step aside for both.
-    const showNonGridResult = showResultChart || showResultMap;
+    // Chart, Pivot and Map replace the grid, so the grid's own toolbars step aside for them.
+    const showNonGridResult = showResultChart || showResultPivot || showResultMap;
     const {request: revealRow, reveal: revealGridRow, clear: clearRevealRow} = useRevealRow();
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
@@ -2332,6 +2334,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 isLoading: false,
                                 activeTable: null,
                                 pkColumns: null,
+                                columnMetadata: undefined,
                             });
                         }
                         if (shouldRecordHistory) {
@@ -2418,26 +2421,29 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         previousFkNamespace !== undefined && previousFkNamespace !== fkNamespace;
                     if (!isStaleRun) {
                         fkNamespaceRef.current[targetTabId] = fkNamespace;
-                        updateTab(targetTabId, (tab) =>
-                            backgroundRefresh && !canApplyRefresh(tab)
-                                ? {}
-                                : {
-                                      result: resultWithCount,
-                                      executionTime: end - start,
-                                      isLoading: false,
-                                      activeTable: tableName || null,
-                                      // FKs belong to the previous table until its metadata loads.
-                                      ...(tab.activeTable !== (tableName || null) ||
-                                      namespaceChanged
-                                          ? {foreignKeys: []}
-                                          : {}),
-                                      // A manual Refresh keeps the grid in place, but the indexes
-                                      // may now point at different records, so drop the selection.
-                                      ...(backgroundRefresh && tab.selectedRows?.length
-                                          ? {selectedRows: []}
-                                          : {}),
-                                  },
-                        );
+                        updateTab(targetTabId, (tab) => {
+                            if (backgroundRefresh && !canApplyRefresh(tab)) return {};
+                            const tableChanged =
+                                tab.activeTable !== (tableName || null) || namespaceChanged;
+                            const clearColumnMetadata =
+                                !tableName ||
+                                tableChanged ||
+                                (tab.type !== 'table' && !backgroundRefresh && !isSameQuery);
+                            return {
+                                result: resultWithCount,
+                                executionTime: end - start,
+                                isLoading: false,
+                                activeTable: tableName || null,
+                                // FKs and column metadata belong to the previous table/query until reloaded.
+                                ...(tableChanged ? {foreignKeys: []} : {}),
+                                ...(clearColumnMetadata ? {columnMetadata: undefined} : {}),
+                                // A manual Refresh keeps the grid in place, but the indexes
+                                // may now point at different records, so drop the selection.
+                                ...(backgroundRefresh && tab.selectedRows?.length
+                                    ? {selectedRows: []}
+                                    : {}),
+                            };
+                        });
 
                         const fksCleared =
                             targetTab?.activeTable !== (tableName || null) || namespaceChanged;
@@ -2453,7 +2459,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 targetTab?.database,
                             );
                         } else if (!tableName) {
-                            updateTab(targetTabId, {pkColumns: null});
+                            updateTab(targetTabId, {pkColumns: null, columnMetadata: undefined});
                         }
 
                         // Automatic ticks never notify: a background window would get one on
@@ -9051,6 +9057,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             isRefreshing={!!activeTab.isLoading}
                                             tableName={activeTab.activeTable}
                                             connectionId={activeConnectionId}
+                                        />
+                                    ) : showResultPivot && activeTab.result ? (
+                                        <LazyResultPivot
+                                            result={activeTab.result}
+                                            snapshot={resultChart.pivotSnapshot}
+                                            onSnapshotChange={resultChart.setPivotSnapshot}
+                                            onShowGrid={() => resultChart.setView('grid')}
+                                            isRefreshing={!!activeTab.isLoading}
+                                            tableName={activeTab.activeTable}
+                                            connectionId={activeConnectionId}
+                                            columnMetadata={
+                                                joinEdit
+                                                    ? joinEdit.columnMetadata
+                                                    : activeTab.activeTable
+                                                      ? activeTab.columnMetadata
+                                                      : undefined
+                                            }
+                                            queryKey={activeTabResultSql}
+                                            onLoadAllRows={
+                                                activeTab.result.pagination?.has_more ||
+                                                (activeTab.result.pagination?.page ?? 1) > 1
+                                                    ? () => handlePageSizeChange(0)
+                                                    : undefined
+                                            }
                                         />
                                     ) : showResultChart && activeTab.result ? (
                                         <LazyResultChart

@@ -3383,6 +3383,20 @@
       "batchSuccessTitle": "انتهى \"تشغيل الكل\"",
       "batchErrorTitle": "انتهى \"تشغيل الكل\" مع وجود أخطاء",
       "batchBody": "{{tab}} · نجح: {{succeeded}}، فشل: {{failed}} · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "محوري",
+      "reset": "إعادة تعيين العرض",
+      "scopeLoaded": "الصفوف المحللة: {{count}}",
+      "maskedExcluded": "تم استبعاد {{count}} مقنّع",
+      "precisionWarning": "الدقة",
+      "precisionWarningHint": "قد يتم تقريب القيم التي تزيد عن 15 رقمًا عند التجميع: {{columns}}",
+      "rowCount": "عدد الصفوف",
+      "emptyNoRowsTitle": "لا توجد صفوف للتحليل",
+      "emptyAllMaskedTitle": "جميع الأعمدة مقنّعة",
+      "emptyAllMaskedHint": "تُستبعد الأعمدة المقنّعة من الجداول المحورية والتجميعات. عدّل إخفاء الأعمدة في إعدادات الخصوصية لفحصها.",
+      "loadFailed": "تعذّر تحميل العرض المحوري",
+      "loadAllRows": "تحميل جميع الصفوف"
     }
   },
   "createTable": {

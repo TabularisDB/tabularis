@@ -1,9 +1,10 @@
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
-import {ChartColumn, MapPin, Table2} from 'lucide-react';
+import {ChartColumn, MapPin, Table2, TableProperties} from 'lucide-react';
 import type {ResultView} from '@/utils/resultChart';
 import {preloadResultChart} from './loadResultChart';
 import {preloadResultMap} from './loadResultMap';
+import {preloadResultPivot} from './loadResultPivot';
 
 interface ResultViewToggleProps {
     view: ResultView;
@@ -18,15 +19,17 @@ const OPTIONS: {view: ResultView; icon: typeof Table2; labelKey: string}[] = [
         icon: ChartColumn,
         labelKey: 'editor.resultChart.viewChart',
     },
+    {view: 'pivot', icon: TableProperties, labelKey: 'editor.resultPivot.viewPivot'},
     {view: 'map', icon: MapPin, labelKey: 'editor.resultMap.viewMap'},
 ];
 
 const PRELOADS: Partial<Record<ResultView, () => void>> = {
     chart: preloadResultChart,
+    pivot: preloadResultPivot,
     map: preloadResultMap,
 };
 
-/** Segmented Grid | Chart | Map switch shown in a result status bar. */
+/** Segmented Grid | Chart | Pivot | Map switch shown in a result status bar. */
 export function ResultViewToggle({view, onChange, className}: ResultViewToggleProps) {
     const {t} = useTranslation();
     return (
@@ -49,7 +52,7 @@ export function ResultViewToggle({view, onChange, className}: ResultViewTogglePr
                         aria-label={label}
                         title={label}
                         onClick={() => onChange(option)}
-                        // Hovering or focusing Chart or Map fetches its chunk, so it is
+                        // Hovering or focusing Chart, Pivot or Map fetches its chunk, so it is
                         // usually ready by the time the click lands.
                         onPointerEnter={PRELOADS[option]}
                         onFocus={PRELOADS[option]}

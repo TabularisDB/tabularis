@@ -3255,6 +3255,20 @@
       "batchSuccessTitle": "すべて実行が完了しました",
       "batchErrorTitle": "すべて実行がエラーで完了しました",
       "batchBody": "{{tab}} · 成功 {{succeeded}} 件、失敗 {{failed}} 件 · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "ピボット",
+      "reset": "ビューをリセット",
+      "scopeLoaded": "分析行数: {{count}}",
+      "maskedExcluded": "マスク済み {{count}} 列を除外",
+      "precisionWarning": "精度",
+      "precisionWarningHint": "15 桁を超える数値は集計時に丸められる場合があります: {{columns}}",
+      "rowCount": "行数",
+      "emptyNoRowsTitle": "分析する行がありません",
+      "emptyAllMaskedTitle": "すべての列がマスクされています",
+      "emptyAllMaskedHint": "マスクされた列はピボットテーブルおよび集計から除外されます。確認するにはプライバシー設定で列のマスクを調整してください。",
+      "loadFailed": "ピボットビューを読み込めませんでした",
+      "loadAllRows": "すべての行を読み込む"
     }
   },
   "createTable": {

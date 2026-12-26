@@ -3284,6 +3284,20 @@
       "batchSuccessTitle": "Выполнение всех запросов завершено",
       "batchErrorTitle": "Выполнение всех запросов завершено с ошибками",
       "batchBody": "{{tab}} · {{succeeded}} успешно, {{failed}} с ошибкой · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "Сводная",
+      "reset": "Сбросить вид",
+      "scopeLoaded": "Проанализировано строк: {{count}}",
+      "maskedExcluded": "Исключено скрытых: {{count}}",
+      "precisionWarning": "Точность",
+      "precisionWarningHint": "Значения длиннее 15 цифр могут округляться при агрегации: {{columns}}",
+      "rowCount": "Число строк",
+      "emptyNoRowsTitle": "Нет строк для анализа",
+      "emptyAllMaskedTitle": "Все столбцы скрыты маской",
+      "emptyAllMaskedHint": "Маскированные столбцы исключены из сводных таблиц и агрегаций. Измените маскирование столбцов в настройках конфиденциальности, чтобы их просмотреть.",
+      "loadFailed": "Не удалось загрузить сводный вид",
+      "loadAllRows": "Загрузить все строки"
     }
   },
   "createTable": {

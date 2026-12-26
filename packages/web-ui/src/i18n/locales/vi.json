@@ -3280,6 +3280,20 @@
       "batchSuccessTitle": "Đã chạy xong tất cả",
       "batchErrorTitle": "Đã chạy xong tất cả, có lỗi",
       "batchBody": "{{tab}} · {{succeeded}} thành công, {{failed}} thất bại · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "Pivot",
+      "reset": "Đặt lại chế độ xem",
+      "scopeLoaded": "Số dòng phân tích: {{count}}",
+      "maskedExcluded": "Đã loại trừ {{count}} cột bị che",
+      "precisionWarning": "Độ chính xác",
+      "precisionWarningHint": "Các giá trị có hơn 15 chữ số có thể bị làm tròn khi tổng hợp: {{columns}}",
+      "rowCount": "Số dòng",
+      "emptyNoRowsTitle": "Không có dòng nào để phân tích",
+      "emptyAllMaskedTitle": "Tất cả các cột đều bị che",
+      "emptyAllMaskedHint": "Các cột bị che sẽ bị loại khỏi bảng pivot và phép tổng hợp. Điều chỉnh cài đặt che cột trong phần quyền riêng tư để xem chúng.",
+      "loadFailed": "Không thể tải chế độ xem pivot",
+      "loadAllRows": "Tải tất cả các dòng"
     }
   },
   "createTable": {

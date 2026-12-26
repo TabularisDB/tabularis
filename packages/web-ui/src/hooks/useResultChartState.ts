@@ -1,6 +1,7 @@
 import {useCallback, useSyncExternalStore} from 'react';
 import type {ResultChartConfig, ResultView} from '@/utils/resultChart';
 import type {MapColumns} from '@/utils/resultMap';
+import type {ResultPivotSnapshot} from '@/utils/resultPivot';
 import {resultEntryIdPrefix} from '@/utils/multiResult';
 
 export interface ResultChartState {
@@ -9,9 +10,16 @@ export interface ResultChartState {
     config: ResultChartConfig | null;
     /** Latitude and longitude columns the user picked for the map; null until they pick. */
     mapColumns: MapColumns | null;
+    /** Last VBI Pivot & Visual Explorer DSL snapshot; null until the user edits it. */
+    pivotSnapshot: ResultPivotSnapshot | null;
 }
 
-const DEFAULT_STATE: ResultChartState = {view: 'grid', config: null, mapColumns: null};
+const DEFAULT_STATE: ResultChartState = {
+    view: 'grid',
+    config: null,
+    mapColumns: null,
+    pivotSnapshot: null,
+};
 
 // Module-level so the choice survives the result panel remounting (switching
 // editor tabs unmounts it). Keyed by tab id or result entry id; not persisted.
@@ -78,5 +86,11 @@ export function useResultChartState(key: string | null) {
         },
         [key],
     );
-    return {...state, setView, setConfig, setMapColumns};
+    const setPivotSnapshot = useCallback(
+        (pivotSnapshot: ResultPivotSnapshot) => {
+            if (key !== null) update(key, {pivotSnapshot});
+        },
+        [key],
+    );
+    return {...state, setView, setConfig, setMapColumns, setPivotSnapshot};
 }

@@ -3285,6 +3285,20 @@
       "batchSuccessTitle": "Jalankan Semua selesai",
       "batchErrorTitle": "Jalankan Semua selesai dengan kesalahan",
       "batchBody": "{{tab}} · {{succeeded}} berhasil, {{failed}} gagal · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "Pivot",
+      "reset": "Atur ulang tampilan",
+      "scopeLoaded": "Baris dianalisis: {{count}}",
+      "maskedExcluded": "{{count}} disamarkan dikecualikan",
+      "precisionWarning": "Presisi",
+      "precisionWarningHint": "Nilai dengan lebih dari 15 digit dapat dibulatkan saat diagregasi: {{columns}}",
+      "rowCount": "Jumlah baris",
+      "emptyNoRowsTitle": "Tidak ada baris untuk dianalisis",
+      "emptyAllMaskedTitle": "Semua kolom disamarkan",
+      "emptyAllMaskedHint": "Kolom yang disamarkan dikecualikan dari tabel pivot dan agregasi. Sesuaikan penyamaran kolom di pengaturan privasi untuk memeriksanya.",
+      "loadFailed": "Tidak dapat memuat tampilan pivot",
+      "loadAllRows": "Muat semua baris"
     }
   },
   "createTable": {

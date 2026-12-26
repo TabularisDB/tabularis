@@ -3292,6 +3292,20 @@
       "batchSuccessTitle": "全部執行完成",
       "batchErrorTitle": "全部執行完成，但有錯誤",
       "batchBody": "{{tab}} · {{succeeded}} 成功, {{failed}} 失敗 · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "樞紐",
+      "reset": "重設檢視",
+      "scopeLoaded": "已分析列數：{{count}}",
+      "maskedExcluded": "已排除 {{count}} 個遮罩欄位",
+      "precisionWarning": "精確度提示",
+      "precisionWarningHint": "超過 15 位數字的欄位在彙總計算時可能會被四捨五入：{{columns}}",
+      "rowCount": "列數計數",
+      "emptyNoRowsTitle": "沒有可分析的資料列",
+      "emptyAllMaskedTitle": "所有欄位皆已遮罩",
+      "emptyAllMaskedHint": "遮罩欄位不會參與樞紐分析表與彙總計算。請在隱私設定中調整欄位遮蔽規則以進行檢視。",
+      "loadFailed": "無法載入樞紐檢視",
+      "loadAllRows": "載入所有資料列"
     }
   },
   "createTable": {

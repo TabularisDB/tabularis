@@ -3,9 +3,11 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {preloadResultChart} from '@/components/ui/loadResultChart';
 import {preloadResultMap} from '@/components/ui/loadResultMap';
+import {preloadResultPivot} from '@/components/ui/loadResultPivot';
 
 vi.mock('@/components/ui/loadResultChart', () => ({preloadResultChart: vi.fn()}));
 vi.mock('@/components/ui/loadResultMap', () => ({preloadResultMap: vi.fn()}));
+vi.mock('@/components/ui/loadResultPivot', () => ({preloadResultPivot: vi.fn()}));
 
 describe('ResultViewToggle', () => {
     it('exposes a named group of two buttons with their pressed state', () => {
@@ -23,16 +25,31 @@ describe('ResultViewToggle', () => {
         );
     });
 
-    it('offers Map as the third view and reports it', () => {
+    it('offers Pivot and Map views and reports them', () => {
         const onChange = vi.fn();
         render(<ResultViewToggle view="map" onChange={onChange} />);
-        expect(screen.getAllByRole('button')).toHaveLength(3);
+        expect(screen.getAllByRole('button')).toHaveLength(4);
         expect(screen.getByRole('button', {name: 'editor.resultMap.viewMap'})).toHaveAttribute(
             'aria-pressed',
             'true',
         );
+        fireEvent.click(screen.getByRole('button', {name: 'editor.resultPivot.viewPivot'}));
+        expect(onChange).toHaveBeenCalledWith('pivot');
         fireEvent.click(screen.getByRole('button', {name: 'editor.resultChart.viewGrid'}));
         expect(onChange).toHaveBeenCalledWith('grid');
+    });
+
+    it('starts loading the pivot view when Pivot is hovered or focused', () => {
+        render(<ResultViewToggle view="grid" onChange={vi.fn()} />);
+        const preloadPivot = vi.mocked(preloadResultPivot);
+        const preloadChart = vi.mocked(preloadResultChart);
+        preloadPivot.mockClear();
+        preloadChart.mockClear();
+        const pivot = screen.getByRole('button', {name: 'editor.resultPivot.viewPivot'});
+        fireEvent.pointerEnter(pivot);
+        fireEvent.focus(pivot);
+        expect(preloadPivot).toHaveBeenCalledTimes(2);
+        expect(preloadChart).not.toHaveBeenCalled();
     });
 
     it('starts loading the map, and only the map, when Map is hovered or focused', () => {

@@ -3275,6 +3275,20 @@
       "batchSuccessTitle": "Natapos ang Patakbuhin lahat",
       "batchErrorTitle": "Natapos ang Patakbuhin lahat na may mga error",
       "batchBody": "{{tab}} · {{succeeded}} matagumpay, {{failed}} nabigo · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "Pivot",
+      "reset": "I-reset ang view",
+      "scopeLoaded": "Mga row na sinuri: {{count}}",
+      "maskedExcluded": "{{count}} naka-mask ang ibinukod",
+      "precisionWarning": "Katumpakan",
+      "precisionWarningHint": "Maaaring ma-round ang mga value na higit sa 15 digit kapag in-aggregate: {{columns}}",
+      "rowCount": "Bilang ng row",
+      "emptyNoRowsTitle": "Walang mga row na susuriin",
+      "emptyAllMaskedTitle": "Naka-mask ang lahat ng column",
+      "emptyAllMaskedHint": "Ibinubukod ang mga naka-mask na column sa mga pivot table at aggregation. Baguhin ang column masking sa privacy settings upang masuri ang mga ito.",
+      "loadFailed": "Hindi ma-load ang pivot view",
+      "loadAllRows": "I-load lahat ng row"
     }
   },
   "createTable": {

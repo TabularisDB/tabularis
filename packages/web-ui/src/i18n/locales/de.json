@@ -3257,6 +3257,20 @@
       "batchSuccessTitle": "Alle ausführen abgeschlossen",
       "batchErrorTitle": "Alle ausführen mit Fehlern abgeschlossen",
       "batchBody": "{{tab}} · {{succeeded}} erfolgreich, {{failed}} fehlgeschlagen · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "Pivot",
+      "reset": "Ansicht zurücksetzen",
+      "scopeLoaded": "Analysierte Zeilen: {{count}}",
+      "maskedExcluded": "{{count}} maskiert ausgeschlossen",
+      "precisionWarning": "Genauigkeit",
+      "precisionWarningHint": "Werte mit mehr als 15 Ziffern können bei der Aggregation gerundet werden: {{columns}}",
+      "rowCount": "Zeilenanzahl",
+      "emptyNoRowsTitle": "Keine Zeilen zum Analysieren",
+      "emptyAllMaskedTitle": "Alle Spalten sind maskiert",
+      "emptyAllMaskedHint": "Maskierte Spalten werden von Pivot-Tabellen und Aggregationen ausgeschlossen. Ändere die Spaltenmaskierung in den Datenschutzeinstellungen, um sie anzuzeigen.",
+      "loadFailed": "Pivot-Ansicht konnte nicht geladen werden",
+      "loadAllRows": "Alle Zeilen laden"
     }
   },
   "createTable": {

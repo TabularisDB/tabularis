@@ -3331,6 +3331,20 @@
       "batchSuccessTitle": "Tout exécuter terminé",
       "batchErrorTitle": "Tout exécuter terminé avec des erreurs",
       "batchBody": "{{tab}} · {{succeeded}} réussies, {{failed}} échouées · {{duration}}"
+    },
+    "resultPivot": {
+      "viewPivot": "Croisé",
+      "reset": "Réinitialiser la vue",
+      "scopeLoaded": "Lignes analysées : {{count}}",
+      "maskedExcluded": "{{count}} masquées exclues",
+      "precisionWarning": "Précision",
+      "precisionWarningHint": "Les valeurs de plus de 15 chiffres peuvent être arrondies lors de l’agrégation : {{columns}}",
+      "rowCount": "Nombre de lignes",
+      "emptyNoRowsTitle": "Aucune ligne à analyser",
+      "emptyAllMaskedTitle": "Toutes les colonnes sont masquées",
+      "emptyAllMaskedHint": "Les colonnes masquées sont exclues des tableaux croisés et des agrégations. Modifiez le masquage des colonnes dans les paramètres de confidentialité pour les inspecter.",
+      "loadFailed": "Impossible de charger la vue croisée",
+      "loadAllRows": "Charger toutes les lignes"
     }
   },
   "createTable": {
