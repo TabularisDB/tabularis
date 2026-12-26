@@ -4023,7 +4023,7 @@
       "rowsRestored": "Lignes restaurées",
       "reasons": {
         "disabled": "L'enregistrement des lignes était désactivé dans les paramètres MCP.",
-        "unsupportedDriver": "L'annulation fonctionne uniquement avec les connexions PostgreSQL.",
+        "unsupportedDriver": "Le pilote de cette connexion ne permet pas l’annulation.",
         "ddl": "Les modifications de la structure de la base ne peuvent pas être annulées.",
         "unsupportedStatement": "Seul un UPDATE ou un DELETE unique sur une table est pris en charge, sans sous-requête ni fonction non intégrée.",
         "multipleStatements": "L'annulation fonctionne avec une seule instruction à la fois.",

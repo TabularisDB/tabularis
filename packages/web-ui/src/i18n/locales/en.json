@@ -4020,7 +4020,7 @@
       "rowsRestored": "Rows restored",
       "reasons": {
         "disabled": "Saving rows for undo was turned off in the MCP settings.",
-        "unsupportedDriver": "Undo works on PostgreSQL connections only.",
+        "unsupportedDriver": "This connection's driver does not support undo.",
         "ddl": "Changes to the database structure cannot be undone.",
         "unsupportedStatement": "Undo supports a single UPDATE or DELETE on one table, without subqueries or functions that are not built in.",
         "multipleStatements": "Undo works on one statement at a time.",

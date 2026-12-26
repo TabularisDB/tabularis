@@ -3905,7 +3905,7 @@
       "rowsRestored": "Wiederhergestellte Zeilen",
       "reasons": {
         "disabled": "Das Speichern von Zeilen war in den MCP-Einstellungen ausgeschaltet.",
-        "unsupportedDriver": "Rückgängigmachen funktioniert nur bei PostgreSQL-Verbindungen.",
+        "unsupportedDriver": "Der Treiber dieser Verbindung unterstützt kein Rückgängigmachen.",
         "ddl": "Änderungen an der Datenbankstruktur können nicht rückgängig gemacht werden.",
         "unsupportedStatement": "Unterstützt wird ein einzelnes UPDATE oder DELETE auf einer Tabelle, ohne Unterabfragen und ohne Funktionen, die nicht eingebaut sind.",
         "multipleStatements": "Rückgängigmachen funktioniert nur bei einer einzelnen Anweisung.",

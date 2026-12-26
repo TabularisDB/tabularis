@@ -402,6 +402,13 @@ pub struct DriverCapabilities {
     /// Manual commit runs. Defaults to `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_commit: bool,
+    /// Lets the host undo an approved MCP `UPDATE` or `DELETE`: it runs the
+    /// write in a Manual commit session together with reads of the affected
+    /// rows, using PostgreSQL's catalog and row versions (`xmin`). Only
+    /// meaningful with `manual_commit` and `sql_dialect: "postgres"`.
+    /// Defaults to `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write_undo: bool,
     /// Implements the lossless `read_rows`, `insert_records` and
     /// `release_session` RPCs, so the host can copy a table row by row to or
     /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
@@ -1441,8 +1448,16 @@ pub trait DatabaseDriver: Send + Sync {
         max_blob_size: u64,
     ) -> Result<u64, String> {
         let _ = expected_values;
-        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
-            .await
+        self.update_record(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            schema,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(

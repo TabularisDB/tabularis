@@ -3941,7 +3941,7 @@
       "rowsRestored": "Righe ripristinate",
       "reasons": {
         "disabled": "Il salvataggio delle righe era disattivato nelle impostazioni MCP.",
-        "unsupportedDriver": "L'annullamento funziona solo con connessioni PostgreSQL.",
+        "unsupportedDriver": "Il driver di questa connessione non supporta l’annullamento.",
         "ddl": "Le modifiche alla struttura del database non possono essere annullate.",
         "unsupportedStatement": "È supportato un singolo UPDATE o DELETE su una tabella, senza sottoquery né funzioni non integrate.",
         "multipleStatements": "L'annullamento funziona con una sola istruzione alla volta.",

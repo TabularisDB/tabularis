@@ -4002,7 +4002,7 @@
       "rowsRestored": "Linhas restauradas",
       "reasons": {
         "disabled": "Salvar linhas para desfazer estava desativado nas configurações do MCP.",
-        "unsupportedDriver": "Desfazer funciona apenas em conexões PostgreSQL.",
+        "unsupportedDriver": "O driver desta conexão não permite desfazer.",
         "ddl": "Alterações na estrutura do banco de dados não podem ser desfeitas.",
         "unsupportedStatement": "Só é aceito um único UPDATE ou DELETE em uma tabela, sem subconsultas nem funções que não sejam nativas.",
         "multipleStatements": "Desfazer funciona com uma instrução por vez.",

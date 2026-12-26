@@ -3972,7 +3972,7 @@
       "rowsRestored": "Số hàng đã khôi phục",
       "reasons": {
         "disabled": "Việc lưu hàng đã bị tắt trong cài đặt MCP.",
-        "unsupportedDriver": "Chỉ hoàn tác được trên kết nối PostgreSQL.",
+        "unsupportedDriver": "Driver của kết nối này không hỗ trợ hoàn tác.",
         "ddl": "Không thể hoàn tác các thay đổi về cấu trúc cơ sở dữ liệu.",
         "unsupportedStatement": "Chỉ hỗ trợ một câu UPDATE hoặc DELETE trên một bảng, không có truy vấn con hay hàm không dựng sẵn.",
         "multipleStatements": "Chỉ hoàn tác được một câu lệnh mỗi lần.",

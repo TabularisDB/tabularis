@@ -29,10 +29,10 @@ const MAX_BYTES: usize = 5_000_000;
 /// How long each step around the approved write may take.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// PostgreSQL itself. Drivers for databases that speak its dialect can differ
-/// in the catalog and in the row versions the capture relies on.
+/// Opt-in: a driver can speak the PostgreSQL dialect and still differ in the
+/// catalog and in the row versions the capture relies on.
 fn is_supported(manifest: &PluginManifest) -> bool {
-    manifest.id == "postgresql"
+    manifest.capabilities.write_undo
         && manifest.capabilities.sql_dialect == Some(SqlDialect::Postgres)
         && manifest.capabilities.manual_commit
 }

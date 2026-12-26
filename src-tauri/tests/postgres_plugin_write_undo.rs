@@ -64,6 +64,16 @@ fn copy_plugin_into(plugins: &Path) {
             std::fs::copy(entry.path(), plugins.join(entry.file_name())).unwrap();
         }
     }
+    declare_write_undo(&plugins.join(".tabularium"));
+}
+
+/// The plugin release CI installs predates the `write_undo` capability, so the
+/// scratch copy of its manifest declares it.
+fn declare_write_undo(manifest: &Path) {
+    let text = std::fs::read_to_string(manifest).unwrap();
+    let mut json: Value = serde_json::from_str(&text).unwrap();
+    json["capabilities"]["write_undo"] = Value::Bool(true);
+    std::fs::write(manifest, json.to_string()).unwrap();
 }
 
 /// The driver registry is process-wide, so the tests do not overlap.

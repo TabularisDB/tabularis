@@ -3838,7 +3838,7 @@
       "rowsRestored": "已恢复的行数",
       "reasons": {
         "disabled": "MCP 设置中关闭了保存行的功能。",
-        "unsupportedDriver": "仅 PostgreSQL 连接支持撤销。",
+        "unsupportedDriver": "此连接的驱动程序不支持撤销。",
         "ddl": "数据库结构的更改无法撤销。",
         "unsupportedStatement": "仅支持针对单个表的一条 UPDATE 或 DELETE，且不含子查询或非内置函数。",
         "multipleStatements": "一次只能撤销一条语句。",

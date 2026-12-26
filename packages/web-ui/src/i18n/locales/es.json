@@ -4022,7 +4022,7 @@
       "rowsRestored": "Filas restauradas",
       "reasons": {
         "disabled": "Guardar filas para deshacer estaba desactivado en los ajustes de MCP.",
-        "unsupportedDriver": "Deshacer solo funciona en conexiones PostgreSQL.",
+        "unsupportedDriver": "El controlador de esta conexión no permite deshacer.",
         "ddl": "Los cambios en la estructura de la base de datos no se pueden deshacer.",
         "unsupportedStatement": "Solo se admite un único UPDATE o DELETE sobre una tabla, sin subconsultas ni funciones que no sean integradas.",
         "multipleStatements": "Deshacer funciona con una sola sentencia a la vez.",

@@ -3921,7 +3921,7 @@
       "rowsRestored": "復元した行数",
       "reasons": {
         "disabled": "MCP の設定で行の保存がオフになっていました。",
-        "unsupportedDriver": "元に戻せるのは PostgreSQL 接続だけです。",
+        "unsupportedDriver": "この接続のドライバーは元に戻す操作に対応していません。",
         "ddl": "データベース構造の変更は元に戻せません。",
         "unsupportedStatement": "対応しているのは、サブクエリや組み込み以外の関数を含まない、1 つのテーブルに対する単一の UPDATE または DELETE だけです。",
         "multipleStatements": "元に戻せるのは 1 つの文だけです。",

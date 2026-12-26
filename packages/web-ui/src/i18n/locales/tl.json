@@ -3967,7 +3967,7 @@
       "rowsRestored": "Mga row na naibalik",
       "reasons": {
         "disabled": "Naka-off ang pag-save ng mga row sa mga setting ng MCP.",
-        "unsupportedDriver": "Gumagana lang ang pag-undo sa mga koneksyong PostgreSQL.",
+        "unsupportedDriver": "Hindi sinusuportahan ng driver ng koneksyong ito ang pag-undo.",
         "ddl": "Hindi mai-undo ang mga pagbabago sa istruktura ng database.",
         "unsupportedStatement": "Isang UPDATE o DELETE lang sa isang table ang suportado, walang subquery o function na hindi built-in.",
         "multipleStatements": "Isang statement lang sa bawat pagkakataon ang puwedeng i-undo.",

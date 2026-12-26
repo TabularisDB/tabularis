@@ -3939,7 +3939,7 @@
       "rowsRestored": "已還原的資料列數",
       "reasons": {
         "disabled": "MCP 設定中已關閉儲存資料列的功能。",
-        "unsupportedDriver": "僅 PostgreSQL 連線支援復原。",
+        "unsupportedDriver": "此連線的驅動程式不支援復原。",
         "ddl": "資料庫結構的變更無法復原。",
         "unsupportedStatement": "僅支援針對單一資料表的一個 UPDATE 或 DELETE，且不含子查詢或非內建函式。",
         "multipleStatements": "一次只能復原一個陳述式。",

@@ -456,6 +456,11 @@
           "default": false,
           "description": "Supports the editor's Manual commit mode. Requires session-aware execute_query and execute_query_batch that honour manual_commit, plus commit_session, rollback_session and get_session_state. Without it the editor stays in auto-commit and the host refuses Manual commit runs. See \"Manual Commit\" in PLUGIN_GUIDE.md."
         },
+        "write_undo": {
+          "type": "boolean",
+          "default": false,
+          "description": "Lets the user undo an approved MCP UPDATE or DELETE. The host reads the affected rows in the same Manual commit transaction, using PostgreSQL's catalog and xmin. Requires manual_commit and sql_dialect \"postgres\". See \"Undo for MCP Writes\" in PLUGIN_GUIDE.md."
+        },
         "table_copy": {
           "type": "boolean",
           "default": false,

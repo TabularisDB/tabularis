@@ -102,6 +102,7 @@ where
     manifest.id = DRIVER.to_string();
     manifest.capabilities.sql_dialect = Some(SqlDialect::Postgres);
     manifest.capabilities.manual_commit = true;
+    manifest.capabilities.write_undo = true;
     let driver = test_driver_with_manifest(manifest, move |rpc| {
         let step = step(&rpc.method, &rpc.params);
         let nth = {
@@ -210,12 +211,13 @@ async fn a_write_that_cannot_be_captured_runs_as_before() {
         assert_eq!(steps(&log), ["plain"]);
     }
 
-    // No Manual commit, and another database with the same dialect.
-    for (id, manual_commit) in [(DRIVER, false), ("acme-pg", true)] {
+    // No Manual commit, and no `write_undo`, whatever the plugin's id is.
+    for (manual_commit, write_undo) in [(false, true), (true, false)] {
         let mut manifest = test_manifest();
-        manifest.id = id.to_string();
+        manifest.id = DRIVER.to_string();
         manifest.capabilities.sql_dialect = Some(SqlDialect::Postgres);
         manifest.capabilities.manual_commit = manual_commit;
+        manifest.capabilities.write_undo = write_undo;
         let driver = test_driver_with_manifest(manifest, |rpc| {
             assert_eq!(step(&rpc.method, &rpc.params), "plain");
             Ok(default_answer("plain"))

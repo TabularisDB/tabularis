@@ -3884,7 +3884,7 @@
       "rowsRestored": "복원된 행",
       "reasons": {
         "disabled": "MCP 설정에서 행 저장이 꺼져 있었습니다.",
-        "unsupportedDriver": "실행 취소는 PostgreSQL 연결에서만 됩니다.",
+        "unsupportedDriver": "이 연결의 드라이버는 실행 취소를 지원하지 않습니다.",
         "ddl": "데이터베이스 구조 변경은 실행 취소할 수 없습니다.",
         "unsupportedStatement": "하위 쿼리나 내장되지 않은 함수가 없는, 한 테이블에 대한 단일 UPDATE 또는 DELETE만 지원합니다.",
         "multipleStatements": "실행 취소는 한 번에 한 문에만 됩니다.",

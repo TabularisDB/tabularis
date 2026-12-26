@@ -3973,7 +3973,7 @@
       "rowsRestored": "Baris dipulihkan",
       "reasons": {
         "disabled": "Penyimpanan baris dimatikan di pengaturan MCP.",
-        "unsupportedDriver": "Pengurungan hanya berfungsi pada koneksi PostgreSQL.",
+        "unsupportedDriver": "Driver koneksi ini tidak mendukung pengurungan.",
         "ddl": "Perubahan struktur basis data tidak dapat diurungkan.",
         "unsupportedStatement": "Hanya satu UPDATE atau DELETE pada satu tabel yang didukung, tanpa subkueri atau fungsi yang bukan bawaan.",
         "multipleStatements": "Pengurungan hanya berfungsi untuk satu pernyataan.",
