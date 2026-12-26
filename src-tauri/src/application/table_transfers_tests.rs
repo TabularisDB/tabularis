@@ -288,7 +288,7 @@ mod select {
         );
         assert_eq!(
             export_select(&dialect("`", false), None, "t", &columns[..2], &reads[..2]),
-            "SELECT `id`, CASE WHEN `raw` IS NULL THEN NULL ELSE HEX(`raw`) END AS `raw` FROM `t`"
+            "SELECT `id`, CASE WHEN `raw` IS NULL THEN NULL ELSE IFNULL(HEX(`raw`), 'too large') END AS `raw` FROM `t`"
         );
         assert_eq!(
             export_select(&dialect("`", false), None, "t", &columns[5..], &reads[5..]),

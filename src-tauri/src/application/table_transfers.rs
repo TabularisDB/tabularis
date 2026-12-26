@@ -337,10 +337,12 @@ pub(crate) fn export_select_unordered(
                 ),
                 ColumnRead::Text if dialect.postgres => format!("{name}::text AS {name}"),
                 ColumnRead::Text => format!("CAST({name} AS CHAR) AS {name}"),
-                // NULL stays NULL, apart from an empty value.
-                ColumnRead::Hex => {
-                    format!("CASE WHEN {name} IS NULL THEN NULL ELSE HEX({name}) END AS {name}")
-                }
+                // NULL stays NULL, apart from an empty value. See
+                // [`check_hex_reads`] for the marker.
+                ColumnRead::Hex => format!(
+                    "CASE WHEN {name} IS NULL THEN NULL \
+                     ELSE IFNULL(HEX({name}), '{HEX_TOO_LARGE}') END AS {name}"
+                ),
             }
         })
         .collect::<Vec<_>>();
@@ -350,6 +352,29 @@ pub(crate) fn export_select_unordered(
         selected.join(", ")
     };
     format!("SELECT {list} FROM {}", dialect.table_ref(schema, table))
+}
+
+/// Stands for a value whose `HEX()` is longer than the server's
+/// `max_allowed_packet`, which MariaDB returns as NULL.
+const HEX_TOO_LARGE: &str = "too large";
+
+/// Fails the export instead of writing such a value as something else.
+pub(crate) fn check_hex_reads(
+    table: &str,
+    cells: &[SqlCell],
+    reads: &[ColumnRead],
+) -> Result<(), String> {
+    let too_large = cells
+        .iter()
+        .zip(reads)
+        .any(|(cell, read)| *read == ColumnRead::Hex && cell.value.as_str() == Some(HEX_TOO_LARGE));
+    if too_large {
+        return Err(format!(
+            "A binary value in table \"{table}\" is too large to export. Raise \
+             max_allowed_packet on the server to more than twice the value's size."
+        ));
+    }
+    Ok(())
 }
 
 /// One exported row as SQL values, following how each column was read.
@@ -790,6 +815,7 @@ async fn write_table_export(
                     if writer.columns.is_empty() {
                         writer.columns = names.to_vec();
                     }
+                    check_hex_reads(table, &cells, &reads)?;
                     writer.push(render_row(cells, &reads, &dialect))?;
                     progress.tick();
                     Ok(())
