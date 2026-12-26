@@ -41,7 +41,7 @@ pub(crate) fn recovery() -> Recovery {
 }
 
 fn file(dir: &Path, event_id: &str, state: &str) -> PathBuf {
-    folder(dir).join(format!("{event_id}.{state}"))
+    folder(dir).unwrap().join(format!("{event_id}.{state}"))
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn only_the_owner_can_read_recovery_files() {
     let tmp = TempDir::new().unwrap();
     fs::create_dir(tmp.path().join(UNDO_DIR)).unwrap();
     save_in(tmp.path(), EVENT, &recovery()).unwrap();
-    assert_eq!(mode(&folder(tmp.path())), 0o700);
+    assert_eq!(mode(&folder(tmp.path()).unwrap()), 0o700);
     assert_eq!(mode(&file(tmp.path(), EVENT, AVAILABLE)), 0o600);
     claim_in(tmp.path(), EVENT).unwrap();
     assert_eq!(mode(&file(tmp.path(), EVENT, CLAIMED)), 0o600);
@@ -252,8 +252,8 @@ fn one_history_does_not_remove_the_rows_of_another() {
     let (first, second) = (local.path().join("first"), local.path().join("second"));
     fs::create_dir_all(&first).unwrap();
     fs::create_dir_all(&second).unwrap();
-    assert_ne!(history_id(&first), history_id(&second));
-    assert_eq!(history_id(&first), history_id(&first));
+    assert_ne!(history_id(&first).unwrap(), history_id(&second).unwrap());
+    assert_eq!(history_id(&first).unwrap(), history_id(&first).unwrap());
 }
 
 #[test]
@@ -272,7 +272,10 @@ fn only_the_owner_has_access_to_the_saved_rows() {
     let tmp = tempfile::tempdir().unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     save_in(tmp.path(), &id, &recovery()).unwrap();
-    for path in [folder(tmp.path()), file(tmp.path(), &id, AVAILABLE)] {
+    for path in [
+        folder(tmp.path()).unwrap(),
+        file(tmp.path(), &id, AVAILABLE),
+    ] {
         let listed = std::process::Command::new("icacls")
             .arg(&path)
             .output()
@@ -292,7 +295,7 @@ fn callers_of_a_new_history_agree_on_its_folder() {
     let tmp = TempDir::new().unwrap();
     let ids = std::thread::scope(|scope| {
         let callers: Vec<_> = (0..8)
-            .map(|_| scope.spawn(|| history_id(tmp.path())))
+            .map(|_| scope.spawn(|| history_id(tmp.path()).unwrap()))
             .collect();
         callers
             .into_iter()
@@ -300,5 +303,29 @@ fn callers_of_a_new_history_agree_on_its_folder() {
             .collect::<std::collections::HashSet<_>>()
     });
     assert_eq!(ids.len(), 1, "{ids:?}");
-    assert!(!ids.contains("default"));
+}
+
+#[test]
+fn rows_are_not_saved_elsewhere_while_the_history_id_cannot_be_read() {
+    let tmp = TempDir::new().unwrap();
+    fs::create_dir(tmp.path().join(HISTORY_FILENAME)).unwrap();
+    let error = save_in(tmp.path(), EVENT, &recovery()).unwrap_err();
+    assert!(error.contains("activity history id"), "{error}");
+    assert!(clear_in(tmp.path()).is_err());
+    assert!(!tmp.path().join(UNDO_DIR).exists());
+}
+
+#[test]
+fn a_read_only_history_id_keeps_its_folder() {
+    let tmp = TempDir::new().unwrap();
+    let id = history_id(tmp.path()).unwrap();
+    let marker = tmp.path().join(HISTORY_FILENAME);
+    let mut permissions = fs::metadata(&marker).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&marker, permissions.clone()).unwrap();
+    assert_eq!(history_id(tmp.path()).unwrap(), id);
+    // Windows can't remove a read-only file with the temporary directory.
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&marker, permissions).unwrap();
 }

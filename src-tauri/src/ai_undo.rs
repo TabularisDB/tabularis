@@ -293,19 +293,33 @@ impl Recovery {
 
 /// Each activity history has its own folder, so clearing or rotating one can't
 /// remove the rows of another, although all of them stay on this computer.
-fn folder(log_dir: &Path) -> PathBuf {
-    crate::storage_location::local_dir_for(log_dir)
+fn folder(log_dir: &Path) -> Result<PathBuf, String> {
+    Ok(crate::storage_location::local_dir_for(log_dir)
         .join(UNDO_DIR)
-        .join(history_id(log_dir))
+        .join(history_id(log_dir)?))
 }
 
-/// Kept beside the log, so that it moves with it.
-fn history_id(log_dir: &Path) -> String {
-    stored_history_id(&log_dir.join(HISTORY_FILENAME)).unwrap_or_else(|_| "default".to_string())
+/// Kept beside the log, so that it moves with it. No other folder stands in
+/// when it can't be read: rows saved there would be lost once it can.
+fn history_id(log_dir: &Path) -> Result<String, String> {
+    fs::create_dir_all(log_dir)
+        .and_then(|()| stored_history_id(&log_dir.join(HISTORY_FILENAME)))
+        .map_err(|error| format!("Could not read the activity history id: {error}"))
 }
 
 /// Reads the id, or writes one, under a lock: nobody sees a half-written one.
 fn stored_history_id(marker: &Path) -> std::io::Result<String> {
+    // Reading an id that is already there needs no write access.
+    match fs::File::open(marker) {
+        Ok(mut file) => {
+            fs2::FileExt::lock_shared(&file)?;
+            if let Some(id) = read_history_id(&mut file)? {
+                return Ok(id);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
     let mut file = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -313,10 +327,9 @@ fn stored_history_id(marker: &Path) -> std::io::Result<String> {
         .truncate(false)
         .open(marker)?;
     fs2::FileExt::lock_exclusive(&file)?;
-    let mut stored = Vec::new();
-    file.read_to_end(&mut stored)?;
-    if let Ok(id) = uuid::Uuid::parse_str(String::from_utf8_lossy(&stored).trim()) {
-        return Ok(id.to_string());
+    // Another caller may have written it in the meantime.
+    if let Some(id) = read_history_id(&mut file)? {
+        return Ok(id);
     }
     let id = uuid::Uuid::new_v4().to_string();
     file.set_len(0)?;
@@ -325,11 +338,18 @@ fn stored_history_id(marker: &Path) -> std::io::Result<String> {
     Ok(id)
 }
 
+fn read_history_id(file: &mut fs::File) -> std::io::Result<Option<String>> {
+    let mut stored = Vec::new();
+    file.read_to_end(&mut stored)?;
+    let id = uuid::Uuid::parse_str(String::from_utf8_lossy(&stored).trim());
+    Ok(id.ok().map(|id| id.to_string()))
+}
+
 /// The path of an event's file. Event ids reach this from the UI, so only a
 /// UUID becomes part of a path.
-fn path_in(dir: &Path, event_id: &str, state: &str) -> Option<PathBuf> {
+fn path_in(folder: &Path, event_id: &str, state: &str) -> Option<PathBuf> {
     let id = uuid::Uuid::parse_str(event_id).ok()?;
-    Some(folder(dir).join(format!("{id}.{state}")))
+    Some(folder.join(format!("{id}.{state}")))
 }
 
 fn ensure_private_dir(dir: &Path) -> Result<(), String> {
@@ -384,9 +404,9 @@ fn save_capped_in(
     recovery: &Recovery,
     max_total: u64,
 ) -> Result<(), String> {
-    let path = path_in(dir, event_id, AVAILABLE).ok_or("Invalid event id")?;
+    let undo_dir = folder(dir)?;
+    let path = path_in(&undo_dir, event_id, AVAILABLE).ok_or("Invalid event id")?;
     let content = serde_json::to_vec(recovery).map_err(|e| e.to_string())?;
-    let undo_dir = folder(dir);
     fs::create_dir_all(&undo_dir).map_err(|e| e.to_string())?;
     // Held until the file is in place, or two saves could both take the last room,
     // or one could write while the other is still changing the folder's access.
@@ -457,7 +477,9 @@ fn make_room(undo_dir: &Path, needed: u64, max_total: u64) -> Result<(), String>
 
 /// Why the write of an event cannot be undone now; `None` when it can.
 pub fn blocked_in(dir: &Path, event_id: &str) -> Option<NoUndo> {
-    let exists = |state| path_in(dir, event_id, state).is_some_and(|path| path.exists());
+    // An unreadable history id blocks nothing here: reading the rows reports it.
+    let folder = folder(dir).ok()?;
+    let exists = |state| path_in(&folder, event_id, state).is_some_and(|path| path.exists());
     if exists(UNDONE) {
         Some(NoUndo::Undone)
     } else if exists(CLAIMED) {
@@ -491,7 +513,7 @@ fn load(path: &Path) -> Result<Recovery, String> {
 
 /// Reads the recovery data without claiming it.
 pub fn read_in(dir: &Path, event_id: &str) -> Result<Recovery, String> {
-    load(&path_in(dir, event_id, AVAILABLE).ok_or("Invalid event id")?)
+    load(&path_in(&folder(dir)?, event_id, AVAILABLE).ok_or("Invalid event id")?)
 }
 
 /// Takes the event's data for one undo. `Err` holds the state another caller
@@ -499,9 +521,10 @@ pub fn read_in(dir: &Path, event_id: &str) -> Result<Recovery, String> {
 pub fn claim_in(dir: &Path, event_id: &str) -> Result<(), NoUndo> {
     let rename = || {
         // Windows lets several renames of one file succeed at the same time.
-        let _lock = lock_folder(&folder(dir)).ok()?;
-        let from = path_in(dir, event_id, AVAILABLE)?;
-        let to = path_in(dir, event_id, CLAIMED)?;
+        let folder = folder(dir).ok()?;
+        let _lock = lock_folder(&folder).ok()?;
+        let from = path_in(&folder, event_id, AVAILABLE)?;
+        let to = path_in(&folder, event_id, CLAIMED)?;
         fs::rename(from, to).ok()
     };
     rename().ok_or_else(|| blocked_in(dir, event_id).unwrap_or(NoUndo::Expired))
@@ -509,23 +532,28 @@ pub fn claim_in(dir: &Path, event_id: &str) -> Result<(), NoUndo> {
 
 /// Offers the undo again after one that certainly changed nothing.
 pub fn release_in(dir: &Path, event_id: &str) -> Result<(), String> {
-    let from = path_in(dir, event_id, CLAIMED).ok_or("Invalid event id")?;
-    let to = path_in(dir, event_id, AVAILABLE).ok_or("Invalid event id")?;
+    let folder = folder(dir)?;
+    let from = path_in(&folder, event_id, CLAIMED).ok_or("Invalid event id")?;
+    let to = path_in(&folder, event_id, AVAILABLE).ok_or("Invalid event id")?;
     fs::rename(from, to).map_err(|e| e.to_string())
 }
 
 /// Marks the write as undone and drops the saved rows.
 pub fn finish_in(dir: &Path, event_id: &str) -> Result<(), String> {
-    let from = path_in(dir, event_id, CLAIMED).ok_or("Invalid event id")?;
-    let to = path_in(dir, event_id, UNDONE).ok_or("Invalid event id")?;
+    let folder = folder(dir)?;
+    let from = path_in(&folder, event_id, CLAIMED).ok_or("Invalid event id")?;
+    let to = path_in(&folder, event_id, UNDONE).ok_or("Invalid event id")?;
     fs::rename(from, &to).map_err(|e| e.to_string())?;
     write_private_file(&to, "")
 }
 
 /// Removes the files of events that left the log.
 pub fn remove_in(dir: &Path, event_id: &str) {
+    let Ok(folder) = folder(dir) else {
+        return;
+    };
     for state in [AVAILABLE, CLAIMED, UNDONE, PARTIAL] {
-        if let Some(path) = path_in(dir, event_id, state) {
+        if let Some(path) = path_in(&folder, event_id, state) {
             let _ = fs::remove_file(path);
         }
     }
@@ -541,7 +569,7 @@ fn is_old(metadata: &fs::Metadata) -> bool {
 
 /// Removes old files that belong to none of `known` events.
 pub fn remove_orphans_in(dir: &Path, known: &std::collections::HashSet<String>) {
-    let Ok(entries) = fs::read_dir(folder(dir)) else {
+    let Ok(entries) = folder(dir).and_then(|f| fs::read_dir(f).map_err(|e| e.to_string())) else {
         return;
     };
     for entry in entries.flatten() {
@@ -560,7 +588,7 @@ pub fn remove_orphans_in(dir: &Path, known: &std::collections::HashSet<String>) 
 }
 
 pub fn clear_in(dir: &Path) -> Result<(), String> {
-    let history = folder(dir);
+    let history = folder(dir)?;
     match fs::remove_dir_all(&history) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.to_string()),
         _ => {}
