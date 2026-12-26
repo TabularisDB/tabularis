@@ -8,6 +8,7 @@ import {
     formatDateTime,
     getMonthNames,
     parseDateTime,
+    updateDateTime,
     type DateInputMode,
     type ParsedDateTime,
 } from '@/utils/dateInput';
@@ -199,12 +200,7 @@ export const DateInput = ({
     // Propagate changes upward
     const update = useCallback(
         (partial: Partial<ParsedDateTime>) => {
-            const current = parseDateTime(value);
-            const next = {...current, ...partial};
-            // Clamp day to valid range after month/year change
-            const maxDay = daysInMonth(next.month, next.year);
-            if (next.day > maxDay) next.day = maxDay;
-            onChange(formatDateTime(next, mode));
+            onChange(updateDateTime(value, partial, mode));
         },
         [value, mode, onChange],
     );

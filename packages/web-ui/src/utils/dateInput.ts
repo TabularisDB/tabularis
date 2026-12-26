@@ -137,7 +137,8 @@ function pad2(n: number): string {
  * Formats parsed components back to a SQL-compatible string.
  */
 export function formatDateTime(dt: ParsedDateTime, mode: DateInputMode): string {
-    const datePart = `${dt.year}-${pad2(dt.month)}-${pad2(dt.day)}`;
+    // Four digits, so a year typed digit by digit still parses on the next render.
+    const datePart = `${String(dt.year).padStart(4, '0')}-${pad2(dt.month)}-${pad2(dt.day)}`;
     const timePart = `${pad2(dt.hours)}:${pad2(dt.minutes)}:${pad2(dt.seconds)}`;
     if (mode === 'date') return datePart;
     if (mode === 'time') return timePart;
@@ -149,4 +150,29 @@ export function formatDateTime(dt: ParsedDateTime, mode: DateInputMode): string 
  */
 export function daysInMonth(month: number, year: number): number {
     return new Date(year, month, 0).getDate();
+}
+
+// A date and time up to its last field. The lookahead leaves malformed times out.
+const DATETIME_FIELDS = /^\d{4}-\d{2}-\d{2}([T ])\d{2}:\d{2}(?::\d{2})?(?![\d:])/;
+const TIME_FIELDS = /^\d{2}:\d{2}:\d{2}(?![\d:])/;
+
+/**
+ * Changes some components of a date/datetime string and keeps what the
+ * components can't hold: the `T` separator, and the fractional seconds and time
+ * zone after the time. The day is clamped to the resulting month.
+ */
+export function updateDateTime(
+    value: string,
+    changes: Partial<ParsedDateTime>,
+    mode: DateInputMode,
+): string {
+    const next = {...parseDateTime(value), ...changes};
+    // A year below 1000 is still being typed: clamping to it would lose 29 Feb.
+    if (next.year >= 1000) next.day = Math.min(next.day, daysInMonth(next.month, next.year));
+    const formatted = formatDateTime(next, mode);
+    if (mode === 'date') return formatted;
+
+    const fields = value.match(DATETIME_FIELDS) ?? value.match(TIME_FIELDS);
+    if (!fields) return formatted;
+    return formatted.replace(' ', fields[1] ?? ' ') + value.slice(fields[0].length);
 }
