@@ -28,6 +28,7 @@ import {
     clearCellOutputs,
     hasCellOutputs,
     isCellOutputOutdated,
+    outputConnectionId,
 } from '@/utils/notebook';
 import {
     findCellsWithOutdatedInputs,
@@ -64,13 +65,16 @@ import {
     runnableCellBounds,
     type NotebookRunRequest,
 } from '@/utils/notebookExecutionPlan';
-import {
-    resolveNotebookSqlSyntax,
-    resolveQueryVariables,
-    supportsNamedResultReferences,
-    variableOptionsForDriver,
-} from '@/utils/notebookVariables';
+import {extractCellReferences, resolveQueryVariables} from '@/utils/notebookVariables';
 import {checkAliasChange, referenceSuggestions} from '@/utils/notebookAlias';
+import {
+    cellConnectionId,
+    connectionSettings,
+    createConnectionTarget,
+    otherConnectionTarget,
+    wasReadWithOldSettings,
+    withoutOutputFromOtherConnections,
+} from '@/utils/notebookCellConnection';
 import {
     createNewParamDraft,
     resolveParams,
@@ -142,7 +146,9 @@ interface CachedRunInputs {
     schema: string | null | undefined;
     dialectFingerprint: string;
     limit: number;
-    prerequisites: Array<{id: string; result: NotebookCell['result']}>;
+    /** `connectionSettings` of the connection when the cell ran. */
+    settings: string;
+    prerequisites: Array<{id: string; result: NotebookCell['result']; connectionId?: string}>;
 }
 
 // The notebook store keeps results in memory across tab remounts.
@@ -216,24 +222,58 @@ function NotebookContent({
     const layout = useContext(ConnectionLayoutContext);
     const platform = usePlatformCapabilities();
     const {t} = useTranslation();
-    const {activeSchema, activeCapabilities, selectedDatabases, activeDriver} = useDatabase();
-    // Lets notebook parameters skip `@name` inside string literals and comments.
-    const sqlDialect = resolveNotebookSqlSyntax(activeCapabilities, activeDriver);
-    const typedParamsSupported = supportsTypedParams(sqlDialect);
-    const variableOptions = useMemo(
-        () => ({
-            ...variableOptionsForDriver(activeCapabilities ?? activeDriver, activeDriver),
-            dialect: sqlDialect,
-        }),
-        [activeCapabilities, activeDriver, sqlDialect],
-    );
+    const {
+        activeSchema,
+        activeCapabilities,
+        selectedDatabases,
+        activeDriver,
+        connections,
+        connectionDataMap,
+        openConnectionIds,
+    } = useDatabase();
     const isMultiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
     const effectiveSchema = tab.schema || activeSchema || (isMultiDb ? selectedDatabases[0] : null);
-    useSqlAutocompleteRegistration(connectionId, {
-        schema: effectiveSchema,
-        database: tab.database,
-        enabled: isActive,
-    });
+    // The notebook connection is the active one: read it from the active state.
+    const notebookTarget = useMemo(
+        () =>
+            createConnectionTarget({
+                connectionId,
+                driver: activeDriver,
+                capabilities: activeCapabilities,
+                selectedDatabases,
+                fallbackSchema: effectiveSchema,
+            }),
+        [activeCapabilities, activeDriver, connectionId, effectiveSchema, selectedDatabases],
+    );
+    // Notebook-wide SQL reading (outline, aliases, row count checks) uses the
+    // notebook connection. Each cell plans and runs with its own target.
+    const sqlDialect = notebookTarget.syntax;
+    /** Where a SQL cell runs. Never falls back to the notebook connection. */
+    const resolveTarget = useCallback(
+        (cell: NotebookCell) => {
+            const id = cellConnectionId(cell, connectionId);
+            return id === connectionId
+                ? notebookTarget
+                : otherConnectionTarget(id, connections ?? [], connectionDataMap?.[id]);
+        },
+        [connectionDataMap, connectionId, connections, notebookTarget],
+    );
+    // Other open connections a cell can run on, by name.
+    const connectionOptions = useMemo(
+        () =>
+            (openConnectionIds ?? [])
+                .filter((id) => id !== connectionId)
+                .map((id) => ({
+                    id,
+                    name:
+                        connections?.find((connection) => connection.id === id)?.name ??
+                        connectionDataMap?.[id]?.connectionName ??
+                        id,
+                })),
+        [connectionDataMap, connectionId, connections, openConnectionIds],
+    );
+    // Autocomplete follows the connection of the cell that last had focus.
+    const [focusedCellId, setFocusedCellId] = useState<string | null>(null);
     const {settings} = useSettings();
     const {showAlert} = useAlert();
     const {matchesShortcut} = useKeybindings();
@@ -380,6 +420,26 @@ function NotebookContent({
         isActive && compact && (panel === 'outline' || panel === 'params') ? panel : false,
         closePanel,
     );
+    // Everything about a cell's connection that the guards and the prepared SQL
+    // depend on. A saved connection keeps its id when these settings change.
+    const connectionState = useCallback(
+        (cell: NotebookCell) => {
+            const target = resolveTarget(cell);
+            const saved = connections?.find(({id}) => id === target.connectionId);
+            return JSON.stringify([saved?.params, saved?.environment, target.dialectFingerprint]);
+        },
+        [connections, resolveTarget],
+    );
+    // A result is reused only while its connection still reads the same data.
+    const settingsOf = useCallback(
+        (id: string) => connectionSettings(connections?.find((saved) => saved.id === id)?.params),
+        [connections],
+    );
+    // The current connection state, for checks made after an await in a run.
+    const liveConnections = useRef({resolveTarget, connectionState, settingsOf});
+    useEffect(() => {
+        liveConnections.current = {resolveTarget, connectionState, settingsOf};
+    }, [connectionState, resolveTarget, settingsOf]);
     const canUndo = history.past.length > 0;
     const canRedo = history.future.length > 0;
 
@@ -432,6 +492,24 @@ function NotebookContent({
     ) {
         setPendingAction(null);
     }
+    // Typed parameters can be edited when any SQL cell runs on a connection
+    // that supports them. Each cell still checks its own connection on run.
+    const typedParamsSupported =
+        supportsTypedParams(notebookTarget.syntax) ||
+        cells.some(
+            (cell) => cell.type === 'sql' && supportsTypedParams(resolveTarget(cell).syntax),
+        );
+    const focusedCell = cells.find((cell) => cell.id === focusedCellId);
+    const focusedTarget = focusedCell ? resolveTarget(focusedCell) : notebookTarget;
+    const completionTarget = focusedTarget.problem ? notebookTarget : focusedTarget;
+    useSqlAutocompleteRegistration(completionTarget.connectionId, {
+        schema:
+            completionTarget === notebookTarget
+                ? effectiveSchema
+                : focusedCell?.schema || completionTarget.fallbackSchema,
+        database: completionTarget === notebookTarget ? tab.database : null,
+        enabled: isActive,
+    });
     const stopOnError = notebook?.stopOnError ?? false;
     const params = useMemo(() => notebook?.params ?? [], [notebook?.params]);
     const currentParamsSignature = useMemo(() => JSON.stringify(params), [params]);
@@ -446,8 +524,13 @@ function NotebookContent({
     }, [executedParamsByCell, currentParamsSignature]);
     // A parameter can hold a cell reference, so the checks read the SQL that runs.
     const prepareCheckedSql = useCallback(
-        (sql: string) => (params.length ? resolveParams(sql, params, sqlDialect).sql : sql),
-        [params, sqlDialect],
+        (sql: string, cell: NotebookCell) =>
+            params.length ? resolveParams(sql, params, resolveTarget(cell).syntax).sql : sql,
+        [params, resolveTarget],
+    );
+    const cellSyntaxOf = useCallback(
+        (cell: NotebookCell) => resolveTarget(cell).syntax,
+        [resolveTarget],
     );
     // Only a row count check needs to know that a referenced cell changed since
     // the cell ran, so notebooks without checks skip the walk.
@@ -462,9 +545,10 @@ function NotebookContent({
         const builtFromOtherInputs = (cell: NotebookCell): boolean => {
             const ran = cell.result && cachedRunInputs.get(cell.result);
             if (!ran) return false;
-            if (ran.sql !== prepareCheckedSql(cell.content.trim())) return true;
+            if (ran.sql !== prepareCheckedSql(cell.content.trim(), cell)) return true;
+            if (ran.settings !== settingsOf(ran.connectionId)) return true;
             // `{{cell_N}}` binds by position, so the order counts: swapped inputs differ.
-            const ids = referencedCellIds(all, all.indexOf(cell), sqlDialect, prepareCheckedSql);
+            const ids = referencedCellIds(all, all.indexOf(cell), cellSyntaxOf, prepareCheckedSql);
             return (
                 ids.length !== ran.prerequisites.length ||
                 ran.prerequisites.some(
@@ -477,20 +561,31 @@ function NotebookContent({
         // A reference never reads a disabled cell's output, so it is not a current input.
         const ownOutdated = (cell: NotebookCell) =>
             !!cell.isDisabled ||
-            isCellOutputOutdated(cell, outdatedCellIds.has(cell.id)) ||
+            isCellOutputOutdated(
+                cell,
+                outdatedCellIds.has(cell.id),
+                resolveTarget(cell).connectionId,
+            ) ||
             builtFromOtherInputs(cell);
         const upstream = findCellsWithOutdatedInputs(
             all,
             checked,
             ownOutdated,
-            sqlDialect,
+            cellSyntaxOf,
             prepareCheckedSql,
         );
         const rebound = all
             .filter((cell) => cell.rowCountCheck && builtFromOtherInputs(cell))
             .map((cell) => cell.id);
         return new Set([...outdatedCellIds, ...upstream, ...rebound]);
-    }, [notebookCells, outdatedCellIds, sqlDialect, prepareCheckedSql]);
+    }, [
+        notebookCells,
+        outdatedCellIds,
+        cellSyntaxOf,
+        prepareCheckedSql,
+        resolveTarget,
+        settingsOf,
+    ]);
     const inputPartialCellIds = useMemo(() => {
         const all = notebookCells ?? [];
         const checked = all.filter((cell) => cell.rowCountCheck).map((cell) => cell.id);
@@ -499,10 +594,10 @@ function NotebookContent({
             all,
             checked,
             (cell) => isPartialResult(cell.result),
-            sqlDialect,
+            cellSyntaxOf,
             prepareCheckedSql,
         );
-    }, [notebookCells, sqlDialect, prepareCheckedSql]);
+    }, [notebookCells, cellSyntaxOf, prepareCheckedSql]);
 
     const updateNotebook = useCallback(
         (
@@ -656,6 +751,21 @@ function NotebookContent({
         [t],
     );
 
+    /** Why a cell cannot run on its own connection. */
+    const describeConnectionProblem = useCallback(
+        (cell: NotebookCell) => {
+            const id = cellConnectionId(cell, connectionId);
+            const name = connections?.find((connection) => connection.id === id)?.name;
+            return name
+                ? t('editor.notebook.execution.connectionClosed', {
+                      name,
+                      interpolation: {escapeValue: false},
+                  })
+                : t('editor.notebook.execution.connectionMissing');
+        },
+        [connectionId, connections, t],
+    );
+
     const runPlan = useCallback(
         async (request: NotebookRunRequest) => {
             if (!notebookId || actionPending || hasNotebookConfirmation()) return;
@@ -680,40 +790,27 @@ function NotebookContent({
                 const requestedLimit = Math.floor(settings.resultPageSize);
                 const limit =
                     Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 100;
-                const {identifierQuote, escapeBackslashes, backslashLiterals, booleanLiterals} =
-                    variableOptions;
-                const dialectFingerprint = JSON.stringify([
-                    sqlDialect.dialect,
-                    sqlDialect.options,
-                    identifierQuote,
-                    escapeBackslashes,
-                    backslashLiterals,
-                    booleanLiterals,
-                ]);
                 const planned = buildNotebookExecutionPlan({
                     cells: state.cells,
                     request,
-                    fallbackSchema: effectiveSchema,
-                    connectionId,
-                    schemaIsDatabase: isMultiDb,
-                    syntax: sqlDialect,
-                    namedReferences: supportsNamedResultReferences(
-                        activeCapabilities ?? activeDriver,
-                    ),
-                    prepare: (sql) =>
+                    targetFor: resolveTarget,
+                    prepare: (sql, cell) =>
                         runParams.length
-                            ? resolveParams(sql, runParams, sqlDialect)
+                            ? resolveParams(sql, runParams, resolveTarget(cell).syntax)
                             : {sql, errors: []},
                     canReuse: (node, snapshot) => {
                         const prior = node.cell.result && cachedRunInputs.get(node.cell.result);
                         if (!prior) return false;
+                        const target = resolveTarget(node.cell);
                         return (
+                            !target.problem &&
                             node.cell.id === prior.cellId &&
                             node.cell.content === prior.sourceSql &&
-                            connectionId === prior.connectionId &&
+                            node.connectionId === prior.connectionId &&
+                            settingsOf(prior.connectionId) === prior.settings &&
                             node.schema === prior.schema &&
                             node.sql === prior.sql &&
-                            dialectFingerprint === prior.dialectFingerprint &&
+                            target.dialectFingerprint === prior.dialectFingerprint &&
                             limit === prior.limit &&
                             node.prerequisites.length === prior.prerequisites.length &&
                             node.prerequisites.every(
@@ -787,17 +884,29 @@ function NotebookContent({
                     onAbort = () => resolve(false);
                     signal.addEventListener('abort', onAbort, {once: true});
                 });
+                // Reads the settings as they are now, not as they were when the run started.
+                const isResultCurrent = (result: QueryResult) =>
+                    !wasReadWithOldSettings(
+                        result,
+                        (read) => cachedRunInputs.get(read),
+                        liveConnections.current.settingsOf,
+                    );
                 const result = await executeNotebookPlan(plan, {
                     stopOnError: state.stopOnError ?? false,
                     readCells,
-                    dialect: sqlDialect,
-                    prepare: (sql) =>
-                        runParams.length ? resolveParams(sql, runParams, sqlDialect).sql : sql,
+                    dialect: (cell) => resolveTarget(cell).syntax,
+                    prepare: (sql, cell) =>
+                        runParams.length
+                            ? resolveParams(sql, runParams, resolveTarget(cell).syntax).sql
+                            : sql,
                     paramsUnchanged: () =>
                         JSON.stringify(readNotebook()?.params ?? []) === paramSignature,
+                    isResultCurrent,
                     execute: async (node, inputs, checkBeforeSend): Promise<CellRunOutcome> => {
                         const {cell, sql, schema} = node;
                         const {id} = cell;
+                        const target = resolveTarget(cell);
+                        const {connectionId: cellConnection, syntax: cellSyntax} = target;
                         const failBeforeSend = (
                             error: string,
                             keepOutput = false,
@@ -810,12 +919,16 @@ function NotebookContent({
                         };
                         patchRuntime(id, () => ({isLoading: true}));
                         try {
+                            if (target.problem)
+                                return failBeforeSend(describeConnectionProblem(cell));
                             if (node.paramErrors.length)
                                 return failBeforeSend(describeParamErrors(node.paramErrors));
+                            // A result is written into the SQL as literal rows, in
+                            // the dialect of this cell's connection, wherever it ran.
                             const resolved = resolveQueryVariables(
                                 sql,
                                 inputs,
-                                variableOptions,
+                                target.variableOptions,
                                 node.references,
                             );
                             if (resolved.unresolvedRefs.length) {
@@ -833,7 +946,7 @@ function NotebookContent({
                             // Judge the SQL actually sent, independently of opt-in and batching.
                             const canAutoRetryOnAmbiguousOutcome = isEffectFreeNotebookQuery(
                                 resolved.sql,
-                                sqlDialect,
+                                cellSyntax,
                             );
                             const hasUnconfirmedWrite = () =>
                                 !canAutoRetryOnAmbiguousOutcome &&
@@ -847,7 +960,7 @@ function NotebookContent({
                             if (hasUnconfirmedWrite()) return failUnconfirmed();
 
                             const allowed = await Promise.race([
-                                guardQueryExecution(resolved.sql, signal),
+                                guardQueryExecution(resolved.sql, signal, cellConnection),
                                 unmounted,
                             ]);
                             const changed = checkBeforeSend();
@@ -860,18 +973,35 @@ function NotebookContent({
                                 };
                             }
                             if (hasUnconfirmedWrite()) return failUnconfirmed();
+                            // The connection can close or get other settings while the
+                            // cell waits for the guard or for an earlier cell. The guard
+                            // judged the old settings, so check again before sending.
+                            const live = liveConnections.current;
+                            if (live.resolveTarget(cell).problem)
+                                return failBeforeSend(describeConnectionProblem(cell));
+                            if (live.connectionState(cell) !== connectionState(cell))
+                                return failBeforeSend(
+                                    t('editor.notebook.execution.connectionChanged'),
+                                );
+                            // The SQL already holds the rows of its inputs.
+                            const oldInput = node.prerequisites.find((index) => {
+                                const rows = inputs[index].result;
+                                return rows && !isResultCurrent(rows);
+                            });
+                            if (oldInput !== undefined)
+                                return {kind: 'blocked', prerequisite: oldInput};
 
                             patchRuntime(id, () => ({error: undefined, result: null}));
                             const start = performance.now();
                             const writeFingerprint = canAutoRetryOnAmbiguousOutcome
                                 ? undefined
-                                : JSON.stringify([resolved.sql, connectionId, schema ?? null]);
+                                : JSON.stringify([resolved.sql, cellConnection, schema ?? null]);
                             if (writeFingerprint)
                                 setUnconfirmedNotebookWrite(notebookId, id, writeFingerprint, true);
                             let outcome: Extract<CellRunOutcome, {kind: 'success' | 'failed'}>;
                             try {
                                 const response = await client.call('execute_query', {
-                                    connectionId,
+                                    connectionId: cellConnection,
                                     query: resolved.sql,
                                     limit,
                                     page: 1,
@@ -908,14 +1038,16 @@ function NotebookContent({
                                     cachedRunInputs.set(response, {
                                         cellId: id,
                                         sourceSql: cell.content,
-                                        connectionId,
+                                        connectionId: cellConnection,
+                                        settings: settingsOf(cellConnection),
                                         schema,
                                         sql,
-                                        dialectFingerprint,
+                                        dialectFingerprint: target.dialectFingerprint,
                                         limit,
                                         prerequisites: node.prerequisites.map((index) => ({
                                             id: inputs[index].id,
                                             result: inputs[index].result,
+                                            connectionId: outputConnectionId(inputs[index]),
                                         })),
                                     });
                                 }
@@ -930,6 +1062,7 @@ function NotebookContent({
                                             response,
                                             error,
                                             executionTime,
+                                            cellConnection,
                                         ),
                                     ),
                                 };
@@ -978,25 +1111,22 @@ function NotebookContent({
         },
         [
             client,
-            connectionId,
             actionPending,
-            activeCapabilities,
-            activeDriver,
             activeRunRef,
+            connectionState,
+            describeConnectionProblem,
             describeParamErrors,
-            effectiveSchema,
             guardQueryExecution,
-            isMultiDb,
             notebookId,
             readNotebook,
             readNotebookCells,
+            resolveTarget,
+            settingsOf,
             settings.resultPageSize,
             showAlert,
-            sqlDialect,
             t,
             tab.id,
             updateTab,
-            variableOptions,
         ],
     );
 
@@ -1405,9 +1535,34 @@ function NotebookContent({
     // cell references. A parameter that cannot be sent stops the plan as well.
     const queryPlanProps = (cell: NotebookCell) => {
         if (cell.type !== 'sql' || !cell.isQueryPlanVisible || cell.isDisabled) return {};
-        const resolved = resolveParams(cell.content.trim(), params, sqlDialect);
+        const target = resolveTarget(cell);
+        if (target.problem) return {explainError: describeConnectionProblem(cell)};
+        const resolved = resolveParams(cell.content.trim(), params, target.syntax);
+        // Run refuses a named reference on this connection, so the plan does too.
+        const unsupported =
+            !target.namedReferences &&
+            extractCellReferences(resolved.sql, target.syntax, cells).find((ref) => ref.alias);
+        if (unsupported) {
+            return {
+                explainError: t('editor.notebook.execution.unsupported', {
+                    cell: t('editor.notebook.execution.cell', {number: cells.indexOf(cell) + 1}),
+                    reference: unsupported.match,
+                    interpolation: {escapeValue: false},
+                }),
+            };
+        }
         return {
-            explainQuery: resolveQueryVariables(resolved.sql, cells, variableOptions),
+            // A source with rows from another connection has none for this plan.
+            explainQuery: resolveQueryVariables(
+                resolved.sql,
+                withoutOutputFromOtherConnections(
+                    cells,
+                    (source) => resolveTarget(source).connectionId,
+                    (result) => cachedRunInputs.get(result),
+                    settingsOf,
+                ),
+                target.variableOptions,
+            ),
             explainError:
                 resolved.errors.length > 0 ? describeParamErrors(resolved.errors) : undefined,
         };
@@ -1518,6 +1673,7 @@ function NotebookContent({
             closeRef={compact ? panelClose : undefined}
         />
     );
+    const targets = cells.map(resolveTarget);
 
     // A drop line is shown in gap `pos` unless it'd leave the cell where it is.
     const showLineAt = (pos: number) =>
@@ -1593,6 +1749,7 @@ function NotebookContent({
                     onDismissRunAllResult={() => setRunAllResult(null)}
                     onSwitchToEdit={() => handleViewModeChange('edit')}
                     outdatedCellIds={outdatedCellIds}
+                    connectionIdFor={(cell) => resolveTarget(cell).connectionId}
                 />
             ) : (
                 <>
@@ -1619,7 +1776,7 @@ function NotebookContent({
                         <NotebookDependencies
                             cells={cells}
                             params={params}
-                            dialect={sqlDialect}
+                            dialect={cellSyntaxOf}
                             onRevealCell={revealCell}
                         />
 
@@ -1645,6 +1802,7 @@ function NotebookContent({
                                     if (el) cellRefsMap.current.set(cell.id, el);
                                     else cellRefsMap.current.delete(cell.id);
                                 }}
+                                onFocus={() => setFocusedCellId(cell.id)}
                                 onDragOver={handleDragOver(index)}
                                 onDrop={handleDrop(index)}
                                 className="relative scroll-mt-4"
@@ -1660,7 +1818,7 @@ function NotebookContent({
                                     isInputPartial={inputPartialCellIds.has(cell.id)}
                                     checkedSql={
                                         cell.rowCountCheck
-                                            ? prepareCheckedSql(cell.content.trim())
+                                            ? prepareCheckedSql(cell.content.trim(), cell)
                                             : undefined
                                     }
                                     onUpdate={(partial) => updateCell(cell.id, partial)}
@@ -1700,20 +1858,37 @@ function NotebookContent({
                                             readNotebook()?.params,
                                             cell.id,
                                             alias,
-                                            sqlDialect,
+                                            cellSyntaxOf,
+                                            (other) => !!resolveTarget(other).problem,
                                         );
                                     }}
                                     getReferenceSuggestions={() =>
                                         referenceSuggestions(readNotebookCells(), cell.id)
                                     }
-                                    connectionId={connectionId}
+                                    connectionId={targets[index].connectionId}
                                     {...queryPlanProps(cell)}
-                                    activeSchema={cell.schema || effectiveSchema || undefined}
-                                    selectedDatabases={isMultiDb ? selectedDatabases : undefined}
+                                    activeSchema={
+                                        cell.schema || targets[index].fallbackSchema || undefined
+                                    }
+                                    selectedDatabases={
+                                        targets[index].schemaIsDatabase
+                                            ? targets[index].selectedDatabases
+                                            : undefined
+                                    }
                                     onSchemaChange={
-                                        isMultiDb
+                                        targets[index].schemaIsDatabase
                                             ? (schema) => updateCell(cell.id, {schema})
                                             : undefined
+                                    }
+                                    connectionOptions={connectionOptions}
+                                    connectionProblem={targets[index].problem}
+                                    notebookConnectionId={connectionId}
+                                    onConnectionChange={(id) =>
+                                        // A database name belongs to the old connection.
+                                        updateCell(cell.id, {
+                                            connectionId: id || undefined,
+                                            schema: undefined,
+                                        })
                                     }
                                     isDragging={dragIndex === index}
                                     compactControls={compact || coarse}

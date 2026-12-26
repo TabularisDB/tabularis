@@ -88,6 +88,46 @@ describe('notebookAlias', () => {
         });
     });
 
+    it('reads each cell in the dialect of its own connection', () => {
+        // `#` starts a comment in MySQL and is an operator in PostgreSQL.
+        const content = 'SELECT 1 # 2 FROM {{sales}}';
+        const cells = [
+            makeCell({id: 'a', alias: 'sales'}),
+            makeCell({id: 'mysql', content}),
+            makeCell({id: 'postgres', content}),
+        ];
+        const params: NotebookParam[] = [{name: 'src', value: '1 # {{sales}}'}];
+        const dialect = (cell: NotebookCell) => (cell.id === 'postgres' ? 'postgres' : 'mysql');
+        expect(findAliasUsages(cells, params, 'sales', dialect)).toEqual({
+            cellIndices: [2],
+            params: ['src'],
+        });
+        expect(findAliasUsages(cells, params, 'sales', 'mysql')).toEqual({
+            cellIndices: [],
+            params: [],
+        });
+    });
+
+    it('counts a reference that any supported dialect reads while the dialect is unknown', () => {
+        const cells = [
+            makeCell({id: 'a', alias: 'sales'}),
+            makeCell({id: 'closed', content: 'SELECT 1 # 2 FROM {{sales}}'}),
+            makeCell({id: 'open', content: 'SELECT 1 # 2 FROM {{sales}}'}),
+            makeCell({id: 'closed-text', content: "SELECT '{{sales}}' -- {{sales}}"}),
+        ];
+        const isUnavailable = (cell: NotebookCell) => cell.id.startsWith('closed');
+        expect(findAliasUsages(cells, [], 'sales', 'mysql', isUnavailable)).toEqual({
+            cellIndices: [1],
+            params: [],
+        });
+        const params: NotebookParam[] = [{name: 'src', value: '1 # {{sales}}'}];
+        const used = [cells[0], makeCell({id: 'closed', content: 'SELECT @src'})];
+        expect(findAliasUsages(used, params, 'sales', 'mysql', isUnavailable)).toEqual({
+            cellIndices: [1],
+            params: ['src'],
+        });
+    });
+
     describe('alias usage built from a parameter', () => {
         const cells = [
             makeCell({id: 'a', alias: 'sales'}),

@@ -2837,6 +2837,12 @@
       "runAll": "Chạy tất cả",
       "runAllTooltip": "Chạy tất cả ô SQL đang bật theo thứ tự phụ thuộc",
       "runCell": "Chạy ô",
+      "connection": {
+        "label": "Kết nối của ô",
+        "notebook": "Kết nối của notebook",
+        "closed": "{{name}} (chưa mở)",
+        "missing": "Kết nối không tồn tại"
+      },
       "execution": {
         "runAffected": "Chạy các ô bị ảnh hưởng",
         "runAbove": "Chạy các ô phía trên (không gồm ô này)",
@@ -2855,6 +2861,9 @@
         "unsupported": "{{cell}}: Không thể dùng {{reference}}: trình điều khiển của kết nối này không khai báo phương ngữ SQL, nên không thể thêm kết quả của ô vào truy vấn.",
         "outsideRange": "{{cell}} cần {{prerequisite}}, nhưng ô đó nằm ngoài các ô đang chạy và chưa có kết quả mới. Hãy chạy {{prerequisite}} trước hoặc dùng Chạy tất cả.",
         "guardDenied": "Truy vấn không được chấp thuận.",
+        "connectionMissing": "Kết nối của ô này không còn tồn tại. Hãy chọn kết nối khác cho ô.",
+        "connectionClosed": "Mở kết nối {{name}} để chạy ô này.",
+        "connectionChanged": "Kết nối của ô này đã thay đổi trong khi chạy. Hãy chạy lại ô.",
         "unconfirmedWrite": "Không thể xác nhận kết quả ghi. Hãy kiểm tra cơ sở dữ liệu trước khi chạy lại ô này.",
         "blockedBy": "bị chặn bởi",
         "changed": "đã bị bỏ qua vì được sửa, tắt hoặc xóa."
@@ -3091,6 +3100,7 @@
           "renameCell": "Đã đổi tên ô {{n}}",
           "aliasCell": "Đã đổi bí danh (ô {{n}})",
           "schemaCell": "Đã đổi cơ sở dữ liệu (ô {{n}})",
+          "connectionCell": "Đã đổi kết nối (ô {{n}})",
           "chartCell": "Đã đổi biểu đồ (ô {{n}})",
           "kpiCell": "Đã thay đổi KPI (ô {{n}})",
           "rowCountCheckCell": "Đã đổi kiểm tra số hàng (ô {{n}})",

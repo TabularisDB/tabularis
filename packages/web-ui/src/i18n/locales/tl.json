@@ -2827,6 +2827,12 @@
       "runAll": "Patakbuhin Lahat",
       "runAllTooltip": "Patakbuhin ang lahat ng naka-enable na SQL cell ayon sa pagkakasunod-sunod ng mga dependency",
       "runCell": "Patakbuhin ang Cell",
+      "connection": {
+        "label": "Koneksyon ng cell",
+        "notebook": "Koneksyon ng notebook",
+        "closed": "{{name}} (hindi bukas)",
+        "missing": "Nawawalang koneksyon"
+      },
       "execution": {
         "runAffected": "Patakbuhin ang mga apektadong cell",
         "runAbove": "Patakbuhin ang mga cell sa itaas (hindi kasama ang cell na ito)",
@@ -2845,6 +2851,9 @@
         "unsupported": "{{cell}}: Hindi magagamit ang {{reference}}: hindi nagdedeklara ng SQL dialect ang driver ng koneksyong ito, kaya hindi maidaragdag sa query nito ang resulta ng cell.",
         "outsideRange": "Kailangan ng {{cell}} ang {{prerequisite}}, na nasa labas ng mga cell na pinapatakbo at walang kasalukuyang resulta. Patakbuhin muna ang {{prerequisite}}, o gamitin ang Patakbuhin Lahat.",
         "guardDenied": "Hindi inaprubahan ang query.",
+        "connectionMissing": "Wala na ang koneksyon ng cell na ito. Pumili ng ibang koneksyon para sa cell.",
+        "connectionClosed": "Buksan ang koneksyon na {{name}} para patakbuhin ang cell na ito.",
+        "connectionChanged": "Nagbago ang koneksyon ng cell na ito habang tumatakbo. Patakbuhin muli ang cell.",
         "unconfirmedWrite": "Hindi nakumpirma ang resulta ng pagsusulat. Suriin ang database bago muling patakbuhin ang cell na ito.",
         "blockedBy": "ay naharang dahil sa",
         "changed": "ay nilaktawan dahil inedit, na-disable, o inalis ito."
@@ -3081,6 +3090,7 @@
           "renameCell": "Pinalitan ang pangalan ng cell {{n}}",
           "aliasCell": "Binago ang alias (cell {{n}})",
           "schemaCell": "Binago ang database (cell {{n}})",
+          "connectionCell": "Binago ang koneksyon (cell {{n}})",
           "chartCell": "Binago ang chart (cell {{n}})",
           "kpiCell": "Binago ang KPI (cell {{n}})",
           "rowCountCheckCell": "Binago ang pagsusuri ng bilang ng row (cell {{n}})",

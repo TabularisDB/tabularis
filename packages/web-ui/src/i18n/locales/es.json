@@ -2951,6 +2951,12 @@
       "runAll": "Ejecutar Todo",
       "runAllTooltip": "Ejecutar todas las celdas SQL activadas en orden de dependencia",
       "runCell": "Ejecutar Celda",
+      "connection": {
+        "label": "Conexión de la celda",
+        "notebook": "Conexión del notebook",
+        "closed": "{{name}} (no abierta)",
+        "missing": "Conexión inexistente"
+      },
       "execution": {
         "runAffected": "Ejecutar celdas afectadas",
         "runAbove": "Ejecutar celdas de arriba (sin esta celda)",
@@ -2969,6 +2975,9 @@
         "unsupported": "{{cell}}: {{reference}} no se puede usar: el controlador de esta conexión no declara un dialecto SQL, así que no se puede añadir el resultado de una celda a su consulta.",
         "outsideRange": "{{cell}} necesita {{prerequisite}}, que está fuera de las celdas que se ejecutan y no tiene un resultado actual. Ejecuta primero {{prerequisite}} o usa Ejecutar Todo.",
         "guardDenied": "La consulta no se aprobó.",
+        "connectionMissing": "La conexión de esta celda ya no existe. Elige otra conexión para la celda.",
+        "connectionClosed": "Abre la conexión {{name}} para ejecutar esta celda.",
+        "connectionChanged": "La conexión de esta celda cambió durante la ejecución. Ejecuta la celda de nuevo.",
         "unconfirmedWrite": "No se pudo confirmar el resultado de la escritura. Revisa la base de datos antes de volver a ejecutar esta celda.",
         "blockedBy": "se bloqueó por",
         "changed": "se omitió porque se editó, desactivó o eliminó."
@@ -3206,6 +3215,7 @@
           "renameCell": "Celda {{n}} renombrada",
           "aliasCell": "Alias cambiado (celda {{n}})",
           "schemaCell": "Base de datos cambiada (celda {{n}})",
+          "connectionCell": "Conexión cambiada (celda {{n}})",
           "chartCell": "Gráfico cambiado (celda {{n}})",
           "kpiCell": "KPI cambiado (celda {{n}})",
           "rowCountCheckCell": "Comprobación de filas cambiada (celda {{n}})",

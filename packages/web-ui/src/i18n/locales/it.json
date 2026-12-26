@@ -2869,6 +2869,12 @@
       "runAll": "Esegui Tutto",
       "runAllTooltip": "Esegui tutte le celle SQL attive in ordine di dipendenza",
       "runCell": "Esegui Cella",
+      "connection": {
+        "label": "Connessione della cella",
+        "notebook": "Connessione del notebook",
+        "closed": "{{name}} (non aperta)",
+        "missing": "Connessione mancante"
+      },
       "execution": {
         "runAffected": "Esegui le celle interessate",
         "runAbove": "Esegui le celle sopra (esclusa questa)",
@@ -2887,6 +2893,9 @@
         "unsupported": "{{cell}}: {{reference}} non può essere usato: il driver di questa connessione non dichiara un dialetto SQL, quindi il risultato di una cella non può essere aggiunto alla sua query.",
         "outsideRange": "{{cell}} richiede {{prerequisite}}, che è fuori dalle celle in esecuzione e non ha un risultato aggiornato. Esegui prima {{prerequisite}} oppure usa Esegui Tutto.",
         "guardDenied": "La query non è stata approvata.",
+        "connectionMissing": "La connessione di questa cella non esiste più. Scegli un’altra connessione per la cella.",
+        "connectionClosed": "Apri la connessione {{name}} per eseguire questa cella.",
+        "connectionChanged": "La connessione di questa cella è cambiata durante l’esecuzione. Esegui di nuovo la cella.",
         "unconfirmedWrite": "Impossibile confermare l’esito della scrittura. Controlla il database prima di rieseguire questa cella.",
         "blockedBy": "è stata bloccata da",
         "changed": "è stata saltata perché è stata modificata, disattivata o rimossa."
@@ -3124,6 +3133,7 @@
           "renameCell": "Rinominata cella {{n}}",
           "aliasCell": "Alias modificato (cella {{n}})",
           "schemaCell": "Database cambiato (cella {{n}})",
+          "connectionCell": "Connessione cambiata (cella {{n}})",
           "chartCell": "Grafico cambiato (cella {{n}})",
           "kpiCell": "KPI modificato (cella {{n}})",
           "rowCountCheckCell": "Controllo del numero di righe modificato (cella {{n}})",

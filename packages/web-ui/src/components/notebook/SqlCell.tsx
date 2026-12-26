@@ -103,7 +103,7 @@ export function SqlCell({
                 sql={checkedSql ?? cell.content}
                 onRowCountCheckChange={onRowCountCheckChange}
                 isDisabled={cell.isDisabled}
-                isOutdated={isCellOutputOutdated(cell, isInputOutdated)}
+                isOutdated={isCellOutputOutdated(cell, isInputOutdated, connectionId)}
                 isInputPartial={isInputPartial}
             />
             <SqlCellExplain

@@ -58,7 +58,9 @@ export interface CellDependencies {
 }
 
 /** Turns a cell's SQL into what runs, e.g. with the notebook parameters filled in. */
-export type PrepareSql = (sql: string) => string;
+export type PrepareSql = (sql: string, cell: NotebookCell) => string;
+/** One SQL syntax for every cell, or the syntax of the connection each cell runs on. */
+export type CellDialect = DialectInput | ((cell: NotebookCell) => DialectInput);
 const keepSql: PrepareSql = (sql) => sql;
 
 function identity(cells: NotebookCell[], index: number): CellIdentity {
@@ -74,13 +76,14 @@ function identity(cells: NotebookCell[], index: number): CellIdentity {
 function referencedPositions(
     cells: NotebookCell[],
     index: number,
-    dialect?: DialectInput,
+    dialect?: CellDialect,
     prepare: PrepareSql = keepSql,
 ): Map<number | string, number> {
     const positions = new Map<number | string, number>();
     const cell = cells[index];
     if (cell.type !== 'sql') return positions;
-    for (const ref of extractCellReferences(prepare(cell.content), dialect, cells)) {
+    const syntax = typeof dialect === 'function' ? dialect(cell) : dialect;
+    for (const ref of extractCellReferences(prepare(cell.content, cell), syntax, cells)) {
         const key = ref.cellIndex < 0 && ref.alias !== undefined ? ref.match : ref.cellIndex;
         positions.set(key, (positions.get(key) ?? 0) + 1);
     }
@@ -91,7 +94,7 @@ function referencedPositions(
 function validEdges(
     cells: NotebookCell[],
     index: number,
-    dialect?: DialectInput,
+    dialect?: CellDialect,
     prepare?: PrepareSql,
 ): number[] {
     return [...referencedPositions(cells, index, dialect, prepare).keys()].filter(
@@ -105,7 +108,7 @@ function validEdges(
  * depth-first in reference order. Self-references are reported as invalid
  * targets instead, so they are not treated as cycles here.
  */
-function findCycle(cells: NotebookCell[], start: number, dialect?: DialectInput): number[] | null {
+function findCycle(cells: NotebookCell[], start: number, dialect?: CellDialect): number[] | null {
     const state = new Map<number, 'active' | 'done'>();
     const path: number[] = [];
 
@@ -138,7 +141,7 @@ export function inspectCellDependencies(
     cells: NotebookCell[],
     cellId: string,
     params: NotebookParam[] = [],
-    dialect?: DialectInput,
+    dialect?: CellDialect,
 ): CellDependencies | null {
     const index = cells.findIndex((c) => c.id === cellId);
     if (index === -1 || cells[index].type !== 'sql') return null;
@@ -179,7 +182,10 @@ export function inspectCellDependencies(
 
     const defined = new Set(params.map((p) => p.name));
     const paramCounts = new Map<string, number>();
-    for (const ref of extractParamReferences(cell.content, dialect)) {
+    for (const ref of extractParamReferences(
+        cell.content,
+        typeof dialect === 'function' ? dialect(cell) : dialect,
+    )) {
         paramCounts.set(ref.name, (paramCounts.get(ref.name) ?? 0) + 1);
     }
     const paramDeps = [...paramCounts].map(([name, occurrences]) => ({
@@ -210,7 +216,7 @@ export function inspectCellDependencies(
 export function referencedCellIds(
     cells: NotebookCell[],
     index: number,
-    dialect?: DialectInput,
+    dialect?: CellDialect,
     prepare?: PrepareSql,
 ): string[] {
     return validEdges(cells, index, dialect, prepare).map((input) => cells[input].id);
@@ -225,7 +231,7 @@ export function findCellsWithPartialInputs(
     cells: NotebookCell[],
     cellIds: Iterable<string>,
     isPartial: (cell: NotebookCell) => boolean,
-    dialect?: DialectInput,
+    dialect?: CellDialect,
     /** A reference can come from a parameter, so edges are read from the SQL that runs. */
     prepare?: PrepareSql,
 ): Set<string> {
@@ -259,7 +265,7 @@ export function findCellsWithOutdatedInputs(
     cells: NotebookCell[],
     cellIds: Iterable<string>,
     isOwnOutputOutdated: (cell: NotebookCell) => boolean,
-    dialect?: DialectInput,
+    dialect?: CellDialect,
     /** A reference can come from a parameter, so edges are read from the SQL that runs. */
     prepare?: PrepareSql,
 ): Set<string> {

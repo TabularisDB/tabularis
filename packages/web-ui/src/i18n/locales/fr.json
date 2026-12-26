@@ -2881,6 +2881,12 @@
       "runAll": "Tout exécuter",
       "runAllTooltip": "Exécuter les cellules SQL activées dans l’ordre des dépendances",
       "runCell": "Exécuter la cellule",
+      "connection": {
+        "label": "Connexion de la cellule",
+        "notebook": "Connexion du notebook",
+        "closed": "{{name}} (non ouverte)",
+        "missing": "Connexion introuvable"
+      },
       "execution": {
         "runAffected": "Exécuter les cellules affectées",
         "runAbove": "Exécuter les cellules au-dessus (sans cette cellule)",
@@ -2899,6 +2905,9 @@
         "unsupported": "{{cell}}: {{reference}} ne peut pas être utilisé : le pilote de cette connexion ne déclare pas de dialecte SQL, le résultat d'une cellule ne peut donc pas être ajouté à sa requête.",
         "outsideRange": "{{cell}} a besoin de {{prerequisite}}, qui est hors des cellules exécutées et n'a pas de résultat à jour. Exécutez d'abord {{prerequisite}} ou utilisez Tout exécuter.",
         "guardDenied": "La requête n’a pas été approuvée.",
+        "connectionMissing": "La connexion de cette cellule n’existe plus. Choisissez une autre connexion pour la cellule.",
+        "connectionClosed": "Ouvrez la connexion {{name}} pour exécuter cette cellule.",
+        "connectionChanged": "La connexion de cette cellule a changé pendant l’exécution. Exécutez à nouveau la cellule.",
         "unconfirmedWrite": "Le résultat de l’écriture n’a pas pu être confirmé. Vérifiez la base de données avant de relancer cette cellule.",
         "blockedBy": "est bloquée par",
         "changed": "a été ignorée car elle a été modifiée, désactivée ou supprimée."
@@ -3136,6 +3145,7 @@
           "renameCell": "Cellule {{n}} renommée",
           "aliasCell": "Alias modifié (cellule {{n}})",
           "schemaCell": "Base de données modifiée (cellule {{n}})",
+          "connectionCell": "Connexion modifiée (cellule {{n}})",
           "chartCell": "Graphique modifié (cellule {{n}})",
           "kpiCell": "KPI modifié (cellule {{n}})",
           "rowCountCheckCell": "Vérification du nombre de lignes modifiée (cellule {{n}})",
