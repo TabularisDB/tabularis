@@ -1168,3 +1168,189 @@ fn test_plugin_dump_has_more_a_short_page_without_pagination_ends_the_fetch() {
 fn test_plugin_dump_has_more_an_empty_page_without_pagination_ends_the_fetch() {
     assert!(!plugin_dump_has_more(None, 0, 1000));
 }
+
+#[tokio::test]
+async fn sqlite_dump_restores_binary_and_other_values_exactly() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(source_dir.path());
+    let source = sqlite_params(source_dir.path());
+    let target = sqlite_params(target_dir.path());
+
+    // The parent row is older than its child but sorts after it by key, so a
+    // dump ordered by primary key would not restore.
+    let pool = get_sqlite_pool(&source).await.unwrap();
+    for sql in [
+        "CREATE TABLE files (id TEXT PRIMARY KEY, parent TEXT REFERENCES files(id), \
+         data BLOB, ratio REAL, big INTEGER)",
+        "INSERT INTO files (id, parent, data, ratio, big) VALUES \
+         ('z', NULL, X'00FF10FE', 0.30000000000000004, 9223372036854775807)",
+        "INSERT INTO files (id, parent, data) VALUES ('a', 'z', zeroblob(20000))",
+        "INSERT INTO files (id, data) VALUES ('empty', X''), ('none', NULL)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+
+    let path = source_dir.path().join("dump.sql");
+    write_dump(
+        &runtime,
+        None,
+        "source",
+        &path,
+        &source,
+        "sqlite",
+        None,
+        &DumpOptions {
+            format: None,
+            structure: true,
+            data: true,
+            tables: None,
+        },
+    )
+    .await
+    .unwrap();
+    execute_import(
+        &runtime, None, &path, "dump.sql", "target", &target, "sqlite", None, false,
+    )
+    .await
+    .unwrap();
+
+    let read = "SELECT quote(id) || ' ' || quote(parent) || ' ' || typeof(data) || ' ' \
+                || quote(data) || ' ' || quote(ratio) || ' ' || quote(big) FROM files ORDER BY id";
+    let mut restored = Vec::new();
+    for params in [&source, &target] {
+        let pool = get_sqlite_pool(params).await.unwrap();
+        let rows = sqlx::query(read).fetch_all(&pool).await.unwrap();
+        restored.push(
+            rows.iter()
+                .map(|row| row.get::<String, _>(0))
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(restored[1], restored[0]);
+}
+
+#[tokio::test]
+async fn sqlite_dump_leaves_generated_columns_out_of_the_insert() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(source_dir.path());
+    let source = sqlite_params(source_dir.path());
+    let target = sqlite_params(target_dir.path());
+
+    let pool = get_sqlite_pool(&source).await.unwrap();
+    for sql in [
+        "CREATE TABLE prices (price INTEGER, total INTEGER GENERATED ALWAYS AS (price * 2) STORED)",
+        "INSERT INTO prices (price) VALUES (21)",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+
+    let path = source_dir.path().join("dump.sql");
+    let options = DumpOptions {
+        format: None,
+        structure: true,
+        data: true,
+        tables: None,
+    };
+    write_dump(
+        &runtime, None, "source", &path, &source, "sqlite", None, &options,
+    )
+    .await
+    .unwrap();
+    execute_import(
+        &runtime, None, &path, "dump.sql", "target", &target, "sqlite", None, false,
+    )
+    .await
+    .unwrap();
+
+    let pool = get_sqlite_pool(&target).await.unwrap();
+    let total: i64 = sqlx::query("SELECT total FROM prices")
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(total, 42);
+}
+
+#[tokio::test]
+async fn sqlite_dump_keeps_table_order_when_an_index_covers_the_columns() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(source_dir.path());
+    let source = sqlite_params(source_dir.path());
+    let target = sqlite_params(target_dir.path());
+
+    // The children sort before their parent in the index and fill the first
+    // INSERT, so reading through the index would break the foreign key.
+    let pool = get_sqlite_pool(&source).await.unwrap();
+    for sql in [
+        "CREATE TABLE files (id TEXT PRIMARY KEY, parent TEXT REFERENCES files(id), \
+         size INTEGER GENERATED ALWAYS AS (length(id)) STORED)",
+        "CREATE INDEX files_parent ON files (id, parent)",
+        "INSERT INTO files (id) VALUES ('z')",
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150) \
+         INSERT INTO files (id, parent) SELECT printf('a%03d', i), 'z' FROM n",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+
+    let path = source_dir.path().join("dump.sql");
+    let options = DumpOptions {
+        format: None,
+        structure: true,
+        data: true,
+        tables: None,
+    };
+    write_dump(
+        &runtime, None, "source", &path, &source, "sqlite", None, &options,
+    )
+    .await
+    .unwrap();
+    execute_import(
+        &runtime, None, &path, "dump.sql", "target", &target, "sqlite", None, false,
+    )
+    .await
+    .unwrap();
+
+    let pool = get_sqlite_pool(&target).await.unwrap();
+    let count: i64 = sqlx::query("SELECT COUNT(*) FROM files")
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 151);
+}
+
+#[test]
+fn a_row_that_would_pass_the_size_limit_starts_a_new_insert() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dump.sql");
+    let dialect = postgres_dialect();
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+    let mut batch = Vec::new();
+    for length in [100, MAX_INSERT_BYTES - 50] {
+        let values = vec!["1".repeat(length)];
+        write_insert_batch(
+            &mut writer,
+            &dialect,
+            None,
+            "t",
+            Some("v"),
+            &mut batch,
+            values,
+        )
+        .unwrap();
+    }
+    flush_insert_batch(&mut writer, &dialect, None, "t", Some("v"), &mut batch).unwrap();
+    drop(writer);
+
+    let dump = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(dump.matches("INSERT INTO").count(), 2);
+}

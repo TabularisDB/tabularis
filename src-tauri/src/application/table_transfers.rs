@@ -279,39 +279,6 @@ pub(crate) fn export_select(
     columns: &[TableColumn],
     reads: &[ColumnRead],
 ) -> String {
-    let selected = columns
-        .iter()
-        .filter(|column| !column.is_generated)
-        .enumerate()
-        .map(|(index, column)| {
-            let name = dialect.quote_identifier(&column.name);
-            match reads.get(index).copied().unwrap_or(ColumnRead::Value) {
-                ColumnRead::Value => name,
-                // Reals are read as values and written by `sqlite_real`; only
-                // infinity, which the driver can't return, is read as text.
-                ColumnRead::Quoted => format!(
-                    "CASE typeof({name}) \
-                     WHEN 'text' THEN 'T' || (SELECT encoding FROM pragma_encoding) \
-                     || ':' || hex({name}) \
-                     WHEN 'real' THEN CASE WHEN abs({name}) = 9e999 \
-                     THEN CASE WHEN {name} > 0 THEN '9e999' ELSE '-9e999' END \
-                     ELSE {name} END \
-                     ELSE quote({name}) END AS {name}"
-                ),
-                ColumnRead::Text if dialect.postgres => format!("{name}::text AS {name}"),
-                ColumnRead::Text => format!("CAST({name} AS CHAR) AS {name}"),
-                // NULL stays NULL, apart from an empty value.
-                ColumnRead::Hex => {
-                    format!("CASE WHEN {name} IS NULL THEN NULL ELSE HEX({name}) END AS {name}")
-                }
-            }
-        })
-        .collect::<Vec<_>>();
-    let list = if selected.is_empty() {
-        "*".to_string()
-    } else {
-        selected.join(", ")
-    };
     // A built-in read aliases each column to its own name, and a bare name
     // in ORDER BY means the alias: sorting would follow the text form
     // (`10` before `2`) and could no longer use the key's index. The table's
@@ -334,7 +301,80 @@ pub(crate) fn export_select(
     } else {
         format!(" ORDER BY {}", keys.join(", "))
     };
-    format!("SELECT {list} FROM {table_ref}{order}")
+    format!(
+        "{}{order}",
+        export_select_unordered(dialect, schema, table, columns, reads)
+    )
+}
+
+/// [`export_select`] without the `ORDER BY`, so rows come in the table's own
+/// order, as the database dump has always written them.
+pub(crate) fn export_select_unordered(
+    dialect: &DumpDialect,
+    schema: Option<&str>,
+    table: &str,
+    columns: &[TableColumn],
+    reads: &[ColumnRead],
+) -> String {
+    let selected = columns
+        .iter()
+        .filter(|column| !column.is_generated)
+        .enumerate()
+        .map(|(index, column)| {
+            let name = dialect.quote_identifier(&column.name);
+            match reads.get(index).copied().unwrap_or(ColumnRead::Value) {
+                ColumnRead::Value => name,
+                // Reals are read as values and written by `sqlite_real`; only
+                // infinity, which the driver can't return, is read as text.
+                ColumnRead::Quoted => format!(
+                    "CASE typeof({name}) \
+                     WHEN 'text' THEN 'T' || (SELECT encoding FROM pragma_encoding) \
+                     || ':' || hex({name}) \
+                     WHEN 'real' THEN CASE WHEN abs({name}) = 9e999 \
+                     THEN CASE WHEN {name} > 0 THEN '9e999' ELSE '-9e999' END \
+                     ELSE {name} END \
+                     ELSE quote({name}) END AS {name}"
+                ),
+                ColumnRead::Text if dialect.postgres => format!("{name}::text AS {name}"),
+                ColumnRead::Text => format!("CAST({name} AS CHAR) AS {name}"),
+                // NULL stays NULL, apart from an empty value. See
+                // [`check_hex_reads`] for the marker.
+                ColumnRead::Hex => format!(
+                    "CASE WHEN {name} IS NULL THEN NULL \
+                     ELSE IFNULL(HEX({name}), '{HEX_TOO_LARGE}') END AS {name}"
+                ),
+            }
+        })
+        .collect::<Vec<_>>();
+    let list = if selected.is_empty() {
+        "*".to_string()
+    } else {
+        selected.join(", ")
+    };
+    format!("SELECT {list} FROM {}", dialect.table_ref(schema, table))
+}
+
+/// Stands for a value whose `HEX()` is longer than the server's
+/// `max_allowed_packet`, which MariaDB returns as NULL.
+const HEX_TOO_LARGE: &str = "too large";
+
+/// Fails the export instead of writing such a value as something else.
+pub(crate) fn check_hex_reads(
+    table: &str,
+    cells: &[SqlCell],
+    reads: &[ColumnRead],
+) -> Result<(), String> {
+    let too_large = cells
+        .iter()
+        .zip(reads)
+        .any(|(cell, read)| *read == ColumnRead::Hex && cell.value.as_str() == Some(HEX_TOO_LARGE));
+    if too_large {
+        return Err(format!(
+            "A binary value in table \"{table}\" is too large to export. Raise \
+             max_allowed_packet on the server to more than twice the value's size."
+        ));
+    }
+    Ok(())
 }
 
 /// One exported row as SQL values, following how each column was read.
@@ -775,6 +815,7 @@ async fn write_table_export(
                     if writer.columns.is_empty() {
                         writer.columns = names.to_vec();
                     }
+                    check_hex_reads(table, &cells, &reads)?;
                     writer.push(render_row(cells, &reads, &dialect))?;
                     progress.tick();
                     Ok(())
