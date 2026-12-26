@@ -307,6 +307,12 @@ pub fn target_facts_query(target: &str, columns: &[String]) -> String {
     )
 }
 
-fn literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
+/// Safe with `standard_conforming_strings` on or off.
+pub fn literal(value: &str) -> String {
+    let quoted = value.replace('\'', "''");
+    if quoted.contains('\\') {
+        format!("E'{}'", quoted.replace('\\', "\\\\"))
+    } else {
+        format!("'{quoted}'")
+    }
 }

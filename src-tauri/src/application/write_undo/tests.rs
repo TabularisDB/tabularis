@@ -563,6 +563,9 @@ async fn only_a_commit_without_an_answer_leaves_an_undo_uncertain() {
 fn literals_survive_both_string_settings() {
     assert_eq!(sql::literal("it's"), "'it''s'");
     assert_eq!(sql::literal(r"a\'b"), r"E'a\\''b'");
+    // The table name the capture looks up inside its write transaction.
+    let query = crate::application::dml_preview::render::target_facts_query(r"a\'b", &[]);
+    assert!(query.contains(r"to_regclass(E'a\\''b')"), "{query}");
 }
 
 #[tokio::test]

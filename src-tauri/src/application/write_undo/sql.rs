@@ -5,20 +5,11 @@
 //! (`format('%s', ...)`) and never through a cast, which a user can define.
 
 use super::super::dml_preview::number;
+pub use super::super::dml_preview::render::literal;
 use super::super::dml_preview::render::quote;
 use super::{Stop, MAX_BYTES, MAX_ROWS};
 use crate::ai_undo::{Column, NoUndo, Row, Table};
 use crate::models::QueryResult;
-
-/// Safe with `standard_conforming_strings` on or off.
-pub fn literal(value: &str) -> String {
-    let quoted = value.replace('\'', "''");
-    if quoted.contains('\\') {
-        format!("E'{}'", quoted.replace('\\', "\\\\"))
-    } else {
-        format!("'{quoted}'")
-    }
-}
 
 pub fn table_name(table: &Table) -> String {
     format!("{}.{}", quote(&table.schema), quote(&table.name))
