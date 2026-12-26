@@ -99,6 +99,42 @@ export function getQueryKindBadgeStyle(kind: string | null): BadgeStyle {
     return QUERY_KIND_STYLES[kind as AiQueryKind] ?? FALLBACK_STYLE;
 }
 
+const UNDO_REASONS = new Set([
+    'disabled',
+    'unsupportedDriver',
+    'ddl',
+    'unsupportedStatement',
+    'multipleStatements',
+    'unsupportedTable',
+    'noPrimaryKey',
+    'keyChanged',
+    'triggers',
+    'rules',
+    'cascade',
+    'rowSecurity',
+    'unsupportedColumnType',
+    'sessionSettings',
+    'tooLarge',
+    'noRows',
+    'moreRowsChanged',
+    'systemColumn',
+    'unknownColumn',
+    'deferrableUnique',
+    'uniqueMoved',
+    'captureFailed',
+    'undone',
+    'undoInterrupted',
+    'expired',
+    'connectionChanged',
+    'tableChanged',
+]);
+
+/** The text for why a write cannot be undone. A newer build can log others. */
+export function undoReasonKey(reason: string | undefined): string {
+    const known = reason !== undefined && UNDO_REASONS.has(reason);
+    return `aiActivity.undo.reasons.${known ? reason : 'unknown'}`;
+}
+
 export function truncateQuery(query: string | null, maxLen = 80): string {
     if (!query) return '';
     const oneLine = query.replace(/\s+/g, ' ').trim();

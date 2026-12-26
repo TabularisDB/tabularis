@@ -39,6 +39,9 @@ const COPY_EXCLUDED: &[&str] = &[
     "tabularis.alive",
     "pending_approvals",
     ".mcp_session_state.json",
+    // Row data for undoing agent writes stays on this computer.
+    crate::ai_undo::UNDO_DIR,
+    "ai_activity.lock",
 ];
 
 /// Where the active override comes from.
@@ -106,6 +109,23 @@ pub fn active_override() -> Option<&'static Path> {
             )
         })
         .as_deref()
+}
+
+/// Where files belong that must stay on this computer, given the folder `dir`
+/// that holds the synced ones. A folder picked in the settings can be a cloud
+/// folder, so those files stay in the default one. The environment variable
+/// replaces the default folder, for example in a container.
+pub fn local_dir_for(dir: &Path) -> PathBuf {
+    let custom = active_override().filter(|_| active_source() == StorageLocationSource::Custom);
+    local_dir_in(dir, custom, &crate::paths::get_default_app_config_dir())
+}
+
+pub fn local_dir_in(dir: &Path, custom: Option<&Path>, default_dir: &Path) -> PathBuf {
+    if custom == Some(dir) {
+        default_dir.to_path_buf()
+    } else {
+        dir.to_path_buf()
+    }
 }
 
 /// Source of the folder this process is using.

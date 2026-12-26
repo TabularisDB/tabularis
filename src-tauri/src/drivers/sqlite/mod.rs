@@ -1515,6 +1515,7 @@ impl SqliteDriver {
                     read_only_queries: true,
                     // Comes with tab sessions for this driver (#1745).
                     manual_commit: false,
+                    write_undo: false,
                     table_copy: false,
                     transactional_batch: true,
                     table_export: None,
