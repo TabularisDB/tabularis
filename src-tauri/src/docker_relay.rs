@@ -369,7 +369,7 @@ struct CachedRelay {
     /// Operations using its port now, each holding a [`RelayLease`].
     leases: usize,
     /// Its last owner disconnected while a lease was out: the last lease
-    /// stops it.
+    /// stops it, unless a lease was kept until shutdown meanwhile.
     released: bool,
 }
 
@@ -379,16 +379,27 @@ struct CachedRelay {
 pub struct RelayLease {
     key: String,
     port: u16,
+    /// Given back already, by [`RelayLease::keep_until_shutdown`].
+    returned: bool,
 }
 
 impl RelayLease {
     pub fn port(&self) -> u16 {
         self.port
     }
-}
 
-impl Drop for RelayLease {
-    fn drop(&mut self) {
+    /// Gives the lease back for a caller that dials the port only after it
+    /// returns, so nothing can tell when that caller is done with it. A relay
+    /// its owners disconnected from meanwhile then stays up until shutdown,
+    /// as one without owners does, instead of stopping with its last lease.
+    pub fn keep_until_shutdown(mut self) {
+        self.give_back(true);
+    }
+
+    fn give_back(&mut self, keep: bool) {
+        if std::mem::replace(&mut self.returned, true) {
+            return;
+        }
         let mut relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
         // The relay this lease is on, not one started in its place.
         let Some(cached) = relays
@@ -398,10 +409,18 @@ impl Drop for RelayLease {
             return;
         };
         cached.leases -= 1;
-        if cached.released && cached.leases == 0 {
+        if keep {
+            cached.released = false;
+        } else if cached.released && cached.leases == 0 {
             cached.relay.stop();
             relays.remove(&self.key);
         }
+    }
+}
+
+impl Drop for RelayLease {
+    fn drop(&mut self) {
+        self.give_back(false);
     }
 }
 
@@ -444,6 +463,7 @@ pub fn ensure_relay(
     let lease = |port| RelayLease {
         key: key.clone(),
         port,
+        returned: false,
     };
     if let Some(port) = reuse(&mut relays().lock().unwrap_or_else(PoisonError::into_inner)) {
         return Ok(lease(port));
@@ -480,8 +500,9 @@ pub fn ensure_relay(
 /// last user of, so the local port does not stay open into the container.
 /// A relay with a lease still out stops when its last lease is dropped.
 // ponytail: a relay only ever used by connection tests has no owner and
-// lives until shutdown: other paths that resolve without an owner drop their
-// lease before they dial, so its last lease does not mean the port is unused.
+// lives until shutdown: other paths that resolve without an owner give their
+// lease back before they dial, so its last lease does not mean the port is
+// unused. Those paths use `RelayLease::keep_until_shutdown` for that reason.
 pub fn release_relays(owner: &str) {
     relays()
         .lock()
@@ -568,6 +589,17 @@ fn remove_sidecars(remove: impl Fn(&str) -> bool) {
         args.extend(ids);
         let _ = docker_output(&args);
     }
+}
+
+/// Caches a relay without a listener for `target`, for tests elsewhere of
+/// code that resolves through the cache. The flag says whether it stopped.
+#[cfg(test)]
+pub(crate) fn cache_for_tests(
+    target: &DockerTarget,
+    mode: RelayMode,
+    owners: &[&str],
+) -> Arc<AtomicBool> {
+    tests::cache(&format!("{}|{mode:?}", target.cache_key()), owners)
 }
 
 #[cfg(test)]
