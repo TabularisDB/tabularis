@@ -46,6 +46,7 @@ pub mod table_transfers;
 pub mod themes;
 pub mod tunnels;
 pub mod ui_state;
+pub mod write_undo;
 pub mod xlsx_import;
 
 pub use access_control::{

@@ -682,6 +682,11 @@ async fn legacy_sql_plugins(plugin: &Plugin) {
     .await;
     assert!(writable.result.is_ok());
     assert_eq!(writable.methods(), ["execute_query"]);
+    // Runs as it always did; the log says why it cannot be undone.
+    assert_eq!(
+        writable.audit.undo.unwrap().unwrap_err(),
+        crate::ai_undo::NoUndo::UnsupportedDriver
+    );
 }
 
 /// Re-runs this test in a child process whose storage is a fixture holding

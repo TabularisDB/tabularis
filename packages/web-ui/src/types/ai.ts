@@ -96,7 +96,20 @@ export type AiToolName =
     | 'fetch_result_page'
     | 'close_result'
     | 'open_in_editor'
+    | 'undo_write'
     | (string & {});
+
+/** Whether a logged write can be undone, or the name of the reason why not. */
+export interface AiUndoInfo {
+    available: boolean;
+    reason?: string;
+}
+
+/** What came of an undo. All rows are restored, or none. */
+export type AiUndoOutcome =
+    | {status: 'undone'; rows: number}
+    | {status: 'conflict'; keys: string[]; total: number}
+    | {status: 'refused'; reason: string};
 
 export interface AiActivityEvent {
     id: string;
@@ -119,6 +132,10 @@ export interface AiActivityEvent {
     previewSql?: string;
     /** That preview was for a different text than `query`. */
     previewStale?: boolean;
+    /** Set for a write that ran. */
+    undo?: AiUndoInfo;
+    /** For an undo: the id of the entry whose write it reverted. */
+    undoOf?: string;
 }
 
 export interface AiSessionSummary {
