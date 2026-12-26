@@ -137,7 +137,8 @@ function pad2(n: number): string {
  * Formats parsed components back to a SQL-compatible string.
  */
 export function formatDateTime(dt: ParsedDateTime, mode: DateInputMode): string {
-    const datePart = `${dt.year}-${pad2(dt.month)}-${pad2(dt.day)}`;
+    // Four digits, so a year typed digit by digit still parses on the next render.
+    const datePart = `${String(dt.year).padStart(4, '0')}-${pad2(dt.month)}-${pad2(dt.day)}`;
     const timePart = `${pad2(dt.hours)}:${pad2(dt.minutes)}:${pad2(dt.seconds)}`;
     if (mode === 'date') return datePart;
     if (mode === 'time') return timePart;

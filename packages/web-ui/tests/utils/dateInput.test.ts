@@ -232,6 +232,16 @@ describe('dateInput utils', () => {
             const parsed = parseDateTime(original);
             expect(formatDateTime(parsed, 'datetime')).toBe(original);
         });
+
+        it('should pad the year to four digits', () => {
+            expect(formatDateTime({...dt, year: 202}, 'date')).toBe('0202-03-05');
+        });
+
+        // "Insert Current Timestamp" formats the server's answer this way.
+        it('should write whole seconds without a time zone', () => {
+            const now = parseDateTime('2026-02-24 15:30:00.123456+05:30');
+            expect(formatDateTime(now, 'datetime')).toBe('2026-02-24 15:30:00');
+        });
     });
 
     // ---------------------------------------------------------------------------
