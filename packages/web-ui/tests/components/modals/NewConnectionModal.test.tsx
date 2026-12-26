@@ -277,6 +277,38 @@ vi.mock('@/hooks/useDrivers', () => ({
                 is_builtin: false,
                 capabilities: {file_based: false, folder_based: true},
             },
+            {
+                // A plugin that declares its own TLS modes.
+                id: 'olap-http',
+                name: 'OLAP over HTTP',
+                version: '1.0.0',
+                default_port: 8123,
+                is_builtin: false,
+                capabilities: {
+                    file_based: false,
+                    folder_based: false,
+                    connection_string: true,
+                    connection_string_example: 'olap://default@localhost:8123/default',
+                    supports_ssl: true,
+                    ssl_modes: {
+                        modes: ['disable', 'require'],
+                        default: 'disable',
+                        url_params: [
+                            {names: ['sslmode']},
+                            {
+                                names: ['secure', 'ssl'],
+                                values: {
+                                    true: 'require',
+                                    '1': 'require',
+                                    false: 'disable',
+                                    '0': 'disable',
+                                },
+                            },
+                        ],
+                        url_export: {name: 'secure', values: {disable: 'false', require: 'true'}},
+                    },
+                },
+            },
         ],
         allDrivers: [],
         installedPlugins: [],
@@ -2233,6 +2265,131 @@ describe('NewConnectionModal SSL mode options (issue #614)', () => {
         const grid = hostInput.closest('.grid');
         expect(grid).not.toBeNull();
         expect(grid).toHaveClass('grid-cols-3');
+    });
+});
+
+describe('NewConnectionModal driver-declared SSL modes', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(invoke).mockImplementation(async (command) =>
+            command === 'list_databases' ? [] : 'ok',
+        );
+        sshMocks.loadSshConnections.mockResolvedValue([]);
+        k8sMocks.loadK8sConnections.mockResolvedValue([]);
+        eventMocks.listen.mockResolvedValue(eventMocks.unlisten);
+    });
+
+    function sslModeSelect(): HTMLSelectElement {
+        fireEvent.click(screen.getByText('SSL'));
+        return screen.getByLabelText('select') as HTMLSelectElement;
+    }
+
+    function optionsOf(select: HTMLSelectElement): Array<[string | null, string | null]> {
+        return Array.from(select.querySelectorAll('option'))
+            .filter((option) => option.getAttribute('value') !== '')
+            .map((option) => [option.getAttribute('value'), option.textContent]);
+    }
+
+    function testedParams(): Record<string, unknown> | undefined {
+        const args = invokeArgs('test_connection') as
+            {request: {params: Record<string, unknown>}} | undefined;
+        return args?.request.params;
+    }
+
+    async function renderSaved(params: Partial<InitialConnectionParams>) {
+        renderModal(createInitialConnection({driver: 'olap-http', ...params}));
+        await waitFor(() =>
+            expect(screen.getByPlaceholderText('localhost')).toHaveValue(params.host),
+        );
+    }
+
+    async function pasteUrl(value: string) {
+        const input = await screen.findByPlaceholderText('olap://default@localhost:8123/default');
+        fireEvent.change(input, {target: {value}});
+    }
+
+    it('offers only the declared modes, selects the declared default and suggests no verifying mode', async () => {
+        await renderSaved({host: 'analytics.example'});
+
+        const select = sslModeSelect();
+        expect(optionsOf(select)).toEqual([
+            ['disable', 'newConnection.sslModes.disable'],
+            ['require', 'newConnection.sslModes.require'],
+        ]);
+        expect(select).toHaveValue('disable');
+        expect(screen.queryByText('newConnection.sslUnverifiedRemoteHint')).not.toBeInTheDocument();
+    });
+
+    it('sends the declared default when no mode was picked', async () => {
+        await renderSaved({host: 'analytics.example'});
+
+        fireEvent.click(screen.getByText('newConnection.testConnection'));
+        await waitFor(() => expect(testedParams()).toBeDefined());
+        expect(testedParams()).toMatchObject({ssl_mode: 'disable'});
+
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() => expect(updateConnectionPayload()).toBeDefined());
+        expect(updateConnectionPayload()).toMatchObject({ssl_mode: 'disable'});
+    });
+
+    it('keeps a saved mode, including one the driver does not declare', async () => {
+        await renderSaved({host: 'h', ssl_mode: 'required'});
+
+        const select = sslModeSelect();
+        expect(optionsOf(select)).toEqual([
+            ['disable', 'newConnection.sslModes.disable'],
+            ['require', 'newConnection.sslModes.require'],
+            ['required', 'newConnection.sslModeSaved'],
+        ]);
+        expect(select).toHaveValue('required');
+
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() => expect(updateConnectionPayload()).toBeDefined());
+        expect(updateConnectionPayload()).toMatchObject({ssl_mode: 'required'});
+    });
+
+    it('selects and tests the TLS mode of a pasted URL', async () => {
+        await renderSaved({host: 'h'});
+
+        await pasteUrl('olap://analytics.example:8443/default?secure=true');
+        expect(sslModeSelect()).toHaveValue('require');
+
+        fireEvent.click(screen.getByText('newConnection.testConnection'));
+        await waitFor(() => expect(testedParams()).toBeDefined());
+        expect(testedParams()).toMatchObject({
+            driver: 'olap-http',
+            host: 'analytics.example',
+            port: 8443,
+            ssl_mode: 'require',
+        });
+    });
+
+    it('turns TLS off for an explicit off value', async () => {
+        await renderSaved({host: 'h', ssl_mode: 'require'});
+
+        await pasteUrl('olap://analytics.example:8123/default?ssl=false');
+        // A save started while the import reloads the databases is dropped.
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('list_databases', expect.anything()),
+        );
+        expect(sslModeSelect()).toHaveValue('disable');
+
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() => expect(updateConnectionPayload()).toBeDefined());
+        expect(updateConnectionPayload()).toMatchObject({ssl_mode: 'disable'});
+    });
+
+    it('reports an unrecognized TLS value and keeps the saved mode', async () => {
+        await renderSaved({host: 'h', ssl_mode: 'require'});
+
+        await pasteUrl('olap://analytics.example:8443/default?secure=maybe');
+        expect(
+            await screen.findByText('newConnection.connectionStringSslUnsupported'),
+        ).toBeInTheDocument();
+
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() => expect(updateConnectionPayload()).toBeDefined());
+        expect(updateConnectionPayload()).toMatchObject({host: 'h', ssl_mode: 'require'});
     });
 });
 

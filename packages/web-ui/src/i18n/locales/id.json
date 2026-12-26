@@ -1869,6 +1869,8 @@
     "noSshConnections": "Tidak ada koneksi SSH",
     "sslMode": "Mode SSL",
     "sslUnverifiedRemoteHint": "Mode ini tidak memverifikasi sertifikat server. Untuk host jarak jauh, gunakan {{mode}}.",
+    "sslModeSaved": "{{mode}} (tersimpan)",
+    "connectionStringSslUnsupported": "Pengaturan TLS tidak didukung: {{setting}}. Gunakan nilai yang diterima driver ini, atau hapus lalu pilih mode di tab SSL.",
     "enableCleartextPlugin": "Aktifkan plugin kata sandi cleartext",
     "enableCleartextPluginHint": "Mengirim kata sandi menggunakan mysql_clear_password. Diperlukan untuk bastion seperti Warpgate. Hanya digunakan melalui koneksi TLS.",
     "enableCleartextPluginTlsRequired": "Pilih mode TLS wajib di atas (Required, Verify CA, atau Verify Identity) untuk menggunakan plugin kata sandi cleartext.",

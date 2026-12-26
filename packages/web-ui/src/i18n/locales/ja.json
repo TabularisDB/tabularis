@@ -1821,6 +1821,8 @@
     "noSshConnections": "利用可能な SSH 接続がありません",
     "sslMode": "SSL モード",
     "sslUnverifiedRemoteHint": "このモードはサーバー証明書を検証しません。リモートホストでは {{mode}} を使ってください。",
+    "sslModeSaved": "{{mode}}（保存済み）",
+    "connectionStringSslUnsupported": "サポートされていない TLS 設定です: {{setting}}。このドライバーが受け付ける値を使うか、削除して SSL タブでモードを選んでください。",
     "enableCleartextPlugin": "クリアテキストパスワードプラグインを有効にする",
     "enableCleartextPluginHint": "mysql_clear_password を使用してパスワードを送信します。Warpgate などのバスティオンで必要です。TLS 接続でのみ使用されます。",
     "enableCleartextPluginTlsRequired": "クリアテキストパスワードプラグインを使用するには、上で強制 TLS モード（Required、Verify CA、または Verify Identity）を選択してください。",

@@ -1817,6 +1817,8 @@
     "noSshConnections": "Keine SSH-Verbindungen verfügbar",
     "sslMode": "SSL-Modus",
     "sslUnverifiedRemoteHint": "Dieser Modus prüft das Serverzertifikat nicht. Verwenden Sie für einen entfernten Host {{mode}}.",
+    "sslModeSaved": "{{mode}} (gespeichert)",
+    "connectionStringSslUnsupported": "Nicht unterstützte TLS-Einstellung: {{setting}}. Verwenden Sie einen Wert, den dieser Treiber akzeptiert, oder entfernen Sie sie und wählen Sie den Modus im SSL-Tab.",
     "enableCleartextPlugin": "Klartext-Passwort-Plugin aktivieren",
     "enableCleartextPluginHint": "Sendet das Passwort über mysql_clear_password. Erforderlich für Bastions wie Warpgate. Wird nur über eine TLS-Verbindung verwendet.",
     "enableCleartextPluginTlsRequired": "Wählen Sie oben einen erzwungenen TLS-Modus (Required, Verify CA oder Verify Identity), um das Klartext-Passwort-Plugin zu verwenden.",

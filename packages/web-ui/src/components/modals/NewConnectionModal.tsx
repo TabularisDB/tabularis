@@ -134,9 +134,12 @@ import {
     uriPassthroughEnabled,
 } from '@/utils/connectionStringParser';
 import {
+    getDeclaredSslModes,
+    getFormSslModes,
+    getSslModeOptions,
     shouldShowUnverifiedSslHint,
     suggestedVerifyingSslMode,
-    type SslModeFamily,
+    withDeclaredSslModeDefault,
 } from '@/utils/sslMode';
 import {useConnectionCatalogue} from '@/hooks/useConnectionCatalogue';
 import {ConnectionCatalogue} from './connection/ConnectionCatalogue';
@@ -165,6 +168,20 @@ const PARADIGM_ACCENT: Record<string, string> = {
 };
 
 const paradigmAccent = (p: string): string => PARADIGM_ACCENT[p] ?? '#64748b';
+
+const SSL_MODE_LABELS: ReadonlyMap<string, string> = new Map([
+    ['disable', 'Disable'],
+    ['allow', 'Allow'],
+    ['prefer', 'Prefer'],
+    ['require', 'Require'],
+    ['verify-ca', 'Verify CA'],
+    ['verify-full', 'Verify Full'],
+    ['disabled', 'Disabled'],
+    ['preferred', 'Preferred'],
+    ['required', 'Required'],
+    ['verify_ca', 'Verify CA'],
+    ['verify_identity', 'Verify Identity'],
+]);
 
 interface ConnectionParams {
     driver: string;
@@ -412,16 +429,12 @@ export const NewConnectionModal = ({
         ) === true;
     const isNewPluginSetup = hasPluginSetup && !isEditing;
     const isLocalPathDriver = isLocalDriver(activeDriver?.capabilities);
-    // Capability-driven, not driver-id-driven: a driver whose manifest EXPLICITLY
+    // Capability-driven, not driver-id-driven: only a manifest that EXPLICITLY
     // declares the postgres SQL dialect (builtin "postgres" or a plugin like
-    // "postgresql") gets Postgres-style SSL mode options. Deliberately requires
-    // an explicit declaration rather than falling back to the schema's default
-    // (unlike identifier quoting / statement splitting elsewhere) — most shipped
-    // plugins omit `sql_dialect` entirely, and defaulting them into the
-    // Postgres SSL branch would silently change behavior for drivers unrelated
-    // to this fix (e.g. the Oracle plugin, which sets supports_ssl but declares
-    // no dialect).
+    // "postgresql") counts. Most shipped plugins omit `sql_dialect`, and the
+    // schema's default must not pull them into Postgres-only behaviour.
     const isPostgresDialect = activeDriver?.capabilities?.sql_dialect === 'postgres';
+    const declaredSslModes = getDeclaredSslModes(activeDriver?.capabilities);
     const isMysqlDialect = activeDriver?.capabilities?.sql_dialect === 'mysql';
     const showsQueryTimeout = supportsQueryTimeout(activeDriver?.capabilities);
 
@@ -2715,7 +2728,10 @@ export const NewConnectionModal = ({
                 delete testParamsBase.mcp_skip_read_only_transaction;
                 const testParams = stripInlineSecretsForCredentialProfile(
                     withoutBlankSslMode(
-                        withInlineK8sPaths(testParamsBase, inlinePaths.options),
+                        withDeclaredSslModeDefault(
+                            withInlineK8sPaths(testParamsBase, inlinePaths.options),
+                            declaredSslModes,
+                        ),
                     ) as ConnectionParams,
                 );
                 if (
@@ -2996,7 +3012,12 @@ export const NewConnectionModal = ({
             let params = (
                 hasPluginSetup
                     ? paramsBase
-                    : withoutBlankSslMode(withInlineK8sPaths(paramsBase, inlinePaths.options))
+                    : withoutBlankSslMode(
+                          withDeclaredSslModeDefault(
+                              withInlineK8sPaths(paramsBase, inlinePaths.options),
+                              declaredSslModes,
+                          ),
+                      )
             ) as ConnectionParams;
 
             if (!localAdmin) {
@@ -3401,7 +3422,15 @@ export const NewConnectionModal = ({
                 void loadDatabases(parsedFields);
             }
         } else {
-            setConnectionStringError(result.error);
+            setConnectionStringError(
+                result.unsupportedSslSetting
+                    ? t('newConnection.connectionStringSslUnsupported', {
+                          setting: result.unsupportedSslSetting,
+                          defaultValue:
+                              'Unsupported TLS setting: {{setting}}. Use a value this driver accepts, or remove it and pick the mode on the SSL tab.',
+                      })
+                    : result.error,
+            );
         }
     };
 
@@ -4519,17 +4548,30 @@ export const NewConnectionModal = ({
     );
 
     // ── rendered SSL tab content ──
-    const selectedSslMode =
-        formData.ssl_mode ||
-        (driver === 'clickhouse' ? 'disable' : isPostgresDialect ? 'prefer' : 'required');
-    // ClickHouse only offers disable/require, neither of which verifies a certificate.
-    const sslModeFamily: SslModeFamily | null =
-        driver === 'clickhouse' ? null : isPostgresDialect ? 'postgres' : 'mysql';
-    const showUnverifiedSslHint =
-        sslModeFamily !== null &&
-        shouldShowUnverifiedSslHint(formData.host, selectedSslMode, sslModeFamily);
-    const suggestedSslMode =
-        sslModeFamily === null ? null : suggestedVerifyingSslMode(sslModeFamily);
+    const formSslModes = getFormSslModes(activeDriver?.capabilities);
+    const selectedSslMode = formData.ssl_mode || formSslModes.default;
+    const showUnverifiedSslHint = shouldShowUnverifiedSslHint(
+        formData.host,
+        selectedSslMode,
+        formSslModes,
+    );
+    const suggestedSslMode = suggestedVerifyingSslMode(formSslModes);
+    const sslModeOptions = getSslModeOptions(formSslModes, formData.ssl_mode);
+    const sslModeLabels = Object.fromEntries(
+        sslModeOptions.map((mode) => {
+            if (!formSslModes.modes.includes(mode)) {
+                return [
+                    mode,
+                    t('newConnection.sslModeSaved', {mode, defaultValue: '{{mode}} (saved)'}),
+                ];
+            }
+            const label = SSL_MODE_LABELS.get(mode);
+            return [
+                mode,
+                label ? t(`newConnection.sslModes.${mode}`, {defaultValue: label}) : mode,
+            ];
+        }),
+    );
     const sslTabContent = (
         <div className="space-y-4">
             <p className="text-xs text-muted">
@@ -4550,75 +4592,8 @@ export const NewConnectionModal = ({
                     id={sslModeSelectId}
                     ariaDescribedBy={showUnverifiedSslHint ? sslModeHintId : undefined}
                     value={selectedSslMode}
-                    options={
-                        driver === 'clickhouse'
-                            ? ['disable', 'require']
-                            : isPostgresDialect
-                              ? [
-                                    'disable',
-                                    'allow',
-                                    'prefer',
-                                    'require',
-                                    'verify-ca',
-                                    'verify-full',
-                                ]
-                              : [
-                                    'disabled',
-                                    'preferred',
-                                    'required',
-                                    'verify_ca',
-                                    'verify_identity',
-                                ]
-                    }
-                    labels={
-                        driver === 'clickhouse'
-                            ? {
-                                  disable: t('newConnection.sslModes.disable', {
-                                      defaultValue: 'Disable',
-                                  }),
-                                  require: t('newConnection.sslModes.require', {
-                                      defaultValue: 'Require',
-                                  }),
-                              }
-                            : isPostgresDialect
-                              ? {
-                                    disable: t('newConnection.sslModes.disable', {
-                                        defaultValue: 'Disable',
-                                    }),
-                                    allow: t('newConnection.sslModes.allow', {
-                                        defaultValue: 'Allow',
-                                    }),
-                                    prefer: t('newConnection.sslModes.prefer', {
-                                        defaultValue: 'Prefer',
-                                    }),
-                                    require: t('newConnection.sslModes.require', {
-                                        defaultValue: 'Require',
-                                    }),
-                                    'verify-ca': t('newConnection.sslModes.verify-ca', {
-                                        defaultValue: 'Verify CA',
-                                    }),
-                                    'verify-full': t('newConnection.sslModes.verify-full', {
-                                        defaultValue: 'Verify Full',
-                                    }),
-                                }
-                              : {
-                                    disabled: t('newConnection.sslModes.disabled', {
-                                        defaultValue: 'Disabled',
-                                    }),
-                                    preferred: t('newConnection.sslModes.preferred', {
-                                        defaultValue: 'Preferred',
-                                    }),
-                                    required: t('newConnection.sslModes.required', {
-                                        defaultValue: 'Required',
-                                    }),
-                                    verify_ca: t('newConnection.sslModes.verify_ca', {
-                                        defaultValue: 'Verify CA',
-                                    }),
-                                    verify_identity: t('newConnection.sslModes.verify_identity', {
-                                        defaultValue: 'Verify Identity',
-                                    }),
-                                }
-                    }
+                    options={sslModeOptions}
+                    labels={sslModeLabels}
                     onChange={(v) => {
                         updateField('ssl_mode', v);
                         // Cleartext auth and RDS IAM must never go over a TLS-off

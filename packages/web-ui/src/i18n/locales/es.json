@@ -1912,6 +1912,8 @@
     "noSshConnections": "No hay conexiones SSH disponibles",
     "sslMode": "Modo SSL",
     "sslUnverifiedRemoteHint": "Este modo no verifica el certificado del servidor. Para un host remoto, use {{mode}}.",
+    "sslModeSaved": "{{mode}} (guardado)",
+    "connectionStringSslUnsupported": "Configuración TLS no admitida: {{setting}}. Use un valor que acepte este controlador, o quítela y elija el modo en la pestaña SSL.",
     "enableCleartextPlugin": "Habilitar el complemento de contraseña en texto plano",
     "enableCleartextPluginHint": "Envía la contraseña usando mysql_clear_password. Necesario para bastiones como Warpgate. Solo se usa en una conexión TLS.",
     "enableCleartextPluginTlsRequired": "Selecciona arriba un modo TLS forzado (Required, Verify CA o Verify Identity) para usar el complemento de contraseña en texto plano.",

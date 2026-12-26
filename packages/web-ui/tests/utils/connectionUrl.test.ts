@@ -2,7 +2,7 @@ import {describe, it, expect} from 'vitest';
 import {buildConnectionUrl, type ConnectionUrlSource} from '@/utils/connectionUrl';
 import {parseConnectionString, type ConnectionStringDriver} from '@/utils/connectionStringParser';
 import {sanitizeLocalFilePath} from '@/utils/fsPath';
-import type {DriverCapabilities} from '@/types/plugins';
+import type {DriverCapabilities, SslModesDeclaration} from '@/types/plugins';
 
 function capabilities(overrides: Partial<DriverCapabilities>): DriverCapabilities {
     return {
@@ -54,6 +54,34 @@ const CLICKHOUSE: ConnectionStringDriver = {
         connection_string_example: 'clickhouse://default@localhost:9000/default',
     }),
 };
+const HTTPS_MODES: SslModesDeclaration = {
+    modes: ['disable', 'require'],
+    default: 'disable',
+    url_params: [
+        {names: ['sslmode']},
+        {
+            names: ['secure', 'ssl'],
+            values: {true: 'require', '1': 'require', false: 'disable', '0': 'disable'},
+        },
+    ],
+    url_export: {name: 'secure', values: {disable: 'false', require: 'true'}},
+};
+const CLICKHOUSE_TLS: ConnectionStringDriver = {
+    id: 'clickhouse-tls',
+    capabilities: capabilities({
+        identifier_quote: '`',
+        supports_ssl: true,
+        ssl_modes: HTTPS_MODES,
+    }),
+};
+const OLAP: ConnectionStringDriver = {
+    id: 'olap-http',
+    capabilities: capabilities({
+        connection_string_example: 'olap://default@localhost:8123/default',
+        supports_ssl: true,
+        ssl_modes: HTTPS_MODES,
+    }),
+};
 // A plugin that takes the raw URI verbatim.
 const MONGODB: ConnectionStringDriver = {
     id: 'mongodb',
@@ -71,9 +99,11 @@ const NO_URL: ConnectionStringDriver = {
 
 const DRIVERS: ConnectionStringDriver[] = [
     CLICKHOUSE,
+    CLICKHOUSE_TLS,
     MONGODB,
     MYSQL,
     NO_URL,
+    OLAP,
     POSTGRES,
     PG_PLUGIN,
     SQLITE,
@@ -147,6 +177,19 @@ describe('connectionUrl', () => {
                 expect(parsed.success && parsed.params.ssl_mode).toBe(written.toLowerCase());
             },
         );
+
+        it('should write the TLS parameter a plugin declares', () => {
+            expect(
+                build({driver: 'clickhouse-tls', host: 'h', port: 8443, ssl_mode: 'require'}),
+            ).toBe('clickhouse-tls://h:8443/app?secure=true');
+            expect(build({driver: 'olap-http', host: 'h', ssl_mode: 'disable'})).toBe(
+                'olap://h/app?secure=false',
+            );
+            expect(build({driver: 'olap-http', host: 'h', ssl_mode: 'verify-full'})).toBe(
+                'olap://h/app',
+            );
+            expect(build({driver: 'olap-http', host: 'h'})).toBe('olap://h/app');
+        });
 
         it('should drop an SSL mode the protocol does not define', () => {
             expect(build({host: 'h', ssl_mode: 'required'})).toBe('postgres://h/app');
@@ -441,6 +484,25 @@ describe('connectionUrl', () => {
                 'plugin driver with its own scheme',
                 {driver: 'clickhouse', host: 'ch', port: 9000, username: 'default', database: 'x'},
             ],
+            ...(['disable', 'require'] as const).flatMap(
+                (ssl_mode): Array<[string, Partial<ConnectionUrlSource>]> => [
+                    [
+                        `ClickHouse with ssl_mode ${ssl_mode}`,
+                        {
+                            driver: 'clickhouse-tls',
+                            host: 'analytics.example',
+                            port: 8443,
+                            username: 'default',
+                            database: 'default',
+                            ssl_mode,
+                        },
+                    ],
+                    [
+                        `a plugin with another id and ssl_mode ${ssl_mode}`,
+                        {driver: 'olap-http', host: 'o', database: 'd', ssl_mode},
+                    ],
+                ],
+            ),
         ])('should give back the same target for %s', (_name, saved) => {
             const result = buildConnectionUrl(params({...saved, password: 'pw'}), DRIVERS);
             expect(result.success).toBe(true);

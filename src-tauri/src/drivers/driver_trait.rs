@@ -359,6 +359,14 @@ pub struct DriverCapabilities {
     /// their manifest. Defaults to `false`.
     #[serde(default, alias = "supportsSsl")]
     pub supports_ssl: bool,
+    /// Only used with `supports_ssl`. `None` keeps the host's built-in mode lists.
+    #[serde(
+        default,
+        alias = "sslModes",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::drivers::ssl_modes::deserialize_lenient"
+    )]
+    pub ssl_modes: Option<crate::drivers::ssl_modes::SslModes>,
     /// Supports connecting through a Unix socket on this machine instead of
     /// host:port (the connection modal shows the local Socket Path field).
     /// Built-in network drivers (mysql, postgres) set this; plugins opt in

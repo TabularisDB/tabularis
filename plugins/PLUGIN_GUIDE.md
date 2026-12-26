@@ -185,6 +185,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `explain` | bool | `true` if the driver implements the `explain_query` method (EXPLAIN / query plan support). Enables the Visual EXPLAIN button in the SQL editor and notebook cells; when `false` or omitted, the Visual EXPLAIN UI is hidden for connections using this driver. Defaults to `false`. |
 | `unix_socket` | bool | `true` if the driver supports connecting through a local Unix socket file instead of TCP host:port. When enabled, the connection form allows toggling between Host/Port and Socket Path. When connecting over a local socket, the plugin receives the socket path in `unix_socket_path` in `ConnectionParams` (and `host`/`port` are omitted or bypassed). Over an SSH tunnel, the SSH server forwards the connection to the socket path, and the plugin receives an established local TCP forward port without seeing `unix_socket_path`. Defaults to `false`. |
 | `supports_ssl` | bool | `true` to show the SSL/TLS configuration tab (mode + CA/client cert/key) in the connection modal. The values are forwarded to the plugin as `ssl_mode`, `ssl_ca`, `ssl_cert`, and `ssl_key` in `ConnectionParams`. Network drivers only. Also accepted as camelCase `supportsSsl`. Defaults to `false`. |
+| `ssl_modes` | object | Requires `supports_ssl`. The values the driver accepts in `ssl_mode`, the default of a new connection, the connection URL parameters that select them on import and the one a copied URL writes. Also accepted as camelCase `sslModes`. Omitted: PostgreSQL-dialect drivers get libpq's modes, every other driver MySQL's. See [SSL/TLS Modes](#ssltls-modes-ssl_modes). |
 | `query_timeout` | bool | `true` when the driver honours `query_timeout_secs` — stops a statement on the server once the limit passes. Shows the query-timeout field in the connection modal. Built-in PostgreSQL, MySQL and SQLite set this; plugins that can cancel a running statement should opt in. Defaults to `false`. |
 | `optimistic_concurrency` | bool | `true` when the driver checks optional `expected_values` in `update_record` and returns `0` affected rows if any checked column changed or the row was deleted on the server. Built-in PostgreSQL, MySQL and SQLite set this. Plugins that omit it default to `false` and get a best-effort SQL preflight check when using a generic SQL dialect, or `0`-row conflict reporting otherwise. |
 | `socks5_proxy` | bool | `true` when the driver sends every database connection through the SOCKS5 proxy the host passes in `socks5_proxy_host` / `socks5_proxy_port` (and `socks5_proxy_username` / `socks5_proxy_password` when set). With SSH enabled, the host then opens a dynamic forward instead of rewriting `host` / `port`, so a connection that names several endpoints (an SRV seedlist, a replica set) reaches all of them. Also accepted as camelCase `socks5Proxy`. Defaults to `false`. See [SSH Tunnels through a SOCKS5 Proxy](#ssh-tunnels-through-a-socks5-proxy). |
@@ -481,6 +482,53 @@ The optional `connection_fields` object adapts the host-owned inputs of the conn
 - Hiding `host` also hides the "Load databases" action next to the database input.
 - A flat multi-database driver (`schemas: false`, not file- or folder-based, not `single_database`) has no Database input: its `database` holds the databases picked on the Databases tab, or none for All databases. Declaring `database` without `hidden` adds the input to the top of that tab, with your label and placeholder, for a value the driver needs besides that selection (SurrealDB's `namespace/database` to sign in to). Load Databases sends it as `params.database`, and so does Test Connection while no database is chosen. The connection saves it as `params.default_database`, and the host sends it as `params.database` while the connection selects none. Drivers that don't declare `database` are unchanged.
 - Use the `connection-modal.extra_fields` slot for the inputs the driver needs instead, and `setSecretField` for credentials (see [SlotContext](#slotcontext)).
+
+### SSL/TLS Modes (`ssl_modes`)
+
+A driver that shows the SSL tab (`supports_ssl: true`) receives the selected mode as `ssl_mode`. Without a declaration the host guesses the mode list from `sql_dialect`, which only suits PostgreSQL and MySQL. Declare `ssl_modes` and the connection form, the connection URL import and **Copy as URL** all follow your manifest, whatever your driver id or URI scheme.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `modes` | string[] | Required. The values you accept in `ssl_mode`, **from the weakest to the strongest** (1 to 16, unique ignoring case). The SSL tab offers exactly these. |
+| `default` | string | Required. One of `modes`. Selected on a new connection and sent when the user keeps it. Make it the mode your driver applies when `ssl_mode` is absent, which is what older connections send. |
+| `verifying_modes` | string[] | Modes that verify the server certificate. For a remote host on another mode, the form suggests the strongest of these. Omit it if you verify none, and the form suggests nothing. |
+| `url_params` | object[] | Query parameters that select a mode when a connection URL is pasted. Each entry has `names` (matched case-insensitively) and an optional `values` map from parameter value (case-insensitive) to mode. Without `values` the parameter takes your modes themselves. |
+| `url_export` | object | The parameter **Copy as URL** writes: `name` (one of the `url_params` names) and an optional `values` map from mode to written value. A mode it omits is written as is. Omit `url_export` and copied URLs carry no TLS setting. |
+
+**Example (the ClickHouse HTTP interface):**
+
+```json
+{
+  "capabilities": {
+    "supports_ssl": true,
+    "ssl_modes": {
+      "modes": ["disable", "require"],
+      "default": "disable",
+      "url_params": [
+        { "names": ["sslmode"] },
+        {
+          "names": ["secure", "ssl"],
+          "values": { "true": "require", "1": "require", "false": "disable", "0": "disable" }
+        }
+      ],
+      "url_export": { "name": "secure", "values": { "disable": "false", "require": "true" } }
+    }
+  }
+}
+```
+
+Pasting `clickhouse://analytics.example:8443/default?secure=true` then selects **Require** and sends `ssl_mode: "require"` on Test Connection and Save, and **Copy as URL** writes `?secure=true` back.
+
+**Rules:**
+- When a URL names several TLS parameters (`?ssl=false&secure=true`), the strongest mode wins, in any order, so a contradictory URL never turns TLS down.
+- A TLS parameter with a value you don't declare (`?secure=maybe`) stops the import with an error naming it. Falling back to `default` could be weaker than what the URL asked for. Blank values count as absent, and parameters you don't list are ignored.
+- Every mode `url_export` writes must import back to the same mode through `url_params`.
+- A connection keeps a saved mode you don't declare (for example one written by an importer). The SSL tab shows it as an extra option marked as saved, and it is sent unchanged.
+- The host checks the declaration when it loads the manifest. An invalid one (an undeclared `default`, an alias to an unknown mode, an export that doesn't read back) is logged and ignored, and the driver keeps the built-in lists. Hosts that predate `ssl_modes` ignore it.
+- `connection_uri` drivers own their URL syntax: a pasted URI is passed through verbatim, nothing is read from it, and those drivers have no **Copy as URL**. The declaration still drives their SSL tab.
+- Without `ssl_modes`, nothing changes: a `sql_dialect: "postgres"` driver gets `disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full` (default `prefer`) and every other driver `disabled`/`preferred`/`required`/`verify_ca`/`verify_identity` (default `required`), with a blank mode left to the driver. URLs with a `postgres(ql)://` or `mysql://`/`mariadb://` scheme keep their `sslmode`/`ssl-mode` handling.
+
+**Rollout for ClickHouse.** The ClickHouse plugin up to 0.3.0 declares `supports_ssl` but no `ssl_modes`, and the form used to pick its modes by driver id. The host now fills in the declaration above for a plugin with id `clickhouse` that shows the SSL tab without declaring its own, so existing installs and saved connections keep working, and their URLs gain the import and export behaviour. The plugin should copy the block into its `.tabularium` manifest in its next release: a declared `ssl_modes` always wins over the host's, older hosts ignore it, and no `min_runtime_version` bump is needed. Once no supported ClickHouse release lacks it, remove the entry from `legacy_ssl_modes` (search for `COMPAT(ssl-modes)` in `src-tauri/src/drivers/ssl_modes.rs`). Other plugins get no such fallback: declare `ssl_modes` yourself.
 
 ---
 

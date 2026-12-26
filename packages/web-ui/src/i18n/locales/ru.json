@@ -1816,6 +1816,8 @@
     "noSshConnections": "Нет доступных SSH-подключений",
     "sslMode": "Режим SSL",
     "sslUnverifiedRemoteHint": "Этот режим не проверяет сертификат сервера. Для удалённого хоста используйте {{mode}}.",
+    "sslModeSaved": "{{mode}} (сохранено)",
+    "connectionStringSslUnsupported": "Неподдерживаемый параметр TLS: {{setting}}. Используйте значение, которое принимает этот драйвер, или удалите его и выберите режим на вкладке SSL.",
     "enableCleartextPlugin": "Включить плагин пароля в открытом виде",
     "enableCleartextPluginHint": "Отправляет пароль через mysql_clear_password. Требуется для бастионов, таких как Warpgate. Используется только при TLS-соединении.",
     "enableCleartextPluginTlsRequired": "Выберите выше строгий режим TLS (Required, Verify CA или Verify Identity), чтобы использовать плагин пароля в открытом виде.",

@@ -2902,6 +2902,7 @@ impl MysqlDriver {
                     server_session_cancel: true,
                     server_session_blocking_chains: true,
                     supports_ssl: true,
+                    ssl_modes: None,
                     unix_socket: true,
                     sql_dialect: Some(SqlDialect::Mysql),
                     sql_syntax: None,
