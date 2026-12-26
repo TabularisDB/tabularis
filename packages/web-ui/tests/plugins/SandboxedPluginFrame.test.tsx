@@ -272,6 +272,32 @@ describe('SandboxedPluginFrame lifecycle', () => {
         act(() => handlers['ui.resize'](300));
         expect(canvas.style.height).toBe('300px');
     });
+    it('uses the width a guest asks for only in slots that size to their content', async () => {
+        const slot = (name: string) => (
+            <SandboxedPluginFrame
+                pluginId="provider"
+                module="ui/tool.js"
+                context={{__tabularisSlot: name}}
+            />
+        );
+        const {container, unmount} = render(slot('data-grid.toolbar.actions'));
+        await waitFor(() => expect(mocks.connect).toHaveBeenCalled());
+        act(() => handlers['ui.resize'](30, 265));
+        expect(container.querySelector<HTMLElement>('[aria-hidden="true"]')?.style.minWidth).toBe(
+            '265px',
+        );
+        unmount();
+
+        // The Explorer column has its own width: a wider minimum would hang over the editor.
+        mocks.connect.mockClear();
+        const explorer = render(slot('explorer.connection.actions'));
+        await waitFor(() => expect(mocks.connect).toHaveBeenCalled());
+        act(() => handlers['ui.resize'](30, 265));
+        const anchor = explorer.container.querySelector<HTMLElement>('[aria-hidden="true"]');
+        expect(anchor?.style.height).toBe('30px');
+        expect(anchor?.style.minWidth).toBe('');
+        expect(anchor?.style.width).toBe('100%');
+    });
     it('allocates a definite workspace canvas independent of guest content sizing', async () => {
         const {container} = render(
             <div style={{height: 720, display: 'flex', flexDirection: 'column'}}>
