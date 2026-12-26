@@ -18,6 +18,98 @@ describe('detectFormat', () => {
         expect(result.format).toBe('csv');
     });
 
+    it.each([',', ';'])('keeps tabs inside quoted fields from masking CSV with %s', (delimiter) => {
+        const text = `id${delimiter}note\r\n1${delimiter}"a\tb"\r\n2${delimiter}"c\r\n\t""d"""`;
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('csv');
+        expect(result.headers).toEqual(['id', 'note']);
+        expect(result.rows).toEqual([
+            ['1', 'a\tb'],
+            ['2', 'c\r\n\t"d"'],
+        ]);
+        expect(reParseWithHeaderOption(text, false, result).rows).toEqual([
+            ['id', 'note'],
+            ...result.rows,
+        ]);
+    });
+
+    it('keeps real TSV with a leading empty field and commas in cells', () => {
+        const text = '\tname\tnote\n1\tAlice\t"a, b\tc"\n2\tBob\tplain, text';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('tsv');
+        expect(result.headers).toEqual(['col_1', 'name', 'note']);
+        expect(result.rows).toEqual([
+            ['1', 'Alice', 'a, b\tc'],
+            ['2', 'Bob', 'plain, text'],
+        ]);
+    });
+
+    it('keeps an unmatched leading quote as text in pasted TSV', () => {
+        const text = '"Bob\t30\nAlice\t25';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('tsv');
+        expect(result.rows).toEqual([
+            ['"Bob', '30'],
+            ['Alice', '25'],
+        ]);
+    });
+
+    it('preserves a single quoted TSV column with tabs and line breaks', () => {
+        // A comma in a quoted value must not make a single-column paste into CSV.
+        const text = 'note\n"a, b\tc\nd"\n"e\tf"';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('tsv');
+        expect(result.rows).toEqual([['a, b\tc\nd'], ['e\tf']]);
+        expect(reParseWithHeaderOption(text, false, result).rows).toEqual([
+            ['note'],
+            ...result.rows,
+        ]);
+    });
+
+    it('keeps ragged TSV records with more commas than matching tab counts', () => {
+        const result = parseClipboardText('id\tnote\tcountry\n1\tx,a\n2\ty,b\n3\tz,c\tFR');
+        expect(result.format).toBe('tsv');
+        expect(result.rows).toEqual([
+            ['1', 'x,a', ''],
+            ['2', 'y,b', ''],
+            ['3', 'z,c', 'FR'],
+        ]);
+    });
+
+    it('keeps a semicolon CSV whose header has a comma and whose cell has a quoted tab', () => {
+        // The comma in `destination,city` ties the first-record counts; the
+        // consistent semicolons must still win and keep the quoted tab as data.
+        const text = 'destination,city;"part,number";notes\nRome;501;"bay\tA"\nParis;502;ready';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('csv');
+        expect(result.headers).toEqual(['destination_city', 'part_number', 'notes']);
+        expect(result.rows).toEqual([
+            ['Rome', '501', 'bay\tA'],
+            ['Paris', '502', 'ready'],
+        ]);
+        const noHeader = reParseWithHeaderOption(text, false, result);
+        expect(noHeader.rows).toEqual([
+            ['destination,city', 'part,number', 'notes'],
+            ...result.rows,
+        ]);
+        expect(reParseWithHeaderOption(text, true, noHeader).rows).toEqual(result.rows);
+    });
+
+    it('keeps semicolon evidence when quoted commas tie the first-record counts', () => {
+        const result = parseClipboardText('a,b;"c,d";note\n1;2;"x\ty"\n3;4;plain');
+        expect(result.format).toBe('csv');
+        expect(result.rows).toEqual([
+            ['1', '2', 'x\ty'],
+            ['3', '4', 'plain'],
+        ]);
+    });
+
+    it('prefers consistent record widths over a stray unquoted tab', () => {
+        const result = parseClipboardText('id,note\n1,a\tb\n2,plain');
+        expect(result.format).toBe('csv');
+        expect(result.rows[0]).toEqual(['1', 'a\tb']);
+    });
+
     it('detects Markdown table', () => {
         const md = '| name | age |\n|------|-----|\n| Alice | 30 |\n| Bob | 25 |';
         const result = parseClipboardText(md);

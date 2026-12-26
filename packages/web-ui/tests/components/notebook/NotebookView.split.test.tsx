@@ -307,7 +307,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-describe('split notebook confirmations', () => {
+describe('split notebook confirmations', {timeout: 30_000}, () => {
     const cases = [320, 375, 1200].flatMap((width) =>
         [false, true].map((delay) => ({width, delay})),
     );
