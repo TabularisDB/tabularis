@@ -9,13 +9,16 @@ use super::{
 };
 use crate::ai_activity::{self, AiActivityEvent};
 use crate::ai_approval::{self, PendingApproval, PollOutcome};
+use crate::ai_undo::{self, NoUndo, Recovery, Server, UndoInfo};
+use crate::application::write_undo::{self, capture::WriteCall};
 use crate::config::{
     self, AppConfig, DEFAULT_AI_AUDIT_ENABLED, DEFAULT_AI_AUDIT_MAX_ENTRIES,
-    DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS, DEFAULT_MCP_PREFLIGHT_EXPLAIN,
+    DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS, DEFAULT_MCP_PREFLIGHT_EXPLAIN, DEFAULT_MCP_UNDO_CAPTURE,
 };
 use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities};
 use crate::heartbeat;
-use crate::models::ConnectionParams;
+use crate::models::{ConnectionParams, QueryResult};
+use crate::paths::get_app_config_dir;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -70,6 +73,8 @@ pub(super) struct PreparedQuery {
     /// Tracks whether a freshly loaded on-disk config adds read-only restrictions
     /// after a blocking approval wait. Never weakens the starting config.
     pub(super) reloaded_readonly: bool,
+    /// The user switched saving rows off while the approval was waiting.
+    undo_turned_off: bool,
 }
 
 impl PreparedQuery {
@@ -100,6 +105,39 @@ impl PreparedQuery {
             }
         })?;
         self.ensure_read()
+    }
+
+    /// Whether this is a write the activity log records, where it can be undone.
+    pub(super) fn is_logged_write(&self, config: &AppConfig) -> bool {
+        self.kind != "select" && config.ai_audit_enabled.unwrap_or(DEFAULT_AI_AUDIT_ENABLED)
+    }
+
+    /// Runs an approved write, and keeps what undoes it with the call's audit
+    /// data.
+    pub(super) async fn run_write(
+        &self,
+        max_rows: u32,
+        config: &AppConfig,
+        audit: &mut CallAudit,
+    ) -> Result<QueryResult, String> {
+        let written = write_undo::capture::execute(WriteCall {
+            driver: self.driver.as_ref(),
+            params: &self.db_params,
+            sql: &self.text,
+            kind: self.kind,
+            limit: Some(max_rows),
+            capture: config.mcp_undo_capture.unwrap_or(DEFAULT_MCP_UNDO_CAPTURE)
+                && !self.undo_turned_off,
+        })
+        .await?;
+        audit.undo = Some(written.undo.map(|captured| {
+            Box::new(Recovery::new(
+                self.conn.id.clone(),
+                Server::of(&self.conn.params, &self.db_params),
+                *captured,
+            ))
+        }));
+        Ok(written.result)
     }
 
     /// Whether the database itself has to refuse writes for this query.
@@ -200,6 +238,7 @@ pub(super) async fn prepare_query(
         approval,
         reads_only,
         reloaded_readonly: false,
+        undo_turned_off: false,
     };
     query.ensure_read()?;
     Ok(query)
@@ -326,6 +365,9 @@ pub(super) async fn approve_query(
                         audit.error = Some(err.message.clone());
                         err
                     })?;
+                    prepared.undo_turned_off = !reloaded_config
+                        .mcp_undo_capture
+                        .unwrap_or(DEFAULT_MCP_UNDO_CAPTURE);
                     prepared.reloaded_readonly =
                         config::is_connection_readonly(&reloaded_config, &prepared.conn.id);
                     let is_readonly_after_approval =
@@ -457,8 +499,22 @@ impl ActivityLog {
         if !self.enabled || audit.unlogged {
             return;
         }
+        let id = ai_activity::new_uuid();
+        // The rows are saved before the entry that offers to undo the write.
+        let undo = audit.undo.as_ref().map(|undo| {
+            let saved = undo.as_ref().map_err(|reason| *reason).and_then(|rows| {
+                ai_undo::save_in(&get_app_config_dir(), &id, rows).map_err(|e| {
+                    eprintln!("[MCP] Failed to save undo data: {}", e);
+                    NoUndo::CaptureFailed
+                })
+            });
+            match saved {
+                Ok(()) => UndoInfo::available(),
+                Err(reason) => UndoInfo::unavailable(reason),
+            }
+        });
         let event = AiActivityEvent {
-            id: ai_activity::new_uuid(),
+            id,
             session_id: self.session_id.clone(),
             timestamp: ai_activity::now_iso8601(),
             tool: audit.tool.clone(),
@@ -475,9 +531,12 @@ impl ActivityLog {
             approval_id: audit.approval_id.clone(),
             preview_sql: audit.preview_sql.clone(),
             preview_stale: audit.preview_stale,
+            undo,
+            undo_of: None,
         };
         if let Err(e) = ai_activity::append_and_rotate(&event, self.max_entries) {
             eprintln!("[MCP] Failed to write audit log: {}", e);
+            ai_undo::remove_in(&get_app_config_dir(), &event.id);
         }
     }
 }

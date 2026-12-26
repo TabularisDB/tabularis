@@ -263,6 +263,16 @@ export function McpSafetySection() {
                 </SettingRow>
 
                 <SettingRow
+                    label={t('mcp.safety.undoCapture')}
+                    description={t('mcp.safety.undoCaptureDesc')}
+                >
+                    <SettingToggle
+                        checked={settings.mcpUndoCapture ?? true}
+                        onChange={(v) => updateSetting('mcpUndoCapture', v)}
+                    />
+                </SettingRow>
+
+                <SettingRow
                     label={t('mcp.safety.approvalAlwaysOnTop')}
                     description={t('mcp.safety.approvalAlwaysOnTopDesc')}
                 >
