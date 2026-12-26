@@ -2197,6 +2197,7 @@
     "selectColumn": "تحديد العمود",
     "deselectColumn": "إلغاء تحديد العمود",
     "freezeThroughColumn": "تثبيت حتى هذا العمود",
+    "showAsDateTime": "إظهار كتاريخ/وقت",
     "unfreezeColumns": "إلغاء تثبيت الأعمدة",
     "freezeThroughRow": "تثبيت حتى هذا الصف",
     "unfreezeRows": "إلغاء تثبيت الصفوف",
