@@ -43,6 +43,7 @@ export function useCommandPaletteActionItems(
             next_bookmark: !!focusContext?.inMonaco,
             previous_bookmark: !!focusContext?.inMonaco,
             clear_bookmarks: !!focusContext?.inMonaco,
+            rename_alias: !!focusContext?.inMonaco,
             copy_selection: !focusContext?.inEditable,
             // `?` types a character in a text field instead of opening the overlay.
             show_shortcuts: !focusContext?.inEditable,
