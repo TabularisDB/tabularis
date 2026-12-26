@@ -49,6 +49,40 @@ fn omitted_fields_preserve_static_metadata() {
     assert_eq!(resolved.type_mappings["JSON"], "TEXT");
 }
 
+#[tokio::test]
+async fn discovery_can_disable_the_manifest_debugger_for_one_connection() {
+    let mut base = manifest();
+    base.capabilities.routine_debug = Some(1);
+    let driver = crate::plugins::driver::test_driver_with_manifest(base, |request| {
+        assert_eq!(request.method, "get_connection_metadata");
+        assert_eq!(
+            request.params["supported_capability_overrides"],
+            json!(["routine_debug"])
+        );
+        Ok(json!({ "capabilities": { "routine_debug": false } }))
+    })
+    .with_connection_metadata(true);
+
+    let snapshot = driver
+        .for_connection(&params("jdbc:example"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(snapshot.manifest().capabilities.routine_debug, None);
+    assert_eq!(driver.manifest().capabilities.routine_debug, Some(1));
+
+    let overrides: ConnectionMetadataOverrides =
+        serde_json::from_value(json!({ "capabilities": { "routine_debug": true } })).unwrap();
+    assert_eq!(
+        overrides
+            .resolve(&manifest(), &[])
+            .unwrap()
+            .capabilities
+            .routine_debug,
+        None
+    );
+}
+
 #[test]
 fn explicit_false_and_empty_collections_replace_defaults() {
     let overrides: ConnectionMetadataOverrides = serde_json::from_value(json!({

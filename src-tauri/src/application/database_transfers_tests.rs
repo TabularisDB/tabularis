@@ -504,6 +504,239 @@ fn streams_sql_statements_and_ignores_line_comments() {
 }
 
 #[test]
+fn oracle_import_preserves_statement_boundaries() {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),
+        ..Default::default()
+    };
+    let cases: &[(&str, &[&str])] = &[
+        ("UPDATE t SET n = 8\n/\n2;", &["UPDATE t SET n = 8\n/\n2"]),
+        ("UPDATE t SET n = 8\n/\ncommit", &["UPDATE t SET n = 8\n/\ncommit"]),
+        (
+            "UPDATE t SET n = 8\n/\ncommit\n/\n2;",
+            &["UPDATE t SET n = 8\n/\ncommit\n/\n2"],
+        ),
+        (
+            "UPDATE t SET n = 8\n/\ncall WHERE id = 1;",
+            &["UPDATE t SET n = 8\n/\ncall WHERE id = 1"],
+        ),
+        (
+            "UPDATE t SET n = 8\n/\ncommit;\n/\nCOMMIT;",
+            &["UPDATE t SET n = 8\n/\ncommit", "COMMIT"],
+        ),
+        (
+            "UPDATE t SET n = 1\n/\nANALYZE /* next\n*/ TABLE t COMPUTE STATISTICS;",
+            &["UPDATE t SET n = 1", "ANALYZE /* next\n*/ TABLE t COMPUTE STATISTICS"],
+        ),
+        (
+            "UPDATE t SET n = 1\n/\nANALYZE TABLE t COMPUTE STATISTICS;",
+            &["UPDATE t SET n = 1", "ANALYZE TABLE t COMPUTE STATISTICS"],
+        ),
+        (
+            "UPDATE t SET n = 8\n/\nmerge + 1;\nUPDATE t SET n = 8\n/\nrollback;",
+            &["UPDATE t SET n = 8\n/\nmerge + 1", "UPDATE t SET n = 8\n/\nrollback"],
+        ),
+        (
+            "SELECT 1 FROM dual\n/\nBEGIN NULL; END;\nSELECT 2 FROM dual;",
+            &["SELECT 1 FROM dual", "BEGIN NULL; END;", "SELECT 2 FROM dual"],
+        ),
+        (
+            "SELECT 1 FROM dual\n/\nAUDIT SELECT TABLE;\nNOAUDIT SELECT TABLE;\nSET TRANSACTION READ ONLY;",
+            &["SELECT 1 FROM dual", "AUDIT SELECT TABLE", "NOAUDIT SELECT TABLE", "SET TRANSACTION READ ONLY"],
+        ),
+        ("SELECT a#b FROM t;", &["SELECT a#b FROM t"]),
+        (
+            "UPDATE t SET n = 8\n/\n-- divisor\nCASE WHEN n = 0 THEN 2 ELSE n END;",
+            &["UPDATE t SET n = 8\n/\n-- divisor\nCASE WHEN n = 0 THEN 2 ELSE n END"],
+        ),
+        (
+            "INSERT INTO t VALUES (1)\n / \n-- next\nINSERT INTO t VALUES (2)\r/\r",
+            &["INSERT INTO t VALUES (1)", "-- next\nINSERT INTO t VALUES (2)"],
+        ),
+        (
+            "INSERT INTO t VALUES (1)\n/\n/* next\n*/ INSERT INTO t VALUES (2);",
+            &["INSERT INTO t VALUES (1)", "/* next\n*/ INSERT INTO t VALUES (2)"],
+        ),
+        (
+            "CREATE AND COMPILE JAVA SOURCE NAMED \"Demo\" AS\npublic class Demo {}\n/\nSELECT 1 FROM dual;",
+            &["CREATE AND COMPILE JAVA SOURCE NAMED \"Demo\" AS\npublic class Demo {}", "SELECT 1 FROM dual"],
+        ),
+        (
+            "CREATE JAVA RESOURCE NAMED \"resource\" USING BFILE (dir, 'name')\n/\nANALYZE TABLE t COMPUTE STATISTICS;",
+            &["CREATE JAVA RESOURCE NAMED \"resource\" USING BFILE (dir, 'name')", "ANALYZE TABLE t COMPUTE STATISTICS"],
+        ),
+        (
+            "CREATE OR REPLACE AND RESOLVE JAVA CLASS USING BFILE (dir, 'Demo.class')\n/\nSELECT 1 FROM dual;",
+            &["CREATE OR REPLACE AND RESOLVE JAVA CLASS USING BFILE (dir, 'Demo.class')", "SELECT 1 FROM dual"],
+        ),
+        (
+            "DECLARE n NUMBER := CASE WHEN 1=1 THEN 1 ELSE 2 END; BEGIN NULL; END;\nBEGIN NULL; END;",
+            &["DECLARE n NUMBER := CASE WHEN 1=1 THEN 1 ELSE 2 END; BEGIN NULL; END;", "BEGIN NULL; END;"],
+        ),
+        (
+            "DECLARE PROCEDURE p IS BEGIN NULL; END; BEGIN p; END;\nBEGIN NULL; END;",
+            &["DECLARE PROCEDURE p IS BEGIN NULL; END; BEGIN p; END;", "BEGIN NULL; END;"],
+        ),
+        (
+            "<<outer_block>> DECLARE PROCEDURE p; PROCEDURE p IS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END f; BEGIN IF f = 1 THEN NULL; END IF; END p; BEGIN p; END outer_block; SELECT 1 FROM dual;",
+            &["<<outer_block>> DECLARE PROCEDURE p; PROCEDURE p IS FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END f; BEGIN IF f = 1 THEN NULL; END IF; END p; BEGIN p; END outer_block;", "SELECT 1 FROM dual"],
+        ),
+        (
+            "BEGIN NULL; END;\nBEGIN NULL; END;",
+            &["BEGIN NULL; END;", "BEGIN NULL; END;"],
+        ),
+        (
+            "BEGIN\n  IF x = 1 THEN BEGIN NULL; END; END IF;\n  LOOP EXIT; END LOOP;\n  x := CASE WHEN x = 1 THEN 2 ELSE 3 END;\nEND;\nSELECT 1 FROM dual;",
+            &[
+                "BEGIN\n  IF x = 1 THEN BEGIN NULL; END; END IF;\n  LOOP EXIT; END LOOP;\n  x := CASE WHEN x = 1 THEN 2 ELSE 3 END;\nEND;",
+                "SELECT 1 FROM dual",
+            ],
+        ),
+        (
+            "CREATE PACKAGE BODY p AS\n PROCEDURE f IS BEGIN NULL; END;\nEND p;\n/\nSELECT 1 FROM dual;",
+            &["CREATE PACKAGE BODY p AS\n PROCEDURE f IS BEGIN NULL; END;\nEND p;", "SELECT 1 FROM dual"],
+        ),
+        (
+            "BEGIN NULL; END;\r/\rBEGIN NULL; END;\r\n/\n",
+            &["BEGIN NULL; END;", "BEGIN NULL; END;"],
+        ),
+        (
+            "SELECT 1 FROM dual; -- note\rSELECT 2 FROM dual;",
+            &["SELECT 1 FROM dual", "-- note\nSELECT 2 FROM dual"],
+        ),
+        (
+            "SELECT q'[a\r/\rb]' FROM dual;\rSELECT 'x\ry' FROM dual;",
+            &["SELECT q'[a\r/\rb]' FROM dual", "SELECT 'x\ry' FROM dual"],
+        ),
+        (
+            "<<outer_block>> BEGIN NULL; END outer_block;\nBEGIN NULL; END;",
+            &["<<outer_block>> BEGIN NULL; END outer_block;", "BEGIN NULL; END;"],
+        ),
+        (
+            "DECLARE PROCEDURE p IS BEGIN NULL; END; BEGIN p; END;\n/\nSELECT 1 FROM dual;",
+            &["DECLARE PROCEDURE p IS BEGIN NULL; END; BEGIN p; END;", "SELECT 1 FROM dual"],
+        ),
+    ];
+    for (input, expected) in cases {
+        let reader = BufReader::with_capacity(1, Cursor::new(input.as_bytes()));
+        let mut stream = SqlStatementStream::new(reader).with_capabilities(&capabilities);
+        for statement in *expected {
+            assert_eq!(
+                stream.next_statement().unwrap().as_deref(),
+                Some(*statement),
+                "{input:?}"
+            );
+        }
+        assert_eq!(stream.next_statement().unwrap(), None, "{input:?}");
+    }
+}
+
+#[test]
+fn oracle_import_respects_plugin_quote_and_comment_rules() {
+    let capabilities = DriverCapabilities {
+        sql_syntax: crate::drivers::sql_syntax::SqlSyntaxDescriptor::from_value(
+            &serde_json::json!({
+                "extends": "oracle",
+                "quotes": [{"open": "`", "kind": "identifier"}, {"open": "'", "kind": "string", "escape": "backslash"}],
+                "nested_block_comments": true,
+                "hash_comments": true
+            }),
+        ),
+        ..Default::default()
+    };
+    let first = "SELECT `semi;colon`, 'it\\'s;ok' /* outer /* inner */ ; */ FROM t";
+    let input = format!("{first};\n# comment;\nSELECT 2;\nSELECT 1# note; text\nFROM dual;");
+    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+    assert_eq!(stream.next_statement().unwrap().as_deref(), Some(first));
+    assert_eq!(
+        stream.next_statement().unwrap().as_deref(),
+        Some("# comment;\nSELECT 2")
+    );
+    assert_eq!(
+        stream.next_statement().unwrap().as_deref(),
+        Some("SELECT 1# note; text\nFROM dual")
+    );
+    assert_eq!(stream.next_statement().unwrap(), None);
+}
+
+#[test]
+fn streams_oracle_packages_and_mixed_sql_without_client_delimiters() {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),
+        ..Default::default()
+    };
+    let package = "/* exported package */\r\nCREATE OR REPLACE\r\nPACKAGE p AS\r\n  FUNCTION f RETURN NUMBER;\r\nEND p;";
+    let body = "CREATE OR REPLACE PACKAGE BODY p AS\n FUNCTION f RETURN NUMBER IS\n BEGIN\n  RETURN 42;\n END;\nEND p;";
+    let anonymous = "<<last_block>>\nBEGIN NULL; END last_block;";
+    let input = format!(
+        "{package}\r\n / \r\n{body}\n/\nCREATE TABLE t (n NUMBER); INSERT INTO t VALUES (1);\n{anonymous}"
+    );
+    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+
+    for expected in [
+        package,
+        body,
+        "CREATE TABLE t (n NUMBER)",
+        "INSERT INTO t VALUES (1)",
+        anonymous,
+    ] {
+        assert_eq!(stream.next_statement().unwrap().as_deref(), Some(expected));
+    }
+    assert_eq!(stream.next_statement().unwrap(), None);
+}
+
+#[test]
+fn oracle_stream_ignores_delimiters_inside_multiline_literals_and_comments() {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),
+        ..Default::default()
+    };
+    let block = "BEGIN\n  /* comment;\n/\n  */ NULL;\n  p(nq'🦀It's text;\n/\n🦀', 'line one'';\n/\nline two');\nEND; -- finished";
+    let query = "SELECT q'[;\n/\n-- text]' AS \"A;\" FROM dual";
+    let with_routine =
+        "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f() FROM dual";
+    let input = format!(
+        "{block}\n/\n{query};\n/\n{with_routine}; -- trailing comment;\n/\n-- trailing line\n/* trailing block */\n/"
+    );
+    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+
+    for expected in [
+        block,
+        query,
+        &format!("{with_routine} -- trailing comment;"),
+    ] {
+        assert_eq!(stream.next_statement().unwrap().as_deref(), Some(expected));
+    }
+    assert_eq!(stream.next_statement().unwrap(), None);
+}
+
+#[test]
+fn finishing_a_statement_reuses_its_buffer() {
+    let mut stream = SqlStatementStream::new(Cursor::new(b""));
+    stream.current_statement = "\u{2003} SELECT 'é'; \n".to_owned();
+    let old_buffer = stream.current_statement.as_ptr();
+
+    let statement = stream.finish_statement().unwrap();
+    assert_eq!(statement, "SELECT 'é';");
+    assert_eq!(statement.as_ptr(), old_buffer);
+}
+
+#[test]
+fn bounds_the_entire_oracle_unit_even_with_inner_semicolons() {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(crate::drivers::driver_trait::SqlDialect::Oracle),
+        ..Default::default()
+    };
+    let input = "BEGIN\n NULL;\n NULL;\nEND;\n/\n";
+    let mut stream =
+        SqlStatementStream::with_limit(Cursor::new(input), 18).with_capabilities(&capabilities);
+    assert!(stream
+        .next_statement()
+        .unwrap_err()
+        .contains("exceeds the 18 byte import limit"));
+}
+
+#[test]
 fn bounds_each_statement_and_line_but_not_the_whole_script() {
     // Each statement is 10 bytes plus a newline; the script is far over the limit.
     let script = "SELECT 01;\n".repeat(50);

@@ -1,7 +1,8 @@
+use super::oracle_statements;
 use super::query_sessions::{SessionRun, TransactionEnd};
 use crate::commands::TransactionalCancelSignal;
 use crate::drivers::driver_trait::{
-    BatchProgressFn, DatabaseDriver, QuerySession, TransactionalProgressFn,
+    BatchProgressFn, DatabaseDriver, DriverCapabilities, QuerySession, TransactionalProgressFn,
 };
 use crate::models::{
     BatchStatementResult, ExplainQueryOutput, QueryResult, TransactionalBatchResult,
@@ -479,11 +480,11 @@ pub async fn run_single_query(
         connection_id,
         query
     );
-    let sanitized_query = sanitize_user_query(&query);
-    let dropped = crate::sql_database_statements::dropped_database(&sanitized_query);
     let database_hint = database.clone();
     let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
+    let sanitized_query = sanitize_execution_query(&query, &driver.manifest().capabilities);
+    let dropped = crate::sql_database_statements::dropped_database(&sanitized_query);
 
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
     if read_only
@@ -734,17 +735,18 @@ pub async fn execute_query_batch(
         connection_id,
         queries.len()
     );
+    let database_hint = database.clone();
+    let (driver, params, _admitted) =
+        driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
+    let capabilities = &driver.manifest().capabilities;
     let sanitized_queries: Vec<String> = queries
         .iter()
-        .map(|query| sanitize_user_query(query))
+        .map(|query| sanitize_execution_query(query, capabilities))
         .collect();
     let dropped_per_statement: Vec<Option<String>> = sanitized_queries
         .iter()
         .map(|query| crate::sql_database_statements::dropped_database(query))
         .collect();
-    let database_hint = database.clone();
-    let (driver, params, _admitted) =
-        driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
     let driver_id = params.driver.clone();
 
     // Validate the entire batch before sending its first statement.
@@ -1754,11 +1756,22 @@ fn cancellation_slots_for_cancel(
 }
 
 pub(super) fn sanitize_user_query(query: &str) -> String {
+    normalize_query_quotes(query.trim().trim_end_matches(';'))
+}
+
+fn sanitize_execution_query(query: &str, capabilities: &DriverCapabilities) -> String {
+    if oracle_statements::uses_oracle_syntax(capabilities) {
+        let mut query = normalize_query_quotes(query.trim());
+        oracle_statements::prepare_for_execution(&mut query, capabilities);
+        query
+    } else {
+        sanitize_user_query(query)
+    }
+}
+
+fn normalize_query_quotes(query: &str) -> String {
     query
-        .trim()
-        .trim_end_matches(';')
-        .replace('\u{2018}', "'")
-        .replace('\u{2019}', "'")
+        .replace(['\u{2018}', '\u{2019}'], "'")
         .replace(['\u{201C}', '\u{201D}'], "\"")
 }
 

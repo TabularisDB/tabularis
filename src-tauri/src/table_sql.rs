@@ -310,7 +310,7 @@ pub fn unqualify_ddl(
         })
         .map(|schema| format!("{schema}."));
     let mut out = String::with_capacity(ddl.len());
-    let mut scanner = Scanner::new(rules);
+    let mut scanner = Scanner::default();
     let mut at = 0;
     while at < ddl.len() {
         if scanner.in_code()
@@ -327,7 +327,7 @@ pub fn unqualify_ddl(
                 continue;
             }
         }
-        let (len, _) = scanner.step(ddl, at);
+        let (len, _) = scanner.step(rules, ddl, at);
         out.push_str(&ddl[at..at + len]);
         at += len;
     }
@@ -422,7 +422,7 @@ impl<R: BufRead> TableSqlReader<R> {
         }
         let mut statement = String::new();
         let mut start_line = 0;
-        let mut scanner = Scanner::new(&self.rules);
+        let mut scanner = Scanner::default();
         let mut line = String::new();
         loop {
             line.clear();
@@ -471,7 +471,7 @@ impl<R: BufRead> TableSqlReader<R> {
             }
             let mut at = 0;
             while at < line.len() {
-                let (len, code) = scanner.step(&line, at);
+                let (len, code) = scanner.step(&self.rules, &line, at);
                 if code == Some(';') {
                     statement.push_str(&line[..at]);
                     let rest = &line[at + len..];
@@ -514,10 +514,18 @@ struct ScanQuote {
 }
 
 impl SqlScanRules {
+    pub(crate) fn hash_comments(&self) -> bool {
+        self.hash_comments
+    }
+
     pub fn new(syntax: &SqlSyntax, dialect: &DumpDialect) -> Self {
+        Self::from_syntax(syntax, Some(dialect))
+    }
+
+    pub(crate) fn from_syntax(syntax: &SqlSyntax, dump: Option<&DumpDialect>) -> Self {
         // Literals the host renders with backslash escapes must read back
         // the same way, even where the quote rule itself only doubles.
-        let backslash_literals = dialect.string_escape != LiteralStyle::Standard;
+        let backslash_literals = dump.is_some_and(|d| d.string_escape != LiteralStyle::Standard);
         let mut quotes = syntax
             .quotes
             .iter()
@@ -536,7 +544,7 @@ impl SqlScanRules {
             .collect::<Vec<_>>();
         // The identifier quote the dump writes is always a quote, also for a
         // plugin whose syntax doesn't list it.
-        let identifier = dialect.identifier_quote.clone();
+        let identifier = dump.map(|d| d.identifier_quote.clone()).unwrap_or_default();
         if !identifier.is_empty() && !quotes.iter().any(|quote| quote.open == identifier) {
             let close = if identifier == "[" {
                 "]".to_string()
@@ -580,33 +588,50 @@ enum ScanState {
 
 /// Walks SQL text one token start at a time and keeps the lexer state
 /// across calls, so it can be fed a file line by line.
-struct Scanner<'a> {
-    rules: &'a SqlScanRules,
+pub(crate) struct Scanner {
     state: ScanState,
 }
 
-impl<'a> Scanner<'a> {
-    fn new(rules: &'a SqlScanRules) -> Self {
+impl Default for Scanner {
+    fn default() -> Self {
         Self {
-            rules,
             state: ScanState::Code,
         }
     }
+}
 
-    fn in_code(&self) -> bool {
+impl Scanner {
+    pub(crate) fn in_code(&self) -> bool {
         self.state == ScanState::Code
+    }
+
+    pub(crate) fn in_comment(&self) -> bool {
+        matches!(
+            self.state,
+            ScanState::LineComment | ScanState::BlockComment(_)
+        )
+    }
+
+    pub(crate) fn end_line(&mut self) {
+        if self.state == ScanState::LineComment {
+            self.state = ScanState::Code;
+        }
     }
 
     /// Reads from byte `at` of `text`. Returns how many bytes it read and,
     /// when they are a plain code character (not part of a quote or a
     /// comment), that character.
-    fn step(&mut self, text: &str, at: usize) -> (usize, Option<char>) {
+    pub(crate) fn step(
+        &mut self,
+        rules: &SqlScanRules,
+        text: &str,
+        at: usize,
+    ) -> (usize, Option<char>) {
         let rest = &text[at..];
         let Some(ch) = rest.chars().next() else {
             return (0, None);
         };
         let len = ch.len_utf8();
-        let rules = self.rules;
         match &mut self.state {
             ScanState::Code => {
                 if rest.starts_with("--")

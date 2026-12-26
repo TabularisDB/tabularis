@@ -1,8 +1,9 @@
 use super::connection_files::GeneratedFile;
 use super::file_transfers::{ClaimedUpload, FileTransferStore};
+use super::oracle_statements::{self, OracleScript};
 use super::table_row_transfers;
 use crate::commands::{register_abort_handle, unregister_abort_handle, AbortHandleMap};
-use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities};
+use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities, DriverCapabilities};
 use crate::drivers::{mysql, sqlite};
 use crate::dump_utils::DumpDialect;
 use crate::models::{ConnectionParams, Pagination, TableColumn};
@@ -1154,7 +1155,6 @@ async fn execute_import(
             "This file or driver does not support creating a database during import".into(),
         );
     }
-    let mut stream = SqlStatementStream::new(reader);
     emit_progress(
         runtime,
         session_id,
@@ -1170,6 +1170,7 @@ async fn execute_import(
 
     match driver {
         "mysql" => {
+            let mut stream = SqlStatementStream::new(reader);
             let pool = get_mysql_pool(params).await?;
             let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
             for statement in [
@@ -1205,6 +1206,7 @@ async fn execute_import(
             emit_import_complete(runtime, session_id, connection_id, executed);
         }
         "sqlite" => {
+            let mut stream = SqlStatementStream::new(reader);
             let pool = get_sqlite_pool(params).await?;
             let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
             let mut executed = 0;
@@ -1221,8 +1223,9 @@ async fn execute_import(
         }
         _ => {
             let drv = crate::drivers::registry::get_connection_driver(params).await?;
-            let is_postgres =
-                DumpDialect::from_capabilities(driver, &drv.manifest().capabilities).postgres;
+            let capabilities = &drv.manifest().capabilities;
+            let is_postgres = DumpDialect::from_capabilities(driver, capabilities).postgres;
+            let mut stream = SqlStatementStream::new(reader).with_capabilities(capabilities);
             let fallback_schema = if is_postgres {
                 Some(schema.unwrap_or("public"))
             } else {
@@ -1295,7 +1298,9 @@ fn statement_error(executed: usize, error: impl std::fmt::Display, statement: &s
 struct SqlStatementStream<R: BufRead> {
     reader: R,
     current_statement: String,
-    line_buffer: Vec<u8>,
+    line_buffer: String,
+    line_offset: usize,
+    oracle: Option<OracleScript>,
     /// Bound on one statement, its lines and the comment lines between
     /// statements: a small compressed upload can decode to a single line of
     /// any length, which would otherwise be buffered whole.
@@ -1311,53 +1316,116 @@ impl<R: BufRead> SqlStatementStream<R> {
         Self {
             reader,
             current_statement: String::new(),
-            line_buffer: Vec::new(),
+            line_buffer: String::new(),
+            line_offset: 0,
+            oracle: None,
             max_statement_bytes,
         }
     }
 
+    fn with_capabilities(mut self, capabilities: &DriverCapabilities) -> Self {
+        self.oracle = oracle_statements::uses_oracle_syntax(capabilities)
+            .then(|| OracleScript::new(capabilities));
+        self
+    }
+
     fn next_statement(&mut self) -> Result<Option<String>, String> {
         loop {
-            self.line_buffer.clear();
-            let remaining = self
-                .max_statement_bytes
-                .saturating_sub(self.current_statement.len() as u64);
-            let read = (&mut self.reader)
-                .take(remaining.saturating_add(1))
-                .read_until(b'\n', &mut self.line_buffer)
-                .map_err(|error| error.to_string())?;
-            if read as u64 > remaining {
-                return Err(format!(
-                    "A statement or line in the SQL file exceeds the {} byte import limit",
-                    self.max_statement_bytes
-                ));
+            if self.line_offset == self.line_buffer.len() && !self.read_line()? {
+                return Ok(self.finish_statement());
             }
-            if read == 0 {
-                if self.current_statement.trim().is_empty() {
-                    return Ok(None);
+            let line = &self.line_buffer[self.line_offset..];
+            if let Some(oracle) = &mut self.oracle {
+                if let Some((keep, consume)) =
+                    oracle.delimiter(&self.current_statement, line, self.line_offset == 0)
+                {
+                    self.current_statement.push_str(&line[..keep]);
+                    self.line_offset += consume;
+                    if let Some(statement) = self.finish_statement() {
+                        return Ok(Some(statement));
+                    }
+                } else {
+                    oracle.append_line(&mut self.current_statement, line);
+                    self.line_offset = self.line_buffer.len();
                 }
-                return Ok(Some(
-                    std::mem::take(&mut self.current_statement)
-                        .trim()
-                        .to_string(),
-                ));
+                continue;
             }
-            let line = std::str::from_utf8(&self.line_buffer)
-                .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
+
+            self.line_offset = self.line_buffer.len();
             let trimmed = line.trim();
             if trimmed.starts_with("--") || trimmed.is_empty() {
                 continue;
             }
             self.current_statement.push_str(line);
             if trimmed.ends_with(';') {
-                return Ok(Some(
-                    std::mem::take(&mut self.current_statement)
-                        .trim()
-                        .to_string(),
-                ));
+                return Ok(self.finish_statement());
             }
         }
     }
+
+    fn read_line(&mut self) -> Result<bool, String> {
+        let mut bytes = std::mem::take(&mut self.line_buffer).into_bytes();
+        bytes.clear();
+        self.line_offset = 0;
+        let remaining = self
+            .max_statement_bytes
+            .saturating_sub(self.current_statement.len() as u64);
+        let mut reader = (&mut self.reader).take(remaining.saturating_add(1));
+        let read = if self.oracle.is_some() {
+            read_oracle_line(&mut reader, &mut bytes)
+        } else {
+            reader.read_until(b'\n', &mut bytes)
+        }
+        .map_err(|error| error.to_string())?;
+        if read as u64 > remaining {
+            return Err(format!(
+                "A statement or line in the SQL file exceeds the {} byte import limit",
+                self.max_statement_bytes
+            ));
+        }
+        self.line_buffer = String::from_utf8(bytes)
+            .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
+        Ok(read != 0)
+    }
+
+    fn finish_statement(&mut self) -> Option<String> {
+        let mut statement = match &mut self.oracle {
+            Some(oracle) => oracle.finish(&mut self.current_statement)?,
+            None => std::mem::take(&mut self.current_statement),
+        };
+        let without_leading = statement.trim_start();
+        let start = statement.len() - without_leading.len();
+        let len = without_leading.trim_end().len();
+        if len == 0 {
+            return None;
+        }
+        // Keep the original allocation even when the statement is near the import limit.
+        statement.truncate(start + len);
+        statement.drain(..start);
+        Some(statement)
+    }
+}
+
+/// Keep the original line ending, including CRLF across buffer boundaries.
+fn read_oracle_line(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> std::io::Result<usize> {
+    loop {
+        let buffer = reader.fill_buf()?;
+        if buffer.is_empty() {
+            break;
+        }
+        let end = buffer.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
+        let count = end.map_or(buffer.len(), |index| index + 1);
+        bytes.extend_from_slice(&buffer[..count]);
+        reader.consume(count);
+        if end.is_some() {
+            if bytes.last() == Some(&b'\r') && reader.fill_buf()?.first() == Some(&b'\n') {
+                bytes.push(b'\n');
+                reader.consume(1);
+            }
+            break;
+        }
+    }
+    Ok(bytes.len())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

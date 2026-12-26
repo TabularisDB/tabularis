@@ -22,6 +22,7 @@ pub mod metadata;
 pub mod missing_database;
 pub mod notebooks;
 pub mod operations;
+mod oracle_statements;
 pub mod persistence;
 pub mod plugin_accounts;
 pub mod plugin_assets;

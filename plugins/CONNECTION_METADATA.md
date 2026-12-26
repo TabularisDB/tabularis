@@ -84,6 +84,10 @@ tunnel parameters and plugin-specific fields are resolved through the normal
 host path. Do not log this object: it can contain passwords or credential-bearing
 URIs.
 
+The outer request may include a `supported_capability_overrides` array. Before
+returning a negotiated override, check that the host lists it in this array.
+Older hosts reject unknown capability fields.
+
 An abbreviated response:
 
 ```json
@@ -127,6 +131,8 @@ The allowed capability overrides are:
 - `identifier_quote`, `sql_dialect`
 - `alter_primary_key`, `alter_column`, `create_foreign_keys`, `manage_tables`
 - `readonly`, `auto_increment_keyword`, `serial_type`, `inline_pk`
+- `routine_debug` (negotiated). Return `false` to disable the debugger on this
+  connection. Omit the field to retain the manifest's protocol version.
 
 Connection-form fields, plugin identity and executable settings cannot be
 overridden, and neither can `sql_syntax`: it always comes from the manifest. A
