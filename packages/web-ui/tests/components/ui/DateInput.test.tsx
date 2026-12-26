@@ -1,6 +1,38 @@
+import {useState} from 'react';
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {render, screen, fireEvent} from '@testing-library/react';
 import {DateInput} from '@/components/ui/DateInput';
+import type {DateInputMode} from '@/utils/dateInput';
+
+/** Renders the editor under a parent that stores each change, as the grid does. */
+function renderControlled(initial: string, mode: DateInputMode) {
+    const onChange = vi.fn();
+    const Parent = () => {
+        const [value, setValue] = useState(initial);
+        return (
+            <DateInput
+                value={value}
+                mode={mode}
+                onChange={(next) => {
+                    onChange(next);
+                    setValue(next);
+                }}
+            />
+        );
+    };
+    render(<Parent />);
+    return onChange;
+}
+
+/** Types into a spinner: year, hours, minutes, seconds (time mode has no year). */
+function typeInto(index: number, value: string) {
+    fireEvent.change(screen.getAllByRole('spinbutton')[index], {target: {value}});
+}
+
+function pick(name: string, option: string) {
+    fireEvent.click(screen.getByRole('button', {name}));
+    fireEvent.click(screen.getByRole('option', {name: option}));
+}
 
 describe('DateInput', () => {
     beforeEach(() => {
@@ -87,5 +119,57 @@ describe('DateInput', () => {
         fireEvent.keyDown(screen.getAllByRole('button', {expanded: false})[0], {key: 'Enter'});
         expect(onCommitValue).not.toHaveBeenCalled();
         expect(onKeyDown).toHaveBeenCalledTimes(1);
+    });
+
+    describe('keeps the parts it has no field for', () => {
+        it.each<[string, DateInputMode, number, string, string]>([
+            ['2026-03-01 10:00:00.123456', 'datetime', 1, '11', '2026-03-01 11:00:00.123456'],
+            ['2026-03-01 10:00:00.123456', 'datetime', 3, '30', '2026-03-01 10:00:30.123456'],
+            ['2026-03-01T10:00:00Z', 'datetime', 1, '11', '2026-03-01T11:00:00Z'],
+            ['2026-03-01T10:00Z', 'datetime', 1, '11', '2026-03-01T11:00:00Z'],
+            ['2026-03-01 10:00:00+05:30', 'datetime', 1, '11', '2026-03-01 11:00:00+05:30'],
+            ['10:30:15.123456', 'time', 1, '31', '10:31:15.123456'],
+        ])('%s (%s), field %i set to %s', (value, mode, index, typed, expected) => {
+            const onChange = renderControlled(value, mode);
+            typeInto(index, typed);
+            expect(onChange).toHaveBeenLastCalledWith(expected);
+        });
+
+        it('when a month is picked and the day is clamped', () => {
+            const onChange = renderControlled('2026-01-31T10:00:00.5Z', 'datetime');
+            pick('dateInput.month', 'February');
+            expect(onChange).toHaveBeenLastCalledWith('2026-02-28T10:00:00.5Z');
+        });
+
+        it('while a year is typed digit by digit', () => {
+            const onChange = renderControlled('2026-03-01 10:00:00.123456', 'datetime');
+            for (const typed of ['2', '20', '202', '2027']) typeInto(0, typed);
+            expect(onChange).toHaveBeenLastCalledWith('2027-03-01 10:00:00.123456');
+        });
+
+        it('so changing a field back restores the original value', () => {
+            const onChange = renderControlled('2026-03-01T10:00:00.123+02:00', 'datetime');
+            typeInto(1, '11');
+            typeInto(1, '10');
+            expect(onChange).toHaveBeenLastCalledWith('2026-03-01T10:00:00.123+02:00');
+        });
+    });
+
+    it('does not report a change when it opens and closes without an edit', () => {
+        const onChange = vi.fn();
+        const onBlur = vi.fn();
+        render(
+            <DateInput
+                value="2026-03-01T10:00:00.123456Z"
+                mode="datetime"
+                onChange={onChange}
+                onBlur={onBlur}
+            />,
+        );
+        const [year] = screen.getAllByRole('spinbutton');
+        fireEvent.focus(year);
+        fireEvent.blur(year);
+        expect(onBlur).toHaveBeenCalledTimes(1);
+        expect(onChange).not.toHaveBeenCalled();
     });
 });

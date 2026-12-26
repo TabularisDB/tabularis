@@ -4,6 +4,7 @@ import {
     getMonthNames,
     parseDateTime,
     formatDateTime,
+    updateDateTime,
     daysInMonth,
     type DateInputMode,
     type ParsedDateTime,
@@ -241,6 +242,45 @@ describe('dateInput utils', () => {
         it('should write whole seconds without a time zone', () => {
             const now = parseDateTime('2026-02-24 15:30:00.123456+05:30');
             expect(formatDateTime(now, 'datetime')).toBe('2026-02-24 15:30:00');
+        });
+    });
+
+    // ---------------------------------------------------------------------------
+    describe('updateDateTime', () => {
+        it.each([
+            ['2026-03-01 10:00:00', '2026-03-01 11:00:00'],
+            ['2026-03-01 10:00:00.123456', '2026-03-01 11:00:00.123456'],
+            ['2026-03-01T10:00:00', '2026-03-01T11:00:00'],
+            ['2026-03-01T10:00:00.5Z', '2026-03-01T11:00:00.5Z'],
+            ['2026-03-01 10:00:00-03', '2026-03-01 11:00:00-03'],
+            ['2026-03-01 10:00:00 +05:30', '2026-03-01 11:00:00 +05:30'],
+            ['2026-03-01T10:00Z', '2026-03-01T11:00:00Z'],
+            ['2026-03-01', '2026-03-01 11:00:00'],
+        ])('should change only the hour of %s', (value, expected) => {
+            expect(updateDateTime(value, {hours: 11}, 'datetime')).toBe(expected);
+        });
+
+        it('should keep the fraction and offset of a time', () => {
+            expect(updateDateTime('10:30:15.123456+02', {minutes: 31}, 'time')).toBe(
+                '10:31:15.123456+02',
+            );
+        });
+
+        it('should write only the date in date mode', () => {
+            expect(updateDateTime('2026-03-01', {day: 2}, 'date')).toBe('2026-03-02');
+            expect(updateDateTime('2026-03-01T10:00:00Z', {day: 2}, 'date')).toBe('2026-03-02');
+        });
+
+        it('should clamp the day to the new month', () => {
+            expect(updateDateTime('2024-01-31 10:00:00.5', {month: 2}, 'datetime')).toBe(
+                '2024-02-29 10:00:00.5',
+            );
+        });
+
+        it('should not carry over the rest of a malformed time', () => {
+            expect(updateDateTime('2026-03-01 10:30:5', {hours: 11}, 'datetime')).toBe(
+                '2026-03-01 11:30:00',
+            );
         });
     });
 

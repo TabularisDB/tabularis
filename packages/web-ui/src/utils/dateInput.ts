@@ -151,3 +151,27 @@ export function formatDateTime(dt: ParsedDateTime, mode: DateInputMode): string 
 export function daysInMonth(month: number, year: number): number {
     return new Date(year, month, 0).getDate();
 }
+
+// A date and time up to its last field. The lookahead leaves malformed times out.
+const DATETIME_FIELDS = /^\d{4}-\d{2}-\d{2}([T ])\d{2}:\d{2}(?::\d{2})?(?![\d:])/;
+const TIME_FIELDS = /^\d{2}:\d{2}:\d{2}(?![\d:])/;
+
+/**
+ * Changes some components of a date/datetime string and keeps what the
+ * components can't hold: the `T` separator, and the fractional seconds and time
+ * zone after the time. The day is clamped to the resulting month.
+ */
+export function updateDateTime(
+    value: string,
+    changes: Partial<ParsedDateTime>,
+    mode: DateInputMode,
+): string {
+    const next = {...parseDateTime(value), ...changes};
+    next.day = Math.min(next.day, daysInMonth(next.month, next.year));
+    const formatted = formatDateTime(next, mode);
+    if (mode === 'date') return formatted;
+
+    const fields = value.match(DATETIME_FIELDS) ?? value.match(TIME_FIELDS);
+    if (!fields) return formatted;
+    return formatted.replace(' ', fields[1] ?? ' ') + value.slice(fields[0].length);
+}
