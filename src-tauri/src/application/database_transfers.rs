@@ -1,6 +1,7 @@
 use super::connection_files::GeneratedFile;
 use super::file_transfers::{ClaimedUpload, FileTransferStore};
 use super::table_row_transfers;
+use super::table_transfers::{check_hex_reads, column_reads, export_select_unordered, render_row};
 use crate::commands::{register_abort_handle, unregister_abort_handle, AbortHandleMap};
 use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities};
 use crate::drivers::{mysql, sqlite};
@@ -783,20 +784,37 @@ async fn export_table_data(
     table: &str,
     schema: Option<&str>,
 ) -> Result<(), String> {
-    let query = format!("SELECT * FROM {}", dialect.table_ref(schema, table));
     if !drv.manifest().is_builtin {
+        let query = format!("SELECT * FROM {}", dialect.table_ref(schema, table));
         return export_plugin_table_data(writer, drv, params, dialect, table, schema, &query).await;
     }
+    // Read each column the way the table export does. `SELECT *` gives the
+    // grid's display values, which cut binary values short.
+    let columns = drv.get_columns(params, table, schema).await?;
+    let reads = column_reads(driver, &columns);
+    let query = export_select_unordered(dialect, schema, table, &columns, &reads);
+    let names = columns
+        .iter()
+        .filter(|column| !column.is_generated)
+        .map(|column| dialect.quote_identifier(&column.name))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut batch = Vec::new();
     stream_sql_rows(drv, params, driver, &query, table, schema, |_, cells| {
-        let values = cells
-            .into_iter()
-            .map(|cell| cell.render(dialect))
-            .collect::<Vec<_>>();
-        write_insert_batch(writer, dialect, schema, table, &mut batch, values)
+        check_hex_reads(table, &cells, &reads)?;
+        let values = render_row(cells, &reads, dialect);
+        write_insert_batch(
+            writer,
+            dialect,
+            schema,
+            table,
+            Some(&names),
+            &mut batch,
+            values,
+        )
     })
     .await?;
-    flush_insert_batch(writer, dialect, schema, table, &mut batch)
+    flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)
 }
 
 async fn export_plugin_table_data(
@@ -852,7 +870,7 @@ async fn export_plugin_table_data(
                     .into_iter()
                     .map(|cell| cell.render(dialect))
                     .collect();
-                write_insert_batch(writer, dialect, schema, table, &mut batch, values)?;
+                write_insert_batch(writer, dialect, schema, table, None, &mut batch, values)?;
             }
         }
         if fetched == 0 || !plugin_dump_has_more(result.pagination, fetched, 1000) {
@@ -860,7 +878,7 @@ async fn export_plugin_table_data(
         }
         page += 1;
     }
-    flush_insert_batch(writer, dialect, schema, table, &mut batch)
+    flush_insert_batch(writer, dialect, schema, table, None, &mut batch)
 }
 
 /// One value read for a SQL export, with whether its column holds JSON:
@@ -987,17 +1005,25 @@ where
     Ok(())
 }
 
+/// Size at which a batch of rows is written out, so that large values don't
+/// build a statement over the server's packet limit.
+const MAX_INSERT_BYTES: usize = 1024 * 1024;
+
 fn write_insert_batch(
     writer: &mut BufWriter<File>,
     dialect: &DumpDialect,
     schema: Option<&str>,
     table: &str,
+    columns: Option<&str>,
     batch: &mut Vec<String>,
     values: Vec<String>,
 ) -> Result<(), String> {
     batch.push(format!("({})", values.join(", ")));
-    if batch.len() >= 100 {
-        flush_insert_batch(writer, dialect, schema, table, batch)?;
+    // Plugin rows (no column list) keep their batches of 100.
+    let full =
+        columns.is_some() && batch.iter().map(String::len).sum::<usize>() >= MAX_INSERT_BYTES;
+    if batch.len() >= 100 || full {
+        flush_insert_batch(writer, dialect, schema, table, columns, batch)?;
     }
     Ok(())
 }
@@ -1007,17 +1033,21 @@ fn flush_insert_batch(
     dialect: &DumpDialect,
     schema: Option<&str>,
     table: &str,
+    columns: Option<&str>,
     batch: &mut Vec<String>,
 ) -> Result<(), String> {
     if batch.is_empty() {
         return Ok(());
     }
-    writeln!(
-        writer,
-        "{}",
-        dialect.insert_into_statement(schema, table, &batch.join(", "))
-    )
-    .map_err(|error| error.to_string())?;
+    let values = batch.join(", ");
+    let statement = match columns {
+        Some(columns) => format!(
+            "INSERT INTO {} ({columns}) VALUES {values};",
+            dialect.table_ref(schema, table)
+        ),
+        None => dialect.insert_into_statement(schema, table, &values),
+    };
+    writeln!(writer, "{statement}").map_err(|error| error.to_string())?;
     batch.clear();
     Ok(())
 }
