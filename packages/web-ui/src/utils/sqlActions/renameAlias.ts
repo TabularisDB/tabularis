@@ -26,7 +26,14 @@ import {
 } from './selectScopes';
 import {readCteList} from './scriptTables';
 import {spacedEdit, type SqlTextEdit, type TextRange} from './textEdits';
-import {isSymbol, isWord, tokenName, type SqlToken} from './tokens';
+import {
+    findClosingParen,
+    isSymbol,
+    isUnicodeIdentifier,
+    isWord,
+    tokenName,
+    type SqlToken,
+} from './tokens';
 
 /** Why F2 cannot rename the name under the cursor. */
 export type RenameRejection = 'notAlias' | 'unsafe' | 'nameTaken' | 'invalidName';
@@ -63,6 +70,8 @@ interface CteDeclaration {
     /** Token indices the `WITH` covers: its bodies and the query after them. */
     from: number;
     end: number;
+    /** Token ranges, inclusive, where the name still means a table: see `findCteDeclarations`. */
+    hidden: Array<[number, number]>;
 }
 
 /** What the name under the cursor declares. */
@@ -72,6 +81,8 @@ type Declaration =
     | {kind: 'columnAlias'; scope: SelectScope; item: SelectItem};
 
 const UNSAFE = {rejection: 'unsafe'} as const;
+// Dialects where a CTE that names itself is recursive, with or without `RECURSIVE`.
+const SELF_RECURSIVE_DIALECTS = new Set<Dialect>(['mssql', 'sqlite']);
 const NOT_ALIAS = {rejection: 'notAlias'} as const;
 
 const lower = (env: RenameEnv, token: SqlToken) => tokenName(token, env.rules).toLowerCase();
@@ -95,7 +106,12 @@ function isScopedQualifierRef(env: RenameEnv, k: number): boolean {
     if (!isQualifierRef(tokens, k)) return false;
     if (env.sources.some((source) => source.nameTokens.includes(tokens[k]))) return false;
     const owner = env.owners[k];
-    if (owner) return labelScopeRegions(tokens, owner, env.owners).get(k) !== 'other';
+    if (owner) {
+        const region = labelScopeRegions(tokens, owner, env.owners).get(k);
+        // Text the FROM parser skipped, such as a parenthesized join, may name a schema.
+        if (region === 'source' && tokens[k].depth > owner.depth) return false;
+        return region !== 'other';
+    }
     const odku = tokens.findIndex(
         (token, j) =>
             isWord(token, 'ON') &&
@@ -148,18 +164,29 @@ function sameSpelling(env: RenameEnv, a: SqlToken, b: SqlToken): boolean {
     return env.dialect === 'mysql' || env.dialect === 'sqlite' || env.dialect === 'mssql';
 }
 
-/** `WITH [RECURSIVE] name [(cols)] AS [NOT] [MATERIALIZED] (...)`, repeated after commas. */
-function findCteDeclarations(tokens: readonly SqlToken[]): CteDeclaration[] {
+/**
+ * `WITH [RECURSIVE] name [(cols)] AS [NOT] [MATERIALIZED] (...)`, repeated
+ * after commas. In the bodies of earlier CTEs, and in its own body unless
+ * that is recursion, the name still means a table.
+ */
+function findCteDeclarations(tokens: readonly SqlToken[], dialect: Dialect): CteDeclaration[] {
     const ctes: CteDeclaration[] = [];
     tokens.forEach((token, withIdx) => {
         if (!isWord(token, 'WITH')) return;
-        const found = readCteList(tokens, withIdx).names;
+        const {names, bodies} = readCteList(tokens, withIdx);
         let end = withIdx + 1;
         while (end < tokens.length && tokens[end].depth >= token.depth) {
             if (tokens[end].depth === token.depth && isSymbol(tokens[end], ';')) break;
             end += 1;
         }
-        for (const name of found) ctes.push({token: name, from: withIdx, end});
+        const recursive =
+            isWord(tokens[withIdx + 1], 'RECURSIVE') || SELF_RECURSIVE_DIALECTS.has(dialect);
+        names.forEach((name, i) => {
+            const hidden: Array<[number, number]> = [];
+            if (i > 0) hidden.push([bodies[0], findClosingParen(tokens, bodies[i - 1])]);
+            if (!recursive) hidden.push([bodies[i], findClosingParen(tokens, bodies[i])]);
+            ctes.push({token: name, from: withIdx, end, hidden});
+        });
     });
     return ctes;
 }
@@ -257,9 +284,13 @@ function isOccurrence(env: RenameEnv, declaration: Declaration, k: number): bool
     }
     const {cte} = declaration;
     if (k <= cte.from || k >= cte.end) return false;
-    const isTableName = env.sources.some(
-        (source) => source.nameTokens.length === 1 && source.nameTokens[0] === token,
-    );
+    if (cte.hidden.some(([from, to]) => from <= k && k <= to)) return false;
+    // `name(...)` calls a table function.
+    const isTableName =
+        !isSymbol(tokens[k + 1], '(') &&
+        env.sources.some(
+            (source) => source.nameTokens.length === 1 && source.nameTokens[0] === token,
+        );
     return (
         token === cte.token || isTableName || isScopedQualifierRef(env, k) || isLockRef(tokens, k)
     );
@@ -286,7 +317,7 @@ function findOccurrences(
     for (const [k, token] of env.tokens.entries()) {
         if (!isName(token) || lower(env, token) !== name) continue;
         // A spelling in another case may name something else (`o` and `O` on MySQL).
-        if (!sameSpelling(env, token, target)) return UNSAFE;
+        if (!sameSpelling(env, token, target) || isUnicodeIdentifier(env.tokens, k)) return UNSAFE;
         if (isOccurrence(env, declaration, k)) occurrences.push(token);
         else if (declaration.kind === 'columnAlias' || !isColumnMember(env, k, declared)) {
             return UNSAFE;
@@ -315,13 +346,14 @@ function parseStatementAt(
     const scanned = findStatementAtOffset(scan.statements, offset);
     if (!scanned) return null;
     const scopes = findSelectScopes(scanned.tokens, scan);
+    const name = dialectName(dialect, context?.capabilities);
     return {
         tokens: scanned.tokens,
         rules: scan.rules,
-        dialect: dialectName(dialect, context?.capabilities),
+        dialect: name,
         scopes,
         owners: findTokenOwners(scopes, scanned.tokens.length),
-        ctes: findCteDeclarations(scanned.tokens),
+        ctes: findCteDeclarations(scanned.tokens, name),
         sources: scopes.flatMap((scope) => scope.sources),
     };
 }

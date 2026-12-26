@@ -458,6 +458,21 @@ describe('expandWildcards', () => {
                 ),
             ).toBe('SELECT u.id, u.email FROM users PARTITION (p0) u');
         });
+
+        it('keeps reading the FROM clause after a column called start, lock or connect', () => {
+            const sql =
+                'SELECT * FROM users u JOIN t ON t.lock = u.id JOIN orders o ON o.id = t.id';
+            expect(expandWildcards(sql, {tableColumns: TABLES}, 'postgres')).toBe(
+                'SELECT u.id, u.email, t.id, t.x, o.id, o.user_id, o.total FROM users u JOIN t ON t.lock = u.id JOIN orders o ON o.id = t.id',
+            );
+        });
+
+        it('reads IS [NOT] DISTINCT FROM in the select list as an operator, not the FROM clause', () => {
+            const sql = 'SELECT *, id IS NOT DISTINCT FROM user_id AS same FROM orders';
+            expect(expandWildcards(sql, {tableColumns: TABLES}, 'postgres')).toBe(
+                'SELECT id, user_id, total, id IS NOT DISTINCT FROM user_id AS same FROM orders',
+            );
+        });
     });
 
     describe('findWildcardEdits', () => {

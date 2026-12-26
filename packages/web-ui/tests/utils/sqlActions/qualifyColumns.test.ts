@@ -314,10 +314,10 @@ describe('qualifyColumns', () => {
             expect(run('SELECT top + x FROM t', 'mssql')).toBe('SELECT top + x FROM t');
         });
 
-        it('skips a SQL Server TOP n, TOP (n) and TOP @n, so the item after it is no alias', () => {
+        it('skips a SQL Server TOP n, TOP (n) and TOP @n and qualifies the first item after it', () => {
             for (const top of ['TOP 5', 'TOP (5)', 'TOP @n']) {
                 expect(run(`SELECT ${top} x FROM t WHERE x = 1`, 'mssql')).toBe(
-                    `SELECT ${top} x FROM t WHERE t.x = 1`,
+                    `SELECT ${top} t.x FROM t WHERE t.x = 1`,
                 );
             }
             expect(run('SELECT TOP 5 PERCENT WITH TIES x FROM t WHERE x = 1', 'mssql')).toBe(
@@ -332,6 +332,93 @@ describe('qualifyColumns', () => {
             );
             expect(run('SELECT x FROM t WHERE 1 = 1 OR`x` = 1', 'mysql')).toBe(
                 'SELECT t.x FROM t WHERE 1 = 1 OR t.`x` = 1',
+            );
+        });
+    });
+
+    describe('review cases: names the parser must not misread', () => {
+        it('reads IS [NOT] DISTINCT FROM as an operator, not as the FROM clause', () => {
+            const tableColumns = {t: ['a', 'b', 'id', 'email']};
+            expect(
+                qualify('SELECT a IS DISTINCT FROM b AS d FROM t', 'postgres', tableColumns),
+            ).toBe('SELECT t.a IS DISTINCT FROM t.b AS d FROM t');
+            expect(
+                findQualifyTables('SELECT a IS NOT DISTINCT FROM b AS d FROM t', 'postgres'),
+            ).toEqual([{name: 't'}]);
+            expect(
+                qualify(
+                    'SELECT id FROM t WHERE id IS NOT DISTINCT FROM email',
+                    'postgres',
+                    tableColumns,
+                ),
+            ).toBe('SELECT t.id FROM t WHERE t.id IS NOT DISTINCT FROM t.email');
+        });
+
+        it('reads a column called start, lock or connect after a dot as a name, not a clause', () => {
+            const tableColumns = {
+                users: ['id', 'name'],
+                orders: ['id', 'start'],
+                items: ['order_id', 'name'],
+            };
+            const sql =
+                'SELECT name FROM users u JOIN orders o ON o.start = u.id JOIN items i ON i.order_id = o.id';
+            expect(qualify(sql, 'postgres', tableColumns)).toBe(sql);
+        });
+
+        it('leaves a block alone when a ClickHouse join word may be an alias (t ASOF JOIN u)', () => {
+            const tableColumns = {users: ['email', 'ts'], orders: ['ts', 'total']};
+            for (const words of ['ASOF', 'SEMI', 'ANY LEFT', 'GLOBAL ANY', 'ARRAY']) {
+                const sql = `SELECT email FROM users ${words} JOIN orders ON users.ts >= orders.ts`;
+                expect(qualify(sql, 'generic', tableColumns)).toBe(sql);
+            }
+            expect(
+                qualify(
+                    'SELECT email FROM users AS asof JOIN orders ON true',
+                    'generic',
+                    tableColumns,
+                ),
+            ).toBe('SELECT asof.email FROM users AS asof JOIN orders ON true');
+        });
+
+        it('leaves a PostgreSQL U&"name" identifier whole, and still qualifies x & 1', () => {
+            const tableColumns = {t: ['x']};
+            expect(
+                qualify('SELECT x FROM t WHERE U&"x" = 1 AND u&"x" = 2', 'postgres', tableColumns),
+            ).toBe('SELECT t.x FROM t WHERE U&"x" = 1 AND u&"x" = 2');
+            expect(
+                qualify('SELECT x FROM t WHERE U & x = 1 AND x&1 = 1', 'postgres', tableColumns),
+            ).toBe('SELECT t.x FROM t WHERE U & t.x = 1 AND t.x&1 = 1');
+        });
+
+        it('counts only the columns the dialect matches (Postgres: email is not "Email")', () => {
+            const tableColumns = {a: ['email'], b: ['Email']};
+            expect(qualify('SELECT email FROM a JOIN b ON true', 'postgres', tableColumns)).toBe(
+                'SELECT a.email FROM a JOIN b ON true',
+            );
+            expect(qualify('SELECT email FROM a JOIN b ON true', 'mysql', tableColumns)).toBe(
+                'SELECT email FROM a JOIN b ON true',
+            );
+        });
+
+        it('leaves a table whose name holds a dot alone: "a.b" is not a.b', () => {
+            const sql = 'SELECT total FROM a.b; SELECT email FROM "a.b"';
+            expect(findQualifyTables(sql, 'postgres')).toEqual([{name: 'b', schema: 'a'}]);
+            expect(qualify(sql, 'postgres', {'a.b': ['email', 'total']})).toBe(
+                'SELECT b.total FROM a.b; SELECT email FROM "a.b"',
+            );
+        });
+
+        it('matches a column only when the names differ at most in ASCII case (SQLite)', () => {
+            const tableColumns = {outer_t: ['ä'], inner_t: ['Ä', 'Id']};
+            expect(
+                qualify(
+                    'SELECT (SELECT "ä" FROM inner_t) AS nested FROM outer_t',
+                    'sqlite',
+                    tableColumns,
+                ),
+            ).toBe('SELECT (SELECT "ä" FROM inner_t) AS nested FROM outer_t');
+            expect(qualify('SELECT ID FROM inner_t', 'sqlite', tableColumns)).toBe(
+                'SELECT inner_t.ID FROM inner_t',
             );
         });
     });

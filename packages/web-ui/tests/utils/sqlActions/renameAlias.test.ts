@@ -218,6 +218,60 @@ describe('renameAlias', () => {
         });
     });
 
+    describe('review cases: refuse what the parser cannot see', () => {
+        it('refuses an alias also written inside a parenthesized join', () => {
+            expect(rename('SELECT a.id FROM t a| CROSS JOIN (a.foo f CROSS JOIN bar b)', 'z')).toBe(
+                'rejected: unsafe',
+            );
+        });
+
+        it('refuses a CTE whose own body or an earlier sibling uses its name without RECURSIVE', () => {
+            const refused = [
+                'WITH orders| AS (SELECT * FROM orders) SELECT * FROM orders',
+                'WITH users| AS (SELECT * FROM users WHERE active) SELECT * FROM users',
+                'WITH a AS (SELECT * FROM b), b| AS (SELECT 1) SELECT * FROM a, b',
+            ];
+            for (const dialect of ['postgres', 'mysql']) {
+                for (const marked of refused) {
+                    expect(rename(marked, 'z', dialect)).toBe('rejected: unsafe');
+                }
+            }
+        });
+
+        it('renames a self-reference that is recursion: WITH RECURSIVE, SQL Server and SQLite', () => {
+            const recursive =
+                'r| AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r';
+            const renamed =
+                'z AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM z WHERE n < 3) SELECT * FROM z';
+            expect(rename(`WITH RECURSIVE ${recursive}`, 'z')).toBe(`WITH RECURSIVE ${renamed}`);
+            expect(rename(`WITH RECURSIVE ${recursive}`, 'z', 'mysql')).toBe(
+                `WITH RECURSIVE ${renamed}`,
+            );
+            for (const dialect of ['mssql', 'sqlite']) {
+                expect(rename(`WITH ${recursive}`, 'z', dialect)).toBe(`WITH ${renamed}`);
+            }
+        });
+
+        it('refuses a CTE named like a table function the statement calls', () => {
+            expect(
+                rename(
+                    'WITH generate_series| AS (SELECT 1 AS n) SELECT * FROM generate_series, generate_series(1,2) AS g',
+                    'nums',
+                ),
+            ).toBe('rejected: unsafe');
+        });
+
+        it('never renames a ClickHouse join word read as an alias (t ASOF JOIN u)', () => {
+            expect(
+                rename('SELECT email FROM users ASOF| JOIN orders ON true', 'z', 'generic'),
+            ).toBe('rejected: notAlias');
+        });
+
+        it('refuses an alias written right after U& (a PostgreSQL Unicode identifier)', () => {
+            expect(rename('SELECT U&"o".id FROM orders "o|"', 'z')).toBe('rejected: unsafe');
+        });
+    });
+
     describe('a column named top and names right after a keyword', () => {
         it('reads top as a column outside SQL Server', () => {
             expect(rename('SELECT top AS total| FROM t ORDER BY total', 'sum_total', 'mysql')).toBe(

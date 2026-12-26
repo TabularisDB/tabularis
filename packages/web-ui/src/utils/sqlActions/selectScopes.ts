@@ -14,6 +14,7 @@ import type {SqlSyntax} from '@/utils/sqlSyntax';
 import {
     CLAUSE_END_WORDS,
     findFromIndex,
+    isDistinctFromOperator,
     isJoinWord,
     isName,
     readFromClause,
@@ -309,7 +310,8 @@ export function labelScopeRegions(
         const token = tokens[k];
         if (owners[k] !== scope) continue;
         if (token.depth === scope.depth && isWord(token)) {
-            if (CLAUSE_END_WORDS.has(token.upper) || token.upper === 'FROM') {
+            const startsFrom = token.upper === 'FROM' && !isDistinctFromOperator(tokens, k);
+            if (CLAUSE_END_WORDS.has(token.upper) || startsFrom) {
                 region = CLAUSE_REGIONS[token.upper] ?? 'other';
             } else if (region === 'condition' && isJoinWord(tokens, k)) {
                 // A join word after a condition starts the next source.

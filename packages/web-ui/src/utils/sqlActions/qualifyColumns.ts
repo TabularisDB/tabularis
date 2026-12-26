@@ -16,7 +16,14 @@ import {
 } from './selectScopes';
 import {findSourceColumns, findSourceTables} from './tableColumns';
 import {applyTextEdits, spacedEdit, type SqlTextEdit, type TextRange} from './textEdits';
-import {findClosingParen, isSymbol, isWord, tokenName, type SqlToken} from './tokens';
+import {
+    findClosingParen,
+    isSymbol,
+    isUnicodeIdentifier,
+    isWord,
+    tokenName,
+    type SqlToken,
+} from './tokens';
 
 interface QualifyOptions {
     /** Only qualify names inside this range of `sql`. */
@@ -123,6 +130,7 @@ function startsOperand(prev: SqlToken | undefined): boolean {
 /**
  * A name that reads as a bare column reference: not qualified, not a
  * function, a named argument, a typed literal (`DATE '...'`) or a keyword.
+ * The first token of a select item starts an operand, even after `TOP 5`.
  */
 function isColumnPosition(tokens: readonly SqlToken[], k: number, scope: SelectScope): boolean {
     const token = tokens[k];
@@ -131,7 +139,9 @@ function isColumnPosition(tokens: readonly SqlToken[], k: number, scope: SelectS
     if (token.kind === 'word' && (NON_REFERENCE_WORDS.has(word) || KEYWORD_LIKE.has(word))) {
         return false;
     }
-    if (!startsOperand(tokens[k - 1])) return false;
+    const startsItem = scope.items.some(({body}) => body[0] === token);
+    if (!startsItem && !startsOperand(tokens[k - 1])) return false;
+    if (isUnicodeIdentifier(tokens, k)) return false;
     const next = tokens[k + 1];
     if (isSymbol(next, '.') || isSymbol(next, '(')) return false;
     if (next?.kind === 'literal' && !/^[\d.]/.test(next.text)) return false;
@@ -142,11 +152,12 @@ function isColumnPosition(tokens: readonly SqlToken[], k: number, scope: SelectS
     return !(token.depth > scope.depth && isWord(next, 'FROM'));
 }
 
-/** Whether any of `columns` has the name in any case: a match under some dialect's rule. */
-function mayNameColumn(columns: readonly string[], name: string): boolean {
-    const lower = name.toLowerCase();
-    return columns.some((column) => column.toLowerCase() === lower);
-}
+// Only ASCII letters surely fold: SQLite and PostgreSQL keep `ä` and `Ä` apart.
+const foldAscii = (name: string) => name.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+
+/** A table name with a dot shares its metadata key with `schema.name`: its columns are unknown. */
+const hasDottedName = ({name, schema}: RelationRequest) =>
+    name.includes('.') || Boolean(schema?.includes('.'));
 
 /**
  * The scope's sources with their columns, or null when any source is unknown
@@ -159,6 +170,7 @@ function knownSources(scope: SelectScope, env: QualifyEnv): KnownSource[] | null
     if (names.size !== scope.sources.length) return null;
     const known: KnownSource[] = [];
     for (const source of scope.sources) {
+        if (source.table && hasDottedName(source.table)) return null;
         const columns = findSourceColumns(source, env.tableColumns, env.scan.isLocalTable);
         if (!columns || !source.qualifier) return null;
         known.push({source, columns, qualifier: source.qualifier.text});
@@ -244,12 +256,14 @@ function qualifyScope(statement: ParsedStatement, scope: SelectScope, env: Quali
         const aliases = scopesAt(scopes, k).flatMap((outer) => outer.outputAliases);
         if (aliases.some((alias) => aliasName(alias, rules).toLowerCase() === lower)) continue;
         if (sourceNames.has(lower)) continue;
-        const matches = sources.filter((known) => mayNameColumn(known.columns, name));
-        if (matches.length !== 1) continue;
-        const [match] = matches;
         // The formatter's rule: PostgreSQL and Oracle fold an unquoted name, then match it exactly.
         const quoted = token.kind === 'ident';
-        if (!findColumnName(name, quoted, match.columns, env.scan.dialectKind)) continue;
+        const matches = sources.filter((known) => {
+            const column = findColumnName(name, quoted, known.columns, env.scan.dialectKind);
+            return column !== undefined && foldAscii(column) === foldAscii(name);
+        });
+        if (matches.length !== 1) continue;
+        const [match] = matches;
         // A join condition only sees the tables joined so far, after the last comma.
         const visible =
             region !== 'condition' ||
@@ -332,5 +346,6 @@ export function findQualifyTables(
             .filter((scope) => overlapsRange(tokens, scope, range))
             .flatMap((scope) => scope.sources),
     );
-    return findSourceTables(sources, scan.isLocalTable);
+    const undotted = sources.filter((source) => !source.table || !hasDottedName(source.table));
+    return findSourceTables(undotted, scan.isLocalTable);
 }

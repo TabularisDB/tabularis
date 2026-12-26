@@ -71,6 +71,18 @@ const JOIN_WORDS = new Set([
     'APPLY',
 ]);
 
+// ClickHouse words before a join (`t ASOF JOIN u`, `t ARRAY JOIN arr`); elsewhere they may be an alias.
+const CLICKHOUSE_JOIN_WORDS = new Set([
+    'ANY',
+    'ALL',
+    'ASOF',
+    'SEMI',
+    'ANTI',
+    'GLOBAL',
+    'ARRAY',
+    'PASTE',
+]);
+
 // Words after a table that are never its alias.
 const NON_ALIAS_WORDS = new Set([
     ...CLAUSE_END_WORDS,
@@ -114,8 +126,18 @@ export function endsClause(tokens: readonly SqlToken[], idx: number, depth: numb
     const token = tokens[idx];
     if (token.depth < depth) return true;
     if (token.depth > depth) return false;
+    // `o.start`, `t.lock`: a name after a dot is never a clause word.
+    if (isSymbol(tokens[idx - 1], '.')) return false;
     if (isWord(token, 'FOR')) return isForClause(tokens, idx);
     return isSymbol(token, ';') || (isWord(token) && CLAUSE_END_WORDS.has(token.upper));
+}
+
+/** The `FROM` of `a IS [NOT] DISTINCT FROM b`, a comparison and not a clause. */
+export function isDistinctFromOperator(tokens: readonly SqlToken[], k: number): boolean {
+    if (!isWord(tokens[k], 'FROM') || !isWord(tokens[k - 1], 'DISTINCT')) return false;
+    return (
+        isWord(tokens[k - 2], 'IS') || (isWord(tokens[k - 2], 'NOT') && isWord(tokens[k - 3], 'IS'))
+    );
 }
 
 /** Index of the `FROM` that closes the select list starting after `selectIdx`, or -1. */
@@ -123,7 +145,9 @@ export function findFromIndex(tokens: readonly SqlToken[], selectIdx: number): n
     const depth = tokens[selectIdx].depth;
     for (let k = selectIdx + 1; k < tokens.length; k += 1) {
         const token = tokens[k];
-        if (token.depth === depth && isWord(token, 'FROM')) return k;
+        if (token.depth === depth && isWord(token, 'FROM') && !isDistinctFromOperator(tokens, k)) {
+            return k;
+        }
         if (endsClause(tokens, k, depth)) return -1;
     }
     return -1;
@@ -137,6 +161,13 @@ function isSourceKeyword(tokens: readonly SqlToken[], k: number): boolean {
         NON_ALIAS_WORDS.has(token.upper) ||
         (isWord(token, 'INDEXED') && isWord(tokens[k + 1], 'BY'))
     );
+}
+
+/** ClickHouse join words at `k` followed by a join, which other dialects read as an alias. */
+function isClickHouseJoin(tokens: readonly SqlToken[], k: number): boolean {
+    let idx = k;
+    while (isWord(tokens[idx]) && CLICKHOUSE_JOIN_WORDS.has(tokens[idx].upper)) idx += 1;
+    return idx > k && isJoinWord(tokens, idx);
 }
 
 /** Reads an optional `[AS] alias` at `k`; returns the alias token and the next index. */
@@ -153,6 +184,7 @@ function readSource(
     tokens: readonly SqlToken[],
     k: number,
     {rules, fold}: NameRules,
+    strict: boolean,
 ): [FromSource, number] | null {
     let idx = k;
     while (isWord(tokens[idx], 'LATERAL', 'ONLY')) idx += 1;
@@ -187,7 +219,9 @@ function readSource(
     if (table && isWord(tokens[idx], 'PARTITION') && isSymbol(tokens[idx + 1], '(')) {
         idx = findClosingParen(tokens, idx + 1) + 1;
     }
-    const [alias, next] = readAlias(tokens, idx);
+    // Strict readers take no side: the words are left unread, which marks the clause partial.
+    const [alias, next] =
+        strict && isClickHouseJoin(tokens, idx) ? [null, idx] : readAlias(tokens, idx);
     // A column alias list renames the columns: treat the source as unknown.
     if (isSymbol(tokens[next], '(') && alias) {
         table = undefined;
@@ -269,7 +303,7 @@ export function readFromClause(
             isWord(tokens[idx], 'ON') &&
             isWord(tokens[idx + 1], 'DUPLICATE', 'CONFLICT'));
     while (k < tokens.length && !stops(k)) {
-        const read = readSource(tokens, k, names);
+        const read = readSource(tokens, k, names, strict);
         if (!read) return {sources, partial: true};
         sources.push(read[0]);
         k = strict ? skipTableHints(tokens, read[1]) : read[1];
