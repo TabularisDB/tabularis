@@ -131,7 +131,7 @@ fn only_sidecars_of_dead_processes_on_this_host_are_orphaned() {
 }
 
 /// A cached relay without a listener, for the cache rules.
-fn cache(key: &str, owners: &[&str]) -> Arc<AtomicBool> {
+pub(super) fn cache(key: &str, owners: &[&str]) -> Arc<AtomicBool> {
     // ensure_relay would otherwise start the real orphan sweep (`docker ps`).
     ORPHAN_SWEEP.call_once(|| {});
     let stopped = Arc::new(AtomicBool::new(false));
@@ -216,6 +216,34 @@ fn returning_a_lease_stops_no_relay_a_saved_connection_still_uses() {
     ensure_relay(&reconnected, RelayMode::Exec, Some("tbx-lease-b")).unwrap();
     drop(lease);
     assert!(!reconnected_stopped.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_lease_kept_until_shutdown_leaves_a_released_relay_running() {
+    let target = named("tbx-lease-kept");
+    let key = format!("{}|Exec", target.cache_key());
+    let stopped = cache(&key, &["tbx-lease-kept-saved"]);
+    let test = ensure_relay(&target, RelayMode::Exec, None).unwrap();
+    release_relays("tbx-lease-kept-saved");
+    // Reused meanwhile by a caller that dials after giving its lease back.
+    ensure_relay(&target, RelayMode::Exec, None)
+        .unwrap()
+        .keep_until_shutdown();
+    drop(test);
+    assert!(!stopped.load(Ordering::SeqCst), "stopped under the caller");
+    assert_eq!(relays().lock().unwrap()[&key].leases, 0);
+
+    // Kept on a relay a saved connection uses: its disconnect still stops it.
+    let owned = named("tbx-lease-kept-owned");
+    let owned_stopped = cache(
+        &format!("{}|Exec", owned.cache_key()),
+        &["tbx-lease-kept-a"],
+    );
+    ensure_relay(&owned, RelayMode::Exec, None)
+        .unwrap()
+        .keep_until_shutdown();
+    release_relays("tbx-lease-kept-a");
+    assert!(owned_stopped.load(Ordering::SeqCst), "outlived its owner");
 }
 
 #[test]
