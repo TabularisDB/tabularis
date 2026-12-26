@@ -1482,6 +1482,7 @@
       "editorZoomOut": "Editor: decrease font size",
       "editorZoomReset": "Editor: reset font size",
       "formatSql": "Format SQL",
+      "renameAlias": "Rename alias",
       "refreshTable": "Refresh table",
       "extendCellRange": "Extend cell range",
       "jumpToEdge": "Jump to grid edge",
@@ -2599,6 +2600,13 @@
       "fixAddWhere": "Add WHERE clause"
     },
     "sqlActions": "More SQL actions",
+    "qualifyObjectNames": "Qualify object names",
+    "qualifyObjectNamesNothing": "No column names to qualify with known columns",
+    "renameAlias": "Rename alias",
+    "renameAliasNotAlias": "Place the cursor on a table alias, a column alias or a CTE name.",
+    "renameAliasUnsafe": "Renaming this name here could change what the query means.",
+    "renameAliasNameTaken": "This query already uses that name.",
+    "renameAliasInvalidName": "Enter a valid name.",
     "selectCurrentStatement": "Select current statement",
     "statementOutline": {
       "title": "Statements",

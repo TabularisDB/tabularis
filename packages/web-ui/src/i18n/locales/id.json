@@ -1472,6 +1472,7 @@
       "editorZoomOut": "Editor: perkecil ukuran font",
       "editorZoomReset": "Editor: atur ulang ukuran font",
       "formatSql": "Format SQL",
+      "renameAlias": "Ganti nama alias",
       "refreshTable": "Muat ulang tabel",
       "extendCellRange": "Perluas rentang sel",
       "jumpToEdge": "Lompat ke tepi grid",
@@ -2556,6 +2557,13 @@
       "fixAddWhere": "Tambahkan klausa WHERE"
     },
     "sqlActions": "Aksi SQL lainnya",
+    "qualifyObjectNames": "Kualifikasi nama objek",
+    "qualifyObjectNamesNothing": "Tidak ada nama kolom yang dapat dikualifikasi dengan kolom yang diketahui",
+    "renameAlias": "Ganti nama alias",
+    "renameAliasNotAlias": "Letakkan kursor pada alias tabel, alias kolom, atau nama CTE.",
+    "renameAliasUnsafe": "Mengganti nama ini di sini dapat mengubah arti kueri.",
+    "renameAliasNameTaken": "Kueri ini sudah memakai nama tersebut.",
+    "renameAliasInvalidName": "Masukkan nama yang valid.",
     "selectCurrentStatement": "Pilih pernyataan saat ini",
     "statementOutline": {
       "title": "Pernyataan",

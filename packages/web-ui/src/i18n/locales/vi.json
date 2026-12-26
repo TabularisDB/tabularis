@@ -1462,6 +1462,7 @@
       "editorZoomOut": "Trình soạn thảo: giảm cỡ chữ",
       "editorZoomReset": "Trình soạn thảo: đặt lại cỡ chữ",
       "formatSql": "Định dạng SQL",
+      "renameAlias": "Đổi tên bí danh",
       "refreshTable": "Làm mới bảng",
       "extendCellRange": "Mở rộng vùng chọn ô",
       "jumpToEdge": "Nhảy tới mép lưới",
@@ -2557,6 +2558,13 @@
       "fixAddWhere": "Thêm mệnh đề WHERE"
     },
     "sqlActions": "Thêm thao tác SQL",
+    "qualifyObjectNames": "Định danh đầy đủ tên đối tượng",
+    "qualifyObjectNamesNothing": "Không có tên cột nào để định danh bằng các cột đã biết",
+    "renameAlias": "Đổi tên bí danh",
+    "renameAliasNotAlias": "Đặt con trỏ vào bí danh bảng, bí danh cột hoặc tên CTE.",
+    "renameAliasUnsafe": "Đổi tên này tại đây có thể làm thay đổi ý nghĩa của truy vấn.",
+    "renameAliasNameTaken": "Truy vấn này đã dùng tên đó.",
+    "renameAliasInvalidName": "Hãy nhập một tên hợp lệ.",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
     "statementOutline": {
       "title": "Câu lệnh",

@@ -39,6 +39,8 @@ export interface EditorCommands {
     clearBookmarks?: EditorCommand;
     expandWildcards?: EditorCommand;
     insertSemicolons?: EditorCommand;
+    qualifyObjectNames?: EditorCommand;
+    renameAlias?: EditorCommand;
 }
 
 interface CountedResultCommand extends ResultCommand {

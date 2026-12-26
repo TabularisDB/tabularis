@@ -1416,6 +1416,7 @@
       "editorZoomOut": "Editor: Schrift verkleinern",
       "editorZoomReset": "Editor: Schriftgröße zurücksetzen",
       "formatSql": "SQL formatieren",
+      "renameAlias": "Alias umbenennen",
       "refreshTable": "Tabelle aktualisieren",
       "extendCellRange": "Zellbereich erweitern",
       "jumpToEdge": "Zum Rand des Rasters springen",
@@ -2529,6 +2530,13 @@
       "fixAddWhere": "WHERE-Klausel hinzufügen"
     },
     "sqlActions": "Weitere SQL-Aktionen",
+    "qualifyObjectNames": "Objektnamen qualifizieren",
+    "qualifyObjectNamesNothing": "Keine Spaltennamen mit bekannten Spalten zu qualifizieren",
+    "renameAlias": "Alias umbenennen",
+    "renameAliasNotAlias": "Setzen Sie den Cursor auf einen Tabellenalias, einen Spaltenalias oder einen CTE-Namen.",
+    "renameAliasUnsafe": "Eine Umbenennung an dieser Stelle könnte die Bedeutung der Abfrage ändern.",
+    "renameAliasNameTaken": "Diese Abfrage verwendet diesen Namen bereits.",
+    "renameAliasInvalidName": "Geben Sie einen gültigen Namen ein.",
     "selectCurrentStatement": "Aktuelle Anweisung auswählen",
     "statementOutline": {
       "title": "Anweisungen",
