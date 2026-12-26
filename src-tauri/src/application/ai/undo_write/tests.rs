@@ -259,6 +259,26 @@ async fn an_undo_without_a_clear_result_is_not_offered_again() {
 }
 
 #[tokio::test]
+async fn an_undo_the_database_refused_can_be_tried_again() {
+    let fixture = fixture(|step, nth| match step {
+        "commit" if nth == 1 => Some(Err("ERROR: could not serialize access".to_string())),
+        "after" => Some(Ok(if nth % 2 == 1 {
+            read(&NEW, false)
+        } else {
+            read(&OLD, true)
+        })),
+        _ => None,
+    })
+    .await;
+    let error = fixture.undo(None).await.unwrap_err();
+    assert_eq!(error, "ERROR: could not serialize access");
+    assert_eq!(fixture.blocked(), None);
+    let outcome = fixture.undo(None).await.unwrap();
+    assert_eq!(outcome, json!({"status": "undone", "rows": 2}));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn an_undo_follows_the_connection_as_it_is_now() {
     let fixture = fixture(untouched).await;
     fixture.save_connection("db.example", true);

@@ -37,6 +37,12 @@ fn is_supported(manifest: &PluginManifest) -> bool {
         && manifest.capabilities.manual_commit
 }
 
+/// An `ERROR` from the database means nothing was committed. Anything else,
+/// such as a lost reply, doesn't say.
+fn refused_by_database(error: &str) -> bool {
+    error.starts_with("ERROR:")
+}
+
 /// Why a step stopped.
 #[derive(Debug)]
 enum Stop {

@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use super::super::dml_preview::render::quote;
 use super::target::{inspect, Target, Which, Write, SETTINGS};
-use super::{is_supported, plain_error, sql, Stop, Transaction};
+use super::{is_supported, plain_error, refused_by_database, sql, Stop, Transaction};
 use crate::ai_undo::{Captured, Change, NoUndo, Row, Table};
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::models::{ConnectionParams, QueryResult};
@@ -35,6 +35,7 @@ pub enum UndoOutcome {
 pub struct UndoError {
     pub message: String,
     /// The rows may have been restored: the commit had no clear answer.
+    /// An `ERROR` from the database is a clear one.
     pub uncertain: bool,
 }
 
@@ -56,8 +57,8 @@ pub async fn restore(
                     rows: captured.before.len(),
                 }),
                 Err(error) => Err(UndoError {
+                    uncertain: !refused_by_database(&error),
                     message: plain_error(error),
-                    uncertain: true,
                 }),
             }
         }

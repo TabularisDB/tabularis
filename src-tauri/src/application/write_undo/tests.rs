@@ -559,6 +559,21 @@ async fn only_a_commit_without_an_answer_leaves_an_undo_uncertain() {
     assert!(error.uncertain);
 }
 
+#[tokio::test]
+async fn an_undo_the_database_refused_to_commit_is_not_uncertain() {
+    let captured = captured(DELETE).await;
+    let (driver, _) = plugin(|step, _| match step {
+        "after" => Some(Ok(read(&OLD, true))),
+        "commit" => Some(Err("ERROR: could not serialize access".to_string())),
+        _ => None,
+    });
+    let error = undo(&driver, &captured).await.unwrap_err();
+    assert_eq!(
+        (error.message.as_str(), error.uncertain),
+        ("ERROR: could not serialize access", false)
+    );
+}
+
 #[test]
 fn literals_survive_both_string_settings() {
     assert_eq!(sql::literal("it's"), "'it''s'");

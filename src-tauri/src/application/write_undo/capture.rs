@@ -11,7 +11,9 @@ use tokio::time::timeout;
 use super::super::dml_preview::render::{self, quote};
 use super::super::dml_preview::statement::{self, Rejection, Statement};
 use super::target::{inspect, Target, Which, Write};
-use super::{is_supported, plain_error, sql, Stop, Transaction, CAPTURE_TIMEOUT};
+use super::{
+    is_supported, plain_error, refused_by_database, sql, Stop, Transaction, CAPTURE_TIMEOUT,
+};
 use crate::ai_undo::{Captured, Change, NoUndo, Row, Table};
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::models::{ConnectionParams, QueryResult};
@@ -116,10 +118,9 @@ async fn start_over(transaction: Transaction<'_>, call: &WriteCall<'_>) -> Resul
     run_plain(call, NoUndo::CaptureFailed).await
 }
 
-/// An `ERROR` from the database means nothing was committed. Anything else,
-/// such as a lost reply, doesn't say.
+/// The error of a failed commit, with a warning if the write may be in.
 fn commit_error(error: String) -> String {
-    if error.starts_with("ERROR:") {
+    if refused_by_database(&error) {
         error
     } else {
         format!(
