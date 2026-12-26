@@ -4722,7 +4722,8 @@
     "minDateLabel": "{{column}} 最早日期",
     "maxDateLabel": "{{column}} 最晚日期",
     "enumValuesLabel": "{{column}} 列舉值",
-    "invalidIntegerRange": "欄位 {{column}} 的整數範圍不包含任何整數。"
+    "invalidIntegerRange": "欄位 {{column}} 的整數範圍不包含任何整數。",
+    "repeatedUniqueKey": "無法為 {{columns}}(主鍵或唯一索引)產生不重複的值。請擴大值的範圍或減少產生的列數。"
   },
   "iamMfa": {
     "title": "AWS MFA 驗證",

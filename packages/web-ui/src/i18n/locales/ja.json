@@ -4620,7 +4620,8 @@
     "minDateLabel": "{{column}} 開始日",
     "maxDateLabel": "{{column}} 終了日",
     "enumValuesLabel": "{{column}} 列挙値",
-    "invalidIntegerRange": "列 {{column}} の整数範囲に有効な整数が含まれていません。"
+    "invalidIntegerRange": "列 {{column}} の整数範囲に有効な整数が含まれていません。",
+    "repeatedUniqueKey": "{{columns}}(主キーまたは一意インデックス)に重複しない値を生成できませんでした。値の範囲を広げるか、生成する行数を減らしてください。"
   },
   "serverSessions": {
     "tabTitle": "セッション",

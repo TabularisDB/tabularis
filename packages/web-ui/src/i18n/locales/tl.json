@@ -4619,7 +4619,8 @@
     "minDateLabel": "{{column}} pinakamababang petsa",
     "maxDateLabel": "{{column}} pinakamataas na petsa",
     "enumValuesLabel": "{{column}} enum values",
-    "invalidIntegerRange": "Ang saklaw ng integer para sa column {{column}} ay walang lamang integer."
+    "invalidIntegerRange": "Ang saklaw ng integer para sa column {{column}} ay walang lamang integer.",
+    "repeatedUniqueKey": "Hindi makagawa ng magkakaibang value para sa {{columns}} (primary key o unique index). Palawakin ang saklaw ng mga value o gumawa ng mas kaunting row."
   },
   "serverSessions": {
     "tabTitle": "Mga Session",

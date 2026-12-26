@@ -4760,7 +4760,8 @@
     "minDateLabel": "Tanggal minimum {{column}}",
     "maxDateLabel": "Tanggal maksimum {{column}}",
     "enumValuesLabel": "Nilai enum {{column}}",
-    "invalidIntegerRange": "Rentang bilangan bulat untuk kolom {{column}} tidak memuat bilangan bulat."
+    "invalidIntegerRange": "Rentang bilangan bulat untuk kolom {{column}} tidak memuat bilangan bulat.",
+    "repeatedUniqueKey": "Tidak dapat membuat nilai yang berbeda untuk {{columns}} (kunci primer atau indeks unik). Perlebar rentang nilai atau buat lebih sedikit baris."
   },
   "iamMfa": {
     "title": "Autentikasi AWS MFA",

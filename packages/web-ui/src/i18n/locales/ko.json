@@ -4548,7 +4548,8 @@
     "minDateLabel": "{{column}} 최소 날짜",
     "maxDateLabel": "{{column}} 최대 날짜",
     "enumValuesLabel": "{{column}} 열거형 값",
-    "invalidIntegerRange": "{{column}} 열의 정수 범위에 유효한 정수가 포함되어 있지 않습니다."
+    "invalidIntegerRange": "{{column}} 열의 정수 범위에 유효한 정수가 포함되어 있지 않습니다.",
+    "repeatedUniqueKey": "{{columns}}(기본 키 또는 고유 인덱스)에 서로 다른 값을 생성할 수 없습니다. 값 범위를 넓히거나 생성할 행 수를 줄이세요."
   },
   "serverSessions": {
     "tabTitle": "세션",

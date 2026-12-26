@@ -4537,7 +4537,8 @@
     "minDateLabel": "{{column}} 最小日期",
     "maxDateLabel": "{{column}} 最大日期",
     "enumValuesLabel": "{{column}} 枚举值",
-    "invalidIntegerRange": "列 {{column}} 的整数范围不包含任何整数。"
+    "invalidIntegerRange": "列 {{column}} 的整数范围不包含任何整数。",
+    "repeatedUniqueKey": "无法为 {{columns}}(主键或唯一索引)生成不重复的值。请扩大取值范围或减少生成的行数。"
   },
   "serverSessions": {
     "tabTitle": "会话",

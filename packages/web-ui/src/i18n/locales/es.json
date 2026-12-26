@@ -4744,7 +4744,8 @@
     "minDateLabel": "Fecha mínima de {{column}}",
     "maxDateLabel": "Fecha máxima de {{column}}",
     "enumValuesLabel": "Valores enum de {{column}}",
-    "invalidIntegerRange": "El rango entero para la columna {{column}} no contiene ningún entero."
+    "invalidIntegerRange": "El rango entero para la columna {{column}} no contiene ningún entero.",
+    "repeatedUniqueKey": "No se pudieron generar valores distintos para {{columns}} (clave primaria o índice único). Amplía el rango de valores o genera menos filas."
   },
   "serverSessions": {
     "tabTitle": "Sesiones",

@@ -4743,7 +4743,8 @@
     "minDateLabel": "Date minimale de {{column}}",
     "maxDateLabel": "Date maximale de {{column}}",
     "enumValuesLabel": "Valeurs enum de {{column}}",
-    "invalidIntegerRange": "La plage entière pour la colonne {{column}} ne contient aucun entier."
+    "invalidIntegerRange": "La plage entière pour la colonne {{column}} ne contient aucun entier.",
+    "repeatedUniqueKey": "Impossible de générer des valeurs distinctes pour {{columns}} (clé primaire ou index unique). Élargissez la plage de valeurs ou générez moins de lignes."
   },
   "serverSessions": {
     "tabTitle": "Sessions",
