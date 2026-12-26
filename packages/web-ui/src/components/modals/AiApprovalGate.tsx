@@ -33,8 +33,10 @@ export function AiApprovalGate() {
     const approvalRunIdRef = useRef(0);
 
     const restoreWindowState = useCallback(async () => {
-        await restoreWindowAlwaysOnTop(attentionApprovalIdRef.current);
+        // Cleared before waiting: an approval that arrives meanwhile sets its own id.
+        const approvalId = attentionApprovalIdRef.current;
         attentionApprovalIdRef.current = null;
+        await restoreWindowAlwaysOnTop(approvalId);
     }, []);
 
     useEffect(() => {

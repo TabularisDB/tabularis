@@ -19,6 +19,14 @@ let approvalAttentionOwnerId: string | null = null;
 let approvalAttentionVersion = 0;
 let windowAttentionSnapshot: WindowAttentionSnapshot | null | undefined;
 let windowAttentionSnapshotApprovalId: string | null = null;
+let windowAttentionQueue: Promise<void> = Promise.resolve();
+
+/** Runs window changes one at a time, so a capture never reads a half-restored window. */
+function enqueueWindowAttention(task: () => Promise<void>): Promise<void> {
+    const result = windowAttentionQueue.then(task);
+    windowAttentionQueue = result.catch(() => {});
+    return result;
+}
 
 function hasWindowAttentionSnapshot(
     snapshot: WindowAttentionSnapshot | null | undefined,
@@ -61,14 +69,26 @@ function isCurrentApprovalAttention(approvalId: string, version: number): boolea
     return approvalAttentionOwnerId === approvalId && approvalAttentionVersion === version;
 }
 
-export async function focusWindowForApproval(approvalId: string): Promise<void> {
-    const appWindow = getCurrentWindow();
-
+export function focusWindowForApproval(approvalId: string): Promise<void> {
     approvalAttentionOwnerId = approvalId;
     const version = ++approvalAttentionVersion;
 
+    return enqueueWindowAttention(() => applyApprovalAttention(approvalId, version));
+}
+
+async function applyApprovalAttention(approvalId: string, version: number): Promise<void> {
+    if (!isCurrentApprovalAttention(approvalId, version)) return;
+
+    const appWindow = getCurrentWindow();
+
     if (windowAttentionSnapshot === undefined || windowAttentionSnapshotApprovalId !== approvalId) {
-        windowAttentionSnapshot = await captureWindowAttentionSnapshot(appWindow).catch(() => null);
+        // Values still waiting to be restored are the original ones: the window
+        // now shows what the previous approval set, so they win over the capture.
+        const unrestoredState = windowAttentionSnapshot;
+        const capturedState = await captureWindowAttentionSnapshot(appWindow).catch(() => null);
+        windowAttentionSnapshot = unrestoredState
+            ? {...capturedState, ...unrestoredState}
+            : capturedState;
         windowAttentionSnapshotApprovalId = approvalId;
 
         if (!isCurrentApprovalAttention(approvalId, version)) {
@@ -102,18 +122,21 @@ export async function focusWindowForApproval(approvalId: string): Promise<void> 
 }
 
 export async function restoreWindowAlwaysOnTop(approvalId: string | null): Promise<void> {
-    if (
-        !approvalId ||
-        (approvalAttentionOwnerId !== approvalId &&
-            windowAttentionSnapshotApprovalId !== approvalId)
-    ) {
-        return;
-    }
+    if (!approvalId) return;
 
     if (approvalAttentionOwnerId === approvalId) {
         approvalAttentionOwnerId = null;
         approvalAttentionVersion += 1;
     }
+
+    await enqueueWindowAttention(() => restoreWindowState(approvalId));
+}
+
+async function restoreWindowState(approvalId: string): Promise<void> {
+    // A newer approval that took over keeps the snapshot and restores it later.
+    // With no owner left, restore it even if another approval captured it: the
+    // last one may have ended before its own focus started.
+    if (approvalAttentionOwnerId !== null) return;
 
     const previousWindowState = windowAttentionSnapshot;
 
