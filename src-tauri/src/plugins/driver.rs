@@ -1622,10 +1622,36 @@ impl DatabaseDriver for RpcDriver {
             // `session_id` and answers with a bare array, which
             // `parse_batch_response` already accepts. Only a missing
             // `execute_query_batch` reaches the per-statement fallback, which
-            // runs outside the session: never for Manual commit.
+            // never runs for Manual commit.
             Err(e) if is_method_not_found(&e) => {
                 if session.is_some_and(|s| s.manual_commit) {
                     return Err(MANUAL_COMMIT_NEEDS_BATCH.to_string());
+                }
+                // Trino supports session IDs on single queries but has no batch
+                // RPC. Preserve the ID so SET/RESET affects the current tab
+                // and the statements that follow it in the batch.
+                if let Some(session) = session.filter(|_| self.manifest.id == "trino") {
+                    let mut results = Vec::with_capacity(queries.len());
+                    for (index, query) in queries.iter().enumerate() {
+                        let start = std::time::Instant::now();
+                        let outcome = self
+                            .execute_query_in_session(
+                                params,
+                                query,
+                                limit,
+                                page,
+                                schema,
+                                Some(session),
+                            )
+                            .await
+                            .map(|(result, _)| result);
+                        let result = BatchStatementResult::from_outcome(start, outcome);
+                        if let Some(cb) = on_progress {
+                            cb(index, &result);
+                        }
+                        results.push(result);
+                    }
+                    return Ok((results, false));
                 }
                 let results = self
                     .execute_batch(params, queries, limit, page, schema, on_progress)
@@ -3151,6 +3177,44 @@ mod tests {
             .await
             .unwrap();
         assert!(results.is_empty());
+    }
+
+    #[tokio::test]
+    async fn trino_batch_fallback_sends_every_statement_to_the_same_session() {
+        let mut driver = test_driver_detailed(|rpc| {
+            assert_eq!(rpc.params["session_id"], "trino-tab");
+            match rpc.method.as_str() {
+                "execute_query_batch" => {
+                    Err(PluginCallError::Remote(crate::plugins::rpc::JsonRpcError {
+                        code: -32601,
+                        message: "Method not found".into(),
+                    }))
+                }
+                "execute_query" => Ok(json!({
+                    "columns": ["sql"], "rows": [[rpc.params["query"]]], "affected_rows": 0
+                })),
+                unexpected => panic!("unexpected RPC: {unexpected}"),
+            }
+        });
+        driver.manifest.id = "trino".into();
+        let queries = ["SET SESSION x = 1".into(), "SHOW SESSION".into()];
+        let (results, in_transaction) = driver
+            .execute_batch_in_session(
+                &ConnectionParams::default(),
+                &queries,
+                None,
+                1,
+                None,
+                Some(QuerySession::auto_commit("trino-tab")),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(!in_transaction);
+        assert_eq!(results.len(), queries.len());
+        for (result, query) in results.into_iter().zip(queries) {
+            assert_eq!(result.result.unwrap().rows, vec![vec![json!(query)]]);
+        }
     }
 
     // Simulate the redis-rust selection behavior: DB 0 has no keys, DB 3
