@@ -1,4 +1,5 @@
 use crate::ai_activity;
+use crate::ai_undo::{NoUndo, Recovery};
 use crate::commands;
 use crate::config::{self, AppConfig, DEFAULT_AI_SESSION_GAP_MINUTES};
 use crate::credential_cache;
@@ -64,6 +65,8 @@ struct CallAudit {
     approval_id: Option<String>,
     preview_sql: Option<String>,
     preview_stale: Option<bool>,
+    /// For a write that ran: the rows that undo it, or why there are none.
+    undo: Option<Result<Box<Recovery>, NoUndo>>,
     /// Leave the call out of the activity log: a background query is logged
     /// when it ends, and asking how it is doing is not worth an entry.
     unlogged: bool,
@@ -84,6 +87,7 @@ impl CallAudit {
             approval_id: None,
             preview_sql: None,
             preview_stale: None,
+            undo: None,
             unlogged: false,
         }
     }
@@ -1337,6 +1341,8 @@ async fn tool_run_query(
             .driver
             .execute_read_only_query(&query.db_params, &query.text, Some(max_rows), 1, None)
             .await
+    } else if query.is_logged_write(config) {
+        query.run_write(max_rows, config, audit).await
     } else {
         query
             .driver

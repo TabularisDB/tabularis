@@ -11,8 +11,8 @@
 //! The approval dialog for AI agents (issue #1844) shows the same preview
 //! before a write is approved, see `ai/approval_preview.rs`.
 
-mod render;
-mod statement;
+pub(super) mod render;
+pub(super) mod statement;
 
 use std::time::Duration;
 
@@ -286,7 +286,7 @@ async fn target_facts(
 }
 
 /// An `int8` as drivers send it: a JSON number, or a string.
-fn number(value: &serde_json::Value) -> Option<u64> {
+pub(super) fn number(value: &serde_json::Value) -> Option<u64> {
     match value {
         serde_json::Value::Number(n) => n.as_u64(),
         serde_json::Value::String(s) => s.parse().ok(),

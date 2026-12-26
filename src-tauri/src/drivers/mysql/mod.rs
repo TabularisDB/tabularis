@@ -2892,6 +2892,7 @@ impl MysqlDriver {
                     readonly: false,
                     read_only_queries: true,
                     manual_commit: true,
+                    write_undo: false,
                     table_copy: false,
                     transactional_batch: true,
                     table_export: None,

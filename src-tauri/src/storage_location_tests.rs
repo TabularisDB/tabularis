@@ -1,6 +1,6 @@
 use crate::storage_location::{
-    clear_pointer, copy_storage, inspect, is_copyable_entry, read_pointer, resolve_override_in,
-    validate_target, write_pointer, POINTER_FILE,
+    clear_pointer, copy_storage, inspect, is_copyable_entry, local_dir_in, read_pointer,
+    resolve_override_in, validate_target, write_pointer, POINTER_FILE,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -165,6 +165,7 @@ fn inspect_reports_missing_empty_and_populated_folders() {
 fn copyable_entries_exclude_local_runtime_state() {
     assert!(is_copyable_entry("connections.json"));
     assert!(is_copyable_entry("saved_queries"));
+    assert!(!is_copyable_entry("ai_undo"));
     assert!(is_copyable_entry("themes"));
     assert!(!is_copyable_entry(POINTER_FILE));
     assert!(!is_copyable_entry("plugins"));
@@ -241,4 +242,13 @@ fn active_override_follows_the_environment_variable() {
         crate::paths::get_plugins_dir(),
         crate::paths::get_default_app_data_dir().join("plugins")
     );
+}
+
+#[test]
+fn local_files_stay_out_of_a_folder_picked_in_the_settings() {
+    let (default_dir, synced) = (Path::new("/home/me/app"), Path::new("/home/me/Dropbox"));
+    assert_eq!(local_dir_in(synced, Some(synced), default_dir), default_dir);
+    assert_eq!(local_dir_in(default_dir, None, default_dir), default_dir);
+    // Set with the environment variable, which is not a custom location here.
+    assert_eq!(local_dir_in(synced, None, default_dir), synced);
 }

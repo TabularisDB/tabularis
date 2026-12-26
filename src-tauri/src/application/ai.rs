@@ -1,4 +1,5 @@
 mod approval_preview;
+mod undo_write;
 
 pub use approval_preview::CompletedPreview;
 
@@ -77,6 +78,9 @@ pub enum AiCommand {
     PreviewPendingApproval {
         approval_id: String,
         edited_query: Option<String>,
+    },
+    UndoWrite {
+        event_id: String,
     },
 }
 
@@ -173,7 +177,9 @@ pub async fn execute(
             let filter = filter.unwrap_or_default();
             json(
                 tokio::task::spawn_blocking(move || {
-                    crate::ai_activity::read_events_in(&config_dir, &filter)
+                    let mut events = crate::ai_activity::read_events_in(&config_dir, &filter)?;
+                    crate::ai_undo::refresh_in(&config_dir, &mut events);
+                    Ok::<_, String>(events)
                 })
                 .await
                 .map_err(|error| error.to_string())??,
@@ -193,7 +199,10 @@ pub async fn execute(
             let config_dir = runtime.paths.config_dir().to_path_buf();
             json(
                 tokio::task::spawn_blocking(move || {
-                    crate::ai_activity::read_session_events_in(&config_dir, &session_id)
+                    let mut events =
+                        crate::ai_activity::read_session_events_in(&config_dir, &session_id)?;
+                    crate::ai_undo::refresh_in(&config_dir, &mut events);
+                    Ok::<_, String>(events)
                 })
                 .await
                 .map_err(|error| error.to_string())??,
@@ -234,6 +243,9 @@ pub async fn execute(
             approval_preview::preview(runtime, state, web_session_id, &approval_id, edited_query)
                 .await?,
         ),
+        AiCommand::UndoWrite { event_id } => {
+            json(undo_write::undo(runtime, state, web_session_id, event_id).await?)
+        }
     }
 }
 

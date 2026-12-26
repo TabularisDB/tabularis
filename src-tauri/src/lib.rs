@@ -27,6 +27,7 @@ pub mod ai_notebook_export_tests;
 pub mod ai_schema_context;
 #[cfg(test)]
 pub mod ai_schema_context_tests;
+pub mod ai_undo;
 pub mod application;
 pub mod askpass;
 pub mod backup;
