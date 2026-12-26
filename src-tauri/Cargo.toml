@@ -30,6 +30,7 @@ desktop = [
     "dep:tauri-plugin-clipboard-manager",
     "dep:tauri-plugin-deep-link",
     "dep:tauri-plugin-single-instance",
+    "dep:objc2-app-kit",
     "dep:tauri-plugin-updater",
     "dep:gtk",
 ]
@@ -162,6 +163,15 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
+
+# Moving the approval window to the active Space (see
+# transport/desktop/active_space.rs). Same version Tauri already pulls in.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSResponder",
+    "NSWindow",
+], optional = true }
 
 # GTK dependencies for Wayland window title workaround (Linux only)
 [target.'cfg(target_os = "linux")'.dependencies]
