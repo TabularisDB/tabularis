@@ -1263,7 +1263,7 @@ pub async fn count_query(
             1,
             schema.as_deref(),
         )
-        .await?
+        .await
     } else {
         match query_session_id.as_deref() {
             Some(tab_id) => {
@@ -1280,13 +1280,26 @@ pub async fn count_query(
                     schema.as_deref(),
                     &id,
                 )
-                .await?
+                .await
             }
             None => {
                 driver
                     .execute_query(&params, &count_query, None, 1, schema.as_deref())
-                    .await?
+                    .await
             }
+        }
+    };
+    let result = match result {
+        Ok(result) => result,
+        // The count would miss the tab's uncommitted rows: keep the error.
+        Err(error)
+            if in_open_transaction(session_id, &connection_id, query_session_id.as_deref()) =>
+        {
+            return Err(error)
+        }
+        Err(error) => {
+            return count_by_reading(driver.as_ref(), &params, &query, schema.as_deref(), error)
+                .await
         }
     };
     Ok(result
@@ -1296,6 +1309,48 @@ pub async fn count_query(
         .and_then(Value::as_i64)
         .map(|count| count as u64)
         .unwrap_or(0))
+}
+
+/// Whether the tab `tab_id` holds an open transaction on the connection.
+fn in_open_transaction(owner: Option<Uuid>, connection_id: &str, tab_id: Option<&str>) -> bool {
+    tab_id.is_some_and(|tab_id| {
+        super::query_sessions::open_transactions(owner, connection_id)
+            .iter()
+            .any(|open| open.session_id == tab_id)
+    })
+}
+
+/// Counts `query` by reading its rows once when its count failed with what
+/// may be MySQL's 1060 (repeated column names) and it is a plain read.
+/// Otherwise, or when the driver cannot count it, keeps `error`; a read the
+/// query timeout stops returns the timeout's error.
+async fn count_by_reading(
+    driver: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    query: &str,
+    schema: Option<&str>,
+    error: String,
+) -> Result<u64, String> {
+    if !may_count_by_reading(driver, params, query, &error).await {
+        return Err(error);
+    }
+    driver
+        .count_rows_by_reading(params, query, schema)
+        .await?
+        .ok_or(error)
+}
+
+/// Whether a failed count of `query` may be retried by reading its rows:
+/// only a plain read whose error may be 1060. The driver checks the number.
+async fn may_count_by_reading(
+    driver: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    query: &str,
+    error: &str,
+) -> bool {
+    // The message can quote the query, so this is only a hint.
+    error.contains("1060 (42S21)")
+        && super::read_only::classify_query(driver, params, query).await == "select"
 }
 
 pub async fn get_server_now(

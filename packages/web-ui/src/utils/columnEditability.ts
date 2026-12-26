@@ -1,6 +1,8 @@
 import type {TableColumn} from '@/types/editor';
 import type {ColumnSource} from '@/types/plugins';
 import {buildPkMap, serializePkKey} from './dataGrid';
+import {optionsFor, type DialectInput} from './sqlSplitter';
+import {maskSqlComments} from './sqlSplitter/comments';
 
 /**
  * Per-column editability of a result that spans several tables (a JOIN) or
@@ -165,10 +167,11 @@ export function uniqueColumnLabels(columns: readonly string[]): string[] {
 }
 
 // Comments, string literals and quoted names. MySQL reads a backslash in a
-// string as an escape and standard SQL doesn't, so there is one pattern for
-// each reading.
+// string (also a double-quoted one) as an escape and standard SQL doesn't, so
+// there is one pattern for each reading.
 const SQL_NOISE_RE = {
-    backslash: /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g,
+    backslash:
+        /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`(?:[^`]|``)*`/g,
     standard: /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g,
 };
 
@@ -179,13 +182,14 @@ const SQL_NOISE_RE = {
  */
 export function stripSqlNoise(
     sql: string,
-    {blankQuotedNames = false, backslashEscapes = true} = {},
+    {blankQuotedNames = false, backslashEscapes = true, spacedDoubleQuotesAreStrings = false} = {},
 ): string {
     // One pass, so a quote inside a comment, or a dash pair inside a string
     // or a quoted name (`AS "a--"`), doesn't start the wrong token.
     const pattern = backslashEscapes ? SQL_NOISE_RE.backslash : SQL_NOISE_RE.standard;
     return sql.replace(pattern, (token) => {
         if (token.startsWith("'")) return "''";
+        if (spacedDoubleQuotesAreStrings && isSpacedDoubleQuoted(token)) return "''";
         if (token.startsWith('"') || token.startsWith('`')) {
             return blankQuotedNames ? ' ' : token;
         }
@@ -203,10 +207,21 @@ export function isSelectStatement(sql: string): boolean {
  * locks columns tries both, so `'C:\'` read the MySQL way can't hide a
  * keyword from a driver that reads it the standard way, or the reverse.
  */
-function noiseFreeReadings(sql: string, {blankQuotedNames = false} = {}): string[] {
+function noiseFreeReadings(
+    sql: string,
+    {blankQuotedNames = false, spacedDoubleQuotesAreStrings = false} = {},
+): string[] {
     return [true, false].map((backslashEscapes) =>
-        stripSqlNoise(sql, {blankQuotedNames, backslashEscapes}),
+        stripSqlNoise(sql, {blankQuotedNames, backslashEscapes, spacedDoubleQuotesAreStrings}),
     );
+}
+
+/**
+ * A double-quoted token with a space, comma or dot: in MySQL a string, so text
+ * like "FROM orders v" in it can't list a table.
+ */
+function isSpacedDoubleQuoted(token: string): boolean {
+    return token.startsWith('"') && /[\s,.]/.test(token);
 }
 
 /** UNION, INTERSECT or EXCEPT anywhere in the statement. */
@@ -260,6 +275,26 @@ function escapeRegExp(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** One identifier, bare or quoted with backticks, double quotes or brackets. */
+const IDENTIFIER = '(?:`(?:[^`]|``)+`|"(?:[^"]|"")+"|\\[[^\\][]+\\]|[\\w$]+)';
+
+/** `name` without its quotes, with doubled quote characters made single. */
+function unquoteIdentifier(name: string): string {
+    const quote = name[0];
+    if (quote === '`' || quote === '"') return name.slice(1, -1).replaceAll(quote + quote, quote);
+    return quote === '[' ? name.slice(1, -1) : name;
+}
+
+/**
+ * `table` after FROM, JOIN or a comma, with up to two qualifiers and ONLY, as a
+ * pattern. Its two groups are the qualifiers, outermost first.
+ */
+function tableReference(table: string): string {
+    const part = `(${IDENTIFIER})\\s*\\.\\s*`;
+    const qualifiers = `(?:${part})?(?:${part})?`;
+    return `(?:\\bFROM|\\bJOIN|,)\\s*(?:ONLY\\s+)?${qualifiers}[\`"\\[]?${escapeRegExp(table)}[\`"\\]]?(?![\\w$.\`"(\\]])`;
+}
+
 /**
  * How many times the statement lists `table` after FROM, JOIN or a comma,
  * with or without a schema or database qualifier (up to two parts, as in
@@ -268,15 +303,93 @@ function escapeRegExp(text: string): string {
  * self-join whose columns can't be told apart.
  */
 export function countTableReferences(sql: string, table: string): number {
-    const name = escapeRegExp(table);
-    const qualifier = `(?:[\`"\\[]?[\\w$]+[\`"\\]]?\\s*\\.\\s*){0,2}`;
+    const pattern = new RegExp(tableReference(table), 'gi');
+    return Math.max(
+        ...noiseFreeReadings(sql).map((stripped) => listings(stripped, pattern).length),
+    );
+}
+
+/** The matches of a `tableReference` pattern, less commas outside a FROM list. */
+function listings(code: string, pattern: RegExp): RegExpExecArray[] {
+    return [...code.matchAll(pattern)].filter(
+        (match) => !match[0].startsWith(',') || isInFromList(code, match.index),
+    );
+}
+
+/** Words that start a clause, so a FROM list ends before them. */
+const CLAUSE_START =
+    /^(?:SELECT|FROM|WHERE|GROUP|HAVING|ORDER|LIMIT|OFFSET|FETCH|WINDOW|QUALIFY|UNION|INTERSECT|EXCEPT|INTO|RETURNING|FOR|LOCK)$/i;
+
+/**
+ * True when the clause around `index`, not counting parenthesised parts, is
+ * FROM: a comma there separates tables, not columns or arguments.
+ */
+function isInFromList(code: string, index: number): boolean {
+    // Quoted names are single tokens; a backslash escapes a double quote, as in MySQL.
+    const tokens = code
+        .slice(0, index)
+        .match(/`(?:[^`]|``)*`|"(?:[^"\\]|\\.|"")*"|\[[^\]]*\]|[()]|[\w$]+/g);
+    let depth = 0;
+    for (const token of (tokens ?? []).reverse()) {
+        if (token === ')') depth++;
+        else if (token === '(') {
+            // The comma is inside a subquery or a function call that opens here.
+            if (depth === 0) return false;
+            depth--;
+        } else if (depth === 0 && CLAUSE_START.test(token)) return /^FROM$/i.test(token);
+    }
+    return false;
+}
+
+/** Words that can follow a listed table without being its alias. */
+const CLAUSE_WORD =
+    /^(?:ON|USING|WHERE|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|CROSS|NATURAL|STRAIGHT_JOIN|GROUP|ORDER|LIMIT|HAVING|WINDOW|FOR|LOCK|PARTITION|USE|IGNORE|FORCE|INTO|UNION|EXCEPT|INTERSECT)$/i;
+
+/**
+ * True when the statement lists `ref.table` under `ref.alias` (or under its own
+ * name, when that is the alias) and in `ref.schema`. MySQL reports a view column
+ * by its base table, under the view's alias, which this tells apart.
+ * `dialect` gives the comment rules.
+ */
+export function listsTableAs(
+    sql: string,
+    ref: {table: string; alias: string; schema?: string | null},
+    defaultSchema?: string | null,
+    dialect?: DialectInput,
+): boolean {
     const pattern = new RegExp(
-        `(?:\\bFROM|\\bJOIN|,)\\s*(?:ONLY\\s+)?${qualifier}[\`"\\[]?${name}[\`"\\]]?(?![\\w$.\`"(\\]])`,
+        `${tableReference(ref.table)}(?:\\s+(?:AS\\s+)?(${IDENTIFIER}))?`,
         'gi',
     );
-    return Math.max(
-        ...noiseFreeReadings(sql).map((stripped) => (stripped.match(pattern) ?? []).length),
+    // The dialect's own comments (MySQL `#`) are blanked in one more reading.
+    const readings = [sql, maskSqlComments(sql, optionsFor(dialect)).text].flatMap((text) =>
+        noiseFreeReadings(text, {spacedDoubleQuotesAreStrings: true}),
     );
+    // Every reading must list it, so no string or comment can fake a listing.
+    return readings.every((stripped) =>
+        listings(stripped, pattern).some(([, outer, inner, written]) => {
+            const schema = inner ?? outer;
+            return (
+                sameName(declaredName(written, ref.table), ref.alias) &&
+                isSameSchema(schema ? unquoteIdentifier(schema) : defaultSchema, ref.schema)
+            );
+        }),
+    );
+}
+
+/** The name a listed table goes by: its alias, or its own name without one. */
+function declaredName(written: string | undefined, table: string): string {
+    if (!written || CLAUSE_WORD.test(written)) return table;
+    return unquoteIdentifier(written);
+}
+
+function sameName(a: string, b: string): boolean {
+    return a.toLowerCase() === b.toLowerCase();
+}
+
+/** True unless both schemas are known and differ. */
+function isSameSchema(listed: string | null | undefined, reported: string | null | undefined) {
+    return !listed || !reported || sameName(listed, reported);
 }
 
 /** The distinct tables an editable column could come from, to fetch their structure. */

@@ -1,6 +1,6 @@
 import {useMonacoVimMode} from '@/hooks/useMonacoVimMode';
 import {VIM_STATUS_LINE_HEIGHT} from '@/utils/editorLayout';
-import React, {useRef, useCallback, useContext, useEffect, useState} from 'react';
+import React, {useRef, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import type {OnMount, BeforeMount} from '@monaco-editor/react';
 import {MonacoEditor} from './LazyMonaco';
@@ -11,6 +11,7 @@ import {loadMonacoTheme} from '@/themes/themeUtils';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getMonacoThemeId} from '@/themes/themeRuntime';
 import {useSettings} from '@/hooks/useSettings';
+import {useToast} from '@/hooks/useToast';
 import {useAiInlineCompletion} from '@/hooks/useAiInlineCompletion';
 import type {AiInlineContext} from '@/utils/aiInlineCompletion';
 import {useKeybindings} from '@/hooks/useKeybindings';
@@ -33,6 +34,12 @@ import {
     type SqlFormatContext,
 } from '@/utils/sqlFormatStyles';
 import type {DriverCapabilities} from '@/types/plugins';
+import {loadTableColumns} from '@/utils/sqlActions/tableColumns';
+import {
+    expandWildcardsInEditor,
+    insertSemicolonsInEditor,
+    SQL_EDITOR_ACTIONS,
+} from '@/utils/sqlEditorActions';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -61,6 +68,8 @@ import {
     type SqlDiagnosticsOptions,
     type SqlDiagnosticsTarget,
 } from '@/hooks/useSqlDiagnostics';
+import {useSqlSmells, type SqlSmellsOptions} from '@/hooks/useSqlSmells';
+import {disabledSmellRules} from '@/utils/sqlSmells/analyze';
 import {
     getEditorCursorStatus,
     isSameEditorCursorStatus,
@@ -127,6 +136,11 @@ interface SqlEditorWrapperProps {
      * aliases) as editor markers. Omit to leave the editor without them.
      */
     diagnostics?: SqlDiagnosticsOptions;
+    /**
+     * Marks advisory SQL smells, with quick-fixes, while the `sqlSmellsEnabled`
+     * setting is on. Omit to leave the editor without them.
+     */
+    smells?: boolean;
     /**
      * Authoritative relation metadata resolver and driver capabilities bound to
      * the consumer's exact connection/database/schema target for Format SQL
@@ -198,6 +212,7 @@ const SqlEditorInternal = ({
     bookmarks = false,
     cursorStatus = false,
     diagnostics,
+    smells = false,
     formatMetadata,
     inlineCompletion,
     editorKey,
@@ -207,6 +222,7 @@ const SqlEditorInternal = ({
     // Emits the change the debounce is holding back, if any.
     const pendingChangeRef = useRef<(() => void) | null>(null);
     const {t} = useTranslation();
+    const {showToast} = useToast();
     const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
     const monacoRef = useRef<typeof Monaco | null>(null);
     const [mountedEditor, setMountedEditor] = useState<Parameters<OnMount>[0] | null>(null);
@@ -388,6 +404,22 @@ const SqlEditorInternal = ({
     const togglePaletteRef = useRef(commandPaletteDispatch?.togglePalette);
     togglePaletteRef.current = commandPaletteDispatch?.togglePalette;
     const vimEnabled = settings.editorVimMode ?? false;
+    const smellsEnabled = smells && settings.sqlSmellsEnabled === true;
+    const smellCapabilities = formatMetadata?.capabilities;
+    const smellRulesSetting = settings.sqlSmellsDisabledRules;
+    const smellsOptions = useMemo<SqlSmellsOptions | undefined>(
+        () =>
+            smellsEnabled
+                ? {
+                      dialect,
+                      capabilities: smellCapabilities,
+                      disabledRules: disabledSmellRules(smellRulesSetting),
+                      getMetadata: () => formatMetadataRef.current ?? diagnosticsRef.current,
+                  }
+                : undefined,
+        [smellsEnabled, dialect, smellCapabilities, smellRulesSetting],
+    );
+    useSqlSmells(diagnosticsTarget, smellsOptions);
     const isRunShortcut = useCallback(
         (event: KeyboardEvent) =>
             ['run_query', 'run_query_editor', 'run_all', 'run_all_editor'].some((id) =>
@@ -829,22 +861,10 @@ const SqlEditorInternal = ({
                         capabilitiesAtStart,
                     ).slice(0, 10);
                     if (tableNames.length > 0) {
-                        const tableColumns: Record<string, string[]> = {};
-                        const results = await Promise.allSettled(
-                            tableNames.map(async (name) => ({
-                                name,
-                                lookup: await metadataSourceAtStart.resolveRelation({name}),
-                            })),
+                        const tableColumns = await loadTableColumns(
+                            metadataSourceAtStart.resolveRelation,
+                            tableNames.map((name) => ({name})),
                         );
-                        for (const res of results) {
-                            if (
-                                res.status === 'fulfilled' &&
-                                res.value.lookup.status === 'found' &&
-                                res.value.lookup.columns.length > 0
-                            ) {
-                                tableColumns[res.value.name] = [...res.value.lookup.columns];
-                            }
-                        }
 
                         const currentMetadataSource =
                             formatMetadataRef.current ?? diagnosticsRef.current;
@@ -931,6 +951,33 @@ const SqlEditorInternal = ({
                         }
                     }
                 }
+            },
+        });
+
+        // SQL actions (#1777): expand `*` from the loaded columns, insert missing `;`.
+        editor.addAction({
+            id: SQL_EDITOR_ACTIONS.expandWildcards,
+            label: t('editor.expandWildcards'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.51,
+            run: async (ed) => {
+                const result = await expandWildcardsInEditor(
+                    ed,
+                    dialectRef.current,
+                    () => formatMetadataRef.current ?? diagnosticsRef.current,
+                );
+                if (result === 'unchanged') showToast(t('editor.expandWildcardsNothing'));
+            },
+        });
+
+        editor.addAction({
+            id: SQL_EDITOR_ACTIONS.insertSemicolons,
+            label: t('editor.insertSemicolons'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.52,
+            run: (ed) => {
+                const result = insertSemicolonsInEditor(ed, dialectRef.current);
+                if (result === 'unchanged') showToast(t('editor.insertSemicolonsNothing'));
             },
         });
 

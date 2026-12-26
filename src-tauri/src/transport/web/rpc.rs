@@ -1758,6 +1758,7 @@ impl RpcDispatcher {
     }
 
     /// Runs one RPC for a session holding `granted_authorization`.
+    #[cfg(test)]
     pub(crate) async fn dispatch(
         &self,
         command_name: &str,

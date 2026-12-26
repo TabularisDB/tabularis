@@ -22,6 +22,8 @@ export interface TableColumn {
     is_nullable: boolean;
     is_auto_increment: boolean;
     is_generated?: boolean;
+    /** Left out of `SELECT *` (MySQL and MariaDB `INVISIBLE` columns). */
+    is_invisible?: boolean;
     default_value?: string;
     character_maximum_length?: number;
     numeric_precision?: number;

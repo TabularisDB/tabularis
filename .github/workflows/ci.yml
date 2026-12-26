@@ -10,6 +10,7 @@ on:
     paths:
       - 'packages/web-ui/**'
       - 'src-tauri/**'
+      - 'plugins/**'
       - 'tests/**'
       - 'packages/explain/**' # imported from source by the host
       - 'packages/plugin-guest/**' # bundled into the Rust-embedded guest runtime
@@ -27,6 +28,7 @@ on:
     paths:
       - 'packages/web-ui/**'
       - 'src-tauri/**'
+      - 'plugins/**'
       - 'tests/**'
       - 'packages/explain/**' # imported from source by the host
       - 'packages/plugin-guest/**' # bundled into the Rust-embedded guest runtime
@@ -41,7 +43,57 @@ on:
       - '.github/workflows/**'
 
 jobs:
-  test:
+  changes:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    outputs:
+      frontend: ${{ steps.detect.outputs.frontend }}
+      rust: ${{ steps.detect.outputs.rust }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Detect affected jobs
+        id: detect
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          if ! changed="$(git diff --no-renames --name-only "$base...$head")"; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          frontend=false
+          rust=false
+          # Frontend tests also inspect Rust/Tauri files (cli.rs, capabilities, tauri.conf.json).
+          if printf '%s\n' "$changed" | grep -qE '^(packages/web-ui/|packages/explain/|packages/plugin-guest/|src-tauri/|tests/|e2e/web/|scripts/web/|docs/web/|docs/architecture/decisions/|package\.json|pnpm-lock\.yaml|eslint\.config\.js|\.github/workflows/ci\.yml)'; then
+            frontend=true
+          fi
+          # Rust tests also embed plugin schemas/manifests, shared fixtures, and theme/schema assets via include_str!/include_bytes!.
+          if printf '%s\n' "$changed" | grep -qE '^(src-tauri/|plugins/|packages/plugin-guest/|packages/web-ui/src/(themes|schemas)/|packages/web-ui/tests/fixtures/|tests/|scripts/web/|package\.json|pnpm-lock\.yaml|\.github/workflows/ci\.yml)'; then
+            rust=true
+          fi
+
+          # Fail open if a workflow trigger matched outside both patterns.
+          if [ "$frontend" = "false" ] && [ "$rust" = "false" ]; then
+            frontend=true
+            rust=true
+          fi
+
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
+  frontend:
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2404
 
     steps:
@@ -56,16 +108,6 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-
-      - name: Install Rust/Tauri dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev build-essential curl wget file libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libfuse2
-
-      - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri
 
       - name: Install dependencies
         run: pnpm install
@@ -91,14 +133,37 @@ jobs:
       - name: Build
         run: pnpm run build
 
-      - name: Check dual-transport contract
-        run: pnpm run test:web-contract
+      - name: Check dual-transport frontend contract
+        run: pnpm --filter @tabularis/web-ui test:contract
 
-      - name: Check Web UI resilience
-        run: pnpm run test:web-resilience
+      - name: Frontend unit tests and coverage
+        run: pnpm run test:coverage
 
-      - name: Test
-        run: pnpm run test:all
+  rust:
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust/Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev build-essential curl wget file libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libfuse2
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Prepare Tauri frontend resource directory
+        run: mkdir -p packages/web-ui/dist
+
+      - name: Rust tests (unit, doc, contract, and resilience)
+        working-directory: src-tauri
+        run: cargo test
 
       # The container image builds the server without Tauri.
       - name: Check the server-only build
@@ -113,8 +178,33 @@ jobs:
             exit 1
           fi
 
-  web-e2e:
+  test:
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    needs: [changes, frontend, rust]
+    if: always()
+    steps:
+      - name: Verify test jobs
+        run: |
+          for status in "${{ needs.changes.result }}" "${{ needs.frontend.result }}" "${{ needs.rust.result }}"; do
+            if [ "$status" != "success" ] && [ "$status" != "skipped" ]; then
+              echo "CI test gate failed (changes=${{ needs.changes.result }}, frontend=${{ needs.frontend.result }}, rust=${{ needs.rust.result }})"
+              exit 1
+            fi
+          done
+
+  web-e2e-browser:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+            projects: "--project=chromium --project=phone-chromium --project=phone-landscape-chromium --project=tablet-chromium"
+          - browser: firefox
+            projects: "--project=firefox"
+          - browser: webkit
+            projects: "--project=webkit --project=phone-webkit --project=phone-narrow-webkit"
 
     services:
       postgres:
@@ -157,15 +247,16 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
 
-      - name: Install Rust/Tauri dependencies
+      - name: Install server build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev build-essential curl wget file libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libdbus-1-dev pkg-config
 
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          shared-key: web-e2e-server
 
       - name: Install dependencies
         run: pnpm install
@@ -178,21 +269,33 @@ jobs:
           unzip -o /tmp/pg-plugin.zip -d e2e/web/fixtures/plugins/postgresql/
           chmod +x e2e/web/fixtures/plugins/postgresql/postgresql-plugin
 
-      - name: Install browser engines
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Install browser engine
+        run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
 
-      - name: Run real-database browser matrix
+      - name: Run real-database browser tests (${{ matrix.browser }})
         env:
           TABULARIS_E2E_MANAGED_DATABASES: "1"
-        run: pnpm test:web-e2e:browsers
+        run: bash e2e/web/run.sh ${{ matrix.projects }}
 
       - name: Upload browser E2E artifacts
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: web-e2e-artifacts
+          name: web-e2e-artifacts-${{ matrix.browser }}
           path: |
             e2e/web/.runtime/test-results
             e2e/web/.runtime/report
           if-no-files-found: ignore
           include-hidden-files: true
+
+  web-e2e:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    needs: [web-e2e-browser]
+    if: always()
+    steps:
+      - name: Verify web-e2e matrix
+        run: |
+          if [ "${{ needs.web-e2e-browser.result }}" != "success" ]; then
+            echo "web-e2e-browser ended with status: ${{ needs.web-e2e-browser.result }}"
+            exit 1
+          fi

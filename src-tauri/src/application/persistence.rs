@@ -367,6 +367,8 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         editor_render_whitespace,
         autocomplete_keyword_case,
         sql_diagnostics_enabled,
+        sql_smells_enabled,
+        sql_smells_disabled_rules,
         theme,
         follow_system_theme,
         light_theme_id,

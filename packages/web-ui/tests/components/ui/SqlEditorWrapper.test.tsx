@@ -4,6 +4,7 @@ import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
 import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
 import {SettingsContext, DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {CommandPaletteDispatchContext} from '@/contexts/CommandPaletteContext';
+import {ToastContext} from '@/contexts/ToastContext';
 import type {ReactNode} from 'react';
 
 interface MonacoEditorMockProps {
@@ -754,6 +755,61 @@ describe('SqlEditorWrapper', () => {
         ed.executeEdits.mockClear();
         action.run(ed);
         expect(ed.executeEdits).not.toHaveBeenCalled();
+    });
+
+    it('registers the SQL actions, which say when they have nothing to do', async () => {
+        const showToast = vi.fn();
+        render(
+            <ToastContext.Provider value={{showToast}}>
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="mysql"
+                />
+            </ToastContext.Provider>,
+            {wrapper},
+        );
+        const {addAction} = mountCapturedEditor();
+        const actions = addAction.mock.calls.map(
+            ([descriptor]) =>
+                descriptor as {id: string; label: string; run: (ed: unknown) => unknown},
+        );
+        const expand = actions.find((a) => a.id === 'tabularis.expandWildcards');
+        const insert = actions.find((a) => a.id === 'tabularis.insertSemicolons');
+        expect(expand?.label).toBe('editor.expandWildcards');
+        expect(insert?.label).toBe('editor.insertSemicolons');
+        if (!expand || !insert) throw new Error('SQL actions were not registered');
+
+        const sql = 'SELECT 1;\nSELECT * FROM users';
+        const executeEdits = vi.fn(() => true);
+        const ed = {
+            getModel: () => ({
+                getValue: () => sql,
+                getVersionId: () => 1,
+                getPositionAt: (offset: number) => ({lineNumber: 1, column: offset + 1}),
+            }),
+            getSelection: () => null,
+            pushUndoStop: vi.fn(),
+            executeEdits,
+        };
+        // No connection metadata: the expand action leaves the text alone.
+        await expand.run(ed);
+        expect(executeEdits).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('editor.expandWildcardsNothing');
+
+        insert.run(ed);
+        expect(executeEdits).toHaveBeenCalledWith('tabularis.insertSemicolons', [
+            {
+                range: {startLineNumber: 1, startColumn: 30, endLineNumber: 1, endColumn: 30},
+                text: ';',
+            },
+        ]);
+        expect(showToast).not.toHaveBeenCalledWith('editor.insertSemicolonsNothing');
+
+        const done = {...ed, getModel: () => ({...ed.getModel(), getValue: () => 'SELECT 1;'})};
+        insert.run(done);
+        expect(showToast).toHaveBeenCalledWith('editor.insertSemicolonsNothing');
     });
 
     it('renders with initial value', () => {
@@ -2434,5 +2490,82 @@ describe('SqlEditorWrapper Format SQL with AppSettings and formatMetadata', () =
         expect(currentValue).toContain('[First Name]');
         expect(currentValue).toContain('[order]');
         expect(currentValue.trimEnd().endsWith(';')).toBe(true);
+    });
+});
+
+describe('SqlEditorWrapper SQL smells', () => {
+    const mountWithSmells = (smells: boolean, sqlSmellsEnabled: boolean) => {
+        monacoRenderState.onMount = undefined;
+        const sql = 'SELECT * FROM users;';
+        const smellsWrapper = ({children}: {children: ReactNode}) => (
+            <SettingsContext.Provider
+                value={{...settingsValue, settings: {...DEFAULT_SETTINGS, sqlSmellsEnabled}}}
+            >
+                {children}
+            </SettingsContext.Provider>
+        );
+        render(
+            <SqlEditorWrapper
+                initialValue={sql}
+                dialect="postgres"
+                smells={smells}
+                onChange={vi.fn()}
+                onRun={vi.fn()}
+            />,
+            {wrapper: smellsWrapper},
+        );
+        const model = {
+            getValue: () => sql,
+            getVersionId: () => 1,
+            getLanguageId: () => 'sql',
+            getPositionAt: (offset: number) => ({lineNumber: 1, column: offset + 1}),
+            onDidChangeContent: vi.fn(() => ({dispose: vi.fn()})),
+            isDisposed: () => false,
+        };
+        const editor = {
+            addAction: vi.fn(),
+            addCommand: vi.fn(),
+            onDidDispose: vi.fn(),
+            dispose: vi.fn(),
+            getContribution: vi.fn(() => null),
+            getModel: () => model,
+            getPosition: () => null,
+            getSelection: () => null,
+            createDecorationsCollection: vi.fn(() => ({clear: vi.fn(), set: vi.fn()})),
+            onDidChangeCursorSelection: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModelContent: vi.fn(() => ({dispose: vi.fn()})),
+            onDidChangeModel: vi.fn(() => ({dispose: vi.fn()})),
+            onKeyDown: vi.fn(() => ({dispose: vi.fn()})),
+        };
+        const setModelMarkers = vi.fn();
+        const registerCodeActionProvider = vi.fn(() => ({dispose: vi.fn()}));
+        const monaco = {
+            KeyMod: {CtrlCmd: 1, Shift: 2, Alt: 4},
+            KeyCode: {KeyX: 8, KeyC: 16, KeyV: 32, Enter: 64, KeyF: 128, KeyA: 256},
+            MarkerSeverity: {Error: 8, Warning: 4, Info: 2},
+            editor: {setModelMarkers, registerCommand: vi.fn(() => ({dispose: vi.fn()}))},
+            languages: {registerCodeActionProvider},
+        };
+        act(() => {
+            monacoRenderState.onMount?.(editor, monaco);
+        });
+        return {setModelMarkers, registerCodeActionProvider};
+    };
+
+    it('marks smells and offers quick-fixes when the prop and the setting are on', () => {
+        const {setModelMarkers, registerCodeActionProvider} = mountWithSmells(true, true);
+        expect(setModelMarkers).toHaveBeenCalledWith(expect.anything(), 'tabularis-sql-smells', [
+            expect.objectContaining({code: 'selectStar', startColumn: 8, endColumn: 9}),
+        ]);
+        expect(registerCodeActionProvider).toHaveBeenCalledWith('sql', expect.anything());
+    });
+
+    it.each([
+        [false, true],
+        [true, false],
+    ])('stays off with smells=%s and the setting %s', (smells, enabled) => {
+        const {setModelMarkers, registerCodeActionProvider} = mountWithSmells(smells, enabled);
+        expect(setModelMarkers).not.toHaveBeenCalled();
+        expect(registerCodeActionProvider).not.toHaveBeenCalled();
     });
 });

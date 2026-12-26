@@ -2,13 +2,15 @@
 //! are independent of this decision.
 
 use super::protocol::JsonRpcError;
-use super::{CallAudit, APPROVAL_POLL_INTERVAL_MS};
+use super::CallAudit;
 use crate::ai_activity;
 use crate::ai_approval::{self, ApprovalDecision, PendingApproval, PollOutcome};
 use crate::config::{AppConfig, DEFAULT_MCP_APPROVAL_MODE, DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS};
 use crate::heartbeat;
 use crate::models::{McpApprovalMode, SavedConnection};
 use serde_json::Value;
+
+const APPROVAL_POLL_INTERVAL_MS: u64 = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QueryApproval {
@@ -93,6 +95,8 @@ pub(super) async fn wait_for_approval(
         .mcp_approval_timeout_seconds
         .unwrap_or(DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS) as u64;
     audit.approval_id = Some(pending.id.clone());
+    // A background query can be cancelled while it waits here.
+    let _withdraw = ai_approval::WithdrawOnDrop::new(&pending.id);
     if let Err(e) = ai_approval::write_pending(pending) {
         let message = format!("Failed to enqueue approval request: {}", e);
         return Err(stopped(audit, "error", message));

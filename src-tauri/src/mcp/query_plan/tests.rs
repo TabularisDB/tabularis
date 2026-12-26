@@ -5,6 +5,7 @@
 //! pointed at a throwaway folder.
 
 use super::*;
+use crate::heartbeat;
 use crate::models::DatabaseSelection;
 use crate::plugins::driver::{test_driver_with_manifest, test_manifest};
 use std::sync::Mutex;

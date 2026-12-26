@@ -152,12 +152,14 @@ tauri-plugin-webdriver-automation = { version = "0.1.3", optional = true }
 libc = "0.2"
 
 # Job object that stops plugin processes when Tabularis exits (see
-# plugins/process_lifetime.rs). Same version tokio already pulls in.
+# plugins/process_lifetime.rs), and pipe reads that do not block (see
+# tunnel_processes/pipe.rs). Same version tokio already pulls in.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",
+    "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
 

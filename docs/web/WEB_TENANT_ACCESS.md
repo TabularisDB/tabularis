@@ -1,7 +1,7 @@
 # Per-user and tenant-scoped access (design)
 
 > [!NOTE]
-> **Status: Proposed design for issue #1276.** See [ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md) for the binding architectural decisions and rejected alternatives. Until Milestone 1 lands, `--access-scope tenant` is not yet available and `managed-only` mode continues to share all instance connections across authenticated users (see [WEB_MANAGED_MODE.md](WEB_MANAGED_MODE.md)).
+> **Status: Implemented for issue #1276 (Milestones 1 & 2).** See [ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md) for the binding architectural decisions and rejected alternatives. Default `--access-scope instance` continues to preserve standalone and `managed-only` behavior (see [WEB_MANAGED_MODE.md](WEB_MANAGED_MODE.md)).
 
 This document specifies how an operator enables opt-in, server-enforced per-user and tenant-scoped database access in `tabularis web`, and traces one user end to end through sign-in, opening an assigned connection, and losing access after revocation.
 
@@ -172,15 +172,17 @@ Revocation and narrowing provide immediate API-boundary enforcement and best-eff
 
 `rpc_tenant_policy.rs` exhaustively classifies every `RpcCommand`:
 
-| Category | Commands | Milestone 1 behavior | Milestone 2 target |
-| --- | --- | --- | --- |
-| Connection-scoped | `GetConnectionById`, `OpenSavedConnection`, `RegisterActiveConnection`, `DisconnectConnection`, `CancelQuery`, all `Query`, `Metadata`, `DatabaseObject`, `Record`, `GenericExport`, `DatabaseTransfer` commands | Allowed only if `(tenant, user)` holds a grant for every referenced connection ID and each endpoint's resolved effective database (explicit override, schema-routed plugin target, or saved connection default—checked independently for source and target on transfers) | Unchanged (plus per-tenant cache keys where metadata caches exist) |
-| Catalogue-filtered | `GetConnections`, `GetConnectionsWithGroups`, `GetConnectionGroups`, `ListConnectionTags`, `GetActiveConnections` | Filtered to connections granted to `(tenant, user)` and groups/tags referenced by them | Unchanged |
-| Session/read-only metadata | `IsDebugMode`, `GetRegisteredDrivers`, `GetDriverManifest`, `Theme` (read-only), `HostSettings` (read-only) | Allowed | Unchanged |
-| Managed-mode denied | Connection CRUD/import/export, backups, tunnel CRUD/test, credential profile CRUD | Already denied by `managed_policy` (`403 managed_connection_denied`) | Unchanged |
-| Shared workspace stores | `Persistence` (saved queries, query history), `Notebook`, `UiState` writes, `Ai`, `Operational` (`get_logs`) | Denied fail-closed (`403 tenant_access_denied`) in Milestone 1 so shared instance files never leak across tenants | Partitioned storage per `(tenant_id, user_id)` / `(tenant_id, connection_id)` |
+| Category | Commands | Behavior |
+| --- | --- | --- |
+| Connection-scoped (database-checked) | `GetConnectionById`, `OpenSavedConnection`, `RegisterActiveConnection`, `DisconnectConnection`, `CancelQuery`, `Query`, `Metadata`, `DatabaseObject` (table/view/routine/trigger/export), `Record`, `GenericExport`, `DatabaseTransfer`, and database-aware `Productivity` (`SaveQuery`, `UpdateSavedQuery`, `AddQueryHistoryEntry`, `GetQueryHistoryInsights`) | Allowed only if `(tenant, user)` holds a grant for every referenced connection ID and each endpoint's resolved effective database (explicit override, schema-routed plugin target, or saved connection default—checked independently for source and target on transfers). |
+| Connection-scoped (server-level actions) | `GetDbPrivilegeCatalog`, `GetDbUsers`, `GetDbUserGrants`, `GetDbUserPrivileges`, `CreateDbUser`, `DropDbUser`, `SetDbUserPassword`, `ListServerSessions`, `ListServerSessionWaits`, `CancelServerSession`, `TerminateServerSession` | Authorized on `ConnectionOnly` (any active grant for that connection ID; no database parameter exists on these server-level commands). Operators who restrict a user to a subset of databases via `allowed_databases` should also scope the underlying DB account's server privileges accordingly. |
+| Partitioned workspace stores | `Productivity` (saved queries, folders, versions, query history, schema notes), `Notebook`, and `UiState` (`get_ui_state`, `set_ui_state`, `delete_ui_state`) | Stored under `<config_dir>/tenants/<sha256(tenant_id)>/users/<sha256(user_id)>/`. `Productivity` and `Notebook` commands also require an active grant for `connection_id` (and `database` when provided). `ui-state://changed` notifications are delivered only to the caller's session and never broadcast across tenants. |
+| Catalogue-filtered | `GetConnections`, `GetConnectionsWithGroups`, `GetConnectionGroups`, `ListConnectionTags`, `GetActiveConnections` | Filtered to connections granted to `(tenant, user)` and groups/tags referenced by them. |
+| Session/read-only metadata | `IsDebugMode`, `GetRegisteredDrivers`, `GetDriverManifest`, `Theme` (read-only), `HostSettings` (read-only) | Allowed. |
+| Managed-mode denied | Connection CRUD/import/export, backups, tunnel CRUD/test, credential profile CRUD | Denied by `managed_policy` (`403 managed_connection_denied`). |
+| Unpartitioned instance-wide stores | `Persistence` (global `config.json`, keybindings, custom themes, prompts), `Ai`, `Operational` (`get_logs`) | Denied fail-closed (`403 tenant_access_denied`). |
 
-For `WebEventBus`: in `--access-scope tenant` mode, unscoped (`target_session: None`) broadcasts of `AuthorizationLevel::Database` events (`connections:active-changed`, `connection-metadata-invalidated`, `query-status`, `session-transaction-state`, progress events) are not fanned out across other tenants' sessions; only session-targeted (`target_session: Some(session_id)`) events are delivered.
+For `WebEventBus`: in `--access-scope tenant` mode, unscoped (`target_session: None`) broadcasts of `AuthorizationLevel::Database` events (`connections:active-changed`, `connection-metadata-invalidated`, `query-status`, `session-transaction-state`, progress events) and `ui-state://changed` are not fanned out across other tenants' sessions; only session-targeted (`target_session: Some(session_id)`) events are delivered.
 
 ## Rollout plan
 

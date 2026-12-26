@@ -1,6 +1,8 @@
 //! The `explain_query` tool: the estimated plan of one read, without running it.
 
+use super::approval::{query_approval, QueryApproval};
 use super::*;
+use crate::ai_approval;
 use crate::application::{explain_summary, read_only};
 use crate::drivers::common::check_explainable_statement;
 

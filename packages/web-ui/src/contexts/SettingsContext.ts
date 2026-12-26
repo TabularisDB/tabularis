@@ -3,6 +3,7 @@ import type {AppLanguage} from '@/i18n/config';
 import {DEFAULT_MASKING_PATTERNS} from '@/utils/columnMasking';
 import type {AutocompleteKeywordCase} from '@/utils/autocomplete';
 import type {NullDisplay} from '@/utils/nullDisplay';
+import {DEFAULT_DISABLED_SMELL_RULES, type SqlSmellRule} from '@/utils/sqlSmells/analyze';
 import type {GlobalProxySettings, ProxyOverride} from '@/types/proxy';
 import type {CopyFormat} from '@/utils/clipboard';
 
@@ -145,6 +146,10 @@ export interface Settings {
     autocompleteKeywordCase?: AutocompleteKeywordCase;
     /** Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false. */
     sqlDiagnosticsEnabled?: boolean;
+    /** Mark advisory SQL smells (SELECT *, missing `;`, ...) with quick-fixes. Default: false. */
+    sqlSmellsEnabled?: boolean;
+    /** Smell rules left out while smells are on. Default: `missingSemicolon`, the noisiest. */
+    sqlSmellsDisabledRules?: SqlSmellRule[] | null;
     /** Delay destructive-query and production-write confirmations for five seconds. Default: false. */
     safetyConfirmationDelayEnabled?: boolean;
     /** Send a desktop notification when a long-running query finishes while the window is unfocused. Default: true. */
@@ -311,6 +316,8 @@ export const DEFAULT_SETTINGS: Settings = {
     editorStatementRunButtons: true,
     autocompleteKeywordCase: 'match',
     sqlDiagnosticsEnabled: false,
+    sqlSmellsEnabled: false,
+    sqlSmellsDisabledRules: [...DEFAULT_DISABLED_SMELL_RULES],
     safetyConfirmationDelayEnabled: false,
     notifyLongQueries: true,
     notifyLongQueriesThresholdSec: 20,
