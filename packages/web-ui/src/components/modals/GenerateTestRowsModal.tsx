@@ -16,6 +16,8 @@ import {
     findUniqueKeys,
     generateTestRows,
     groupForeignKeys,
+    keepRowidInserted,
+    markSqliteRowidColumn,
     RepeatedUniqueKeyError,
     splitEnumDraft,
     suggestColumnGenerator,
@@ -92,6 +94,8 @@ export const GenerateTestRowsModal = ({
     const [totalTargetRows, setTotalTargetRows] = useState(0);
     const [error, setError] = useState('');
     const [uniqueKeys, setUniqueKeys] = useState<UniqueKey[]>([]);
+    /** The SQLite rowid column left to SQLite, if any. */
+    const [rowidColumn, setRowidColumn] = useState<string | null>(null);
     const [repeatedKeyError, setRepeatedKeyError] = useState<{
         message: string;
         settings: unknown;
@@ -222,9 +226,12 @@ export const GenerateTestRowsModal = ({
             if (!mountedRef.current || sessionTokenRef.current !== requestToken) return;
             setFkSampleErrors(sampleErrors);
             setSampledFkColumns(okColumns);
-            setUniqueKeys(findUniqueKeys(cols, indexes ?? []));
+            const tableColumns = markSqliteRowidColumn(cols, indexes, fks, driverRef);
+            // The marked rowid is the one column the call replaced.
+            setRowidColumn(tableColumns.find((col, i) => col !== cols[i])?.name ?? null);
+            setUniqueKeys(findUniqueKeys(tableColumns, indexes ?? []));
             setColumnConfigs(
-                cols.map((col) =>
+                tableColumns.map((col) =>
                     suggestColumnGenerator(col, fks, fkValuesByColumn, fkTuplesByGroup),
                 ),
             );
@@ -247,11 +254,17 @@ export const GenerateTestRowsModal = ({
 
     const updateConfig = useCallback(
         (columnName: string, patch: Partial<ColumnGeneratorConfig>) => {
+            // Once the user edits the rowid's own generator, it stays as set.
+            const rowidEdited = columnName === rowidColumn;
+            if (rowidEdited) setRowidColumn(null);
             setColumnConfigs((prev) =>
-                prev.map((cfg) => (cfg.columnName === columnName ? {...cfg, ...patch} : cfg)),
+                keepRowidInserted(
+                    prev.map((cfg) => (cfg.columnName === columnName ? {...cfg, ...patch} : cfg)),
+                    rowidEdited ? null : rowidColumn,
+                ),
             );
         },
-        [],
+        [rowidColumn],
     );
 
     const generatorLabels = useMemo<Record<string, string>>(
