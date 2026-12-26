@@ -1414,7 +1414,30 @@
       "poweredBy": "Didukung oleh",
       "openHomepage": "Buka beranda",
       "kindAiAssistant": "Asisten AI",
-      "kindAiAssistants": "Asisten AI"
+      "kindAiAssistants": "Asisten AI",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "Plugin ini berjalan dengan Node.js {{version}} atau yang lebih baru.",
+        "choices": {
+          "auto": "Otomatis",
+          "managed": "Dikelola oleh Tabularis",
+          "custom": "Path kustom"
+        },
+        "outcomes": {
+          "system": "Memakai Node.js yang terpasang di sistem ini: v{{version}} ({{path}}).",
+          "managed": "Memakai salinan yang dikelola Tabularis: v{{version}} ({{path}}).",
+          "download": "Tabularis mengunduh Node.js v{{version}} (sekitar 35 MB) saat plugin dimulai.",
+          "unavailable": "Node.js yang sesuai tidak ditemukan, dan Tabularis tidak memilikinya untuk sistem ini. Pasang Node.js {{minVersion}} atau yang lebih baru, atau atur path kustom."
+        },
+        "notStarted": "Pengaturan tersimpan, tetapi plugin tidak dimulai: {{error}}",
+        "downloading": "Mengunduh Node.js {{version}}…",
+        "unpacking": "Menyiapkan Node.js {{version}}…",
+        "errorSubtitle": "Plugin ini berjalan dengan Node.js. Tabularis mengunduhnya bila diperlukan, tetapi kali ini gagal.",
+        "hintConnection": "Periksa koneksi internet dan proxy di Pengaturan → Jaringan, lalu coba lagi.",
+        "hintInstall": "Tanpa akses internet, pasang Node.js di sistem ini lalu coba lagi.",
+        "retry": "Coba lagi",
+        "choose": "Pilih Node.js…"
+      }
     },
     "shortcuts": {
       "title": "Pintasan Keyboard",

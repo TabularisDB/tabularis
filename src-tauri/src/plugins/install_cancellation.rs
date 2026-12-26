@@ -18,7 +18,7 @@ pub struct InstallCancellation {
 }
 
 impl InstallCancellation {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: Arc::new(CancellationInner {
                 cancelled: AtomicBool::new(false),

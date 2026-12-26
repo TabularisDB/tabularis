@@ -212,6 +212,7 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
             return [];
         }
         if (command === 'cancel_plugin_install') return true;
+        if (command === 'get_plugin_node_runtime') return null;
         if (
             command === 'install_plugin' ||
             command === 'disable_plugin' ||

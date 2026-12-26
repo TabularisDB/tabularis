@@ -313,10 +313,11 @@ impl PluginProcess {
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| {
-                format!(
-                    "Failed to start plugin process {:?}: {}",
-                    executable_path, e
-                )
+                // The interpreter is what could not be started, not the script.
+                let program = interpreter
+                    .as_deref()
+                    .map_or(executable_path.as_path(), std::path::Path::new);
+                format!("Failed to start plugin process {program:?}: {e}")
             })?;
 
         // `kill_on_drop` and the shutdown path only run while this process is

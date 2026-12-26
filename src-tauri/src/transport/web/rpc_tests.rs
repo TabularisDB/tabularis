@@ -882,6 +882,7 @@ fn registers_plugin_lifecycle_commands_with_local_admin_authorization() {
         "disable_plugin",
         "enable_plugin",
         "get_plugin_manifest",
+        "get_plugin_node_runtime",
         "get_plugin_startup_errors",
         "kill_plugin_process",
         "restart_plugin_process",
@@ -1929,6 +1930,10 @@ async fn routes_plugin_lifecycle_commands_through_the_shared_application_api() {
             "get_plugin_manifest",
             serde_json::json!({"pluginId": "postgres-driver"}),
         ),
+        (
+            "get_plugin_node_runtime",
+            serde_json::json!({"pluginId": "postgres-driver"}),
+        ),
         ("get_plugin_startup_errors", Value::Null),
         (
             "sync_plugin_settings",
@@ -1962,7 +1967,7 @@ async fn routes_plugin_lifecycle_commands_through_the_shared_application_api() {
         .contexts
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    assert_eq!(contexts.len(), 14);
+    assert_eq!(contexts.len(), 15);
     assert!(contexts
         .iter()
         .all(|context| context.authorization == AuthorizationLevel::LocalAdmin));

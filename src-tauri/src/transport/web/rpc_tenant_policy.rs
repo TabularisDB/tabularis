@@ -531,6 +531,7 @@ fn plugin_access(cmd: PluginRpcCommand) -> TenantAccess {
         | PluginRpcCommand::GetInstalled
         | PluginRpcCommand::Disable
         | PluginRpcCommand::Enable
+        | PluginRpcCommand::GetNodeRuntime
         | PluginRpcCommand::GetStartupErrors
         | PluginRpcCommand::KillProcess
         | PluginRpcCommand::RestartProcess

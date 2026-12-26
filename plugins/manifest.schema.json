@@ -513,7 +513,12 @@
     },
     "interpreter": {
       "type": "string",
-      "description": "Optional interpreter for script-based plugins (e.g. python3)."
+      "description": "Optional interpreter for script-based plugins (e.g. python3). With `node`, Tabularis provides Node.js when the computer has none that fits."
+    },
+    "min_interpreter_version": {
+      "type": "string",
+      "pattern": "^\\d+(\\.\\d+){0,2}$",
+      "description": "Oldest version of the interpreter the plugin runs on, e.g. `22` or `22.5`. Read only with the interpreter `node`; 22 when omitted."
     },
     "settings": {
       "type": "array",

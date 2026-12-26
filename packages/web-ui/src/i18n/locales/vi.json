@@ -1404,7 +1404,30 @@
       "poweredBy": "Cung cấp bởi",
       "openHomepage": "Mở trang chủ",
       "kindAiAssistant": "Trợ lý AI",
-      "kindAiAssistants": "Trợ lý AI"
+      "kindAiAssistants": "Trợ lý AI",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "Plugin này chạy trên Node.js {{version}} trở lên.",
+        "choices": {
+          "auto": "Tự động",
+          "managed": "Do Tabularis quản lý",
+          "custom": "Đường dẫn tùy chỉnh"
+        },
+        "outcomes": {
+          "system": "Dùng Node.js đã cài trên hệ thống này: v{{version}} ({{path}}).",
+          "managed": "Dùng bản do Tabularis quản lý: v{{version}} ({{path}}).",
+          "download": "Tabularis tải Node.js v{{version}} (khoảng 35 MB) khi plugin khởi động.",
+          "unavailable": "Không tìm thấy Node.js phù hợp và Tabularis không có bản nào cho hệ thống này. Hãy cài Node.js {{minVersion}} trở lên hoặc đặt đường dẫn tùy chỉnh."
+        },
+        "notStarted": "Đã lưu cài đặt nhưng plugin không khởi động: {{error}}",
+        "downloading": "Đang tải Node.js {{version}}…",
+        "unpacking": "Đang chuẩn bị Node.js {{version}}…",
+        "errorSubtitle": "Plugin này chạy trên Node.js. Tabularis tự tải khi cần, nhưng lần này không thành công.",
+        "hintConnection": "Kiểm tra kết nối internet và proxy trong Cài đặt → Mạng, rồi thử lại.",
+        "hintInstall": "Nếu không có internet, hãy cài Node.js trên hệ thống này rồi thử lại.",
+        "retry": "Thử lại",
+        "choose": "Chọn Node.js…"
+      }
     },
     "shortcuts": {
       "title": "Phím tắt",

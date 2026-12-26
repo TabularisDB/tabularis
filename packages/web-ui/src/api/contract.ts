@@ -18,6 +18,7 @@ import type {
     InstalledPluginInfo,
     DatabaseSqlCapabilities,
     PluginLoadError,
+    PluginNodeRuntime,
     PluginManifest,
     PluginReadme,
     RegistryPluginWithStatus,
@@ -1177,6 +1178,12 @@ export interface CommandMap {
     /** Desktop-only folder action; the browser UI hides this control. */
     open_plugins_dir: CommandDefinition<undefined, void, 'local-admin'>;
     get_plugin_manifest: CommandDefinition<{pluginId: string}, PluginManifest, 'local-admin'>;
+    /** `null` when the plugin does not run on Node.js. */
+    get_plugin_node_runtime: CommandDefinition<
+        {pluginId: string},
+        PluginNodeRuntime | null,
+        'local-admin'
+    >;
     get_plugin_startup_errors: CommandDefinition<undefined, PluginLoadError[], 'local-admin'>;
     kill_plugin_process: CommandDefinition<{pluginId: string}, void, 'local-admin'>;
     restart_plugin_process: CommandDefinition<{pluginId: string}, void, 'local-admin'>;

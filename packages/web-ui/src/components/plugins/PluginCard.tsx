@@ -38,6 +38,8 @@ interface PluginCardProps {
     control?: ReactNode;
     /** Low-emphasis taxonomy (kind, tags), rendered on its own row under the description. */
     meta?: ReactNode;
+    /** Long-running step of the plugin, e.g. the download of its runtime. */
+    progress?: ReactNode;
     /** Primary action area (install/update button, version picker): footer left. */
     actions?: ReactNode;
     /** Icon buttons (settings, remove, plugin slots): footer right, after the built-in links. */
@@ -69,6 +71,7 @@ export function PluginCard({
     status,
     control,
     meta,
+    progress,
     actions,
     secondaryActions,
     upToDate,
@@ -193,6 +196,7 @@ export function PluginCard({
                         )}
                     </div>
                 )}
+                {progress && <div className="mt-2">{progress}</div>}
             </CompactCardHeader>
             {hasFooter && (
                 <CompactCardFooter className="gap-2">

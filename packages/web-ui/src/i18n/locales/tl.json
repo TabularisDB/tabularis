@@ -1384,7 +1384,30 @@
         }
       },
       "kindAiAssistant": "AI assistant",
-      "kindAiAssistants": "AI assistants"
+      "kindAiAssistants": "AI assistants",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "Tumatakbo ang plugin na ito sa Node.js {{version}} o mas bago.",
+        "choices": {
+          "auto": "Awtomatiko",
+          "managed": "Pinamamahalaan ng Tabularis",
+          "custom": "Custom na path"
+        },
+        "outcomes": {
+          "system": "Ginagamit ang Node.js na naka-install sa system na ito: v{{version}} ({{path}}).",
+          "managed": "Ginagamit ang kopyang pinamamahalaan ng Tabularis: v{{version}} ({{path}}).",
+          "download": "Ida-download ng Tabularis ang Node.js v{{version}} (mga 35 MB) kapag nagsimula ang plugin.",
+          "unavailable": "Walang nakitang angkop na Node.js, at walang para sa system na ito ang Tabularis. Mag-install ng Node.js {{minVersion}} o mas bago, o magtakda ng custom na path."
+        },
+        "notStarted": "Na-save ang mga setting, pero hindi nagsimula ang plugin: {{error}}",
+        "downloading": "Dina-download ang Node.js {{version}}…",
+        "unpacking": "Inihahanda ang Node.js {{version}}…",
+        "errorSubtitle": "Tumatakbo ang plugin na ito sa Node.js. Dina-download ito ng Tabularis kapag kailangan, pero hindi ito nagtagumpay ngayon.",
+        "hintConnection": "Suriin ang koneksyon sa internet at ang proxy sa Mga Setting → Network, pagkatapos ay subukan ulit.",
+        "hintInstall": "Kung walang internet, mag-install ng Node.js sa system na ito at subukan ulit.",
+        "retry": "Subukan ulit",
+        "choose": "Pumili ng Node.js…"
+      }
     },
     "shortcuts": {
       "title": "Mga Keyboard Shortcut",

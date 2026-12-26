@@ -20,7 +20,13 @@
     "interpreter": {
       "type": "string",
       "maxLength": 100,
-      "description": "Interpreter for script-based plugins (e.g. `python3`, `node`). Omit for native binaries."
+      "description": "Interpreter for script-based plugins (e.g. `python3`, `node`). Omit for native binaries. With `node`, Tabularis provides Node.js when the computer has none that fits."
+    },
+    "min_interpreter_version": {
+      "type": "string",
+      "pattern": "^\\d+(\\.\\d+){0,2}$",
+      "maxLength": 20,
+      "description": "Oldest version of the interpreter the plugin runs on, e.g. `22` or `22.5`. Read only with the interpreter `node`; 22 when omitted."
     },
     "default_port": {
       "type": "integer",

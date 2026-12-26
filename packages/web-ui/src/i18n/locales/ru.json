@@ -1348,7 +1348,30 @@
         }
       },
       "kindAiAssistant": "AI assistant",
-      "kindAiAssistants": "AI assistants"
+      "kindAiAssistants": "AI assistants",
+      "nodeRuntime": {
+        "title": "Node.js",
+        "description": "Этому плагину нужен Node.js {{version}} или новее.",
+        "choices": {
+          "auto": "Автоматически",
+          "managed": "Управляет Tabularis",
+          "custom": "Свой путь"
+        },
+        "outcomes": {
+          "system": "Используется Node.js, установленный в этой системе: v{{version}} ({{path}}).",
+          "managed": "Используется копия, которой управляет Tabularis: v{{version}} ({{path}}).",
+          "download": "Tabularis скачает Node.js v{{version}} (около 35 МБ) при запуске плагина.",
+          "unavailable": "Подходящий Node.js не найден, и у Tabularis нет сборки для этой системы. Установите Node.js {{minVersion}} или новее либо укажите свой путь."
+        },
+        "notStarted": "Настройки сохранены, но плагин не запустился: {{error}}",
+        "downloading": "Скачивание Node.js {{version}}…",
+        "unpacking": "Подготовка Node.js {{version}}…",
+        "errorSubtitle": "Этот плагин работает на Node.js. Tabularis скачивает его при необходимости, но на этот раз не получилось.",
+        "hintConnection": "Проверьте подключение к интернету и прокси в разделе Настройки → Network, затем повторите попытку.",
+        "hintInstall": "Без доступа к интернету установите Node.js в этой системе и повторите попытку.",
+        "retry": "Повторить",
+        "choose": "Выбрать Node.js…"
+      }
     },
     "shortcuts": {
       "title": "Горячие клавиши",

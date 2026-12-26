@@ -29,6 +29,8 @@ export type WindowDecorationsMode = 'automatic' | 'alwaysShow' | 'alwaysHide';
 
 export interface PluginConfig {
     interpreter?: string;
+    /** Run a Node.js plugin on the copy Tabularis downloads even when the computer has one. */
+    managedNode?: boolean;
     settings?: Record<string, unknown>;
     /** Per-plugin override of `pluginCallTimeoutSeconds`. Unset inherits the global value; 0 disables the timeout. */
     callTimeoutSeconds?: number;
