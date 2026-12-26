@@ -1245,10 +1245,11 @@ async fn event_stream(
     Extension(session): Extension<AuthenticatedSession>,
     websocket: WebSocketUpgrade,
 ) -> Response {
-    let connection = match state
-        .events
-        .connect(session.event_scope(), session.authorization())
-    {
+    let connection = match state.events.connect_for_principal(
+        session.event_scope(),
+        session.authorization(),
+        session.principal().cloned(),
+    ) {
         Ok(connection) => connection,
         Err(error) => {
             log::warn!("Rejected WebSocket event connection: {error}");

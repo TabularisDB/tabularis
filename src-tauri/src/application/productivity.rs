@@ -191,6 +191,17 @@ pub enum ProductivityCommand {
 }
 
 pub async fn execute(config_dir: &Path, command: ProductivityCommand) -> Result<Value, String> {
+    execute_with_settings_dir(config_dir, config_dir, command).await
+}
+
+/// Execute a productivity command storing per-workspace data in `config_dir`
+/// while reading instance-wide settings (such as `query_history_max_entries`
+/// in `config.json`) from `settings_config_dir`.
+pub async fn execute_with_settings_dir(
+    config_dir: &Path,
+    settings_config_dir: &Path,
+    command: ProductivityCommand,
+) -> Result<Value, String> {
     let _guard = PRODUCTIVITY_STORAGE_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -305,6 +316,7 @@ pub async fn execute(config_dir: &Path, command: ProductivityCommand) -> Result<
             database,
         } => json(add_query_history_entry(
             config_dir,
+            settings_config_dir,
             &connection_id,
             sql,
             executed_at,
@@ -322,9 +334,9 @@ pub async fn execute(config_dir: &Path, command: ProductivityCommand) -> Result<
             clear_query_history(config_dir, &connection_id)?;
             Ok(Value::Null)
         }
-        ProductivityCommand::GetQueryHistoryInsights { request } => {
-            json(get_query_history_insights(config_dir, &request)?)
-        }
+        ProductivityCommand::GetQueryHistoryInsights { request } => json(
+            get_query_history_insights(config_dir, settings_config_dir, &request)?,
+        ),
         ProductivityCommand::GetSchemaNotes { connection_id } => {
             json(super::schema_notes::load(config_dir, &connection_id)?)
         }
@@ -721,9 +733,10 @@ fn get_query_history(
 
 fn get_query_history_insights(
     config_dir: &Path,
+    settings_config_dir: &Path,
     request: &QueryHistoryInsightsRequest,
 ) -> Result<QueryHistoryInsightsResponse, String> {
-    let max_stored = load_history_limit(config_dir).min(MAX_INSIGHTS_EXECUTIONS);
+    let max_stored = load_history_limit(settings_config_dir).min(MAX_INSIGHTS_EXECUTIONS);
     let entries =
         read_query_history_executions_for_insights(config_dir, &request.connection_id, max_stored)?;
     compute_query_history_insights(&entries, max_stored, request)
@@ -732,6 +745,7 @@ fn get_query_history_insights(
 #[allow(clippy::too_many_arguments)]
 fn add_query_history_entry(
     config_dir: &Path,
+    settings_config_dir: &Path,
     connection_id: &str,
     sql: String,
     executed_at: String,
@@ -742,7 +756,7 @@ fn add_query_history_entry(
     database: Option<String>,
 ) -> Result<QueryHistoryEntry, String> {
     let mut entries = read_query_history(config_dir, connection_id)?;
-    let max_entries = load_history_limit(config_dir);
+    let max_entries = load_history_limit(settings_config_dir);
     let max_executions = max_entries.min(MAX_INSIGHTS_EXECUTIONS);
 
     if let Some(first) = entries.first_mut() {
