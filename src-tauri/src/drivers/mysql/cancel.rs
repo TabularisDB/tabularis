@@ -13,6 +13,7 @@ use crate::commands::TransactionalCancelSignal;
 use crate::drivers::cancellable::Cancellable;
 use crate::models::{ConnectionParams, QueryResult};
 
+use super::stmt_classify::may_switch_database;
 use super::{exec_on_mysql_conn, TextProto};
 
 #[cfg(test)]
@@ -48,6 +49,8 @@ pub(super) fn is_stopped(error: &str) -> bool {
 pub(super) struct InFlight {
     conn: Option<PoolConnection<MySql>>,
     killer: Killer,
+    /// A `USE` may have run, so the connection may be on another database.
+    switched_database: bool,
 }
 
 impl InFlight {
@@ -57,6 +60,7 @@ impl InFlight {
         let announced_id = conn.handshake_connection_id();
         Self {
             conn: Some(conn),
+            switched_database: false,
             killer: Killer {
                 pool: pool.clone(),
                 announced_id,
@@ -74,8 +78,15 @@ impl InFlight {
         self.killer.clone()
     }
 
+    /// Gives the connection back to the pool. One that may have run `USE` is closed
+    /// instead: whatever takes it next (a grid save) names tables without a
+    /// database and would hit the one it was switched to.
     pub(super) fn release(mut self) {
-        drop(self.conn.take());
+        if let Some(mut conn) = self.conn.take() {
+            if self.switched_database {
+                conn.close_on_drop();
+            }
+        }
     }
 
     /// Closes this connection immediately without returning it to the pool.
@@ -101,6 +112,8 @@ impl InFlight {
         text: TextProto,
     ) -> Result<Result<QueryResult, String>, String> {
         let killer = self.killer.clone();
+        // Before running, so a failed or stopped statement counts too.
+        self.switched_database |= may_switch_database(query);
         let run = exec_on_mysql_conn(self.conn(), query, limit, page, text);
         within_query_timeout(params, killer, run).await
     }
