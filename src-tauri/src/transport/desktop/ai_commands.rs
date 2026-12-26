@@ -1,14 +1,16 @@
 //! Tauri commands exposed to the frontend for AI activity, approval gates,
 //! and notebook export. The MCP subprocess writes the underlying files; the
-//! main app only reads and decides on them through these endpoints.
+//! main app reads and decides on them, and undoes writes, through these
+//! endpoints.
 
 use crate::ai_activity::EventFilter;
 use crate::ai_notebook_export::NotebookExport;
 use crate::application::ai::{self, AiCommand};
 use crate::runtime::{state::ApplicationState, RuntimeContext};
+use crate::transport::desktop::commands::in_caller_window;
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime, Window};
 
 async fn execute(app: &AppHandle, command: AiCommand) -> Result<Value, String> {
     let state = app.state::<Arc<ApplicationState>>();
@@ -73,6 +75,24 @@ pub async fn preview_pending_approval(
             edited_query,
         },
     )
+    .await
+}
+
+#[tauri::command]
+pub async fn undo_ai_write<R: Runtime>(
+    window: Window<R>,
+    event_id: String,
+) -> Result<Value, String> {
+    // Within the caller's window, whose temporary write unlock counts here.
+    in_caller_window(&window, async {
+        ai::execute(
+            &window.state::<RuntimeContext>(),
+            &window.state::<Arc<ApplicationState>>(),
+            None,
+            AiCommand::UndoWrite { event_id },
+        )
+        .await
+    })
     .await
 }
 

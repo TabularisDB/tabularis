@@ -27,6 +27,7 @@ pub mod ai_notebook_export_tests;
 pub mod ai_schema_context;
 #[cfg(test)]
 pub mod ai_schema_context_tests;
+pub mod ai_undo;
 pub mod application;
 pub mod askpass;
 pub mod backup;
@@ -157,6 +158,7 @@ pub mod async_rt {
     pub use tokio::task::{spawn, spawn_blocking, JoinHandle};
 }
 pub mod drivers {
+    pub mod cancellable;
     pub mod common;
     pub mod db_error;
     pub mod driver_trait;

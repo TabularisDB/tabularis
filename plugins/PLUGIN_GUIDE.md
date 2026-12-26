@@ -179,6 +179,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `readonly` | bool | When `true`, the driver is read-only: all data modification operations (INSERT, UPDATE, DELETE) are disabled in the UI. The add/delete row buttons, inline cell editing, and context menu edit actions are hidden. Table and column management is also hidden regardless of `manage_tables`. Defaults to `false`. |
 | `read_only_queries` | bool | Implements the optional database-enforced `execute_read_only_query` RPC, allowing users to enable read-only mode per connection. The row count and preview in the MCP approval dialog also need it, together with `sql_dialect: "postgres"`: they read the table before anyone has approved the write. Defaults to `false`. See [Optional protected read-only queries](#optional-protected-read-only-queries). |
 | `manual_commit` | bool | Supports the editor's Manual commit mode: a tab's statements share one transaction until Commit or Rollback. Requires `commit_session`, `rollback_session` and `get_session_state`. Defaults to `false`: the editor stays in auto-commit. See [Manual Commit](#manual-commit-optional). |
+| `write_undo` | bool | Lets the user undo an approved MCP `UPDATE` or `DELETE`. The host runs it in one Manual commit transaction with reads of the affected rows, using PostgreSQL's catalog and `xmin`, so declare it only for a database that behaves like PostgreSQL there. Requires `manual_commit` and `sql_dialect: "postgres"`. Defaults to `false`. |
 | `table_copy` | bool | Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so the host can copy a table row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to `false`. See [Table copy](#table-copy-optional). |
 | `table_export` | bool | Offers **Export table to SQL...** on table nodes. Defaults to `true`; set `false` for non-SQL plugins. See [Table Export and Import](#table-export-and-import). |
 | `table_import` | bool | Offers **Import table from SQL...** on database and schema nodes. Defaults to `true`; set `false` for non-SQL plugins. Always off when `readonly` is `true`. |
@@ -1137,6 +1138,7 @@ When a call exceeds the configured plugin call timeout, or its awaiting task is 
 - **Do not reply.** A notification has no response; writing one would put an unexpected line on `stdout`.
 - **Ignore unknown ids** (already finished, already cancelled, or not cancellable). A late or duplicate cancel must never be treated as an error.
 - **Keep reading `stdin` while a request runs.** A plugin that processes requests strictly one at a time only sees the cancel after the long call has finished.
+- An MCP client can run a read in the background and cancel it. That sends this notification too. Such a call has no default timeout: only one configured for the plugin applies, and the host cancels it after 30 minutes. Since a cancel is never answered, the client is told that it was requested but not confirmed.
 - Disabling the timeout (`0`) disables automatic deadline cancellation; explicit caller cancellation still sends the notification. Calls abandoned before dispatch are not sent to the plugin.
 
 ### Session State Refresh (Optional)
@@ -1281,7 +1283,7 @@ Get column information for a table.
 >
 > **Type precision/length fields:** `character_maximum_length`, `numeric_precision`, and `numeric_scale` are optional additive fields (same backward-compatibility rules as `comment`). When present, Tabularis preserves them in generated `CREATE TABLE` DDL — e.g. `numeric(10,2)` or `varchar(50)` instead of the bare type name — and the host may surface them in the column inspector. Omit them or return `null` for types that have no such modifier.
 >
-> **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`; keep the base type name in `data_type`, since value handling, editing and DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
+> **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`, and for a driver with the `mysql` SQL dialect, Generate SQL → Create Table writes it as the column type. Keep the base type name in `data_type`, since value handling, editing and other DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
 >
 > **Defaults for the column editor:** `default_sql` and `on_update` are optional additive fields (same backward-compatibility rules as `comment`). `default_sql` is the column default as SQL that can follow `DEFAULT` unchanged (`'new'`, `CURRENT_TIMESTAMP`, `(uuid())`), and `on_update` is the column's `ON UPDATE` expression. When `default_sql` is present, the Modify Column dialog starts with it as the default and sends it back in both `old_column.default_value` and `new_column.default_value`, so a rename keeps the default; `on_update` is passed through as `ColumnDefinition.on_update`. Without `default_sql` the default field starts empty, as before. `default_value` keeps whatever the server reports.
 >
@@ -1713,7 +1715,13 @@ If the field is missing the origin of every column is unknown and the result sta
 - keeps a cell read-only in a row where its table's primary key is `NULL` (a `LEFT JOIN` without a match);
 - writes through the normal `update_record` RPC, one call per table row and column (with `expected_values` when the driver declares `optimistic_concurrency`, as for a single table), and never inserts or deletes rows in such a result.
 
-Locked columns show a lock icon in the result header with the reason. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
+Locked columns show a lock icon in the result header with the reason.
+
+The same origins drive the foreign key actions of a result with no single table (a JOIN, aliased or grouped columns, including read-only connections): a column read straight from a table column with a single-column foreign key gets the link icon, "Preview related record" and "Open referenced row", using `get_foreign_keys` of that table. This needs a single `SELECT`: a subquery, a CTE or `UNION`/`INTERSECT`/`EXCEPT` turns it off, and a column counts only when the statement lists its table under the reported `table_alias` (or by name, without one), because MySQL reports a subquery, CTE or view column by its base table even after a rename.
+
+A table listed only after `STRAIGHT_JOIN` or an opening parenthesis (`FROM (orders o JOIN users u ON ...)`) gets no link, and neither does a column whose name another result column also has, because the grid finds a column's key by its name.
+
+Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 

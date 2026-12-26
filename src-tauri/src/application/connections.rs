@@ -2756,8 +2756,10 @@ async fn test_connection_inner(
     if let Some(connection_id) = request.connection_id.as_deref() {
         expanded_for_tunnel.connection_id = Some(connection_id.to_string());
     }
-    let mut resolved = tokio::task::spawn_blocking(move || {
-        crate::application::tunnels::resolve_connection_params(
+    // The lease is held to the end, so disconnecting a saved connection that
+    // shares the Docker relay does not stop it under the test.
+    let (mut resolved, _relay_lease) = tokio::task::spawn_blocking(move || {
+        crate::application::tunnels::resolve_connection_params_with_lease(
             &runtime_for_tunnel,
             &expanded_for_tunnel,
             session_id,

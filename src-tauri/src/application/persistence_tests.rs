@@ -460,6 +460,8 @@ fn config_merge_keeps_plugin_timeouts_and_query_notifications() {
             notify_long_queries: Some(true),
             notify_long_queries_threshold_sec: Some(30),
             sql_diagnostics_enabled: Some(true),
+            sql_smells_enabled: Some(true),
+            sql_smells_disabled_rules: Some(vec!["selectStar".to_string()]),
             ..Default::default()
         },
     );
@@ -467,6 +469,11 @@ fn config_merge_keeps_plugin_timeouts_and_query_notifications() {
     assert_eq!(config.notify_long_queries, Some(true));
     assert_eq!(config.notify_long_queries_threshold_sec, Some(30));
     assert_eq!(config.sql_diagnostics_enabled, Some(true));
+    assert_eq!(config.sql_smells_enabled, Some(true));
+    assert_eq!(
+        config.sql_smells_disabled_rules,
+        Some(vec!["selectStar".to_string()])
+    );
 }
 
 #[test]

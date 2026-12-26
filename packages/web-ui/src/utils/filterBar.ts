@@ -14,6 +14,7 @@ import {
     stringEscapeStyle,
     supportsLikeEscape,
 } from './sqlLiteral';
+import {breakTrailingLineComment} from './sqlSyntax';
 
 export type FilterOperator =
     | '='
@@ -639,7 +640,8 @@ export function buildDistinctValuesQuery({
 }: DistinctValuesQueryOptions): string {
     const col = quoteIdentifier(column, driver);
     const conditions = [`${col} IS NOT NULL`];
-    if (where && where.trim()) conditions.push(`(${where.trim()})`);
+    const filter = where?.trim();
+    if (filter) conditions.push(`(${breakTrailingLineComment(filter, driver)})`);
     return (
         `SELECT ${col}, COUNT(*) FROM ${quoteTableRef(table, driver, schema)} ` +
         `WHERE ${conditions.join(' AND ')} GROUP BY ${col} ORDER BY 2 DESC, 1 LIMIT ${limit}`

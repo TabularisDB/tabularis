@@ -4,6 +4,8 @@ use crate::runtime::RuntimeContext;
 use crate::ui_state::CompareAndSetOutcome;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::path::Path;
+use uuid::Uuid;
 
 /// Event emitted after a key changes so other windows and browser sessions
 /// can apply the new value without reloading.
@@ -37,7 +39,18 @@ pub enum UiStateCommand {
 }
 
 pub async fn execute(runtime: &RuntimeContext, command: UiStateCommand) -> Result<Value, String> {
-    let database = crate::ui_state::database_path(runtime.paths.config_dir());
+    execute_in(runtime, runtime.paths.config_dir(), None, command).await
+}
+
+pub async fn execute_in(
+    runtime: &RuntimeContext,
+    config_dir: &Path,
+    target_session: Option<Uuid>,
+    command: UiStateCommand,
+) -> Result<Value, String> {
+    std::fs::create_dir_all(config_dir)
+        .map_err(|error| format!("Failed to prepare UI state directory: {error}"))?;
+    let database = crate::ui_state::database_path(config_dir);
     match command {
         UiStateCommand::Get { keys } => Ok(Value::Object(
             crate::ui_state::get_entries(&database, keys.as_deref()).await?,
@@ -48,7 +61,7 @@ pub async fn execute(runtime: &RuntimeContext, command: UiStateCommand) -> Resul
             expected: None,
         } => {
             crate::ui_state::set_entry(&database, &key, &value).await?;
-            notify(runtime, &key, value);
+            notify(runtime, target_session, &key, value);
             Ok(Value::Null)
         }
         UiStateCommand::Set {
@@ -72,7 +85,7 @@ pub async fn execute(runtime: &RuntimeContext, command: UiStateCommand) -> Resul
                 .await?
                 {
                     CompareAndSetOutcome::Applied => {
-                        notify(&runtime, &key, value);
+                        notify(&runtime, target_session, &key, value);
                         Ok(json!({ "applied": true }))
                     }
                     CompareAndSetOutcome::Conflict { current } => {
@@ -85,18 +98,22 @@ pub async fn execute(runtime: &RuntimeContext, command: UiStateCommand) -> Resul
         }
         UiStateCommand::Delete { key } => {
             if crate::ui_state::delete_entry(&database, &key).await? {
-                notify(runtime, &key, Value::Null);
+                notify(runtime, target_session, &key, Value::Null);
             }
             Ok(Value::Null)
         }
     }
 }
 
-fn notify(runtime: &RuntimeContext, key: &str, value: Value) {
-    if let Err(error) = runtime.events.emit(
-        UI_STATE_CHANGED_EVENT,
-        json!({ "key": key, "value": value }),
-    ) {
+fn notify(runtime: &RuntimeContext, target_session: Option<Uuid>, key: &str, value: Value) {
+    let payload = json!({ "key": key, "value": value });
+    let outcome = match target_session {
+        Some(session_id) => runtime
+            .events
+            .emit_to(session_id, UI_STATE_CHANGED_EVENT, payload),
+        None => runtime.events.emit(UI_STATE_CHANGED_EVENT, payload),
+    };
+    if let Err(error) = outcome {
         log::warn!("UI state {key} saved but change delivery failed: {error}");
     }
 }

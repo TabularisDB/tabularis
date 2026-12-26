@@ -296,6 +296,8 @@ interface DataGridProps {
     nullableColumns?: string[];
     columnMetadata?: TableColumn[];
     foreignKeys?: ForeignKey[];
+    /** Foreign keys by column for a result with no single table (a JOIN). */
+    columnForeignKeys?: ReadonlyMap<string, ForeignKey>;
     onForeignKeyNavigate?: (fk: ForeignKey, value: unknown) => void;
     onFilterByValue?: (
         column: string,
@@ -508,6 +510,8 @@ function claimActiveGrid(own: GridActivity) {
     }
 }
 
+const NO_COLUMN_FOREIGN_KEYS: ReadonlyMap<string, ForeignKey> = new Map();
+
 export const DataGrid = React.memo(function DataGrid({
     ref,
     columns,
@@ -522,6 +526,7 @@ export const DataGrid = React.memo(function DataGrid({
     nullableColumns,
     columnMetadata,
     foreignKeys,
+    columnForeignKeys,
     onForeignKeyNavigate,
     onFilterByValue,
     onLoadColumnStats,
@@ -1080,10 +1085,14 @@ export const DataGrid = React.memo(function DataGrid({
         ],
     );
 
-    // FKs belong to the source table; ignore stale ones for table-less results.
+    // FKs belong to the source table; ignore stale ones for table-less results,
+    // whose columns carry their own source table's keys.
     const fksByColumn = useMemo(
-        () => pickPrimaryForeignKeyByColumn(tableName ? foreignKeys : undefined),
-        [foreignKeys, tableName],
+        () =>
+            tableName
+                ? pickPrimaryForeignKeyByColumn(foreignKeys)
+                : (columnForeignKeys ?? NO_COLUMN_FOREIGN_KEYS),
+        [foreignKeys, tableName, columnForeignKeys],
     );
     const headerTooltipIdPrefix = useId();
 

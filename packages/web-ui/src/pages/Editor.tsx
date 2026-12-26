@@ -55,6 +55,7 @@ import {
     type TableRowSaves,
 } from '@/utils/joinEditSaves';
 import {useJoinEditModel} from '@/hooks/useJoinEditModel';
+import {useResultForeignKeys} from '@/hooks/useResultForeignKeys';
 import {
     createGridHistory,
     recordGridEdit,
@@ -166,12 +167,12 @@ import {
     Minimize2,
     ExternalLink,
     CheckCircle2,
-    WrapText,
     Eye,
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
 import {TableToolbar, type ToolbarStructuredFilters} from '@/components/ui/TableToolbar';
 import {TransactionControls} from '@/components/ui/TransactionControls';
+import {FormatSqlSplitButton} from '@/components/ui/FormatSqlSplitButton';
 import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
@@ -315,7 +316,9 @@ import {
     runSqlBookmarkCommand,
     type SqlBookmarkCommand,
 } from '@/utils/sqlEditorBookmarks';
+import {runSqlEditorAction, SQL_EDITOR_ACTIONS} from '@/utils/sqlEditorActions';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
+import {followableSources, pickResultForeignKeys} from '@/utils/resultForeignKeys';
 import {
     buildCellValueFilterClause,
     combineFilterClauses,
@@ -464,6 +467,12 @@ const NO_VIEW_NAMES: ReadonlySet<string> = new Set();
 interface EditorProps {
     /** Split panes provide a connection id; the routed editor owns the root scope. */
     commandScopeId?: string;
+}
+
+/** The source column's type; a result with no single table has none to use. */
+function getForeignKeySourceType(tab: Tab, fk: ForeignKey): string | undefined {
+    if (!tab.activeTable) return undefined;
+    return tab.columnMetadata?.find((c) => c.name === fk.column_name)?.data_type;
 }
 
 export const Editor = ({commandScopeId}: EditorProps) => {
@@ -1343,6 +1352,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Last executed SQL per tab — used to preserve the loaded row count across
     // pagination of the SAME query while resetting it when the query changes.
     const lastRunQueryRef = useRef<Record<string, string>>({});
+    // Database/schema each tab's last executed SQL ran in.
+    const lastRunSchemaRef = useRef<Record<string, string | null | undefined>>({});
     // Database/schema the tab's foreign keys were last loaded for.
     const fkNamespaceRef = useRef<Record<string, string>>({});
     // Bumped on every runQuery call per tab so a slower, earlier run's async
@@ -1598,12 +1609,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         () => (joinEditNamespace ? [joinEditNamespace] : []),
         [joinEditNamespace],
     );
+    const activeTabResultSql = activeTab
+        ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query)
+        : null;
+    const activeTabResultSchema = activeTab
+        ? (lastRunSchemaRef.current[activeTab.id] ?? activeTabQuerySchema)
+        : null;
     const joinEdit = useJoinEditModel({
         client,
         connectionId: activeConnectionId,
         enabled: joinEditEnabled,
         result: activeTab?.result,
-        sql: activeTab ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query) : null,
+        sql: activeTabResultSql,
         viewNames,
         contextSchemas: joinEditContextSchemas,
         schema: activeTabQuerySchema,
@@ -1647,6 +1664,51 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             },
         };
     }, [joinEdit, activeTab?.result?.rows]);
+
+    // A result with no single table (a JOIN, a grouped query) follows each
+    // column's own source table for the FK actions.
+    const resultSources = useMemo(
+        () =>
+            followableSources(
+                activeTabResultSql ?? '',
+                activeTab?.result?.column_sources,
+                activeTabResultSchema,
+                activeDialect,
+            ),
+        [
+            activeTabResultSql,
+            activeTab?.result?.column_sources,
+            activeTabResultSchema,
+            activeDialect,
+        ],
+    );
+    const resultForeignKeysEnabled =
+        !!activeTab &&
+        (activeTab.type === 'console' || activeTab.type === 'query_builder') &&
+        !activeTab.activeTable &&
+        !activeTab.materialized &&
+        !!resultSources;
+    // Read keys where the shown result ran, not where the selector points now.
+    const resultContextSchemas = useMemo(
+        () => (activeTabResultSchema ? [activeTabResultSchema] : joinEditContextSchemas),
+        [activeTabResultSchema, joinEditContextSchemas],
+    );
+    const resultForeignKeys = useResultForeignKeys({
+        client,
+        connectionId: activeConnectionId,
+        enabled: resultForeignKeysEnabled,
+        sources: resultSources,
+        contextSchemas: resultContextSchemas,
+        schema: activeTabResultSchema,
+        database: activeTab?.database,
+    });
+    const columnForeignKeys = useMemo(
+        () =>
+            resultForeignKeysEnabled
+                ? pickResultForeignKeys(gridColumnNames ?? [], resultSources, resultForeignKeys)
+                : undefined,
+        [resultForeignKeysEnabled, gridColumnNames, resultSources, resultForeignKeys],
+    );
 
     const joinEditNullableColumns = useMemo(
         () => joinEdit?.columnMetadata.filter((c) => c.is_nullable).map((c) => c.name),
@@ -2332,7 +2394,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     // and export on the statement that is shown.
                     const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
                     const isSameQuery = lastRunQueryRef.current[targetTabId] === textToRun;
-                    if (!isStaleRun) lastRunQueryRef.current[targetTabId] = textToRun;
+                    if (!isStaleRun) {
+                        lastRunQueryRef.current[targetTabId] = textToRun;
+                        lastRunSchemaRef.current[targetTabId] = schema;
+                    }
                     const resultWithCount =
                         res.pagination &&
                         res.pagination.total_rows === null &&
@@ -3879,6 +3944,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             aiEnabled: settings.aiEnabled === true,
             // Marks are only offered while they can be seen.
             hasBookmarks: isEditorOpen && !!editor?.getAction(SQL_BOOKMARK_ACTIONS.toggle),
+            hasSqlActions: isEditorOpen && !!editor?.getAction(SQL_EDITOR_ACTIONS.expandWildcards),
             labels: {
                 run: runLabel,
                 runStatementAndAdvance: t('editor.runStatementAndAdvance'),
@@ -3891,6 +3957,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 nextBookmark: t('editor.bookmarks.next'),
                 previousBookmark: t('editor.bookmarks.previous'),
                 clearBookmarks: t('editor.bookmarks.clear'),
+                expandWildcards: t('editor.expandWildcards'),
+                insertSemicolons: t('editor.insertSemicolons'),
             },
             actions: {
                 run: handleRunButton,
@@ -3907,6 +3975,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 nextBookmark: runBookmarkAction('next'),
                 previousBookmark: runBookmarkAction('previous'),
                 clearBookmarks: runBookmarkAction('clear'),
+                expandWildcards: () =>
+                    runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.expandWildcards),
+                insertSemicolons: () =>
+                    runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.insertSemicolons),
             },
         });
     }, [
@@ -4423,9 +4495,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab || !activeConnectionId) return;
 
-            const sourceType = currentTab.columnMetadata?.find(
-                (c) => c.name === fk.column_name,
-            )?.data_type;
+            const sourceType = getForeignKeySourceType(currentTab, fk);
 
             setActiveFkQuery({
                 fk,
@@ -4441,9 +4511,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab || !activeConnectionId) return;
 
-            const sourceType = currentTab.columnMetadata?.find(
-                (c) => c.name === fk.column_name,
-            )?.data_type;
+            const sourceType = getForeignKeySourceType(currentTab, fk);
             const filterClause = buildForeignKeyFilterClause(
                 fk,
                 value,
@@ -4451,11 +4519,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 sourceType,
             );
 
-            // In the flat multi-database layout (MySQL) the source tab's
-            // database is its schema: keep it, or the new tab would fall back
-            // to the first selected database (#1674).
+            // In the flat multi-database layout (MySQL) the source is the
+            // database the shown result ran in: keep it, or the new tab would
+            // fall back to the first selected database (#1674).
             const sourceSchema = isMultiDb
-                ? resolveTabQuerySchema(currentTab, isMultiDb, selectedDatabases, activeSchema)
+                ? (lastRunSchemaRef.current[currentTab.id] ??
+                  resolveTabQuerySchema(currentTab, isMultiDb, selectedDatabases, activeSchema))
                 : currentTab.schema;
             const targetSchema =
                 activeCapabilities?.schemas || isMultiDb
@@ -4546,7 +4615,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 sourceType,
             );
             handleToolbarUpdate(
-                combineFilterClauses(currentTab.filterClause, added),
+                combineFilterClauses(
+                    currentTab.filterClause,
+                    added,
+                    activeCapabilities ?? activeDriver ?? null,
+                ),
                 currentTab.sortClause || '',
                 currentTab.limitClause,
                 undefined,
@@ -6642,8 +6715,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     database,
                     0,
                 );
+                const invisible = cols.filter((c) => c.isInvisible).map((c) => c.label);
                 return cols.length > 0
-                    ? {status: 'found', columns: cols.map((c) => c.label)}
+                    ? {
+                          status: 'found',
+                          columns: cols.map((c) => c.label),
+                          ...(invisible.length > 0 ? {invisible} : {}),
+                      }
                     : {status: 'unknown'};
             },
         };
@@ -7658,24 +7736,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         </button>
                     )}
 
-                    {/* Format SQL Button */}
+                    {/* Format SQL, with the SQL actions in its menu */}
                     {!isTableTab && (
-                        <button
-                            onClick={() => {
+                        <FormatSqlSplitButton
+                            disabled={!activeTab?.query?.trim()}
+                            formatShortcut={isMac ? 'Shift+⌥+F' : 'Shift+Alt+F'}
+                            onFormat={() => {
                                 const editor = editorsRef.current[activeTab.id];
                                 if (editor) {
                                     editor.getAction('tabularis.formatSql')?.run();
                                 }
                             }}
-                            disabled={!activeTab?.query?.trim()}
-                            className="flex items-center gap-2 px-2 @[640px]:px-3 py-1.5 bg-surface-secondary hover:bg-surface text-primary rounded text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed border border-strong shrink-0"
-                            title={`${t('editor.formatSql')} (${isMac ? 'Shift+⌥+F' : 'Shift+Alt+F'})`}
-                        >
-                            <WrapText size={16} />
-                            <span className="hidden @[640px]:inline whitespace-nowrap">
-                                {t('editor.formatSql')}
-                            </span>
-                        </button>
+                            onExpandWildcards={() =>
+                                runSqlEditorAction(
+                                    editorsRef.current[activeTab.id],
+                                    SQL_EDITOR_ACTIONS.expandWildcards,
+                                )
+                            }
+                            onInsertSemicolons={() =>
+                                runSqlEditorAction(
+                                    editorsRef.current[activeTab.id],
+                                    SQL_EDITOR_ACTIONS.insertSemicolons,
+                                )
+                            }
+                        />
                     )}
 
                     {activeTab.type === 'console' && (
@@ -8102,6 +8186,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 bookmarks={tab.type === 'console'}
                                 cursorStatus
                                 diagnostics={isActive ? sqlDiagnostics : undefined}
+                                smells={isActive}
                                 formatMetadata={isActive ? sqlFormatMetadata : undefined}
                                 inlineCompletion={isActive ? inlineCompletion : undefined}
                                 onChange={(val) => {
@@ -9014,6 +9099,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 foreignKeys={
                                                     joinEdit ? undefined : activeTab.foreignKeys
                                                 }
+                                                columnForeignKeys={columnForeignKeys}
                                                 onForeignKeyNavigate={handleForeignKeyNavigate}
                                                 onForeignKeyShowPanel={handleForeignKeyShowPanel}
                                                 onForeignKeyHidePanel={() => setActiveFkQuery(null)}
@@ -9125,7 +9211,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             connectionId={activeConnectionId}
                                             driver={activeDriver}
                                             capabilities={activeCapabilities}
-                                            schema={activeTabQuerySchema}
+                                            schema={activeTabResultSchema}
                                             database={
                                                 activeTab?.database ??
                                                 activeDatabaseName ??

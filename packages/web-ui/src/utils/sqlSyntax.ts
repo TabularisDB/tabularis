@@ -9,11 +9,13 @@ import {
     dialectOptions,
     isDialect,
     normalizeDialect,
+    optionsFor,
     type Dialect,
     type DialectOptions,
     type QuoteRule,
     type SqlSyntaxSource,
 } from './sqlSplitter';
+import {endsInsideLineComment} from './sqlSplitter/comments';
 
 /**
  * How generated string literals are escaped:
@@ -163,6 +165,19 @@ export function resolveSqlSyntax(
         byDialect.set(dialect, syntax);
     }
     return syntax;
+}
+
+/**
+ * Adds a line break after a SQL fragment that ends inside a line comment, so
+ * SQL appended after it (`ORDER BY`, `)`, `AND …`) is not commented out.
+ */
+export function breakTrailingLineComment(
+    fragment: string,
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): string {
+    const options =
+        typeof driver === 'string' ? optionsFor(driver) : resolveSqlSyntax(driver).options;
+    return endsInsideLineComment(fragment, options) ? `${fragment}\n` : fragment;
 }
 
 /**

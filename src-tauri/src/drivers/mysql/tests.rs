@@ -329,11 +329,12 @@ fn keeps_trigger_and_event_lookalikes_out_of_text_protocol_classifier() {
 
 mod column_default_sql_tests {
     use super::super::helpers::{
-        mysql_default_sql, mysql_on_update, mysql_server_flags, sql_mode_has_no_backslash_escapes,
+        mysql_default_sql, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
+        mysql_server_flags, sql_mode_has_no_backslash_escapes,
     };
 
     fn mysql(raw: Option<&str>, extra: &str, data_type: &str) -> Option<String> {
-        mysql_default_sql(raw, extra, data_type, false, false)
+        mysql_default_sql(raw, extra, data_type, false, false, false)
     }
 
     #[test]
@@ -359,7 +360,7 @@ mod column_default_sql_tests {
             Some("'it\\'s \\\\ x'")
         );
         assert_eq!(
-            mysql_default_sql(Some("it's \\ x"), "", "varchar", false, true).as_deref(),
+            mysql_default_sql(Some("it's \\ x"), "", "varchar", false, true, false).as_deref(),
             Some("'it''s \\ x'")
         );
     }
@@ -432,8 +433,9 @@ mod column_default_sql_tests {
 
     #[test]
     fn expression_literals_follow_no_backslash_escapes() {
-        let nbe =
-            |raw: &str| mysql_default_sql(Some(raw), "DEFAULT_GENERATED", "json", false, true);
+        let nbe = |raw: &str| {
+            mysql_default_sql(Some(raw), "DEFAULT_GENERATED", "json", false, true, false)
+        };
         assert_eq!(
             nbe(r"concat(_latin1\'a\',_latin1\'b\')").as_deref(),
             Some("(concat(_latin1'a',_latin1'b'))")
@@ -477,7 +479,7 @@ mod column_default_sql_tests {
 
     #[test]
     fn mariadb_defaults_are_already_sql() {
-        let maria = |raw| mysql_default_sql(Some(raw), "", "varchar", true, false);
+        let maria = |raw| mysql_default_sql(Some(raw), "", "varchar", true, false, false);
         assert_eq!(maria("'new'").as_deref(), Some("'new'"));
         assert_eq!(
             maria("current_timestamp()").as_deref(),
@@ -499,6 +501,46 @@ mod column_default_sql_tests {
         );
         assert_eq!(mysql_on_update("auto_increment"), None);
         assert_eq!(mysql_on_update(""), None);
+    }
+
+    #[test]
+    fn reads_invisible_from_extra() {
+        assert!(mysql_is_invisible("INVISIBLE"));
+        assert!(mysql_is_invisible("DEFAULT_GENERATED INVISIBLE"));
+        assert!(mysql_is_invisible("invisible"));
+        assert!(!mysql_is_invisible("auto_increment"));
+        assert!(!mysql_is_invisible(""));
+    }
+
+    #[test]
+    fn keeps_mysql_8_binary_hex_defaults_as_hex_literals() {
+        let hex = |raw, data_type| mysql_default_sql(Some(raw), "", data_type, false, false, true);
+        assert_eq!(hex("0x6162", "varbinary").as_deref(), Some("0x6162"));
+        assert_eq!(hex("0x6162", "BINARY").as_deref(), Some("0x6162"));
+        // An empty binary default is reported as a bare `0x`, which is no SQL.
+        assert_eq!(hex("0x", "varbinary").as_deref(), Some("''"));
+        assert_eq!(hex("", "varbinary").as_deref(), Some("''"));
+        assert_eq!(hex("0x6162", "varchar").as_deref(), Some("'0x6162'"));
+    }
+
+    #[test]
+    fn mysql_5_7_binary_defaults_are_raw_bytes() {
+        // 5.7 reports `DEFAULT '0x61'` as `0x61`: it is a string, not hex.
+        let raw = |raw| mysql_default_sql(Some(raw), "", "varbinary", false, false, false);
+        assert_eq!(raw("0x61").as_deref(), Some("'0x61'"));
+        assert_eq!(raw("ab").as_deref(), Some("'ab'"));
+    }
+
+    #[test]
+    fn reads_which_servers_report_hex_binary_defaults() {
+        assert!(mysql_reports_hex_binary_defaults("8.0.46-0ubuntu0.24.04.6"));
+        assert!(mysql_reports_hex_binary_defaults("8.4.6"));
+        assert!(mysql_reports_hex_binary_defaults("9.1.0"));
+        assert!(!mysql_reports_hex_binary_defaults("5.7.44"));
+        assert!(!mysql_reports_hex_binary_defaults(
+            "10.11.8-MariaDB-ubu2204"
+        ));
+        assert!(!mysql_reports_hex_binary_defaults(""));
     }
 
     #[test]

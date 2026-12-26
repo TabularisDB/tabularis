@@ -6,6 +6,7 @@ use sqlx::any::AnyConnectOptions;
 use sqlx::{AnyConnection, Connection};
 use std::str::FromStr;
 
+use super::cancellable::{drop_on_cancel, Cancellable, CancellableQuery};
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
@@ -401,6 +402,13 @@ pub struct DriverCapabilities {
     /// Manual commit runs. Defaults to `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_commit: bool,
+    /// Lets the host undo an approved MCP `UPDATE` or `DELETE`: it runs the
+    /// write in a Manual commit session together with reads of the affected
+    /// rows, using PostgreSQL's catalog and row versions (`xmin`). Only
+    /// meaningful with `manual_commit` and `sql_dialect: "postgres"`.
+    /// Defaults to `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write_undo: bool,
     /// Implements the lossless `read_rows`, `insert_records` and
     /// `release_session` RPCs, so the host can copy a table row by row to or
     /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
@@ -1108,6 +1116,49 @@ pub trait DatabaseDriver: Send + Sync {
         self.execute_query(params, query, limit, page, schema).await
     }
 
+    /// Runs a read that `cancel` can stop, and reports whether it stopped.
+    ///
+    /// [`Cancellable::Stopped`] is a promise that the statement is no longer
+    /// running (or never started), so return it only when the database said
+    /// so. A driver stops its own statement here, on the connection it runs
+    /// on: [`Self::cancel_server_session`] acts on any session of the server
+    /// and is not a way to do this.
+    ///
+    /// The default drops the query, which every driver answers by asking its
+    /// database to stop, and reports [`Cancellable::Unconfirmed`].
+    async fn execute_cancellable(
+        &self,
+        query: CancellableQuery<'_>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        let CancellableQuery {
+            params,
+            query,
+            limit,
+            schema,
+            read_only,
+        } = query;
+        let run = if read_only {
+            self.execute_read_only_query(params, query, limit, 1, schema)
+        } else {
+            self.execute_query(params, query, limit, 1, schema)
+        };
+        drop_on_cancel(cancel, run).await
+    }
+
+    /// Counts the rows `query` returns by reading them, when the database
+    /// refuses `SELECT COUNT(*) FROM (<query>)` for repeated column names
+    /// (MySQL error 1060). `Ok(None)` when it cannot count them that way;
+    /// `Err` when the query timeout stops the read.
+    async fn count_rows_by_reading(
+        &self,
+        _params: &ConnectionParams,
+        _query: &str,
+        _schema: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+
     /// Optional: classify `query` in the driver's own query language, for the
     /// read-only policies: the MCP read-only mode, the MCP approval gate and
     /// saved read-only connections.
@@ -1397,8 +1448,16 @@ pub trait DatabaseDriver: Send + Sync {
         max_blob_size: u64,
     ) -> Result<u64, String> {
         let _ = expected_values;
-        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
-            .await
+        self.update_record(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            schema,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(
@@ -1834,7 +1893,7 @@ pub trait DatabaseDriver: Send + Sync {
 }
 
 /// Spawns the held future when dropped, so it outlives a cancelled caller.
-struct SpawnOnDrop(Option<futures::future::BoxFuture<'static, ()>>);
+pub(crate) struct SpawnOnDrop(pub(crate) Option<futures::future::BoxFuture<'static, ()>>);
 
 impl Drop for SpawnOnDrop {
     fn drop(&mut self) {

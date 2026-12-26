@@ -362,6 +362,24 @@ export function createBuiltInCommandItems(
             addEditorCommand(id, command, ['bookmark', 'line', 'mark', ...keywords], shortcutId);
     }
 
+    if (editorCommands?.expandWildcards) {
+        addEditorCommand('editor.expand-wildcards', editorCommands.expandWildcards, [
+            'expand',
+            'wildcard',
+            'star',
+            'select',
+            'columns',
+        ]);
+    }
+    if (editorCommands?.insertSemicolons) {
+        addEditorCommand('editor.insert-semicolons', editorCommands.insertSemicolons, [
+            'insert',
+            'semicolon',
+            'statement',
+            'terminator',
+        ]);
+    }
+
     const resultCommands = scope.getResultCommands?.();
     const addResultCommand = (
         id: string,

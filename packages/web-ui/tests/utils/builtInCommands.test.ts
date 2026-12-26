@@ -409,6 +409,25 @@ describe('createBuiltInCommandItems', () => {
         expect(nextBookmark).toHaveBeenCalledOnce();
     });
 
+    it('should list the SQL actions in the editor group', async () => {
+        const insertSemicolons = vi.fn();
+        const scope = createScope({
+            getEditorCommands: () => ({
+                expandWildcards: {label: 'Expand SELECT *', execute: vi.fn()},
+                insertSemicolons: {label: 'Insert missing semicolons', execute: insertSemicolons},
+            }),
+        });
+
+        const items = createBuiltInCommandItems(scope, labels, modals(), getShortcut);
+
+        expect(findItem(items, 'editor.expand-wildcards').keywords).toContain('wildcard');
+        const insert = findItem(items, 'editor.insert-semicolons');
+        expect(insert.group).toBe('Editor');
+        expect(insert.title).toBe('Insert missing semicolons');
+        await insert.primaryAction.execute();
+        expect(insertSemicolons).toHaveBeenCalledOnce();
+    });
+
     it('should expose a word wrap toggle in the editor group', () => {
         const toggleWordWrap = vi.fn();
         const scope = createScope();

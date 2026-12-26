@@ -246,3 +246,42 @@ async fn configured_zero_grace_still_bounds_shutdown_and_reports_a_specific_erro
 
     crate::plugins::shutdown_grace::apply_config(&crate::config::AppConfig::default());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cancelled_background_query_is_reported_as_unconfirmed() {
+    use crate::commands::TransactionalCancelSignal;
+    use crate::drivers::cancellable::{Cancellable, CancellableQuery};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (process, log) = silent_recording_plugin(dir.path()).await;
+    let driver = RpcDriver {
+        process: Arc::new(process),
+        ..test_driver(|_| json!(null))
+    };
+    let params = ConnectionParams::default();
+    let query = CancellableQuery {
+        params: &params,
+        query: "SELECT pg_sleep(330)",
+        limit: Some(10),
+        schema: None,
+        read_only: true,
+    };
+    let cancel = TransactionalCancelSignal::new();
+    let (outcome, ()) = tokio::join!(driver.execute_cancellable(query, &cancel), async {
+        wait_for_lines(&log, 1, Duration::from_secs(5)).await;
+        cancel.cancel();
+    });
+    let lines = wait_for_lines(&log, 2, Duration::from_secs(5)).await;
+    driver.process.shutdown().await;
+
+    assert!(
+        matches!(outcome, Ok(Cancellable::Unconfirmed(_))),
+        "{outcome:?}"
+    );
+    assert_eq!(lines.len(), 2, "expected request + cancel, got {lines:?}");
+    assert_eq!(lines[0]["params"]["query"], "SELECT pg_sleep(330)");
+    assert_eq!(lines[0]["params"]["limit"], 10);
+    assert_eq!(lines[1]["method"], "cancel");
+    assert_eq!(lines[1]["params"]["id"], lines[0]["id"]);
+}

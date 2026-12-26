@@ -1214,6 +1214,20 @@ describe('filterBar utils', () => {
                 );
             });
 
+            it('keeps GROUP BY out of a filter that ends in a line comment', () => {
+                expect(
+                    buildDistinctValuesQuery({
+                        table: 'orders',
+                        column: 'status',
+                        driver: 'mysql',
+                        where: 'id > 0 -- all rows',
+                    }),
+                ).toBe(
+                    'SELECT `status`, COUNT(*) FROM `orders` WHERE `status` IS NOT NULL AND (id > 0 -- all rows\n) ' +
+                        'GROUP BY `status` ORDER BY 2 DESC, 1 LIMIT 100',
+                );
+            });
+
             it('honours a custom limit and defaults to VALUE_PICKER_LIMIT', () => {
                 expect(VALUE_PICKER_LIMIT).toBe(100);
                 expect(

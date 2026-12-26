@@ -53,6 +53,11 @@ const STATUS_STYLES: Record<AiActivityStatus, BadgeStyle> = {
         text: 'text-accent-warning',
         border: 'border-accent-warning/20',
     },
+    cancelled: {
+        bg: 'bg-surface-secondary',
+        text: 'text-muted',
+        border: 'border-default',
+    },
 };
 
 const QUERY_KIND_STYLES: Record<AiQueryKind, BadgeStyle> = {
@@ -92,6 +97,42 @@ export function getStatusBadgeStyle(status: string): BadgeStyle {
 export function getQueryKindBadgeStyle(kind: string | null): BadgeStyle {
     if (!kind) return FALLBACK_STYLE;
     return QUERY_KIND_STYLES[kind as AiQueryKind] ?? FALLBACK_STYLE;
+}
+
+const UNDO_REASONS = new Set([
+    'disabled',
+    'unsupportedDriver',
+    'ddl',
+    'unsupportedStatement',
+    'multipleStatements',
+    'unsupportedTable',
+    'noPrimaryKey',
+    'keyChanged',
+    'triggers',
+    'rules',
+    'cascade',
+    'rowSecurity',
+    'unsupportedColumnType',
+    'sessionSettings',
+    'tooLarge',
+    'noRows',
+    'moreRowsChanged',
+    'systemColumn',
+    'unknownColumn',
+    'deferrableUnique',
+    'uniqueMoved',
+    'captureFailed',
+    'undone',
+    'undoInterrupted',
+    'expired',
+    'connectionChanged',
+    'tableChanged',
+]);
+
+/** The text for why a write cannot be undone. A newer build can log others. */
+export function undoReasonKey(reason: string | undefined): string {
+    const known = reason !== undefined && UNDO_REASONS.has(reason);
+    return `aiActivity.undo.reasons.${known ? reason : 'unknown'}`;
 }
 
 export function truncateQuery(query: string | null, maxLen = 80): string {
@@ -346,6 +387,7 @@ const STATUS_ORDER: Record<AiActivityStatus, number> = {
     denied: 3,
     error: 4,
     timeout: 5,
+    cancelled: 6,
 };
 
 // Returns 0 when both values are present, otherwise a non-zero sentinel that
