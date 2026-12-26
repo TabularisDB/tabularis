@@ -46,12 +46,24 @@ pub struct ClipboardImportResult {
 /// Quotes a string literal in the driver's declared literal style. A driver
 /// whose `sql_syntax` declares `string_escape: "backslash"` (no doubled-quote
 /// escape, no raw newlines in a literal) gets backslash escapes; every other
-/// driver, MySQL included, doubles the quote as before.
+/// driver doubles the quote.
+///
+/// MySQL text with a backslash or NUL becomes `_utf8mb4 X'<hex>'`, which reads
+/// the same with or without `NO_BACKSLASH_ESCAPES`, like
+/// `quoteSqlStringAnyMode` in the frontend.
 fn escape_sql_string(s: &str, style: LiteralStyle) -> String {
-    if style == LiteralStyle::Backslash {
-        return quote_string_literal(s, style);
+    match style {
+        LiteralStyle::Mysql if s.contains(['\\', '\0']) => utf8_hex_literal(s),
+        LiteralStyle::Backslash => quote_string_literal(s, style),
+        LiteralStyle::Standard | LiteralStyle::Mysql => {
+            quote_string_literal(s, LiteralStyle::Standard)
+        }
     }
-    format!("'{}'", s.replace('\'', "''"))
+}
+
+fn utf8_hex_literal(s: &str) -> String {
+    let hex: String = s.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("_utf8mb4 X'{hex}'")
 }
 
 /// The SQL literal for a value the clipboard parser accepts as a boolean.
