@@ -1,5 +1,5 @@
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
-import type {ForeignKey, TableColumn} from '@/types/schema';
+import type {ForeignKey, Index, TableColumn} from '@/types/schema';
 import {quoteIdentifier, quoteTableRef} from '@/utils/identifiers';
 import {isJsonColumn} from '@/utils/json';
 import {quoteSqlString, sqlBooleanLiteral} from '@/utils/sqlLiteral';
@@ -47,6 +47,8 @@ export interface ColumnGeneratorConfig {
     nullable: boolean;
     isAutoIncrement: boolean;
     isGenerated: boolean;
+    /** The default is a literal (`'x'`, `0`), which a skipped column takes in every row. */
+    hasLiteralDefault?: boolean;
     kind: GeneratorKind;
     /** Percentage 0..100 for NULL values when nullable is true. */
     nullRatio: number;
@@ -62,10 +64,31 @@ export interface ColumnGeneratorConfig {
     foreignKey?: ColumnForeignKeySpec;
 }
 
+/** One column of a primary key or unique index; `prefixLength` is MySQL's `UNIQUE (email(10))`. */
+export interface UniqueKeyPart {
+    column: string;
+    prefixLength?: number;
+}
+
+export type UniqueKey = UniqueKeyPart[];
+
 export interface GeneratedRowsOptions {
     columns: ColumnGeneratorConfig[];
     rowCount: number;
     seed?: string | number;
+    /** Keys whose values must not repeat across the generated rows. */
+    uniqueKeys?: readonly UniqueKey[];
+}
+
+/** A unique key still repeated after `MAX_UNIQUE_ATTEMPTS` draws of the same row. */
+export class RepeatedUniqueKeyError extends Error {
+    readonly columns: string[];
+
+    constructor(columns: string[]) {
+        super(`Could not generate distinct values for ${columns.join(', ')}.`);
+        this.name = 'RepeatedUniqueKeyError';
+        this.columns = columns;
+    }
 }
 
 export interface BuildInsertStatementsOptions {
@@ -397,6 +420,7 @@ export function suggestColumnGenerator(
         nullable: col.is_nullable,
         isAutoIncrement: col.is_auto_increment,
         isGenerated,
+        hasLiteralDefault: hasLiteralDefault(col),
         kind,
         nullRatio: col.is_nullable && !isSkippedBySchema ? 10 : 0,
         intMin: 1,
@@ -422,6 +446,63 @@ export function suggestColumnGenerator(
               }
             : {}),
     };
+}
+
+/** A quoted string (only `''` escapes a quote) or a number, maybe in SQLite's parentheses. */
+function hasLiteralDefault(col: TableColumn): boolean {
+    let sql = col.default_sql?.trim() ?? '';
+    while (sql.startsWith('(') && sql.endsWith(')')) sql = sql.slice(1, -1).trim();
+    return /^'(?:[^']|'')*'$/.test(sql) || /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(sql);
+}
+
+/**
+ * The primary key and unique indexes as keys over their columns. Expression
+ * and partial indexes are left out: their values and WHERE clauses cannot be
+ * computed here.
+ */
+export function findUniqueKeys(
+    columns: readonly TableColumn[],
+    indexes: readonly Index[],
+): UniqueKey[] {
+    const partsByIndex = new Map<string, Index[]>();
+    for (const index of indexes) {
+        if (!index.is_unique && !index.is_primary) continue;
+        partsByIndex.set(index.name, [...(partsByIndex.get(index.name) ?? []), index]);
+    }
+    const keys = [...partsByIndex.values()]
+        .filter((parts) => !parts.some((part) => part.is_expression || part.is_partial))
+        .map((parts) =>
+            parts.map((part) => ({
+                column: part.column_name,
+                ...(part.prefix_length ? {prefixLength: part.prefix_length} : {}),
+            })),
+        );
+    // Without index metadata, the primary key still comes from the columns.
+    const pkColumns = columns.filter((col) => col.is_pk);
+    if (pkColumns.length > 0 && !indexes.some((index) => index.is_primary)) {
+        keys.push(pkColumns.map((col) => ({column: col.name})));
+    }
+    return keys;
+}
+
+const MAX_UNIQUE_ATTEMPTS = 100;
+
+/** MySQL index prefixes count characters (code points), not UTF-16 units. */
+function leadingCharacters(value: string, count: number): string {
+    return Array.from(value).slice(0, count).join('');
+}
+
+/** The row's value for a key, or null when a key column is NULL (NULLs may repeat). */
+function uniqueKeyValue(row: Record<string, unknown>, key: UniqueKey): string | null {
+    const values = key.map(({column, prefixLength}) => {
+        const value = row[column];
+        return typeof value === 'string' && prefixLength
+            ? leadingCharacters(value, prefixLength)
+            : value;
+    });
+    return values.some((value) => value === null || value === undefined)
+        ? null
+        : JSON.stringify(values);
 }
 
 function randomInt(rng: () => number, min: number, max: number): number {
@@ -601,27 +682,101 @@ function encodeForJsonColumn(col: ColumnGeneratorConfig, value: unknown): unknow
     return JSON.stringify(value);
 }
 
+function generateRow(
+    columns: readonly ColumnGeneratorConfig[],
+    rowIndex: number,
+    rng: () => number,
+): Record<string, unknown> {
+    const row: Record<string, unknown> = {};
+    const pickedGroupTuples = new Map<string, Record<string, unknown> | undefined>();
+    for (const col of columns) {
+        const value = generateValueForColumn(col, rowIndex, rng, pickedGroupTuples);
+        if (value !== undefined) {
+            row[col.columnName] = encodeForJsonColumn(col, value);
+        }
+    }
+    return row;
+}
+
+function isSkipped(col: ColumnGeneratorConfig | undefined): boolean {
+    return !col || col.kind === 'skip' || col.isGenerated;
+}
+
+/** A key's columns, and the parts the generated rows must keep distinct. */
+interface CheckedKey {
+    columns: string[];
+    parts: UniqueKey;
+}
+
+/**
+ * A skipped column surely gets the same value in every row: its literal
+ * default. Auto-increment and generated values are new in each row.
+ */
+function takesOneValue(col: ColumnGeneratorConfig | undefined): boolean {
+    if (!col || col.isAutoIncrement || col.isGenerated) return false;
+    return !!col.hasLiteralDefault;
+}
+
+/**
+ * The key to check, or null when the database decides. Skipped columns with
+ * one value in every row leave only the other parts to differ (none at all:
+ * one row only). Any other skipped column may differ per row or be NULL.
+ */
+function keyToCheck(
+    key: UniqueKey,
+    configByName: ReadonlyMap<string, ColumnGeneratorConfig>,
+): CheckedKey | null {
+    const skipped = key.filter((part) => isSkipped(configByName.get(part.column)));
+    if (!skipped.every((part) => takesOneValue(configByName.get(part.column)))) return null;
+    return {
+        columns: key.map((part) => part.column),
+        parts: key.filter((part) => !skipped.includes(part)),
+    };
+}
+
+/** Draws the row again while one of its keys repeats an earlier row's; throws when it keeps repeating. */
+function generateDistinctRow(
+    columns: readonly ColumnGeneratorConfig[],
+    rowIndex: number,
+    rng: () => number,
+    keys: readonly CheckedKey[],
+    usedValuesByKey: ReadonlyArray<Set<string>>,
+): Record<string, unknown> {
+    for (let attempt = 1; ; attempt += 1) {
+        const row = generateRow(columns, rowIndex, rng);
+        const values = keys.map((key) => uniqueKeyValue(row, key.parts));
+        const repeated = values.findIndex(
+            (value, k) => value !== null && usedValuesByKey[k].has(value),
+        );
+        if (repeated === -1) {
+            values.forEach((value, k) => value !== null && usedValuesByKey[k].add(value));
+            return row;
+        }
+        if (attempt >= MAX_UNIQUE_ATTEMPTS) {
+            throw new RepeatedUniqueKeyError(keys[repeated].columns);
+        }
+    }
+}
+
 /** Generates `rowCount` test rows using the column configs and optional deterministic seed. */
 export function generateTestRows({
     columns,
     rowCount,
     seed,
+    uniqueKeys = [],
 }: GeneratedRowsOptions): Record<string, unknown>[] {
     const count = Math.max(0, Math.trunc(rowCount));
     const rng = createPrng(seed);
-    const activeColumns = columns.filter((col) => col.kind !== 'skip' && !col.isGenerated);
+    const activeColumns = columns.filter((col) => !isSkipped(col));
+    const configByName = new Map(columns.map((col) => [col.columnName, col]));
+    const keys = uniqueKeys
+        .map((key) => keyToCheck(key, configByName))
+        .filter((key): key is CheckedKey => key !== null);
+    const usedValuesByKey = keys.map(() => new Set<string>());
     const rows: Record<string, unknown>[] = [];
 
     for (let i = 0; i < count; i += 1) {
-        const row: Record<string, unknown> = {};
-        const pickedGroupTuples = new Map<string, Record<string, unknown> | undefined>();
-        for (const col of activeColumns) {
-            const value = generateValueForColumn(col, i, rng, pickedGroupTuples);
-            if (value !== undefined) {
-                row[col.columnName] = encodeForJsonColumn(col, value);
-            }
-        }
-        rows.push(row);
+        rows.push(generateDistinctRow(activeColumns, i, rng, keys, usedValuesByKey));
     }
     return rows;
 }

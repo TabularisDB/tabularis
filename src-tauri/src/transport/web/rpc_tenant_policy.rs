@@ -303,7 +303,8 @@ fn ai_access(cmd: AiRpcCommand) -> TenantAccess {
         | AiRpcCommand::ClearActivity
         | AiRpcCommand::ListPendingApprovals
         | AiRpcCommand::DecidePendingApproval
-        | AiRpcCommand::PreviewPendingApproval => TenantAccess::DenyFailClosed,
+        | AiRpcCommand::PreviewPendingApproval
+        | AiRpcCommand::UndoWrite => TenantAccess::DenyFailClosed,
     }
 }
 

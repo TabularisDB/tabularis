@@ -195,6 +195,7 @@ export interface Settings {
     mcpApprovalMode?: 'off' | 'writes_only' | 'all';
     mcpApprovalTimeoutSeconds?: number;
     mcpPreflightExplain?: boolean;
+    mcpUndoCapture?: boolean;
     mcpApprovalAlwaysOnTop?: boolean;
     mcpApprovalNotifySound?: boolean;
     // Automatic connections backup
@@ -359,6 +360,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpApprovalMode: 'writes_only',
     mcpApprovalTimeoutSeconds: 120,
     mcpPreflightExplain: true,
+    mcpUndoCapture: true,
     mcpApprovalAlwaysOnTop: true,
     mcpApprovalNotifySound: true,
     backupMode: 'manual',

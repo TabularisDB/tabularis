@@ -675,6 +675,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             ai_commands::list_pending_approvals,
             ai_commands::decide_pending_approval,
             ai_commands::preview_pending_approval,
+            ai_commands::undo_ai_write,
             // Themes
             theme_packages::commands::preview_theme_document,
             theme_packages::commands::preview_local_theme_package,
