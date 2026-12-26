@@ -13,12 +13,15 @@ import {getReferencedSchema} from '@/utils/foreignKeys';
 import {
     buildBatchInsertStatements,
     buildForeignKeyGroupSampleQuery,
+    findUniqueKeys,
     generateTestRows,
     groupForeignKeys,
+    RepeatedUniqueKeyError,
     splitEnumDraft,
     suggestColumnGenerator,
     type ColumnGeneratorConfig,
     type GeneratorKind,
+    type UniqueKey,
 } from '@/utils/testRowGenerator';
 
 interface GenerateTestRowsModalProps {
@@ -88,6 +91,11 @@ export const GenerateTestRowsModal = ({
     const [insertedRows, setInsertedRows] = useState(0);
     const [totalTargetRows, setTotalTargetRows] = useState(0);
     const [error, setError] = useState('');
+    const [uniqueKeys, setUniqueKeys] = useState<UniqueKey[]>([]);
+    const [repeatedKeyError, setRepeatedKeyError] = useState<{
+        message: string;
+        settings: unknown;
+    } | null>(null);
 
     const cancelledRef = useRef(false);
     const mountedRef = useRef(true);
@@ -144,9 +152,11 @@ export const GenerateTestRowsModal = ({
                 ...(effectiveSchema ? {schema: effectiveSchema} : {}),
                 ...(database ? {database} : {}),
             };
-            const [cols, fks] = await Promise.all([
+            const [cols, fks, indexes] = await Promise.all([
                 client.call('get_columns', scopeParams),
                 client.call('get_foreign_keys', scopeParams),
+                // Without indexes, only the primary key is kept free of repeated values.
+                client.call('get_indexes', scopeParams).catch(() => null),
             ]);
 
             const fkValuesByColumn: Record<string, unknown[]> = {};
@@ -212,6 +222,7 @@ export const GenerateTestRowsModal = ({
             if (!mountedRef.current || sessionTokenRef.current !== requestToken) return;
             setFkSampleErrors(sampleErrors);
             setSampledFkColumns(okColumns);
+            setUniqueKeys(findUniqueKeys(cols, indexes ?? []));
             setColumnConfigs(
                 cols.map((col) =>
                     suggestColumnGenerator(col, fks, fkValuesByColumn, fkTuplesByGroup),
@@ -301,15 +312,36 @@ export const GenerateTestRowsModal = ({
         [columnConfigs, enumDrafts],
     );
 
-    const previewRows = useMemo(() => {
-        if (resolvedColumnConfigs.length === 0) return [];
+    const repeatedKeyMessage = useCallback(
+        (err: RepeatedUniqueKeyError) =>
+            t('testRows.repeatedUniqueKey', {columns: err.columns.join(', ')}),
+        [t],
+    );
+
+    const {previewRows, previewError} = useMemo(() => {
+        if (resolvedColumnConfigs.length === 0) return {previewRows: [], previewError: ''};
         const previewSeed = seed.trim() !== '' ? seed.trim() : `preview_${previewTick}`;
-        return generateTestRows({
-            columns: resolvedColumnConfigs,
-            rowCount: Math.min(PREVIEW_LIMIT, Math.max(1, rowCount)),
-            seed: previewSeed,
-        });
-    }, [previewTick, resolvedColumnConfigs, rowCount, seed]);
+        try {
+            const rows = generateTestRows({
+                columns: resolvedColumnConfigs,
+                rowCount: Math.min(PREVIEW_LIMIT, Math.max(1, rowCount)),
+                seed: previewSeed,
+                uniqueKeys,
+            });
+            return {previewRows: rows, previewError: ''};
+        } catch (err) {
+            if (!(err instanceof RepeatedUniqueKeyError)) throw err;
+            return {previewRows: [], previewError: repeatedKeyMessage(err)};
+        }
+    }, [previewTick, repeatedKeyMessage, resolvedColumnConfigs, rowCount, seed, uniqueKeys]);
+
+    // A new object whenever a setting that shapes the generated rows changes.
+    const generationSettings = useMemo(
+        () => ({resolvedColumnConfigs, rowCount, seed, uniqueKeys}),
+        [resolvedColumnConfigs, rowCount, seed, uniqueKeys],
+    );
+    const insertRepeatedKeyError =
+        repeatedKeyError?.settings === generationSettings ? repeatedKeyError.message : '';
 
     const previewColumns = useMemo(
         () => resolvedColumnConfigs.filter((c) => c.kind !== 'skip' && !c.isGenerated),
@@ -346,12 +378,23 @@ export const GenerateTestRowsModal = ({
             setError(t('testRows.invalidIntegerRange', {column: invalidIntColumn.columnName}));
             return;
         }
+        // A new attempt: an older error must not hide this attempt's result.
+        setError('');
+        setRepeatedKeyError(null);
         const clampedCount = Math.max(1, Math.min(MAX_ROW_COUNT, Math.trunc(rowCount || 1)));
-        const rows = generateTestRows({
-            columns: resolvedColumnConfigs,
-            rowCount: clampedCount,
-            seed: seed.trim() !== '' ? seed.trim() : undefined,
-        });
+        let rows: Record<string, unknown>[];
+        try {
+            rows = generateTestRows({
+                columns: resolvedColumnConfigs,
+                rowCount: clampedCount,
+                seed: seed.trim() !== '' ? seed.trim() : undefined,
+                uniqueKeys,
+            });
+        } catch (err) {
+            if (!(err instanceof RepeatedUniqueKeyError)) throw err;
+            setRepeatedKeyError({message: repeatedKeyMessage(err), settings: generationSettings});
+            return;
+        }
         const statements = buildBatchInsertStatements({
             tableName,
             schema: effectiveSchema,
@@ -956,12 +999,12 @@ export const GenerateTestRowsModal = ({
                         </div>
                     )}
 
-                    {error && (
+                    {(error || insertRepeatedKeyError || previewError) && (
                         <div
                             role="alert"
                             className="p-3 bg-accent-error/15 border border-accent-error/40 rounded-lg text-xs text-primary"
                         >
-                            {error}
+                            {error || insertRepeatedKeyError || previewError}
                         </div>
                     )}
                 </div>

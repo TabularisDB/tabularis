@@ -58,19 +58,44 @@ fn configured_single_and_multiple_databases_remain_selectable() {
 }
 
 #[test]
-fn empty_selections_do_not_authorize_database_overrides() {
-    for selection in [
-        DatabaseSelection::default(),
-        DatabaseSelection::Multiple(vec![]),
+fn empty_selections_mean_all_databases_unless_the_scope_is_elsewhere() {
+    let no_connection = DriverCapabilities {
+        no_connection_required: true,
+        ..Default::default()
+    };
+    for (connection_uri, uri_in_keychain, capabilities, allowed) in [
+        (None, None, DriverCapabilities::default(), true),
+        (Some(""), Some(false), DriverCapabilities::default(), true),
+        (
+            Some("db://host/sandbox"),
+            None,
+            DriverCapabilities::default(),
+            false,
+        ),
+        (None, Some(true), DriverCapabilities::default(), false),
+        (None, None, no_connection, false),
     ] {
-        let mut connection = params("custom-network-plugin", selection.clone());
-        assert!(apply_database_override(
-            &mut connection,
-            Some("production"),
-            &DriverCapabilities::default(),
-        )
-        .is_err());
-        assert_eq!(connection.database, selection);
+        for selection in [
+            DatabaseSelection::default(),
+            DatabaseSelection::Multiple(vec![]),
+        ] {
+            let mut connection = params("custom-network-plugin", selection.clone());
+            connection.connection_uri = connection_uri.map(str::to_string);
+            connection.connection_uri_in_keychain = uri_in_keychain;
+            let result =
+                apply_database_override(&mut connection, Some("production"), &capabilities);
+            assert_eq!(
+                result.is_ok(),
+                allowed,
+                "uri: {connection_uri:?}, in keychain: {uri_in_keychain:?}"
+            );
+            let expected = if allowed {
+                DatabaseSelection::Single("production".to_string())
+            } else {
+                selection
+            };
+            assert_eq!(connection.database, expected);
+        }
     }
 }
 

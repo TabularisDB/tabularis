@@ -1534,3 +1534,33 @@ fn kubernetes_through_ssh_expands_the_saved_ssh_profile() {
     assert_eq!(expanded.ssh_host.as_deref(), Some("bastion.example.com"));
     assert_eq!(expanded.ssh_password.as_deref(), Some("stored-password"));
 }
+
+#[test]
+fn a_listing_after_a_disconnect_keeps_the_relay_a_test_still_uses() {
+    use std::sync::atomic::Ordering;
+    let params = ConnectionParams {
+        driver: "postgres".to_string(),
+        docker_container: Some("tbx-listing-db".to_string()),
+        port: Some(5432),
+        ..ConnectionParams::default()
+    };
+    let target = docker_target(&params).unwrap();
+    let stopped = crate::docker_relay::cache_for_tests(
+        &target,
+        crate::docker_relay::RelayMode::Exec,
+        &["tbx-listing-saved"],
+    );
+    // A connection test holds a lease on the saved connection's relay.
+    let (_, test_lease) =
+        resolve_expanded_connection_params_with_hops(&params, None, None).unwrap();
+    crate::docker_relay::release_relays("tbx-listing-saved");
+    // An unsaved database listing resolves the same container, then dials
+    // after the call returns, with no lease.
+    let listing = resolve_expanded_connection_params(&params, None).unwrap();
+    drop(test_lease);
+    assert!(
+        !stopped.load(Ordering::SeqCst),
+        "the relay on port {:?} stopped before the listing dialed it",
+        listing.port
+    );
+}

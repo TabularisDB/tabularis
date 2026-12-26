@@ -3,6 +3,7 @@ import {
     findClosingParen,
     isSymbol,
     isWord,
+    tokenizeScript,
     tokenizeSql,
     tokenName,
 } from '@/utils/sqlActions/tokens';
@@ -35,6 +36,20 @@ describe('tokens', () => {
             expect(tokenize('`a b`', 'mysql').tokens[0].kind).toBe('ident');
             expect(tokenize('"a b"', 'mysql').tokens[0].kind).toBe('literal');
             expect(tokenize('"a b"', 'sqlite').tokens[0].kind).toBe('ident');
+        });
+    });
+
+    describe('tokenizeScript', () => {
+        it('tokenizes each statement with the dialect quote rules', () => {
+            const sql = 'SELECT `a;b` FROM t;\nDELETE FROM u';
+            const {statements} = tokenizeScript(sql, 'mysql');
+            expect(statements.map(({tokens}) => tokens.map((t) => t.text))).toEqual([
+                ['SELECT', '`a;b`', 'FROM', 't'],
+                ['DELETE', 'FROM', 'u'],
+            ]);
+            expect(sql.slice(statements[1].range.start, statements[1].range.end)).toBe(
+                'DELETE FROM u',
+            );
         });
     });
 

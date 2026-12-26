@@ -239,6 +239,10 @@ pub struct AppConfig {
     pub autocomplete_keyword_case: Option<String>,
     /// Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false.
     pub sql_diagnostics_enabled: Option<bool>,
+    /// Mark advisory SQL smells in the editor, with quick-fixes. Default: false.
+    pub sql_smells_enabled: Option<bool>,
+    /// Smell rule ids left out while smells are on. Default (unset): `missingSemicolon`.
+    pub sql_smells_disabled_rules: Option<Vec<String>>,
     /// Connection health check interval in seconds. 0 = disabled. Default: 30.
     pub ping_interval: Option<u32>,
     /// Try one reconnect before dropping a connection that failed its health
