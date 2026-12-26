@@ -1276,3 +1276,54 @@ async fn sqlite_dump_leaves_generated_columns_out_of_the_insert() {
         .get(0);
     assert_eq!(total, 42);
 }
+
+#[tokio::test]
+async fn sqlite_dump_keeps_table_order_when_an_index_covers_the_columns() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(source_dir.path());
+    let source = sqlite_params(source_dir.path());
+    let target = sqlite_params(target_dir.path());
+
+    // The children sort before their parent in the index and fill the first
+    // INSERT, so reading through the index would break the foreign key.
+    let pool = get_sqlite_pool(&source).await.unwrap();
+    for sql in [
+        "CREATE TABLE files (id TEXT PRIMARY KEY, parent TEXT REFERENCES files(id), \
+         size INTEGER GENERATED ALWAYS AS (length(id)) STORED)",
+        "CREATE INDEX files_parent ON files (id, parent)",
+        "INSERT INTO files (id) VALUES ('z')",
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150) \
+         INSERT INTO files (id, parent) SELECT printf('a%03d', i), 'z' FROM n",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+
+    let path = source_dir.path().join("dump.sql");
+    let options = DumpOptions {
+        format: None,
+        structure: true,
+        data: true,
+        tables: None,
+    };
+    write_dump(
+        &runtime, None, "source", &path, &source, "sqlite", None, &options,
+    )
+    .await
+    .unwrap();
+    execute_import(
+        &runtime, None, &path, "dump.sql", "target", &target, "sqlite", None, false,
+    )
+    .await
+    .unwrap();
+
+    let pool = get_sqlite_pool(&target).await.unwrap();
+    let count: i64 = sqlx::query("SELECT COUNT(*) FROM files")
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 151);
+}

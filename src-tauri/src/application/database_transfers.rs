@@ -792,7 +792,12 @@ async fn export_table_data(
     // grid's display values, which cut binary values short.
     let columns = drv.get_columns(params, table, schema).await?;
     let reads = column_reads(driver, &columns);
-    let query = export_select_unordered(dialect, schema, table, &columns, &reads);
+    let mut query = export_select_unordered(dialect, schema, table, &columns, &reads);
+    if driver == "sqlite" {
+        // Without the generated columns an index can cover the read, and its
+        // order may put a row before the one it references.
+        query.push_str(" NOT INDEXED");
+    }
     let names = columns
         .iter()
         .filter(|column| !column.is_generated)
