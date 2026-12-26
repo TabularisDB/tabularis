@@ -103,15 +103,12 @@ export function scanComment(
     const ch = source[position];
 
     if (options.lineComments && ch === '-' && source[position + 1] === '-') {
-        // MySQL/MariaDB require whitespace after `--`; otherwise it is the
-        // binary subtraction operator (e.g. `SELECT 1--1` → 2). Other
-        // dialects accept `--` regardless.
+        // MySQL/MariaDB require a whitespace or control character after `--`;
+        // otherwise it is the binary subtraction operator (e.g. `SELECT 1--1`
+        // → 2). Other dialects accept `--` regardless.
         if (options.lineCommentRequiresSpace) {
-            const after = source[position + 2];
-            if (
-                after === undefined ||
-                (after !== ' ' && after !== '\t' && after !== '\n' && after !== '\r')
-            ) {
+            const after = source.charCodeAt(position + 2);
+            if (Number.isNaN(after) || (after > 0x20 && after !== 0x7f)) {
                 return {kind: 'data', length: 1};
             }
         }

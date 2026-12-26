@@ -502,6 +502,14 @@ describe('splitStatements', () => {
             expect(result).toEqual(['SELECT 1--1']);
         });
 
+        it('treats `--` followed by a control character as a comment', () => {
+            // MySQL accepts any whitespace or control character after `--`,
+            // e.g. a form feed, so the rest of the line is a comment and the
+            // `;` inside it does not split the statement.
+            const result = splitQueries('SELECT 1 --\f note;\nFROM dual', 'mysql');
+            expect(result).toEqual(['SELECT 1 --\f note;\nFROM dual']);
+        });
+
         it('still treats `-- ` (with trailing space) as a comment', () => {
             // The MySQL line-comment rule requires whitespace after `--`,
             // not its absence. `-- header` followed by `\n` is a normal
