@@ -36,8 +36,26 @@ import {
     type ResultExportFormat,
 } from '@/utils/resultExport';
 import {serializePkKey, buildPkMap, updateSortClause} from '@/utils/dataGrid';
-import {COLUMN_LOCK_MESSAGE_KEYS, countTableInstances} from '@/utils/columnEditability';
+import {
+    COLUMN_LOCK_MESSAGE_KEYS,
+    countTableInstances,
+    findSiblingRowIdentities,
+    isJoinCellLocked,
+    JoinUpdateConflictError,
+    joinWriteCells,
+    removeJoinCellCopies,
+    resolveJoinChange,
+    type JoinEditGridBinding,
+    type JoinEditModel,
+} from '@/utils/columnEditability';
+import {
+    getJoinRowCells,
+    planJoinTableSaves,
+    type JoinStagedEdit,
+    type TableRowSaves,
+} from '@/utils/joinEditSaves';
 import {useJoinEditModel} from '@/hooks/useJoinEditModel';
+import {useResultForeignKeys} from '@/hooks/useResultForeignKeys';
 import {
     createGridHistory,
     recordGridEdit,
@@ -58,6 +76,8 @@ import {
     buildRowOriginalValues,
     buildSelectRowByPkSql,
     capturePendingOriginalValue,
+    capturePendingOriginalValueCopies,
+    keepPendingOriginalValues,
     mergeConflictOriginals,
     releasePendingOriginalValue,
     saveGridEditsWithConflictHandling,
@@ -65,10 +85,12 @@ import {
     type PendingRowSaveInput,
     type RowConflictResolution,
     type RowEditConflict,
+    type SaveGridEditsBatchResult,
 } from '@/utils/gridConflicts';
 import {
     getTableDataChangeScope,
     isMultiDatabaseCapable,
+    isSchemaBasedMultiDb,
     usesMultiDatabaseLayout,
     resolveHistoryDatabase,
     resolveFlatMultiDbTabDatabase,
@@ -145,12 +167,12 @@ import {
     Minimize2,
     ExternalLink,
     CheckCircle2,
-    WrapText,
     Eye,
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
 import {TableToolbar, type ToolbarStructuredFilters} from '@/components/ui/TableToolbar';
 import {TransactionControls} from '@/components/ui/TransactionControls';
+import {FormatSqlSplitButton} from '@/components/ui/FormatSqlSplitButton';
 import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
@@ -234,7 +256,7 @@ import type {
     ResultsSessionRequest,
     ResultsSessionSnapshot,
 } from '@/platform/secondaryWindowSessions';
-import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
+import {SqlEditorWrapper, type SqlFormatMetadataOptions} from '@/components/ui/SqlEditorWrapper';
 import {PluginWorkspaceView} from '@/components/plugins/PluginWorkspaceView';
 import {inlineSchema, inlineTables} from '@/utils/aiInlineCompletion';
 import {NotebookView} from '@/components/notebook/NotebookView';
@@ -244,6 +266,7 @@ import {supportsServerSessionBlockingChains} from '@/utils/blockingChains';
 import {supportsServerSessionCancel} from '@/utils/serverSessions';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
+import {getTableColumns} from '@/utils/autocomplete';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
 import type {OnMount, Monaco} from '@monaco-editor/react';
 import {useAlert} from '@/hooks/useAlert';
@@ -283,6 +306,7 @@ import type {
     EditorNavigationRequest,
 } from '@/types/editor';
 import {createEditorNavigationIntent, parseEditorNavigationIntent} from '@/utils/editorNavigation';
+import {confirmEditorRequest, editorRequestStep, takeEditorRequest} from '@/utils/editorRequests';
 import {CommandPaletteScopeBridge} from '@/components/layout/CommandPaletteScopeBridge';
 import type {CommandScope} from '@/types/commands';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
@@ -292,7 +316,9 @@ import {
     runSqlBookmarkCommand,
     type SqlBookmarkCommand,
 } from '@/utils/sqlEditorBookmarks';
+import {runSqlEditorAction, SQL_EDITOR_ACTIONS} from '@/utils/sqlEditorActions';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
+import {followableSources, pickResultForeignKeys} from '@/utils/resultForeignKeys';
 import {
     buildCellValueFilterClause,
     combineFilterClauses,
@@ -417,6 +443,8 @@ interface RunQueryOptions {
     pageSizeOverride?: number;
     background?: boolean;
     automatic?: boolean;
+    /** For a run the user did not start: a single read, enforced by the driver. */
+    readOnly?: boolean;
     /** Called once the run is certain: guards confirmed and parameters filled in. */
     onAccepted?: () => void;
     /**
@@ -441,6 +469,12 @@ interface EditorProps {
     commandScopeId?: string;
 }
 
+/** The source column's type; a result with no single table has none to use. */
+function getForeignKeySourceType(tab: Tab, fk: ForeignKey): string | undefined {
+    if (!tab.activeTable) return undefined;
+    return tab.columnMetadata?.find((c) => c.name === fk.column_name)?.data_type;
+}
+
 export const Editor = ({commandScopeId}: EditorProps) => {
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -455,6 +489,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeSchema,
         activeCapabilities,
         selectedDatabases,
+        connectionDataMap,
         activeConnectionName,
         activeDatabaseName,
         tables,
@@ -484,6 +519,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         closeTabsToRight,
         getAutoRefreshSchedule,
         getRecentTabIds,
+        tabsLoaded,
         reopenClosedTab,
         canReopenClosedTab,
     } = useEditor();
@@ -549,6 +585,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         schema?: string;
         database?: string;
         isKeyless: boolean;
+        /** Set for a JOIN result, whose conflicts are rows of its source tables. */
+        joinModel?: JoinEditModel;
         savedCount: number;
         conflicts: RowEditConflict[];
         busy: boolean;
@@ -703,6 +741,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             | 'onAccepted'
             | 'onDeclined'
             | 'fromEditor'
+            | 'readOnly'
         >;
     }>({
         isOpen: false,
@@ -907,13 +946,22 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     };
     const isMultiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
     const tabStripId = useId();
-    // Full name behind a truncated tab title (tooltip and accessible name).
-    const tabFullTitle = (tab: Tab) =>
-        getTabFullTitle(
-            tab,
-            tabs,
-            tab.type === 'console' && isMultiDb ? tab.schema || selectedDatabases[0] : undefined,
-        );
+    const consoleTarget = (tab: Tab) => {
+        if (tab.type !== 'console') return undefined;
+        if (isMultiDb) return resolveFlatMultiDbTabDatabase(tab, selectedDatabases);
+        if (!activeCapabilities?.schemas) return undefined;
+        const allDatabasesMode =
+            activeConnectionId && connectionDataMap?.[activeConnectionId]?.allDatabasesMode;
+        return [
+            tab.database ??
+                (allDatabasesMode ? undefined : selectedDatabases[0]) ??
+                activeDatabaseName,
+            resolveTabQuerySchema(tab, isMultiDb, selectedDatabases, activeSchema),
+        ]
+            .filter(Boolean)
+            .join(' / ');
+    };
+    const tabFullTitle = (tab: Tab) => getTabFullTitle(tab, tabs, consoleTarget(tab));
 
     const handleOpenSqlFile = useCallback(async () => {
         try {
@@ -1304,6 +1352,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Last executed SQL per tab — used to preserve the loaded row count across
     // pagination of the SAME query while resetting it when the query changes.
     const lastRunQueryRef = useRef<Record<string, string>>({});
+    // Database/schema each tab's last executed SQL ran in.
+    const lastRunSchemaRef = useRef<Record<string, string | null | undefined>>({});
     // Database/schema the tab's foreign keys were last loaded for.
     const fkNamespaceRef = useRef<Record<string, string>>({});
     // Bumped on every runQuery call per tab so a slower, earlier run's async
@@ -1517,7 +1567,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     );
 
     const processingRef = useRef<string | null>(null);
-    const pendingExecutionsRef = useRef<Record<string, {sql: string; page: number}>>({});
+    const pendingExecutionsRef = useRef<
+        Record<string, {sql: string; page: number; readOnly?: boolean; requestId?: string}>
+    >({});
 
     // A result that spans several tables (a JOIN) has no single table. The
     // driver's `column_sources` say where each column comes from, and the
@@ -1530,7 +1582,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         !activeTab.materialized &&
         // Only a result that really spans several table instances: a single
         // table the existing path leaves alone (aggregates, GROUP BY, ...)
-        // stays as it is.
+        // stays as it is. That includes a JOIN whose selected columns all come
+        // from one table (`SELECT o.id, o.total FROM orders o JOIN customers
+        // c ...`): it is read-only, with no lock icons, because the join can
+        // repeat or drop that table's rows and a save would not say so.
         countTableInstances(activeTab.result?.column_sources) > 1;
     // Only a result the model applies to needs the view names.
     const viewNames = useMemo(
@@ -1554,12 +1609,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         () => (joinEditNamespace ? [joinEditNamespace] : []),
         [joinEditNamespace],
     );
+    const activeTabResultSql = activeTab
+        ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query)
+        : null;
+    const activeTabResultSchema = activeTab
+        ? (lastRunSchemaRef.current[activeTab.id] ?? activeTabQuerySchema)
+        : null;
     const joinEdit = useJoinEditModel({
         client,
         connectionId: activeConnectionId,
         enabled: joinEditEnabled,
         result: activeTab?.result,
-        sql: activeTab ? (lastRunQueryRef.current[activeTab.id] ?? activeTab.query) : null,
+        sql: activeTabResultSql,
         viewNames,
         contextSchemas: joinEditContextSchemas,
         schema: activeTabQuerySchema,
@@ -1584,17 +1645,90 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         return locks;
     }, [joinEdit, t]);
 
+    const joinEditRef = useRef<{
+        model: JoinEditModel;
+        sources: QueryResult['column_sources'];
+    } | null>(null);
+    // The grid's per-cell check: a cell is locked when its column is, or when
+    // its table has no row in that result row (a LEFT JOIN without a match).
+    const joinEditBinding = useMemo((): JoinEditGridBinding | null => {
+        const rows = activeTab?.result?.rows;
+        if (!joinEdit || !rows) return null;
+        const indexByLabel = new Map(joinEdit.gridColumns.map((label, index) => [label, index]));
+        return {
+            isCellLocked: (rowIndex, columnLabel) => {
+                const row = rows[rowIndex];
+                const columnIndex = indexByLabel.get(columnLabel);
+                if (!row || columnIndex === undefined) return true;
+                return isJoinCellLocked(joinEdit, row, columnIndex);
+            },
+        };
+    }, [joinEdit, activeTab?.result?.rows]);
+
+    // A result with no single table (a JOIN, a grouped query) follows each
+    // column's own source table for the FK actions.
+    const resultSources = useMemo(
+        () =>
+            followableSources(
+                activeTabResultSql ?? '',
+                activeTab?.result?.column_sources,
+                activeTabResultSchema,
+                activeDialect,
+            ),
+        [
+            activeTabResultSql,
+            activeTab?.result?.column_sources,
+            activeTabResultSchema,
+            activeDialect,
+        ],
+    );
+    const resultForeignKeysEnabled =
+        !!activeTab &&
+        (activeTab.type === 'console' || activeTab.type === 'query_builder') &&
+        !activeTab.activeTable &&
+        !activeTab.materialized &&
+        !!resultSources;
+    // Read keys where the shown result ran, not where the selector points now.
+    const resultContextSchemas = useMemo(
+        () => (activeTabResultSchema ? [activeTabResultSchema] : joinEditContextSchemas),
+        [activeTabResultSchema, joinEditContextSchemas],
+    );
+    const resultForeignKeys = useResultForeignKeys({
+        client,
+        connectionId: activeConnectionId,
+        enabled: resultForeignKeysEnabled,
+        sources: resultSources,
+        contextSchemas: resultContextSchemas,
+        schema: activeTabResultSchema,
+        database: activeTab?.database,
+    });
+    const columnForeignKeys = useMemo(
+        () =>
+            resultForeignKeysEnabled
+                ? pickResultForeignKeys(gridColumnNames ?? [], resultSources, resultForeignKeys)
+                : undefined,
+        [resultForeignKeysEnabled, gridColumnNames, resultSources, resultForeignKeys],
+    );
+
+    const joinEditNullableColumns = useMemo(
+        () => joinEdit?.columnMetadata.filter((c) => c.is_nullable).map((c) => c.name),
+        [joinEdit],
+    );
+
     // Identity used to address rows in UPDATE/DELETE statements: the primary
     // key when the table has one, otherwise a fallback on all comparable
-    // columns (keyless tables, see resolveRowIdentity).
+    // columns (keyless tables, see resolveRowIdentity). A join result's
+    // identity is the primary keys of every editable table.
     const rowIdentity = useMemo(
         () =>
-            resolveRowIdentity(
-                activeTab?.pkColumns,
-                activeTab?.columnMetadata,
-                activeTab?.result?.columns,
-            ),
-        [activeTab?.pkColumns, activeTab?.columnMetadata, activeTab?.result?.columns],
+            joinEdit
+                ? {columns: joinEdit.pkLabels, isKeyless: false}
+                : resolveRowIdentity(
+                      activeTab?.pkColumns,
+                      activeTab?.columnMetadata,
+                      activeTab?.result?.columns,
+                  ),
+        [joinEdit, activeTab?.pkColumns, activeTab?.columnMetadata, activeTab?.result?.columns],
     );
 
     const selectionHasPending = useMemo(() => {
@@ -1620,7 +1754,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             // This is an existing row - check for changes/deletions
             if (!result || !pkColumns || pkColumns.length === 0) return false;
-            const pkIndices = pkColumns.map((c) => result.columns.indexOf(c));
+            const pkIndices = pkColumns.map((c) => (gridColumnNames ?? result.columns).indexOf(c));
             if (pkIndices.some((i) => i === -1)) return false;
 
             const row = result.rows[rowIndex];
@@ -1631,7 +1765,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 (pendingDeletions && pendingDeletions[pkKey])
             );
         });
-    }, [activeTab, rowIdentity]);
+    }, [activeTab, rowIdentity, gridColumnNames]);
 
     const hasPendingChanges = useMemo(() => {
         return (
@@ -1652,15 +1786,31 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const showPendingChangesBar = hasPendingChanges || canUndoGridActiveTab || canRedoGridActiveTab;
     // Row and copy actions act on the grid, so Chart view leaves them out. It keeps the
     // pending-changes bar while there is something to submit or roll back.
+    // A join result has no table of its own, so it gets only the pending-changes
+    // bar (Submit, Rollback, Undo): its edits are staged like a table's.
+    const isTableResult = !!activeTab?.activeTable;
     const showDataToolbar =
-        !!activeTab?.activeTable && !!activeTab.result && (!showNonGridResult || hasPendingChanges);
+        !!activeTab?.result &&
+        (!showNonGridResult || hasPendingChanges) &&
+        (isTableResult || (!!joinEdit && showPendingChangesBar));
+    const showRowTools = isTableResult && !showNonGridResult;
 
     useLayoutEffect(() => {
         tabsRef.current = tabs;
         activeTabIdRef.current = activeTabId;
         activeConnectionIdRef.current = activeConnectionId;
         detachedTabIdsRef.current = detachedTabIds;
-    }, [tabs, activeTabId, activeConnectionId, detachedTabIds]);
+        joinEditRef.current = joinEdit
+            ? {model: joinEdit, sources: activeTab?.result?.column_sources}
+            : null;
+    }, [
+        tabs,
+        activeTabId,
+        activeConnectionId,
+        detachedTabIds,
+        joinEdit,
+        activeTab?.result?.column_sources,
+    ]);
 
     const requestTabClosure = useCallback((tabIds: string[], action: () => void) => {
         // EditorProvider releases a closed tab's session once it leaves the
@@ -1870,6 +2020,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 onDeclined,
                 fromEditor = false,
                 discardConfirmed = false,
+                readOnly = false,
             }: RunQueryOptions = {},
         ) => {
             const targetTabId = tabId || activeTabIdRef.current;
@@ -1924,6 +2075,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             onAccepted,
                             onDeclined,
                             fromEditor,
+                            readOnly,
                             discardConfirmed: true,
                         }),
                     cancel: onDeclined,
@@ -2035,6 +2187,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     onAccepted,
                                     onDeclined,
                                     fromEditor,
+                                    readOnly,
                                 },
                             });
                         } else {
@@ -2145,6 +2298,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             // run would land on a different pooled connection each time.
                             sessionId: targetTabId,
                             manualCommit: !!targetTab && isManualCommit(targetTab),
+                            ...(readOnly ? {readOnly} : {}),
                             ...(schema ? {schema} : {}),
                             ...(targetTab?.database ? {database: targetTab.database} : {}),
                         },
@@ -2240,7 +2394,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     // and export on the statement that is shown.
                     const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
                     const isSameQuery = lastRunQueryRef.current[targetTabId] === textToRun;
-                    if (!isStaleRun) lastRunQueryRef.current[targetTabId] = textToRun;
+                    if (!isStaleRun) {
+                        lastRunQueryRef.current[targetTabId] = textToRun;
+                        lastRunSchemaRef.current[targetTabId] = schema;
+                    }
                     const resultWithCount =
                         res.pagination &&
                         res.pagination.total_rows === null &&
@@ -2703,7 +2860,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // path so every statement shares one connection and session state survives;
     // a single statement keeps the plain runQuery path.
     const runAutoQuery = useCallback(
-        (sql: string, page: number, tabId: string) => {
+        (sql: string, page: number, tabId: string, readOnly = false) => {
+            if (readOnly) {
+                runQuery(sql, page, tabId, {readOnly});
+                return;
+            }
             const statements = splitBatchQueries(sql, activeDialect);
             if (statements.length > 1) {
                 runMultipleQueries(statements);
@@ -2865,9 +3026,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }
             }
 
-            pendingExecutionsRef.current[tabId] = {sql, page: 1};
+            const {readOnlyRun} = intent.execution;
+            pendingExecutionsRef.current[tabId] = {
+                sql,
+                page: 1,
+                readOnly: readOnlyRun,
+                requestId: intent.requestId,
+            };
             if (existingTab) {
-                runAutoQuery(sql, 1, tabId);
+                runAutoQuery(sql, 1, tabId, readOnlyRun);
                 delete pendingExecutionsRef.current[tabId];
             }
         },
@@ -3097,6 +3264,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             pagination: {...latest.result.pagination, total_rows: total},
                         },
                     });
+                } catch (error) {
+                    showAlert(t('editor.rowCountFailed', {error: toErrorMessage(error)}), {
+                        kind: 'error',
+                    });
                 } finally {
                     if (!isDetached) setIsCountLoading(false);
                     if (tab.type === 'table') schedule.complete();
@@ -3115,6 +3286,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             updateTab,
             client,
             getAutoRefreshSchedule,
+            showAlert,
+            t,
         ],
     );
 
@@ -3771,6 +3944,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             aiEnabled: settings.aiEnabled === true,
             // Marks are only offered while they can be seen.
             hasBookmarks: isEditorOpen && !!editor?.getAction(SQL_BOOKMARK_ACTIONS.toggle),
+            hasSqlActions: isEditorOpen && !!editor?.getAction(SQL_EDITOR_ACTIONS.expandWildcards),
             labels: {
                 run: runLabel,
                 runStatementAndAdvance: t('editor.runStatementAndAdvance'),
@@ -3783,6 +3957,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 nextBookmark: t('editor.bookmarks.next'),
                 previousBookmark: t('editor.bookmarks.previous'),
                 clearBookmarks: t('editor.bookmarks.clear'),
+                expandWildcards: t('editor.expandWildcards'),
+                insertSemicolons: t('editor.insertSemicolons'),
             },
             actions: {
                 run: handleRunButton,
@@ -3799,6 +3975,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 nextBookmark: runBookmarkAction('next'),
                 previousBookmark: runBookmarkAction('previous'),
                 clearBookmarks: runBookmarkAction('clear'),
+                expandWildcards: () =>
+                    runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.expandWildcards),
+                insertSemicolons: () =>
+                    runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.insertSemicolons),
             },
         });
     }, [
@@ -4315,9 +4495,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab || !activeConnectionId) return;
 
-            const sourceType = currentTab.columnMetadata?.find(
-                (c) => c.name === fk.column_name,
-            )?.data_type;
+            const sourceType = getForeignKeySourceType(currentTab, fk);
 
             setActiveFkQuery({
                 fk,
@@ -4333,9 +4511,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab || !activeConnectionId) return;
 
-            const sourceType = currentTab.columnMetadata?.find(
-                (c) => c.name === fk.column_name,
-            )?.data_type;
+            const sourceType = getForeignKeySourceType(currentTab, fk);
             const filterClause = buildForeignKeyFilterClause(
                 fk,
                 value,
@@ -4343,11 +4519,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 sourceType,
             );
 
-            // In the flat multi-database layout (MySQL) the source tab's
-            // database is its schema: keep it, or the new tab would fall back
-            // to the first selected database (#1674).
+            // In the flat multi-database layout (MySQL) the source is the
+            // database the shown result ran in: keep it, or the new tab would
+            // fall back to the first selected database (#1674).
             const sourceSchema = isMultiDb
-                ? resolveTabQuerySchema(currentTab, isMultiDb, selectedDatabases, activeSchema)
+                ? (lastRunSchemaRef.current[currentTab.id] ??
+                  resolveTabQuerySchema(currentTab, isMultiDb, selectedDatabases, activeSchema))
                 : currentTab.schema;
             const targetSchema =
                 activeCapabilities?.schemas || isMultiDb
@@ -4438,7 +4615,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 sourceType,
             );
             handleToolbarUpdate(
-                combineFilterClauses(currentTab.filterClause, added),
+                combineFilterClauses(
+                    currentTab.filterClause,
+                    added,
+                    activeCapabilities ?? activeDriver ?? null,
+                ),
                 currentTab.sortClause || '',
                 currentTab.limitClause,
                 undefined,
@@ -4668,54 +4849,95 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Functional update: rapid successive calls (e.g. a multi-cell paste)
             // must each see the previous call's result, not a stale snapshot.
             updateTab(tabId, (currentTab) => {
-                const pkObj = pkVal as Record<string, unknown>;
-                const pkKey = serializePkKey(pkObj);
-                const currentPending = currentTab.pendingChanges || {};
-                const rowEntry = currentPending[pkKey] || {
-                    pkOriginalValue: pkVal,
-                    changes: {},
-                };
-
                 const beforeOriginals = currentTab.pendingOriginalValues;
                 let nextOriginals = beforeOriginals;
-
-                // Computed properties preserve column names such as __proto__.
-                const newChanges = {...rowEntry.changes, [colName]: value};
-                if (value === undefined) {
-                    delete newChanges[colName];
-                    nextOriginals = releasePendingOriginalValue(nextOriginals, pkKey, colName);
-                } else {
-                    // Capture original column value when staging so refreshes or
-                    // Skip resolution cannot overwrite the expected value later.
-                    const keyCols = resolveRowIdentity(
-                        currentTab.pkColumns,
-                        currentTab.columnMetadata,
-                        currentTab.result?.columns,
-                    )?.columns;
-                    nextOriginals = capturePendingOriginalValue(nextOriginals, {
-                        rowKey: pkKey,
-                        pkVal: pkObj,
-                        colName,
-                        result: currentTab.result,
-                        keyColumns: keyCols,
-                    });
-                }
-
-                const newPending = {...currentPending};
-
-                // If no changes left for this row, remove the row entry
-                if (Object.keys(newChanges).length === 0) {
-                    delete newPending[pkKey];
-                    nextOriginals = releasePendingOriginalValue(nextOriginals, pkKey);
-                } else {
-                    newPending[pkKey] = {
-                        ...rowEntry,
-                        changes: newChanges,
+                // One private copy for the whole edit: each row it stages (the
+                // siblings of a 1:N join can be many) changes it in place.
+                const next: NonNullable<Tab['pendingChanges']> = {
+                    ...currentTab.pendingChanges,
+                };
+                const stage = (identity: unknown) => {
+                    const pkKey = serializePkKey(identity as Record<string, unknown>);
+                    const rowEntry = next[pkKey] || {
+                        pkOriginalValue: identity,
+                        changes: {},
                     };
+
+                    // Computed properties preserve column names such as __proto__.
+                    const newChanges = {...rowEntry.changes, [colName]: value};
+                    if (value === undefined) delete newChanges[colName];
+
+                    // If no changes left for this row, remove the row entry
+                    if (Object.keys(newChanges).length === 0) {
+                        delete next[pkKey];
+                    } else {
+                        next[pkKey] = {
+                            ...rowEntry,
+                            changes: newChanges,
+                        };
+                    }
+                };
+
+                stage(pkVal);
+
+                // A 1:N join shows the same table row on several result rows:
+                // stage the edit on every copy, so they all show the pending
+                // value and a single UPDATE covers them.
+                const joinState = joinEditRef.current;
+                if (
+                    joinState &&
+                    currentTab.result &&
+                    joinState.sources === currentTab.result.column_sources
+                ) {
+                    const pkObj = pkVal as Record<string, unknown>;
+                    const siblings = findSiblingRowIdentities(
+                        joinState.model,
+                        currentTab.result.rows,
+                        pkObj,
+                        colName,
+                    );
+                    siblings.forEach(stage);
+                    nextOriginals =
+                        value === undefined
+                            ? keepPendingOriginalValues(nextOriginals, next)
+                            : capturePendingOriginalValueCopies(nextOriginals, {
+                                  rowKeys: [pkObj, ...siblings].map(serializePkKey),
+                                  pkVal: pkObj,
+                                  colName,
+                                  // By grid label: the driver's names can repeat.
+                                  result: {
+                                      columns: joinState.model.gridColumns,
+                                      rows: currentTab.result.rows,
+                                  },
+                                  keyColumns: joinState.model.pkLabels,
+                              });
+                } else {
+                    const pkObj = pkVal as Record<string, unknown>;
+                    const pkKey = serializePkKey(pkObj);
+                    if (value === undefined) {
+                        nextOriginals = releasePendingOriginalValue(nextOriginals, pkKey, colName);
+                    } else {
+                        // Capture original column value when staging so refreshes or
+                        // Skip resolution cannot overwrite the expected value later.
+                        const keyCols = resolveRowIdentity(
+                            currentTab.pkColumns,
+                            currentTab.columnMetadata,
+                            currentTab.result?.columns,
+                        )?.columns;
+                        nextOriginals = capturePendingOriginalValue(nextOriginals, {
+                            rowKey: pkKey,
+                            pkVal: pkObj,
+                            colName,
+                            result: currentTab.result,
+                            keyColumns: keyCols,
+                        });
+                    }
+                    if (!next[pkKey]) {
+                        nextOriginals = releasePendingOriginalValue(nextOriginals, pkKey);
+                    }
                 }
 
-                const nextPendingChanges =
-                    Object.keys(newPending).length === 0 ? undefined : newPending;
+                const nextPendingChanges = Object.keys(next).length === 0 ? undefined : next;
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4841,7 +5063,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 // Existing row - add to pending deletions
                 if (activeTab.result && rowIdentity && rowIdentity.columns.length > 0) {
                     const pkCols = rowIdentity.columns;
-                    const pkIndices = pkCols.map((c) => activeTab.result!.columns.indexOf(c));
+                    const pkIndices = pkCols.map((c) => (gridColumnNames ?? []).indexOf(c));
                     if (pkIndices.every((i) => i !== -1)) {
                         const row = activeTab.result.rows[rowIndex];
                         if (row) {
@@ -4891,7 +5113,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             gridHistory: nextGridHistory,
             selectedRows: [],
         });
-    }, [activeTab, updateActiveTab, rowIdentity]);
+    }, [activeTab, updateActiveTab, rowIdentity, gridColumnNames]);
 
     const handlePendingInsertionChange = useCallback(
         (tempId: string, colName: string, value: unknown) => {
@@ -5309,13 +5531,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     ]);
 
     const handleSubmitChanges = useCallback(async () => {
-        if (!activeTab || !activeTab.activeTable || !activeConnectionId) return;
+        if (!activeTab || (!activeTab.activeTable && !joinEdit) || !activeConnectionId) return;
         // Grid edits would commit outside the tab's transaction: even ones
         // restored by Undo stay staged until the tab is back in auto-commit.
         if (gridEditsOutsideTransaction) return;
 
-        const {pendingChanges, pendingDeletions, pendingInsertions, activeTable, selectedRows} =
-            activeTab;
+        const {pendingChanges, pendingDeletions, pendingInsertions, selectedRows} = activeTab;
+        // A join result has no table of its own: its edits are UPDATEs on the
+        // tables its columns come from, and it has no insertions or deletions.
+        const activeTable = activeTab.activeTable ?? '';
 
         // A row identity is required for updates/deletions but not for
         // insertions-only. Keyless tables fall back to all-columns identity.
@@ -5331,7 +5555,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const selectedPkSet = new Set<string>();
 
         if (hasSelection && activeTab.result && hasPkColumns && pkColumns) {
-            const pkIndices = pkColumns.map((c) => activeTab.result!.columns.indexOf(c));
+            const pkIndices = pkColumns.map((c) => (gridColumnNames ?? []).indexOf(c));
             if (pkIndices.every((i) => i !== -1)) {
                 selectedRows.forEach((rowIndex) => {
                     const row = activeTab.result!.rows[rowIndex];
@@ -5356,8 +5580,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         if (hasPkColumns && pkColumns && pendingChanges) {
             const loadedRowByKey = new Map<string, unknown[]>();
+            const resultColumns = gridColumnNames ?? [];
             if (activeTab.result) {
-                const pkIndices = pkColumns.map((c) => activeTab.result!.columns.indexOf(c));
+                const pkIndices = pkColumns.map((c) => resultColumns.indexOf(c));
                 if (pkIndices.every((i) => i !== -1)) {
                     for (const row of activeTab.result.rows) {
                         const key = serializePkKey(buildPkMap(pkColumns, row, pkIndices));
@@ -5382,11 +5607,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const originalValues = cachedOriginals
                     ? cachedOriginals
                     : loadedRow && activeTab.result
-                      ? buildRowOriginalValues(
-                            activeTab.result.columns,
-                            loadedRow,
-                            Object.keys(changes),
-                        )
+                      ? buildRowOriginalValues(resultColumns, loadedRow, Object.keys(changes))
                       : {};
                 pendingRowUpdates.push({
                     rowKey,
@@ -5493,6 +5714,31 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         updateActiveTab({isLoading: true});
 
         try {
+            const joinEdits: JoinStagedEdit[] = joinEdit
+                ? pendingRowUpdates.flatMap(({pkVal, changes, originalValues}) =>
+                      Object.entries(changes).map(([colName, newVal]) => ({
+                          pkVal,
+                          colName,
+                          newVal,
+                          originalValue: originalValues[colName],
+                      })),
+                  )
+                : [];
+            // A join result shows rows of several tables: they are saved table by
+            // table, and the copies of a row that a 1:N join repeats once. Planned
+            // before anything is written, because it throws on contradicting edits.
+            const tableSaves: TableRowSaves[] = joinEdit
+                ? planJoinTableSaves(joinEdit, joinEdits)
+                : pendingRowUpdates.length > 0
+                  ? [
+                        {
+                            table: activeTable,
+                            columnsMeta: activeTab.columnMetadata,
+                            rows: pendingRowUpdates,
+                        },
+                    ]
+                  : [];
+
             const promises = [];
 
             // Deletions
@@ -5569,10 +5815,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             await Promise.all(promises);
 
             const inspectServerRow = async (
+                table: string,
                 pkVal: Record<string, unknown>,
             ): Promise<InspectedServerRow | null> => {
                 const sql = buildSelectRowByPkSql(
-                    activeTable,
+                    table,
                     pkVal,
                     activeCapabilities ?? activeDriver ?? undefined,
                     dataChangeScope.schema,
@@ -5596,39 +5843,75 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }
             };
 
-            const batchResult =
-                pendingRowUpdates.length > 0
-                    ? await saveGridEditsWithConflictHandling({
-                          rows: pendingRowUpdates,
-                          isKeyless,
-                          capabilities: activeCapabilities,
-                          columnsMeta: activeTab.columnMetadata,
-                          runUpdate: (step) =>
-                              client.call('update_record', {
-                                  connectionId: activeConnectionId,
-                                  table: activeTable,
-                                  pkMap: step.pkMap,
-                                  colName: step.colName,
-                                  newVal: step.newVal,
-                                  ...(step.expectedValues
-                                      ? {expectedValues: step.expectedValues}
-                                      : {}),
-                                  ...dataChangeScope,
-                              }),
-                          inspectRow: inspectServerRow,
-                      })
-                    : {savedRowKeys: [], conflicts: [], errors: []};
+            const batchResult: SaveGridEditsBatchResult = {
+                savedRowKeys: [],
+                conflicts: [],
+                errors: [],
+            };
+            for (const {table, columnsMeta, rows} of tableSaves) {
+                const saved = await saveGridEditsWithConflictHandling({
+                    rows,
+                    isKeyless,
+                    capabilities: activeCapabilities,
+                    columnsMeta,
+                    runUpdate: (step) =>
+                        client.call('update_record', {
+                            connectionId: activeConnectionId,
+                            table,
+                            pkMap: step.pkMap,
+                            colName: step.colName,
+                            newVal: step.newVal,
+                            ...(step.expectedValues ? {expectedValues: step.expectedValues} : {}),
+                            ...dataChangeScope,
+                        }),
+                    inspectRow: (pkVal) => inspectServerRow(table, pkVal),
+                });
+                batchResult.savedRowKeys.push(...saved.savedRowKeys);
+                batchResult.conflicts.push(
+                    ...(joinEdit
+                        ? saved.conflicts.map((conflict) => ({...conflict, table}))
+                        : saved.conflicts),
+                );
+                batchResult.errors.push(...saved.errors);
+            }
+
+            // A join save drops what its model can't write (a table whose
+            // structure could not be read again, a row with no key): that
+            // stays pending instead of vanishing with the refresh.
+            const hasKeptEdits =
+                !!joinEdit && joinEdits.some((edit) => !resolveJoinChange(joinEdit, edit));
 
             // Remove processed changes from state; keep conflicting or errored rows pending
-            const newPendingChanges = {...(pendingChanges || {})};
+            let newPendingChanges = {...(pendingChanges || {})};
             const newPendingDeletions = {...(pendingDeletions || {})};
             const newPendingInsertions = {...(pendingInsertions || {})};
             let nextOriginals = tabOriginals;
 
-            batchResult.savedRowKeys.forEach((rowKey) => {
-                delete newPendingChanges[rowKey];
-                nextOriginals = releasePendingOriginalValue(nextOriginals, rowKey);
-            });
+            if (joinEdit) {
+                // Per saved cell, on every result row that shows its table row
+                // (also the ones outside the selection); what is still waiting,
+                // in the same rows too, stays, with the values it was loaded with.
+                const savedKeys = new Set(batchResult.savedRowKeys);
+                newPendingChanges = removeJoinCellCopies(
+                    joinEdit,
+                    newPendingChanges,
+                    getJoinRowCells(
+                        tableSaves
+                            .flatMap(({rows}) => rows)
+                            .filter(({rowKey}) => savedKeys.has(rowKey)),
+                    ),
+                );
+                const usedOriginals = {...nextOriginals};
+                for (const {rowKey, originalValues} of pendingRowUpdates) {
+                    usedOriginals[rowKey] = {...originalValues, ...usedOriginals[rowKey]};
+                }
+                nextOriginals = keepPendingOriginalValues(usedOriginals, newPendingChanges);
+            } else {
+                batchResult.savedRowKeys.forEach((rowKey) => {
+                    delete newPendingChanges[rowKey];
+                    nextOriginals = releasePendingOriginalValue(nextOriginals, rowKey);
+                });
+            }
             deletions.forEach((d) => {
                 const key = serializePkKey(d as Record<string, unknown>);
                 delete newPendingDeletions[key];
@@ -5652,22 +5935,28 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const remainingInsertions =
                 Object.keys(newPendingInsertions).length > 0 ? newPendingInsertions : undefined;
 
+            // One alert: a second one would replace the first.
+            const notices: string[] = [];
             if (batchResult.errors.length > 0) {
-                showAlert(
+                notices.push(
                     t('dataGrid.updateFailed') +
                         batchResult.errors.map((err) => err.message).join('; '),
-                    {
-                        title: t('common.error'),
-                        kind: 'error',
-                    },
                 );
+            }
+            if (hasKeptEdits) notices.push(t('editor.joinEditsKept'));
+            if (notices.length > 0) {
+                showAlert(notices.join('\n'), {
+                    title: t('common.error'),
+                    kind: batchResult.errors.length > 0 ? 'error' : 'warning',
+                });
             }
 
             if (batchResult.conflicts.length > 0) {
-                const remainingOriginals = mergeConflictOriginals(
-                    nextOriginals,
-                    batchResult.conflicts,
-                );
+                // A join's conflicts name table rows, not grid rows, and its
+                // originals are already complete.
+                const remainingOriginals = joinEdit
+                    ? nextOriginals
+                    : mergeConflictOriginals(nextOriginals, batchResult.conflicts);
                 updateTab(activeTab.id, {
                     isLoading: false,
                     pendingChanges: remainingChanges,
@@ -5684,6 +5973,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     schema: dataChangeScope.schema,
                     database: dataChangeScope.database,
                     isKeyless,
+                    joinModel: joinEdit ?? undefined,
                     savedCount:
                         batchResult.savedRowKeys.length + deletions.length + insertions.length,
                     conflicts: batchResult.conflicts,
@@ -5711,10 +6001,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         } catch (e) {
             console.error('Batch update failed', e);
             updateActiveTab({isLoading: false});
-            showAlert(t('dataGrid.updateFailed') + String(e), {
-                title: t('common.error'),
-                kind: 'error',
-            });
+            showAlert(
+                e instanceof JoinUpdateConflictError
+                    ? t('editor.joinEditsConflict', {table: e.table, column: e.column})
+                    : t('dataGrid.updateFailed') + String(e),
+                {
+                    title: t('common.error'),
+                    kind: 'error',
+                },
+            );
         }
     }, [
         client,
@@ -5730,6 +6025,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeCapabilities,
         showAlert,
         rowIdentity,
+        joinEdit,
+        gridColumnNames,
         guardProductionWrite,
         updateTab,
         activeDriver,
@@ -5760,10 +6057,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     };
                 }
                 let nextOriginals = targetTab.pendingOriginalValues;
-                const nextPending = {...(targetTab.pendingChanges || {})};
-                for (const key of clearedRowKeys) {
-                    delete nextPending[key];
-                    nextOriginals = releasePendingOriginalValue(nextOriginals, key);
+                let nextPending = {...(targetTab.pendingChanges || {})};
+                if (state.joinModel) {
+                    // A conflict is a table row: clear it on every result row.
+                    nextPending = removeJoinCellCopies(
+                        state.joinModel,
+                        nextPending,
+                        getJoinRowCells(
+                            state.conflicts
+                                .filter(({rowKey}) => clearedRowKeys.has(rowKey))
+                                .map(({rowKey, allChanges}) => ({rowKey, changes: allChanges})),
+                        ),
+                    );
+                    nextOriginals = keepPendingOriginalValues(nextOriginals, nextPending);
+                } else {
+                    for (const key of clearedRowKeys) {
+                        delete nextPending[key];
+                        nextOriginals = releasePendingOriginalValue(nextOriginals, key);
+                    }
                 }
                 const remainingChanges =
                     Object.keys(nextPending).length > 0 ? nextPending : undefined;
@@ -5793,7 +6104,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         for (const step of steps) {
                             const affected = await client.call('update_record', {
                                 connectionId: state.connectionId,
-                                table: state.tableName,
+                                table: conflict.table ?? state.tableName,
                                 pkMap: step.pkMap,
                                 colName: step.colName,
                                 newVal: step.newVal,
@@ -6105,7 +6416,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         // For existing rows, also collect their PK values
         if (result && pkColumns && pkColumns.length > 0) {
-            const pkIndices = pkColumns.map((c) => result.columns.indexOf(c));
+            const pkIndices = pkColumns.map((c) => (gridColumnNames ?? result.columns).indexOf(c));
             if (pkIndices.every((i) => i !== -1)) {
                 selectedRows.forEach((rowIndex) => {
                     const row = result.rows[rowIndex];
@@ -6121,12 +6432,37 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const newPendingInsertions = {...(pendingInsertions || {})};
         let nextOriginals = beforeOriginals;
 
+        // A join stages an edit on every result row that shows its table row:
+        // rolling it back on one has to roll it back on all of them.
+        const rolledBackCells = joinEdit
+            ? joinWriteCells(
+                  joinEdit,
+                  [...selectedPkSet].flatMap((pk) => {
+                      const entry = newPendingChanges[pk];
+                      return entry
+                          ? Object.entries(entry.changes).map(([colName, newVal]) => ({
+                                pkVal: entry.pkOriginalValue as Record<string, unknown>,
+                                colName,
+                                newVal,
+                            }))
+                          : [];
+                  }),
+              )
+            : null;
+
         // Rollback changes and deletions (for existing rows)
         selectedPkSet.forEach((pk) => {
             delete newPendingChanges[pk];
             delete newPendingDeletions[pk];
             nextOriginals = releasePendingOriginalValue(nextOriginals, pk);
         });
+        const rolledBackPending =
+            joinEdit && rolledBackCells
+                ? removeJoinCellCopies(joinEdit, newPendingChanges, rolledBackCells)
+                : newPendingChanges;
+        if (joinEdit) {
+            nextOriginals = keepPendingOriginalValues(nextOriginals, rolledBackPending);
+        }
 
         // Rollback insertions (for new rows)
         // Insertion rows are displayed AFTER existing rows, so their displayIndex = existingRowCount + insertionIndex
@@ -6141,7 +6477,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         }
 
         const nextPendingChanges =
-            Object.keys(newPendingChanges).length > 0 ? newPendingChanges : undefined;
+            Object.keys(rolledBackPending).length > 0 ? rolledBackPending : undefined;
         const nextPendingDeletions =
             Object.keys(newPendingDeletions).length > 0 ? newPendingDeletions : undefined;
         const nextPendingInsertions =
@@ -6174,7 +6510,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingOriginalValues: nextOriginals,
             gridHistory: nextGridHistory,
         });
-    }, [activeTab, updateActiveTab, applyToAll, rowIdentity]);
+    }, [activeTab, updateActiveTab, applyToAll, rowIdentity, gridColumnNames, joinEdit]);
 
     const applyPendingLocation = useCallback(
         (
@@ -6352,6 +6688,57 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         enabled: !isNotebookTab && !isUsersTab && !isSessionsTab,
     });
 
+    const sqlFormatMetadata = useMemo<SqlFormatMetadataOptions | undefined>(() => {
+        if (
+            !activeConnectionId ||
+            isNotebookTab ||
+            isUsersTab ||
+            isSessionsTab ||
+            isPluginWorkspaceTab
+        ) {
+            return undefined;
+        }
+        const schema = activeTabQuerySchema ?? null;
+        const isNestedMultiDb = isSchemaBasedMultiDb(activeCapabilities, selectedDatabases);
+        const database = isNestedMultiDb
+            ? (activeTab?.database ?? activeDatabaseName ?? selectedDatabases[0] ?? null)
+            : null;
+        return {
+            contextKey: JSON.stringify([activeConnectionId, database, schema]),
+            capabilities: activeCapabilities,
+            resolveRelation: async ({name, schema: explicitSchema}) => {
+                const cols = await getTableColumns(
+                    client,
+                    activeConnectionId,
+                    name,
+                    explicitSchema ?? schema,
+                    database,
+                    0,
+                );
+                const invisible = cols.filter((c) => c.isInvisible).map((c) => c.label);
+                return cols.length > 0
+                    ? {
+                          status: 'found',
+                          columns: cols.map((c) => c.label),
+                          ...(invisible.length > 0 ? {invisible} : {}),
+                      }
+                    : {status: 'unknown'};
+            },
+        };
+    }, [
+        activeCapabilities,
+        activeConnectionId,
+        activeDatabaseName,
+        activeTab?.database,
+        activeTabQuerySchema,
+        client,
+        isNotebookTab,
+        isPluginWorkspaceTab,
+        isSessionsTab,
+        isUsersTab,
+        selectedDatabases,
+    ]);
+
     const inlineCompletion = useMemo(() => {
         if (
             !settings.aiEnabled ||
@@ -6424,11 +6811,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     }
                     return;
                 }
+                if (intent.requestId) {
+                    const step = editorRequestStep(intent.requestId, tabsLoaded);
+                    if (step === 'wait') return;
+                    if (step === 'drop') {
+                        navigate(location.pathname, {replace: true, state: {}});
+                        return;
+                    }
+                    takeEditorRequest(intent.requestId);
+                }
                 processingRef.current = intent.key;
 
                 executeEditorNavigationIntent(intent);
 
                 navigate(location.pathname, {replace: true, state: {}});
+                // Confirming lets the next request switch connection, which would
+                // hold back a run that has not been started yet.
+                const {requestId} = intent;
+                const runs = Object.values(pendingExecutionsRef.current);
+                if (requestId && !runs.some((run) => run.requestId === requestId)) {
+                    confirmEditorRequest(requestId);
+                }
                 setTimeout(() => {
                     processingRef.current = null;
                 }, 500);
@@ -6441,6 +6844,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         updateTab,
         navigate,
         executeEditorNavigationIntent,
+        tabsLoaded,
         t,
     ]);
 
@@ -6449,9 +6853,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         Object.keys(pendingExecutionsRef.current).forEach((tabId) => {
             const tab = tabs.find((t) => t.id === tabId);
             if (tab) {
-                const {sql, page} = pendingExecutionsRef.current[tabId];
-                runAutoQuery(sql, page, tabId);
+                const {sql, page, readOnly, requestId} = pendingExecutionsRef.current[tabId];
+                runAutoQuery(sql, page, tabId, readOnly);
                 delete pendingExecutionsRef.current[tabId];
+                if (requestId) confirmEditorRequest(requestId);
             }
         });
     }, [tabs, runAutoQuery]);
@@ -7078,10 +7483,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             </>
                                         )}
                                     </span>
-                                    {tab.type === 'console' && isMultiDb && (
-                                        <span className="text-muted shrink-0">
-                                            ({resolveFlatMultiDbTabDatabase(tab, selectedDatabases)}
-                                            )
+                                    {consoleTarget(tab) && (
+                                        <span className="text-muted truncate max-w-[65%] shrink-0">
+                                            ({consoleTarget(tab)})
                                         </span>
                                     )}
                                     {tabTransactions.has(tab.id) && (
@@ -7332,24 +7736,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         </button>
                     )}
 
-                    {/* Format SQL Button */}
+                    {/* Format SQL, with the SQL actions in its menu */}
                     {!isTableTab && (
-                        <button
-                            onClick={() => {
+                        <FormatSqlSplitButton
+                            disabled={!activeTab?.query?.trim()}
+                            formatShortcut={isMac ? 'Shift+⌥+F' : 'Shift+Alt+F'}
+                            onFormat={() => {
                                 const editor = editorsRef.current[activeTab.id];
                                 if (editor) {
                                     editor.getAction('tabularis.formatSql')?.run();
                                 }
                             }}
-                            disabled={!activeTab?.query?.trim()}
-                            className="flex items-center gap-2 px-2 @[640px]:px-3 py-1.5 bg-surface-secondary hover:bg-surface text-primary rounded text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed border border-strong shrink-0"
-                            title={`${t('editor.formatSql')} (${isMac ? 'Shift+⌥+F' : 'Shift+Alt+F'})`}
-                        >
-                            <WrapText size={16} />
-                            <span className="hidden @[640px]:inline whitespace-nowrap">
-                                {t('editor.formatSql')}
-                            </span>
-                        </button>
+                            onExpandWildcards={() =>
+                                runSqlEditorAction(
+                                    editorsRef.current[activeTab.id],
+                                    SQL_EDITOR_ACTIONS.expandWildcards,
+                                )
+                            }
+                            onInsertSemicolons={() =>
+                                runSqlEditorAction(
+                                    editorsRef.current[activeTab.id],
+                                    SQL_EDITOR_ACTIONS.insertSemicolons,
+                                )
+                            }
+                        />
                     )}
 
                     {activeTab.type === 'console' && (
@@ -7776,6 +8186,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 bookmarks={tab.type === 'console'}
                                 cursorStatus
                                 diagnostics={isActive ? sqlDiagnostics : undefined}
+                                smells={isActive}
+                                formatMetadata={isActive ? sqlFormatMetadata : undefined}
                                 inlineCompletion={isActive ? inlineCompletion : undefined}
                                 onChange={(val) => {
                                     // Debounced Monaco edits can arrive after this tab becomes
@@ -8422,7 +8834,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 {t('editor.transaction.gridReadOnly')}
                                             </span>
                                         )}
-                                        {!showNonGridResult &&
+                                        {showRowTools &&
                                             !driverReadonly &&
                                             !gridEditsOutsideTransaction && (
                                                 <div className="flex items-center gap-1">
@@ -8449,11 +8861,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 </div>
                                             )}
 
-                                        {!showNonGridResult && (
+                                        {showRowTools && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
-                                        {!showNonGridResult && (
+                                        {showRowTools && (
                                             <div className="flex items-center gap-1 text-secondary">
                                                 <Copy size={13} className="shrink-0" />
                                                 <Select
@@ -8512,7 +8924,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         )}
 
                                         {/* Separator */}
-                                        {!showNonGridResult && showPendingChangesBar && (
+                                        {showRowTools && showPendingChangesBar && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
@@ -8661,15 +9073,33 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 data={activeTab.result?.rows || []}
                                                 tableName={activeTab.activeTable}
                                                 columnLocks={joinColumnLocks}
+                                                joinEdit={joinEditBinding ?? undefined}
                                                 pkColumns={rowIdentity?.columns ?? null}
                                                 isKeyless={rowIdentity?.isKeyless}
                                                 autoIncrementColumns={
-                                                    activeTab.autoIncrementColumns
+                                                    joinEdit
+                                                        ? NO_COLUMNS
+                                                        : activeTab.autoIncrementColumns
                                                 }
-                                                defaultValueColumns={activeTab.defaultValueColumns}
-                                                nullableColumns={activeTab.nullableColumns}
-                                                columnMetadata={activeTab.columnMetadata}
-                                                foreignKeys={activeTab.foreignKeys}
+                                                defaultValueColumns={
+                                                    joinEdit
+                                                        ? NO_COLUMNS
+                                                        : activeTab.defaultValueColumns
+                                                }
+                                                nullableColumns={
+                                                    joinEdit
+                                                        ? joinEditNullableColumns
+                                                        : activeTab.nullableColumns
+                                                }
+                                                columnMetadata={
+                                                    joinEdit
+                                                        ? joinEdit.columnMetadata
+                                                        : activeTab.columnMetadata
+                                                }
+                                                foreignKeys={
+                                                    joinEdit ? undefined : activeTab.foreignKeys
+                                                }
+                                                columnForeignKeys={columnForeignKeys}
                                                 onForeignKeyNavigate={handleForeignKeyNavigate}
                                                 onForeignKeyShowPanel={handleForeignKeyShowPanel}
                                                 onForeignKeyHidePanel={() => setActiveFkQuery(null)}
@@ -8693,15 +9123,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 pendingInsertions={activeTab.pendingInsertions}
                                                 onPendingChange={handlePendingChange}
                                                 onPendingInsertionChange={
-                                                    handlePendingInsertionChange
+                                                    joinEdit
+                                                        ? undefined
+                                                        : handlePendingInsertionChange
                                                 }
-                                                onDiscardInsertion={handleDiscardInsertion}
-                                                onRevertDeletion={handleRevertDeletion}
-                                                onMarkForDeletion={handleMarkForDeletion}
+                                                onDiscardInsertion={
+                                                    joinEdit ? undefined : handleDiscardInsertion
+                                                }
+                                                onRevertDeletion={
+                                                    joinEdit ? undefined : handleRevertDeletion
+                                                }
+                                                onMarkForDeletion={
+                                                    joinEdit ? undefined : handleMarkForDeletion
+                                                }
                                                 onMarkMultipleForDeletion={
-                                                    handleMarkMultipleForDeletion
+                                                    joinEdit
+                                                        ? undefined
+                                                        : handleMarkMultipleForDeletion
                                                 }
-                                                onDuplicateRow={handleDuplicateRow}
+                                                onDuplicateRow={
+                                                    joinEdit ? undefined : handleDuplicateRow
+                                                }
                                                 selectedRows={selectedRowIndices}
                                                 onSelectionChange={handleSelectionChange}
                                                 copyFormat={copyFormat}
@@ -8769,7 +9211,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             connectionId={activeConnectionId}
                                             driver={activeDriver}
                                             capabilities={activeCapabilities}
-                                            schema={activeTabQuerySchema}
+                                            schema={activeTabResultSchema}
                                             database={
                                                 activeTab?.database ??
                                                 activeDatabaseName ??

@@ -5,8 +5,10 @@ import {
     buildRowOriginalValues,
     buildSelectRowByPkSql,
     capturePendingOriginalValue,
+    capturePendingOriginalValueCopies,
     captureStagedOriginalValue,
     isOptimisticComparableValue,
+    keepPendingOriginalValues,
     mergeConflictOriginals,
     planOptimisticRowUpdates,
     releasePendingOriginalValue,
@@ -475,6 +477,43 @@ describe('gridConflicts', () => {
             expect(originals).toEqual({[rowKey]: {email: 'alice@example.com'}});
             originals = releasePendingOriginalValue(originals, rowKey, 'email');
             expect(originals).toBeUndefined();
+        });
+    });
+
+    describe('capturePendingOriginalValueCopies and keepPendingOriginalValues', () => {
+        const result = {
+            columns: ['id', 'name'],
+            rows: [[1, 'Annie']],
+        };
+        const capture = (current?: Record<string, Record<string, unknown>>) =>
+            capturePendingOriginalValueCopies(current, {
+                rowKeys: ['{"id":1}', 'copy'],
+                pkVal: {id: 1},
+                colName: 'name',
+                result,
+                keyColumns: ['id'],
+            });
+
+        it('gives every copy the loaded value', () => {
+            expect(capture()).toEqual({'{"id":1}': {name: 'Annie'}, copy: {name: 'Annie'}});
+        });
+
+        it('prefers the value captured on another copy before a refresh', () => {
+            const current = {copy: {name: 'Ann', total: 1}};
+            expect(capture(current)).toEqual({
+                '{"id":1}': {name: 'Ann'},
+                copy: {name: 'Ann', total: 1},
+            });
+            expect(current).toEqual({copy: {name: 'Ann', total: 1}});
+        });
+
+        it('keeps only the values of cells that are still pending', () => {
+            const current = {a: {name: 'Ann', total: 1}, b: {name: 'Bob'}};
+            expect(keepPendingOriginalValues(current, {a: {changes: {name: 'Anna'}}})).toEqual({
+                a: {name: 'Ann'},
+            });
+            expect(keepPendingOriginalValues(current, {})).toBeUndefined();
+            expect(keepPendingOriginalValues(undefined, {})).toBeUndefined();
         });
     });
 

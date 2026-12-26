@@ -150,4 +150,18 @@ describe('openEditor', () => {
             state: request,
         });
     });
+
+    it('carries the id of an editor request to the intent', () => {
+        const request = {
+            kind: 'console',
+            initialQuery: 'SELECT 1',
+            requestId: 'r1',
+            readOnlyRun: true,
+        };
+        expect(parseEditorNavigationIntent(request, 'Console')?.execution.readOnlyRun).toBe(true);
+        expect(parseEditorNavigationIntent(request, 'Console')?.requestId).toBe('r1');
+        expect(
+            parseEditorNavigationIntent({...request, requestId: 1}, 'Console'),
+        ).not.toHaveProperty('requestId');
+    });
 });

@@ -4423,3 +4423,66 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
         .collect();
     assert_eq!(profile_ids, vec!["prof-a"]);
 }
+
+#[test]
+fn updating_credential_profile_username_evicts_dependent_auto_iam_tokens() {
+    let (_temp, runtime, state) = fixture();
+    let profile = create_credential_profile(
+        &runtime,
+        &state,
+        "RDS Shared".to_string(),
+        "iam-user-a".to_string(),
+        "unused".to_string(),
+    )
+    .unwrap();
+
+    let saved = save_connection(
+        &runtime,
+        &state,
+        "RDS MySQL".to_string(),
+        ConnectionParams {
+            driver: "mysql".to_string(),
+            host: Some("mydb.rds.amazonaws.com".to_string()),
+            port: Some(3306),
+            database: DatabaseSelection::Single("app".to_string()),
+            credential_profile_id: Some(profile.id.clone()),
+            use_iam_auth: Some(true),
+            iam_auto_generate_token: Some(true),
+            iam_aws_region: Some("eu-central-1".to_string()),
+            ..Default::default()
+        },
+        HashMap::new(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    let cache = crate::rds_iam_auth::global_cache();
+    cache.set(None, &saved.id, "tok-user-a".to_string());
+
+    // Renaming the profile without changing the username preserves the cached IAM token.
+    let affected = update_credential_profile(
+        &runtime,
+        &state,
+        profile.id.clone(),
+        "RDS Shared Renamed".to_string(),
+        "iam-user-a".to_string(),
+        None,
+    )
+    .unwrap();
+    assert!(affected.is_empty());
+    assert_eq!(cache.get(None, &saved.id).as_deref(), Some("tok-user-a"));
+
+    // Changing the username evicts the cached IAM token and reports the connection for pool close.
+    let affected = update_credential_profile(
+        &runtime,
+        &state,
+        profile.id.clone(),
+        "RDS Shared Renamed".to_string(),
+        "iam-user-b".to_string(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(affected, vec![(saved.id.clone(), "mysql".to_string())]);
+    assert_eq!(cache.get(None, &saved.id), None);
+}

@@ -1,5 +1,8 @@
 import type {TableColumn} from '@/types/editor';
 import type {ColumnSource} from '@/types/plugins';
+import {buildPkMap, serializePkKey} from './dataGrid';
+import {optionsFor, type DialectInput} from './sqlSplitter';
+import {maskSqlComments} from './sqlSplitter/comments';
 
 /**
  * Per-column editability of a result that spans several tables (a JOIN) or
@@ -121,6 +124,16 @@ export interface JoinEditInput {
     contextSchemas: readonly string[];
 }
 
+/**
+ * What the data grid needs to edit a join result: a per-cell check. The lock
+ * reasons go to the grid separately (`columnLocks`). Columns are addressed by
+ * grid label, because the grid reorders and hides columns by name.
+ */
+export interface JoinEditGridBinding {
+    /** True when the cell can't be edited. `rowIndex` indexes the result rows. */
+    isCellLocked: (rowIndex: number, columnLabel: string) => boolean;
+}
+
 const KEY_SEPARATOR = '\u0000';
 
 /**
@@ -154,10 +167,11 @@ export function uniqueColumnLabels(columns: readonly string[]): string[] {
 }
 
 // Comments, string literals and quoted names. MySQL reads a backslash in a
-// string as an escape and standard SQL doesn't, so there is one pattern for
-// each reading.
+// string (also a double-quoted one) as an escape and standard SQL doesn't, so
+// there is one pattern for each reading.
 const SQL_NOISE_RE = {
-    backslash: /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g,
+    backslash:
+        /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`(?:[^`]|``)*`/g,
     standard: /\/\*[\s\S]*?\*\/|--[^\n]*|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g,
 };
 
@@ -168,13 +182,14 @@ const SQL_NOISE_RE = {
  */
 export function stripSqlNoise(
     sql: string,
-    {blankQuotedNames = false, backslashEscapes = true} = {},
+    {blankQuotedNames = false, backslashEscapes = true, spacedDoubleQuotesAreStrings = false} = {},
 ): string {
     // One pass, so a quote inside a comment, or a dash pair inside a string
     // or a quoted name (`AS "a--"`), doesn't start the wrong token.
     const pattern = backslashEscapes ? SQL_NOISE_RE.backslash : SQL_NOISE_RE.standard;
     return sql.replace(pattern, (token) => {
         if (token.startsWith("'")) return "''";
+        if (spacedDoubleQuotesAreStrings && isSpacedDoubleQuoted(token)) return "''";
         if (token.startsWith('"') || token.startsWith('`')) {
             return blankQuotedNames ? ' ' : token;
         }
@@ -192,10 +207,21 @@ export function isSelectStatement(sql: string): boolean {
  * locks columns tries both, so `'C:\'` read the MySQL way can't hide a
  * keyword from a driver that reads it the standard way, or the reverse.
  */
-function noiseFreeReadings(sql: string, {blankQuotedNames = false} = {}): string[] {
+function noiseFreeReadings(
+    sql: string,
+    {blankQuotedNames = false, spacedDoubleQuotesAreStrings = false} = {},
+): string[] {
     return [true, false].map((backslashEscapes) =>
-        stripSqlNoise(sql, {blankQuotedNames, backslashEscapes}),
+        stripSqlNoise(sql, {blankQuotedNames, backslashEscapes, spacedDoubleQuotesAreStrings}),
     );
+}
+
+/**
+ * A double-quoted token with a space, comma or dot: in MySQL a string, so text
+ * like "FROM orders v" in it can't list a table.
+ */
+function isSpacedDoubleQuoted(token: string): boolean {
+    return token.startsWith('"') && /[\s,.]/.test(token);
 }
 
 /** UNION, INTERSECT or EXCEPT anywhere in the statement. */
@@ -249,6 +275,26 @@ function escapeRegExp(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** One identifier, bare or quoted with backticks, double quotes or brackets. */
+const IDENTIFIER = '(?:`(?:[^`]|``)+`|"(?:[^"]|"")+"|\\[[^\\][]+\\]|[\\w$]+)';
+
+/** `name` without its quotes, with doubled quote characters made single. */
+function unquoteIdentifier(name: string): string {
+    const quote = name[0];
+    if (quote === '`' || quote === '"') return name.slice(1, -1).replaceAll(quote + quote, quote);
+    return quote === '[' ? name.slice(1, -1) : name;
+}
+
+/**
+ * `table` after FROM, JOIN or a comma, with up to two qualifiers and ONLY, as a
+ * pattern. Its two groups are the qualifiers, outermost first.
+ */
+function tableReference(table: string): string {
+    const part = `(${IDENTIFIER})\\s*\\.\\s*`;
+    const qualifiers = `(?:${part})?(?:${part})?`;
+    return `(?:\\bFROM|\\bJOIN|,)\\s*(?:ONLY\\s+)?${qualifiers}[\`"\\[]?${escapeRegExp(table)}[\`"\\]]?(?![\\w$.\`"(\\]])`;
+}
+
 /**
  * How many times the statement lists `table` after FROM, JOIN or a comma,
  * with or without a schema or database qualifier (up to two parts, as in
@@ -257,15 +303,93 @@ function escapeRegExp(text: string): string {
  * self-join whose columns can't be told apart.
  */
 export function countTableReferences(sql: string, table: string): number {
-    const name = escapeRegExp(table);
-    const qualifier = `(?:[\`"\\[]?[\\w$]+[\`"\\]]?\\s*\\.\\s*){0,2}`;
+    const pattern = new RegExp(tableReference(table), 'gi');
+    return Math.max(
+        ...noiseFreeReadings(sql).map((stripped) => listings(stripped, pattern).length),
+    );
+}
+
+/** The matches of a `tableReference` pattern, less commas outside a FROM list. */
+function listings(code: string, pattern: RegExp): RegExpExecArray[] {
+    return [...code.matchAll(pattern)].filter(
+        (match) => !match[0].startsWith(',') || isInFromList(code, match.index),
+    );
+}
+
+/** Words that start a clause, so a FROM list ends before them. */
+const CLAUSE_START =
+    /^(?:SELECT|FROM|WHERE|GROUP|HAVING|ORDER|LIMIT|OFFSET|FETCH|WINDOW|QUALIFY|UNION|INTERSECT|EXCEPT|INTO|RETURNING|FOR|LOCK)$/i;
+
+/**
+ * True when the clause around `index`, not counting parenthesised parts, is
+ * FROM: a comma there separates tables, not columns or arguments.
+ */
+function isInFromList(code: string, index: number): boolean {
+    // Quoted names are single tokens; a backslash escapes a double quote, as in MySQL.
+    const tokens = code
+        .slice(0, index)
+        .match(/`(?:[^`]|``)*`|"(?:[^"\\]|\\.|"")*"|\[[^\]]*\]|[()]|[\w$]+/g);
+    let depth = 0;
+    for (const token of (tokens ?? []).reverse()) {
+        if (token === ')') depth++;
+        else if (token === '(') {
+            // The comma is inside a subquery or a function call that opens here.
+            if (depth === 0) return false;
+            depth--;
+        } else if (depth === 0 && CLAUSE_START.test(token)) return /^FROM$/i.test(token);
+    }
+    return false;
+}
+
+/** Words that can follow a listed table without being its alias. */
+const CLAUSE_WORD =
+    /^(?:ON|USING|WHERE|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|CROSS|NATURAL|STRAIGHT_JOIN|GROUP|ORDER|LIMIT|HAVING|WINDOW|FOR|LOCK|PARTITION|USE|IGNORE|FORCE|INTO|UNION|EXCEPT|INTERSECT)$/i;
+
+/**
+ * True when the statement lists `ref.table` under `ref.alias` (or under its own
+ * name, when that is the alias) and in `ref.schema`. MySQL reports a view column
+ * by its base table, under the view's alias, which this tells apart.
+ * `dialect` gives the comment rules.
+ */
+export function listsTableAs(
+    sql: string,
+    ref: {table: string; alias: string; schema?: string | null},
+    defaultSchema?: string | null,
+    dialect?: DialectInput,
+): boolean {
     const pattern = new RegExp(
-        `(?:\\bFROM|\\bJOIN|,)\\s*(?:ONLY\\s+)?${qualifier}[\`"\\[]?${name}[\`"\\]]?(?![\\w$.\`"(\\]])`,
+        `${tableReference(ref.table)}(?:\\s+(?:AS\\s+)?(${IDENTIFIER}))?`,
         'gi',
     );
-    return Math.max(
-        ...noiseFreeReadings(sql).map((stripped) => (stripped.match(pattern) ?? []).length),
+    // The dialect's own comments (MySQL `#`) are blanked in one more reading.
+    const readings = [sql, maskSqlComments(sql, optionsFor(dialect)).text].flatMap((text) =>
+        noiseFreeReadings(text, {spacedDoubleQuotesAreStrings: true}),
     );
+    // Every reading must list it, so no string or comment can fake a listing.
+    return readings.every((stripped) =>
+        listings(stripped, pattern).some(([, outer, inner, written]) => {
+            const schema = inner ?? outer;
+            return (
+                sameName(declaredName(written, ref.table), ref.alias) &&
+                isSameSchema(schema ? unquoteIdentifier(schema) : defaultSchema, ref.schema)
+            );
+        }),
+    );
+}
+
+/** The name a listed table goes by: its alias, or its own name without one. */
+function declaredName(written: string | undefined, table: string): string {
+    if (!written || CLAUSE_WORD.test(written)) return table;
+    return unquoteIdentifier(written);
+}
+
+function sameName(a: string, b: string): boolean {
+    return a.toLowerCase() === b.toLowerCase();
+}
+
+/** True unless both schemas are known and differ. */
+function isSameSchema(listed: string | null | undefined, reported: string | null | undefined) {
+    return !listed || !reported || sameName(listed, reported);
 }
 
 /** The distinct tables an editable column could come from, to fetch their structure. */
@@ -460,4 +584,218 @@ export function buildJoinEditModel(input: JoinEditInput): JoinEditModel | null {
         hasEditable: targets.size > 0,
         columnMetadata,
     };
+}
+
+/**
+ * True when the cell can't be edited in this row: its column is locked, or
+ * its table has no row here (a LEFT JOIN that found no match leaves the
+ * primary key NULL).
+ */
+export function isJoinCellLocked(
+    model: JoinEditModel,
+    row: readonly unknown[],
+    columnIndex: number,
+): boolean {
+    const state = model.columnStates[columnIndex];
+    if (!state?.editable) return true;
+    const target = model.targets.find((t) => t.id === state.targetId);
+    if (!target) return true;
+    return target.pkIndices.some((i) => row[i] === null || row[i] === undefined);
+}
+
+/**
+ * The other result rows that show the same row of the table `columnLabel`
+ * belongs to (a 1:N join repeats the parent row), as the grid's row identity.
+ * An edit staged on one of them is staged on all of them, so every copy shows
+ * the pending value and one UPDATE covers them.
+ */
+export function findSiblingRowIdentities(
+    model: JoinEditModel,
+    rows: readonly (readonly unknown[])[],
+    rowIdentity: Record<string, unknown>,
+    columnLabel: string,
+): Record<string, unknown>[] {
+    const columnIndex = model.gridColumns.indexOf(columnLabel);
+    const state = model.columnStates[columnIndex];
+    const target = model.targets.find((t) => t.id === state?.targetId);
+    if (!target) return [];
+
+    const targetKey = serializePkKey(
+        Object.fromEntries(target.pkLabels.map((label) => [label, rowIdentity[label]])),
+    );
+    const identityIndices = model.pkLabels.map((label) => model.gridColumns.indexOf(label));
+    const ownKey = serializePkKey(rowIdentity);
+
+    const siblings = new Map<string, Record<string, unknown>>();
+    for (const row of rows) {
+        const rowTargetKey = serializePkKey(
+            Object.fromEntries(
+                target.pkLabels.map((label, i) => [label, row[target.pkIndices[i]]]),
+            ),
+        );
+        if (rowTargetKey !== targetKey) continue;
+        const identity = buildPkMap(model.pkLabels, row as unknown[], identityIndices);
+        const key = serializePkKey(identity);
+        if (key !== ownKey) siblings.set(key, identity);
+    }
+    return [...siblings.values()];
+}
+
+export interface JoinStagedChange {
+    /** The row identity the grid staged the change under (grid labels). */
+    pkVal: Record<string, unknown>;
+    /** The grid label of the edited column. */
+    colName: string;
+    newVal: unknown;
+}
+
+export interface JoinUpdate {
+    target: JoinEditTarget;
+    pkMap: Record<string, unknown>;
+    column: string;
+    newVal: unknown;
+}
+
+function sameStagedValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    try {
+        return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+        // BigInt and the like: not serializable, so not provably the same.
+        return false;
+    }
+}
+
+/** The table row an UPDATE writes: the physical row, not the alias that shows it. */
+export function getJoinRowKey({target, pkMap}: Pick<JoinUpdate, 'target' | 'pkMap'>): string {
+    return `${(target.schema ?? '').toLowerCase()}${KEY_SEPARATOR}${target.table}${KEY_SEPARATOR}${serializePkKey(pkMap)}`;
+}
+
+/** One column of the table row `rowKey` identifies. */
+export function getJoinCellKey(rowKey: string, column: string): string {
+    return `${rowKey}${KEY_SEPARATOR}${column}`;
+}
+
+function joinWriteKey(update: JoinUpdate): string {
+    return getJoinCellKey(getJoinRowKey(update), update.column);
+}
+
+/** Two staged values address the same cell of the same table row. */
+export class JoinUpdateConflictError extends Error {
+    readonly table: string;
+    readonly column: string;
+
+    constructor(table: string, column: string) {
+        super(
+            `"${table}"."${column}" is edited to different values in the same row (the table appears more than once in the result). Edit it in one place only.`,
+        );
+        this.name = 'JoinUpdateConflictError';
+        this.table = table;
+        this.column = column;
+    }
+}
+
+/**
+ * The UPDATE a staged change becomes, or null when the save would drop it: its
+ * column is locked, or its table has no complete key in that row.
+ */
+export function resolveJoinChange(
+    model: JoinEditModel,
+    change: JoinStagedChange,
+): JoinUpdate | null {
+    const index = model.gridColumns.indexOf(change.colName);
+    const state = model.columnStates[index];
+    if (!state?.editable || !state.sourceColumn) return null;
+    const target = model.targets.find((t) => t.id === state.targetId);
+    if (!target) return null;
+
+    // Entries, not an object literal: a column called `__proto__` is a key.
+    const entries = target.pkColumns.map(
+        (pkColumn, i) => [pkColumn, change.pkVal[target.pkLabels[i]]] as const,
+    );
+    if (entries.some(([, value]) => value === null || value === undefined)) return null;
+    return {
+        target,
+        pkMap: Object.fromEntries(entries),
+        column: state.sourceColumn,
+        newVal: change.newVal,
+    };
+}
+
+/**
+ * Turns the staged cell changes into UPDATEs, one per table row and column.
+ * Changes that address the same table row (the copies a 1:N join shows) are
+ * written once. A table that appears twice (a self-join) can show the same row
+ * under two aliases: the same value is written once, different values throw
+ * `JoinUpdateConflictError` before anything is written.
+ */
+export function planJoinUpdates(
+    model: JoinEditModel,
+    changes: readonly JoinStagedChange[],
+): JoinUpdate[] {
+    const updates = new Map<string, JoinUpdate>();
+    for (const change of changes) {
+        const update = resolveJoinChange(model, change);
+        if (!update) continue;
+        const key = joinWriteKey(update);
+        const previous = updates.get(key);
+        if (previous && !sameStagedValue(previous.newVal, update.newVal)) {
+            throw new JoinUpdateConflictError(update.target.table, update.column);
+        }
+        updates.set(key, update);
+    }
+    return [...updates.values()];
+}
+
+/**
+ * The cells the staged changes write (physical cell to its values; a table
+ * shown under two aliases can hold two different staged values); the ones the
+ * save would drop are left out.
+ */
+export function joinWriteCells(
+    model: JoinEditModel,
+    changes: readonly JoinStagedChange[],
+): Map<string, unknown[]> {
+    const cells = new Map<string, unknown[]>();
+    for (const change of changes) {
+        const update = resolveJoinChange(model, change);
+        if (!update) continue;
+        const key = joinWriteKey(update);
+        const values = cells.get(key);
+        if (values) values.push(update.newVal);
+        else cells.set(key, [update.newVal]);
+    }
+    return cells;
+}
+
+/**
+ * `pending` without the staged changes that write one of `cells` with the same
+ * value. A 1:N join stages one edit on every result row that shows the table
+ * row, so clearing one of them (saved, or rolled back) has to clear all of
+ * them. Other edits, also on those rows, stay.
+ */
+export function removeJoinCellCopies<
+    T extends {pkOriginalValue: unknown; changes: Record<string, unknown>},
+>(
+    model: JoinEditModel,
+    pending: Readonly<Record<string, T>>,
+    cells: ReadonlyMap<string, readonly unknown[]>,
+): Record<string, T> {
+    const next: Record<string, T> = {};
+    for (const [rowKey, entry] of Object.entries(pending)) {
+        const changes = Object.fromEntries(
+            Object.entries(entry.changes).filter(([colName, newVal]) => {
+                const update = resolveJoinChange(model, {
+                    pkVal: entry.pkOriginalValue as Record<string, unknown>,
+                    colName,
+                    newVal,
+                });
+                if (!update) return true;
+                const key = joinWriteKey(update);
+                return !cells.get(key)?.some((value) => sameStagedValue(value, newVal));
+            }),
+        );
+        if (Object.keys(changes).length > 0) next[rowKey] = {...entry, changes};
+    }
+    return next;
 }

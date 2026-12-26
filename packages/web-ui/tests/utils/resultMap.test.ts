@@ -266,6 +266,16 @@ describe('resultMap', () => {
             expect(data.capped).toBe(false);
         });
 
+        it('discloses the earlier pages when the last page is loaded', () => {
+            const data = buildResultMap(
+                result(['lat', 'lon'], [[1, 1]], {
+                    pagination: {page: 2, page_size: 1, total_rows: 2, has_more: false},
+                }),
+                columns,
+            );
+            expect(data.hasMore).toBe(true);
+        });
+
         it('handles a result with no valid coordinates', () => {
             const data = buildResultMap(result(['lat', 'lon'], [[null, null]]), columns);
             expect(data.points).toEqual([]);
@@ -312,6 +322,13 @@ describe('resultMap', () => {
             expect(mapZoomLevel(zoomed)).toBe(2);
             expect(zoomMapView(WORLD_VIEW, 0.5)).toEqual(WORLD_VIEW);
             expect(mapZoomLevel(zoomMapView(WORLD_VIEW, 1e9))).toBeLessThanOrEqual(720);
+        });
+
+        it('stays in place when it is already at the closest zoom', () => {
+            const closest = zoomMapView({x: 90, y: 45, width: 180, height: 90}, 1e9);
+            const again = zoomMapView(closest, 1.5);
+            expect(again.x).toBeCloseTo(closest.x, 9);
+            expect(again.y).toBeCloseTo(closest.y, 9);
         });
 
         it('pans by a fraction of the window and not past the edge', () => {

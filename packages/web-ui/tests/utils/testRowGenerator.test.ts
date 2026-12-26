@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import type {DriverCapabilities} from '@/types/plugins';
 import type {ForeignKey, TableColumn} from '@/types/schema';
 import {
@@ -8,6 +8,7 @@ import {
     generateTestRows,
     groupForeignKeys,
     parseEnumValues,
+    splitEnumDraft,
     suggestColumnGenerator,
     transactionStatementsForDriver,
 } from '@/utils/testRowGenerator';
@@ -94,6 +95,54 @@ describe('testRowGenerator', () => {
         expect(parseEnumValues('varchar(255)')).toEqual([]);
     });
 
+    it('splits Enum input on commas outside JSON objects and arrays', () => {
+        expect(splitEnumDraft(' a, b,,c ')).toEqual(['a', 'b', 'c']);
+        expect(splitEnumDraft('{"a":1,"b":2}, [1,[2,3]], x')).toEqual([
+            '{"a":1,"b":2}',
+            '[1,[2,3]]',
+            'x',
+        ]);
+        expect(splitEnumDraft('{"k":"},{"}, "plain, text"')).toEqual([
+            '{"k":"},{"}',
+            '"plain',
+            'text"',
+        ]);
+        expect(splitEnumDraft('{"k":"a\\"b,c"}')).toEqual(['{"k":"a\\"b,c"}']);
+    });
+
+    it('splits plain values that hold an unclosed bracket', () => {
+        expect(splitEnumDraft('a[, b')).toEqual(['a[', 'b']);
+        expect(splitEnumDraft('[a, b')).toEqual(['[a', 'b']);
+        expect(splitEnumDraft('{x, y}, z')).toEqual(['{x', 'y}', 'z']);
+    });
+
+    it('parses a long JSON array once instead of once per comma', () => {
+        const array = `[${Array.from({length: 1000}, (_, i) => i).join(',')}]`;
+        const parse = vi.spyOn(JSON, 'parse');
+        expect(splitEnumDraft(`${array}, x`)).toEqual([array, 'x']);
+        expect(parse).toHaveBeenCalledTimes(1);
+        parse.mockRestore();
+    });
+
+    it('reads the rest as plain text after an unclosed bracket', () => {
+        expect(splitEnumDraft('[a, {"k":1,"j":2}')).toEqual(['[a', '{"k":1', '"j":2}']);
+        expect(splitEnumDraft('[a,'.repeat(1000))).toHaveLength(1000);
+    });
+
+    it('reads values inside a closed bracket that is not JSON as plain text, parsing it once', () => {
+        expect(splitEnumDraft('[a, {"k":1,"j":2}], {"k":1,"j":2}')).toEqual([
+            '[a',
+            '{"k":1',
+            '"j":2}]',
+            '{"k":1,"j":2}',
+        ]);
+        const parse = vi.spyOn(JSON, 'parse');
+        const values = splitEnumDraft('[a,'.repeat(1000) + ']'.repeat(1000));
+        expect(values).toEqual([...Array(1000).fill('[a'), ']'.repeat(1000)]);
+        expect(parse).toHaveBeenCalledTimes(1);
+        parse.mockRestore();
+    });
+
     it('suggests generators from schema types, column names and foreign keys, skipping identity/generated', () => {
         const configs = SAMPLE_COLUMNS.map((col) =>
             suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [10, 20, 30]}),
@@ -110,6 +159,46 @@ describe('testRowGenerator', () => {
         expect(byName.is_verified.kind).toBe('boolean');
         expect(byName.org_id.kind).toBe('foreignKey');
         expect(byName.org_id.foreignKey?.values).toEqual([10, 20, 30]);
+    });
+
+    it('keeps suggested number ranges inside small integer and decimal columns', () => {
+        const suggest = (column: Partial<TableColumn>) =>
+            suggestColumnGenerator({
+                name: 'n',
+                data_type: 'int',
+                is_pk: false,
+                is_nullable: false,
+                is_auto_increment: false,
+                ...column,
+            });
+
+        expect(suggest({data_type: 'tinyint', full_type: 'tinyint(4)'}).intMax).toBe(127);
+        expect(suggest({data_type: 'tinyint', full_type: 'tinyint(3) unsigned'}).intMax).toBe(255);
+        expect(suggest({data_type: 'int', full_type: 'int(11)'}).intMax).toBe(10000);
+
+        const rating = suggest({data_type: 'decimal', numeric_precision: 3, numeric_scale: 2});
+        expect(rating.floatMax).toBe(9.99);
+        expect(
+            suggest({data_type: 'decimal', numeric_precision: 5, numeric_scale: 2}).floatMax,
+        ).toBe(999.99);
+        expect(
+            suggest({data_type: 'decimal', numeric_precision: 10, numeric_scale: 2}).floatMax,
+        ).toBe(1000);
+        expect(suggest({data_type: 'double'}).floatMax).toBe(1000);
+
+        const status = suggest({data_type: 'tinyint', full_type: 'tinyint(4)'});
+        const rows = generateTestRows({
+            columns: [
+                {...status, columnName: 'status'},
+                {...rating, columnName: 'rating'},
+            ],
+            rowCount: 200,
+            seed: 'ranges',
+        });
+        for (const row of rows) {
+            expect(row.status).toBeLessThanOrEqual(127);
+            expect(row.rating).toBeLessThanOrEqual(9.99);
+        }
     });
 
     it('generates reproducible rows with a seed and samples foreign key values only from parent values', () => {
@@ -130,6 +219,105 @@ describe('testRowGenerator', () => {
             expect([101, 202]).toContain(row.org_id);
             expect(['active', 'pending', 'disabled']).toContain(row.status);
         }
+    });
+
+    describe('time and year columns', () => {
+        const column = (data_type: string, full_type?: string): TableColumn => ({
+            name: 'c',
+            data_type,
+            full_type,
+            is_pk: false,
+            is_nullable: false,
+            is_auto_increment: false,
+        });
+        const kindOf = (data_type: string, full_type?: string) =>
+            suggestColumnGenerator(column(data_type, full_type)).kind;
+
+        it('suggests a time generator for TIME and INTERVAL columns', () => {
+            expect(kindOf('time')).toBe('time');
+            expect(kindOf('time', 'time(3)')).toBe('time');
+            expect(kindOf('time without time zone', 'time(3) without time zone')).toBe('time');
+            expect(kindOf('time with time zone')).toBe('time');
+            expect(kindOf('timetz')).toBe('time');
+            expect(kindOf('interval', 'interval hour to minute')).toBe('time');
+            expect(kindOf('timestamp with time zone')).toBe('datetime');
+            expect(kindOf('int', 'int(11)')).toBe('integer');
+        });
+
+        it('suggests a year generator for MySQL YEAR columns', () => {
+            expect(kindOf('year', 'year(4)')).toBe('year');
+        });
+
+        it('generates HH:MM:SS times and years inside the date range', () => {
+            const time = suggestColumnGenerator(column('time'));
+            const year = {...suggestColumnGenerator(column('year')), columnName: 'y'};
+            const rows = generateTestRows({columns: [time, year], rowCount: 200, seed: 7});
+
+            for (const row of rows) {
+                expect(row.c).toMatch(/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/);
+                expect(Number.isInteger(row.y)).toBe(true);
+                expect(row.y).toBeGreaterThanOrEqual(2020);
+                expect(row.y).toBeLessThanOrEqual(2026);
+            }
+
+            const narrowed = {...year, dateMin: '1999-01-01', dateMax: '1999-12-31'};
+            const narrowedRows = generateTestRows({columns: [narrowed], rowCount: 20, seed: 7});
+            expect(new Set(narrowedRows.map((row) => row.y))).toEqual(new Set([1999]));
+        });
+
+        it('generates year-month values for PostgreSQL year/month intervals', () => {
+            const valuesFor = (fullType: string) =>
+                generateTestRows({
+                    columns: [suggestColumnGenerator(column('interval', fullType))],
+                    rowCount: 50,
+                    seed: 5,
+                }).map((row) => row.c);
+
+            for (const fullType of ['interval year to month', 'interval month', 'interval year']) {
+                for (const value of valuesFor(fullType)) {
+                    expect(value).toMatch(/^\d+ years ([1-9]|1[01]) months$/);
+                }
+            }
+            for (const fullType of ['interval', 'interval day to second', 'interval(3)']) {
+                for (const value of valuesFor(fullType)) {
+                    expect(value).toMatch(/^\d\d:\d\d:\d\d$/);
+                }
+            }
+        });
+
+        it('keeps years inside the MySQL YEAR range 1901-2155', () => {
+            const year = suggestColumnGenerator(column('year'));
+            const yearsFor = (dateMin: string, dateMax: string) =>
+                new Set(
+                    generateTestRows({
+                        columns: [{...year, dateMin, dateMax}],
+                        rowCount: 50,
+                        seed: 3,
+                    }).map((row) => row.c),
+                );
+
+            expect(yearsFor('1800-01-01', '1850-12-31')).toEqual(new Set([1901]));
+            expect(yearsFor('2200-01-01', '2300-12-31')).toEqual(new Set([2155]));
+            expect(yearsFor('0001-01-01', '0069-12-31')).toEqual(new Set([1901]));
+            for (const y of yearsFor('1890-01-01', '1905-12-31')) {
+                expect(y).toBeGreaterThanOrEqual(1901);
+                expect(y).toBeLessThanOrEqual(1905);
+            }
+        });
+
+        it('writes times as strings and years as numbers in the INSERT', () => {
+            const [statement] = buildBatchInsertStatements({
+                tableName: 'shifts',
+                columns: [
+                    suggestColumnGenerator(column('time')),
+                    {...suggestColumnGenerator(column('year')), columnName: 'y'},
+                ],
+                rows: [{c: '07:05:09', y: 2023}],
+                driver: 'mysql',
+            });
+
+            expect(statement).toBe("INSERT INTO `shifts` (`c`, `y`) VALUES ('07:05:09', 2023)");
+        });
     });
 
     it('builds dialect-specific batched INSERT statements and handles custom plugin capabilities', () => {
@@ -263,5 +451,95 @@ describe('testRowGenerator', () => {
                 [2, 20],
             ]).toContainEqual([row.tenant_id, row.user_id]);
         }
+    });
+});
+
+describe('testRowGenerator JSON columns', () => {
+    const jsonColumn = (name: string, data_type: string, is_nullable = false): TableColumn => ({
+        name,
+        data_type,
+        is_pk: false,
+        is_nullable,
+        is_auto_increment: false,
+    });
+    const KINDS = [
+        'integer',
+        'float',
+        'text',
+        'email',
+        'name',
+        'uuid',
+        'date',
+        'datetime',
+        'boolean',
+        'enum',
+    ] as const;
+
+    it.each(['json', 'jsonb', 'JSON'])(
+        'writes every generator as JSON text into a %s column',
+        (type) => {
+            const base = suggestColumnGenerator(jsonColumn('attrs', type));
+            for (const kind of KINDS) {
+                const rows = generateTestRows({
+                    columns: [{...base, kind, enumValues: ['red', 'green']}],
+                    rowCount: 10,
+                    seed: kind,
+                });
+                for (const row of rows) {
+                    expect(typeof row.attrs).toBe('string');
+                    expect(() => JSON.parse(String(row.attrs))).not.toThrow();
+                }
+            }
+        },
+    );
+
+    it('encodes JSON columns whose names suggest a name, email or uuid', () => {
+        const configs = ['name', 'email', 'owner_uuid'].map((name) =>
+            suggestColumnGenerator(jsonColumn(name, 'json')),
+        );
+        expect(configs.map((c) => c.kind)).toEqual(['name', 'email', 'uuid']);
+
+        const [row] = generateTestRows({columns: configs, rowCount: 1, seed: 'names'});
+        for (const config of configs) {
+            expect(typeof JSON.parse(String(row[config.columnName]))).toBe('string');
+        }
+    });
+
+    it('keeps numbers and booleans as JSON scalars and custom values that are already JSON', () => {
+        const base = suggestColumnGenerator(jsonColumn('attrs', 'jsonb'));
+        const [intRow] = generateTestRows({
+            columns: [{...base, kind: 'integer', intMin: 7, intMax: 7}],
+            rowCount: 1,
+        });
+        const [boolRow] = generateTestRows({columns: [{...base, kind: 'boolean'}], rowCount: 1});
+        const [enumRow] = generateTestRows({
+            columns: [{...base, kind: 'enum', enumValues: ['{"a":1}']}],
+            rowCount: 1,
+        });
+        const [wordRow] = generateTestRows({
+            columns: [{...base, kind: 'enum', enumValues: ['red']}],
+            rowCount: 1,
+        });
+        expect(intRow.attrs).toBe('7');
+        expect(['true', 'false']).toContain(boolRow.attrs);
+        expect(enumRow.attrs).toBe('{"a":1}');
+        expect(wordRow.attrs).toBe('"red"');
+
+        const [statement] = buildBatchInsertStatements({
+            tableName: 't',
+            columns: [base],
+            rows: [intRow],
+            driver: 'postgres',
+        });
+        expect(statement).toBe(`INSERT INTO "t" ("attrs") VALUES ('7')`);
+    });
+
+    it('still writes NULL into a nullable JSON column', () => {
+        const config = {
+            ...suggestColumnGenerator(jsonColumn('attrs', 'json', true)),
+            nullRatio: 100,
+        };
+        const rows = generateTestRows({columns: [config], rowCount: 5, seed: 'nulls'});
+        expect(rows.every((row) => row.attrs === null)).toBe(true);
     });
 });

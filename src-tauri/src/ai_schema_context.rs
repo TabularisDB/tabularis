@@ -1,7 +1,7 @@
 use futures::future::join_all;
 
 use crate::drivers::driver_trait::DatabaseDriver;
-use crate::models::{AiSchemaContext, ConnectionParams, TableSchema};
+use crate::models::{AiSchemaContext, ConnectionParams, ForeignKey, TableSchema};
 
 pub const DEFAULT_MAX_TABLES: usize = 20;
 const MAX_ALLOWED_TABLES: usize = 100;
@@ -46,7 +46,11 @@ pub async fn load_from_driver<D: DatabaseDriver + ?Sized>(
 
 /// Renders driver-provided metadata into the stable prompt format shared by
 /// every AI provider. Drivers never control the surrounding system prompt.
-pub fn format_for_prompt(context: &AiSchemaContext, identifier_quote: &str) -> String {
+pub fn format_for_prompt(
+    context: &AiSchemaContext,
+    identifier_quote: &str,
+    schema: Option<&str>,
+) -> String {
     let quote = if identifier_quote.is_empty() {
         "\""
     } else {
@@ -72,7 +76,9 @@ pub fn format_for_prompt(context: &AiSchemaContext, identifier_quote: &str) -> S
         for foreign_key in &table.foreign_keys {
             lines.push(format!(
                 "  FK: {} -> {}.{}",
-                foreign_key.column_name, foreign_key.ref_table, foreign_key.ref_column
+                foreign_key.column_name,
+                referenced_table(foreign_key, schema),
+                foreign_key.ref_column
             ));
         }
     }
@@ -85,4 +91,14 @@ pub fn format_for_prompt(context: &AiSchemaContext, identifier_quote: &str) -> S
     }
 
     lines.join("\n")
+}
+
+/// The referenced table, qualified when it lives in another schema or database.
+fn referenced_table(foreign_key: &ForeignKey, schema: Option<&str>) -> String {
+    match foreign_key.ref_schema.as_deref() {
+        Some(ref_schema) if !ref_schema.is_empty() && Some(ref_schema) != schema => {
+            format!("{ref_schema}.{}", foreign_key.ref_table)
+        }
+        _ => foreign_key.ref_table.clone(),
+    }
 }

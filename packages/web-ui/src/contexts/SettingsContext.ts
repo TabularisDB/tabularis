@@ -3,6 +3,7 @@ import type {AppLanguage} from '@/i18n/config';
 import {DEFAULT_MASKING_PATTERNS} from '@/utils/columnMasking';
 import type {AutocompleteKeywordCase} from '@/utils/autocomplete';
 import type {NullDisplay} from '@/utils/nullDisplay';
+import {DEFAULT_DISABLED_SMELL_RULES, type SqlSmellRule} from '@/utils/sqlSmells/analyze';
 import type {GlobalProxySettings, ProxyOverride} from '@/types/proxy';
 import type {CopyFormat} from '@/utils/clipboard';
 
@@ -112,6 +113,7 @@ export interface Settings {
     /** Scroll the grid to a clicked cell that is only partly visible. Default: true. */
     scrollToClickedCell?: boolean;
     groupSidebarConnectionsByFolder?: boolean;
+    christmasMode?: boolean;
     /** What happens on double-click of a data cell: "inline" (edit in place), "sidebar" (open in row editor), "both" (inline + update sidebar). Default: "inline". */
     cellDoubleClickAction?: 'inline' | 'sidebar' | 'both';
     activeExternalDrivers?: string[];
@@ -144,6 +146,10 @@ export interface Settings {
     autocompleteKeywordCase?: AutocompleteKeywordCase;
     /** Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false. */
     sqlDiagnosticsEnabled?: boolean;
+    /** Mark advisory SQL smells (SELECT *, missing `;`, ...) with quick-fixes. Default: false. */
+    sqlSmellsEnabled?: boolean;
+    /** Smell rules left out while smells are on. Default: `missingSemicolon`, the noisiest. */
+    sqlSmellsDisabledRules?: SqlSmellRule[] | null;
     /** Delay destructive-query and production-write confirmations for five seconds. Default: false. */
     safetyConfirmationDelayEnabled?: boolean;
     /** Send a desktop notification when a long-running query finishes while the window is unfocused. Default: true. */
@@ -161,6 +167,10 @@ export interface Settings {
     formatterFunctionCase?: 'upper' | 'lower' | 'preserve';
     formatterLinesBetweenQueries?: number;
     formatterDenseOperators?: boolean;
+    formatterPreset?: 'tabularis-default' | 'compact' | 'verbose';
+    formatterInsertSemicolons?: boolean;
+    formatterQualifyIdentifiers?: boolean;
+    formatterExpandStar?: boolean;
     pingInterval?: number;
     autoReconnect?: boolean;
     queryHistoryMaxEntries?: number;
@@ -253,6 +263,9 @@ export interface SettingsContextType {
             updater: (prev: Settings[K]) => Settings[K],
         ): Promise<void>;
     };
+    /** Atomically persists a partial batch of settings via a single `save_config` call,
+     * updating local state only after persistence succeeds and rejecting on failure. */
+    updateSettings: (patch: Partial<Settings>) => Promise<void>;
     isLoading: boolean;
     isLanguageReady: boolean;
     isLanguageSettled: boolean;
@@ -274,6 +287,7 @@ export const DEFAULT_SETTINGS: Settings = {
     resultGridDensity: 'comfortable',
     tabLayout: 'horizontal',
     connectionColorBar: false,
+    christmasMode: true,
     defaultSortDirection: 'asc',
     rememberTableLayout: true,
     scrollToClickedCell: true,
@@ -309,6 +323,8 @@ export const DEFAULT_SETTINGS: Settings = {
     editorStatementRunButtons: true,
     autocompleteKeywordCase: 'match',
     sqlDiagnosticsEnabled: false,
+    sqlSmellsEnabled: false,
+    sqlSmellsDisabledRules: [...DEFAULT_DISABLED_SMELL_RULES],
     safetyConfirmationDelayEnabled: false,
     notifyLongQueries: true,
     notifyLongQueriesThresholdSec: 20,
@@ -320,6 +336,10 @@ export const DEFAULT_SETTINGS: Settings = {
     formatterFunctionCase: 'preserve',
     formatterLinesBetweenQueries: 1,
     formatterDenseOperators: false,
+    formatterPreset: 'tabularis-default',
+    formatterInsertSemicolons: false,
+    formatterQualifyIdentifiers: false,
+    formatterExpandStar: false,
     pingInterval: 30,
     autoReconnect: false,
     queryHistoryMaxEntries: 500,

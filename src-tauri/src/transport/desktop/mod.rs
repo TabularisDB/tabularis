@@ -20,6 +20,7 @@ pub mod database_backup;
 pub mod dump_commands;
 #[cfg(feature = "e2e-testing")]
 pub mod e2e_dialog_mock;
+pub mod editor_requests;
 pub mod explain_import;
 pub mod export;
 pub mod external_url;
@@ -383,12 +384,15 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::save_keybindings,
             commands::test_connection,
             commands::open_saved_connection,
+            commands::respond_iam_mfa_prompt,
             commands::list_databases,
             commands::save_connection,
             sqlite_database::create_sqlite_file,
             commands::create_sqlite_database,
             commands::open_data_file,
             data_files::consume_pending_data_files,
+            editor_requests::claim_editor_requests,
+            editor_requests::complete_editor_request,
             commands::delete_connection,
             commands::update_connection,
             commands::duplicate_connection,
@@ -790,6 +794,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             }
             if let tauri::RunEvent::Exit = event {
                 app_handle.state::<crate::heartbeat::HeartbeatTask>().stop();
+                editor_requests::stop();
                 // Back up the freshest state before the process ends (no-op
                 // unless backups are enabled and due).
                 backup::run_exit_backup(app_handle);

@@ -34,6 +34,7 @@ import type {
     TableColumn,
     TableSchema,
 } from '@/types/editor';
+import type {EditorRequest} from '@/types/editorRequests';
 import type {ForeignKey, Index} from '@/types/schema';
 import type {MonacoThemeDefinition, Theme} from '@/types/theme';
 import type {Settings} from '@/contexts/SettingsContext';
@@ -211,6 +212,10 @@ export interface ConnectionParameters {
     enable_cleartext_plugin?: boolean;
     pipes_as_concat?: boolean;
     use_iam_auth?: boolean;
+    iam_auto_generate_token?: boolean;
+    iam_aws_profile?: string;
+    iam_aws_region?: string;
+    iam_prompt_mfa?: boolean;
     credential_profile_id?: string;
     ssh_enabled?: boolean;
     ssh_connection_id?: string;
@@ -383,6 +388,8 @@ interface ViewMetadataRequest extends MetadataRequest {
 }
 
 export interface ExecuteQueryRequest extends MetadataRequest {
+    /** Accept only a single read and run it with the driver's read-only protection. */
+    readOnly?: boolean;
     sessionId?: string;
     /** Run in the tab session's transaction instead of committing each statement. */
     manualCommit?: boolean;
@@ -992,6 +999,9 @@ export interface CommandMap {
     open_data_file: CommandDefinition<OpenDataFileRequest, OpenedDataFile, 'local-admin'>;
     /** Desktop-only: host paths the system handed to the app ("Open with", command line). */
     consume_pending_data_files: CommandDefinition<undefined, string[], 'local-admin'>;
+    /** Desktop-only: queries sent by the `open_in_editor` MCP tool. */
+    claim_editor_requests: CommandDefinition<undefined, EditorRequest[], 'local-admin'>;
+    complete_editor_request: CommandDefinition<{id: string; error?: string}, void, 'local-admin'>;
     get_installation_source: CommandDefinition<undefined, string | null, 'local-admin'>;
     // MCP client status and installation operate on host configuration files or
     // local client CLIs, so browsers may use them only in local-admin Web mode.
@@ -1174,6 +1184,7 @@ export interface CommandMap {
 
     test_connection: CommandDefinition<{request: TestConnectionRequest}, string, 'database'>;
     open_saved_connection: CommandDefinition<ConnectionIdRequest, string, 'database'>;
+    respond_iam_mfa_prompt: CommandDefinition<{id: number; code: string | null}, void, 'sensitive'>;
     disconnect_connection: CommandDefinition<ConnectionIdRequest, void, 'database'>;
 
     export_connections_file: CommandDefinition<

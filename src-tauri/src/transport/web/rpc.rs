@@ -60,6 +60,8 @@ pub const RPC_CANCELLATION_HEADER_NAME: &str = "x-tabularis-cancellation-id";
 pub const RPC_WINDOW_HEADER_NAME: &str = "x-tabularis-window-id";
 
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
+/// Room for a model to answer. The configurable AI call timeout ends it earlier.
+const AI_REPLY_DEADLINE: Duration = Duration::from_secs(10 * 60);
 const MAX_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_CANCELLATION_ID_LENGTH: usize = 128;
 const DEFAULT_MAX_CONCURRENT_RPC_REQUESTS: usize = 64;
@@ -555,6 +557,7 @@ enum ConnectionRpcCommand {
     TestConnection,
     ListDatabases,
     OpenSavedConnection,
+    RespondIamMfaPrompt,
 }
 
 #[derive(Clone, Copy)]
@@ -1274,6 +1277,8 @@ struct ExecuteQueryRequest {
     session_id: Option<String>,
     #[serde(default)]
     manual_commit: bool,
+    #[serde(default)]
+    read_only: bool,
     database: Option<String>,
 }
 
@@ -1605,6 +1610,13 @@ struct AskpassResponseRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct IamMfaResponseRequest {
+    id: u64,
+    code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SaveK8sRequest {
     k8s: K8sConnectionInput,
 }
@@ -1746,6 +1758,7 @@ impl RpcDispatcher {
     }
 
     /// Runs one RPC for a session holding `granted_authorization`.
+    #[cfg(test)]
     pub(crate) async fn dispatch(
         &self,
         command_name: &str,
@@ -1824,7 +1837,7 @@ impl RpcDispatcher {
             );
         }
 
-        let deadline = match request_deadline(headers) {
+        let deadline = match request_deadline(headers, command) {
             Ok(deadline) => deadline,
             Err(message) => {
                 return failure(
@@ -3245,6 +3258,7 @@ impl ConnectionRpcCommand {
             "test_connection" => Self::TestConnection,
             "list_databases" => Self::ListDatabases,
             "open_saved_connection" => Self::OpenSavedConnection,
+            "respond_iam_mfa_prompt" => Self::RespondIamMfaPrompt,
             _ => return None,
         })
     }
@@ -3255,6 +3269,7 @@ impl ConnectionRpcCommand {
             | Self::CreateCredentialProfile
             | Self::UpdateCredentialProfile
             | Self::DeleteCredentialProfile => AuthorizationLevel::LocalAdmin,
+            Self::RespondIamMfaPrompt => AuthorizationLevel::Sensitive,
             _ => AuthorizationLevel::Database,
         }
     }
@@ -4135,6 +4150,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 schema: request.schema,
                 query_session_id: request.session_id,
                 manual_commit: request.manual_commit,
+                read_only: request.read_only,
                 database: request.database,
             }
         }
@@ -5257,6 +5273,13 @@ fn decode_connection_command(
                 connection_id: request.connection_id,
             }
         }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            let request: IamMfaResponseRequest = decode_payload(body)?;
+            ConnectionCommand::RespondIamMfaPrompt {
+                id: request.id,
+                code: request.code,
+            }
+        }
     })
 }
 
@@ -5285,9 +5308,25 @@ fn decode_payload<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, String
     serde_json::from_slice(body).map_err(|error| format!("Invalid command payload: {error}"))
 }
 
-fn request_deadline(headers: &HeaderMap) -> Result<Duration, String> {
+/// Deadline of a request that does not ask for one.
+fn default_deadline(command: RpcCommand) -> Duration {
+    match command {
+        RpcCommand::Ai(
+            AiRpcCommand::GenerateQuery
+            | AiRpcCommand::ExplainQuery
+            | AiRpcCommand::AnalyzeExplainPlan
+            | AiRpcCommand::AnalyzeCrashReport
+            | AiRpcCommand::GenerateCellName
+            | AiRpcCommand::GenerateTabRename
+            | AiRpcCommand::SuggestTableName,
+        ) => AI_REPLY_DEADLINE,
+        _ => DEFAULT_DEADLINE,
+    }
+}
+
+fn request_deadline(headers: &HeaderMap, command: RpcCommand) -> Result<Duration, String> {
     let Some(value) = headers.get(RPC_DEADLINE_HEADER_NAME) else {
-        return Ok(DEFAULT_DEADLINE);
+        return Ok(default_deadline(command));
     };
     let milliseconds = value
         .to_str()

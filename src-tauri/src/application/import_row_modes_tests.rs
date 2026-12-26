@@ -99,6 +99,7 @@ fn a_left_out_column_is_required_only_when_nothing_else_fills_it() {
         },
         TableColumn {
             is_generated: true,
+            is_invisible: false,
             ..required()
         },
         TableColumn {

@@ -6,6 +6,8 @@
 //! pointed at a throwaway folder.
 
 use super::*;
+use crate::ai_approval;
+use crate::heartbeat;
 use crate::models::DatabaseSelection;
 use crate::plugins::driver::{test_driver_with_manifest, test_manifest};
 use serde_json::{json, Value};

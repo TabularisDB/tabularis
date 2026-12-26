@@ -99,7 +99,7 @@ pub async fn execute(
             .and_then(|value| value.get("pending").cloned())
             .unwrap_or_else(|| serde_json::json!([]));
             Ok(
-                serde_json::json!({"providers":crate::ai_assistants::list_installed(&runtime.paths.plugins_dir()), "pendingMigration":pending}),
+                serde_json::json!({"providers":crate::ai_assistants::list_available(runtime), "pendingMigration":pending}),
             )
         }
         AiCommand::MigrateProviders => {
@@ -116,10 +116,10 @@ pub async fn execute(
             Ok(Value::Null)
         }
         AiCommand::CheckKey { provider } => {
-            json(get_api_key(runtime, &state.credential_cache, &provider).is_ok())
+            json(provider_status(runtime, &state.credential_cache, &provider).configured)
         }
         AiCommand::CheckKeyStatus { provider } => {
-            json(key_status(runtime, &state.credential_cache, &provider))
+            json(provider_status(runtime, &state.credential_cache, &provider))
         }
         AiCommand::GetModels { force_refresh } => {
             json(crate::ai::get_models(runtime, &state.credential_cache, force_refresh).await?)
@@ -286,6 +286,21 @@ pub fn get_api_key(
     }
 
     environment_key(runtime, provider).ok_or_else(|| missing_key_error(provider))
+}
+
+/// Status of any provider: its own key, or the connection of a driver plugin.
+pub fn provider_status(
+    runtime: &RuntimeContext,
+    cache: &CredentialCache,
+    provider: &str,
+) -> AiKeyStatus {
+    match crate::ai_assistants::connection_ready(runtime, provider) {
+        Some(configured) => AiKeyStatus {
+            configured,
+            from_env: false,
+        },
+        None => key_status(runtime, cache, provider),
+    }
 }
 
 pub fn key_status(

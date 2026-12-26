@@ -487,12 +487,13 @@ describe('sortAiEvents', () => {
         expect(input.map((e) => e.id)).toEqual(['a', 'b', 'c']);
     });
 
-    it('orders status from success → blocked → denied → error → timeout', () => {
+    it('orders status from success → blocked → denied → error → timeout → cancelled', () => {
         const s1 = baseEvent({id: 'ok', status: 'success'});
         const s2 = baseEvent({id: 'err', status: 'error'});
         const s3 = baseEvent({id: 'den', status: 'denied'});
-        const result = sortAiEvents([s2, s3, s1], 'status', 'asc');
-        expect(result.map((e) => e.id)).toEqual(['ok', 'den', 'err']);
+        const s4 = baseEvent({id: 'can', status: 'cancelled'});
+        const result = sortAiEvents([s4, s2, s3, s1], 'status', 'asc');
+        expect(result.map((e) => e.id)).toEqual(['ok', 'den', 'err', 'can']);
     });
 });
 

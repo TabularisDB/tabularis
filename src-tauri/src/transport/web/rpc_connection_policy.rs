@@ -69,7 +69,11 @@ pub(super) fn authorize(
         || params.ssm_enabled == Some(true)
         || params.ssm_target.is_some()
         || params.ssm_profile.is_some()
-        || params.ssm_region.is_some();
+        || params.ssm_region.is_some()
+        || params.iam_auto_generate_token == Some(true)
+        || params.iam_aws_profile.is_some()
+        || params.iam_aws_region.is_some()
+        || params.iam_prompt_mfa == Some(true);
     let host_certificate =
         params.ssl_ca.is_some() || params.ssl_cert.is_some() || params.ssl_key.is_some();
     // A custom endpoint can receive a saved proxy password selected by the
@@ -176,19 +180,19 @@ pub(super) async fn authorize_saved_credentials(
         ),
         _ => (None, None),
     };
-    let (id, params) = match &*command {
+    let id = match &*command {
         ConnectionCommand::TestConnection { request }
         | ConnectionCommand::ListDatabases { request } => {
             let Some(id) = request.connection_id.as_deref() else {
                 return Ok(());
             };
-            (id, &request.params)
+            id.to_string()
         }
-        ConnectionCommand::UpdateConnection { id, params, .. } => (id.as_str(), params),
+        ConnectionCommand::UpdateConnection { id, .. } => id.clone(),
         _ => return Ok(()),
     };
     let Some(saved) = application
-        .connection_params_for_authorization(context.clone(), id)
+        .connection_params_for_authorization(context.clone(), &id)
         .await
         .map_err(InvocationError::Application)?
     else {
@@ -212,6 +216,31 @@ pub(super) async fn authorize_saved_credentials(
             READ_ONLY_TRANSACTION_REQUIRES_ADMIN,
         ));
     }
+    let params = match command {
+        ConnectionCommand::TestConnection { request }
+        | ConnectionCommand::ListDatabases { request } => {
+            // Non-admin test/list requests omit admin-only IAM CLI settings;
+            // fill them from the saved record so test/list executes with the
+            // saved IAM config and matches `security_target`.
+            fill_omitted_iam_settings(&mut request.params, &saved);
+            &request.params
+        }
+        ConnectionCommand::UpdateConnection { params, .. } => {
+            // For updates, do NOT copy saved IAM fields onto `params` outside
+            // `connections.json`'s exclusive lock — otherwise a concurrent
+            // admin update could be overwritten. Compare a temporary view here;
+            // `update_connection` preserves `None` IAM fields inside the lock.
+            let mut candidate = params.clone();
+            fill_omitted_iam_settings(&mut candidate, &saved);
+            if security_target(&candidate) != security_target(&saved) {
+                return Err(InvocationError::Forbidden(
+                    "Changing a saved connection security target requires local administrator authorization",
+                ));
+            }
+            return Ok(());
+        }
+        _ => return Ok(()),
+    };
     // Replacing a password can leave older keychain entries behind, so bind the
     // saved identity even when this request supplies a replacement credential.
     if security_target(params) != security_target(&saved) {
@@ -220,6 +249,21 @@ pub(super) async fn authorize_saved_credentials(
         ));
     }
     Ok(())
+}
+
+fn fill_omitted_iam_settings(params: &mut ConnectionParams, saved: &ConnectionParams) {
+    if params.iam_auto_generate_token.is_none() {
+        params.iam_auto_generate_token = saved.iam_auto_generate_token;
+    }
+    if params.iam_aws_profile.is_none() {
+        params.iam_aws_profile = saved.iam_aws_profile.clone();
+    }
+    if params.iam_aws_region.is_none() {
+        params.iam_aws_region = saved.iam_aws_region.clone();
+    }
+    if params.iam_prompt_mfa.is_none() {
+        params.iam_prompt_mfa = saved.iam_prompt_mfa;
+    }
 }
 
 fn security_target(params: &ConnectionParams) -> Value {

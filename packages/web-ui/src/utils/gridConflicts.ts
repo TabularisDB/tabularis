@@ -19,6 +19,8 @@ export type RowConflictResolution = 'overwrite' | 'discard' | 'skip';
 
 export interface RowEditConflict {
     rowKey: string;
+    /** The table of the row, set when the save covers rows of several tables. */
+    table?: string;
     pkVal: Record<string, unknown>;
     kind: 'modified' | 'deleted' | 'unknown';
     cells: CellEditConflict[];
@@ -244,6 +246,60 @@ export function releasePendingOriginalValue(
         delete next[rowKey];
     } else {
         next[rowKey] = nextRow;
+    }
+    return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/**
+ * `capturePendingOriginalValue` for a cell that several result rows show (a
+ * 1:N JOIN repeats the parent row): every copy gets the same original value.
+ * One already captured on any copy wins over the loaded value, because a
+ * refresh may have loaded a newer one since. `rowKeys[0]` is the edited row.
+ */
+export function capturePendingOriginalValueCopies(
+    current: PendingOriginalValuesMap | undefined,
+    params: {
+        rowKeys: readonly string[];
+        pkVal: Record<string, unknown>;
+        colName: string;
+        result?: {columns: string[]; rows: unknown[][]} | null;
+        keyColumns?: string[] | null;
+    },
+): PendingOriginalValuesMap | undefined {
+    const {rowKeys, colName} = params;
+    const isCaptured = (rowKey: string) => {
+        const row = current?.[rowKey];
+        return !!row && hasOwn(row, colName);
+    };
+    const missing = rowKeys.filter((rowKey) => !isCaptured(rowKey));
+    if (missing.length === 0) return current;
+
+    const captured = rowKeys.find(isCaptured);
+    const original =
+        captured !== undefined
+            ? {found: true, value: current![captured][colName]}
+            : resolveColumnOriginalValue({...params, rowKey: rowKeys[0]});
+    if (!original.found) return current;
+
+    const next = {...current};
+    for (const rowKey of missing) {
+        next[rowKey] = {...next[rowKey], [colName]: original.value};
+    }
+    return next;
+}
+
+/** `current` without the original values of cells that are no longer pending. */
+export function keepPendingOriginalValues(
+    current: PendingOriginalValuesMap | undefined,
+    pending: Readonly<Record<string, {changes: Record<string, unknown>}>> | undefined,
+): PendingOriginalValuesMap | undefined {
+    if (!current) return current;
+    const next: PendingOriginalValuesMap = {};
+    for (const [rowKey, originals] of Object.entries(current)) {
+        const changes = pending?.[rowKey]?.changes;
+        if (!changes) continue;
+        const kept = Object.entries(originals).filter(([colName]) => hasOwn(changes, colName));
+        if (kept.length > 0) next[rowKey] = Object.fromEntries(kept);
     }
     return Object.keys(next).length > 0 ? next : undefined;
 }

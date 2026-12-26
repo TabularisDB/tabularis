@@ -1,6 +1,6 @@
 import {afterEach, describe, it, expect, vi} from 'vitest';
 import {chooseOption} from '../../support/select';
-import {fireEvent, render, screen, within} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {ResultMap, type ResultMapProps} from '@/components/ui/ResultMap';
 import type {QueryResult} from '@/types/editor';
 
@@ -24,6 +24,11 @@ vi.mock('@/hooks/useTheme', () => ({
             },
         },
     }),
+}));
+
+const downloadFile = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({downloadFile}),
 }));
 
 const settings = vi.hoisted(() => ({current: {} as Record<string, unknown>}));
@@ -63,6 +68,7 @@ const renderMap = (props: Partial<ResultMapProps> = {}) => {
 
 afterEach(() => {
     settings.current = {};
+    downloadFile.mockReset();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -393,5 +399,259 @@ describe('ResultMap', () => {
         const {container} = renderMap({isRefreshing: true});
         expect(container.firstElementChild).toHaveAttribute('aria-busy', 'true');
         expect(within(container).getByRole('application')).toBeInTheDocument();
+    });
+});
+
+describe('ResultMap with a geometry column', () => {
+    const zone = 'POLYGON((0 0,10 0,10 10,0 10,0 0),(2 2,4 2,4 4,2 4,2 2))';
+    const districts = result(
+        ['id', 'name', 'boundary'],
+        [
+            [1, 'Center', `SRID=4326;${zone}`],
+            [2, 'Route', 'SRID=4326;LINESTRING(20 0,30 5)'],
+            [3, 'Twin', `SRID=4326;${zone}`],
+            [4, 'Depot', 'SRID=4326;POINT(40 5)'],
+            [5, 'Broken', 'POLYGON((0 0,1 1'],
+        ],
+    );
+    const picked = (geometry: number, wgs84?: boolean) => ({
+        lat: -1,
+        lon: -1,
+        geometry,
+        ...(wgs84 && {wgs84}),
+    });
+    const paths = (container: HTMLElement) =>
+        [...container.querySelectorAll('svg path')].slice(1).map((path) => path.getAttribute('d'));
+
+    it('draws the shapes, leaves holes open and reports what it skipped', () => {
+        const {container, map} = renderMap({result: districts});
+        expect(paths(container)).toHaveLength(2);
+        expect(paths(container)[0]!.match(/M/g)).toHaveLength(2);
+        expect(container.querySelector('path[fill-rule="evenodd"]')).toBeInTheDocument();
+        expect(map().querySelectorAll('circle')).toHaveLength(1);
+        const scope = screen.getByTestId('map-scope').textContent;
+        expect(scope).toContain('{"plotted":"4","loaded":"5"}');
+        expect(scope).toContain('editor.resultMap.skipInvalid {"count":1');
+        expect(scope).not.toContain('skipBlank');
+    });
+
+    it('walks the shapes with the keyboard and leads to the row of each identical one', () => {
+        const {map, onShowRow} = renderMap({result: districts});
+        fireEvent.keyDown(map(), {key: 'ArrowRight'});
+        expect(screen.getByText(/shapeStatus/).textContent).toContain('"kind":"Polygon"');
+        expect(screen.getByText('Center', {exact: false})).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: /showRow \{"row":3\}/}));
+        expect(onShowRow).toHaveBeenCalledWith(2);
+        fireEvent.keyDown(map(), {key: 'End'});
+        expect(screen.getByText(/pointStatus/).textContent).toContain('"lon":"40"');
+    });
+
+    it('starts with an obvious pair and lets the user switch both ways', () => {
+        const both = result(['lat', 'lon', 'area'], [[1, 2, `SRID=4326;${zone}`]]);
+        const {container, onColumnsChange, rerender} = renderMap({result: both});
+        expect(paths(container)).toHaveLength(0);
+        chooseOption(screen.getByLabelText('editor.resultMap.plot'), 'area');
+        const columns = {...picked(2), columns: both.columns};
+        expect(onColumnsChange).toHaveBeenLastCalledWith(columns);
+
+        rerender(
+            <ResultMap
+                result={both}
+                columns={columns}
+                onColumnsChange={onColumnsChange}
+                onShowRow={vi.fn()}
+            />,
+        );
+        expect(paths(container)).toHaveLength(1);
+        expect(screen.queryByLabelText('editor.resultMap.latitude')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('editor.resultMap.exportGeoJson')).not.toBeInTheDocument();
+        chooseOption(screen.getByLabelText('editor.resultMap.plot'), 'editor.resultMap.plotPair');
+        expect(onColumnsChange).toHaveBeenLastCalledWith({lat: 0, lon: 1, columns: both.columns});
+    });
+
+    it('draws values of an unknown reference system only after the user confirms it', () => {
+        const plain = result(['shape'], [['LINESTRING(1 1,2 2)'], ['SRID=3857;POINT(1 1)']]);
+        const {container, onColumnsChange, rerender} = renderMap({result: plain});
+        expect(screen.getByText('editor.resultMap.emptyUnconfirmedTitle')).toBeInTheDocument();
+        expect(screen.getByTestId('map-scope').textContent).toContain('"systems":"SRID 3857"');
+        fireEvent.click(screen.getByRole('checkbox', {name: 'editor.resultMap.assumeWgs84'}));
+        const columns = {...picked(0, true), columns: plain.columns};
+        expect(onColumnsChange).toHaveBeenLastCalledWith(columns);
+
+        rerender(
+            <ResultMap
+                result={plain}
+                columns={columns}
+                onColumnsChange={onColumnsChange}
+                onShowRow={vi.fn()}
+            />,
+        );
+        expect(paths(container)).toHaveLength(1);
+        fireEvent.click(screen.getByRole('checkbox', {name: 'editor.resultMap.assumeWgs84'}));
+        expect(onColumnsChange).toHaveBeenLastCalledWith({...picked(0), columns: plain.columns});
+    });
+
+    it('asks again when another geometry column is picked', () => {
+        const two = result(['from', 'to'], [['LINESTRING(1 1,2 2)', 'LINESTRING(3 3,4 4)']]);
+        const {container, onColumnsChange} = renderMap({
+            result: two,
+            columns: {...picked(0, true), columns: two.columns},
+        });
+        expect(paths(container)).toHaveLength(1);
+        chooseOption(screen.getByLabelText('editor.resultMap.plot'), 'to');
+        expect(onColumnsChange).toHaveBeenLastCalledWith({...picked(1), columns: two.columns});
+    });
+
+    it('never offers or draws a masked geometry column', () => {
+        settings.current = {columnMaskingEnabled: true, columnMaskingPatterns: ['geom']};
+        const {container} = renderMap({
+            result: result(['id', 'geom'], [[1, `SRID=4326;${zone}`]]),
+            columns: picked(1),
+        });
+        expect(screen.getByText('editor.resultMap.emptyMaskedTitle')).toBeInTheDocument();
+        expect(screen.queryByLabelText('editor.resultMap.plot')).not.toBeInTheDocument();
+        expect(container.innerHTML).not.toContain('POLYGON');
+    });
+
+    it('does not repeat the geometry next to its row', () => {
+        const {map} = renderMap({result: districts});
+        fireEvent.keyDown(map(), {key: 'ArrowRight'});
+        expect(screen.queryByText(/SRID=4326/)).not.toBeInTheDocument();
+    });
+});
+
+describe('ResultMap GeoJSON export', () => {
+    const exportButton = () => screen.getByRole('button', {name: 'editor.resultMap.exportGeoJson'});
+    const openExport = () => {
+        exportButton().focus();
+        fireEvent.click(exportButton());
+        return within(screen.getByRole('dialog'));
+    };
+    const save = () => fireEvent.click(screen.getByRole('button', {name: 'common.save'}));
+    const saved = () => {
+        const [request] = downloadFile.mock.calls[0];
+        return {request, file: JSON.parse(new TextDecoder().decode(request.contents))};
+    };
+
+    it('saves every plotted row with only the picked columns, whatever the zoom', async () => {
+        downloadFile.mockResolvedValue(true);
+        const {map} = renderMap({tableName: 'warehouses'});
+        for (let i = 0; i < 5; i++) fireEvent.keyDown(map(), {key: '+'});
+        const dialog = openExport();
+        for (const box of dialog.getAllByRole('checkbox')) expect(box).not.toBeChecked();
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'id'}));
+        save();
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        const {request, file} = saved();
+        expect(request.fileName).toMatch(/^warehouses_.*\.geojson$/);
+        expect(request.filters).toEqual([{name: 'GeoJSON', extensions: ['geojson']}]);
+        expect(file.features.map((f: {properties: unknown}) => f.properties)).toEqual(
+            [1, 2, 3, 4, 5].map((id) => ({id})),
+        );
+    });
+
+    it('shows the count, skipped rows, the cap and missing rows before saving', () => {
+        const rows = Array.from({length: 2001}, (_, i) => [i === 0 ? null : 10, 20]);
+        renderMap({
+            result: result(['lat', 'lon'], rows, {truncated: true}),
+        });
+        const text = openExport().getByRole('group').parentElement!.textContent;
+        expect(text).toContain('editor.resultMap.exportFeatures {"count":"1,999"}');
+        expect(text).toContain('editor.resultMap.skipped {"count":"1"}');
+        expect(text).toContain('editor.resultMap.scopeCapped {"max":"2,000"}');
+        expect(text).toContain('editor.resultMap.scopeMore');
+    });
+
+    it('never offers or writes a masked column, even one masked after it was picked', async () => {
+        downloadFile.mockResolvedValue(true);
+        settings.current = {columnMaskingEnabled: false};
+        const source = result(['lat', 'lon', 'secret', 'city'], [[10, 20, 'hunter2', 'Oslo']]);
+        const props = {result: source, columns: null, onColumnsChange: vi.fn(), onShowRow: vi.fn()};
+        const {rerender} = render(<ResultMap {...props} />);
+        const dialog = openExport();
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'secret'}));
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'city'}));
+        settings.current = {columnMaskingEnabled: true, columnMaskingPatterns: ['secret']};
+        rerender(<ResultMap {...props} />);
+        expect(dialog.queryByRole('checkbox', {name: 'secret'})).toBeNull();
+        save();
+        await waitFor(() => expect(downloadFile).toHaveBeenCalled());
+        expect(saved().file.features[0].properties).toEqual({city: 'Oslo'});
+    });
+
+    it('keeps the dialog, the picks and the selected location when saving is cancelled or fails', async () => {
+        const {map} = renderMap();
+        fireEvent.keyDown(map(), {key: 'ArrowRight'});
+        const dialog = openExport();
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'id'}));
+
+        downloadFile.mockResolvedValueOnce(false);
+        save();
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'common.save'})).toBeEnabled(),
+        );
+        expect(dialog.queryByRole('alert')).toBeNull();
+
+        downloadFile.mockRejectedValueOnce(new Error('disk full'));
+        save();
+        expect(await dialog.findByRole('alert')).toHaveTextContent('disk full');
+        expect(dialog.getByRole('checkbox', {name: 'id'})).toBeChecked();
+
+        fireEvent.click(dialog.getByRole('button', {name: 'common.cancel'}));
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(exportButton()).toHaveFocus();
+        expect(screen.getAllByText(/editor.resultMap.showRow/)).toHaveLength(1);
+    });
+
+    it('keeps the picked column when a refresh adds one that takes over its export key', async () => {
+        downloadFile.mockResolvedValue(true);
+        const props = {columns: null, onColumnsChange: vi.fn(), onShowRow: vi.fn()};
+        const before = result(['lat', 'lon', 'id', 'id'], [[10, 20, 'first', 'second']]);
+        const {rerender} = render(<ResultMap {...props} result={before} />);
+        const dialog = openExport();
+        fireEvent.click(dialog.getByRole('checkbox', {name: 'id_1'}));
+        const after = result(
+            ['lat', 'lon', 'id', 'id_1', 'id'],
+            [[10, 20, 'first', 'added', 'second']],
+        );
+        rerender(<ResultMap {...props} result={after} />);
+        save();
+        await waitFor(() => expect(downloadFile).toHaveBeenCalled());
+        expect(saved().file.features[0].properties).toEqual({id_2: 'second'});
+    });
+
+    it('names a column without a name by its position', async () => {
+        downloadFile.mockResolvedValue(true);
+        renderMap({result: result(['lat', 'lon', ''], [[10, 20, 'value']])});
+        const name = /columnAt .*"position":3/;
+        fireEvent.click(openExport().getByRole('checkbox', {name}));
+        save();
+        await waitFor(() => expect(downloadFile).toHaveBeenCalled());
+        expect(saved().file.features[0].properties).toEqual({'': 'value'});
+    });
+
+    it('closes on a click outside, but not while it is saving', async () => {
+        renderMap();
+        const backdrop = () => screen.getByRole('dialog').parentElement!;
+        openExport();
+        fireEvent.mouseDown(screen.getByRole('dialog'));
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        fireEvent.mouseDown(backdrop());
+        expect(screen.queryByRole('dialog')).toBeNull();
+
+        let finish = (_saved: boolean) => {};
+        downloadFile.mockReturnValue(new Promise<boolean>((resolve) => (finish = resolve)));
+        openExport();
+        save();
+        fireEvent.mouseDown(backdrop());
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        finish(true);
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('is disabled when no row has valid coordinates', () => {
+        renderMap({result: result(['lat', 'lon'], [[100, 200]])});
+        expect(exportButton()).toBeDisabled();
+        expect(screen.queryByRole('button', {name: 'editor.resultMap.zoomIn'})).toBeNull();
     });
 });

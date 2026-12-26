@@ -45,8 +45,10 @@ impl Default for QueryCancellationState {
     }
 }
 
-/// Cooperative cancellation signal for transactional operations that must
-/// execute an explicit `ROLLBACK` before releasing or detaching the connection.
+/// Cooperative cancellation signal for operations that have to do something
+/// before they end: transactional ones execute an explicit `ROLLBACK` before
+/// releasing or detaching the connection, and background queries wait until
+/// the statement has stopped.
 #[derive(Default)]
 pub struct TransactionalCancelSignal {
     cancelled: std::sync::atomic::AtomicBool,

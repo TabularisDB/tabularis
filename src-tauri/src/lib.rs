@@ -18,6 +18,7 @@ pub mod ai_approval;
 #[cfg(test)]
 pub mod ai_approval_tests;
 pub mod ai_approval_watcher;
+pub mod editor_requests;
 pub mod ai_assistants;
 
 pub mod ai_notebook_export;
@@ -102,6 +103,7 @@ pub mod proxy;
 pub mod query_history;
 #[cfg(test)]
 pub mod query_history_tests;
+pub mod rds_iam_auth;
 pub mod routine_debug;
 pub mod runtime;
 pub mod sandbox;
@@ -155,6 +157,7 @@ pub mod async_rt {
     pub use tokio::task::{spawn, spawn_blocking, JoinHandle};
 }
 pub mod drivers {
+    pub mod cancellable;
     pub mod common;
     pub mod db_error;
     pub mod driver_trait;

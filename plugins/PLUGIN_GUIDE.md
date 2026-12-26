@@ -1137,6 +1137,7 @@ When a call exceeds the configured plugin call timeout, or its awaiting task is 
 - **Do not reply.** A notification has no response; writing one would put an unexpected line on `stdout`.
 - **Ignore unknown ids** (already finished, already cancelled, or not cancellable). A late or duplicate cancel must never be treated as an error.
 - **Keep reading `stdin` while a request runs.** A plugin that processes requests strictly one at a time only sees the cancel after the long call has finished.
+- An MCP client can run a read in the background and cancel it. That sends this notification too. Such a call has no default timeout: only one configured for the plugin applies, and the host cancels it after 30 minutes. Since a cancel is never answered, the client is told that it was requested but not confirmed.
 - Disabling the timeout (`0`) disables automatic deadline cancellation; explicit caller cancellation still sends the notification. Calls abandoned before dispatch are not sent to the plugin.
 
 ### Session State Refresh (Optional)
@@ -1281,7 +1282,7 @@ Get column information for a table.
 >
 > **Type precision/length fields:** `character_maximum_length`, `numeric_precision`, and `numeric_scale` are optional additive fields (same backward-compatibility rules as `comment`). When present, Tabularis preserves them in generated `CREATE TABLE` DDL — e.g. `numeric(10,2)` or `varchar(50)` instead of the bare type name — and the host may surface them in the column inspector. Omit them or return `null` for types that have no such modifier.
 >
-> **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`; keep the base type name in `data_type`, since value handling, editing and DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
+> **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`, and for a driver with the `mysql` SQL dialect, Generate SQL → Create Table writes it as the column type. Keep the base type name in `data_type`, since value handling, editing and other DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
 >
 > **Defaults for the column editor:** `default_sql` and `on_update` are optional additive fields (same backward-compatibility rules as `comment`). `default_sql` is the column default as SQL that can follow `DEFAULT` unchanged (`'new'`, `CURRENT_TIMESTAMP`, `(uuid())`), and `on_update` is the column's `ON UPDATE` expression. When `default_sql` is present, the Modify Column dialog starts with it as the default and sends it back in both `old_column.default_value` and `new_column.default_value`, so a rename keeps the default; `on_update` is passed through as `ColumnDefinition.on_update`. Without `default_sql` the default field starts empty, as before. `default_value` keeps whatever the server reports.
 >
@@ -1704,7 +1705,22 @@ Execute a SQL query and return results.
 | `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
 | `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
 
-If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
+If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins; the host decides what is editable. It only does so for a result whose columns come from more than one table instance (two tables, or the same table under two aliases): a result whose reported origins all name one table instance, such as `SELECT o.id, o.total FROM orders o JOIN customers c ...`, stays read-only with no lock icons, because the join can repeat or drop that table's rows. For such a multi-table result it:
+
+- fetches the structure of each reported table with `get_columns`, and keeps a column read-only unless it is a real, non-generated column of that table;
+- edits a column only when the table's full primary key is also in the result; primary keys themselves stay read-only;
+- keeps views, CTEs and derived tables, `UNION`/`INTERSECT`/`EXCEPT` results, and tables outside the query's schema read-only (MySQL reports a CTE as its base table with the CTE name as `table_alias`, so the host checks the statement as well);
+- treats a table that appears twice in the query as ambiguous, and keeps its columns read-only, unless the driver reports `table_alias` for it;
+- keeps a cell read-only in a row where its table's primary key is `NULL` (a `LEFT JOIN` without a match);
+- writes through the normal `update_record` RPC, one call per table row and column (with `expected_values` when the driver declares `optimistic_concurrency`, as for a single table), and never inserts or deletes rows in such a result.
+
+Locked columns show a lock icon in the result header with the reason.
+
+The same origins drive the foreign key actions of a result with no single table (a JOIN, aliased or grouped columns, including read-only connections): a column read straight from a table column with a single-column foreign key gets the link icon, "Preview related record" and "Open referenced row", using `get_foreign_keys` of that table. This needs a single `SELECT`: a subquery, a CTE or `UNION`/`INTERSECT`/`EXCEPT` turns it off, and a column counts only when the statement lists its table under the reported `table_alias` (or by name, without one), because MySQL reports a subquery, CTE or view column by its base table even after a rename.
+
+A table listed only after `STRAIGHT_JOIN` or an opening parenthesis (`FROM (orders o JOIN users u ON ...)`) gets no link, and neither does a column whose name another result column also has, because the grid finds a column's key by its name.
+
+Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 
@@ -2745,6 +2761,21 @@ The legacy path — a pull request adding an entry to `plugins/registry.json` (f
 > **Note:** `min_tabularis_version` is specified per-release inside the `releases[]` array,
 > not at the root plugin level. This allows older Tabularis installs to install an older
 > compatible release even when a newer release requires a higher app version.
+
+### AI assistant of a cloud service
+
+If the service behind your driver has an AI gateway, declare `ai_assistant` in the
+manifest and Tabularis lists it in **Settings → AI** next to the other providers.
+It is installed, disabled and removed together with the driver. The user picks one
+of your plugin's saved connections, and the host reads the API key and the URL from
+its secrets, so nothing is typed twice. A plugin UI can preselect the connection by
+saving its id in the `ai_connection_id` plugin setting.
+
+The optional `response_method` names an extension method that turns a raw model
+reply into text. The host calls it with scope `ai-response` and neither connection
+parameters nor credentials. See
+[Assistants inside a driver plugin](./ai-assistants/README.md#assistants-inside-a-driver-plugin)
+for the contract.
 
 ### Connection-bound editor workspaces
 

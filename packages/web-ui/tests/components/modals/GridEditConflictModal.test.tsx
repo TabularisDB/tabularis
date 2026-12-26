@@ -175,4 +175,19 @@ describe('GridEditConflictModal', () => {
             '{"id":3}': 'skip',
         });
     });
+
+    it('names the table of a row when the save covers several', () => {
+        render(
+            <GridEditConflictModal
+                isOpen
+                conflicts={[{...conflicts[0], table: 'customers'}, conflicts[1]]}
+                savedCount={0}
+                onClose={onClose}
+                onResolve={onResolve}
+            />,
+        );
+
+        expect(screen.getByText('customers: id = 2')).toBeInTheDocument();
+        expect(screen.getByText('id = 3')).toBeInTheDocument();
+    });
 });

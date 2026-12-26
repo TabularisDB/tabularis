@@ -17,8 +17,8 @@ pub use column_type::{
     UNKNOWN_SRID_ERROR_CODE,
 };
 pub use query::{
-    build_paginated_query, build_paginated_query_for, calculate_offset, calculate_query_timing,
-    calculate_query_timing_from_start, check_explainable_statement,
+    build_count_query, build_paginated_query, build_paginated_query_for, calculate_offset,
+    calculate_query_timing, calculate_query_timing_from_start, check_explainable_statement,
     check_explainable_statement_for_dialect, extract_user_limit, extract_user_offset,
     has_unread_row_limit, is_explainable_query, is_explainable_query_for, is_select_query,
     is_select_query_for, returns_result_set, returns_result_set_for, strip_leading_sql_comments,

@@ -273,6 +273,7 @@
     }
   },
   "sidebar": {
+    "holidayMessage": "Unterstütze Tabularis zu Weihnachten mit einer kleinen Spende",
     "historyViewList": "Einträge",
     "historyViewInsights": "Statistiken",
     "historyInsightsWindowFilter": "Vergleichszeitraum",
@@ -899,6 +900,8 @@
     "rowEditorFollowSelection": "Zeileneditor folgt der Auswahl",
     "rowEditorFollowSelectionDesc": "Wenn die Zeileneditor-Seitenleiste geöffnet ist, wird sie automatisch aktualisiert, um die neu ausgewählte Zeile anzuzeigen.",
     "sidebarSection": "Seitenleiste",
+    "christmasMode": "Weihnachtsmodus",
+    "christmasModeDesc": "Zeigt eine Weihnachtsmütze auf dem Logo und einen Link zur Weihnachtsseite.",
     "groupSidebarConnectionsByFolder": "Offene Verbindungen nach Ordner gruppieren",
     "groupSidebarConnectionsByFolderDesc": "Zeigt offene Verbindungen in der Seitenleiste in ihren Verbindungsordnern statt in einer flachen Liste.",
     "cellDoubleClickAction": "Doppelklick-Aktion für Zellen",
@@ -1012,6 +1015,34 @@
     "formatter_linesBetweenQueriesDesc": "Anzahl der Leerzeilen zwischen separaten SQL-Anweisungen.",
     "formatter_denseOperators": "Kompakte Operatoren",
     "formatter_denseOperatorsDesc": "Leerzeichen um Operatoren entfernen (z.B. a=1 statt a = 1).",
+    "formatter_preset": "Stilvorlage",
+    "formatter_presetDesc": "Wendet eine benannte Formatierungsvorlage an. Einzelne Optionen darunter überschreiben sie.",
+    "formatter_presetDefault": "Tabularis Default",
+    "formatter_presetCompact": "Kompakt",
+    "formatter_presetVerbose": "Ausführlich",
+    "formatter_preview": "Vorschau",
+    "formatter_postActions": "Aktionen nach der Formatierung",
+    "formatter_postActionsDesc": "Optionale Transformationen nach dem Formatieren. Alle Aktionen sind standardmäßig deaktiviert.",
+    "formatter_insertSemicolons": "Fehlende Semikolons einfügen",
+    "formatter_insertSemicolonsDesc": "Fügt Anweisungen, die noch nicht mit einem Semikolon enden, eines hinzu.",
+    "formatter_qualifyIdentifiers": "Bezeichner qualifizieren",
+    "formatter_qualifyIdentifiersDesc": "Stellt unqualifizierten Spaltennamen den Tabellennamen oder Alias voran, wenn Schemametadaten verfügbar sind.",
+    "formatter_expandStar": "SELECT * erweitern",
+    "formatter_expandStarDesc": "Ersetzt SELECT * durch explizite Spaltennamen, wenn Schemametadaten verfügbar sind.",
+    "formatter_exportStyle": "JSON exportieren",
+    "formatter_importStyle": "JSON importieren",
+    "formatter_styleShare": "Stil teilen",
+    "formatter_styleShareDesc": "Exportiere oder importiere deinen SQL-Formatierungsstil als lokale JSON-Datei.",
+    "formatter_styleImported": "SQL-Formatierungsstil importiert.",
+    "formatter_styleImportError": "Import des SQL-Formatierungsstils fehlgeschlagen: {{error}}",
+    "formatter_styleExportError": "Export des SQL-Formatierungsstils fehlgeschlagen: {{error}}",
+    "formatter_styleImportErr_invalidJson": "Ungültige JSON-Syntax",
+    "formatter_styleImportErr_notAnObject": "Stil-JSON muss ein Objekt sein",
+    "formatter_styleImportErr_unsupportedSchemaVersion": "Nicht unterstützte Schemaversion: {{value}}",
+    "formatter_styleImportErr_unknownPreset": "Unbekannte Vorlage: {{value}}",
+    "formatter_styleImportErr_invalidOptions": "Fehlendes oder ungültiges Optionsobjekt",
+    "formatter_styleImportErr_invalidPostActions": "Ungültiges Nachbearbeitungs-Objekt",
+    "formatter_styleImportErr_invalidField": "Ungültiger Wert für „{{field}}“",
     "autocomplete_title": "Autovervollständigung",
     "autocomplete_keywordCase": "Schlüsselwort-Schreibweise",
     "autocomplete_keywordCaseDesc": "Groß-/Kleinschreibung von SQL-Schlüsselwörtern, die durch die Autovervollständigung eingefügt werden.",
@@ -1019,6 +1050,12 @@
     "diagnostics_title": "SQL-Diagnose",
     "diagnostics_enabled": "Nicht aufgelöste Verweise hervorheben",
     "diagnostics_enabledDesc": "Markiert unbekannte Tabellen, Spalten und Aliase in PostgreSQL-SELECT-Anweisungen anhand der bereits geladenen Metadaten der Verbindung. Der Server bleibt maßgeblich, es wird nichts ausgeführt.",
+    "smells_enabled": "SQL-Smells markieren",
+    "smells_enabledDesc": "Warnt beim Tippen vor riskantem oder fragilem SQL, etwa SELECT * oder DELETE ohne WHERE. Wählen Sie die Regeln unten. Einige Warnungen bieten eine Schnellkorrektur. Es wird nichts ausgeführt.",
+    "smells_rule_selectStar": "SELECT * in einer Abfrage",
+    "smells_rule_missingSemicolon": "Anweisung ohne abschließendes Semikolon",
+    "smells_rule_deleteUpdateWithoutWhere": "DELETE oder UPDATE ohne WHERE",
+    "smells_rule_leadingWildcard": "LIKE-Muster, das mit % beginnt",
     "editConfigJson": "config.json bearbeiten",
     "editConfigJsonDesc": "Bearbeite die rohe Konfigurationsdatei direkt. Ein Neustart ist erforderlich, um Änderungen anzuwenden.",
     "configJsonModal": {
@@ -1125,7 +1162,13 @@
       "removeProvider": "{{provider}} entfernen",
       "removingProvider": "Anbieter wird entfernt…",
       "noExternalProviders": "Keine externen Anbieter verfügbar.",
-      "activeProviderRemoved": "Der aktive Anbieter wurde entfernt. KI wurde deaktiviert. Aktiviere KI und wähle einen anderen Anbieter, um fortzufahren."
+      "activeProviderRemoved": "Der aktive Anbieter wurde entfernt. KI wurde deaktiviert. Aktiviere KI und wähle einen anderen Anbieter, um fortzufahren.",
+      "connectionAccess": "Gespeicherte Verbindung",
+      "connection": "{{provider}}-Verbindung",
+      "connectionPlaceholder": "Verbindung auswählen",
+      "connectionHelp": "KI-Anfragen verwenden die mit dieser Verbindung gespeicherten Zugangsdaten.",
+      "noConnections": "Erstellen Sie zuerst eine {{provider}}-Verbindung.",
+      "connectionNotReady": "Diese Verbindung hat noch keine KI-Zugangsdaten. Fügen Sie sie in der Verbindung hinzu und wählen Sie sie erneut aus."
     },
     "updates": "Updates",
     "openSourceLibraries": "Open-Source-Bibliotheken",
@@ -1841,7 +1884,14 @@
     "defaultDatabase": "Standarddatenbank",
     "defaultDatabaseHint": "Neue Abfrage-Tabs verwenden diese Datenbank. Wenn Sie sie aus der Auswahl entfernen, wird die nächste ausgewählte Datenbank zum Standard.",
     "selectDatabasesHint": "Die Datenbanken auswählen, die diese Verbindung enthalten soll.",
-    "loadDatabasesHint": "Auf „Datenbanken laden“ klicken, um die verfügbaren Datenbanken abzurufen."
+    "loadDatabasesHint": "Auf „Datenbanken laden“ klicken, um die verfügbaren Datenbanken abzurufen.",
+    "iamAutoGenerateToken": "Token automatisch per AWS CLI erzeugen",
+    "iamAutoGenerateTokenHint": "Führt beim Verbinden `aws rds generate-db-auth-token` aus und hält das Token nur im Arbeitsspeicher (niemals im Schlüsselbund).",
+    "iamPromptMfa": "Beim Verbinden nach MFA-/OTP-Code fragen",
+    "iamPromptMfaHint": "Öffnet beim Verbinden eine Eingabe und übergibt den Code per stdin an die AWS CLI.",
+    "iamAutoTokenActiveHint": "Das Passwort wird beim Verbinden automatisch über die AWS CLI (`aws rds generate-db-auth-token`) erzeugt.",
+    "iamAutoTokenActiveMfaHint": "Das Passwort wird beim Verbinden automatisch über die AWS CLI erzeugt (MFA-Code wird abgefragt).",
+    "configureIamAuth": "IAM konfigurieren"
   },
   "sshConnections": {
     "title": "SSH-Verbindungen",
@@ -2356,6 +2406,7 @@
     "pageOf": "Seite {{current}} von {{total}}",
     "page": "Seite {{current}}",
     "loadRowCount": "Zeilenanzahl laden",
+    "rowCountFailed": "Die Zeilen konnten nicht gezählt werden: {{error}}",
     "rowCount": "{{total}} Zeilen",
     "executePrompt": "Führe eine Abfrage aus, um Ergebnisse zu sehen",
     "results": {
@@ -2466,6 +2517,19 @@
     "exportLoadedRowsWarningUnknownTotal": "Es wurden nur {{loaded}} geladene Zeilen exportiert. Das Ergebnis enthält mehr Zeilen als geladen wurden. Blättere durch das Ergebnis oder führe eine eingeschränktere Abfrage aus, wenn du mehr Zeilen exportieren musst.",
     "queryParameters": "Abfrageparameter",
     "formatSql": "SQL formatieren",
+    "expandWildcards": "SELECT * erweitern",
+    "insertSemicolons": "Fehlende Semikolons einfügen",
+    "expandWildcardsNothing": "Kein SELECT * mit bekannten Spalten zum Erweitern",
+    "insertSemicolonsNothing": "Keine fehlenden Semikolons",
+    "smells": {
+      "selectStar": "SELECT * liest jede Spalte. Geben Sie die Spalten an, die die Abfrage braucht.",
+      "missingSemicolon": "Diese Anweisung endet nicht mit einem Semikolon.",
+      "deleteUpdateWithoutWhere": "Diese Anweisung hat keine WHERE-Klausel und filtert daher nicht, welche Zeilen sie ändert.",
+      "leadingWildcard": "Ein LIKE-Muster, das mit % beginnt, kann keinen normalen (B-Tree-)Index auf der Spalte nutzen.",
+      "fixInsertSemicolon": "Semikolon einfügen",
+      "fixAddWhere": "WHERE-Klausel hinzufügen"
+    },
+    "sqlActions": "Weitere SQL-Aktionen",
     "selectCurrentStatement": "Aktuelle Anweisung auswählen",
     "statementOutline": {
       "title": "Anweisungen",
@@ -2493,6 +2557,8 @@
     "paramValuePlaceholder": "Wert (z. B. 'Text' oder 123)",
     "failedCreateRow": "Erstellen einer neuen Zeile fehlgeschlagen: ",
     "failedProcessInsertions": "Verarbeitung von Einfügungen fehlgeschlagen: ",
+    "joinEditsKept": "Einige Änderungen wurden nicht gespeichert und bleiben ausstehend: Ihre Tabelle kann nicht mehr beschrieben werden (die Struktur hat sich geändert oder konnte nicht gelesen werden).",
+    "joinEditsConflict": "\"{{table}}\".\"{{column}}\" wurde in derselben Zeile auf unterschiedliche Werte geändert (die Tabelle kommt mehrfach im Ergebnis vor). Ändern Sie es nur an einer Stelle.",
     "fieldRequired": "Dieses Feld ist erforderlich",
     "newNotebook": "Neues Notebook",
     "openSqlFile": "SQL-Datei öffnen…",
@@ -3085,15 +3151,37 @@
       "showRow": "Zeile {{row}} im Raster anzeigen",
       "moreRows": "und {{count}} weitere Zeilen",
       "emptyNoRowsTitle": "Keine Zeilen zum Darstellen",
-      "emptyNoColumnsTitle": "Keine Spalten für Breiten- und Längengrad",
-      "emptyNoColumnsHint": "Die Karte braucht zwei numerische Spalten: eine für den Breitengrad und eine für den Längengrad.",
+      "emptyNoColumnsTitle": "Keine Ortsspalten",
+      "emptyNoColumnsHint": "Die Karte braucht zwei numerische Spalten für Breiten- und Längengrad oder eine Geometriespalte mit WKT- oder GeoJSON-Werten, zum Beispiel aus ST_AsText oder ST_AsGeoJSON.",
       "emptyMaskedTitle": "Koordinatenspalten sind maskiert",
       "emptyMaskedHint": "Maskierte Spalten werden nie dargestellt. Die Maskierung sensibler Spalten blendet sie in diesem Ergebnis aus.",
       "emptyPickTitle": "Spalten für Breiten- und Längengrad wählen",
       "emptyPickHint": "Keine Spalte hat einen Koordinatennamen. Wählen Sie oben je eine Spalte für jede Achse.",
       "emptyNoPointsTitle": "Keine gültigen Koordinaten",
       "emptyNoPointsHint": "Jede geprüfte Zeile hat einen leeren, nicht numerischen oder ungültigen Wert (Breitengrad -90 bis 90, Längengrad -180 bis 180). Prüfen Sie, ob die beiden Spalten vertauscht sind.",
-      "loadFailed": "Die Karte konnte nicht geladen werden"
+      "plot": "Darstellen",
+      "plotPair": "Breiten- und Längengrad",
+      "assumeWgs84": "Kein Koordinatensystem in den Daten: als WGS 84 lesen, Längengrad zuerst",
+      "skipBlank": "leer: {{count}}",
+      "skipInvalid": "keine gültige Geometrie: {{count}}",
+      "skipEmpty": "leere Geometrie: {{count}}",
+      "skipUnsupported": "Geometrietyp nicht unterstützt: {{count}}",
+      "skipOtherReference": "nicht in WGS 84 ({{systems}}): {{count}}",
+      "skipOutOfRange": "außerhalb des Bereichs: {{count}}",
+      "skipUnconfirmed": "unbekanntes Koordinatensystem: {{count}}",
+      "skipOverLimit": "über der Grenze von {{max}} Eckpunkten: {{count}}",
+      "shapeStatus": "Ort {{index}} von {{total}}: {{kind}}, Eckpunkte: {{vertices}}, Zeilen: {{count}}",
+      "shapeDetail": "{{kind}} · Eckpunkte: {{vertices}}",
+      "emptyUnconfirmedTitle": "Unbekanntes Koordinatensystem",
+      "emptyUnconfirmedHint": "Die Werte nennen ihr Koordinatensystem nicht. Wenn sie in WGS 84 mit dem Längengrad vor dem Breitengrad vorliegen, aktivieren Sie oben das Kästchen, um sie zu zeichnen.",
+      "emptyNoShapesTitle": "Keine Geometrie zum Zeichnen",
+      "emptyNoShapesHint": "Die Karte zeichnet Point-, LineString- und Polygon-Werte in WGS 84 (Längengrad -180 bis 180, Breitengrad -90 bis 90). Die Gründe für übersprungene Zeilen stehen oben.",
+      "loadFailed": "Die Karte konnte nicht geladen werden",
+      "exportGeoJson": "GeoJSON exportieren",
+      "exportFeatures": "Zu speichernde Punkte: {{count}}",
+      "exportProperties": "Eigenschaften",
+      "exportPropertiesHint": "Wähle die Spalten, die mit jedem Punkt gespeichert werden. Maskierte Spalten werden nicht aufgeführt.",
+      "exportFailed": "Die Datei konnte nicht gespeichert werden: {{error}}"
     },
     "resultChart": {
       "viewLabel": "Ergebnisansicht",
@@ -3877,7 +3965,8 @@
       "blocked_pending_approval": "Ausstehend",
       "denied": "Abgelehnt",
       "error": "Fehler",
-      "timeout": "Zeitüberschreitung"
+      "timeout": "Zeitüberschreitung",
+      "cancelled": "Abgebrochen"
     },
     "queryKind": {
       "select": "Lesen",
@@ -4192,6 +4281,11 @@
         "start": "Verbindung zur Datenbank wird hergestellt",
         "ok": "Datenbankverbindung hergestellt",
         "error": "Datenbankverbindung fehlgeschlagen"
+      },
+      "iamToken": {
+        "start": "AWS-RDS-IAM-Auth-Token wird erzeugt",
+        "ok": "AWS-RDS-IAM-Auth-Token bereit",
+        "error": "AWS-RDS-IAM-Auth-Token konnte nicht erzeugt werden"
       }
     },
     "title": "Protokoll des Verbindungstests",
@@ -4508,6 +4602,8 @@
     "kindUuid": "UUID",
     "kindDate": "Datum",
     "kindDatetime": "Zeitstempel",
+    "kindTime": "Uhrzeit",
+    "kindYear": "Jahr",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum-Werte",
     "kindForeignKey": "Fremdschlüssel",
@@ -4583,5 +4679,16 @@
       "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
       "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
+  },
+  "iamMfa": {
+    "title": "AWS-MFA-Authentifizierung",
+    "description": "Gib den MFA-/TOTP-Code aus deiner Authenticator-App ein, um ein temporäres AWS-RDS-Auth-Token zu erzeugen.",
+    "codeLabel": "MFA-/OTP-Code",
+    "codePlaceholder": "000000",
+    "ephemeralHint": "Wird an den Tabularis-Host gesendet und per stdin an die AWS CLI übergeben. Niemals gespeichert.",
+    "submit": "Authentifizieren"
+  },
+  "tenant": {
+    "accessDenied": "Der Zugriff auf diese Verbindung oder Datenbank wurde widerrufen oder ist für Ihr Konto nicht zulässig."
   }
 }

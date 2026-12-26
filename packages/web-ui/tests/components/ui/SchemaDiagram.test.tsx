@@ -332,3 +332,46 @@ describe('SchemaDiagram Graphviz DOT export', () => {
         );
     });
 });
+
+describe('SchemaDiagram cross-schema foreign keys', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.downloadTextFile.mockResolvedValue(true);
+    });
+
+    it('does not link a key to a same-named table of another schema', async () => {
+        mocks.getSchema.mockResolvedValue([
+            {name: 'customers', columns: [column('id', 'int', true)], foreign_keys: []},
+            {
+                name: 'orders',
+                columns: [column('customer_id', 'int'), column('crm_customer_id', 'int')],
+                foreign_keys: [
+                    {
+                        name: 'fk_shop',
+                        column_name: 'customer_id',
+                        ref_table: 'customers',
+                        ref_column: 'id',
+                        ref_schema: 'shop',
+                    },
+                    {
+                        name: 'fk_crm',
+                        column_name: 'crm_customer_id',
+                        ref_table: 'customers',
+                        ref_column: 'id',
+                        ref_schema: 'crm',
+                    },
+                ],
+            },
+        ] satisfies TableSchema[]);
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="shop" />);
+
+        await screen.findByTestId('node-orders');
+        fireEvent.click(screen.getByRole('button', {name: /erDiagram\.export$/}));
+        fireEvent.click(screen.getByText('erDiagram.exportDot'));
+
+        await waitFor(() => expect(mocks.downloadTextFile).toHaveBeenCalledTimes(1));
+        const contents = mocks.downloadTextFile.mock.calls[0][1].contents as string;
+        expect(contents).toContain('orders:customer_id -> customers:id;');
+        expect(contents).not.toContain('orders:crm_customer_id -> customers:id;');
+    });
+});

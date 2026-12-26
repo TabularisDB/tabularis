@@ -82,6 +82,21 @@ describe('sqlGenerator utils', () => {
             expect(result).toBe("  `id` INT NOT NULL DEFAULT 'active'");
         });
 
+        it('should restate the default as SQL when the driver reports it raw (MySQL)', () => {
+            const quoted = {...baseColumn, default_value: "it's", default_sql: "'it''s'"};
+            expect(generateColumnDefinition(quoted, 'mysql')).toBe(
+                "  `id` INT NOT NULL DEFAULT 'it''s'",
+            );
+            const expression = {
+                ...baseColumn,
+                default_value: 'CURRENT_TIMESTAMP',
+                default_sql: 'CURRENT_TIMESTAMP',
+            };
+            expect(generateColumnDefinition(expression, 'mysql')).toBe(
+                '  `id` INT NOT NULL DEFAULT CURRENT_TIMESTAMP',
+            );
+        });
+
         it('should add AUTO_INCREMENT for MySQL', () => {
             const column = {...baseColumn, is_auto_increment: true};
             const result = generateColumnDefinition(column, 'mysql');
@@ -228,6 +243,83 @@ describe('sqlGenerator utils', () => {
             const column = {...baseColumn, data_type: 'datetime'};
             const result = generateColumnDefinition(column, 'mysql');
             expect(result).toBe('  `id` datetime NOT NULL');
+        });
+    });
+
+    describe('MySQL column types', () => {
+        const column = (overrides: Partial<TableColumn>): TableColumn => ({
+            name: 'c',
+            data_type: 'int',
+            is_pk: false,
+            is_nullable: true,
+            is_auto_increment: false,
+            default_value: null,
+            ...overrides,
+        });
+        const mysqlCaps = makeCaps({
+            identifier_quote: '`',
+            auto_increment_keyword: 'AUTO_INCREMENT',
+            sql_dialect: 'mysql',
+        });
+
+        it('should keep the length, precision and size from the full type', () => {
+            const cases: Array<[string, string]> = [
+                ['datetime', 'datetime(3)'],
+                ['varbinary', 'varbinary(16)'],
+                ['binary', 'binary(2)'],
+                ['bit', 'bit(8)'],
+                ['float', 'float(7,3)'],
+                ['tinyint', 'tinyint(1)'],
+            ];
+            for (const [data_type, full_type] of cases) {
+                const result = generateColumnDefinition(column({data_type, full_type}), 'mysql');
+                expect(result).toBe(`  \`c\` ${full_type}`);
+            }
+        });
+
+        it('should keep UNSIGNED and ZEROFILL', () => {
+            const id = column({
+                name: 'id',
+                full_type: 'int unsigned',
+                is_nullable: false,
+                is_auto_increment: true,
+            });
+            expect(generateColumnDefinition(id, mysqlCaps)).toBe(
+                '  `id` int unsigned NOT NULL AUTO_INCREMENT',
+            );
+            const qty = column({data_type: 'smallint', full_type: 'smallint(5) unsigned zerofill'});
+            expect(generateColumnDefinition(qty, 'mariadb')).toBe(
+                '  `c` smallint(5) unsigned zerofill',
+            );
+        });
+
+        it('should restate ON UPDATE after the default', () => {
+            const created = column({
+                data_type: 'datetime',
+                full_type: 'datetime(3)',
+                is_nullable: false,
+                default_value: 'CURRENT_TIMESTAMP(3)',
+                default_sql: 'CURRENT_TIMESTAMP(3)',
+                on_update: 'CURRENT_TIMESTAMP(3)',
+                comment: 'last change',
+            });
+            expect(generateColumnDefinition(created, mysqlCaps)).toBe(
+                "  `c` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT 'last change'",
+            );
+        });
+
+        it('should say NULL for a nullable TIMESTAMP', () => {
+            const seen = column({data_type: 'timestamp', full_type: 'timestamp(6)'});
+            expect(generateColumnDefinition(seen, 'mysql')).toBe('  `c` timestamp(6) NULL');
+            const datetime = column({data_type: 'datetime'});
+            expect(generateColumnDefinition(datetime, 'mysql')).toBe('  `c` datetime');
+        });
+
+        it('should keep a known SRID and drop the unknown-SRID marker', () => {
+            const known = column({data_type: 'point', full_type: 'point SRID 4326'});
+            expect(generateColumnDefinition(known, 'mysql')).toBe('  `c` point SRID 4326');
+            const unknown = column({data_type: 'point', full_type: 'point SRID unknown'});
+            expect(generateColumnDefinition(unknown, 'mysql')).toBe('  `c` point');
         });
     });
 
@@ -486,6 +578,23 @@ describe('sqlGenerator utils', () => {
             expect(result[0]).toContain('`user_profile_id`');
             expect(result[0]).toContain('`user_profiles`');
         });
+
+        it('qualifies a table referenced in another schema or database', () => {
+            const fk: ForeignKey = {
+                name: 'fk_crm_customer',
+                column_name: 'crm_customer_id',
+                ref_table: 'customers',
+                ref_column: 'id',
+                ref_schema: 'crm',
+            };
+            expect(generateForeignKeyConstraints([fk], '`', 'shop')[0]).toContain(
+                'REFERENCES `crm`.`customers` (`id`)',
+            );
+            expect(generateForeignKeyConstraints([fk], '`')[0]).toContain('`crm`.`customers`');
+            expect(generateForeignKeyConstraints([fk], '"', 'crm')[0]).toContain(
+                'REFERENCES "customers" ("id")',
+            );
+        });
     });
 
     describe('generateIndexStatements', () => {
@@ -717,6 +826,20 @@ describe('sqlGenerator utils', () => {
             },
         ];
 
+        it("qualifies foreign keys to another schema than the table's", () => {
+            const fk: ForeignKey = {
+                name: 'bills_cat_fk',
+                column_name: 'name',
+                ref_table: 'cats',
+                ref_column: 'name',
+                ref_schema: 'public',
+            };
+            const sql = (schema: string) =>
+                generateCreateTableSQL('bills', columns, [fk], [], 'postgres', null, schema);
+            expect(sql('billing')).toContain('REFERENCES "public"."cats" ("name")');
+            expect(sql('public')).toContain('REFERENCES "cats" ("name")');
+        });
+
         it('should generate complete CREATE TABLE for MySQL', () => {
             const result = generateCreateTableSQL('users', columns, [], [], 'mysql');
             expect(result).toContain('CREATE TABLE `users` (');
@@ -932,6 +1055,88 @@ describe('sqlGenerator utils', () => {
             const lines = result.split('\n');
             expect(lines[0]).toBe('CREATE TABLE `users` (');
             expect(lines[lines.length - 1]).toBe(');');
+        });
+
+        it('should ignore the full type and ON UPDATE outside MySQL', () => {
+            const reported: TableColumn[] = [
+                {
+                    name: 'id',
+                    data_type: 'bigint',
+                    full_type: 'bigint',
+                    is_pk: true,
+                    is_nullable: false,
+                    is_auto_increment: true,
+                    default_value: null,
+                },
+                {
+                    name: 'name',
+                    data_type: 'character varying',
+                    full_type: 'character varying(80)',
+                    character_maximum_length: 80,
+                    is_pk: false,
+                    is_nullable: false,
+                    is_auto_increment: false,
+                    default_value: "'x'::character varying",
+                },
+                {
+                    name: 'price',
+                    data_type: 'numeric',
+                    full_type: 'numeric(10,2)',
+                    numeric_precision: 10,
+                    numeric_scale: 2,
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                    default_value: null,
+                },
+                {
+                    name: 'seen',
+                    data_type: 'timestamp with time zone',
+                    full_type: 'timestamp(3) with time zone',
+                    on_update: 'now()',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                    default_value: 'now()',
+                },
+                {
+                    name: 'at',
+                    data_type: 'timestamp',
+                    full_type: 'timestamp(0)',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                    default_value: null,
+                },
+            ];
+            const postgres = [
+                'CREATE TABLE "t" (',
+                '  "id" BIGSERIAL NOT NULL,',
+                '  "name" character varying(80) NOT NULL DEFAULT \'x\'::character varying,',
+                '  "price" numeric(10,2),',
+                '  "seen" timestamp with time zone DEFAULT now(),',
+                '  "at" timestamp,',
+                '  PRIMARY KEY ("id")',
+                ');',
+            ].join('\n');
+            expect(generateCreateTableSQL('t', reported, [], [], 'postgres')).toBe(postgres);
+            const pgPlugin = makeCaps({serial_type: 'SERIAL', sql_dialect: 'postgres'});
+            expect(generateCreateTableSQL('t', reported, [], [], pgPlugin)).toBe(postgres);
+
+            const sqlite: TableColumn[] = [
+                {...reported[0], data_type: 'INTEGER', full_type: 'INTEGER'},
+                {...reported[1], data_type: 'VARCHAR(80)', full_type: 'VARCHAR(80) COLLATE x'},
+                reported[4],
+            ];
+            expect(generateCreateTableSQL('t', sqlite, [], [], 'sqlite')).toBe(
+                [
+                    'CREATE TABLE "t" (',
+                    '  "id" INTEGER PRIMARY KEY AUTOINCREMENT,',
+                    '  "name" VARCHAR(80) NOT NULL DEFAULT \'x\'::character varying,',
+                    '  "at" timestamp',
+                    ');',
+                ].join('\n'),
+            );
         });
 
         it('should separate indexes with blank line', () => {
