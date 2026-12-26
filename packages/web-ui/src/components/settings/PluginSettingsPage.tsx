@@ -26,6 +26,7 @@ import {
 } from '@/utils/pluginConfig';
 import {findConnectionsForDrivers} from '@/utils/connectionManager';
 import {buildPluginIssueUrl, resolvePluginRepoUrl} from '@/utils/pluginIssueReport';
+import {pluginSettingText} from '@/utils/settingsSearch';
 import {APP_VERSION} from '@/version';
 import type {PluginManifest, PluginSettingDefinition} from '@/types/plugins';
 
@@ -97,24 +98,6 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saved, setSaved] = useState(false);
     const [saving, setSaving] = useState(false);
-
-    const getSettingLabel = useCallback(
-        (def: PluginSettingDefinition) =>
-            t(`settings.plugins.pluginSettings.builtin.${pluginId}.${def.key}.label`, {
-                defaultValue: def.label,
-            }),
-        [pluginId, t],
-    );
-
-    const getSettingDescription = useCallback(
-        (def: PluginSettingDefinition) =>
-            def.description
-                ? t(`settings.plugins.pluginSettings.builtin.${pluginId}.${def.key}.description`, {
-                      defaultValue: def.description,
-                  })
-                : undefined,
-        [pluginId, t],
-    );
 
     const handleBrowse = async () => {
         const selected = await choosePlatformServerPath(platform);
@@ -487,22 +470,26 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
             {/* Dynamic settings */}
             {definitions.length > 0 && (
                 <SettingSection title={t('settings.plugins.pluginSettings.title')}>
-                    {definitions.map((def) => (
-                        <div key={def.key}>
-                            <SettingRow
-                                label={`${getSettingLabel(def)}${def.required ? ' *' : ''}`}
-                                description={getSettingDescription(def)}
-                                vertical={def.type !== 'boolean'}
-                            >
-                                {renderField(def)}
-                            </SettingRow>
-                            {errors[def.key] && (
-                                <p className="text-xs text-accent-error -mt-2 mb-2 pl-0.5">
-                                    {errors[def.key]}
-                                </p>
-                            )}
-                        </div>
-                    ))}
+                    {definitions.map((def) => {
+                        const {label, description} = pluginSettingText(t, pluginId, def);
+                        return (
+                            <div key={def.key}>
+                                <SettingRow
+                                    settingId={def.key}
+                                    label={`${label}${def.required ? ' *' : ''}`}
+                                    description={description}
+                                    vertical={def.type !== 'boolean'}
+                                >
+                                    {renderField(def)}
+                                </SettingRow>
+                                {errors[def.key] && (
+                                    <p className="text-xs text-accent-error -mt-2 mb-2 pl-0.5">
+                                        {errors[def.key]}
+                                    </p>
+                                )}
+                            </div>
+                        );
+                    })}
                 </SettingSection>
             )}
 

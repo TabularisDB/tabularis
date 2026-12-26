@@ -780,6 +780,7 @@
     }
   },
   "settings": {
+    "searchSettings": "搜索设置",
     "seconds": "秒",
     "title": "设置",
     "general": "通用",

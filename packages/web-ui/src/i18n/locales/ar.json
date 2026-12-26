@@ -814,6 +814,7 @@
     }
   },
   "settings": {
+    "searchSettings": "البحث في الإعدادات",
     "title": "الإعدادات",
     "general": "عام",
     "snippets": {

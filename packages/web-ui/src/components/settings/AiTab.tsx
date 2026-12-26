@@ -293,6 +293,7 @@ export function AiTab() {
 
             <div className="mb-5 space-y-3">
                 <Link
+                    data-setting={t('settings.ai.manageProviders')}
                     to="?tab=plugins&kind=ai-assistant"
                     className="inline-flex items-center gap-2 text-sm text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 >

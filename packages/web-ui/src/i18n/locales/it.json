@@ -819,6 +819,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Cerca impostazioni",
     "title": "Impostazioni",
     "general": "Generali",
     "snippets": {

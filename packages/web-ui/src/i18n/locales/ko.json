@@ -717,6 +717,7 @@
     }
   },
   "settings": {
+    "searchSettings": "설정 검색",
     "title": "설정",
     "general": "일반",
     "snippets": {

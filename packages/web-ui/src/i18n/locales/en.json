@@ -798,6 +798,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Search settings",
     "title": "Settings",
     "general": "General",
     "snippets": {
