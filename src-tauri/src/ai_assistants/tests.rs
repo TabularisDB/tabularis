@@ -126,6 +126,31 @@ fn response_selectors_skip_anthropic_thinking_blocks() {
 }
 
 #[test]
+fn anthropic_replies_cut_off_by_the_output_limit_are_errors() {
+    let manifest = parse_manifest(package("anthropic").to_string().as_bytes()).unwrap();
+    let response = &manifest.ai_assistant.generate.response;
+    for content in [
+        json!([{"type":"thinking","thinking":""},{"type":"text","text":"DELETE FROM users"}]),
+        json!([{"type":"thinking","thinking":""}]),
+    ] {
+        let error = recipe::response_text(
+            &json!({"stop_reason":"max_tokens","content":content}),
+            response,
+        )
+        .unwrap_err();
+        assert!(error.contains("output limit"), "{error}");
+    }
+    assert_eq!(
+        recipe::response_text(
+            &json!({"stop_reason":"end_turn","content":[{"type":"text","text":"SELECT 1;"}]}),
+            response,
+        )
+        .unwrap(),
+        "SELECT 1;"
+    );
+}
+
+#[test]
 fn response_text_accepts_a_string_or_typed_content_blocks() {
     let manifest = parse_manifest(package("custom-openai").to_string().as_bytes()).unwrap();
     let response = &manifest.ai_assistant.generate.response;

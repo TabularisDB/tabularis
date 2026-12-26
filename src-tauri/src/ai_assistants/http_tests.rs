@@ -113,6 +113,8 @@ async fn every_provider_generates_through_the_same_declarative_http_runtime() {
         if id == "anthropic" {
             assert_eq!(headers["x-api-key"], "fixture-key");
             assert!(body.get("temperature").is_none());
+            // Thinking counts toward the limit, so a small one can leave no room for the answer.
+            assert_eq!(body["max_tokens"], 16000);
             assert_eq!(body["system"], "SQL instructions");
         } else if id == "ollama" {
             assert!(!headers.contains_key("authorization"));

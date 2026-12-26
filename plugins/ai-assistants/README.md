@@ -70,7 +70,8 @@ Responses use JSON Pointers, such as `/choices/0/message/content`. When the
 pointer resolves to an array of typed content blocks instead of a string, the
 host joins the `text` blocks and ignores the others, such as reasoning. A `select`
 filter chooses the first matching block and `value_path` extracts its text.
-Anthropic skips thinking blocks by selecting `type: text`. Gemini skips parts
+Anthropic skips thinking blocks by selecting `type: text`. A reply with
+`stop_reason: "max_tokens"` is an error, because its text is cut off. Gemini skips parts
 with `thought: true`, and discovers only models supporting `generateContent`.
 Filters support `equals`, array `contains`, string `starts_with`, prefix lists
 and `missing_matches`.
