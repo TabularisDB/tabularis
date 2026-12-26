@@ -23,7 +23,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePo
 use sqlx::Row;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 
 /// File name of the shared database inside the config directory.
@@ -38,8 +38,35 @@ pub const MAX_KEYS_PER_READ: usize = 256;
 pub const SCHEMA_VERSION: i64 = 1;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_CACHED_POOLS: usize = 64;
+const POOL_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
 
-static POOLS: Lazy<Mutex<HashMap<PathBuf, SqlitePool>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+pub(crate) struct CachedPool {
+    pub(crate) pool: SqlitePool,
+    pub(crate) last_used: Instant,
+}
+
+static POOLS: Lazy<Mutex<HashMap<PathBuf, CachedPool>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn evict_pools(
+    pools: &mut HashMap<PathBuf, CachedPool>,
+    now: Instant,
+    max_entries: usize,
+    idle_ttl: Duration,
+) {
+    pools.retain(|_, entry| now.duration_since(entry.last_used) < idle_ttl);
+
+    while pools.len() > max_entries {
+        let Some(oldest) = pools
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used)
+            .map(|(path, _)| path.clone())
+        else {
+            break;
+        };
+        pools.remove(&oldest);
+    }
+}
 
 /// Location of the shared database for a config directory.
 pub fn database_path(config_dir: &Path) -> PathBuf {
@@ -83,10 +110,12 @@ fn validate_keys(keys: &[String]) -> Result<(), String> {
     keys.iter().try_for_each(|key| validate_key(key))
 }
 
-async fn pool(database: &Path) -> Result<SqlitePool, String> {
+pub(crate) async fn pool(database: &Path) -> Result<SqlitePool, String> {
     let mut pools = POOLS.lock().await;
-    if let Some(pool) = pools.get(database) {
-        return Ok(pool.clone());
+    let now = Instant::now();
+    if let Some(entry) = pools.get_mut(database) {
+        entry.last_used = now;
+        return Ok(entry.pool.clone());
     }
     if let Some(parent) = database.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -102,7 +131,21 @@ async fn pool(database: &Path) -> Result<SqlitePool, String> {
         .await
         .map_err(|error| format!("Failed to open the UI state database: {error}"))?;
     migrate(&pool).await?;
-    pools.insert(database.to_path_buf(), pool.clone());
+    let inserted_at = Instant::now();
+    // Evicted entries are dropped rather than closed so in-flight clones finish cleanly.
+    evict_pools(
+        &mut pools,
+        inserted_at,
+        MAX_CACHED_POOLS.saturating_sub(1),
+        POOL_IDLE_TTL,
+    );
+    pools.insert(
+        database.to_path_buf(),
+        CachedPool {
+            pool: pool.clone(),
+            last_used: inserted_at,
+        },
+    );
     Ok(pool)
 }
 
@@ -294,7 +337,7 @@ pub async fn compare_and_set_entry(
 
 /// Closes and forgets a cached pool, so tests can remove temporary folders.
 pub async fn close(database: &Path) {
-    if let Some(pool) = POOLS.lock().await.remove(database) {
-        pool.close().await;
+    if let Some(entry) = POOLS.lock().await.remove(database) {
+        entry.pool.close().await;
     }
 }

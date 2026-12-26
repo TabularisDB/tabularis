@@ -30,7 +30,9 @@ use crate::routine_debug::DebugCommand;
 /// How `--access-scope tenant` classifies an RPC command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TenantAccess {
-    /// Session-scoped read-only metadata allowed for any authenticated principal.
+    /// Allowed for any authenticated principal without a connection grant:
+    /// covers session-scoped read-only metadata as well as principal-partitioned
+    /// UI state commands (`get_ui_state`, `set_ui_state`, `delete_ui_state`).
     AllowSession,
     /// Catalogue query filtered in `application/connections.rs` by `context.principal`.
     CatalogueFiltered,
@@ -165,7 +167,7 @@ fn host_settings_access(cmd: HostSettingsRpcCommand) -> TenantAccess {
 fn ui_state_access(cmd: UiStateRpcCommand) -> TenantAccess {
     match cmd {
         // Partitioned per (tenant_id, user_id) under principal_workspace_dir,
-        // with ui-state://changed notifications scoped to the caller's session.
+        // with ui-state://changed notifications delivered only to sessions of the same principal.
         UiStateRpcCommand::Get | UiStateRpcCommand::Set | UiStateRpcCommand::Delete => {
             TenantAccess::AllowSession
         }
