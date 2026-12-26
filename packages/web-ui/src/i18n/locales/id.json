@@ -3111,6 +3111,7 @@
       "includedInReport": "Disertakan di Laporan",
       "excludedFromReport": "Dikeluarkan dari Laporan",
       "reportOutdated": "Kedaluwarsa",
+      "refreshOutdatedResult": "Jalankan sel ini lagi untuk menggunakan input saat ini.",
       "reportNoOutput": "Belum ada output. Jalankan notebook untuk memuat hasil.",
       "reportEmpty": "Tidak ada sel yang disertakan di laporan ini.",
       "scalarRef": {

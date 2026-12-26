@@ -65,6 +65,12 @@ import {
     type NotebookRunRequest,
 } from '@/utils/notebookExecutionPlan';
 import {
+    findOutdatedNotebookResults,
+    matchesNotebookRunInputs,
+    notebookRunContext,
+    recordNotebookRunInputs,
+} from '@/utils/notebookFreshness';
+import {
     resolveNotebookSqlSyntax,
     resolveQueryVariables,
     supportsNamedResultReferences,
@@ -235,6 +241,16 @@ function NotebookContent({
         enabled: isActive,
     });
     const {settings} = useSettings();
+    const runContext = useMemo(
+        () =>
+            notebookRunContext({
+                connectionId,
+                resultPageSize: settings.resultPageSize,
+                syntax: sqlDialect,
+                variableOptions,
+            }),
+        [connectionId, settings.resultPageSize, sqlDialect, variableOptions],
+    );
     const {showAlert} = useAlert();
     const {matchesShortcut} = useKeybindings();
     const {
@@ -265,7 +281,6 @@ function NotebookContent({
         {kind: 'delete'; cellId: string} | {kind: 'clear'} | null
     >(null);
     const [viewMode, setViewMode] = useState<NotebookViewMode>('edit');
-    const [executedParamsByCell, setExecutedParamsByCell] = useState<Record<string, string>>({});
     // Rows edited in the Parameters panel and not applied yet. Kept here so they
     // survive a switch between Edit and Report view; never saved, never in undo.
     const [paramDrafts, setParamDrafts] = useState<ParamDrafts>({});
@@ -434,16 +449,17 @@ function NotebookContent({
     }
     const stopOnError = notebook?.stopOnError ?? false;
     const params = useMemo(() => notebook?.params ?? [], [notebook?.params]);
-    const currentParamsSignature = useMemo(() => JSON.stringify(params), [params]);
-    const outdatedCellIds = useMemo(() => {
-        const set = new Set<string>();
-        for (const [cellId, ranParams] of Object.entries(executedParamsByCell)) {
-            if (ranParams !== currentParamsSignature) {
-                set.add(cellId);
-            }
-        }
-        return set;
-    }, [executedParamsByCell, currentParamsSignature]);
+    const outdatedCellIds = useMemo(
+        () =>
+            findOutdatedNotebookResults({
+                cells: notebook?.cells ?? [],
+                params,
+                syntax: sqlDialect,
+                fallbackSchema: effectiveSchema,
+                context: runContext,
+            }),
+        [notebook?.cells, params, sqlDialect, effectiveSchema, runContext],
+    );
     // A parameter can hold a cell reference, so the checks read the SQL that runs.
     const prepareCheckedSql = useCallback(
         (sql: string) => (params.length ? resolveParams(sql, params, sqlDialect).sql : sql),
@@ -677,19 +693,7 @@ function NotebookContent({
                 if (!state) return;
                 const runParams = state.params ?? [];
                 const paramSignature = JSON.stringify(runParams);
-                const requestedLimit = Math.floor(settings.resultPageSize);
-                const limit =
-                    Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : 100;
-                const {identifierQuote, escapeBackslashes, backslashLiterals, booleanLiterals} =
-                    variableOptions;
-                const dialectFingerprint = JSON.stringify([
-                    sqlDialect.dialect,
-                    sqlDialect.options,
-                    identifierQuote,
-                    escapeBackslashes,
-                    backslashLiterals,
-                    booleanLiterals,
-                ]);
+                const context = runContext;
                 const planned = buildNotebookExecutionPlan({
                     cells: state.cells,
                     request,
@@ -704,25 +708,7 @@ function NotebookContent({
                         runParams.length
                             ? resolveParams(sql, runParams, sqlDialect)
                             : {sql, errors: []},
-                    canReuse: (node, snapshot) => {
-                        const prior = node.cell.result && cachedRunInputs.get(node.cell.result);
-                        if (!prior) return false;
-                        return (
-                            node.cell.id === prior.cellId &&
-                            node.cell.content === prior.sourceSql &&
-                            connectionId === prior.connectionId &&
-                            node.schema === prior.schema &&
-                            node.sql === prior.sql &&
-                            dialectFingerprint === prior.dialectFingerprint &&
-                            limit === prior.limit &&
-                            node.prerequisites.length === prior.prerequisites.length &&
-                            node.prerequisites.every(
-                                (index, i) =>
-                                    prior.prerequisites[i].id === snapshot[index].id &&
-                                    prior.prerequisites[i].result === snapshot[index].result,
-                            )
-                        );
-                    },
+                    canReuse: (node, snapshot) => matchesNotebookRunInputs(node, snapshot, context),
                 });
 
                 const cellLabel = (index: number) =>
@@ -873,7 +859,7 @@ function NotebookContent({
                                 const response = await client.call('execute_query', {
                                     connectionId,
                                     query: resolved.sql,
-                                    limit,
+                                    limit: context.limit,
                                     page: 1,
                                     ...(schema ? {schema} : {}),
                                 });
@@ -904,6 +890,13 @@ function NotebookContent({
                                 const executionTime = performance.now() - start;
                                 const response = outcome.kind === 'success' ? outcome.result : null;
                                 const error = outcome.kind === 'failed' ? outcome.error : undefined;
+                                const entry = createHistoryEntry(
+                                    cell.content.trim(),
+                                    response,
+                                    error,
+                                    executionTime,
+                                );
+                                recordNotebookRunInputs(response ?? entry, node, inputs, context);
                                 if (response) {
                                     cachedRunInputs.set(response, {
                                         cellId: id,
@@ -911,8 +904,8 @@ function NotebookContent({
                                         connectionId,
                                         schema,
                                         sql,
-                                        dialectFingerprint,
-                                        limit,
+                                        dialectFingerprint: context.dialectFingerprint,
+                                        limit: context.limit,
                                         prerequisites: node.prerequisites.map((index) => ({
                                             id: inputs[index].id,
                                             result: inputs[index].result,
@@ -923,23 +916,9 @@ function NotebookContent({
                                     result: response,
                                     error,
                                     executionTime,
-                                    history: addHistoryEntry(
-                                        current.history ?? [],
-                                        createHistoryEntry(
-                                            cell.content.trim(),
-                                            response,
-                                            error,
-                                            executionTime,
-                                        ),
-                                    ),
+                                    history: addHistoryEntry(current.history ?? [], entry),
                                 };
                             });
-                            if (committed && !signal.aborted) {
-                                setExecutedParamsByCell((prev) => ({
-                                    ...prev,
-                                    [id]: paramSignature,
-                                }));
-                            }
                             if (outcome.kind === 'success') {
                                 // An unapplied result cannot feed this run's consumers.
                                 // Leave its write fingerprint intact for any future retry.
@@ -990,7 +969,7 @@ function NotebookContent({
             notebookId,
             readNotebook,
             readNotebookCells,
-            settings.resultPageSize,
+            runContext,
             showAlert,
             sqlDialect,
             t,
@@ -1141,7 +1120,6 @@ function NotebookContent({
             updateTab(tab.id, {notebookId: newId, title, isLoading: false});
             resetHistory();
             setRunAllResult(null);
-            setExecutedParamsByCell({});
 
             showAlert(t('editor.notebook.importSuccess'), {kind: 'info'});
         } catch {
@@ -1392,7 +1370,6 @@ function NotebookContent({
         setPendingAction(null);
         if (isExecuting) return;
         updateNotebook(clearCellOutputs(readNotebookCells()));
-        setExecutedParamsByCell({});
         setRunAllResult(null);
     }, [isExecuting, readNotebookCells, updateNotebook]);
 
@@ -1650,6 +1627,12 @@ function NotebookContent({
                                 className="relative scroll-mt-4"
                             >
                                 {showLineAt(index) && renderDropLine('top')}
+                                {outdatedCellIds.has(cell.id) && !cell.isLoading && !cell.error && (
+                                    <p role="status" className="mb-1 text-xs text-accent-warning">
+                                        {t('editor.notebook.reportOutdated')} ·{' '}
+                                        {t('editor.notebook.refreshOutdatedResult')}
+                                    </p>
+                                )}
                                 <NotebookCellWrapper
                                     controlsKey={controlsKey}
                                     cell={cell}
