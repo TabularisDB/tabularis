@@ -167,7 +167,8 @@ export function updateDateTime(
     mode: DateInputMode,
 ): string {
     const next = {...parseDateTime(value), ...changes};
-    next.day = Math.min(next.day, daysInMonth(next.month, next.year));
+    // A year below 1000 is still being typed: clamping to it would lose 29 Feb.
+    if (next.year >= 1000) next.day = Math.min(next.day, daysInMonth(next.month, next.year));
     const formatted = formatDateTime(next, mode);
     if (mode === 'date') return formatted;
 

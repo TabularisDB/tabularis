@@ -147,6 +147,15 @@ describe('DateInput', () => {
             expect(onChange).toHaveBeenLastCalledWith('2027-03-01 10:00:00.123456');
         });
 
+        it.each([
+            ['2028', '2028-02-29 10:00:00.5'],
+            ['2023', '2023-02-28 10:00:00.5'],
+        ])('29 February while the year %s is typed', (year, expected) => {
+            const onChange = renderControlled('2024-02-29 10:00:00.5', 'datetime');
+            for (let digits = 1; digits <= 4; digits++) typeInto(0, year.slice(0, digits));
+            expect(onChange).toHaveBeenLastCalledWith(expected);
+        });
+
         it('so changing a field back restores the original value', () => {
             const onChange = renderControlled('2026-03-01T10:00:00.123+02:00', 'datetime');
             typeInto(1, '11');
