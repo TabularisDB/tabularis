@@ -264,7 +264,7 @@ Before finishing:
 - Comments and docs must be in English
 - Keep code split by responsibility; avoid a monolithic `main.rs`
 - Add unit tests for extracted utility logic
-- When updating this repo itself, follow `AGENTS.md` requirements including GitNexus impact analysis before editing existing symbols
+- When updating this repo itself, follow `AGENTS.md`
 - Use `pnpm` for frontend-side validation in this repo and `cargo` for plugin validation
 
 ## Common Mistakes

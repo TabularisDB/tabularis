@@ -37,10 +37,10 @@ For each factual assertion in the description, prove it:
 - "Uses `common.search` / `common.noResults` i18n keys" → `grep '"search"\|"noResults"' packages/web-ui/src/i18n/locales/en.json`.
 - "Removing `searchable={false}` enables search" → read the component default (`grep searchable packages/web-ui/src/components/ui/Select.tsx`).
 - "Reads `default_port` from the manifest" → check the type (`packages/web-ui/src/types/plugins.ts`) — is it nullable? What's the fallback?
-- New Tauri command → confirm it's registered in `src-tauri/src/lib.rs` `invoke_handler`.
+- New Tauri command → confirm it's registered in `generate_handler!` in `src-tauri/src/transport/desktop/mod.rs`, and that the web RPC (`transport/web/rpc.rs`) has a route to the same `application/` function.
 
 ### 4. Impact analysis (per AGENTS.md)
-For each non-trivial symbol the PR touches, run `gitnexus_impact({target, direction: "upstream"})` and note blast radius / risk. Flag HIGH/CRITICAL.
+For each shared symbol the PR touches, run `node .gitnexus/run.cjs impact <symbol> --direction upstream` and note its callers and risk level in the review. Without a local index, search for the callers instead.
 
 ### 5. Check out the PR branch — this is mandatory before running tests
 Your local checkout is almost never the PR branch, so its tests **silently don't exist** (`cargo test <name>` → "0 filtered out", `vitest` count looks normal but is missing the new cases). Always:
@@ -52,8 +52,8 @@ Tell the user which branch they were on so they can return (`git checkout <their
 
 ### 6. Run the PR's tests on that branch
 ```bash
-pnpm vitest run <changed test files>          # e.g. tests/utils/k8s.test.ts
-cd src-tauri && cargo test --lib <module>::<test_mod>   # full path; partial names filter to 0
+pnpm test <changed test files>          # paths relative to packages/web-ui, e.g. tests/utils/k8s.test.ts
+(cd src-tauri && cargo test --lib <module>::<test_mod>)   # full path; partial names filter to 0
 ```
 Report real pass counts, not "looks fine."
 

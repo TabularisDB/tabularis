@@ -24,24 +24,32 @@ interface XxxModalProps {
 ### 2. Standard Imports
 
 ```typescript
-import { useState, useEffect } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { X, Loader2 } from "lucide-react";  // Close icon + loading spinner
-import { invoke } from "@tauri-apps/api/core";  // If using Tauri commands
-import { useAlert } from "@/hooks/useAlert";  // For notifications (showAlert)
+import { Loader2, X } from "lucide-react"; // Loading spinner + close icon
+import { Modal } from "@/components/ui/Modal";
+import { useTabularisClient } from "@/hooks/useTabularisClient"; // For backend calls
+import { useAlert } from "@/hooks/useAlert"; // For notifications (showAlert)
 ```
+
+Call the backend with `useTabularisClient()` and `client.call(...)`. ESLint fails on a direct `@tauri-apps/*` import, because the same modal also runs in the web version.
 
 ### 3. Render Pattern
 
-All modals must follow this HTML structure:
+Wrap the panel in the shared `Modal` (`packages/web-ui/src/components/ui/Modal.tsx`). It renders the overlay in a portal, returns nothing while `isOpen` is false, and closes on Escape. The panel inside carries the dialog semantics:
 
 ```tsx
-if (!isOpen) return null;
+const { t } = useTranslation();
+const titleId = useId();
 
 return (
-  <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm">
-    <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[600px] max-h-[90vh] overflow-hidden flex flex-col">
-      
+  <Modal isOpen={isOpen} onClose={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="bg-elevated border border-strong rounded-xl shadow-2xl w-[600px] max-h-[90vh] overflow-hidden flex flex-col"
+    >
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-default bg-base">
         <div className="flex items-center gap-3">
@@ -49,11 +57,16 @@ return (
             <Icon size={20} className="text-accent" />
           </div>
           <div>
-            <h2 className="text-lg font-semibold text-primary">{t("xxx.title")}</h2>
+            <h2 id={titleId} className="text-lg font-semibold text-primary">{t("xxx.title")}</h2>
             <p className="text-xs text-secondary">{t("xxx.subtitle")}</p>
           </div>
         </div>
-        <button onClick={onClose} className="text-secondary hover:text-primary transition-colors">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t("common.close")}
+          className="text-secondary hover:text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        >
           <X size={20} />
         </button>
       </div>
@@ -65,25 +78,19 @@ return (
 
       {/* Footer (optional) */}
       <div className="p-4 border-t border-default bg-base/50 flex justify-end gap-3">
-        <button onClick={onClose} className="px-4 py-2 text-secondary hover:text-primary transition-colors text-sm">
-          {t("common.cancel")}
-        </button>
-        <button onClick={handleAction} className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium">
-          {t("common.save")}
-        </button>
+        {/* Cancel and primary buttons, see Buttons below */}
       </div>
     </div>
-  </div>
+  </Modal>
 );
 ```
+
+For a small complete modal with a form, see `packages/web-ui/src/components/modals/SetCellsValueModal.tsx`.
 
 ## Visual Styling Standards
 
 ### Overlay
-- `fixed inset-0 bg-black/50` - Semi-transparent black background
-- `backdrop-blur-sm` - Subtle blur effect
-- `z-[100]` - High z-index to appear above all other elements
-- `flex items-center justify-center` - Center modal vertically and horizontally
+- Comes from the shared `Modal`. Pass `overlayClassName` only when a modal needs a different layer or alignment.
 
 ### Container
 - `bg-elevated` - Use elevated background color
@@ -193,11 +200,12 @@ Use for displaying key-value information:
 
 ## Accessibility Requirements
 
-1. **Early Return**: Always use `if (!isOpen) return null;` before any logic or rendering
-2. **Close Button**: Always include the X button in the top-right corner
-3. **Focus Management**: Use `autoFocus` on primary input fields when modal opens
-4. **Escape Key**: Modal should close when pressing Escape (implement via useEffect if needed)
-5. **Backdrop Click**: Optional: close modal when clicking outside (on the overlay)
+The general rules are in [accessibility.md](./accessibility.md). For modals:
+
+1. **Close Button**: Include the X button in the top-right corner, with a translated `aria-label`
+2. **Focus Management**: Use `autoFocus` on the primary input field
+3. **Escape Key**: `Modal` handles it, and with stacked modals it closes only the top one. Don't add another listener
+4. **Backdrop Click**: Optional, with `closeOnBackdrop`
 
 ## Best Practices
 
@@ -207,109 +215,3 @@ Use for displaying key-value information:
 4. **Form Validation**: Validate before submitting, show inline errors
 5. **Consistent Width**: Use 600px for standard modals, adjust only when necessary
 6. **Scrollable Content**: Ensure content is scrollable with `overflow-y-auto` when needed
-
-## Examples
-
-### Simple Information Modal
-```tsx
-export const InfoModal = ({ isOpen, onClose, title, message }: InfoModalProps) => {
-  const { t } = useTranslation();
-  if (!isOpen) return null;
-  
-  return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm">
-      <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[600px] max-h-[90vh] overflow-hidden flex flex-col">
-        <div className="flex items-center justify-between p-4 border-b border-default bg-base">
-          <h2 className="text-lg font-semibold text-primary">{title}</h2>
-          <button onClick={onClose} className="text-secondary hover:text-primary transition-colors">
-            <X size={20} />
-          </button>
-        </div>
-        <div className="p-6">
-          <p className="text-secondary">{message}</p>
-        </div>
-        <div className="p-4 border-t border-default bg-base/50 flex justify-end">
-          <button onClick={onClose} className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium">
-            {t("common.ok")}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-```
-
-### Form Modal with Loading State
-```tsx
-export const CreateModal = ({ isOpen, onClose, onSubmit }: CreateModalProps) => {
-  const { t } = useTranslation();
-  const [name, setName] = useState("");
-  const [loading, setLoading] = useState(false);
-  
-  if (!isOpen) return null;
-  
-  const handleSubmit = async () => {
-    setLoading(true);
-    try {
-      await onSubmit(name);
-      onClose();
-    } finally {
-      setLoading(false);
-    }
-  };
-  
-  return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm">
-      <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[600px] max-h-[90vh] overflow-hidden flex flex-col">
-        {/* Header with icon */}
-        <div className="flex items-center justify-between p-4 border-b border-default bg-base">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-accent-primary/15 rounded-lg">
-              <Plus size={20} className="text-accent" />
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold text-primary">{t("create.title")}</h2>
-              <p className="text-xs text-secondary">{t("create.subtitle")}</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-secondary hover:text-primary transition-colors">
-            <X size={20} />
-          </button>
-        </div>
-        
-        {/* Form content */}
-        <div className="p-6 space-y-4">
-          <div>
-            <label className="text-xs uppercase font-bold text-muted mb-1 block">
-              {t("create.nameLabel")}
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full px-3 py-2 bg-base border border-strong rounded-lg text-primary focus:border-focus focus:outline-none"
-              placeholder={t("create.namePlaceholder")}
-              autoFocus
-            />
-          </div>
-        </div>
-        
-        {/* Footer with loading state */}
-        <div className="p-4 border-t border-default bg-base/50 flex justify-end gap-3">
-          <button onClick={onClose} className="px-4 py-2 text-secondary hover:text-primary transition-colors text-sm">
-            {t("common.cancel")}
-          </button>
-          <button 
-            onClick={handleSubmit}
-            disabled={loading || !name}
-            className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 disabled:opacity-50 text-inverse rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
-          >
-            {loading && <Loader2 size={16} className="animate-spin" />}
-            {t("common.create")}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-```
