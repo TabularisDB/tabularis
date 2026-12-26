@@ -279,6 +279,43 @@ pub(crate) fn export_select(
     columns: &[TableColumn],
     reads: &[ColumnRead],
 ) -> String {
+    // A built-in read aliases each column to its own name, and a bare name
+    // in ORDER BY means the alias: sorting would follow the text form
+    // (`10` before `2`) and could no longer use the key's index. The table's
+    // own column is named in full instead.
+    let table_ref = dialect.table_ref(schema, table);
+    let keys = columns
+        .iter()
+        .filter(|column| column.is_pk)
+        .map(|column| {
+            let name = dialect.quote_identifier(&column.name);
+            if reads.is_empty() {
+                name
+            } else {
+                format!("{table_ref}.{name}")
+            }
+        })
+        .collect::<Vec<_>>();
+    let order = if keys.is_empty() {
+        String::new()
+    } else {
+        format!(" ORDER BY {}", keys.join(", "))
+    };
+    format!(
+        "{}{order}",
+        export_select_unordered(dialect, schema, table, columns, reads)
+    )
+}
+
+/// [`export_select`] without the `ORDER BY`, so rows come in the table's own
+/// order, as the database dump has always written them.
+pub(crate) fn export_select_unordered(
+    dialect: &DumpDialect,
+    schema: Option<&str>,
+    table: &str,
+    columns: &[TableColumn],
+    reads: &[ColumnRead],
+) -> String {
     let selected = columns
         .iter()
         .filter(|column| !column.is_generated)
@@ -312,29 +349,7 @@ pub(crate) fn export_select(
     } else {
         selected.join(", ")
     };
-    // A built-in read aliases each column to its own name, and a bare name
-    // in ORDER BY means the alias: sorting would follow the text form
-    // (`10` before `2`) and could no longer use the key's index. The table's
-    // own column is named in full instead.
-    let table_ref = dialect.table_ref(schema, table);
-    let keys = columns
-        .iter()
-        .filter(|column| column.is_pk)
-        .map(|column| {
-            let name = dialect.quote_identifier(&column.name);
-            if reads.is_empty() {
-                name
-            } else {
-                format!("{table_ref}.{name}")
-            }
-        })
-        .collect::<Vec<_>>();
-    let order = if keys.is_empty() {
-        String::new()
-    } else {
-        format!(" ORDER BY {}", keys.join(", "))
-    };
-    format!("SELECT {list} FROM {table_ref}{order}")
+    format!("SELECT {list} FROM {}", dialect.table_ref(schema, table))
 }
 
 /// One exported row as SQL values, following how each column was read.
