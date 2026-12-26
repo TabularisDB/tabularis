@@ -1327,3 +1327,30 @@ async fn sqlite_dump_keeps_table_order_when_an_index_covers_the_columns() {
         .get(0);
     assert_eq!(count, 151);
 }
+
+#[test]
+fn a_row_that_would_pass_the_size_limit_starts_a_new_insert() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dump.sql");
+    let dialect = postgres_dialect();
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+    let mut batch = Vec::new();
+    for length in [100, MAX_INSERT_BYTES - 50] {
+        let values = vec!["1".repeat(length)];
+        write_insert_batch(
+            &mut writer,
+            &dialect,
+            None,
+            "t",
+            Some("v"),
+            &mut batch,
+            values,
+        )
+        .unwrap();
+    }
+    flush_insert_batch(&mut writer, &dialect, None, "t", Some("v"), &mut batch).unwrap();
+    drop(writer);
+
+    let dump = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(dump.matches("INSERT INTO").count(), 2);
+}

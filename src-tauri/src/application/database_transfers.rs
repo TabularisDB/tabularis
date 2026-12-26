@@ -1010,7 +1010,7 @@ where
     Ok(())
 }
 
-/// Size at which a batch of rows is written out, so that large values don't
+/// Rows are written out before they pass this size, so that large values don't
 /// build a statement over the server's packet limit.
 const MAX_INSERT_BYTES: usize = 1024 * 1024;
 
@@ -1023,11 +1023,16 @@ fn write_insert_batch(
     batch: &mut Vec<String>,
     values: Vec<String>,
 ) -> Result<(), String> {
-    batch.push(format!("({})", values.join(", ")));
+    let row = format!("({})", values.join(", "));
     // Plugin rows (no column list) keep their batches of 100.
-    let full =
-        columns.is_some() && batch.iter().map(String::len).sum::<usize>() >= MAX_INSERT_BYTES;
-    if batch.len() >= 100 || full {
+    if columns.is_some()
+        && !batch.is_empty()
+        && batch.iter().map(String::len).sum::<usize>() + row.len() > MAX_INSERT_BYTES
+    {
+        flush_insert_batch(writer, dialect, schema, table, columns, batch)?;
+    }
+    batch.push(row);
+    if batch.len() >= 100 {
         flush_insert_batch(writer, dialect, schema, table, columns, batch)?;
     }
     Ok(())
