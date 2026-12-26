@@ -1,4 +1,5 @@
-import {useEffect, useId, useRef} from 'react';
+import {Modal} from '@/components/ui/Modal';
+import {useId, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import {X, FileCode, Network, BookOpen} from 'lucide-react';
 import {Table as TableIcon} from 'lucide-react';
@@ -28,33 +29,20 @@ export const TabSwitcherModal = ({
     const listRef = useRef<HTMLDivElement>(null);
     const titleId = useId();
 
-    useEffect(() => {
-        if (!isOpen) return;
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                onDismiss();
-            }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onDismiss]);
-
     if (!isOpen) return null;
 
     return (
-        <div
-            role="presentation"
-            className="fixed inset-0 bg-black/50 flex items-start justify-center z-[100] backdrop-blur-sm pt-[15vh]"
-            onClick={(e) => {
-                if (e.target === e.currentTarget) onDismiss();
-            }}
+        <Modal
+            isOpen={isOpen}
+            onClose={onDismiss}
+            closeOnBackdrop
+            overlayClassName="fixed inset-0 bg-black/50 flex items-start justify-center z-[100] backdrop-blur-sm pt-[15vh] max-md:pt-4"
         >
             <div
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] max-h-[60vh] overflow-hidden flex flex-col"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] max-h-[60dvh] overflow-hidden flex flex-col"
             >
                 {/* Header */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-default bg-base">
@@ -97,7 +85,7 @@ export const TabSwitcherModal = ({
                                         onClose(tab.id);
                                     }}
                                     aria-label={t('editor.closeTab')}
-                                    className="p-0.5 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-tertiary text-muted hover:text-primary transition-all shrink-0"
+                                    className="p-0.5 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:bg-surface-tertiary text-muted hover:text-primary transition-all shrink-0"
                                     title={t('editor.closeTab')}
                                 >
                                     <X size={12} />
@@ -113,6 +101,6 @@ export const TabSwitcherModal = ({
                     <span>{t('editor.tabSwitcher.escHint')}</span>
                 </div>
             </div>
-        </div>
+        </Modal>
     );
 };

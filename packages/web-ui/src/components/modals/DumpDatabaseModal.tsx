@@ -252,6 +252,7 @@ export const DumpDatabaseModal = ({
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={onClose}
             overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
@@ -337,7 +338,7 @@ export const DumpDatabaseModal = ({
                                             : t('dump.selectAll')}
                                     </button>
                                 </div>
-                                <div className="overflow-y-auto p-2 grid grid-cols-2 gap-2">
+                                <div className="overflow-y-auto p-2 grid grid-cols-1 md:grid-cols-2 gap-2">
                                     {tablesLoading && effectiveTables.length === 0 ? (
                                         <div className="col-span-2 flex items-center justify-center gap-2 p-4 text-muted text-sm">
                                             <Loader2 size={16} className="animate-spin" />

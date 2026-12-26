@@ -189,6 +189,7 @@ export const ExportTableModal = ({
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={onClose}
             overlayClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] backdrop-blur-sm"

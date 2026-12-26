@@ -123,7 +123,7 @@ const ExplainSelectionContent = ({
                                     e.stopPropagation();
                                     onSelect(entry.query);
                                 }}
-                                className="mt-0.5 shrink-0 p-1.5 rounded-md text-muted opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 focus-visible:opacity-100 hover:bg-accent-success/20 hover:text-accent-success transition-all"
+                                className="mt-0.5 shrink-0 p-1.5 rounded-md text-muted opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:bg-accent-success/20 hover:text-accent-success transition-all"
                                 title={t('editor.explainSelection.explainSingle')}
                             >
                                 <Network size={13} />

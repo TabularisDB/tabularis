@@ -1,3 +1,4 @@
+import {Modal} from '@/components/ui/Modal';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type React from 'react';
 import {useTranslation} from 'react-i18next';
@@ -711,12 +712,11 @@ export function ServerSessionsView({
             </div>
 
             {inspectedSession && (
-                <div
-                    role="presentation"
-                    onClick={(event) => {
-                        if (event.target === event.currentTarget) closeDialogs();
-                    }}
-                    className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 backdrop-blur-sm p-4"
+                <Modal
+                    isOpen
+                    onClose={closeDialogs}
+                    closeOnBackdrop
+                    overlayClassName="fixed inset-0 bg-black/60 flex items-center justify-center z-50 backdrop-blur-sm p-4"
                 >
                     {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape and Tab focus trap belong on the dialog */}
                     <div
@@ -726,7 +726,7 @@ export function ServerSessionsView({
                         aria-labelledby="session-query-modal-title"
                         tabIndex={-1}
                         onKeyDown={handleDialogKeyDown}
-                        className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col overflow-hidden"
+                        className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-2xl max-h-[80dvh] flex flex-col overflow-hidden"
                     >
                         <div className="flex items-center justify-between px-4 py-3 border-b border-default bg-base">
                             <h3
@@ -812,16 +812,15 @@ export function ServerSessionsView({
                             </button>
                         </div>
                     </div>
-                </div>
+                </Modal>
             )}
 
             {pendingAction && (
-                <div
-                    role="presentation"
-                    onClick={(event) => {
-                        if (event.target === event.currentTarget) closeDialogs();
-                    }}
-                    className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 backdrop-blur-sm p-4"
+                <Modal
+                    isOpen
+                    onClose={closeDialogs}
+                    closeOnBackdrop
+                    overlayClassName="fixed inset-0 bg-black/60 flex items-center justify-center z-50 backdrop-blur-sm p-4"
                 >
                     {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape and Tab focus trap belong on the dialog */}
                     <div
@@ -831,7 +830,7 @@ export function ServerSessionsView({
                         aria-labelledby="session-confirm-modal-title"
                         tabIndex={-1}
                         onKeyDown={handleDialogKeyDown}
-                        className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-md overflow-hidden"
+                        className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden"
                     >
                         <div className="flex items-center gap-3 p-4 border-b border-default bg-base">
                             <div className="p-2 rounded-lg bg-accent-error/20 border border-accent-error/30">
@@ -903,7 +902,7 @@ export function ServerSessionsView({
                             </button>
                         </div>
                     </div>
-                </div>
+                </Modal>
             )}
         </div>
     );

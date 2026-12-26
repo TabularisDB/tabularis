@@ -385,6 +385,7 @@ export const NewConnectionModal = ({
     const sslModeHintId = useId();
     const defaultDatabaseInputId = useId();
     const defaultDatabaseHintId = useId();
+    const dialogTitleId = useId();
     const {drivers, allDrivers, refresh: refreshDrivers} = useDrivers();
     const {settings, updateSetting} = useSettings();
     const {invalidate: invalidateK8sAsync, run: runK8sAsync} = useLatestAsync();
@@ -5133,7 +5134,7 @@ export const NewConnectionModal = ({
                     {/* Inline SSH config */}
                     {sshMode === 'inline' && (
                         <div className="space-y-4">
-                            <div className="grid grid-cols-3 gap-3">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                 <FieldInput
                                     className="col-span-2"
                                     label={t('newConnection.sshHost')}
@@ -5149,7 +5150,7 @@ export const NewConnectionModal = ({
                                     placeholder="22"
                                 />
                             </div>
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                 <FieldInput
                                     label={t('newConnection.sshUser')}
                                     value={formData.ssh_user}
@@ -5326,7 +5327,7 @@ export const NewConnectionModal = ({
                         onChange={(v) => updateSsmField('ssm_target', v)}
                         placeholder="i-0123456789abcdef0"
                     />
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <FieldInput
                             label={t('newConnection.ssmProfile')}
                             value={formData.ssm_profile}
@@ -5963,9 +5964,13 @@ export const NewConnectionModal = ({
         <Modal
             isOpen={isOpen}
             onClose={handleClose}
+            fullScreenOnCompact
             overlayClassName="fixed inset-0 bg-black/60 flex items-center justify-center z-[100] backdrop-blur-sm"
         >
             <fieldset
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={dialogTitleId}
                 disabled={isPersistencePending}
                 aria-busy={isPersistencePending}
                 className={clsx(
@@ -5974,17 +5979,23 @@ export const NewConnectionModal = ({
                 )}
             >
                 {/* ── Top bar: step-aware title / name + progress + close ── */}
-                <div className="flex items-center gap-3 px-5 py-3 border-b border-default bg-base">
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3 px-5 max-md:px-3 py-3 border-b border-default bg-base shrink-0">
                     {step === 'form' && activeDriverNotInstalled ? (
                         /* Install gate: there is no connection to name or classify yet,
                so the header shows a plain title instead of name/environment. */
-                        <h2 className="flex-1 truncate text-base font-semibold text-primary">
+                        <h2
+                            id={dialogTitleId}
+                            className="flex-1 truncate text-base font-semibold text-primary"
+                        >
                             {t('connectionCatalogue.installTitle', {
                                 defaultValue: 'Install driver',
                             })}
                         </h2>
                     ) : step === 'form' && isNewPluginSetup ? (
-                        <h2 className="flex-1 truncate text-base font-semibold text-primary">
+                        <h2
+                            id={dialogTitleId}
+                            className="flex-1 truncate text-base font-semibold text-primary"
+                        >
                             {activeDriver?.name ?? driver}
                         </h2>
                     ) : step === 'form' ? (
@@ -6014,9 +6025,18 @@ export const NewConnectionModal = ({
                                         : 'text-primary placeholder:text-muted/50',
                                 )}
                             />
+                            {/* An input has no text content, so label the dialog with a hidden heading. */}
+                            <h2 id={dialogTitleId} className="sr-only">
+                                {isEditing
+                                    ? t('newConnection.titleEdit')
+                                    : t('newConnection.titleNew')}
+                            </h2>
                         </>
                     ) : (
-                        <h2 className="flex-1 truncate text-base font-semibold text-primary">
+                        <h2
+                            id={dialogTitleId}
+                            className="flex-1 truncate text-base font-semibold text-primary"
+                        >
                             {pendingGroup
                                 ? t('newConnection.selectDriverTitle', {
                                       defaultValue: 'Select a driver',
@@ -6316,7 +6336,7 @@ export const NewConnectionModal = ({
                         )}
 
                         {/* Tab content */}
-                        <div className="flex-1 overflow-y-auto p-5">
+                        <div className="flex-1 min-h-0 overflow-y-auto p-5 max-md:p-3">
                             {hasPluginSetup && (isNewPluginSetup || activeTab === 'general') ? (
                                 <SlotAnchor
                                     name="connection-modal.setup"
@@ -6357,8 +6377,8 @@ export const NewConnectionModal = ({
 
                 {/* ── Footer: test status + actions (form step only) ── */}
                 {step === 'form' && !activeDriverNotInstalled && !isNewPluginSetup && (
-                    <div className="border-t border-default bg-base">
-                        <div className="px-5 py-3 flex items-center gap-3">
+                    <div className="border-t border-default bg-base shrink-0">
+                        <div className="px-5 max-md:px-3 py-3 flex flex-wrap items-center gap-2 sm:gap-3">
                             {/* Test button */}
                             {!hasPluginSetup && (
                                 <button

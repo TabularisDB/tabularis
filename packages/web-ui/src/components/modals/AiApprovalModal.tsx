@@ -1,3 +1,4 @@
+import {Modal} from '@/components/ui/Modal';
 import {useEffect, useId, useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {
@@ -50,6 +51,7 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
     const [viewMode, setViewMode] = useState<ExplainViewMode>('graph');
     const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
     const [planExpanded, setPlanExpanded] = useState(false);
+    const titleId = useId();
     const planTitleId = useId();
 
     // Reset local state if a new pending arrives.
@@ -59,19 +61,6 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
         setReason('');
         setPlanExpanded(false);
     }, [approval.id, approval.query]);
-
-    // Close the expanded plan overlay with Escape without dismissing the parent modal.
-    useEffect(() => {
-        if (!planExpanded) return;
-        const handler = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                e.stopPropagation();
-                setPlanExpanded(false);
-            }
-        };
-        window.addEventListener('keydown', handler, true);
-        return () => window.removeEventListener('keydown', handler, true);
-    }, [planExpanded]);
 
     const [explainPlan, setExplainPlan] = useState<ExplainPlan | null>(null);
     useEffect(() => {
@@ -117,8 +106,19 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
     };
 
     return (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[120] backdrop-blur-sm">
-            <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[860px] max-w-[95vw] max-h-[92vh] overflow-hidden flex flex-col">
+        <Modal
+            isOpen
+            onClose={onClose}
+            closeOnEscape={false}
+            fullScreenOnCompact
+            overlayClassName="fixed inset-0 bg-black/60 flex items-center justify-center z-[120] backdrop-blur-sm"
+        >
+            <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={titleId}
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[860px] max-w-[95vw] max-h-[92dvh] overflow-hidden flex flex-col"
+            >
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <div className="flex items-center gap-3 min-w-0">
@@ -135,7 +135,10 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
                             />
                         </div>
                         <div className="min-w-0">
-                            <h2 className="text-lg font-semibold text-primary truncate">
+                            <h2
+                                id={titleId}
+                                className="text-lg font-semibold text-primary truncate"
+                            >
                                 {/* Unknown kinds are treated as writes, mirroring the
                     fail-closed classification of the backend approval gate. */}
                                 {t(
@@ -288,18 +291,18 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
             </div>
 
             {planExpanded && explainPlan && (
-                <div
-                    role="presentation"
-                    className="fixed inset-0 bg-black/70 flex items-center justify-center z-[130] backdrop-blur-sm"
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) setPlanExpanded(false);
-                    }}
+                <Modal
+                    isOpen
+                    onClose={() => setPlanExpanded(false)}
+                    closeOnBackdrop
+                    fullScreenOnCompact
+                    overlayClassName="fixed inset-0 bg-black/70 flex items-center justify-center z-[130] backdrop-blur-sm"
                 >
                     <div
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby={planTitleId}
-                        className="bg-elevated border border-strong rounded-xl shadow-2xl w-[95vw] h-[90vh] overflow-hidden flex flex-col"
+                        className="bg-elevated border border-strong rounded-xl shadow-2xl w-[95vw] h-[90dvh] overflow-hidden flex flex-col"
                     >
                         <div className="flex items-center justify-between p-3 border-b border-default bg-base">
                             <h3 id={planTitleId} className="text-sm font-semibold text-primary">
@@ -328,9 +331,9 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
                             />
                         </div>
                     </div>
-                </div>
+                </Modal>
             )}
-        </div>
+        </Modal>
     );
 }
 

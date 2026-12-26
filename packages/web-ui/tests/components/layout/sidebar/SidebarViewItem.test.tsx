@@ -35,6 +35,7 @@ vi.mock('lucide-react', () => ({
     Eye: () => <span data-testid="icon-Eye" />,
     Layers: () => <span data-testid="icon-Layers" />,
     List: () => <span data-testid="icon-List" />,
+    MoreVertical: () => <svg data-testid="more-vertical-icon" />,
     Loader2: () => <span data-testid="icon-Loader2" />,
     Folder: () => <span data-testid="icon-Folder" />,
     ChevronDown: () => <span data-testid="icon-ChevronDown" />,

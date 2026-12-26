@@ -1,6 +1,6 @@
 import React from 'react';
 import {useTranslation} from 'react-i18next';
-import {Zap} from 'lucide-react';
+import {Zap, MoreVertical} from 'lucide-react';
 import clsx from 'clsx';
 import type {TriggerInfo} from '@/contexts/DatabaseContext';
 import type {ContextMenuData} from '@/types/sidebar';
@@ -61,6 +61,17 @@ export const SidebarTriggerItem = ({
             <span className="text-[10px] text-muted opacity-50 shrink-0 hidden group-hover:inline">
                 {t('sidebar.onTable', {table: trigger.table_name})}
             </span>
+            <button
+                type="button"
+                aria-label={t('common.moreActions')}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    handleContextMenu(e);
+                }}
+                className="hidden pointer-coarse:inline-flex items-center justify-center shrink-0 min-h-touch min-w-touch -my-1.5 -mr-2 rounded text-muted hover:text-primary hover:bg-surface-secondary focus-visible:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+            >
+                <MoreVertical size={14} aria-hidden="true" />
+            </button>
         </div>
     );
 };

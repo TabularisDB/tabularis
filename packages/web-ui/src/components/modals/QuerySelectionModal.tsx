@@ -178,7 +178,7 @@ const QuerySelectionContent = ({
                                     e.stopPropagation();
                                     onSelect(q);
                                 }}
-                                className="mt-0.5 shrink-0 p-1.5 rounded-md text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent-primary/20 hover:text-accent transition-all"
+                                className="mt-0.5 shrink-0 p-1.5 rounded-md text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:bg-accent-primary/20 hover:text-accent transition-all"
                                 title={t('editor.querySelection.runSingle')}
                             >
                                 <Play size={13} fill="currentColor" />

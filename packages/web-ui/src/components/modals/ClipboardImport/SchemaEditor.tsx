@@ -413,7 +413,7 @@ export function SchemaEditor({
                                     <td className="p-2 text-center">
                                         <button
                                             onClick={() => handleSingleDelete(i)}
-                                            className="opacity-0 group-hover:opacity-100 text-muted hover:text-accent-error transition-all"
+                                            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 text-muted hover:text-accent-error transition-all"
                                             title={t('clipboardImport.deleteColumn')}
                                         >
                                             <Trash2 size={13} />

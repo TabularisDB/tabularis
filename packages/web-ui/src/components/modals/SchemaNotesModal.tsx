@@ -314,7 +314,7 @@ export const SchemaNotesModal = ({
         );
 
     return (
-        <Modal isOpen={isOpen} onClose={() => void requestClose()}>
+        <Modal fullScreenOnCompact isOpen={isOpen} onClose={() => void requestClose()}>
             <div
                 role="dialog"
                 aria-modal="true"

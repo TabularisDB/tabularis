@@ -476,7 +476,12 @@ export const GenerateTestRowsModal = ({
     };
 
     return (
-        <Modal isOpen={isOpen} onClose={handleRequestClose} closeOnBackdrop={!inserting}>
+        <Modal
+            fullScreenOnCompact
+            isOpen={isOpen}
+            onClose={handleRequestClose}
+            closeOnBackdrop={!inserting}
+        >
             <div
                 role="dialog"
                 aria-modal="true"

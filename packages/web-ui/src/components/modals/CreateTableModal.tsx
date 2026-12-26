@@ -198,6 +198,7 @@ export const CreateTableModal = ({
 
     return (
         <Modal
+            fullScreenOnCompact
             isOpen={isOpen}
             onClose={onClose}
             overlayClassName="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[100]"
@@ -456,7 +457,7 @@ export const CreateTableModal = ({
                                             <td className="p-2 text-center">
                                                 <button
                                                     onClick={() => handleRemoveColumn(col.id)}
-                                                    className="text-surface-tertiary hover:text-accent-error opacity-0 group-hover:opacity-100 transition-opacity"
+                                                    className="text-surface-tertiary hover:text-accent-error opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity"
                                                 >
                                                     <Trash2 size={14} />
                                                 </button>

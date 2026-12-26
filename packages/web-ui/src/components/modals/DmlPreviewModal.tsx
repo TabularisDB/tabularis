@@ -43,7 +43,7 @@ export const DmlPreviewModal = ({
         : t('editor.dmlPreview.title');
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} closeOnBackdrop>
+        <Modal fullScreenOnCompact isOpen={isOpen} onClose={onClose} closeOnBackdrop>
             <div
                 role="dialog"
                 aria-modal="true"

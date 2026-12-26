@@ -313,3 +313,13 @@ export const CreateModal = ({ isOpen, onClose, onSubmit }: CreateModalProps) => 
   );
 };
 ```
+
+## Responsive & Compact Viewports (< 48rem)
+
+All dialogs must use the shared `Modal` wrapper (`@/components/ui/Modal`), which binds the overlay to the dynamic/visual viewport (`100dvh` and `window.visualViewport`) so dialogs stay above the software keyboard and fit from 320 CSS px upwards in portrait and short landscape viewports without changing desktop sizing:
+
+- **Complex dialogs** (connection forms, schema editors, import/export, AI dialogs, transfer workflows): pass `fullScreenOnCompact` to `<Modal>` so the dialog expands to fill the compact viewport with safe-area padding while keeping its desktop width/height intact.
+- **Scrollable body + pinned footer**: keep header and footer `shrink-0`, wrap footer actions with `flex-wrap`, and give the body `min-h-0 flex-1 overflow-y-auto` so confirm/cancel buttons stay reachable when the keyboard is open.
+- **Multi-column forms**: collapse `grid-cols-2` / `grid-cols-3` / `grid-cols-4` to `grid-cols-1 md:grid-cols-*` so labels, inputs, and validation errors do not clip controls.
+- **Touch targets & hover actions**: size primary close/confirm/cancel controls with `pointer-coarse:min-h-touch` and reveal hover-only row actions with `pointer-coarse:opacity-100`.
+- **Accessibility**: put `role="dialog"`, `aria-modal="true"`, and `aria-labelledby` on the dialog container; `Modal` handles Escape stacking (LIFO for nested dialogs) via `useEscapeKey`.

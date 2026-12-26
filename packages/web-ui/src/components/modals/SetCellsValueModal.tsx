@@ -23,7 +23,7 @@ export function SetCellsValueModal({isOpen, cellCount, onApply, onClose}: SetCel
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90dvh]"
                 onSubmit={(event) => {
                     event.preventDefault();
                     onApply(value);

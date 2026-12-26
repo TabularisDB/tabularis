@@ -1,6 +1,14 @@
 import React, {useState, useEffect} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Code2, Folder, Loader2, ChevronDown, ChevronRight, Variable} from 'lucide-react';
+import {
+    Code2,
+    Folder,
+    Loader2,
+    ChevronDown,
+    ChevronRight,
+    Variable,
+    MoreVertical,
+} from 'lucide-react';
 import clsx from 'clsx';
 import type {RoutineInfo} from '@/contexts/DatabaseContext';
 import {routineLabel} from '@/utils/routines';
@@ -112,6 +120,17 @@ export const SidebarRoutineItem = ({
                 <span className="truncate flex-1">
                     {routineLabel(routine.name, routine.identity_args)}
                 </span>
+                <button
+                    type="button"
+                    aria-label={t('common.moreActions')}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        handleContextMenu(e);
+                    }}
+                    className="hidden pointer-coarse:inline-flex items-center justify-center shrink-0 min-h-touch min-w-touch -my-1.5 -mr-2 rounded text-muted hover:text-primary hover:bg-surface-secondary focus-visible:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                >
+                    <MoreVertical size={14} aria-hidden="true" />
+                </button>
             </div>
             {isExpanded && (
                 <div className="ml-[22px] border-l border-default">

@@ -1,7 +1,8 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useId, useMemo, useState} from 'react';
 import {File, Folder, FolderOpen, Loader2, X} from 'lucide-react';
 import {useTranslation} from 'react-i18next';
 import type {ServerDirectoryListing, ServerPathEntry} from '@/api/contract';
+import {Modal} from '@/components/ui/Modal';
 import {useAlert} from '@/hooks/useAlert';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {
@@ -21,6 +22,7 @@ export function BrowserPlatformDialogs() {
     const [fileName, setFileName] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const titleId = useId();
 
     const loadDirectory = useCallback(
         async (path?: string) => {
@@ -133,15 +135,6 @@ export function BrowserPlatformDialogs() {
         [loadDirectory, request],
     );
 
-    useEffect(() => {
-        if (!request) return;
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') close();
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [close, request]);
-
     if (!request) return null;
 
     const canChoose =
@@ -152,15 +145,25 @@ export function BrowserPlatformDialogs() {
               : selected?.kind === 'file';
 
     return (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 backdrop-blur-sm">
-            <div className="flex max-h-[90vh] w-[700px] flex-col overflow-hidden rounded-xl border border-strong bg-elevated shadow-2xl">
+        <Modal
+            isOpen
+            onClose={close}
+            fullScreenOnCompact
+            overlayClassName="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 backdrop-blur-sm"
+        >
+            <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={titleId}
+                className="flex max-h-[90dvh] w-[700px] flex-col overflow-hidden rounded-xl border border-strong bg-elevated shadow-2xl"
+            >
                 <div className="flex items-center justify-between border-b border-default bg-base p-4">
                     <div className="flex items-center gap-3">
                         <div className="rounded-lg bg-accent-primary/15 p-2">
                             <FolderOpen size={20} className="text-accent" />
                         </div>
                         <div>
-                            <h2 className="text-lg font-semibold text-primary">
+                            <h2 id={titleId} className="text-lg font-semibold text-primary">
                                 {request.options.title ?? t('serverFilePicker.title')}
                             </h2>
                             <p className="text-xs text-secondary">
@@ -266,6 +269,6 @@ export function BrowserPlatformDialogs() {
                     </button>
                 </div>
             </div>
-        </div>
+        </Modal>
     );
 }

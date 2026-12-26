@@ -559,7 +559,7 @@ const DialectTriggerEditor = ({
 
     if (unsupported) {
         return (
-            <Modal isOpen={isOpen} onClose={onClose}>
+            <Modal fullScreenOnCompact isOpen={isOpen} onClose={onClose}>
                 <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] p-6 space-y-4">
                     <div className="flex items-start gap-2 text-accent-error">
                         <AlertCircle size={16} className="shrink-0 mt-0.5" />
@@ -707,7 +707,7 @@ const DialectTriggerEditor = ({
                             </div>
 
                             {/* Timing + Events row */}
-                            <div className="grid grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
                                     <label className="text-xs uppercase font-bold text-muted mb-1 block">
                                         {t('triggers.timing')}

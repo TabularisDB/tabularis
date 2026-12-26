@@ -6,6 +6,8 @@ import {
     calculateSubmenuOffsetY,
     type ViewportConstraints,
 } from '@/utils/contextMenu';
+import {useViewportLayout} from '@/hooks/useMediaQuery';
+import {getVisibleViewportRect, type VisibleViewportRect} from '@/utils/responsive';
 
 export interface ContextMenuItem {
     label?: string;
@@ -37,7 +39,10 @@ interface ContextMenuProps {
     children?: React.ReactNode;
     /** Optional right boundary in px. Menu won't extend past this x coordinate. */
     boundaryRight?: number;
-    /** Inline submenus in a bounded sheet, for narrow/touch grids. */
+    /**
+     * Inline submenus in a bounded sheet, for narrow/touch viewports.
+     * Defaults to `true` on compact viewports (`<48rem`).
+     */
     compact?: boolean;
     /** In a compact sheet, restore focus to the opener after keyboard dismissal. */
     onEscape?: () => void;
@@ -212,8 +217,10 @@ const SubmenuRow = ({
         const el = submenuRef.current;
         if (!el) return;
         const rect = el.getBoundingClientRect();
-        if (!compact)
-            setOffsetY(calculateSubmenuOffsetY(rect.top, rect.height, window.innerHeight));
+        if (!compact) {
+            const vp = getVisibleViewportRect();
+            setOffsetY(calculateSubmenuOffsetY(rect.top, rect.height, vp.height, 10, vp.offsetTop));
+        }
         if (focusFirstOnOpen.current) {
             focusFirstOnOpen.current = false;
             focusFirstItem();
@@ -310,7 +317,7 @@ const SubmenuRow = ({
                         compact
                             ? 'border-l border-default ml-4'
                             : `
-            absolute z-50 min-w-[180px] max-h-[60vh] overflow-y-auto
+            absolute z-50 min-w-[180px] max-h-[60dvh] overflow-y-auto
             bg-surface-secondary border border-strong rounded-lg shadow-xl py-1
             animate-in fade-in zoom-in-95 duration-100
             ${openLeft ? 'right-full mr-1 origin-top-right' : 'left-full ml-1 origin-top-left'}
@@ -345,18 +352,36 @@ export const ContextMenu = ({
     onClose,
     children,
     boundaryRight,
-    compact = false,
+    compact: compactProp,
     onEscape,
     listenForDocumentEscape = true,
 }: ContextMenuProps) => {
+    const viewportLayout = useViewportLayout();
+    const compact = compactProp ?? viewportLayout === 'compact';
     const menuRef = useRef<HTMLDivElement>(null);
     const ownedMouseDown = useRef<MouseEvent | null>(null);
+    const [viewport, setViewport] = useState<VisibleViewportRect>(() => getVisibleViewportRect());
     const [menuSize, setMenuSize] = useState<{
         width: number;
         height: number;
         maxHeight?: number;
+        maxWidth?: number;
     } | null>(null);
     const hasChildren = Boolean(children);
+
+    useEffect(() => {
+        // The initial rect comes from the useState initializer; only track later changes.
+        const updateViewport = () => setViewport(getVisibleViewportRect());
+        window.addEventListener('resize', updateViewport);
+        const vv = window.visualViewport;
+        vv?.addEventListener('resize', updateViewport);
+        vv?.addEventListener('scroll', updateViewport);
+        return () => {
+            window.removeEventListener('resize', updateViewport);
+            vv?.removeEventListener('resize', updateViewport);
+            vv?.removeEventListener('scroll', updateViewport);
+        };
+    }, []);
 
     useEffect(() => {
         if (compact) {
@@ -366,15 +391,33 @@ export const ContextMenu = ({
         const menu = menuRef.current;
         if (!menu) return;
         const measure = () => {
+            const vp = getVisibleViewportRect();
+            const availableHeight = Math.max(vp.height - 20, 0);
+            const availableWidth = Math.max(vp.width - 20, 0);
             if (!hasChildren || !menu.querySelector('[data-slot]')) {
                 const {width, height} = menu.getBoundingClientRect();
-                setMenuSize({width, height});
+                setMenuSize({
+                    width,
+                    height,
+                    maxHeight:
+                        availableHeight > 0 && height >= availableHeight
+                            ? availableHeight
+                            : undefined,
+                    maxWidth:
+                        availableWidth > 0 && width >= availableWidth ? availableWidth : undefined,
+                });
                 return;
             }
             // Layout dimensions exclude the opening animation's scale transform.
             const {offsetWidth: width, offsetHeight: height} = menu;
-            const available = window.innerHeight - 20;
-            setMenuSize({width, height, maxHeight: height >= available ? available : undefined});
+            setMenuSize({
+                width,
+                height,
+                maxHeight:
+                    availableHeight > 0 && height >= availableHeight ? availableHeight : undefined,
+                maxWidth:
+                    availableWidth > 0 && width >= availableWidth ? availableWidth : undefined,
+            });
         };
         measure();
         if (!hasChildren) return;
@@ -386,7 +429,7 @@ export const ContextMenu = ({
             observer.disconnect();
             window.removeEventListener('resize', measure);
         };
-    }, [compact, hasChildren]);
+    }, [compact, hasChildren, viewport.width, viewport.height]);
 
     const position = useMemo(() => {
         if (!menuSize) {
@@ -394,8 +437,10 @@ export const ContextMenu = ({
         }
 
         const constraints: ViewportConstraints = {
-            viewportWidth: window.innerWidth,
-            viewportHeight: window.innerHeight,
+            viewportWidth: viewport.width,
+            viewportHeight: viewport.height,
+            viewportTop: viewport.offsetTop,
+            viewportLeft: viewport.offsetLeft,
             menuWidth: menuSize.width,
             menuHeight: menuSize.height,
             clickX: x,
@@ -405,14 +450,14 @@ export const ContextMenu = ({
         };
 
         return calculateContextMenuPosition(constraints);
-    }, [x, y, menuSize, boundaryRight]);
+    }, [x, y, menuSize, boundaryRight, viewport]);
 
     // Flyout submenus open to the right by default, flipping left when there
     // isn't enough room (estimated 200px submenu width).
     const openSubmenuLeft = useMemo(() => {
         const width = menuSize?.width ?? 180;
-        return position.left + width + 200 > window.innerWidth;
-    }, [position.left, menuSize]);
+        return position.left + width + 200 > viewport.offsetLeft + viewport.width;
+    }, [position.left, menuSize, viewport]);
 
     const handleEscape = useCallback(
         (event: KeyboardEvent | React.KeyboardEvent) => {
@@ -447,14 +492,29 @@ export const ContextMenu = ({
     }, [handleEscape, listenForDocumentEscape, onClose]);
 
     // Adjust position to keep within viewport
-    const style: React.CSSProperties = {
+    const desktopStyle: React.CSSProperties = {
         top: position.top,
         left: position.left,
         ...(menuSize?.maxHeight !== undefined && {
             maxHeight: menuSize.maxHeight,
             overflowY: 'auto',
         }),
+        ...(menuSize?.maxWidth !== undefined && {
+            maxWidth: menuSize.maxWidth,
+        }),
     };
+
+    // In compact mode, keep the sheet above the software keyboard if visualViewport shrinks.
+    const compactStyle: React.CSSProperties | undefined =
+        typeof window !== 'undefined' &&
+        window.visualViewport &&
+        window.visualViewport.scale === 1 &&
+        window.visualViewport.height < window.innerHeight
+            ? {
+                  bottom: `${Math.max(8, window.innerHeight - (viewport.offsetTop + viewport.height) + 8)}px`,
+                  maxHeight: `${Math.max(120, Math.floor(viewport.height * 0.65))}px`,
+              }
+            : undefined;
 
     const menu = (
         <div
@@ -467,8 +527,8 @@ export const ContextMenu = ({
             // Inline submenus are part of the sheet. Handle Escape before it
             // can reach the grid or global handlers.
             onKeyDownCapture={compact ? handleEscape : undefined}
-            style={compact ? undefined : style}
-            className={`fixed z-50 bg-surface-secondary border border-strong rounded-lg shadow-xl py-1 ${compact ? 'inset-x-2 bottom-2 mx-auto max-w-lg max-h-[65dvh] overflow-y-auto overscroll-contain [&_button]:min-h-11' : 'min-w-[160px] animate-in fade-in zoom-in-95 duration-100'}`}
+            style={compact ? compactStyle : desktopStyle}
+            className={`fixed bg-surface-secondary border border-strong rounded-lg shadow-xl py-1 ${compact ? 'z-[110] inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] mx-auto max-w-lg max-h-[65dvh] overflow-y-auto overscroll-contain [&_button]:min-h-touch' : 'z-50 min-w-[160px] animate-in fade-in zoom-in-95 duration-100'}`}
         >
             {items.map((item, index) => {
                 const key = item.separator
