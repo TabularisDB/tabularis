@@ -612,6 +612,9 @@
       "formatDescription": "Usato quando una chiamata a uno strumento MCP non specifica output_format. JSON mantiene la compatibilità; TOON può ridurre l’uso di token."
     },
     "safety": {
+      "accessTitle": "Accesso MCP",
+      "accessEnabled": "Attiva l'accesso MCP",
+      "accessEnabledDesc": "Disattivalo per sospendere tutti i client MCP. La configurazione dei client, gli elenchi di connessioni e le regole di approvazione restano salvati e tornano validi alla riattivazione. Non è la modalità di approvazione, che decide solo quando Tabularis chiede prima a te, né l'impostazione predefinita qui sotto, che riguarda solo le connessioni senza una regola propria. Le istruzioni già inviate a un database non vengono annullate.",
       "connectionAccessTitle": "Accesso alle connessioni",
       "connectionAccessDefault": "Disattiva tutte le connessioni per MCP per impostazione predefinita",
       "connectionAccessDefaultDesc": "Nasconde e blocca tutte le connessioni salvate da strumenti e risorse MCP a meno che non vengano abilitate qui sotto.",
@@ -819,6 +822,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Cerca impostazioni",
     "title": "Impostazioni",
     "general": "Generali",
     "snippets": {
@@ -1483,6 +1487,7 @@
       "editorZoomOut": "Editor: riduci dimensione carattere",
       "editorZoomReset": "Editor: ripristina dimensione carattere",
       "formatSql": "Formatta SQL",
+      "renameAlias": "Rinomina alias",
       "refreshTable": "Aggiorna tabella",
       "extendCellRange": "Estendi intervallo di celle",
       "jumpToEdge": "Salta al bordo della griglia",
@@ -2590,6 +2595,13 @@
       "fixAddWhere": "Aggiungi clausola WHERE"
     },
     "sqlActions": "Altre azioni SQL",
+    "qualifyObjectNames": "Qualifica i nomi degli oggetti",
+    "qualifyObjectNamesNothing": "Nessun nome di colonna da qualificare con colonne note",
+    "renameAlias": "Rinomina alias",
+    "renameAliasNotAlias": "Posiziona il cursore su un alias di tabella, un alias di colonna o un nome di CTE.",
+    "renameAliasUnsafe": "Rinominare questo nome qui potrebbe cambiare il significato della query.",
+    "renameAliasNameTaken": "Questa query usa già quel nome.",
+    "renameAliasInvalidName": "Inserisci un nome valido.",
     "selectCurrentStatement": "Seleziona istruzione corrente",
     "statementOutline": {
       "title": "Istruzioni",

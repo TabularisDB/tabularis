@@ -1,18 +1,21 @@
 use super::connection_files::GeneratedFile;
 use super::file_transfers::{ClaimedUpload, FileTransferStore};
 use super::table_row_transfers;
+use super::table_transfers::{check_hex_reads, column_reads, export_select_unordered, render_row};
 use crate::commands::{register_abort_handle, unregister_abort_handle, AbortHandleMap};
 use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities};
+use crate::drivers::sql_syntax::SqlSyntax;
 use crate::drivers::{mysql, sqlite};
 use crate::dump_utils::DumpDialect;
 use crate::models::{ConnectionParams, Pagination, TableColumn};
 use crate::pool_manager::{get_mysql_pool, get_sqlite_pool};
 use crate::runtime::RuntimeContext;
+use crate::table_sql::{Scanner, SqlScanRules};
 use crate::table_transfer::TableTransferRequest;
 use flate2::read::MultiGzDecoder;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Connection as _, Row};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -25,6 +28,8 @@ use zip::ZipArchive;
 
 pub const DATABASE_IMPORT_PURPOSE: &str = "database-import";
 const SQL_MIME_TYPE: &str = "application/sql";
+/// First line of a database dump. The restore looks for it.
+const DUMP_HEADER: &str = "-- Tabularis Dump";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -683,7 +688,7 @@ async fn write_dump(
         .open(&pending)
         .map_err(|error| error.to_string())?;
     let mut writer = BufWriter::new(file);
-    writeln!(writer, "-- Tabularis Dump").map_err(|error| error.to_string())?;
+    writeln!(writer, "{DUMP_HEADER}").map_err(|error| error.to_string())?;
     let database_label = if session_id.is_some() {
         connection_id
     } else {
@@ -783,20 +788,42 @@ async fn export_table_data(
     table: &str,
     schema: Option<&str>,
 ) -> Result<(), String> {
-    let query = format!("SELECT * FROM {}", dialect.table_ref(schema, table));
     if !drv.manifest().is_builtin {
+        let query = format!("SELECT * FROM {}", dialect.table_ref(schema, table));
         return export_plugin_table_data(writer, drv, params, dialect, table, schema, &query).await;
     }
+    // Read each column the way the table export does. `SELECT *` gives the
+    // grid's display values, which cut binary values short.
+    let columns = drv.get_columns(params, table, schema).await?;
+    let reads = column_reads(driver, &columns);
+    let mut query = export_select_unordered(dialect, schema, table, &columns, &reads);
+    if driver == "sqlite" {
+        // Without the generated columns an index can cover the read, and its
+        // order may put a row before the one it references.
+        query.push_str(" NOT INDEXED");
+    }
+    let names = columns
+        .iter()
+        .filter(|column| !column.is_generated)
+        .map(|column| dialect.quote_identifier(&column.name))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut batch = Vec::new();
     stream_sql_rows(drv, params, driver, &query, table, schema, |_, cells| {
-        let values = cells
-            .into_iter()
-            .map(|cell| cell.render(dialect))
-            .collect::<Vec<_>>();
-        write_insert_batch(writer, dialect, schema, table, &mut batch, values)
+        check_hex_reads(table, &cells, &reads)?;
+        let values = render_row(cells, &reads, dialect);
+        write_insert_batch(
+            writer,
+            dialect,
+            schema,
+            table,
+            Some(&names),
+            &mut batch,
+            values,
+        )
     })
     .await?;
-    flush_insert_batch(writer, dialect, schema, table, &mut batch)
+    flush_insert_batch(writer, dialect, schema, table, Some(&names), &mut batch)
 }
 
 async fn export_plugin_table_data(
@@ -852,7 +879,7 @@ async fn export_plugin_table_data(
                     .into_iter()
                     .map(|cell| cell.render(dialect))
                     .collect();
-                write_insert_batch(writer, dialect, schema, table, &mut batch, values)?;
+                write_insert_batch(writer, dialect, schema, table, None, &mut batch, values)?;
             }
         }
         if fetched == 0 || !plugin_dump_has_more(result.pagination, fetched, 1000) {
@@ -860,7 +887,7 @@ async fn export_plugin_table_data(
         }
         page += 1;
     }
-    flush_insert_batch(writer, dialect, schema, table, &mut batch)
+    flush_insert_batch(writer, dialect, schema, table, None, &mut batch)
 }
 
 /// One value read for a SQL export, with whether its column holds JSON:
@@ -987,17 +1014,30 @@ where
     Ok(())
 }
 
+/// Rows are written out before they pass this size, so that large values don't
+/// build a statement over the server's packet limit.
+const MAX_INSERT_BYTES: usize = 1024 * 1024;
+
 fn write_insert_batch(
     writer: &mut BufWriter<File>,
     dialect: &DumpDialect,
     schema: Option<&str>,
     table: &str,
+    columns: Option<&str>,
     batch: &mut Vec<String>,
     values: Vec<String>,
 ) -> Result<(), String> {
-    batch.push(format!("({})", values.join(", ")));
+    let row = format!("({})", values.join(", "));
+    // Plugin rows (no column list) keep their batches of 100.
+    if columns.is_some()
+        && !batch.is_empty()
+        && batch.iter().map(String::len).sum::<usize>() + row.len() > MAX_INSERT_BYTES
+    {
+        flush_insert_batch(writer, dialect, schema, table, columns, batch)?;
+    }
+    batch.push(row);
     if batch.len() >= 100 {
-        flush_insert_batch(writer, dialect, schema, table, batch)?;
+        flush_insert_batch(writer, dialect, schema, table, columns, batch)?;
     }
     Ok(())
 }
@@ -1007,17 +1047,21 @@ fn flush_insert_batch(
     dialect: &DumpDialect,
     schema: Option<&str>,
     table: &str,
+    columns: Option<&str>,
     batch: &mut Vec<String>,
 ) -> Result<(), String> {
     if batch.is_empty() {
         return Ok(());
     }
-    writeln!(
-        writer,
-        "{}",
-        dialect.insert_into_statement(schema, table, &batch.join(", "))
-    )
-    .map_err(|error| error.to_string())?;
+    let values = batch.join(", ");
+    let statement = match columns {
+        Some(columns) => format!(
+            "INSERT INTO {} ({columns}) VALUES {values};",
+            dialect.table_ref(schema, table)
+        ),
+        None => dialect.insert_into_statement(schema, table, &values),
+    };
+    writeln!(writer, "{statement}").map_err(|error| error.to_string())?;
     batch.clear();
     Ok(())
 }
@@ -1154,7 +1198,6 @@ async fn execute_import(
             "This file or driver does not support creating a database during import".into(),
         );
     }
-    let mut stream = SqlStatementStream::new(reader);
     emit_progress(
         runtime,
         session_id,
@@ -1170,6 +1213,7 @@ async fn execute_import(
 
     match driver {
         "mysql" => {
+            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()));
             let pool = get_mysql_pool(params).await?;
             let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
             for statement in [
@@ -1205,8 +1249,23 @@ async fn execute_import(
             emit_import_complete(runtime, session_id, connection_id, executed);
         }
         "sqlite" => {
+            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()));
             let pool = get_sqlite_pool(params).await?;
-            let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+            let mut conn = pool.acquire().await.map_err(|error| error.to_string())?;
+            if stream.starts_with(DUMP_HEADER)? {
+                // A dump lists tables by name, so a row can come before the
+                // one it references, and dropping a table would delete the
+                // rows that reference it. Other scripts keep the checks:
+                // they may rely on ON DELETE CASCADE. SQLite ignores this
+                // setting inside a transaction, and an import that fails
+                // can't undo it, so the connection is closed afterwards.
+                conn.close_on_drop();
+                sqlx::query("PRAGMA foreign_keys = OFF")
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            let mut tx = conn.begin().await.map_err(|error| error.to_string())?;
             let mut executed = 0;
             while let Some(statement) = stream.next_statement()? {
                 sqlx::query(&statement)
@@ -1221,6 +1280,7 @@ async fn execute_import(
         }
         _ => {
             let drv = crate::drivers::registry::get_connection_driver(params).await?;
+            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()));
             let is_postgres =
                 DumpDialect::from_capabilities(driver, &drv.manifest().capabilities).postgres;
             let fallback_schema = if is_postgres {
@@ -1292,8 +1352,22 @@ fn statement_error(executed: usize, error: impl std::fmt::Display, statement: &s
     )
 }
 
+/// How `drv`'s SQL is lexed, to find where the statements of a script end.
+fn scan_rules(drv: &dyn DatabaseDriver) -> SqlScanRules {
+    let manifest = drv.manifest();
+    SqlScanRules::new(
+        &SqlSyntax::resolve(&manifest.capabilities),
+        &DumpDialect::from_capabilities(&manifest.id, &manifest.capabilities),
+    )
+}
+
+/// Reads a script one statement at a time. A statement ends on a line whose
+/// last code character is `;`, or once a block comment opened after it closes;
+/// blank and `--` lines are skipped. Neither rule applies inside a quoted value
+/// or a block comment, whose lines are kept.
 struct SqlStatementStream<R: BufRead> {
     reader: R,
+    rules: SqlScanRules,
     current_statement: String,
     line_buffer: Vec<u8>,
     /// Bound on one statement, its lines and the comment lines between
@@ -1303,20 +1377,33 @@ struct SqlStatementStream<R: BufRead> {
 }
 
 impl<R: BufRead> SqlStatementStream<R> {
-    fn new(reader: R) -> Self {
-        Self::with_limit(reader, super::file_transfers::MAX_FILE_TRANSFER_BYTES)
+    fn new(reader: R, rules: SqlScanRules) -> Self {
+        Self::with_limit(
+            reader,
+            rules,
+            super::file_transfers::MAX_FILE_TRANSFER_BYTES,
+        )
     }
 
-    fn with_limit(reader: R, max_statement_bytes: u64) -> Self {
+    fn with_limit(reader: R, rules: SqlScanRules, max_statement_bytes: u64) -> Self {
         Self {
             reader,
+            rules,
             current_statement: String::new(),
             line_buffer: Vec::new(),
             max_statement_bytes,
         }
     }
 
+    /// Whether the unread script starts with `prefix`. Consumes nothing.
+    fn starts_with(&mut self, prefix: &str) -> Result<bool, String> {
+        let unread = self.reader.fill_buf().map_err(|error| error.to_string())?;
+        Ok(unread.starts_with(prefix.as_bytes()))
+    }
+
     fn next_statement(&mut self) -> Result<Option<String>, String> {
+        let mut scanner = Scanner::new(&self.rules);
+        let mut ended = false;
         loop {
             self.line_buffer.clear();
             let remaining = self
@@ -1345,11 +1432,12 @@ impl<R: BufRead> SqlStatementStream<R> {
             let line = std::str::from_utf8(&self.line_buffer)
                 .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
             let trimmed = line.trim();
-            if trimmed.starts_with("--") || trimmed.is_empty() {
+            if scanner.in_code() && (trimmed.starts_with("--") || trimmed.is_empty()) {
                 continue;
             }
             self.current_statement.push_str(line);
-            if trimmed.ends_with(';') {
+            ended = scanner.line_ends_statement(line, ended);
+            if ended && !scanner.in_block_comment() {
                 return Ok(Some(
                     std::mem::take(&mut self.current_statement)
                         .trim()

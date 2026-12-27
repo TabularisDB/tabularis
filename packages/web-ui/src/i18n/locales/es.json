@@ -617,6 +617,9 @@
       "formatDescription": "Se usa cuando una llamada a una herramienta MCP no especifica output_format. JSON mantiene la compatibilidad; TOON puede reducir el uso de tokens."
     },
     "safety": {
+      "accessTitle": "Acceso MCP",
+      "accessEnabled": "Activar el acceso MCP",
+      "accessEnabledDesc": "Desactívalo para pausar todos los clientes MCP. La configuración de los clientes, las listas de conexiones y las reglas de aprobación se conservan y vuelven a aplicarse al activarlo. No es el modo de aprobación, que solo decide cuándo Tabularis te pregunta antes, ni el valor por defecto de abajo, que solo afecta a las conexiones sin regla propia. Las sentencias ya enviadas a una base de datos no se cancelan.",
       "connectionAccessTitle": "Acceso a conexiones",
       "connectionAccessDefault": "Desactivar todas las conexiones para MCP por defecto",
       "connectionAccessDefaultDesc": "Oculta y bloquea todas las conexiones guardadas frente a las herramientas y recursos MCP salvo que se habiliten abajo.",
@@ -824,6 +827,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Buscar en ajustes",
     "title": "Configuración",
     "general": "General",
     "snippets": {
@@ -1507,6 +1511,7 @@
       "editorZoomOut": "Editor: reducir tamaño de fuente",
       "editorZoomReset": "Editor: restablecer tamaño de fuente",
       "formatSql": "Formatear SQL",
+      "renameAlias": "Renombrar alias",
       "refreshTable": "Actualizar tabla",
       "extendCellRange": "Extender rango de celdas",
       "jumpToEdge": "Saltar al borde de la cuadrícula",
@@ -2672,6 +2677,13 @@
       "fixAddWhere": "Añadir cláusula WHERE"
     },
     "sqlActions": "Más acciones SQL",
+    "qualifyObjectNames": "Calificar nombres de objetos",
+    "qualifyObjectNamesNothing": "No hay nombres de columna que calificar con columnas conocidas",
+    "renameAlias": "Renombrar alias",
+    "renameAliasNotAlias": "Coloque el cursor sobre un alias de tabla, un alias de columna o un nombre de CTE.",
+    "renameAliasUnsafe": "Renombrar este nombre aquí podría cambiar el significado de la consulta.",
+    "renameAliasNameTaken": "Esta consulta ya usa ese nombre.",
+    "renameAliasInvalidName": "Introduzca un nombre válido.",
     "selectCurrentStatement": "Seleccionar la instrucción actual",
     "statementOutline": {
       "title": "Instrucciones",

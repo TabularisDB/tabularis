@@ -1485,6 +1485,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                 autoComplete="off"
                                 spellCheck={false}
                                 type="text"
+                                aria-label={t('settings.plugins.searchPlaceholder')}
                                 placeholder={t('settings.plugins.searchPlaceholder')}
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
