@@ -272,7 +272,10 @@ export function SnippetsTab() {
         <div className="flex flex-col gap-6 max-w-4xl">
             <div className="flex items-center justify-between">
                 <div>
-                    <h2 className="text-base font-semibold text-primary">
+                    <h2
+                        data-setting={t('settings.snippets.title')}
+                        className="text-base font-semibold text-primary"
+                    >
                         {t('settings.snippets.title', 'SQL Snippets')}
                     </h2>
                     <p className="text-xs text-muted mt-1">
@@ -285,6 +288,7 @@ export function SnippetsTab() {
                 <div className="flex items-center gap-2 shrink-0">
                     <button
                         type="button"
+                        data-setting={t('settings.snippets.exportJson')}
                         onClick={handleExport}
                         disabled={snippets.length === 0 || isExporting}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surface-secondary text-secondary hover:text-primary border border-default text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
@@ -295,6 +299,7 @@ export function SnippetsTab() {
                     {!isCreating && !editingSnippet && (
                         <button
                             type="button"
+                            data-setting="settings.snippets.add"
                             onClick={handleStartCreate}
                             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary/90 text-inverse font-medium text-xs transition-colors shadow-sm"
                         >
@@ -309,6 +314,7 @@ export function SnippetsTab() {
             {(isCreating || editingSnippet) && (
                 <form
                     ref={formRef}
+                    data-setting="settings.snippets.add"
                     onSubmit={handleSave}
                     className="flex flex-col gap-4 p-4 rounded-xl border border-default bg-elevated/60 shadow-sm"
                 >

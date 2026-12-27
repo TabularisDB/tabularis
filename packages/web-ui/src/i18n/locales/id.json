@@ -800,6 +800,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Cari pengaturan",
     "title": "Pengaturan",
     "general": "Umum",
     "snippets": {

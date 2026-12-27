@@ -780,6 +780,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Поиск по настройкам",
     "title": "Настройки",
     "general": "Общие",
     "snippets": {
