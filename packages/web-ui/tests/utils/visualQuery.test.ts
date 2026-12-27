@@ -558,6 +558,26 @@ describe('visualQuery utils', () => {
             );
         });
 
+        it('should join tables that are not connected to the first one', () => {
+            const nodes: QueryNode[] = ['settings', 'users', 'posts'].map((label, index) => ({
+                id: `n${index + 1}`,
+                data: {label, columns: [], selectedColumns: {}},
+            }));
+            const edges: QueryEdge[] = [
+                {
+                    id: 'e1',
+                    source: 'n2',
+                    target: 'n3',
+                    sourceHandle: 'id',
+                    targetHandle: 'user_id',
+                },
+            ];
+
+            expect(generateFromClause(nodes, edges, {n1: 't1', n2: 't2', n3: 't3'})).toBe(
+                '\nFROM\n  settings t1,\n  users t2\nINNER JOIN posts t3 ON t2.id = t3.user_id',
+            );
+        });
+
         it('should handle unconnected tables with cross join', () => {
             const nodes: QueryNode[] = [
                 {id: 'n1', data: {label: 'users', columns: [], selectedColumns: {}}},

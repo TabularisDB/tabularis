@@ -247,49 +247,46 @@ export function generateFromClause(
         return '\nFROM\n  ' + tableList.join(',\n  ');
     }
 
-    const firstNode = nodes[0];
-    const firstData = firstNode.data;
-    const processedNodes = new Set<string>([firstNode.id]);
-
-    let sql = `\nFROM\n  ${formatNodeTableRef(firstData, driver)} ${aliases[firstNode.id]}`;
-
+    const processedNodes = new Set<string>();
+    const fromItems: string[] = [];
     let remainingEdges = [...edges];
-    let joinEdge: QueryEdge | undefined;
     const joinsNewTable = (edge: QueryEdge) =>
         processedNodes.has(edge.source) !== processedNodes.has(edge.target);
 
-    while ((joinEdge = remainingEdges.find(joinsNewTable))) {
-        const newId = processedNodes.has(joinEdge.source) ? joinEdge.target : joinEdge.source;
-        const newNode = nodes.find((node) => node.id === newId);
-        if (!newNode) {
-            remainingEdges = remainingEdges.filter((edge) => edge !== joinEdge);
-            continue;
+    // Each group of connected tables is one FROM item, starting at its first table.
+    nodes.forEach((firstNode, index) => {
+        if (processedNodes.has(firstNode.id)) return;
+        processedNodes.add(firstNode.id);
+        let item = tableList[index];
+        let joinEdge: QueryEdge | undefined;
+
+        while ((joinEdge = remainingEdges.find(joinsNewTable))) {
+            const newId = processedNodes.has(joinEdge.source) ? joinEdge.target : joinEdge.source;
+            const newIndex = nodes.findIndex((node) => node.id === newId);
+            if (newIndex === -1) {
+                remainingEdges = remainingEdges.filter((edge) => edge !== joinEdge);
+                continue;
+            }
+
+            // Two tables can be connected more than once (a composite key), and tables can be
+            // connected in a circle: every connection to a table already joined is a condition.
+            const newEdges = remainingEdges.filter(
+                (edge) => joinsNewTable(edge) && (edge.source === newId || edge.target === newId),
+            );
+            const conditions = newEdges.map(
+                (edge) =>
+                    `${formatColumnRef(aliases[edge.source], edge.sourceHandle ?? '', driver)} = ${formatColumnRef(aliases[edge.target], edge.targetHandle ?? '', driver)}`,
+            );
+            const joinType = joinEdge.data?.joinType || 'INNER';
+            item += `\n${joinType} JOIN ${tableList[newIndex]} ON ${conditions.join(' AND ')}`;
+            processedNodes.add(newId);
+            remainingEdges = remainingEdges.filter((edge) => !newEdges.includes(edge));
         }
 
-        // Two tables can be connected more than once (a composite key), and tables can be
-        // connected in a circle: every connection to a table already joined is a condition.
-        const newEdges = remainingEdges.filter(
-            (edge) => joinsNewTable(edge) && (edge.source === newId || edge.target === newId),
-        );
-        const conditions = newEdges.map(
-            (edge) =>
-                `${formatColumnRef(aliases[edge.source], edge.sourceHandle ?? '', driver)} = ${formatColumnRef(aliases[edge.target], edge.targetHandle ?? '', driver)}`,
-        );
-        const joinType = joinEdge.data?.joinType || 'INNER';
-        sql += `\n${joinType} JOIN ${formatNodeTableRef(newNode.data, driver)} ${aliases[newId]} ON ${conditions.join(' AND ')}`;
-        processedNodes.add(newId);
-        remainingEdges = remainingEdges.filter((edge) => !newEdges.includes(edge));
-    }
-
-    // Add remaining unconnected tables as cross joins
-    nodes.forEach((node) => {
-        if (!processedNodes.has(node.id)) {
-            const data = node.data;
-            sql += `,\n  ${formatNodeTableRef(data, driver)} ${aliases[node.id]}`;
-        }
+        fromItems.push(item);
     });
 
-    return sql;
+    return '\nFROM\n  ' + fromItems.join(',\n  ');
 }
 
 /**
