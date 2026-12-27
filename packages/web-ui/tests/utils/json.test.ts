@@ -142,6 +142,43 @@ describe('json', () => {
         });
     });
 
+    describe('numbers a JavaScript number cannot hold', () => {
+        const stored = '{"id":9007199254740993,"price":0.12345678901234567891,"n":[1,2.50,1e400]}';
+
+        it('shows their digits as stored', () => {
+            expect(formatJsonForEditor(stored)).toBe(
+                '{\n  "id": 9007199254740993,\n  "price": 0.12345678901234567891,\n' +
+                    '  "n": [\n    1,\n    2.5,\n    1e400\n  ]\n}',
+            );
+            expect(formatJsonForEditor('9007199254740993')).toBe('9007199254740993');
+        });
+
+        it('returns JSON text with their digits, so the driver stores them unchanged', () => {
+            expect(parseJsonEditorValue(formatJsonForEditor(stored))).toBe(
+                '{"id":9007199254740993,"price":0.12345678901234567891,"n":[1,2.5,1e400]}',
+            );
+            expect(parseJsonEditorValue('-9007199254740993')).toBe('-9007199254740993');
+        });
+
+        it('leaves digits inside strings and keys alone', () => {
+            const text = '{"9007199254740993":"id 9007199254740993 \\" 1e400"}';
+            expect(parseJsonEditorValue(text)).toEqual({
+                '9007199254740993': 'id 9007199254740993 " 1e400',
+            });
+            expect(parseJsonEditorValue('{"a":"\\"9007199254740993","b":9007199254740993}')).toBe(
+                '{"a":"\\"9007199254740993","b":9007199254740993}',
+            );
+        });
+
+        it('still returns a parsed value when every number fits', () => {
+            expect(parseJsonEditorValue('{"max":9007199254740991,"x":1.10,"y":-0.5e3}')).toEqual({
+                max: 9007199254740991,
+                x: 1.1,
+                y: -500,
+            });
+        });
+    });
+
     describe('formatJsonForEditor -> parseJsonEditorValue round-trip', () => {
         it('preserves a nested object structure', () => {
             const original = {
