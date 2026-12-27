@@ -121,6 +121,7 @@ export function AppearanceTab({initialTab = 'general'}: {initialTab?: 'general' 
 
                     <SettingSection title={t('settings.fontSize')}>
                         <SettingRow
+                            settingId="settings.fontSizeLabel"
                             label={t('settings.fontSizeLabel')}
                             description={t('settings.fontSizeDesc')}
                         >

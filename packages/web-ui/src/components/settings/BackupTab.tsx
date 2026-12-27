@@ -359,6 +359,7 @@ export function BackupTab() {
 
                 {target === 'local' && (
                     <SettingRow
+                        settingId="settings.backup.directory"
                         label={t('settings.backup.directory')}
                         description={
                             platform.negotiation.environment === 'browser'
@@ -803,6 +804,7 @@ export function BackupTab() {
 
                 {/* Destination Directory */}
                 <SettingRow
+                    settingId="settings.backup.dbBackupDirectory"
                     label={t('settings.backup.dbBackupDirectory')}
                     description={
                         platform.negotiation.environment === 'browser'

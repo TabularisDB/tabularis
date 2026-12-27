@@ -6,6 +6,7 @@ import {createInstance} from 'i18next';
 import en from '@/i18n/locales/en.json';
 import itLocale from '@/i18n/locales/it.json';
 import {Settings} from '@/pages/Settings';
+import {saveSqlSnippets, SQL_SNIPPETS_STORAGE_KEY} from '@/utils/sqlSnippets';
 import {PluginUpdateToast} from '@/components/plugins/PluginUpdateToast';
 import {ToastProvider} from '@/contexts/ToastProvider';
 import {useAvailableUpdates} from '@/hooks/useAvailableUpdates';
@@ -25,7 +26,8 @@ await i18n.init({
     resources: {en: {translation: en}, it: {translation: itLocale}},
 });
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({t: i18n.t.bind(i18n)}),
+    useTranslation: () => ({t: i18n.t}),
+    Trans: () => null,
 }));
 vi.mock('lucide-react', async () => await vi.importActual('lucide-react'));
 vi.mock('@/hooks/usePluginRegistry', () => ({
@@ -36,7 +38,11 @@ vi.mock('@/hooks/useCanManageCredentialProfiles', () => ({
     useCanManageCredentialProfiles: () => true,
 }));
 vi.mock('@/hooks/useSettings', () => ({
-    useSettings: () => ({settings: {}, isLoading: false, updateSetting: vi.fn()}),
+    useSettings: () => ({
+        settings: {aiEnabled: true, aiProvider: 'openrouter'},
+        isLoading: false,
+        updateSetting: vi.fn(),
+    }),
 }));
 const driversMock = vi.hoisted(() => {
     const defaultDrivers = [
@@ -90,9 +96,6 @@ vi.mock('@/components/settings/AppearanceTab', () => ({
 vi.mock('@/components/settings/LocalizationTab', () => ({
     LocalizationTab: () => <div>LocalizationTab</div>,
 }));
-vi.mock('@/components/settings/AiTab', () => ({
-    AiTab: () => <div>AiTab</div>,
-}));
 vi.mock('@/components/settings/LogsTab', () => ({
     LogsTab: () => <div>LogsTab</div>,
 }));
@@ -102,9 +105,6 @@ vi.mock('@/components/settings/SshTab', () => ({
 }));
 vi.mock('@/components/settings/CredentialProfilesTab', () => ({
     CredentialProfilesTab: () => <div>CredentialProfilesTab</div>,
-}));
-vi.mock('@/components/settings/BackupTab', () => ({
-    BackupTab: () => <div>BackupTab</div>,
 }));
 vi.mock('@/components/settings/StorageTab', () => ({
     StorageTab: () => <div>StorageTab</div>,
@@ -126,11 +126,37 @@ vi.mock('@/components/settings/InfoTab', () => ({
     ),
 }));
 vi.mock('@/hooks/useTabularisClient', () => {
-    const client = {call: vi.fn().mockResolvedValue({id: 'external', name: 'External'})};
+    const client = {
+        subscribe: vi.fn().mockResolvedValue(() => {}),
+        call: vi.fn(async (command: string) => {
+            if (command === 'get_plugin_manifest') return {id: 'external', name: 'External'};
+            if (command === 'get_ai_providers')
+                return {
+                    providers: [
+                        {
+                            id: 'openrouter',
+                            name: 'OpenRouter',
+                            builtin: true,
+                            settings: [],
+                            ai_assistant: {
+                                api_version: 1,
+                                authentication: 'none',
+                                default_models: [],
+                            },
+                        },
+                    ],
+                    pendingMigration: [],
+                };
+            if (command === 'get_connections' || command === 'get_registered_drivers') return [];
+            if (command === 'get_ai_models') return {};
+            if (command.endsWith('_prompt')) return '';
+            return null;
+        }),
+    };
     return {useTabularisClient: () => client};
 });
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
-    usePlatformCapabilities: () => ({negotiation: {environment: 'desktop'}}),
+    usePlatformCapabilities: () => ({negotiation: {environment: 'browser'}}),
 }));
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => ({openConnectionIds: [], connectionDataMap: {}}),
@@ -294,6 +320,49 @@ describe('update navigation', () => {
             fireEvent.click(screen.getByRole('button', {name: 'Esegui query'}));
             expect(screen.getByText('Esegui query')).toBeVisible();
             expect(screen.getByRole('button', {name: i18n.t('common.edit')})).toHaveFocus();
+        }
+    });
+
+    it('focuses each real backup directory with the same translated label', async () => {
+        renderApp();
+        const search = screen.getByRole('searchbox');
+        const label = i18n.t('settings.backup.directory');
+        expect(label).toBe(i18n.t('settings.backup.dbBackupDirectory'));
+        for (const [index, key] of ['directory', 'dbBackupDirectory'].entries()) {
+            fireEvent.change(search, {target: {value: label}});
+            const description = i18n.t(`settings.backup.${key}Desc`);
+            fireEvent.click(screen.getByRole('button', {name: new RegExp(description)}));
+            const inputs = await screen.findAllByRole('textbox', {name: label});
+            expect(inputs[index]).toHaveFocus();
+            expect(inputs[index].closest('[data-setting-match]')).toBeInTheDocument();
+        }
+    });
+
+    it('reveals the default model after the provider loads from another tab', async () => {
+        renderApp();
+        const search = screen.getByRole('searchbox');
+        fireEvent.change(search, {target: {value: 'generazione e la spiegazione'}});
+        fireEvent.keyDown(search, {key: 'Enter'});
+        const name = i18n.t('settings.ai.defaultModel');
+        expect(screen.queryByRole('button', {name})).not.toBeInTheDocument();
+        const control = await screen.findByRole('button', {name});
+        expect(control).toHaveFocus();
+        expect(control.closest('[data-setting-match]')).toBeInTheDocument();
+    });
+
+    it('omits snippet filters while the library is empty', () => {
+        saveSqlSnippets([]);
+        try {
+            renderApp();
+            const search = screen.getByRole('searchbox');
+            for (const key of ['search', 'filterScope']) {
+                fireEvent.change(search, {target: {value: i18n.t(`settings.snippets.${key}`)}});
+                expect(screen.getByRole('status')).toHaveTextContent(i18n.t('common.noResults'));
+            }
+            fireEvent.change(search, {target: {value: 'Nuovo snippet'}});
+            expect(screen.getByRole('button', {name: 'Nuovo snippet'})).toBeInTheDocument();
+        } finally {
+            localStorage.removeItem(SQL_SNIPPETS_STORAGE_KEY);
         }
     });
 

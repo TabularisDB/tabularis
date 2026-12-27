@@ -83,6 +83,7 @@ describe('searchSettings', () => {
             ['Team share', 'settings.teamShare.title'],
             ['holding the shared connections', 'settings.teamShare.vault'],
             ['Default Model', 'settings.ai.defaultModel'],
+            ['generation and explanation', 'settings.ai.defaultModel'],
             ['Notebook Cell Name Prompt', 'settings.ai.cellnamePrompt'],
             ['older backup files', 'settings.backup.retention'],
             ['successful backups retained', 'settings.backup.dbBackupRetention'],

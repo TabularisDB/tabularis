@@ -43,7 +43,11 @@ import {
 import {OpenAIIcon} from '@/components/icons/ClientIcons';
 import {AiProviderIcon} from '@/components/icons/AiProviderIcon';
 
-export function AiTab() {
+interface AiTabProps {
+    onModelReady?: () => void | (() => void);
+}
+
+export function AiTab({onModelReady}: AiTabProps) {
     const {t} = useTranslation();
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
@@ -62,6 +66,10 @@ export function AiTab() {
         refresh: refreshProviders,
     } = useAiProviders();
     const selectedProvider = providers.find((provider) => provider.id === settings.aiProvider);
+    useEffect(() => {
+        if (selectedProvider) return onModelReady?.();
+    }, [selectedProvider, onModelReady]);
+
     const usesConnection = usesSavedConnection(selectedProvider);
     const requiresKey =
         selectedProvider?.ai_assistant.authentication === 'api-key' && !usesConnection;

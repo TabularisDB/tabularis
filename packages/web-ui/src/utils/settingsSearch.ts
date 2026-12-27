@@ -24,6 +24,7 @@ interface SearchOptions {
     shortcuts: readonly ResolvedShortcut[];
     canUpdate: boolean;
     hasUpdate: boolean;
+    hasSnippets?: boolean;
 }
 
 // Only index UI copy. Settings values, account names and connection details
@@ -125,12 +126,7 @@ const editor = [
     'formatter_styleShare',
 ];
 
-const backup = [
-    'target',
-    'mode',
-    'password',
-    'retention',
-    'backupNow',
+const databaseBackup = [
     'dbBackupEnable',
     'dbBackupConnection',
     'dbBackupDatabase',
@@ -202,20 +198,25 @@ function entriesForTab(id: string, t: TFunction, options: SearchOptions): Settin
                     'settings.backup.connectionProfilesSection',
                     'settings.backup.connectionProfilesDesc',
                 ),
+                ...rows(
+                    [
+                        'target',
+                        ...(settings.backupTarget === 'webdav'
+                            ? ['webdavUrl', 'webdavUsername', 'webdavPassword']
+                            : ['directory']),
+                        'mode',
+                        ...(settings.backupMode === 'interval' ? ['interval'] : []),
+                        'password',
+                        'retention',
+                        'backupNow',
+                    ],
+                    'settings.backup.',
+                ),
                 entry(
                     'settings.backup.databaseContentSection',
                     'settings.backup.databaseContentDesc',
                 ),
-                ...rows(
-                    [
-                        ...backup,
-                        ...(settings.backupTarget === 'webdav'
-                            ? ['webdavUrl', 'webdavUsername', 'webdavPassword']
-                            : ['directory']),
-                        ...(settings.backupMode === 'interval' ? ['interval'] : []),
-                    ],
-                    'settings.backup.',
-                ),
+                ...rows(databaseBackup, 'settings.backup.'),
             ];
         case 'ssh':
             return [entry('sshConnections.title', 'sshConnections.manageDesc')];
@@ -247,7 +248,7 @@ function entriesForTab(id: string, t: TFunction, options: SearchOptions): Settin
                 entry('aiInline.enable', 'aiInline.keys'),
                 entry('settings.ai.defaultProvider', 'settings.ai.providerHelp'),
                 ...(settings.aiProvider && settings.aiProvider !== 'chatgpt'
-                    ? [entry('settings.ai.defaultModel')]
+                    ? [entry('settings.ai.defaultModel', 'settings.ai.modelDesc')]
                     : []),
                 entry('settings.ai.promptCustomization', 'settings.ai.promptHelp'),
                 ...AI_PROMPT_TYPES.map((type) => entry(`settings.ai.${type}Prompt`)),
@@ -261,12 +262,8 @@ function entriesForTab(id: string, t: TFunction, options: SearchOptions): Settin
         case 'snippets':
             return [
                 entry('settings.snippets.title', 'settings.snippets.subtitle'),
-                ...rows([
-                    'snippets.add',
-                    'snippets.exportJson',
-                    'snippets.search',
-                    'snippets.filterScope',
-                ]),
+                ...rows(['snippets.add', 'snippets.exportJson']),
+                ...(options.hasSnippets ? rows(['snippets.search', 'snippets.filterScope']) : []),
             ];
         case 'shortcuts':
             return shortcuts.map((shortcut) => ({label: t(shortcut.i18nKey), target: shortcut.id}));

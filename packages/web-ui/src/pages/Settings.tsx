@@ -45,6 +45,7 @@ import {SettingsSearchResults} from '@/components/settings/SettingsSearchResults
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {UpdateContext} from '@/contexts/UpdateContext';
 import {searchSettings, type SettingMatch} from '@/utils/settingsSearch';
+import {loadSqlSnippets} from '@/utils/sqlSnippets';
 import {useDrivers} from '@/hooks/useDrivers';
 import {useSettings} from '@/hooks/useSettings';
 import {useConnectionCapabilities} from '@/hooks/useConnectionCapabilities';
@@ -120,7 +121,6 @@ const TAB_COMPONENTS: Partial<Record<SettingsTab, React.ComponentType>> = {
     storage: StorageTab,
     snippets: SnippetsTab,
     localization: LocalizationTab,
-    ai: AiTab,
     'ai-activity': AiActivityPanel,
     logs: LogsTab,
     info: InfoTab,
@@ -134,6 +134,7 @@ export const Settings = () => {
     const update = useContext(UpdateContext);
     const keybindings = useContext(KeybindingsContext);
     const [query, setQuery] = useState('');
+    const [hasSnippets, setHasSnippets] = useState(false);
     const [selectedGroup, setSelectedGroup] = useState<SettingsTab>();
     const [destination, setDestination] = useState<{
         tab: SettingsTab;
@@ -160,10 +161,15 @@ export const Settings = () => {
         tabParam && (tabItems.some(({id}) => id === tabParam) || tabParam.startsWith('plugin:'))
             ? (tabParam as SettingsTab)
             : 'general';
-    const changeQuery = useCallback((text: string) => {
-        setQuery(text);
-        setSelectedGroup(undefined);
-    }, []);
+    const searching = query.trim().length > 0;
+    const changeQuery = useCallback(
+        (text: string) => {
+            if (!searching && text.trim()) setHasSnippets(loadSqlSnippets().length > 0);
+            setQuery(text);
+            setSelectedGroup(undefined);
+        },
+        [searching],
+    );
     const setRequestedTab = (tab: SettingsTab, entry?: SettingMatch) => {
         changeQuery('');
         setDestination((previous) =>
@@ -252,7 +258,6 @@ export const Settings = () => {
     const ActiveComponent = TAB_COMPONENTS[activeTab];
     const activePluginId = activeTab === requestedTab ? requestedPluginId : null;
 
-    const searching = query.trim().length > 0;
     const groups = searching
         ? searchSettings(
               query,
@@ -271,6 +276,7 @@ export const Settings = () => {
                   canUpdate:
                       !update?.installationSource && update?.updaterMode !== 'server-managed',
                   hasUpdate: !!update?.updateInfo,
+                  hasSnippets,
               },
           )
         : [];
@@ -322,9 +328,11 @@ export const Settings = () => {
         };
     }, [activeTab, destination]);
 
+    const waitForModel =
+        activeTab === 'ai' && destination?.entry.target === 'settings.ai.defaultModel';
     useEffect(() => {
-        if (!activePluginId) return revealSetting();
-    }, [activePluginId, revealSetting]);
+        if (!activePluginId && !waitForModel) return revealSetting();
+    }, [activePluginId, waitForModel, revealSetting]);
 
     useEffect(() => {
         if (!searching) return;
@@ -532,6 +540,8 @@ export const Settings = () => {
                                 }
                                 onPluginsChanged={handlePluginsChanged}
                             />
+                        ) : activeTab === 'ai' ? (
+                            <AiTab onModelReady={waitForModel ? revealSetting : undefined} />
                         ) : activeTab === 'appearance' ? (
                             <AppearanceTab
                                 key={destination?.visit}
