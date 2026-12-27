@@ -594,6 +594,22 @@ fn oracle_import_preserves_statement_boundaries() {
     };
     let cases: &[(&str, &[&str])] = &[
         ("UPDATE t SET n = 8\n/\n2;", &["UPDATE t SET n = 8\n/\n2"]),
+        (
+            "UPDATE t SET n = 8\n/\ncall LOG ERRORS INTO err$_t REJECT LIMIT UNLIMITED;",
+            &["UPDATE t SET n = 8\n/\ncall LOG ERRORS INTO err$_t REJECT LIMIT UNLIMITED"],
+        ),
+        (
+            "UPDATE t SET n = 8\r\n/\r\nCALL /* divisor */\r\nLOG ERRORS;",
+            &["UPDATE t SET n = 8\r\n/\r\nCALL /* divisor */\r\nLOG ERRORS"],
+        ),
+        (
+            "SELECT 1 FROM dual\n/\nCALL log /* routine */\n(42);",
+            &["SELECT 1 FROM dual", "CALL log /* routine */\n(42)"],
+        ),
+        (
+            "SELECT 1 FROM dual\n/\nCALL pkg.proc();",
+            &["SELECT 1 FROM dual", "CALL pkg.proc()"],
+        ),
         ("UPDATE t SET n = 8\n/\ncommit", &["UPDATE t SET n = 8\n/\ncommit"]),
         (
             "UPDATE t SET n = 8\n/\ncommit\n/\n2;",
@@ -716,6 +732,35 @@ fn oracle_import_preserves_statement_boundaries() {
 }
 
 #[test]
+fn oracle_import_preserves_dump_escaping_and_identifier_quotes() {
+    for (quote, table, value) in [("\"", "t", "it's;ok"), ("\x60", "a;b", "ok")] {
+        let capabilities = DriverCapabilities {
+            identifier_quote: quote.into(),
+            sql_syntax: crate::drivers::sql_syntax::SqlSyntaxDescriptor::from_value(
+                &json!({"extends": "oracle", "string_escape": "backslash"}),
+            ),
+            ..Default::default()
+        };
+        let dump = DumpDialect::from_capabilities("test", &capabilities);
+        let rules = SqlScanRules::new(&SqlSyntax::resolve(&capabilities), &dump);
+        let insert =
+            dump.insert_into_statement(None, table, &format!("({})", dump.escape_string(value)));
+        let script = format!("{insert}\nSELECT 1 FROM dual;");
+        let mut stream =
+            SqlStatementStream::new(Cursor::new(script), rules).with_capabilities(&capabilities);
+        assert_eq!(
+            stream.next_statement().unwrap().as_deref(),
+            Some(insert.trim_end_matches(';'))
+        );
+        assert_eq!(
+            stream.next_statement().unwrap().as_deref(),
+            Some("SELECT 1 FROM dual")
+        );
+        assert_eq!(stream.next_statement().unwrap(), None);
+    }
+}
+
+#[test]
 fn oracle_import_respects_plugin_quote_and_comment_rules() {
     let capabilities = DriverCapabilities {
         sql_syntax: crate::drivers::sql_syntax::SqlSyntaxDescriptor::from_value(
@@ -730,8 +775,12 @@ fn oracle_import_respects_plugin_quote_and_comment_rules() {
     };
     let first = "SELECT `semi;colon`, 'it\\'s;ok' /* outer /* inner */ ; */ FROM t";
     let input = format!("{first};\n# comment;\nSELECT 2;\nSELECT 1# note; text\nFROM dual;");
-    let mut stream = SqlStatementStream::new(Cursor::new(input), dialect_rules(SqlDialect::Oracle))
-        .with_capabilities(&capabilities);
+    let rules = SqlScanRules::new(
+        &SqlSyntax::resolve(&capabilities),
+        &DumpDialect::from_capabilities("test", &capabilities),
+    );
+    let mut stream =
+        SqlStatementStream::new(Cursor::new(input), rules).with_capabilities(&capabilities);
     assert_eq!(stream.next_statement().unwrap().as_deref(), Some(first));
     assert_eq!(
         stream.next_statement().unwrap().as_deref(),

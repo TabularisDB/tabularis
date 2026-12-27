@@ -1403,8 +1403,8 @@ impl<R: BufRead> SqlStatementStream<R> {
     }
 
     fn with_capabilities(mut self, capabilities: &DriverCapabilities) -> Self {
-        self.oracle = oracle_statements::uses_oracle_syntax(capabilities)
-            .then(|| OracleScript::new(capabilities));
+        self.oracle =
+            oracle_statements::uses_oracle_syntax(capabilities).then(OracleScript::default);
         self
     }
 
@@ -1423,9 +1423,12 @@ impl<R: BufRead> SqlStatementStream<R> {
             }
             let line = &self.line_buffer[self.line_offset..];
             if let Some(oracle) = &mut self.oracle {
-                if let Some((keep, consume)) =
-                    oracle.delimiter(&self.current_statement, line, self.line_offset == 0)
-                {
+                if let Some((keep, consume)) = oracle.delimiter(
+                    &self.rules,
+                    &self.current_statement,
+                    line,
+                    self.line_offset == 0,
+                ) {
                     self.current_statement.push_str(&line[..keep]);
                     self.line_offset += consume;
                     if let Some(statement) = self.finish_statement() {

@@ -52,8 +52,8 @@ fn remove_terminator(sql: &mut String, position: usize) {
     sql.drain(start..=position);
 }
 
+#[derive(Default)]
 pub(super) struct OracleScript {
-    rules: SqlScanRules,
     state: StatementState,
 }
 
@@ -77,7 +77,14 @@ struct PendingSlash {
 struct Prefix {
     start: usize,
     word: String,
-    confirmed: bool,
+    state: PrefixState,
+}
+
+#[derive(PartialEq, Eq)]
+enum PrefixState {
+    Command,
+    CallTarget,
+    Confirmed,
 }
 
 enum Frame {
@@ -138,13 +145,6 @@ impl AnonymousBlock {
 }
 
 impl OracleScript {
-    pub(super) fn new(capabilities: &DriverCapabilities) -> Self {
-        Self {
-            rules: SqlScanRules::from_syntax(&SqlSyntax::resolve(capabilities), None),
-            state: StatementState::default(),
-        }
-    }
-
     /// Oracle needs LF to end a line comment. Preserve CR inside quoted
     /// literals, where changing the line ending would change the data.
     pub(super) fn append_line(&self, pending: &mut String, line: &str) {
@@ -160,6 +160,7 @@ impl OracleScript {
     /// `pending` contains earlier lines of the current statement.
     pub(super) fn delimiter(
         &mut self,
+        rules: &SqlScanRules,
         pending: &str,
         line: &str,
         at_line_start: bool,
@@ -182,7 +183,7 @@ impl OracleScript {
             // is a delimiter regardless of the following SQL statement.
             if state
                 .kind
-                .unwrap_or_else(|| statement_kind(&self.rules, &pending[first_code..], ""))
+                .unwrap_or_else(|| statement_kind(rules, &pending[first_code..], ""))
                 == StatementKind::Java
             {
                 return Some((0, line.len()));
@@ -197,16 +198,27 @@ impl OracleScript {
         }
 
         let mut offset = 0;
-        while let Some((start, token)) = state.lexer.next_token(&self.rules, line, &mut offset) {
+        while let Some((start, token)) = state.lexer.next_token(rules, line, &mut offset) {
             if let Some(slash) = &mut state.pending_slash {
                 let boundary = match &slash.prefix {
+                    Some(prefix) if prefix.state == PrefixState::CallTarget => {
+                        Some(matches!(token, "(" | "." | "@"))
+                    }
                     Some(prefix) => starts_statement(&prefix.word, Some(token)),
                     None => starts_statement(token, None),
                 };
                 match boundary {
                     Some(true) => {
                         if let Some(prefix) = &mut slash.prefix {
-                            prefix.confirmed = true;
+                            // CALL log(...) invokes a routine, but call LOG ERRORS
+                            // can be a divisor followed by an error logging clause.
+                            if prefix.state == PrefixState::Command
+                                && prefix.word.eq_ignore_ascii_case("CALL")
+                            {
+                                prefix.state = PrefixState::CallTarget;
+                                continue;
+                            }
+                            prefix.state = PrefixState::Confirmed;
                         }
                         // Keep the prefix and any intervening comments with
                         // the next statement. Rescan the confirming token.
@@ -217,7 +229,7 @@ impl OracleScript {
                         slash.prefix = Some(Prefix {
                             start: pending.len() + start,
                             word: token.to_owned(),
-                            confirmed: false,
+                            state: PrefixState::Command,
                         });
                         continue;
                     }
@@ -226,7 +238,7 @@ impl OracleScript {
             if token == ";" {
                 let kind = *state
                     .kind
-                    .get_or_insert_with(|| statement_kind(&self.rules, pending, &line[..start]));
+                    .get_or_insert_with(|| statement_kind(rules, pending, &line[..start]));
                 if kind == StatementKind::Sql {
                     return Some((start, offset));
                 }
@@ -259,7 +271,7 @@ impl OracleScript {
             if slash
                 .prefix
                 .as_ref()
-                .is_some_and(|prefix| !prefix.confirmed)
+                .is_some_and(|prefix| prefix.state != PrefixState::Confirmed)
             {
                 return Some(sql);
             }
