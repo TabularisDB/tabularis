@@ -534,7 +534,6 @@ function start(port: MessagePort): void {
                 [
                     'connections.actions',
                     'sidebar.footer.actions',
-                    'explorer.connection.actions',
                     'data-grid.toolbar.actions',
                 ].includes(String(currentContext.__tabularisSlot))
             ) {
