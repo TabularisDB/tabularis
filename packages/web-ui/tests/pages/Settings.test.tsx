@@ -125,9 +125,20 @@ vi.mock('@/components/settings/InfoTab', () => ({
         </div>
     ),
 }));
-vi.mock('@/components/settings/PluginSettingsPage', () => ({
-    PluginSettingsPage: () => <div>PluginSettingsPage</div>,
+vi.mock('@/hooks/useTabularisClient', () => {
+    const client = {call: vi.fn().mockResolvedValue({id: 'external', name: 'External'})};
+    return {useTabularisClient: () => client};
+});
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({negotiation: {environment: 'desktop'}}),
 }));
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({openConnectionIds: [], connectionDataMap: {}}),
+}));
+vi.mock('@/hooks/useConnectionCatalogue', () => ({
+    useConnectionCatalogue: () => ({registry: []}),
+}));
+vi.mock('@/components/ui/SlotAnchor', () => ({SlotAnchor: () => null}));
 
 const plugin: RegistryPluginWithStatus = {
     id: 'postgresql',
@@ -283,6 +294,43 @@ describe('update navigation', () => {
             fireEvent.click(screen.getByRole('button', {name: 'Esegui query'}));
             expect(screen.getByText('Esegui query')).toBeVisible();
             expect(screen.getByRole('button', {name: i18n.t('common.edit')})).toHaveFocus();
+        }
+    });
+
+    it('focuses the interpreter after an uncached plugin manifest loads', async () => {
+        driversMock.installedPlugins = [{id: 'external', name: 'External'}];
+        try {
+            renderApp();
+            const search = screen.getByRole('searchbox');
+            fireEvent.change(search, {target: {value: 'Interprete'}});
+            fireEvent.keyDown(search, {key: 'Enter'});
+            expect(screen.getByText('Loading...')).toBeVisible();
+            const input = await screen.findByPlaceholderText(
+                i18n.t('settings.plugins.pluginSettings.interpreterPlaceholder'),
+            );
+            expect(input).toHaveFocus();
+            expect(input.closest('[data-setting-match]')).toBeInTheDocument();
+        } finally {
+            driversMock.installedPlugins = [];
+        }
+    });
+
+    it('clears search from a category or a result and restores keyboard focus', () => {
+        renderApp();
+        const search = screen.getByRole('searchbox');
+        for (const name of ['Info', 'Controlla Aggiornamenti Ora']) {
+            fireEvent.change(search, {target: {value: 'aggiornamenti ora'}});
+            const button =
+                name === 'Info'
+                    ? within(screen.getByRole('navigation')).getByRole('button', {name})
+                    : screen.getByRole('button', {name});
+            button.focus();
+            fireEvent.keyDown(button, {key: 'Escape', isComposing: true});
+            expect(search).toHaveValue('aggiornamenti ora');
+            fireEvent.keyDown(button, {key: 'Escape'});
+            expect(search).toHaveValue('');
+            expect(search).toHaveFocus();
+            expect(screen.getByText('GeneralTab')).toBeVisible();
         }
     });
 

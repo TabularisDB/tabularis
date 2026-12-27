@@ -3,6 +3,7 @@ import {createInstance} from 'i18next';
 import {DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {SUPPORTED_LANGUAGES} from '@/i18n/config';
 import type en from '@/i18n/locales/en.json';
+import {DEFAULT_PROXY_MODES} from '@/types/proxy';
 import {searchSettings} from '@/utils/settingsSearch';
 
 const locales = import.meta.glob<typeof en>('../../src/i18n/locales/*.json', {
@@ -59,6 +60,45 @@ describe('searchSettings', () => {
         expect(rows[0].entries[0].label).toBe(i18n.t('settings.pageSize'));
         const vim = searchSettings('MODALITA VIM', categories, i18n.t, options);
         expect(vim[0].entries[0]).toMatchObject({label: 'Modalità Vim', editor: true});
+    });
+
+    it('indexes visible descriptions, team sharing and AI controls', async () => {
+        const i18n = createInstance();
+        await i18n.init({
+            lng: 'en',
+            resources: {en: {translation: locales['../../src/i18n/locales/en.json']}},
+        });
+        const categories = ['appearance', 'network', 'storage', 'ai', 'backup'].map((id) => ({
+            id,
+            title: id,
+        }));
+        const settings = {
+            ...DEFAULT_SETTINGS,
+            aiProvider: 'openai',
+            proxy: {modes: {...DEFAULT_PROXY_MODES, ai: 'custom' as const}},
+        };
+        for (const [query, target] of [
+            ['base font size', 'settings.fontSizeLabel'],
+            ['Traffic categories', 'settings.network.customTitle'],
+            ['Team share', 'settings.teamShare.title'],
+            ['holding the shared connections', 'settings.teamShare.vault'],
+            ['Default Model', 'settings.ai.defaultModel'],
+            ['Notebook Cell Name Prompt', 'settings.ai.cellnamePrompt'],
+            ['older backup files', 'settings.backup.retention'],
+            ['successful backups retained', 'settings.backup.dbBackupRetention'],
+        ]) {
+            const matches = searchSettings(query, categories, i18n.t, {...options, settings});
+            expect(
+                matches.flatMap((group) => group.entries.map((entry) => entry.target)),
+            ).toContain(target);
+        }
+        expect(searchSettings('Traffic categories', categories, i18n.t, options)).toEqual([]);
+        expect(
+            searchSettings('Default Model', categories, i18n.t, {
+                ...options,
+                settings: {...settings, aiProvider: 'chatgpt'},
+            }).flatMap((group) => group.entries.map((entry) => entry.target)),
+        ).not.toContain('settings.ai.defaultModel');
     });
 
     it('indexes only the supplied categories and never searches saved values', async () => {

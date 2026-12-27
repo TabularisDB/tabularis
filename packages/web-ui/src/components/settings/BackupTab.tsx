@@ -623,6 +623,7 @@ export function BackupTab() {
                 )}
 
                 <SettingRow
+                    settingId="settings.backup.retention"
                     label={t('settings.backup.retention')}
                     description={t('settings.backup.retentionDesc')}
                 >
@@ -873,6 +874,7 @@ export function BackupTab() {
 
                 {/* Retention Limit */}
                 <SettingRow
+                    settingId="settings.backup.dbBackupRetention"
                     label={t('settings.backup.dbBackupRetention')}
                     description={t('settings.backup.dbBackupRetentionDesc')}
                 >

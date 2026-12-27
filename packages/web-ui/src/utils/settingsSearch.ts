@@ -62,13 +62,20 @@ const general = [
     'erDiagramDefaultLayout',
 ];
 
+export const AI_PROMPT_TYPES = [
+    'system',
+    'explain',
+    'cellname',
+    'tabrename',
+    'explainplan',
+] as const;
+
 const appearance = [
     'appearance_general',
     'themeSelection',
     'themeMode',
     'interfaceScale',
     'fontFamily',
-    'fontSizeLabel',
     'tabLayout.title',
     'connectionColor.title',
     'connectionColor.bottomBar',
@@ -161,6 +168,7 @@ function entriesForTab(id: string, t: TFunction, options: SearchOptions): Settin
         case 'appearance':
             return [
                 ...rows(appearance),
+                entry('settings.fontSizeLabel', 'settings.fontSizeDesc'),
                 entry('settings.tabLayout.label', 'settings.tabLayout.description'),
                 entry('themePackages.import'),
                 entry('themePackages.refresh'),
@@ -177,12 +185,15 @@ function entriesForTab(id: string, t: TFunction, options: SearchOptions): Settin
             return [
                 entry('settings.network.applyTo'),
                 ...PROXY_SCOPES.map((scope) => entry(scope.labelKey, scope.descriptionKey)),
-                ...rows(
-                    custom
-                        ? ['customTitle', 'protocol', 'host', 'port', 'username', 'password']
-                        : [],
-                    'settings.network.',
-                ),
+                ...(custom
+                    ? [
+                          entry('settings.network.customTitle', 'settings.network.customDesc'),
+                          ...rows(
+                              ['protocol', 'host', 'port', 'username', 'password'],
+                              'settings.network.',
+                          ),
+                      ]
+                    : []),
             ];
         }
         case 'backup':
@@ -211,7 +222,11 @@ function entriesForTab(id: string, t: TFunction, options: SearchOptions): Settin
         case 'credential-profiles':
             return [entry('credentialProfiles.title', 'credentialProfiles.manageDesc')];
         case 'storage':
-            return rows(['storage.locations', 'storage.dataFolder', 'storage.envVar']);
+            return [
+                ...rows(['storage.locations', 'storage.dataFolder', 'storage.envVar']),
+                entry('settings.teamShare.title', 'settings.teamShare.description'),
+                entry('settings.teamShare.vault'),
+            ];
         case 'privacy':
             return rows([
                 'columnMasking',
@@ -231,7 +246,11 @@ function entriesForTab(id: string, t: TFunction, options: SearchOptions): Settin
                 entry('aiInline.title', 'aiInline.privacy'),
                 entry('aiInline.enable', 'aiInline.keys'),
                 entry('settings.ai.defaultProvider', 'settings.ai.providerHelp'),
+                ...(settings.aiProvider && settings.aiProvider !== 'chatgpt'
+                    ? [entry('settings.ai.defaultModel')]
+                    : []),
                 entry('settings.ai.promptCustomization', 'settings.ai.promptHelp'),
+                ...AI_PROMPT_TYPES.map((type) => entry(`settings.ai.${type}Prompt`)),
             ];
         case 'ai-activity':
             return [

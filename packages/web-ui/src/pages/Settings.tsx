@@ -140,6 +140,7 @@ export const Settings = () => {
         entry: SettingMatch;
         visit: number;
     }>();
+    const panel = useRef<HTMLDivElement>(null);
     const searchInput = useRef<HTMLInputElement>(null);
     const content = useRef<HTMLDivElement>(null);
     const canManageCredentialProfiles = useCanManageCredentialProfiles();
@@ -159,10 +160,10 @@ export const Settings = () => {
         tabParam && (tabItems.some(({id}) => id === tabParam) || tabParam.startsWith('plugin:'))
             ? (tabParam as SettingsTab)
             : 'general';
-    const changeQuery = (text: string) => {
+    const changeQuery = useCallback((text: string) => {
         setQuery(text);
         setSelectedGroup(undefined);
-    };
+    }, []);
     const setRequestedTab = (tab: SettingsTab, entry?: SettingMatch) => {
         changeQuery('');
         setDestination((previous) =>
@@ -297,7 +298,7 @@ export const Settings = () => {
         }
     };
 
-    useEffect(() => {
+    const revealSetting = useCallback(() => {
         if (!destination || activeTab !== destination.tab || !content.current) return;
         const {target: id, label} = destination.entry;
         const elements = Array.from(
@@ -321,8 +322,31 @@ export const Settings = () => {
         };
     }, [activeTab, destination]);
 
+    useEffect(() => {
+        if (!activePluginId) return revealSetting();
+    }, [activePluginId, revealSetting]);
+
+    useEffect(() => {
+        if (!searching) return;
+        const handleEscape = (event: KeyboardEvent) => {
+            if (
+                event.key !== 'Escape' ||
+                event.defaultPrevented ||
+                event.isComposing ||
+                !panel.current?.contains(event.target as Node)
+            )
+                return;
+            event.preventDefault();
+            event.stopPropagation();
+            changeQuery('');
+            searchInput.current?.focus();
+        };
+        document.addEventListener('keydown', handleEscape);
+        return () => document.removeEventListener('keydown', handleEscape);
+    }, [searching, changeQuery]);
+
     return (
-        <div className="h-full flex bg-base">
+        <div ref={panel} className="h-full flex bg-base">
             {/* Sidebar */}
             <nav className="w-52 flex flex-col border-r border-default bg-elevated shrink-0">
                 <div className="px-2 pt-7 pb-2">
@@ -343,11 +367,7 @@ export const Settings = () => {
                             onChange={(event) => changeQuery(event.target.value)}
                             onKeyDown={(event) => {
                                 if (event.nativeEvent.isComposing || !searching) return;
-                                if (event.key === 'Escape') {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    changeQuery('');
-                                } else if (event.key === 'Enter' && results.length) {
+                                if (event.key === 'Enter' && results.length) {
                                     event.preventDefault();
                                     setRequestedTab(results[0].id, results[0].entries[0]);
                                 }
@@ -500,7 +520,11 @@ export const Settings = () => {
                         className="max-w-5xl mx-auto p-8 [&_[data-setting-match]]:outline-2 [&_[data-setting-match]]:outline-offset-2 [&_[data-setting-match]]:outline-focus"
                     >
                         {activePluginId ? (
-                            <PluginSettingsPage key={activePluginId} pluginId={activePluginId} />
+                            <PluginSettingsPage
+                                key={activePluginId}
+                                pluginId={activePluginId}
+                                onReady={revealSetting}
+                            />
                         ) : activeTab === 'plugins' ? (
                             <PluginsTab
                                 onOpenPluginSettings={(pluginId) =>

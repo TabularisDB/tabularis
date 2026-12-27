@@ -32,9 +32,10 @@ import type {PluginManifest, PluginSettingDefinition} from '@/types/plugins';
 
 interface PluginSettingsPageProps {
     pluginId: string;
+    onReady?: () => void | (() => void);
 }
 
-export function PluginSettingsPage({pluginId}: PluginSettingsPageProps) {
+export function PluginSettingsPage({pluginId, onReady}: PluginSettingsPageProps) {
     const client = useTabularisClient();
     const {allDrivers} = useDrivers();
     const [manifest, setManifest] = useState<PluginManifest | undefined>(() =>
@@ -50,6 +51,10 @@ export function PluginSettingsPage({pluginId}: PluginSettingsPageProps) {
             .catch(() => setManifest(undefined))
             .finally(() => setLoading(false));
     }, [client, pluginId, manifest]);
+
+    useEffect(() => {
+        if (!loading) return onReady?.();
+    }, [loading, onReady]);
 
     if (loading) {
         return <div className="text-sm text-muted py-4">Loading...</div>;

@@ -299,7 +299,7 @@ export function SnippetsTab() {
                     {!isCreating && !editingSnippet && (
                         <button
                             type="button"
-                            data-setting={t('settings.snippets.add')}
+                            data-setting="settings.snippets.add"
                             onClick={handleStartCreate}
                             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary/90 text-inverse font-medium text-xs transition-colors shadow-sm"
                         >
@@ -314,6 +314,7 @@ export function SnippetsTab() {
             {(isCreating || editingSnippet) && (
                 <form
                     ref={formRef}
+                    data-setting="settings.snippets.add"
                     onSubmit={handleSave}
                     className="flex flex-col gap-4 p-4 rounded-xl border border-default bg-elevated/60 shadow-sm"
                 >
