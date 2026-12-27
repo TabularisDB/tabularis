@@ -288,6 +288,8 @@ export function generateForeignKeyConstraints(
             }>;
             ref_table: string;
             ref_schema?: string | null;
+            on_delete?: string | null;
+            on_update?: string | null;
         }
     >();
 
@@ -305,6 +307,8 @@ export function generateForeignKeyConstraints(
         grouped.set(fk.name, {
             ref_table: fk.ref_table,
             ref_schema: fk.ref_schema,
+            on_delete: fk.on_delete,
+            on_update: fk.on_update,
             columns: [
                 {
                     name: fk.column_name,
@@ -330,9 +334,19 @@ export function generateForeignKeyConstraints(
         const refColumns = renderIdentifiers(ordered.map((c) => c.ref_column));
         return (
             `  CONSTRAINT ${quoteIdentifierWith(name, quote)} FOREIGN KEY (${columns}) ` +
-            `REFERENCES ${referencedTable(group, quote, tableSchema)} (${refColumns})`
+            `REFERENCES ${referencedTable(group, quote, tableSchema)} (${refColumns})` +
+            referentialActionSql('DELETE', group.on_delete) +
+            referentialActionSql('UPDATE', group.on_update)
         );
     });
+}
+
+/** `NO ACTION` is what a key without the clause does, so it is left out. */
+function referentialActionSql(event: 'DELETE' | 'UPDATE', action?: string | null): string {
+    const rule = action?.toUpperCase();
+    return rule && ['CASCADE', 'SET NULL', 'SET DEFAULT', 'RESTRICT'].includes(rule)
+        ? ` ON ${event} ${rule}`
+        : '';
 }
 
 /** The referenced table, qualified when it lives in another schema or database. */
