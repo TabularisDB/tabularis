@@ -115,6 +115,25 @@ describe('notebookVariables', () => {
             expect(result.unresolvedRefs).toEqual([]);
         });
 
+        it.each([
+            ['mysql', String.raw`{"q":"it''s \\"x\\"\\n"}`],
+            ['postgres', String.raw`{"q":"it''s \"x\"\n"}`],
+        ])('should write JSON values as JSON text for %s', (dialect, json) => {
+            const cells = [
+                makeCell({
+                    result: {
+                        columns: ['o', 'a', 'n'],
+                        rows: [[{q: 'it\'s "x"\n'}, ['a', 'b'], null]],
+                        affected_rows: 0,
+                    },
+                }),
+            ];
+            const {sql} = resolveQueryVariables('SELECT * FROM {{cell_1}}', cells, {
+                escapeBackslashes: dialect === 'mysql',
+            });
+            expect(sql).toContain(`SELECT '${json}' AS "o", '["a","b"]' AS "a", NULL AS "n"`);
+        });
+
         it('should mark unresolved refs when cell has no result', () => {
             const cells = [makeCell({id: 'c1', type: 'sql'})];
             const result = resolveQueryVariables('SELECT * FROM {{cell_1}}', cells);

@@ -417,7 +417,7 @@ fn mysql_column_type_unchanged(
 }
 
 /// Whether everything but the name and the type of the column stays as it is.
-fn mysql_column_attributes_unchanged(
+pub(super) fn mysql_column_attributes_unchanged(
     old_column: &crate::models::ColumnDefinition,
     new_column: &crate::models::ColumnDefinition,
 ) -> bool {

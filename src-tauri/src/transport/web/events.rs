@@ -1,3 +1,4 @@
+use crate::application::access_control::AuthenticatedPrincipal;
 use crate::application::{secret_redaction::SecretRedactor, AuthorizationLevel};
 use crate::runtime::events::RuntimeEvents;
 use serde::{Deserialize, Serialize};
@@ -103,9 +104,16 @@ struct EventBusState {
 
 struct SessionState {
     authorization: AuthorizationLevel,
+    principal: Option<AuthenticatedPrincipal>,
     history: VecDeque<EventEnvelope>,
     connections: HashMap<Uuid, ConnectionState>,
     last_seen: Instant,
+}
+
+enum EventTarget<'a> {
+    Broadcast,
+    Session(Uuid),
+    Principal(&'a AuthenticatedPrincipal),
 }
 
 struct ConnectionState {
@@ -154,6 +162,15 @@ impl WebEventBus {
         session_id: Uuid,
         authorization: AuthorizationLevel,
     ) -> Result<EventConnection, String> {
+        self.connect_for_principal(session_id, authorization, None)
+    }
+
+    pub fn connect_for_principal(
+        &self,
+        session_id: Uuid,
+        authorization: AuthorizationLevel,
+        principal: Option<AuthenticatedPrincipal>,
+    ) -> Result<EventConnection, String> {
         let now = Instant::now();
         let mut state = self.lock_state();
         self.cleanup_sessions(&mut state, now);
@@ -178,12 +195,16 @@ impl WebEventBus {
             .entry(session_id)
             .or_insert_with(|| SessionState {
                 authorization,
+                principal: principal.clone(),
                 history: VecDeque::new(),
                 connections: HashMap::new(),
                 last_seen: now,
             });
         if session.authorization != authorization {
             return Err("The WebSocket session authorization changed".to_string());
+        }
+        if session.principal != principal {
+            return Err("The WebSocket session principal changed".to_string());
         }
         if session.connections.len() >= self.inner.config.max_connections_per_session {
             return Err("The WebSocket connection limit has been reached".to_string());
@@ -210,7 +231,16 @@ impl WebEventBus {
     }
 
     pub fn emit_to(&self, session_id: Uuid, event: &str, payload: Value) -> Result<(), String> {
-        self.publish(Some(session_id), event, payload)
+        self.publish(EventTarget::Session(session_id), event, payload)
+    }
+
+    pub fn emit_to_principal(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        event: &str,
+        payload: Value,
+    ) -> Result<(), String> {
+        self.publish(EventTarget::Principal(principal), event, payload)
     }
 
     pub fn remove_session(&self, session_id: Uuid) {
@@ -275,15 +305,10 @@ impl WebEventBus {
         }
     }
 
-    fn publish(
-        &self,
-        target_session: Option<Uuid>,
-        event: &str,
-        payload: Value,
-    ) -> Result<(), String> {
+    fn publish(&self, target: EventTarget<'_>, event: &str, payload: Value) -> Result<(), String> {
         let required = Self::authorization_for(event)
             .ok_or_else(|| format!("Web event is not registered: {event}"))?;
-        if target_session.is_none()
+        if matches!(target, EventTarget::Broadcast)
             && (required == AuthorizationLevel::Database || event == "ui-state://changed")
             && self.inner.tenant_scoped.load(Ordering::Acquire)
         {
@@ -301,11 +326,19 @@ impl WebEventBus {
             sequence: state.next_sequence,
         };
 
-        let mut found_scope = target_session.is_none();
-        let mut authorized_scope = target_session.is_none();
+        let mut found_scope = !matches!(target, EventTarget::Session(_));
+        let mut authorized_scope = !matches!(target, EventTarget::Session(_));
         for (session_id, session) in &mut state.sessions {
-            if target_session.is_some_and(|target| target != *session_id) {
-                continue;
+            match target {
+                EventTarget::Broadcast => {}
+                EventTarget::Session(target_id) if target_id != *session_id => continue,
+                EventTarget::Session(_) => {}
+                EventTarget::Principal(target_principal)
+                    if session.principal.as_ref() != Some(target_principal) =>
+                {
+                    continue
+                }
+                EventTarget::Principal(_) => {}
             }
             found_scope = true;
             if !session.authorization.permits(required) {
@@ -444,11 +477,20 @@ impl WebEventBus {
 
 impl RuntimeEvents for WebEventBus {
     fn emit(&self, event: &str, payload: Value) -> Result<(), String> {
-        self.publish(None, event, payload)
+        self.publish(EventTarget::Broadcast, event, payload)
     }
 
     fn emit_to(&self, session_id: Uuid, event: &str, payload: Value) -> Result<(), String> {
-        self.publish(Some(session_id), event, payload)
+        self.publish(EventTarget::Session(session_id), event, payload)
+    }
+
+    fn emit_to_principal(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        event: &str,
+        payload: Value,
+    ) -> Result<(), String> {
+        self.publish(EventTarget::Principal(principal), event, payload)
     }
 }
 

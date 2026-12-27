@@ -1554,8 +1554,8 @@ fn a_listing_after_a_disconnect_keeps_the_relay_a_test_still_uses() {
     let (_, test_lease) =
         resolve_expanded_connection_params_with_hops(&params, None, None).unwrap();
     crate::docker_relay::release_relays("tbx-listing-saved");
-    // An unsaved database listing resolves the same container, then dials
-    // after the call returns, with no lease.
+    // A caller without a lease (the MCP server, the health check, a backup)
+    // resolves the same container, then dials after the call returns.
     let listing = resolve_expanded_connection_params(&params, None).unwrap();
     drop(test_lease);
     assert!(

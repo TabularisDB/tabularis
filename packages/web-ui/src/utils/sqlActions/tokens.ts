@@ -148,3 +148,15 @@ export function findClosingParen(tokens: readonly SqlToken[], openIdx: number): 
     }
     return tokens.length;
 }
+
+/** A quoted name right after `U&` (PostgreSQL `U&"d\0061t"`): one identifier with its prefix. */
+export function isUnicodeIdentifier(tokens: readonly SqlToken[], k: number): boolean {
+    const [prefix, amp, token] = [tokens[k - 2], tokens[k - 1], tokens[k]];
+    return (
+        token?.kind === 'ident' &&
+        isSymbol(amp, '&') &&
+        isWord(prefix, 'U') &&
+        prefix.end === amp.start &&
+        amp.end === token.start
+    );
+}

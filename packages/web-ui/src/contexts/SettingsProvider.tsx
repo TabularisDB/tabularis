@@ -166,6 +166,8 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
                         ...finalSettings,
                         resultPageSize: localData.queryLimit || 500,
                         language: localData.language || 'auto',
+                        // A paused MCP access must not come back with the defaults.
+                        mcpEnabled: config.mcpEnabled ?? DEFAULT_SETTINGS.mcpEnabled,
                     };
                     // Save migrated data to backend. Strip session-persistence fields —
                     // those belong to the DatabaseProvider's own write path.
@@ -395,6 +397,7 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
     const updateSetting = <K extends keyof Settings>(
         key: K,
         valueOrUpdater: Settings[K] | ((prev: Settings[K]) => Settings[K]),
+        options?: {alreadySaved: boolean},
     ): Promise<void> => {
         let persistPromise = Promise.resolve();
 
@@ -434,13 +437,15 @@ export const SettingsProvider = ({children}: {children: ReactNode}) => {
             // Persist only the changed user preference. Sending the full snapshot
             // would let concurrent browser sessions overwrite one another's changes;
             // session restore state is owned by DatabaseProvider's dedicated commands.
-            persistPromise = client
-                .call('save_config', {
-                    config: stripSessionFields({[key]: nextValue}),
-                })
-                .catch((err) => {
-                    console.error('Failed to save settings:', err);
-                });
+            if (!options?.alreadySaved) {
+                persistPromise = client
+                    .call('save_config', {
+                        config: stripSessionFields({[key]: nextValue}),
+                    })
+                    .catch((err) => {
+                        console.error('Failed to save settings:', err);
+                    });
+            }
 
             // If font setting changed, update cache immediately
             if (key === 'fontFamily' || key === 'fontSize') {

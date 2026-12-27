@@ -2575,8 +2575,10 @@ async fn list_databases(
         crate::application::tunnels::expand_connection_params(runtime, &request.params)?;
     expanded.connection_id = request.connection_id;
     let runtime_for_tunnel = runtime.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        crate::application::tunnels::resolve_connection_params(
+    // The lease is held until the listing is done, so a Docker relay whose
+    // saved connections all disconnected stops once it returns.
+    let (resolved, _relay_lease) = tokio::task::spawn_blocking(move || {
+        crate::application::tunnels::resolve_connection_params_with_lease(
             &runtime_for_tunnel,
             &expanded,
             session_id,

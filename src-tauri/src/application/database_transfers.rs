@@ -5,16 +5,18 @@ use super::table_row_transfers;
 use super::table_transfers::{check_hex_reads, column_reads, export_select_unordered, render_row};
 use crate::commands::{register_abort_handle, unregister_abort_handle, AbortHandleMap};
 use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities, DriverCapabilities};
+use crate::drivers::sql_syntax::SqlSyntax;
 use crate::drivers::{mysql, sqlite};
 use crate::dump_utils::DumpDialect;
 use crate::models::{ConnectionParams, Pagination, TableColumn};
 use crate::pool_manager::{get_mysql_pool, get_sqlite_pool};
 use crate::runtime::RuntimeContext;
+use crate::table_sql::{Scanner, SqlScanRules};
 use crate::table_transfer::TableTransferRequest;
 use flate2::read::MultiGzDecoder;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Connection as _, Row};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -27,6 +29,8 @@ use zip::ZipArchive;
 
 pub const DATABASE_IMPORT_PURPOSE: &str = "database-import";
 const SQL_MIME_TYPE: &str = "application/sql";
+/// First line of a database dump. The restore looks for it.
+const DUMP_HEADER: &str = "-- Tabularis Dump";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -685,7 +689,7 @@ async fn write_dump(
         .open(&pending)
         .map_err(|error| error.to_string())?;
     let mut writer = BufWriter::new(file);
-    writeln!(writer, "-- Tabularis Dump").map_err(|error| error.to_string())?;
+    writeln!(writer, "{DUMP_HEADER}").map_err(|error| error.to_string())?;
     let database_label = if session_id.is_some() {
         connection_id
     } else {
@@ -1210,7 +1214,7 @@ async fn execute_import(
 
     match driver {
         "mysql" => {
-            let mut stream = SqlStatementStream::new(reader);
+            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()));
             let pool = get_mysql_pool(params).await?;
             let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
             for statement in [
@@ -1246,9 +1250,23 @@ async fn execute_import(
             emit_import_complete(runtime, session_id, connection_id, executed);
         }
         "sqlite" => {
-            let mut stream = SqlStatementStream::new(reader);
+            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()));
             let pool = get_sqlite_pool(params).await?;
-            let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+            let mut conn = pool.acquire().await.map_err(|error| error.to_string())?;
+            if stream.starts_with(DUMP_HEADER)? {
+                // A dump lists tables by name, so a row can come before the
+                // one it references, and dropping a table would delete the
+                // rows that reference it. Other scripts keep the checks:
+                // they may rely on ON DELETE CASCADE. SQLite ignores this
+                // setting inside a transaction, and an import that fails
+                // can't undo it, so the connection is closed afterwards.
+                conn.close_on_drop();
+                sqlx::query("PRAGMA foreign_keys = OFF")
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            let mut tx = conn.begin().await.map_err(|error| error.to_string())?;
             let mut executed = 0;
             while let Some(statement) = stream.next_statement()? {
                 sqlx::query(&statement)
@@ -1265,7 +1283,8 @@ async fn execute_import(
             let drv = crate::drivers::registry::get_connection_driver(params).await?;
             let capabilities = &drv.manifest().capabilities;
             let is_postgres = DumpDialect::from_capabilities(driver, capabilities).postgres;
-            let mut stream = SqlStatementStream::new(reader).with_capabilities(capabilities);
+            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()))
+                .with_capabilities(capabilities);
             let fallback_schema = if is_postgres {
                 Some(schema.unwrap_or("public"))
             } else {
@@ -1335,8 +1354,23 @@ fn statement_error(executed: usize, error: impl std::fmt::Display, statement: &s
     )
 }
 
+/// How `drv`'s SQL is lexed, to find where the statements of a script end.
+fn scan_rules(drv: &dyn DatabaseDriver) -> SqlScanRules {
+    let manifest = drv.manifest();
+    SqlScanRules::new(
+        &SqlSyntax::resolve(&manifest.capabilities),
+        &DumpDialect::from_capabilities(&manifest.id, &manifest.capabilities),
+    )
+}
+
+/// Reads a script one statement at a time. Oracle scripts use the PL/SQL parser.
+/// For other dialects, a statement ends on a line whose
+/// last code character is `;`, or once a block comment opened after it closes;
+/// blank and `--` lines are skipped. Neither rule applies inside a quoted value
+/// or a block comment, whose lines are kept.
 struct SqlStatementStream<R: BufRead> {
     reader: R,
+    rules: SqlScanRules,
     current_statement: String,
     line_buffer: String,
     line_offset: usize,
@@ -1348,13 +1382,18 @@ struct SqlStatementStream<R: BufRead> {
 }
 
 impl<R: BufRead> SqlStatementStream<R> {
-    fn new(reader: R) -> Self {
-        Self::with_limit(reader, super::file_transfers::MAX_FILE_TRANSFER_BYTES)
+    fn new(reader: R, rules: SqlScanRules) -> Self {
+        Self::with_limit(
+            reader,
+            rules,
+            super::file_transfers::MAX_FILE_TRANSFER_BYTES,
+        )
     }
 
-    fn with_limit(reader: R, max_statement_bytes: u64) -> Self {
+    fn with_limit(reader: R, rules: SqlScanRules, max_statement_bytes: u64) -> Self {
         Self {
             reader,
+            rules,
             current_statement: String::new(),
             line_buffer: String::new(),
             line_offset: 0,
@@ -1369,7 +1408,15 @@ impl<R: BufRead> SqlStatementStream<R> {
         self
     }
 
+    /// Whether the unread script starts with `prefix`. Consumes nothing.
+    fn starts_with(&mut self, prefix: &str) -> Result<bool, String> {
+        let unread = self.reader.fill_buf().map_err(|error| error.to_string())?;
+        Ok(unread.starts_with(prefix.as_bytes()))
+    }
+
     fn next_statement(&mut self) -> Result<Option<String>, String> {
+        let mut scanner = Scanner::default();
+        let mut ended = false;
         loop {
             if self.line_offset == self.line_buffer.len() && !self.read_line()? {
                 return Ok(self.finish_statement());
@@ -1393,11 +1440,12 @@ impl<R: BufRead> SqlStatementStream<R> {
 
             self.line_offset = self.line_buffer.len();
             let trimmed = line.trim();
-            if trimmed.starts_with("--") || trimmed.is_empty() {
+            if scanner.in_code() && (trimmed.starts_with("--") || trimmed.is_empty()) {
                 continue;
             }
             self.current_statement.push_str(line);
-            if trimmed.ends_with(';') {
+            ended = scanner.line_ends_statement(&self.rules, line, ended);
+            if ended && !scanner.in_block_comment() {
                 return Ok(self.finish_statement());
             }
         }

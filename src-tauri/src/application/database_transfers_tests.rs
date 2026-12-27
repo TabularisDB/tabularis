@@ -1,5 +1,5 @@
 use super::*;
-use crate::drivers::driver_trait::NativeBackupCapability;
+use crate::drivers::driver_trait::{DriverCapabilities, NativeBackupCapability, SqlDialect};
 use serde_json::json;
 use std::io::Cursor;
 use std::sync::Mutex as StdMutex;
@@ -484,13 +484,96 @@ impl crate::runtime::events::RuntimeEvents for RecordingEvents {
     }
 }
 
+fn dialect_rules(dialect: SqlDialect) -> SqlScanRules {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(dialect),
+        identifier_quote: if dialect == SqlDialect::Mysql {
+            "`".into()
+        } else {
+            "\"".into()
+        },
+        ..Default::default()
+    };
+    SqlScanRules::new(
+        &SqlSyntax::resolve(&capabilities),
+        &DumpDialect::from_capabilities("test", &capabilities),
+    )
+}
+
+fn split_script(script: &str, dialect: SqlDialect) -> Vec<String> {
+    let mut stream =
+        SqlStatementStream::new(Cursor::new(script.as_bytes()), dialect_rules(dialect));
+    std::iter::from_fn(|| stream.next_statement().unwrap()).collect()
+}
+
+#[test]
+fn keeps_every_line_of_a_text_value() {
+    let insert = "INSERT INTO posts VALUES (1, 'Hello,\r\n\r\nit''s closed;\n\n-- \nAnna;\n');";
+    for dialect in [SqlDialect::Mysql, SqlDialect::Sqlite, SqlDialect::Postgres] {
+        let script = format!("-- Data for table posts\n{insert}\n\nSELECT 1;\n");
+        assert_eq!(
+            split_script(&script, dialect),
+            [insert, "SELECT 1;"],
+            "{dialect:?}"
+        );
+    }
+}
+
+#[test]
+fn reads_backslashes_in_values_as_the_dialect_does() {
+    let mysql = "INSERT INTO t VALUES ('it\\'s;\n\n', 'C:\\\\');";
+    assert_eq!(
+        split_script(&format!("{mysql}\nSELECT 1;"), SqlDialect::Mysql),
+        [mysql, "SELECT 1;"]
+    );
+    let sqlite = "INSERT INTO t VALUES ('C:\\');";
+    assert_eq!(
+        split_script(&format!("{sqlite}\nSELECT 1;"), SqlDialect::Sqlite),
+        [sqlite, "SELECT 1;"]
+    );
+}
+
+#[test]
+fn comments_neither_open_a_value_nor_end_a_statement() {
+    let script = "/* Don't edit;\n\n-- generated */\nCREATE TABLE t (\n  a INT, -- user's id;\n  -- it's skipped\n  b INT\n); -- isn't kept open\nSELECT 1;\n";
+    assert_eq!(
+        split_script(script, SqlDialect::Mysql),
+        [
+            "/* Don't edit;\n\n-- generated */\nCREATE TABLE t (\n  a INT, -- user's id;\n  b INT\n); -- isn't kept open",
+            "SELECT 1;"
+        ]
+    );
+}
+
+#[test]
+fn a_block_comment_after_the_semicolon_stays_with_its_statement() {
+    let script = "SELECT 1; /* open;\n\ncomment */\nSELECT 2;\n";
+    for dialect in [SqlDialect::Mysql, SqlDialect::Sqlite, SqlDialect::Postgres] {
+        assert_eq!(
+            split_script(script, dialect),
+            ["SELECT 1; /* open;\n\ncomment */", "SELECT 2;"],
+            "{dialect:?}"
+        );
+    }
+}
+
+#[test]
+fn keeps_a_dollar_quoted_function_body_together() {
+    let function = "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN\n\n  -- it's one\n  RETURN 1;\nEND;\n$$ LANGUAGE plpgsql;";
+    assert_eq!(
+        split_script(&format!("{function}\nSELECT 1;\n"), SqlDialect::Postgres),
+        [function, "SELECT 1;"]
+    );
+}
+
 #[test]
 fn streams_sql_statements_and_ignores_line_comments() {
     let input = Cursor::new(
         b"-- dump header\nCREATE TABLE users (id INTEGER);\n\nINSERT INTO users VALUES (1);\n"
             .to_vec(),
     );
-    let mut stream = SqlStatementStream::new(BufReader::new(input));
+    let mut stream =
+        SqlStatementStream::new(BufReader::new(input), dialect_rules(SqlDialect::Sqlite));
 
     assert_eq!(
         stream.next_statement().unwrap().as_deref(),
@@ -619,7 +702,8 @@ fn oracle_import_preserves_statement_boundaries() {
     ];
     for (input, expected) in cases {
         let reader = BufReader::with_capacity(1, Cursor::new(input.as_bytes()));
-        let mut stream = SqlStatementStream::new(reader).with_capabilities(&capabilities);
+        let mut stream = SqlStatementStream::new(reader, dialect_rules(SqlDialect::Oracle))
+            .with_capabilities(&capabilities);
         for statement in *expected {
             assert_eq!(
                 stream.next_statement().unwrap().as_deref(),
@@ -646,7 +730,8 @@ fn oracle_import_respects_plugin_quote_and_comment_rules() {
     };
     let first = "SELECT `semi;colon`, 'it\\'s;ok' /* outer /* inner */ ; */ FROM t";
     let input = format!("{first};\n# comment;\nSELECT 2;\nSELECT 1# note; text\nFROM dual;");
-    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+    let mut stream = SqlStatementStream::new(Cursor::new(input), dialect_rules(SqlDialect::Oracle))
+        .with_capabilities(&capabilities);
     assert_eq!(stream.next_statement().unwrap().as_deref(), Some(first));
     assert_eq!(
         stream.next_statement().unwrap().as_deref(),
@@ -671,7 +756,8 @@ fn streams_oracle_packages_and_mixed_sql_without_client_delimiters() {
     let input = format!(
         "{package}\r\n / \r\n{body}\n/\nCREATE TABLE t (n NUMBER); INSERT INTO t VALUES (1);\n{anonymous}"
     );
-    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+    let mut stream = SqlStatementStream::new(Cursor::new(input), dialect_rules(SqlDialect::Oracle))
+        .with_capabilities(&capabilities);
 
     for expected in [
         package,
@@ -698,7 +784,8 @@ fn oracle_stream_ignores_delimiters_inside_multiline_literals_and_comments() {
     let input = format!(
         "{block}\n/\n{query};\n/\n{with_routine}; -- trailing comment;\n/\n-- trailing line\n/* trailing block */\n/"
     );
-    let mut stream = SqlStatementStream::new(Cursor::new(input)).with_capabilities(&capabilities);
+    let mut stream = SqlStatementStream::new(Cursor::new(input), dialect_rules(SqlDialect::Oracle))
+        .with_capabilities(&capabilities);
 
     for expected in [
         block,
@@ -712,7 +799,7 @@ fn oracle_stream_ignores_delimiters_inside_multiline_literals_and_comments() {
 
 #[test]
 fn finishing_a_statement_reuses_its_buffer() {
-    let mut stream = SqlStatementStream::new(Cursor::new(b""));
+    let mut stream = SqlStatementStream::new(Cursor::new(b""), dialect_rules(SqlDialect::Sqlite));
     stream.current_statement = "\u{2003} SELECT 'é'; \n".to_owned();
     let old_buffer = stream.current_statement.as_ptr();
 
@@ -729,7 +816,8 @@ fn bounds_the_entire_oracle_unit_even_with_inner_semicolons() {
     };
     let input = "BEGIN\n NULL;\n NULL;\nEND;\n/\n";
     let mut stream =
-        SqlStatementStream::with_limit(Cursor::new(input), 18).with_capabilities(&capabilities);
+        SqlStatementStream::with_limit(Cursor::new(input), dialect_rules(SqlDialect::Oracle), 18)
+            .with_capabilities(&capabilities);
     assert!(stream
         .next_statement()
         .unwrap_err()
@@ -742,6 +830,7 @@ fn bounds_each_statement_and_line_but_not_the_whole_script() {
     let script = "SELECT 01;\n".repeat(50);
     let mut stream = SqlStatementStream::with_limit(
         BufReader::new(gzip_reader(Cursor::new(gzip(script.as_bytes())))),
+        dialect_rules(SqlDialect::Sqlite),
         11,
     );
     let mut statements = 0;
@@ -760,6 +849,7 @@ fn bounds_each_statement_and_line_but_not_the_whole_script() {
     for (label, input) in too_long {
         let mut stream = SqlStatementStream::with_limit(
             BufReader::new(gzip_reader(Cursor::new(gzip(input)))),
+            dialect_rules(SqlDialect::Sqlite),
             11,
         );
         let error = loop {
@@ -775,7 +865,11 @@ fn bounds_each_statement_and_line_but_not_the_whole_script() {
         );
     }
 
-    let mut stream = SqlStatementStream::with_limit(Cursor::new(vec![b'S', 0xff, b';']), 11);
+    let mut stream = SqlStatementStream::with_limit(
+        Cursor::new(vec![b'S', 0xff, b';']),
+        dialect_rules(SqlDialect::Sqlite),
+        11,
+    );
     assert_eq!(
         stream.next_statement().unwrap_err(),
         "stream did not contain valid UTF-8"
@@ -1586,4 +1680,129 @@ fn a_row_that_would_pass_the_size_limit_starts_a_new_insert() {
 
     let dump = std::fs::read_to_string(&path).unwrap();
     assert_eq!(dump.matches("INSERT INTO").count(), 2);
+}
+
+async fn run_sqlite(params: &ConnectionParams, statements: &[&str]) {
+    let pool = get_sqlite_pool(params).await.unwrap();
+    for sql in statements {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+}
+
+async fn sqlite_text(params: &ConnectionParams, sql: &str) -> String {
+    let pool = get_sqlite_pool(params).await.unwrap();
+    sqlx::query(sql).fetch_one(&pool).await.unwrap().get(0)
+}
+
+/// Dumps `tables` (all of them if `None`) of `source` and restores the file
+/// into `target`.
+async fn restore_sqlite_dump(
+    directory: &Path,
+    source: &ConnectionParams,
+    tables: Option<Vec<String>>,
+    target: &ConnectionParams,
+) -> Result<(), String> {
+    let runtime = test_runtime(directory);
+    let path = directory.join("dump.sql");
+    let options = DumpOptions {
+        format: None,
+        structure: true,
+        data: true,
+        tables,
+    };
+    write_dump(
+        &runtime, None, "source", &path, source, "sqlite", None, &options,
+    )
+    .await?;
+    execute_import(
+        &runtime, None, &path, "dump.sql", "target", target, "sqlite", None, false,
+    )
+    .await
+}
+
+const SHOP: [&str; 4] = [
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)",
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, \
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE)",
+    "INSERT INTO users VALUES (1, 'Ada'), (2, 'Bob')",
+    "INSERT INTO orders VALUES (10, 1), (11, 2)",
+];
+const SHOP_ROWS: &str = "SELECT (SELECT group_concat(id || ':' || name) FROM users) || ' ' || \
+                         (SELECT group_concat(id || ':' || user_id) FROM orders)";
+
+#[tokio::test]
+async fn sqlite_dump_restores_a_table_that_sorts_before_the_one_it_references() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let source = sqlite_params(source_dir.path());
+    let target = sqlite_params(target_dir.path());
+    run_sqlite(&source, &SHOP).await;
+
+    // The second restore replaces the tables of the first.
+    for _ in 0..2 {
+        restore_sqlite_dump(source_dir.path(), &source, None, &target)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlite_text(&target, SHOP_ROWS).await,
+            "1:Ada,2:Bob 10:1,11:2"
+        );
+    }
+
+    // Later statements are checked again.
+    let pool = get_sqlite_pool(&target).await.unwrap();
+    let error = sqlx::query("INSERT INTO orders VALUES (12, 99)")
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
+}
+
+#[tokio::test]
+async fn sqlite_restore_over_the_same_database_keeps_rows_that_reference_a_table() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let params = sqlite_params(directory.path());
+    run_sqlite(&params, &SHOP).await;
+
+    for tables in [None, Some(vec!["users".to_string()])] {
+        restore_sqlite_dump(directory.path(), &params, tables, &params)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlite_text(&params, SHOP_ROWS).await,
+            "1:Ada,2:Bob 10:1,11:2"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sqlite_script_that_is_not_a_dump_keeps_foreign_key_actions() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let params = sqlite_params(directory.path());
+    let runtime = test_runtime(directory.path());
+    run_sqlite(&params, &SHOP).await;
+
+    let path = directory.path().join("script.sql");
+    fs::write(&path, "DELETE FROM users WHERE id = 1;\n").unwrap();
+    execute_import(
+        &runtime,
+        None,
+        &path,
+        "script.sql",
+        "target",
+        &params,
+        "sqlite",
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(sqlite_text(&params, SHOP_ROWS).await, "2:Bob 11:2");
 }

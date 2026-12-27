@@ -606,16 +606,41 @@ impl Scanner {
     }
 
     pub(crate) fn in_comment(&self) -> bool {
-        matches!(
-            self.state,
-            ScanState::LineComment | ScanState::BlockComment(_)
-        )
+        self.state == ScanState::LineComment || self.in_block_comment()
     }
 
     pub(crate) fn end_line(&mut self) {
         if self.state == ScanState::LineComment {
             self.state = ScanState::Code;
         }
+    }
+
+    pub(crate) fn in_block_comment(&self) -> bool {
+        matches!(self.state, ScanState::BlockComment(_))
+    }
+
+    /// Reads a whole line. Returns whether the last code character so far,
+    /// leaving out whitespace and comments, is a `;`. `ends` is the answer
+    /// for the lines before it, which a line without code doesn't change.
+    pub(crate) fn line_ends_statement(
+        &mut self,
+        rules: &SqlScanRules,
+        line: &str,
+        mut ends: bool,
+    ) -> bool {
+        let mut at = 0;
+        while at < line.len() {
+            let was_in_comment = self.in_comment();
+            let (len, code) = self.step(rules, line, at);
+            match code {
+                Some(ch) if ch.is_whitespace() => {}
+                Some(ch) => ends = ch == ';',
+                None if was_in_comment || self.in_comment() => {}
+                None => ends = false,
+            }
+            at += len;
+        }
+        ends
     }
 
     /// Reads from byte `at` of `text`. Returns how many bytes it read and,

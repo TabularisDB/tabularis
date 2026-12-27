@@ -591,6 +591,9 @@
       "formatDescription": "Utilisé lorsqu'un appel d'outil MCP ne précise pas output_format. JSON préserve la compatibilité ; TOON peut réduire l'utilisation de jetons."
     },
     "safety": {
+      "accessTitle": "Accès MCP",
+      "accessEnabled": "Activer l'accès MCP",
+      "accessEnabledDesc": "Désactivez cette option pour suspendre tous les clients MCP. La configuration des clients, les listes de connexions et les règles de validation sont conservées et s'appliquent de nouveau à la réactivation. Ce n'est ni le mode de validation, qui décide seulement quand Tabularis vous demande d'abord, ni la valeur par défaut ci-dessous, qui ne concerne que les connexions sans règle propre. Les instructions déjà envoyées à une base de données ne sont pas annulées.",
       "connectionAccessTitle": "Accès aux connexions",
       "connectionAccessDefault": "Désactiver toutes les connexions pour MCP par défaut",
       "connectionAccessDefaultDesc": "Masque et bloque toutes les connexions enregistrées pour les outils et ressources MCP, sauf activation explicite ci-dessous.",
@@ -798,6 +801,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Rechercher un réglage",
     "title": "Paramètres",
     "general": "Général",
     "snippets": {
@@ -1481,6 +1485,7 @@
       "editorZoomOut": "Éditeur : réduire la police",
       "editorZoomReset": "Éditeur : réinitialiser la taille de police",
       "formatSql": "Formater SQL",
+      "renameAlias": "Renommer l’alias",
       "refreshTable": "Actualiser la table",
       "extendCellRange": "Étendre la plage de cellules",
       "jumpToEdge": "Aller au bord de la grille",
@@ -2601,6 +2606,13 @@
       "fixAddWhere": "Ajouter une clause WHERE"
     },
     "sqlActions": "Autres actions SQL",
+    "qualifyObjectNames": "Qualifier les noms d’objets",
+    "qualifyObjectNamesNothing": "Aucun nom de colonne à qualifier avec des colonnes connues",
+    "renameAlias": "Renommer l’alias",
+    "renameAliasNotAlias": "Placez le curseur sur un alias de table, un alias de colonne ou un nom de CTE.",
+    "renameAliasUnsafe": "Renommer ce nom ici pourrait changer le sens de la requête.",
+    "renameAliasNameTaken": "Cette requête utilise déjà ce nom.",
+    "renameAliasInvalidName": "Saisissez un nom valide.",
     "selectCurrentStatement": "Sélectionner l’instruction actuelle",
     "statementOutline": {
       "title": "Instructions",
