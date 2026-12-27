@@ -20,16 +20,14 @@ function resolveKey(obj: Record<string, unknown>, path: string): string {
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string, params?: Record<string, unknown>) => {
-            let text = resolveKey(en as unknown as Record<string, unknown>, key);
+            const text = resolveKey(en as unknown as Record<string, unknown>, key);
             if (params?.skipInterpolation === true) {
                 return text;
             }
-            if (params) {
-                for (const [k, v] of Object.entries(params)) {
-                    text = text.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), String(v));
-                }
-            }
-            return text.replace(/\{\{.*?\}\}/g, '');
+            return text.replace(/\{\{(.*?)\}\}/g, (_, name: string) => {
+                const token = name.trim();
+                return params && Object.hasOwn(params, token) ? String(params[token]) : '';
+            });
         },
     }),
 }));
