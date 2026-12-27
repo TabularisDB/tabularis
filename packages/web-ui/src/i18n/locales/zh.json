@@ -1364,6 +1364,7 @@
       "editorZoomOut": "编辑器：减小字号",
       "editorZoomReset": "编辑器：重置字号",
       "formatSql": "格式化 SQL",
+      "renameAlias": "重命名别名",
       "refreshTable": "刷新表格",
       "extendCellRange": "扩展单元格范围",
       "jumpToEdge": "跳转到网格边缘",
@@ -2490,6 +2491,13 @@
       "fixAddWhere": "添加 WHERE 子句"
     },
     "sqlActions": "更多 SQL 操作",
+    "qualifyObjectNames": "限定对象名称",
+    "qualifyObjectNamesNothing": "没有可按已知列限定的列名",
+    "renameAlias": "重命名别名",
+    "renameAliasNotAlias": "请将光标放在表别名、列别名或 CTE 名称上。",
+    "renameAliasUnsafe": "在此处重命名可能会改变查询的含义。",
+    "renameAliasNameTaken": "此查询已使用该名称。",
+    "renameAliasInvalidName": "请输入有效的名称。",
     "selectCurrentStatement": "选择当前语句",
     "statementOutline": {
       "title": "语句",

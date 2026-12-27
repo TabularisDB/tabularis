@@ -1495,6 +1495,7 @@
       "editorZoomOut": "المحرر: تصغير حجم الخط",
       "editorZoomReset": "المحرر: إعادة تعيين حجم الخط",
       "formatSql": "تنسيق SQL",
+      "renameAlias": "إعادة تسمية الاسم المستعار",
       "refreshTable": "تحديث الجدول",
       "extendCellRange": "توسيع نطاق الخلايا",
       "jumpToEdge": "الانتقال إلى حافة الشبكة",
@@ -2650,6 +2651,13 @@
       "fixAddWhere": "إضافة شرط WHERE"
     },
     "sqlActions": "إجراءات SQL أخرى",
+    "qualifyObjectNames": "تأهيل أسماء الكائنات",
+    "qualifyObjectNamesNothing": "لا توجد أسماء أعمدة يمكن تأهيلها بأعمدة معروفة",
+    "renameAlias": "إعادة تسمية الاسم المستعار",
+    "renameAliasNotAlias": "ضع المؤشر على اسم مستعار لجدول أو لعمود أو على اسم CTE.",
+    "renameAliasUnsafe": "قد تؤدي إعادة تسمية هذا الاسم هنا إلى تغيير معنى الاستعلام.",
+    "renameAliasNameTaken": "هذا الاسم مستخدم بالفعل في هذا الاستعلام.",
+    "renameAliasInvalidName": "أدخل اسمًا صالحًا.",
     "selectCurrentStatement": "تحديد العبارة الحالية",
     "statementOutline": {
       "title": "العبارات",

@@ -1,9 +1,13 @@
 use crate::ui_state::{
-    close, compare_and_set_entry, database_path, delete_entry, encode_value, get_entries,
-    is_busy_code, set_entry, validate_key, CompareAndSetOutcome, MAX_KEYS_PER_READ, MAX_KEY_LENGTH,
-    MAX_VALUE_BYTES,
+    close, compare_and_set_entry, database_path, delete_entry, encode_value, evict_pools,
+    get_entries, is_busy_code, pool, set_entry, validate_key, CachedPool, CompareAndSetOutcome,
+    MAX_KEYS_PER_READ, MAX_KEY_LENGTH, MAX_VALUE_BYTES,
 };
 use serde_json::{json, Value};
+use sqlx::sqlite::SqlitePoolOptions;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[test]
 fn accepts_existing_frontend_keys() {
@@ -299,5 +303,99 @@ fn recognises_busy_and_locked_codes() {
     // SQLITE_ERROR, SQLITE_CONSTRAINT, not a number.
     for code in ["1", "19", "2067", "busy"] {
         assert!(!is_busy_code(code), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn evict_pools_drops_idle_and_least_recently_used_entries() {
+    let now = Instant::now();
+    let make_pool = || {
+        SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_lazy("sqlite::memory:")
+            .expect("lazy sqlite pool")
+    };
+
+    let mut pools = HashMap::new();
+    pools.insert(
+        PathBuf::from("/tmp/expired/tabularis.db"),
+        CachedPool {
+            pool: make_pool(),
+            last_used: now - Duration::from_secs(700),
+        },
+    );
+    pools.insert(
+        PathBuf::from("/tmp/oldest/tabularis.db"),
+        CachedPool {
+            pool: make_pool(),
+            last_used: now - Duration::from_secs(120),
+        },
+    );
+    pools.insert(
+        PathBuf::from("/tmp/middle/tabularis.db"),
+        CachedPool {
+            pool: make_pool(),
+            last_used: now - Duration::from_secs(60),
+        },
+    );
+    pools.insert(
+        PathBuf::from("/tmp/newest/tabularis.db"),
+        CachedPool {
+            pool: make_pool(),
+            last_used: now - Duration::from_secs(10),
+        },
+    );
+
+    evict_pools(&mut pools, now, 2, Duration::from_secs(600));
+    assert_eq!(pools.len(), 2);
+    assert!(pools.contains_key(Path::new("/tmp/middle/tabularis.db")));
+    assert!(pools.contains_key(Path::new("/tmp/newest/tabularis.db")));
+    assert!(!pools.contains_key(Path::new("/tmp/expired/tabularis.db")));
+    assert!(!pools.contains_key(Path::new("/tmp/oldest/tabularis.db")));
+}
+
+#[tokio::test]
+async fn evicted_pool_clone_continues_serving_queries() {
+    let temp = tempfile::tempdir().unwrap();
+    let database = database_path(temp.path());
+    let live_pool = pool(&database).await.unwrap();
+
+    let mut pools = HashMap::new();
+    pools.insert(
+        database.clone(),
+        CachedPool {
+            pool: live_pool.clone(),
+            last_used: Instant::now() - Duration::from_secs(700),
+        },
+    );
+    evict_pools(&mut pools, Instant::now(), 1, Duration::from_secs(600));
+    assert!(pools.is_empty());
+
+    let row: (i64,) = sqlx::query_as("SELECT 1")
+        .fetch_one(&live_pool)
+        .await
+        .expect("in-flight clone must remain usable after eviction");
+    assert_eq!(row.0, 1);
+
+    drop(live_pool);
+    close(&database).await;
+}
+
+#[tokio::test]
+async fn concurrent_first_set_entry_calls_on_fresh_databases_succeed() {
+    for round in 0..10 {
+        let temp = tempfile::tempdir().unwrap();
+        let database = database_path(temp.path());
+        let tasks = (0..8).map(|i| {
+            let db = database.clone();
+            let key = format!("k_{round}_{i}");
+            tokio::spawn(async move { set_entry(&db, &key, &json!(i)).await })
+        });
+        for task in tasks {
+            task.await
+                .expect("task join")
+                .expect("concurrent first set_entry must succeed");
+        }
+        close(&database).await;
     }
 }

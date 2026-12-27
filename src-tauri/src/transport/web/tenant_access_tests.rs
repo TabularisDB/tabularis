@@ -2309,8 +2309,12 @@ async fn tenant_workspace_storage_is_isolated_per_principal_and_enforces_grants(
     assert_eq!(status, 403, "{body}");
     assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
 
-    // 4. UI state: isolated per principal + ui-state://changed scoped to caller session.
+    // 4. UI state: isolated per principal + ui-state://changed delivered to all sessions of the same principal.
+    let (alice_cookie_2, _alice_csrf_2, _) = harness.sign_in(Some("tenant-a"), "alice").await;
     let mut alice_ws = harness.connect_ws(&alice_cookie, "tenant-a", "alice").await;
+    let mut alice_ws_2 = harness
+        .connect_ws(&alice_cookie_2, "tenant-a", "alice")
+        .await;
     let mut bob_ws = harness.connect_ws(&bob_cookie, "tenant-b", "bob").await;
     let sub = tokio_tungstenite::tungstenite::Message::Text(
         json!({"type": "subscribe", "events": ["ui-state://changed"]}).to_string(),
@@ -2318,11 +2322,17 @@ async fn tenant_workspace_storage_is_isolated_per_principal_and_enforces_grants(
     futures::SinkExt::send(&mut alice_ws, sub.clone())
         .await
         .unwrap();
+    futures::SinkExt::send(&mut alice_ws_2, sub.clone())
+        .await
+        .unwrap();
     futures::SinkExt::send(&mut bob_ws, sub).await.unwrap();
     // Consume the initial subscribed acknowledgements before triggering set_ui_state.
     let _ = tokio::time::timeout(Duration::from_secs(2), alice_ws.next())
         .await
         .expect("alice subscribe ack");
+    let _ = tokio::time::timeout(Duration::from_secs(2), alice_ws_2.next())
+        .await
+        .expect("alice second-browser subscribe ack");
     let _ = tokio::time::timeout(Duration::from_secs(2), bob_ws.next())
         .await
         .expect("bob subscribe ack");
@@ -2339,16 +2349,21 @@ async fn tenant_workspace_storage_is_isolated_per_principal_and_enforces_grants(
         .await;
     assert_eq!(status, 200, "alice set_ui_state: {body}");
 
-    // Alice receives her own ui-state://changed event; Bob must not.
-    let alice_event = tokio::time::timeout(Duration::from_secs(2), alice_ws.next())
-        .await
-        .expect("alice should receive ui-state://changed")
-        .expect("ws frame")
-        .expect("ws ok");
-    assert!(
-        alice_event.to_string().contains("ui-state://changed"),
-        "unexpected event: {alice_event}"
-    );
+    // Both of Alice's browser sessions receive ui-state://changed; Bob must not.
+    for (label, ws) in [
+        ("alice session 1", &mut alice_ws),
+        ("alice session 2", &mut alice_ws_2),
+    ] {
+        let event = tokio::time::timeout(Duration::from_secs(2), ws.next())
+            .await
+            .unwrap_or_else(|_| panic!("{label} should receive ui-state://changed"))
+            .expect("ws frame")
+            .expect("ws ok");
+        assert!(
+            event.to_string().contains("ui-state://changed"),
+            "{label} unexpected event: {event}"
+        );
+    }
     let bob_recv = tokio::time::timeout(Duration::from_millis(200), bob_ws.next()).await;
     assert!(
         bob_recv.is_err(),
@@ -2405,4 +2420,184 @@ async fn tenant_workspace_storage_is_isolated_per_principal_and_enforces_grants(
         )
         .await;
     assert_eq!(status, 200, "Carol unaffected after Alice revoked: {body}");
+}
+
+#[tokio::test]
+async fn tenant_workspace_honors_root_history_limit_and_rejects_disallowed_database_mutations() {
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    // Configure an instance-wide query_history_max_entries in the root config.json;
+    // tenant partitions do not have their own config.json and must honor this limit.
+    std::fs::write(
+        harness._temp.path().join("config.json"),
+        serde_json::to_string(&json!({ "queryHistoryMaxEntries": 2 })).unwrap(),
+    )
+    .unwrap();
+
+    let driver_id = "fake_tenant_workspace_limit";
+    crate::drivers::registry::register_driver(FakeTenantDriver::new(driver_id, true)).await;
+    let conn_id = harness
+        .provision_connection(
+            "limit-conn",
+            driver_id,
+            json!(["db_allowed", "db_forbidden"]),
+        )
+        .await;
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &conn_id, Some(vec!["db_allowed"]))
+            .await
+            .status(),
+        200
+    );
+    let (cookie, csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
+
+    // 1. Root config.json query_history_max_entries = 2 caps Alice's tenant history.
+    for i in 1..=3 {
+        let (status, body) = harness
+            .rpc(
+                &cookie,
+                &csrf,
+                Some("tenant-a"),
+                "alice",
+                "add_query_history_entry",
+                json!({
+                    "connectionId": conn_id,
+                    "sql": format!("SELECT {i}"),
+                    "executedAt": format!("2026-12-20T00:00:0{i}Z"),
+                    "status": "success",
+                    "database": "db_allowed"
+                }),
+            )
+            .await;
+        assert_eq!(status, 200, "add history {i}: {body}");
+    }
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_query_history",
+            json!({"connectionId": conn_id}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["data"]["entries"].as_array().unwrap().len(),
+        2,
+        "tenant history must honor root config.json query_history_max_entries=2: {body}"
+    );
+
+    // 2. Disallowed database is rejected for update_saved_query, add_query_history_entry,
+    // and get_query_history_insights.
+    let (status, saved) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "save_query",
+            json!({
+                "connectionId": conn_id,
+                "name": "Allowed query",
+                "sql": "SELECT 1",
+                "database": "db_allowed"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{saved}");
+    let query_id = saved["data"]["id"].as_str().unwrap().to_string();
+
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "update_saved_query",
+            json!({
+                "connectionId": conn_id,
+                "id": query_id,
+                "name": "Escaped query",
+                "sql": "SELECT 2",
+                "database": "db_forbidden"
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "update_saved_query disallowed db: {body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "add_query_history_entry",
+            json!({
+                "connectionId": conn_id,
+                "sql": "SELECT 99",
+                "executedAt": "2026-12-20T00:00:09Z",
+                "status": "success",
+                "database": "db_forbidden"
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "add_query_history_entry disallowed db: {body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_query_history_insights",
+            json!({
+                "connectionId": conn_id,
+                "database": "db_forbidden"
+            }),
+        )
+        .await;
+    assert_eq!(
+        status, 403,
+        "get_query_history_insights disallowed db: {body}"
+    );
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+}
+
+#[tokio::test]
+async fn instance_scope_writes_workspace_data_to_root_config_dir() {
+    let harness = TenantTestHarness::start(AccessScope::Instance).await;
+    let driver_id = "fake_tenant_instance_workspace";
+    crate::drivers::registry::register_driver(FakeTenantDriver::new(driver_id, true)).await;
+    let conn_id = harness
+        .provision_connection("inst-conn", driver_id, json!("main_db"))
+        .await;
+    let (cookie, csrf, _) = harness.sign_in(None, "alice").await;
+
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            None,
+            "alice",
+            "save_query",
+            json!({
+                "connectionId": conn_id,
+                "name": "Instance Query",
+                "sql": "SELECT 1",
+                "database": "main_db"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "instance save_query: {body}");
+    assert!(
+        harness._temp.path().join("saved_queries").exists(),
+        "instance scope must write saved_queries under root config dir"
+    );
+    assert!(
+        !harness._temp.path().join("tenants").exists(),
+        "instance scope must not create a tenants/ directory"
+    );
 }

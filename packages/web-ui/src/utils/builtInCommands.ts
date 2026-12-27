@@ -379,6 +379,23 @@ export function createBuiltInCommandItems(
             'terminator',
         ]);
     }
+    if (editorCommands?.qualifyObjectNames) {
+        addEditorCommand('editor.qualify-object-names', editorCommands.qualifyObjectNames, [
+            'qualify',
+            'column',
+            'alias',
+            'prefix',
+            'table',
+        ]);
+    }
+    if (editorCommands?.renameAlias) {
+        addEditorCommand(
+            'editor.rename-alias',
+            editorCommands.renameAlias,
+            ['rename', 'alias', 'cte', 'refactor'],
+            'rename_alias',
+        );
+    }
 
     const resultCommands = scope.getResultCommands?.();
     const addResultCommand = (
