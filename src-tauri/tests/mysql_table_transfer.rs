@@ -700,6 +700,140 @@ async fn database_dump_restores_binary_values_exactly() {
     }
 }
 
+/// What mysqldump writes for a table, its trigger and a procedure, cut to the
+/// statements that matter here. MySQL can't prepare LOCK TABLES, UNLOCK TABLES,
+/// CREATE TRIGGER or the routine statements.
+const MYSQLDUMP_FILE: &str = r"-- MySQL dump 10.13  Distrib 8.4.8, for Win64 (x86_64)
+
+/*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;
+
+DROP TABLE IF EXISTS `products`;
+CREATE TABLE `products` (
+  `id` int NOT NULL,
+  `stock` int NOT NULL,
+  `previous` int DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB;
+
+LOCK TABLES `products` WRITE;
+/*!40000 ALTER TABLE `products` DISABLE KEYS */;
+INSERT INTO `products` VALUES (1,5,NULL),(2,7,NULL);
+/*!40000 ALTER TABLE `products` ENABLE KEYS */;
+UNLOCK TABLES;
+DELIMITER ;;
+/*!50003 CREATE*/ /*!50003 TRIGGER `products_stock` BEFORE UPDATE ON `products` FOR EACH ROW BEGIN
+  -- keep the last value; it's shown in the shop
+  IF NEW.stock <> OLD.stock THEN
+    SET NEW.previous = OLD.stock;
+  END IF;
+END */;;
+DELIMITER ;
+
+/*!50003 DROP PROCEDURE IF EXISTS `restock` */;
+DELIMITER ;;
+CREATE PROCEDURE `restock`(IN pid INT, IN n INT)
+BEGIN
+  -- called by the shop
+  UPDATE products SET stock = stock + n WHERE id = pid;
+END ;;
+DELIMITER ;
+/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;
+
+-- Dump completed
+";
+
+/// "Run SQL File" restores a mysqldump file with its trigger and procedure.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn mysqldump_file_restores_triggers_and_routines() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let target = format!("tabularis_mysqldump_{}", uuid::Uuid::new_v4().simple());
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(target.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    let path = temp.path().join("mysqldump.sql");
+    std::fs::write(&path, MYSQLDUMP_FILE).unwrap();
+    execute(
+        &mut connection,
+        &format!("CREATE DATABASE {}", quoted(&target)),
+    )
+    .await;
+
+    let outcome = AssertUnwindSafe(async {
+        restore(&runtime, &path, &target).await.expect("import");
+        let database = quoted(&target);
+        execute(&mut connection, &format!("CALL {database}.restock(1, 3)")).await;
+        let products = text_rows(
+            &mut connection,
+            &format!(
+                "SELECT CAST(id AS CHAR), CAST(stock AS CHAR), CAST(previous AS CHAR) \
+                 FROM {database}.products ORDER BY id"
+            ),
+        )
+        .await;
+        let text = |value: &str| Some(value.to_string());
+        assert_eq!(
+            products,
+            [
+                vec![text("1"), text("8"), text("5")],
+                vec![text("2"), text("7"), None],
+            ]
+        );
+        let body = text_rows(
+            &mut connection,
+            &format!(
+                "SELECT CAST(ROUTINE_DEFINITION AS CHAR) FROM information_schema.ROUTINES \
+                 WHERE ROUTINE_SCHEMA = '{target}'"
+            ),
+        )
+        .await[0][0]
+            .clone()
+            .unwrap();
+        assert!(body.contains("-- called by the shop"), "{body}");
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool(&ConnectionParams {
+        connection_id: Some("mysql".into()),
+        ..params.clone()
+    })
+    .await;
+    execute(
+        &mut connection,
+        &format!("DROP DATABASE IF EXISTS {}", quoted(&target)),
+    )
+    .await;
+    connection.close().await.expect("close fixture connection");
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// A value whose `HEX()` is longer than `max_allowed_packet` is never written
 /// as NULL: MySQL still returns it, and the dump fails where MariaDB does not.
 #[tokio::test]
