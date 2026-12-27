@@ -4486,3 +4486,87 @@ fn updating_credential_profile_username_evicts_dependent_auto_iam_tokens() {
     assert_eq!(affected, vec![(saved.id.clone(), "mysql".to_string())]);
     assert_eq!(cache.get(None, &saved.id), None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_database_listing_holds_its_relay_lease_until_it_finishes() {
+    // The driver is looked up in the process-wide registry.
+    let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let (_temp, runtime, _state) = fixture();
+    let target = crate::ssh_docker::DockerTarget {
+        container: Some("tbx-listing-lease-db".to_string()),
+        compose_project: None,
+        compose_service: None,
+        network: None,
+        port: 5432,
+    };
+    let stopped = crate::docker_relay::cache_for_tests(
+        &target,
+        crate::docker_relay::RelayMode::Exec,
+        &["tbx-listing-lease-saved"],
+    );
+    // A connection test holds a lease while the saved connection disconnects,
+    // so the relay is only marked released.
+    let test_params = ConnectionParams {
+        driver: "relay-listing-test".to_string(),
+        docker_container: target.container.clone(),
+        port: Some(target.port),
+        ..ConnectionParams::default()
+    };
+    let (_, test_lease) = crate::application::tunnels::resolve_connection_params_with_lease(
+        &runtime,
+        &test_params,
+        None,
+    )
+    .unwrap();
+    crate::docker_relay::release_relays("tbx-listing-lease-saved");
+
+    let mut manifest = crate::plugins::driver::test_manifest();
+    manifest.id = "relay-listing-test".to_string();
+    let (dialed_tx, dialed_rx) = mpsc::channel::<()>();
+    let (finish_tx, finish_rx) = mpsc::channel::<()>();
+    let finish_rx = Mutex::new(finish_rx);
+    crate::drivers::registry::register_driver(crate::plugins::driver::test_driver_with_manifest(
+        manifest,
+        move |request| {
+            assert_eq!(request.method, "get_databases");
+            dialed_tx.send(()).unwrap();
+            finish_rx.lock().unwrap().recv().unwrap();
+            Ok(serde_json::json!(["app"]))
+        },
+    ))
+    .await;
+
+    let listing = tokio::spawn({
+        let runtime = runtime.clone();
+        async move {
+            list_databases(
+                &runtime,
+                None,
+                TestConnectionRequest {
+                    params: test_params,
+                    connection_id: None,
+                    plugin_secret_changes: HashMap::new(),
+                    progress_id: None,
+                },
+            )
+            .await
+        }
+    });
+    tokio::task::spawn_blocking(move || dialed_rx.recv_timeout(Duration::from_secs(10)))
+        .await
+        .unwrap()
+        .expect("the listing reaches the driver");
+    // The test finishes while the listing is still dialing.
+    drop(test_lease);
+    assert!(
+        !stopped.load(Ordering::SeqCst),
+        "the relay stopped while the listing was using it"
+    );
+    finish_tx.send(()).unwrap();
+    assert_eq!(listing.await.unwrap().unwrap(), vec!["app".to_string()]);
+    crate::drivers::registry::unregister_driver("relay-listing-test").await;
+    assert!(
+        stopped.load(Ordering::SeqCst),
+        "the released relay stayed up after the listing finished"
+    );
+}

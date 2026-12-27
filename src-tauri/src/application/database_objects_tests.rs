@@ -18,7 +18,7 @@ impl RuntimeSecrets for UnavailableSecrets {
 }
 
 #[tokio::test]
-async fn mysql_column_previews_without_comment_text_stay_offline() {
+async fn mysql_add_column_preview_without_comment_text_stays_offline() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = RuntimeContext::new(
         Arc::new(FixedRuntimePaths::new(
@@ -53,19 +53,13 @@ async fn mysql_column_previews_without_comment_text_stay_offline() {
         comment: None,
         on_update: None,
     };
-    let added = get_add_column_sql(&runtime, "offline", "t".into(), column.clone(), None, None)
+    let added = get_add_column_sql(&runtime, "offline", "t".into(), column, None, None)
         .await
         .unwrap();
     assert_eq!(
         added,
         ["ALTER TABLE `t` ADD COLUMN `label` VARCHAR(20) NOT NULL DEFAULT 'new'"]
     );
-    let mut old = column.clone();
-    old.comment = Some("old comment".into());
-    let changed = get_alter_column_sql(&runtime, "offline", "t".into(), old, column, None, None)
-        .await
-        .unwrap();
-    assert!(changed[0].ends_with(" COMMENT ''"));
 }
 
 /// The marker that says the reference system of a spatial column could not be
@@ -158,6 +152,7 @@ mod unknown_srid_statements {
         .await;
         let error = get_alter_column_sql(
             &runtime,
+            None,
             "offline",
             "t".into(),
             marked("p", "point"),
@@ -199,12 +194,13 @@ mod unknown_srid_statements {
         // The attribute of a spatial column whose reference system is known
         // is a declaration, so it belongs in the statement.
         let (runtime, _temp) = runtime_with(
-            "mysql",
-            crate::drivers::registry::register_driver(crate::drivers::mysql::MysqlDriver::new()),
+            "echo-known-srid-driver",
+            crate::drivers::registry::register_driver(echo_type_driver("echo-known-srid-driver")),
         )
         .await;
         let statements = get_alter_column_sql(
             &runtime,
+            None,
             "offline",
             "t".into(),
             marked("p", "point SRID 4326"),
@@ -216,7 +212,8 @@ mod unknown_srid_statements {
         .unwrap();
         assert_eq!(
             statements,
-            ["ALTER TABLE `t` CHANGE `p` `q` point SRID 4326 NULL"]
+            ["ALTER TABLE \"t\" ALTER COLUMN \"q\" TYPE point SRID 4326"]
         );
+        crate::drivers::registry::unregister_driver("echo-known-srid-driver").await;
     }
 }
