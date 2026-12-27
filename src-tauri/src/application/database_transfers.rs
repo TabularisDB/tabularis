@@ -13,7 +13,7 @@ use crate::table_transfer::TableTransferRequest;
 use flate2::read::MultiGzDecoder;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Connection, Row};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -1211,7 +1211,15 @@ async fn execute_import(
     match driver {
         "mysql" => {
             let pool = get_mysql_pool(params).await?;
-            let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+            let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
+            // The settings below, and any the file makes, stay on the session.
+            // An error or a cancel leaves early, so the connection is never
+            // returned to the pool.
+            connection.close_on_drop();
+            let mut tx = connection
+                .begin()
+                .await
+                .map_err(|error| error.to_string())?;
             for statement in [
                 "SET FOREIGN_KEY_CHECKS=0",
                 "SET UNIQUE_CHECKS=0",
@@ -1230,16 +1238,6 @@ async fn execute_import(
                     .map_err(|error| statement_error(executed, error, &statement))?;
                 executed += 1;
                 emit_import_interval(runtime, session_id, connection_id, executed);
-            }
-            for statement in [
-                "SET FOREIGN_KEY_CHECKS=1",
-                "SET UNIQUE_CHECKS=1",
-                "SET AUTOCOMMIT=1",
-            ] {
-                sqlx::query(statement)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|error| error.to_string())?;
             }
             tx.commit().await.map_err(|error| error.to_string())?;
             emit_import_complete(runtime, session_id, connection_id, executed);
