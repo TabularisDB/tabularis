@@ -8,6 +8,7 @@
 //! client over stdio: they mean nothing to another session.
 
 use super::approval::QueryApproval;
+use super::connection_access;
 use super::output::ToolOutputFormat;
 use super::protocol::{JsonRpcError, Tool};
 use super::query_call::{approve_query, prepare_query, ActivityLog, PreparedQuery, QueryCall};
@@ -187,10 +188,10 @@ impl Job {
     }
 }
 
-/// Reads the settings again and checks that the client may still use the
-/// connection as it was when the query was started.
+/// Reads the settings again and checks that MCP access is still on and the
+/// client may still use the connection as it was when the query was started.
 fn current_access(source: &Source, changed: &str) -> Result<AppConfig, String> {
-    let config = config::load_trusted_config_from_disk()?;
+    let config = connection_access::load_enabled_config().map_err(|error| error.message)?;
     let conn = source.saved_connection().map_err(|error| error.message)?;
     source
         .ensure_accessible(&conn, &config)

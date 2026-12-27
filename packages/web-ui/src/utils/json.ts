@@ -2,6 +2,8 @@
  * Utility functions for handling JSON data types in MySQL, PostgreSQL, and SQLite.
  */
 
+import {jsonNumberFitsInferredType} from './jsonImportNumbers';
+
 const JSON_TYPES = ['JSON', 'JSONB'];
 
 /**
@@ -21,6 +23,53 @@ export function isHstoreColumn(dataType?: string | null): boolean {
     return dataType?.toLowerCase() === 'hstore';
 }
 
+// An escape, a quote or a number. No nested repeats, which overflow the stack on a huge cell.
+const JSON_ESCAPE_QUOTE_OR_NUMBER = /\\.|"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+
+/** Replaces the numbers of valid JSON text that `JSON.parse` would change. */
+function replaceLossyNumbers(text: string, replace: (number: string) => string): string {
+    let inString = false;
+    return text.replace(JSON_ESCAPE_QUOTE_OR_NUMBER, (token) => {
+        if (token === '"') inString = !inString;
+        else if (!inString && !jsonNumberFitsInferredType(token, 'REAL')) return replace(token);
+        return token;
+    });
+}
+
+/**
+ * True when valid JSON text holds a number that `JSON.parse` would change, such as an
+ * integer past 2^53 or a decimal with more digits than a double keeps.
+ */
+export function jsonTextLosesDigits(text: string): boolean {
+    let found = false;
+    replaceLossyNumbers(text, (number) => {
+        found = true;
+        return number;
+    });
+    return found;
+}
+
+/**
+ * Re-indents JSON text and writes every number JavaScript cannot hold with its own digits.
+ * Throws a SyntaxError when the text is not valid JSON.
+ */
+export function reformatJsonText(text: string, indent?: number): string {
+    const parsed: unknown = JSON.parse(text);
+    if (!jsonTextLosesDigits(text)) return JSON.stringify(parsed, null, indent);
+
+    // Such numbers go through parse and stringify as marked strings. The mark is one that no
+    // decoded string or key holds: an escape in the text can spell it too.
+    const taken = new Set(JSON.stringify(parsed).match(/number\d+:/g));
+    let next = 0;
+    while (taken.has(`number${next}:`)) next += 1;
+    const mark = `number${next}:`;
+    const marked = replaceLossyNumbers(text, (number) => `"${mark}${number}"`);
+    return JSON.stringify(JSON.parse(marked), null, indent).replace(
+        new RegExp(`"${mark}([^"]*)"`, 'g'),
+        '$1',
+    );
+}
+
 /**
  * Serializes a value for display in a JSON editor.
  * Objects/arrays are pretty-printed; primitives and strings are returned as-is.
@@ -36,8 +85,7 @@ export function formatJsonForEditor(value: unknown): string {
     }
     if (typeof value === 'string') {
         try {
-            const parsed = JSON.parse(value);
-            return JSON.stringify(parsed, null, 2);
+            return reformatJsonText(value, 2);
         } catch {
             return value;
         }
@@ -61,11 +109,14 @@ export function validateJson(text: string): string | null {
 /**
  * Parses a JSON editor value back to a structured value for submission.
  * Returns the parsed object/array/primitive, or the raw string if parsing fails.
+ * Text with a number JavaScript cannot hold stays text (compact JSON), so the
+ * database gets the digits the user sees.
  */
 export function parseJsonEditorValue(text: string): unknown {
     if (text.trim() === '') return null;
     try {
-        return JSON.parse(text);
+        const parsed: unknown = JSON.parse(text);
+        return jsonTextLosesDigits(text) ? reformatJsonText(text) : parsed;
     } catch {
         return text;
     }

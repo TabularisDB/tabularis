@@ -578,6 +578,9 @@
       "formatDescription": "当 MCP 工具调用未指定 output_format 时使用。JSON 保持兼容性；TOON 可以减少令牌用量。"
     },
     "safety": {
+      "accessTitle": "MCP 访问",
+      "accessEnabled": "启用 MCP 访问",
+      "accessEnabledDesc": "关闭后会暂停所有 MCP 客户端。客户端配置、连接列表和审批规则都会保留，重新开启后继续生效。它不同于审批模式（只决定 Tabularis 何时先询问你），也不同于下方的默认设置（只适用于没有单独规则的连接）。已发送到数据库的语句不会被取消。",
       "connectionAccessTitle": "连接访问",
       "connectionAccessDefault": "默认对 MCP 禁用所有连接",
       "connectionAccessDefaultDesc": "除非在下方明确启用，否则对 MCP 工具和资源隐藏并屏蔽所有已保存的连接。",
