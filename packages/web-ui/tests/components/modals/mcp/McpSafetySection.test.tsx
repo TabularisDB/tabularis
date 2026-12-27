@@ -80,15 +80,31 @@ describe('McpSafetySection MCP switch', () => {
     });
 
     it.each([true, false])('changes only the switch when it was %s', async (enabled) => {
-        fireEvent.click(renderSwitch({mcpEnabled: enabled, mcpDisabledConnections: ['prod-1']}));
+        let settings: Record<string, unknown> = {
+            mcpEnabled: enabled,
+            mcpDisabledConnections: ['prod-1'],
+        };
+        const applySetting = vi.fn((key: string, value: unknown) => {
+            settings = {...settings, [key]: value};
+        });
+        vi.mocked(useSettings).mockImplementation(
+            () => ({settings, updateSetting: applySetting}) as never,
+        );
+        const {rerender} = render(<McpSafetySection />);
+        fireEvent.click(screen.getByRole('checkbox', {name: 'mcp.safety.accessEnabled'}));
 
         await waitFor(() =>
-            expect(updateSetting).toHaveBeenCalledWith('mcpEnabled', !enabled, {
+            expect(applySetting).toHaveBeenCalledWith('mcpEnabled', !enabled, {
                 alreadySaved: true,
             }),
         );
-        expect(updateSetting).toHaveBeenCalledTimes(1);
+        expect(applySetting).toHaveBeenCalledTimes(1);
         expect(mockInvoke).toHaveBeenCalledWith('save_config', {config: {mcpEnabled: !enabled}});
+
+        rerender(<McpSafetySection />);
+        const access = screen.getByRole('checkbox', {name: 'mcp.safety.accessEnabled'});
+        expect((access as HTMLInputElement).checked).toBe(!enabled);
+        expect(settings).toEqual({mcpEnabled: !enabled, mcpDisabledConnections: ['prod-1']});
     });
 
     it('shows that it is saving and ignores clicks until that is done', async () => {
