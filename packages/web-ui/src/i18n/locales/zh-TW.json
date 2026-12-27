@@ -1468,6 +1468,7 @@
       "editorZoomOut": "編輯器：減小字號",
       "editorZoomReset": "編輯器：重設字號",
       "formatSql": "格式化 SQL",
+      "renameAlias": "重新命名別名",
       "refreshTable": "重新整理表格",
       "extendCellRange": "擴充套件儲存格範圍",
       "jumpToEdge": "跳轉到網格邊緣",
@@ -2566,6 +2567,13 @@
       "fixAddWhere": "新增 WHERE 子句"
     },
     "sqlActions": "更多 SQL 動作",
+    "qualifyObjectNames": "限定物件名稱",
+    "qualifyObjectNamesNothing": "沒有可依已知欄位限定的欄位名稱",
+    "renameAlias": "重新命名別名",
+    "renameAliasNotAlias": "請將游標放在資料表別名、欄位別名或 CTE 名稱上。",
+    "renameAliasUnsafe": "在此處重新命名可能會改變查詢的意義。",
+    "renameAliasNameTaken": "此查詢已使用該名稱。",
+    "renameAliasInvalidName": "請輸入有效的名稱。",
     "selectCurrentStatement": "選擇目前語句",
     "statementOutline": {
       "title": "語句",

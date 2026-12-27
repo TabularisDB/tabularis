@@ -1405,6 +1405,7 @@
       "editorZoomOut": "Редактор: уменьшить шрифт",
       "editorZoomReset": "Редактор: сбросить размер шрифта",
       "formatSql": "Форматировать SQL",
+      "renameAlias": "Переименовать псевдоним",
       "refreshTable": "Обновить таблицу",
       "extendCellRange": "Расширить диапазон ячеек",
       "jumpToEdge": "Перейти к краю таблицы",
@@ -2545,6 +2546,13 @@
       "fixAddWhere": "Добавить условие WHERE"
     },
     "sqlActions": "Другие действия SQL",
+    "qualifyObjectNames": "Уточнить имена объектов",
+    "qualifyObjectNamesNothing": "Нет имён столбцов, которые можно уточнить по известным столбцам",
+    "renameAlias": "Переименовать псевдоним",
+    "renameAliasNotAlias": "Поставьте курсор на псевдоним таблицы, псевдоним столбца или имя CTE.",
+    "renameAliasUnsafe": "Переименование здесь может изменить смысл запроса.",
+    "renameAliasNameTaken": "Это имя уже используется в этом запросе.",
+    "renameAliasInvalidName": "Введите допустимое имя.",
     "selectCurrentStatement": "Выбрать текущий оператор",
     "statementOutline": {
       "title": "Операторы",
