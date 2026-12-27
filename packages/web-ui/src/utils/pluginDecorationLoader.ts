@@ -4,6 +4,8 @@ import {API_VERSION} from '@/pluginApiVersion';
 import {isPluginApiCompatible} from '@/utils/pluginApiCompatibility';
 import {
     isDecorationSlot,
+    type ColumnDecorationContext,
+    type ColumnDecorationSlotName,
     type DecorationResult,
     type DecorationSlotName,
     type TableDecorationContext,
@@ -22,7 +24,8 @@ const MAX_TOOLTIP_LENGTH = 500;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001F\u007F]+/g;
 
-export const EMPTY_TABLE_DECORATIONS: ReadonlyMap<string, DecorationResult> = new Map();
+export const EMPTY_DECORATIONS: ReadonlyMap<string, DecorationResult> = new Map();
+export const EMPTY_TABLE_DECORATIONS: ReadonlyMap<string, DecorationResult> = EMPTY_DECORATIONS;
 
 interface DecorationDescriptor {
     slot: DecorationSlotName;
@@ -56,15 +59,31 @@ export interface TableDecorationInput {
     comment?: string | null;
 }
 
+export interface ColumnDecorationScope {
+    connectionId: string;
+    driver: string;
+    database?: string | null;
+    schema?: string | null;
+    tableName: string;
+}
+
+export interface ColumnDecorationInput {
+    name: string;
+    data_type: string;
+    is_pk: boolean;
+    is_nullable: boolean;
+    comment?: string | null;
+}
+
 const providersById = new Map<string, RegisteredDecorationProvider>();
-const tableDecorationCache = new Map<string, DecorationResult | null>();
+const decorationCache = new Map<string, DecorationResult | null>();
 const registryListeners = new Set<RegistryListener>();
 let nextProviderSeq = 0;
 let registryRevision = 0;
 
 function notifyRegistryChanged(): void {
     registryRevision += 1;
-    tableDecorationCache.clear();
+    decorationCache.clear();
     for (const listener of registryListeners) {
         listener();
     }
@@ -134,9 +153,17 @@ export function hasTableDecorationProviders(driver: string): boolean {
     return matchingProviders('explorer.table.decoration', driver).length > 0;
 }
 
+export function hasColumnDecorationProviders(
+    slot: ColumnDecorationSlotName,
+    driver: string,
+): boolean {
+    return matchingProviders(slot, driver).length > 0;
+}
+
 function tableCacheKey(scope: TableDecorationScope, table: TableDecorationInput): string {
     return JSON.stringify([
         registryRevision,
+        'explorer.table.decoration',
         scope.connectionId,
         scope.driver,
         scope.database ?? null,
@@ -146,16 +173,37 @@ function tableCacheKey(scope: TableDecorationScope, table: TableDecorationInput)
     ]);
 }
 
+function columnCacheKey(
+    slot: ColumnDecorationSlotName,
+    scope: ColumnDecorationScope,
+    column: ColumnDecorationInput,
+): string {
+    return JSON.stringify([
+        registryRevision,
+        slot,
+        scope.connectionId,
+        scope.driver,
+        scope.database ?? null,
+        scope.schema ?? null,
+        scope.tableName,
+        column.name,
+        column.data_type,
+        column.is_pk,
+        column.is_nullable,
+        column.comment ?? null,
+    ]);
+}
+
 function setBoundedCacheEntry(key: string, value: DecorationResult | null): void {
-    if (tableDecorationCache.has(key)) {
-        tableDecorationCache.delete(key);
-    } else if (tableDecorationCache.size >= MAX_CACHE_ENTRIES) {
-        const oldestKey = tableDecorationCache.keys().next().value;
+    if (decorationCache.has(key)) {
+        decorationCache.delete(key);
+    } else if (decorationCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = decorationCache.keys().next().value;
         if (oldestKey !== undefined) {
-            tableDecorationCache.delete(oldestKey);
+            decorationCache.delete(oldestKey);
         }
     }
-    tableDecorationCache.set(key, value);
+    decorationCache.set(key, value);
 }
 
 function callWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -346,6 +394,95 @@ export function disposePluginDecorations(ids: Iterable<string>): void {
     }
 }
 
+async function resolveDecorationsForSlot<TItem extends {name: string}, TContext>(
+    slot: DecorationSlotName,
+    driver: string,
+    items: readonly TItem[],
+    cacheKeyFor: (item: TItem) => string,
+    contextFor: (item: TItem) => TContext,
+    options?: {timeoutMs?: number; signal?: AbortSignal},
+): Promise<ReadonlyMap<string, DecorationResult>> {
+    if (items.length === 0) return EMPTY_DECORATIONS;
+    const providers = matchingProviders(slot, driver);
+    if (providers.length === 0) return EMPTY_DECORATIONS;
+
+    const revisionAtStart = registryRevision;
+    const result = new Map<string, DecorationResult>();
+    const missing: TItem[] = [];
+
+    for (const item of items) {
+        const key = cacheKeyFor(item);
+        if (decorationCache.has(key)) {
+            const cached = decorationCache.get(key);
+            if (cached) result.set(item.name, cached);
+        } else {
+            missing.push(item);
+        }
+    }
+
+    if (missing.length === 0) {
+        return result.size > 0 ? result : EMPTY_DECORATIONS;
+    }
+
+    const timeoutMs = options?.timeoutMs ?? DECORATION_RESOLVE_TIMEOUT_MS;
+    const resolvedMissing = new Map<string, DecorationResult>();
+    const failedItems = new Set<string>();
+
+    for (const provider of providers) {
+        if (options?.signal?.aborted || registryRevision !== revisionAtStart) {
+            return EMPTY_DECORATIONS;
+        }
+        const pending = missing.filter((item) => !resolvedMissing.has(item.name));
+        if (pending.length === 0) break;
+
+        const contexts: TContext[] = pending.map(contextFor);
+
+        try {
+            const raw = await callWithTimeout(
+                provider.session.rpc.call('decoration.resolve', [slot, contexts], timeoutMs),
+                timeoutMs,
+            );
+            if (!Array.isArray(raw)) {
+                for (const item of pending) failedItems.add(item.name);
+                continue;
+            }
+            for (let index = 0; index < pending.length; index += 1) {
+                const entry = raw[index];
+                if (isDecorationErrorMarker(entry)) {
+                    failedItems.add(pending[index].name);
+                    continue;
+                }
+                const sanitized = sanitizeDecorationResult(entry);
+                if (sanitized) {
+                    resolvedMissing.set(pending[index].name, sanitized);
+                }
+            }
+        } catch (error) {
+            for (const item of pending) failedItems.add(item.name);
+            console.warn(
+                `[PluginDecoration] Provider "${provider.pluginId}" failed for ${slot}:`,
+                error,
+            );
+        }
+    }
+
+    if (options?.signal?.aborted || registryRevision !== revisionAtStart) {
+        return EMPTY_DECORATIONS;
+    }
+
+    for (const item of missing) {
+        const decoration = resolvedMissing.get(item.name) ?? null;
+        if (decoration) {
+            result.set(item.name, decoration);
+        }
+        if (!failedItems.has(item.name)) {
+            setBoundedCacheEntry(cacheKeyFor(item), decoration);
+        }
+    }
+
+    return result.size > 0 ? result : EMPTY_DECORATIONS;
+}
+
 /**
  * Resolve `explorer.table.decoration` for a list of tables in a single batched RPC per provider.
  * Returns at most one decoration per table (first non-null result in provider order).
@@ -355,40 +492,12 @@ export async function resolveTableDecorations(
     tables: readonly TableDecorationInput[],
     options?: {timeoutMs?: number; signal?: AbortSignal},
 ): Promise<ReadonlyMap<string, DecorationResult>> {
-    if (tables.length === 0) return EMPTY_TABLE_DECORATIONS;
-    const providers = matchingProviders('explorer.table.decoration', scope.driver);
-    if (providers.length === 0) return EMPTY_TABLE_DECORATIONS;
-
-    const revisionAtStart = registryRevision;
-    const result = new Map<string, DecorationResult>();
-    const missing: TableDecorationInput[] = [];
-
-    for (const table of tables) {
-        const key = tableCacheKey(scope, table);
-        if (tableDecorationCache.has(key)) {
-            const cached = tableDecorationCache.get(key);
-            if (cached) result.set(table.name, cached);
-        } else {
-            missing.push(table);
-        }
-    }
-
-    if (missing.length === 0) {
-        return result.size > 0 ? result : EMPTY_TABLE_DECORATIONS;
-    }
-
-    const timeoutMs = options?.timeoutMs ?? DECORATION_RESOLVE_TIMEOUT_MS;
-    const resolvedMissing = new Map<string, DecorationResult>();
-    const failedTables = new Set<string>();
-
-    for (const provider of providers) {
-        if (options?.signal?.aborted || registryRevision !== revisionAtStart) {
-            return EMPTY_TABLE_DECORATIONS;
-        }
-        const pending = missing.filter((table) => !resolvedMissing.has(table.name));
-        if (pending.length === 0) break;
-
-        const contexts: TableDecorationContext[] = pending.map((table) => ({
+    return resolveDecorationsForSlot<TableDecorationInput, TableDecorationContext>(
+        'explorer.table.decoration',
+        scope.driver,
+        tables,
+        (table) => tableCacheKey(scope, table),
+        (table) => ({
             connectionId: scope.connectionId,
             driver: scope.driver,
             schema: scope.schema ?? null,
@@ -397,54 +506,41 @@ export async function resolveTableDecorations(
                 name: table.name,
                 comment: table.comment ?? null,
             },
-        }));
+        }),
+        options,
+    );
+}
 
-        try {
-            const raw = await callWithTimeout(
-                provider.session.rpc.call(
-                    'decoration.resolve',
-                    ['explorer.table.decoration', contexts],
-                    timeoutMs,
-                ),
-                timeoutMs,
-            );
-            if (!Array.isArray(raw)) {
-                for (const table of pending) failedTables.add(table.name);
-                continue;
-            }
-            for (let index = 0; index < pending.length; index += 1) {
-                const entry = raw[index];
-                if (isDecorationErrorMarker(entry)) {
-                    failedTables.add(pending[index].name);
-                    continue;
-                }
-                const sanitized = sanitizeDecorationResult(entry);
-                if (sanitized) {
-                    resolvedMissing.set(pending[index].name, sanitized);
-                }
-            }
-        } catch (error) {
-            for (const table of pending) failedTables.add(table.name);
-            console.warn(
-                `[PluginDecoration] Provider "${provider.pluginId}" failed for explorer.table.decoration:`,
-                error,
-            );
-        }
-    }
-
-    if (options?.signal?.aborted || registryRevision !== revisionAtStart) {
-        return EMPTY_TABLE_DECORATIONS;
-    }
-
-    for (const table of missing) {
-        const decoration = resolvedMissing.get(table.name) ?? null;
-        if (decoration) {
-            result.set(table.name, decoration);
-        }
-        if (!failedTables.has(table.name)) {
-            setBoundedCacheEntry(tableCacheKey(scope, table), decoration);
-        }
-    }
-
-    return result.size > 0 ? result : EMPTY_TABLE_DECORATIONS;
+/**
+ * Resolve `explorer.column.decoration` or `data-grid.column-header.decoration`
+ * for a list of columns in a single batched RPC per provider.
+ * Returns at most one decoration per column (first non-null result in provider order).
+ */
+export async function resolveColumnDecorations(
+    slot: ColumnDecorationSlotName,
+    scope: ColumnDecorationScope,
+    columns: readonly ColumnDecorationInput[],
+    options?: {timeoutMs?: number; signal?: AbortSignal},
+): Promise<ReadonlyMap<string, DecorationResult>> {
+    return resolveDecorationsForSlot<ColumnDecorationInput, ColumnDecorationContext>(
+        slot,
+        scope.driver,
+        columns,
+        (column) => columnCacheKey(slot, scope, column),
+        (column) => ({
+            connectionId: scope.connectionId,
+            driver: scope.driver,
+            schema: scope.schema ?? null,
+            database: scope.database ?? null,
+            tableName: scope.tableName,
+            column: {
+                name: column.name,
+                data_type: column.data_type,
+                is_pk: column.is_pk,
+                is_nullable: column.is_nullable,
+                comment: column.comment ?? null,
+            },
+        }),
+        options,
+    );
 }
