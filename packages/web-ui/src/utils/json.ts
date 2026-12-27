@@ -57,9 +57,13 @@ export function reformatJsonText(text: string, indent?: number): string {
     const parsed: unknown = JSON.parse(text);
     if (!jsonTextLosesDigits(text)) return JSON.stringify(parsed, null, indent);
 
-    // Such numbers go through parse and stringify as marked strings.
-    let mark = 'number:';
-    while (text.includes(mark)) mark += ':';
+    // Such numbers go through parse and stringify as marked strings. The mark has more colons
+    // than any "number:" in the decoded strings and keys, where an escape can spell it too.
+    let colons = 1;
+    for (const [run] of JSON.stringify(parsed).matchAll(/number:+/g)) {
+        colons = Math.max(colons, run.length - 'number'.length + 1);
+    }
+    const mark = `number${':'.repeat(colons)}`;
     const marked = replaceLossyNumbers(text, (number) => `"${mark}${number}"`);
     return JSON.stringify(JSON.parse(marked), null, indent).replace(
         new RegExp(`"${mark}([^"]*)"`, 'g'),

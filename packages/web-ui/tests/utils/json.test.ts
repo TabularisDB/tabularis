@@ -177,6 +177,13 @@ describe('json', () => {
                 y: -500,
             });
         });
+
+        it('leaves a string or a key alone that looks like a marked number once decoded', () => {
+            const text = String.raw`{"s":"\u006eumber:123","\u006eumber:4":"x","n":1e400}`;
+            expect(formatJsonForEditor(text)).toBe(
+                '{\n  "s": "number:123",\n  "number:4": "x",\n  "n": 1e400\n}',
+            );
+        });
     });
 
     describe('formatJsonForEditor -> parseJsonEditorValue round-trip', () => {
