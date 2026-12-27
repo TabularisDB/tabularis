@@ -814,6 +814,19 @@ async fn mysqldump_file_restores_triggers_and_routines() {
             .clone()
             .unwrap();
         assert!(body.contains("-- called by the shop"), "{body}");
+
+        // An import that fails inside LOCK TABLES leaves no table locked.
+        let failing = temp.path().join("failing.sql");
+        std::fs::write(
+            &failing,
+            "LOCK TABLES `products` WRITE;\nINSERT INTO `products` VALUES (1,1,NULL);\nUNLOCK TABLES;\n",
+        )
+        .unwrap();
+        let error = restore(&runtime, &failing, &target).await.unwrap_err();
+        assert!(error.contains("Duplicate entry"), "{error}");
+        execute(&mut connection, "SET lock_wait_timeout = 5").await;
+        let count = format!("SELECT CAST(COUNT(*) AS CHAR) FROM {database}.products");
+        assert_eq!(text_rows(&mut connection, &count).await, [[text("2")]]);
     })
     .catch_unwind()
     .await;

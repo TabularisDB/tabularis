@@ -542,6 +542,20 @@ fn a_custom_delimiter_ends_statements_anywhere_on_a_line() {
 }
 
 #[test]
+fn a_custom_delimiter_may_be_quoted() {
+    for quote in ["'", "\"", "`"] {
+        let script = format!(
+            "DELIMITER {quote}//{quote}\nSELECT 1; //\nDELIMITER {quote};{quote}\nSELECT 2;\nSELECT 3;\n"
+        );
+        assert_eq!(
+            split_script(&script, SqlDialect::Mysql),
+            ["SELECT 1;", "SELECT 2;", "SELECT 3;"],
+            "{quote}"
+        );
+    }
+}
+
+#[test]
 fn delimiter_is_a_command_only_between_statements_of_mysql_scripts() {
     let value = "INSERT INTO notes VALUES ('\nDELIMITER //\n');";
     assert_eq!(

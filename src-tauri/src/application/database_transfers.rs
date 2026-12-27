@@ -1215,7 +1215,15 @@ async fn execute_import(
         "mysql" => {
             let mut stream = statement_stream(reader, drv.as_ref());
             let pool = get_mysql_pool(params).await?;
-            let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+            let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
+            // A dump locks each table while it fills it, and a rollback keeps
+            // that lock. An import that stops there must not leave it in the
+            // pool, so the connection is closed afterwards.
+            connection.close_on_drop();
+            let mut tx = connection
+                .begin()
+                .await
+                .map_err(|error| error.to_string())?;
             for statement in [
                 "SET FOREIGN_KEY_CHECKS=0",
                 "SET UNIQUE_CHECKS=0",
@@ -1371,12 +1379,21 @@ fn statement_stream<R: BufRead>(reader: R, drv: &dyn DatabaseDriver) -> SqlState
 }
 
 /// The argument of the mysql client's `DELIMITER` command, if `line` is one.
+/// The client takes it with or without quotes.
 fn delimiter_argument(line: &str) -> Option<&str> {
-    let mut words = line.split_whitespace();
-    words
+    let (command, argument) = line.trim().split_once(char::is_whitespace)?;
+    if !command.eq_ignore_ascii_case("DELIMITER") {
+        return None;
+    }
+    let argument = argument.trim_start();
+    let quoted = argument
+        .chars()
         .next()
-        .filter(|word| word.eq_ignore_ascii_case("DELIMITER"))?;
-    words.next()
+        .filter(|ch| matches!(ch, '\'' | '"' | '`'))
+        .and_then(|quote| argument[1..].split(quote).next());
+    quoted
+        .or_else(|| argument.split_whitespace().next())
+        .filter(|delimiter| !delimiter.is_empty())
 }
 
 /// Reads a script one statement at a time. A statement ends on a line whose
