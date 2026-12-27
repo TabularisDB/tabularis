@@ -6,6 +6,7 @@ import {isDialect, optionsFor, type DialectInput} from './sqlSplitter';
 import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {resolveSqlSyntax} from './sqlSyntax';
 import {findCellsByAlias} from './notebookAlias';
+import {scalarValueToString} from './notebookScalarReferences';
 import {BUILTIN_DRIVER_IDS} from './connections';
 import {
     booleanLiteralWithStyle,
@@ -180,8 +181,9 @@ function resultToCte(
                     if (typeof val === 'boolean' && booleanLiterals) {
                         return `${booleanLiteralWithStyle(val, booleanLiterals)} AS ${ident}`;
                     }
+                    // JSON columns arrive as objects and arrays.
                     const literal = quoteStringLiteral(
-                        String(val),
+                        scalarValueToString(val),
                         escapeBackslashes,
                         backslashLiterals,
                     );
