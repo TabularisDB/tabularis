@@ -1,5 +1,5 @@
 use super::*;
-use crate::drivers::driver_trait::NativeBackupCapability;
+use crate::drivers::driver_trait::{DriverCapabilities, NativeBackupCapability, SqlDialect};
 use serde_json::json;
 use std::io::Cursor;
 use std::sync::Mutex as StdMutex;
@@ -484,13 +484,84 @@ impl crate::runtime::events::RuntimeEvents for RecordingEvents {
     }
 }
 
+fn dialect_rules(dialect: SqlDialect) -> SqlScanRules {
+    let capabilities = DriverCapabilities {
+        sql_dialect: Some(dialect),
+        identifier_quote: if dialect == SqlDialect::Mysql {
+            "`".into()
+        } else {
+            "\"".into()
+        },
+        ..Default::default()
+    };
+    SqlScanRules::new(
+        &SqlSyntax::resolve(&capabilities),
+        &DumpDialect::from_capabilities("test", &capabilities),
+    )
+}
+
+fn split_script(script: &str, dialect: SqlDialect) -> Vec<String> {
+    let mut stream =
+        SqlStatementStream::new(Cursor::new(script.as_bytes()), dialect_rules(dialect));
+    std::iter::from_fn(|| stream.next_statement().unwrap()).collect()
+}
+
+#[test]
+fn keeps_every_line_of_a_text_value() {
+    let insert = "INSERT INTO posts VALUES (1, 'Hello,\r\n\r\nit''s closed;\n\n-- \nAnna;\n');";
+    for dialect in [SqlDialect::Mysql, SqlDialect::Sqlite, SqlDialect::Postgres] {
+        let script = format!("-- Data for table posts\n{insert}\n\nSELECT 1;\n");
+        assert_eq!(
+            split_script(&script, dialect),
+            [insert, "SELECT 1;"],
+            "{dialect:?}"
+        );
+    }
+}
+
+#[test]
+fn reads_backslashes_in_values_as_the_dialect_does() {
+    let mysql = "INSERT INTO t VALUES ('it\\'s;\n\n', 'C:\\\\');";
+    assert_eq!(
+        split_script(&format!("{mysql}\nSELECT 1;"), SqlDialect::Mysql),
+        [mysql, "SELECT 1;"]
+    );
+    let sqlite = "INSERT INTO t VALUES ('C:\\');";
+    assert_eq!(
+        split_script(&format!("{sqlite}\nSELECT 1;"), SqlDialect::Sqlite),
+        [sqlite, "SELECT 1;"]
+    );
+}
+
+#[test]
+fn comments_neither_open_a_value_nor_end_a_statement() {
+    let script = "/* Don't edit;\n\n-- generated */\nCREATE TABLE t (\n  a INT, -- user's id;\n  -- it's skipped\n  b INT\n); -- isn't kept open\nSELECT 1;\n";
+    assert_eq!(
+        split_script(script, SqlDialect::Mysql),
+        [
+            "/* Don't edit;\n\n-- generated */\nCREATE TABLE t (\n  a INT, -- user's id;\n  b INT\n); -- isn't kept open",
+            "SELECT 1;"
+        ]
+    );
+}
+
+#[test]
+fn keeps_a_dollar_quoted_function_body_together() {
+    let function = "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN\n\n  -- it's one\n  RETURN 1;\nEND;\n$$ LANGUAGE plpgsql;";
+    assert_eq!(
+        split_script(&format!("{function}\nSELECT 1;\n"), SqlDialect::Postgres),
+        [function, "SELECT 1;"]
+    );
+}
+
 #[test]
 fn streams_sql_statements_and_ignores_line_comments() {
     let input = Cursor::new(
         b"-- dump header\nCREATE TABLE users (id INTEGER);\n\nINSERT INTO users VALUES (1);\n"
             .to_vec(),
     );
-    let mut stream = SqlStatementStream::new(BufReader::new(input));
+    let mut stream =
+        SqlStatementStream::new(BufReader::new(input), dialect_rules(SqlDialect::Sqlite));
 
     assert_eq!(
         stream.next_statement().unwrap().as_deref(),
@@ -509,6 +580,7 @@ fn bounds_each_statement_and_line_but_not_the_whole_script() {
     let script = "SELECT 01;\n".repeat(50);
     let mut stream = SqlStatementStream::with_limit(
         BufReader::new(gzip_reader(Cursor::new(gzip(script.as_bytes())))),
+        dialect_rules(SqlDialect::Sqlite),
         11,
     );
     let mut statements = 0;
@@ -527,6 +599,7 @@ fn bounds_each_statement_and_line_but_not_the_whole_script() {
     for (label, input) in too_long {
         let mut stream = SqlStatementStream::with_limit(
             BufReader::new(gzip_reader(Cursor::new(gzip(input)))),
+            dialect_rules(SqlDialect::Sqlite),
             11,
         );
         let error = loop {
@@ -542,7 +615,11 @@ fn bounds_each_statement_and_line_but_not_the_whole_script() {
         );
     }
 
-    let mut stream = SqlStatementStream::with_limit(Cursor::new(vec![b'S', 0xff, b';']), 11);
+    let mut stream = SqlStatementStream::with_limit(
+        Cursor::new(vec![b'S', 0xff, b';']),
+        dialect_rules(SqlDialect::Sqlite),
+        11,
+    );
     assert_eq!(
         stream.next_statement().unwrap_err(),
         "stream did not contain valid UTF-8"
