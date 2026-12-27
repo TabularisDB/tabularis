@@ -150,8 +150,70 @@ describe('DataGrid column header decorations', () => {
         expect(secondaries.map((el) => el.textContent)).toEqual(['Order status', 'Total USD']);
         expect(screen.getByTestId('column-header-decoration-badge')).toHaveTextContent('ENUM');
 
-        const tooltips = screen.getAllByTestId('column-header-decoration-tooltip');
-        expect(tooltips).toHaveLength(1);
-        expect(tooltips[0]).toHaveTextContent('Net amount before tax');
+        const decorationTooltips = screen.getAllByTestId('column-header-decoration-tooltip');
+        expect(decorationTooltips).toHaveLength(1);
+        expect(decorationTooltips[0]).toHaveTextContent('Net amount before tax');
+
+        // Verify the full tooltip content preserves the original column comment once for `status`.
+        const headerTooltips = screen.getAllByRole('tooltip', {hidden: true});
+        const statusTooltip = headerTooltips.find((el) => el.textContent?.includes('status:'));
+        expect(statusTooltip).toBeDefined();
+        expect(statusTooltip?.textContent?.match(/Order status/g)).toHaveLength(1);
+        const amountTooltip = headerTooltips.find((el) => el.textContent?.includes('amount:'));
+        expect(amountTooltip).toBeDefined();
+        expect(amountTooltip).toHaveTextContent('Net amount before tax');
+    });
+
+    it('renders single-line decorations associated with the correct logical column in transposed layout', () => {
+        useColumnDecorationsMock.mockReturnValue(
+            new Map<string, DecorationResult>([
+                [
+                    'status',
+                    {
+                        secondaryText: 'Order status',
+                        badge: 'ENUM',
+                        tooltip: 'Order status',
+                    },
+                ],
+                [
+                    'amount',
+                    {
+                        secondaryText: 'Total USD',
+                        tooltip: 'Net amount before tax',
+                    },
+                ],
+            ]),
+        );
+
+        render(
+            <DataGrid
+                columns={['status', 'amount']}
+                data={[[1, 99]]}
+                tableName="orders"
+                connectionId="conn-1"
+                columnMetadata={sampleColumns}
+                transposed={true}
+            />,
+        );
+
+        const secondaries = screen.getAllByTestId('column-header-decoration-secondary');
+        expect(secondaries.map((el) => el.textContent)).toEqual(['Order status', 'Total USD']);
+        for (const secondary of secondaries) {
+            expect(secondary.parentElement?.className).not.toContain('flex-col');
+        }
+
+        const badge = screen.getByTestId('column-header-decoration-badge');
+        expect(badge).toHaveTextContent('ENUM');
+        expect(badge.closest('tr')?.textContent).toContain('status');
+        expect(badge.closest('tr')?.textContent).toContain('Order status');
+
+        const headerTooltips = screen.getAllByRole('tooltip', {hidden: true});
+        const statusTooltip = headerTooltips.find((el) => el.textContent?.includes('status:'));
+        expect(statusTooltip?.closest('tr')?.textContent).toContain('status');
+        expect(statusTooltip?.textContent?.match(/Order status/g)).toHaveLength(1);
+
+        const amountTooltip = headerTooltips.find((el) => el.textContent?.includes('amount:'));
+        expect(amountTooltip?.closest('tr')?.textContent).toContain('amount');
+        expect(amountTooltip).toHaveTextContent('Net amount before tax');
     });
 });

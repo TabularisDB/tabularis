@@ -2511,11 +2511,17 @@ export const DataGrid = React.memo(function DataGrid({
                                 }
                             >
                                 {colDecoration?.secondaryText ? (
-                                    <span className="flex flex-col min-w-0 leading-tight">
+                                    <span
+                                        className={
+                                            transposed
+                                                ? 'flex min-w-0 items-baseline gap-1.5'
+                                                : 'flex flex-col min-w-0 leading-tight'
+                                        }
+                                    >
                                         <span className="truncate">{colName}</span>
                                         <span
                                             data-testid="column-header-decoration-secondary"
-                                            className="truncate text-[10px] font-normal normal-case tracking-normal text-muted"
+                                            className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal text-muted"
                                         >
                                             {colDecoration.secondaryText}
                                         </span>
@@ -2526,7 +2532,7 @@ export const DataGrid = React.memo(function DataGrid({
                                 {colDecoration?.badge && (
                                     <span
                                         data-testid="column-header-decoration-badge"
-                                        className="shrink-0 text-[10px] font-normal normal-case tracking-normal leading-none px-1.5 py-0.5 rounded bg-surface-secondary text-muted border border-default"
+                                        className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal leading-none px-1.5 py-0.5 rounded bg-surface-secondary text-muted border border-default"
                                     >
                                         {colDecoration.badge}
                                     </span>

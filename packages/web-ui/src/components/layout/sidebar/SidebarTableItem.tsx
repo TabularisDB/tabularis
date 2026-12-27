@@ -21,11 +21,11 @@ import type {DriverCapabilities} from '@/types/plugins';
 import type {DecorationResult} from '@/types/pluginDecorations';
 import {useColumnDecorations} from '@/hooks/useColumnDecorations';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
-
-const EMPTY_COLUMNS: readonly TableColumn[] = [];
 import {onActivationKey} from '@/utils/keyboardEvents';
 import {useExplorerExpanded} from '@/hooks/useExplorerExpanded';
 import {expansionKey} from '@/utils/explorerExpansion';
+
+const EMPTY_COLUMNS: readonly TableColumn[] = [];
 
 interface SidebarTableItemProps {
     table: {name: string; comment?: string | null};
