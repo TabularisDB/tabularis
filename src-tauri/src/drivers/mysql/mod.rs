@@ -42,11 +42,11 @@ pub use explain::explain_query;
 use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
-    mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
-    mysql_default_sql, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
-    mysql_row_max_length, mysql_row_str, mysql_row_str_opt, mysql_server_flags,
-    mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
+    mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_attributes_unchanged,
+    mysql_column_type_unchanged, mysql_column_types, mysql_default_sql, mysql_is_invisible,
+    mysql_on_update, mysql_reports_hex_binary_defaults, mysql_row_max_length, mysql_row_str,
+    mysql_row_str_opt, mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids,
+    mysql_spatial_srs_lookup, mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
     sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
 use row_identity::get_where_column_types;
@@ -126,6 +126,39 @@ async fn server_no_backslash_escapes(pool: &sqlx::MySqlPool) -> Result<bool, Str
         .await
         .map_err(|e| e.to_string())?;
     Ok(sql_mode_has_no_backslash_escapes(&mysql_row_str(&row, 0)))
+}
+
+/// The CHECK that MariaDB holds as part of a column's definition (its JSON
+/// validation is one). MySQL turns column checks into table constraints, which
+/// `CHANGE` and `MODIFY` leave alone.
+async fn mariadb_column_check(
+    pool: &sqlx::MySqlPool,
+    text: TextProto,
+    db_name: &str,
+    table: &str,
+    column: &str,
+) -> Result<Option<String>, String> {
+    use sqlx::Executor;
+    let row = pool
+        .fetch_one(sqlx::raw_sql("SELECT VERSION()"))
+        .await
+        .map_err(|e| e.to_string())?;
+    if !mysql_server_flags(&mysql_row_str(&row, 0), "").0 {
+        return Ok(None);
+    }
+    let query = r#"
+        SELECT check_clause
+        FROM information_schema.check_constraints
+        WHERE constraint_schema = ? AND table_name = ? AND constraint_name = ? AND `level` = 'Column'
+    "#;
+    match fetch_all_rows(pool, text, query, &[db_name, table, column]).await {
+        Ok(rows) => Ok(rows.first().map(|row| mysql_row_str(row, 0))),
+        // Some older MariaDB servers (seen on 10.4) have no `level` column in
+        // `check_constraints`. Their columns are altered without looking for
+        // a check, so a column check is still lost there.
+        Err(error) if error.contains("(42S22)") || error.contains("(42S02)") => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Reads `@@SESSION.sql_mode` from an already-acquired connection and reports `NO_BACKSLASH_ESCAPES`.
@@ -3795,17 +3828,46 @@ impl DatabaseDriver for MysqlDriver {
         new_column: crate::models::ColumnDefinition,
         schema: Option<&str>,
     ) -> Result<Vec<String>, String> {
-        if new_column.comment.as_deref().unwrap_or("").is_empty() {
-            return self
-                .get_alter_column_sql(table, old_column, new_column, schema)
-                .await;
-        }
         let pool = get_mysql_pool(params).await?;
         let mut driver = Self::new();
         driver.no_backslash_escapes = server_no_backslash_escapes(&pool).await?;
-        driver
-            .get_alter_column_sql(table, old_column, new_column, schema)
-            .await
+        let db_name = schema.unwrap_or_else(|| params.database.primary());
+        let text = resolve_text_proto(&pool, params).await?;
+        let Some(check) =
+            mariadb_column_check(&pool, text, db_name, table, &old_column.name).await?
+        else {
+            return driver
+                .get_alter_column_sql(table, old_column, new_column, schema)
+                .await;
+        };
+
+        // MariaDB keeps a column CHECK in the column definition, so CHANGE and
+        // MODIFY drop it unless it is restated. It names the column, so a
+        // rename has to be a separate RENAME COLUMN, which carries it along.
+        let rename = (old_column.name != new_column.name).then(|| {
+            format!(
+                "ALTER TABLE `{}` RENAME COLUMN `{}` TO `{}`",
+                escape_identifier(table),
+                escape_identifier(&old_column.name),
+                escape_identifier(&new_column.name)
+            )
+        });
+        if rename.is_some()
+            && mysql_column_type_unchanged(&old_column, &new_column)
+            && mysql_column_attributes_unchanged(&old_column, &new_column)
+        {
+            return Ok(rename.into_iter().collect());
+        }
+        let mut in_place = new_column;
+        in_place.name = old_column.name.clone();
+        let mut statements: Vec<String> = driver
+            .get_alter_column_sql(table, old_column, in_place, schema)
+            .await?
+            .into_iter()
+            .map(|statement| format!("{statement} CHECK ({check})"))
+            .collect();
+        statements.extend(rename);
+        Ok(statements)
     }
 
     async fn get_create_index_sql(
