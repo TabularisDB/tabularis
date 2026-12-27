@@ -24,9 +24,9 @@ vi.mock('react-i18next', () => ({
             if (params?.skipInterpolation === true) {
                 return text;
             }
-            return text.replace(/\{\{(.*?)\}\}/g, (_, name: string) => {
+            return text.replace(/\{\{(.*?)\}\}/g, (match, name: string) => {
                 const token = name.trim();
-                return params && Object.hasOwn(params, token) ? String(params[token]) : '';
+                return params && Object.hasOwn(params, token) ? String(params[token]) : match;
             });
         },
     }),
