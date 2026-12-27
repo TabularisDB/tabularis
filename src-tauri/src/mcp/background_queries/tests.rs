@@ -553,6 +553,26 @@ async fn access_is_checked_when_the_query_ends_and_on_every_poll() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pause_while_the_query_runs_discards_its_result() {
+    if !isolated("a_pause_while_the_query_runs_discards_its_result").await {
+        return;
+    }
+    let plugin = SlowPlugin::register(true).await;
+    let started = job(&start(json!({})).await.unwrap());
+    plugin.wait_for_runs(1).await;
+    save_settings(json!({ "mcpEnabled": false }));
+    plugin.open();
+    let error = logged_start().await.error.unwrap();
+    assert!(error.contains("MCP access is disabled"), "{error}");
+
+    // Access back on: the result is gone.
+    save_settings(json!({}));
+    let reply = status(&started).await;
+    assert_eq!(reply["state"], "failed");
+    assert!(reply.get("rows").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_activity_log_has_the_current_connection_name() {
     if !isolated("the_activity_log_has_the_current_connection_name").await {
         return;

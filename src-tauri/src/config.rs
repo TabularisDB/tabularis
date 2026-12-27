@@ -286,6 +286,9 @@ pub struct AppConfig {
     pub mcp_readonly_connections: Option<Vec<String>>,
 
     // ----- MCP Connection Access -----
+    /// Master switch for MCP. When false every client is refused, whatever the
+    /// per-connection lists below say, and those lists are kept. Default: true.
+    pub mcp_enabled: Option<bool>,
     /// Default behaviour for MCP connection visibility: when true, every
     /// connection is excluded from MCP unless explicitly opted in. Default: false.
     pub mcp_disabled_default: Option<bool>,
@@ -444,6 +447,7 @@ pub const DEFAULT_AI_AUDIT_MAX_ENTRIES: u32 = 5000;
 pub const DEFAULT_AI_SESSION_GAP_MINUTES: u32 = 10;
 pub const DEFAULT_MCP_OUTPUT_FORMAT: &str = "json";
 pub const DEFAULT_MCP_READONLY_DEFAULT: bool = false;
+pub const DEFAULT_MCP_ENABLED: bool = true;
 pub const DEFAULT_MCP_DISABLED_DEFAULT: bool = false;
 pub const DEFAULT_MCP_APPROVAL_MODE: &str = "writes_only";
 pub const DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS: u32 = 120;
@@ -882,6 +886,7 @@ mod tests {
         assert!(config.mcp_output_format.is_none());
         assert!(config.mcp_readonly_default.is_none());
         assert!(config.mcp_readonly_connections.is_none());
+        assert!(config.mcp_enabled.is_none());
         assert!(config.mcp_disabled_default.is_none());
         assert!(config.mcp_disabled_connections.is_none());
         assert!(config.mcp_allowed_connections.is_none());
@@ -902,6 +907,7 @@ mod tests {
         config.mcp_output_format = Some("toon".into());
         config.mcp_readonly_default = Some(true);
         config.mcp_readonly_connections = Some(vec!["c1".into()]);
+        config.mcp_enabled = Some(false);
         config.mcp_disabled_default = Some(true);
         config.mcp_disabled_connections = Some(vec!["c2".into()]);
         config.mcp_allowed_connections = Some(vec!["c3".into()]);
@@ -919,6 +925,7 @@ mod tests {
         assert!(json.contains("mcpOutputFormat"));
         assert!(json.contains("mcpReadonlyDefault"));
         assert!(json.contains("mcpReadonlyConnections"));
+        assert!(json.contains("mcpEnabled"));
         assert!(json.contains("mcpDisabledDefault"));
         assert!(json.contains("mcpDisabledConnections"));
         assert!(json.contains("mcpAllowedConnections"));
@@ -939,6 +946,7 @@ mod tests {
             "mcpOutputFormat": "toon",
             "mcpReadonlyDefault": true,
             "mcpReadonlyConnections": ["a", "b"],
+            "mcpEnabled": false,
             "mcpDisabledDefault": true,
             "mcpDisabledConnections": ["c"],
             "mcpAllowedConnections": ["d"],
@@ -959,6 +967,7 @@ mod tests {
             config.mcp_readonly_connections.as_deref(),
             Some(&["a".to_string(), "b".to_string()][..])
         );
+        assert_eq!(config.mcp_enabled, Some(false));
         assert_eq!(config.mcp_disabled_default, Some(true));
         assert_eq!(
             config.mcp_disabled_connections.as_deref(),
