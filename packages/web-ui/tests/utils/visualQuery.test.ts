@@ -578,6 +578,37 @@ describe('visualQuery utils', () => {
             );
         });
 
+        it('should not write a condition for a CROSS join', () => {
+            const nodes: QueryNode[] = ['settings', 'users', 'posts'].map((label, index) => ({
+                id: `n${index + 1}`,
+                data: {label, columns: [], selectedColumns: {}},
+            }));
+            const cross: QueryEdge = {
+                id: 'e1',
+                source: 'n2',
+                target: 'n3',
+                sourceHandle: 'id',
+                targetHandle: 'user_id',
+                data: {joinType: 'CROSS'},
+            };
+            const aliases = {n1: 't1', n2: 't2', n3: 't3'};
+
+            expect(generateFromClause(nodes, [cross], aliases)).toBe(
+                '\nFROM\n  settings t1,\n  users t2\nCROSS JOIN posts t3',
+            );
+
+            const left: QueryEdge = {
+                ...cross,
+                id: 'e2',
+                sourceHandle: 'org_id',
+                targetHandle: 'org_id',
+                data: {joinType: 'LEFT'},
+            };
+            expect(generateFromClause(nodes, [cross, left], aliases)).toBe(
+                '\nFROM\n  settings t1,\n  users t2\nLEFT JOIN posts t3 ON t2.org_id = t3.org_id',
+            );
+        });
+
         it('should handle unconnected tables with cross join', () => {
             const nodes: QueryNode[] = [
                 {id: 'n1', data: {label: 'users', columns: [], selectedColumns: {}}},

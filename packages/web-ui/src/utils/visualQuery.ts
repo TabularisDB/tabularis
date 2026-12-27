@@ -273,12 +273,16 @@ export function generateFromClause(
             const newEdges = remainingEdges.filter(
                 (edge) => joinsNewTable(edge) && (edge.source === newId || edge.target === newId),
             );
-            const conditions = newEdges.map(
+            // A CROSS join takes no ON clause, so its connection is not a condition.
+            const conditionEdges = newEdges.filter((edge) => edge.data?.joinType !== 'CROSS');
+            const conditions = conditionEdges.map(
                 (edge) =>
                     `${formatColumnRef(aliases[edge.source], edge.sourceHandle ?? '', driver)} = ${formatColumnRef(aliases[edge.target], edge.targetHandle ?? '', driver)}`,
             );
-            const joinType = joinEdge.data?.joinType || 'INNER';
-            item += `\n${joinType} JOIN ${tableList[newIndex]} ON ${conditions.join(' AND ')}`;
+            item +=
+                conditions.length === 0
+                    ? `\nCROSS JOIN ${tableList[newIndex]}`
+                    : `\n${conditionEdges[0].data?.joinType || 'INNER'} JOIN ${tableList[newIndex]} ON ${conditions.join(' AND ')}`;
             processedNodes.add(newId);
             remainingEdges = remainingEdges.filter((edge) => !newEdges.includes(edge));
         }
