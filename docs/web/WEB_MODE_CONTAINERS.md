@@ -2,7 +2,7 @@
 
 The official image `ghcr.io/tabularisdb/tabularis` is published to the GitHub Container Registry for `linux/amd64` and `linux/arm64`, tagged `latest`, `0.30` and `0.30.0`. Prereleases get only their exact version tag (`0.30.0-beta.1`).
 
-It is based on Debian slim, so registry driver plugins (built for glibc) run unchanged, and is about 60 MB to pull. It runs as UID `10001`, keeps all state in `/data`, and includes `ssh` for SSH tunnels. `kubectl` and the AWS CLI are not included; extend the image if you use Kubernetes or SSM tunnels.
+It is based on Debian slim, so registry driver plugins (built for glibc) run unchanged, and is about 60 MB to pull. It runs as UID `10001`, keeps all state in `/data`, and includes `ssh` for SSH tunnels. `kubectl` and the AWS CLI are not included; extend the image if you use Kubernetes or SSM tunnels. Node.js is not included either: [plugins that need it](#plugins-that-run-on-nodejs) download it once.
 
 The image contains a server-only build (`cargo build --no-default-features`): it has no desktop app and links neither GTK nor WebKitGTK, and it only runs `tabularis web` and `tabularis --mcp`.
 
@@ -62,7 +62,7 @@ The entrypoint translates these into `tabularis web` flags. Arguments after the 
 | `TABULARIS_PORT` | `8080` | Port inside the container. |
 | `TABULARIS_HOST` | `0.0.0.0` | Bind address inside the container. |
 | `TABULARIS_DEBUG` | `false` | Debug logging. |
-| `TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL` | `false` | Stops the server downloading the PostgreSQL plugin on start. See [PostgreSQL connections](#postgresql-connections). |
+| `TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL` | `false` | Stops the server downloading the PostgreSQL plugin or Node.js on start. See [PostgreSQL connections](#postgresql-connections) and [Plugins that run on Node.js](#plugins-that-run-on-nodejs). |
 
 `TABULARIS_WEB_PASSWORD`, `TABULARIS_WEB_PROXY_SECRET` and `TABULARIS_SECRET_KEY` also accept a `_FILE` variant pointing at a Docker or Kubernetes secret file.
 
@@ -71,6 +71,20 @@ The entrypoint translates these into `tabularis web` flags. Arguments after the 
 PostgreSQL is provided by the standalone `postgresql` plugin, not by the server itself. When the server starts and a saved connection uses PostgreSQL (the old built-in `postgres` id, which is rewritten to `postgresql`, or `postgresql`), it installs and activates the plugin from the plugin registry in the background if it is missing. A failed download is logged and tried again on the next start, and the server starts either way.
 
 For an air-gapped or locked-down host, set `TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL=true` so the server never downloads anything on its own, and install the plugin yourself: place it under the plugins directory in `/data`, or install it from **Settings → Plugins** while the host can reach the registry. Until it is installed, PostgreSQL connections report `Unsupported driver: postgresql` with a note naming the plugin. The `--mcp` process behaves the same way, using the same environment variable.
+
+## Plugins that run on Node.js
+
+Some plugins, such as Neon and Supabase, are written in JavaScript. Installing one downloads Node.js (about 35 MB) from `nodejs.org`, checks it against a SHA-256 pinned in Tabularis and unpacks it to `/data/.local/share/tabularis/runtimes/node`. It stays on the data volume, is shared between plugins, and goes away with the last plugin that needs it.
+
+When the copy is missing at startup, for example on a restored volume, the server starts without waiting and downloads it in the background. `TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL=true` stops that; installing or enabling a plugin in **Settings → Plugins** still downloads Node.js, because somebody asked for it.
+
+On a host that cannot reach `nodejs.org`, put Node.js 22 or newer in a derived image. Tabularis uses it instead of downloading its own:
+
+```dockerfile
+FROM node:24-trixie-slim AS node
+FROM ghcr.io/tabularisdb/tabularis
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+```
 
 ## Stored credentials
 

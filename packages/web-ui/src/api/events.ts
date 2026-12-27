@@ -5,6 +5,7 @@ import type {SshAskpassRequest} from '@/types/askpass';
 import type {IamMfaRequest} from '@/types/iamMfa';
 import type {RequestId} from './errors';
 import type {AiActivityEvent, PendingApproval} from '@/types/ai';
+import type {PluginInstallProgress} from '@/types/plugins';
 import type {TeamShareStatus, TeamShareSyncReport} from '@/utils/teamShare';
 
 export interface EventDefinition<Payload, Authorization extends AuthorizationLevel> {
@@ -101,6 +102,8 @@ export interface EventMap {
     'iam-mfa://dismiss': EventDefinition<number, 'sensitive'>;
     'ai://pending_approval': EventDefinition<PendingApproval, 'sensitive'>;
     'ai://activity': EventDefinition<AiActivityEvent, 'sensitive'>;
+    /** A plugin waits for the Node.js Tabularis downloads for it. */
+    'plugin-install-progress': EventDefinition<PluginInstallProgress, 'sensitive'>;
     'theme-catalog-changed': EventDefinition<null, 'session'>;
     'ui-state://changed': EventDefinition<{key: string; value: unknown}, 'session'>;
     'connection-metadata-invalidated': EventDefinition<
@@ -166,6 +169,7 @@ export const EVENT_AUTHORIZATION = {
     'iam-mfa://dismiss': 'sensitive',
     'ai://pending_approval': 'sensitive',
     'ai://activity': 'sensitive',
+    'plugin-install-progress': 'sensitive',
     'theme-catalog-changed': 'session',
     'ui-state://changed': 'session',
     'connection-metadata-invalidated': 'database',

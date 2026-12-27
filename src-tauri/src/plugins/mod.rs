@@ -13,6 +13,7 @@ pub mod installer;
 pub mod integrity;
 pub(crate) mod layout;
 pub mod manager;
+pub mod node_runtime;
 pub(crate) mod package_kind;
 pub(crate) mod process_lifetime;
 pub mod registry;

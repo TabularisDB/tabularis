@@ -182,10 +182,11 @@ pub(crate) fn needs_plugin_for(builtin_id: &str, plugin_id: &str, drivers: &[&st
 }
 
 /// Environment switch that stops a headless process (the web server, `--mcp`)
-/// from downloading a replacement plugin on its own. For air-gapped or
+/// from downloading a replacement plugin on its own, and every process from
+/// downloading Node.js for installed plugins at startup. For air-gapped or
 /// locked-down deployments, where fetching and running a binary at startup is a
 /// policy decision the operator wants to make. The plugin can still be installed
-/// by hand. The desktop app is not affected.
+/// by hand. The desktop app still installs replacement plugins.
 pub const DISABLE_AUTO_INSTALL_ENV: &str = "TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL";
 
 /// Whether a raw [`DISABLE_AUTO_INSTALL_ENV`] value turns auto-install off:

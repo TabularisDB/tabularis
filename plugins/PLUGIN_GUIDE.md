@@ -136,10 +136,27 @@ One manifest tells Tabularis everything about your plugin — and, when you publ
 | `default_port` | number \| null | Default TCP port. Use `null` for file-based databases. |
 | `default_username` | string | Optional username pre-filled in the connection modal for a new connection (e.g. `"root"`). |
 | `executable` | string | Relative path to the executable inside the plugin folder. |
+| `interpreter` | string | Program that runs `executable` when it is a script, e.g. `"python3"` or `"node"`. Omit for native binaries. See [Plugins that run on Node.js](#plugins-that-run-on-nodejs). |
+| `min_interpreter_version` | string | Oldest Node.js the plugin runs on, e.g. `"22"` or `"22.5"`. Only read with `"interpreter": "node"`; `22` when omitted. |
 | `capabilities` | object | Feature flags (see below). |
 | `data_types` | array | List of supported data types (see below). |
 | `type_mappings` | object \| null | Optional map of generic inferred type names to driver-specific types. Used during paste/import to map generic types (e.g. `DATETIME`) to driver-native equivalents (e.g. `TIMESTAMP`). See [Type Mappings](#type-mappings) below. |
 | `connection_fields` | object | Optional hide, label, and placeholder overrides for the common `host`, `port`, `username`, `password`, and `database` fields. Omitted fields preserve the standard UI. See [Connection Fields](#connection-fields) below. |
+
+### Plugins that run on Node.js
+
+A plugin with `"interpreter": "node"` does not need Node.js on the user's computer. Tabularis starts it with the first of these that fits:
+
+1. The executable the user set in the settings of the plugin.
+2. A Node.js on the computer that is at least `min_interpreter_version` and has the architecture of the installed plugin package. Skipped when the user chose **Managed by Tabularis** in the settings of the plugin.
+3. A copy Tabularis downloads once from nodejs.org, checks against a pinned SHA-256 and shares between plugins. This is a Node.js LTS release, on Windows, macOS and glibc-based Linux, x64 and ARM64.
+
+What this means for the plugin:
+
+- Declare `min_interpreter_version` when you need more than Node.js 22. Versions of Tabularis without this feature ignore the field and run the `node` found in `PATH`.
+- Start further Node.js processes with `process.execPath`, never with `node`: the managed copy is not in `PATH`.
+- The managed copy is only the `node` executable. `npm`, `npx` and `corepack` are not there, so bundle every dependency in the package.
+- Native modules and helper binaries in the package must match the platform the package is published for.
 
 ### Migrating display names
 

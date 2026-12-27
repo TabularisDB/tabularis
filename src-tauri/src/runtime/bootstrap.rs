@@ -91,12 +91,15 @@ pub async fn bootstrap_application(
                 plugins_dir.display()
             )
         })?;
-        crate::plugins::manager::load_plugins_from_dir(
+        // Before any plugin runs on the copy that is about to go.
+        crate::plugins::node_runtime::NodeRuntimes::beside(&plugins_dir).remove_outdated();
+        let pending = crate::plugins::manager::load_plugins_from_dir(
             &plugins_dir,
             config.plugins.clone().unwrap_or_default(),
             config.active_external_drivers.as_deref(),
         )
         .await;
+        crate::application::node_runtime::finish_loading(&context, pending);
         crate::ai_assistants::recover_installations(&plugins_dir);
         let migration_runtime = context.clone();
         tokio::spawn(async move {

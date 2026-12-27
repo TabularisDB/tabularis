@@ -1,5 +1,5 @@
 import {describe, it, expect, vi} from 'vitest';
-import {render, screen, fireEvent} from '@testing-library/react';
+import {act, render, screen, fireEvent} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
 import {InstallGate} from '@/components/modals/connection/InstallGate';
 import type {CatalogueDriver} from '@/utils/connectionCatalogue';
@@ -8,11 +8,14 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
     usePlatformCapabilities: () => ({openExternalUrl: vi.fn()}),
 }));
 
-vi.mock('@/hooks/useTabularisClient', () => ({
-    useTabularisClient: () => ({
+const mocks = vi.hoisted(() => ({subscribe: vi.fn().mockResolvedValue(() => {})}));
+vi.mock('@/hooks/useTabularisClient', () => {
+    const client = {
         call: (command: string, payload: unknown) => invoke(command, payload),
-    }),
-}));
+        subscribe: mocks.subscribe,
+    };
+    return {useTabularisClient: () => client};
+});
 
 const driver = (over: Partial<CatalogueDriver> = {}): CatalogueDriver => ({
     slug: 'firestore',
@@ -40,6 +43,35 @@ describe('InstallGate', () => {
         expect(
             screen.getByRole('button', {name: /connectionCatalogue\.installVersion/i}),
         ).toBeInTheDocument();
+    });
+
+    it('shows the download of the Node.js the driver needs', () => {
+        render(
+            <InstallGate
+                driver={driver()}
+                status="installing"
+                onInstall={vi.fn()}
+                onBack={vi.fn()}
+            />,
+        );
+        const [event, handler] = mocks.subscribe.mock.calls.at(-1)!;
+        expect(event).toBe('plugin-install-progress');
+        const progress = {phase: 'downloading', version: '24.1.0', downloadedBytes: 1};
+        act(() => handler({...progress, pluginId: 'firestore', totalBytes: 2}));
+        expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
+    });
+
+    it('hides the code of a missing Node.js', () => {
+        render(
+            <InstallGate
+                driver={driver()}
+                status="error"
+                error="NODE_RUNTIME_UNAVAILABLE: Offline."
+                onInstall={vi.fn()}
+                onBack={vi.fn()}
+            />,
+        );
+        expect(screen.getByText('Offline.')).toBeInTheDocument();
     });
 
     it('calls onInstall with slug + latest version', () => {

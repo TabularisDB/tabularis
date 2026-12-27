@@ -159,6 +159,7 @@ pub fn parse_manifest(source: &[u8]) -> Result<AssistantManifest, String> {
     if [
         "executable",
         "interpreter",
+        "min_interpreter_version",
         "ui_extensions",
         "explain_parsers",
     ]

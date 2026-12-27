@@ -54,6 +54,10 @@ pub struct DatabaseBackupPlan {
 #[serde(rename_all = "camelCase")]
 pub struct PluginConfig {
     pub interpreter: Option<String>,
+    /// Runs a plugin that needs Node.js on the copy Tabularis downloads, even
+    /// when this computer has a suitable one. `interpreter` comes first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub managed_node: bool,
     #[serde(default)]
     pub settings: HashMap<String, serde_json::Value>,
     /// Per-plugin override of `AppConfig::plugin_call_timeout_seconds`.

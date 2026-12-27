@@ -8,6 +8,7 @@ import {useDrivers} from '@/hooks/useDrivers';
 import {useConnectionCatalogue} from '@/hooks/useConnectionCatalogue';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
+import {NodeRuntimeSection} from './NodeRuntimeSection';
 import {SettingSection, SettingRow} from './SettingControls';
 import {Select} from '@/components/ui/Select';
 import {SlotAnchor} from '@/components/ui/SlotAnchor';
@@ -24,10 +25,13 @@ import {
     resolveSettingsWithDefaults,
     validateSettings,
 } from '@/utils/pluginConfig';
+import {nodeChoiceOf, withNodeChoice, withoutNodeRuntimeCode} from '@/utils/nodeRuntime';
+import {PLUGIN_INSTALL_DEADLINE_MS} from '@/api/pluginLifecycle';
+import {toErrorMessage} from '@/utils/errors';
 import {findConnectionsForDrivers} from '@/utils/connectionManager';
 import {buildPluginIssueUrl, resolvePluginRepoUrl} from '@/utils/pluginIssueReport';
 import {APP_VERSION} from '@/version';
-import type {PluginManifest, PluginSettingDefinition} from '@/types/plugins';
+import type {PluginManifest, PluginNodeRuntime, PluginSettingDefinition} from '@/types/plugins';
 
 interface PluginSettingsPageProps {
     pluginId: string;
@@ -76,6 +80,12 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
     const isBuiltin = manifest?.is_builtin === true;
     const currentConfig = settings.plugins?.[pluginId];
     const [interpreter, setInterpreter] = useState(getDisplayInterpreter(currentConfig));
+    const [nodeChoice, setNodeChoice] = useState(() => nodeChoiceOf(currentConfig));
+    /** `null` when the plugin does not run on Node.js, `undefined` until that is known. */
+    const [nodeRuntime, setNodeRuntime] = useState<PluginNodeRuntime | null | undefined>(
+        isBuiltin ? null : undefined,
+    );
+    const [startError, setStartError] = useState<string | null>(null);
     const [callTimeout, setCallTimeout] = useState(
         currentConfig?.callTimeoutSeconds?.toString() ?? '',
     );
@@ -97,6 +107,17 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saved, setSaved] = useState(false);
     const [saving, setSaving] = useState(false);
+
+    const loadNodeRuntime = useCallback(async () => {
+        if (isBuiltin) return;
+        try {
+            const runtime = await client.call('get_plugin_node_runtime', {pluginId});
+            setNodeRuntime(runtime ?? null);
+        } catch {
+            setNodeRuntime(null);
+        }
+    }, [client, isBuiltin, pluginId]);
+    useEffect(() => void loadNodeRuntime(), [loadNodeRuntime]);
 
     const getSettingLabel = useCallback(
         (def: PluginSettingDefinition) =>
@@ -154,12 +175,14 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
 
         setSaving(true);
         setSaved(false);
+        setStartError(null);
         try {
+            const interpreterConfig = nodeRuntime
+                ? withNodeChoice(currentConfig, nodeChoice, interpreter)
+                : resolvePluginConfig(currentConfig, interpreter);
+            if (nodeRuntime) setNodeChoice(nodeChoiceOf(interpreterConfig));
             const baseConfig = withShutdownGraceOverride(
-                withCallTimeoutOverride(
-                    resolvePluginConfig(currentConfig, interpreter),
-                    callTimeout,
-                ),
+                withCallTimeoutOverride(interpreterConfig, callTimeout),
                 shutdownGrace,
             );
             const mergedSettings =
@@ -173,6 +196,11 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
             await updateSetting('plugins', nextPlugins);
 
             const isRunning = allDrivers.some((d) => d.id === pluginId);
+            // Enabled, but without a Node.js it could not start.
+            const waitsForNode =
+                !!nodeRuntime &&
+                (settings.activeExternalDrivers?.includes(pluginId) ??
+                    installedPlugins.some((plugin) => plugin.id === pluginId));
             if (isBuiltin) {
                 const toDisconnect = findConnectionsForDrivers(
                     openConnectionIds,
@@ -180,14 +208,20 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
                     [pluginId],
                 );
                 await Promise.all(toDisconnect.map((connectionId) => disconnect(connectionId)));
-            } else if (isRunning) {
+            } else if (isRunning || waitsForNode) {
                 try {
                     await client.call('disable_plugin', {pluginId});
-                    await client.call('enable_plugin', {pluginId});
-                    refreshDrivers();
-                } catch {
-                    /* settings saved, restart failed – user can retry via Plugins tab */
+                    await client.call(
+                        'enable_plugin',
+                        {pluginId},
+                        {deadlineMs: PLUGIN_INSTALL_DEADLINE_MS},
+                    );
+                } catch (error) {
+                    // The settings are saved; saving again retries the start.
+                    if (nodeRuntime) setStartError(toErrorMessage(error));
                 }
+                refreshDrivers();
+                await loadNodeRuntime();
             }
 
             setSaved(true);
@@ -199,10 +233,15 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
         definitions,
         dynamicValues,
         interpreter,
+        nodeChoice,
+        nodeRuntime,
+        loadNodeRuntime,
         callTimeout,
         shutdownGrace,
         currentConfig,
         settings.plugins,
+        settings.activeExternalDrivers,
+        installedPlugins,
         updateSetting,
         pluginId,
         allDrivers,
@@ -325,6 +364,43 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
         );
     };
 
+    const interpreterField = (
+        <div className="flex gap-2">
+            <input
+                autoCorrect="off"
+                autoCapitalize="off"
+                autoComplete="off"
+                spellCheck={false}
+                type="text"
+                value={interpreter}
+                aria-label={t(
+                    nodeRuntime
+                        ? 'settings.plugins.nodeRuntime.choices.custom'
+                        : 'settings.plugins.pluginSettings.interpreter',
+                )}
+                placeholder={
+                    nodeRuntime
+                        ? '/usr/local/bin/node'
+                        : t('settings.plugins.pluginSettings.interpreterPlaceholder')
+                }
+                onChange={(e) => {
+                    setInterpreter(e.target.value);
+                    setSaved(false);
+                }}
+                className="flex-1 bg-base border border-default rounded-lg px-3 py-2 text-sm text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
+            />
+            {platform.negotiation.environment === 'tauri' && (
+                <button
+                    onClick={handleBrowse}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-surface-secondary hover:bg-surface-tertiary border border-default rounded-lg text-sm text-secondary hover:text-primary transition-colors"
+                >
+                    <FolderOpen size={15} />
+                    {t('settings.plugins.pluginSettings.browse')}
+                </button>
+            )}
+        </div>
+    );
+
     return (
         <div>
             {/* Header */}
@@ -346,40 +422,28 @@ function PluginSettingsForm({pluginId, manifest}: PluginSettingsFormProps) {
                 )}
             </div>
 
-            {!isBuiltin && (
+            {nodeRuntime && (
+                <NodeRuntimeSection
+                    pluginId={pluginId}
+                    runtime={nodeRuntime}
+                    choice={nodeChoice}
+                    onChoose={(choice) => {
+                        setNodeChoice(choice);
+                        setSaved(false);
+                    }}
+                    starting={saving}
+                    error={startError && withoutNodeRuntimeCode(startError)}
+                >
+                    {interpreterField}
+                </NodeRuntimeSection>
+            )}
+
+            {nodeRuntime === null && !isBuiltin && (
                 <SettingSection
                     title={t('settings.plugins.pluginSettings.interpreter')}
                     description={t('settings.plugins.pluginSettings.interpreterDesc')}
                 >
-                    <div className="py-3">
-                        <div className="flex gap-2">
-                            <input
-                                autoCorrect="off"
-                                autoCapitalize="off"
-                                autoComplete="off"
-                                spellCheck={false}
-                                type="text"
-                                value={interpreter}
-                                placeholder={t(
-                                    'settings.plugins.pluginSettings.interpreterPlaceholder',
-                                )}
-                                onChange={(e) => {
-                                    setInterpreter(e.target.value);
-                                    setSaved(false);
-                                }}
-                                className="flex-1 bg-base border border-default rounded-lg px-3 py-2 text-sm text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
-                            />
-                            {platform.negotiation.environment === 'tauri' && (
-                                <button
-                                    onClick={handleBrowse}
-                                    className="flex items-center gap-1.5 px-3 py-2 bg-surface-secondary hover:bg-surface-tertiary border border-default rounded-lg text-sm text-secondary hover:text-primary transition-colors"
-                                >
-                                    <FolderOpen size={15} />
-                                    {t('settings.plugins.pluginSettings.browse')}
-                                </button>
-                            )}
-                        </div>
-                    </div>
+                    <div className="py-3">{interpreterField}</div>
                 </SettingSection>
             )}
 

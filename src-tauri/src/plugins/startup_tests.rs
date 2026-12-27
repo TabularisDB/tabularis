@@ -104,6 +104,21 @@ async fn registering_an_unresponsive_plugin_does_not_wait_for_handshake() {
 }
 
 #[tokio::test]
+async fn a_missing_interpreter_is_named_in_the_error() {
+    let error = RpcDriver::new(
+        test_manifest(),
+        PathBuf::from("driver.js"),
+        Some("/missing/node".to_string()),
+        vec![],
+        HashMap::new(),
+    )
+    .await
+    .err()
+    .expect("there is no such interpreter");
+    assert!(error.contains("/missing/node"), "{error}");
+}
+
+#[tokio::test]
 async fn an_initializing_plugin_does_not_block_another_plugin() {
     let (slow, mut slow_requests) = process_with_settings();
     let (fast, mut fast_requests) = process_with_settings();

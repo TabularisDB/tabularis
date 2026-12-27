@@ -1,12 +1,13 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {invoke} from '@tauri-apps/api/core';
+import {PLUGIN_INSTALL_DEADLINE_MS} from '@/api/pluginLifecycle';
 import {PluginSettingsPage} from '@/components/settings/PluginSettingsPage';
 import {useDrivers} from '@/hooks/useDrivers';
 import {useSettings} from '@/hooks/useSettings';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useConnectionCatalogue} from '@/hooks/useConnectionCatalogue';
-import type {PluginManifest} from '@/types/plugins';
+import type {PluginManifest, PluginNodeRuntime} from '@/types/plugins';
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
@@ -106,7 +107,12 @@ describe('PluginSettingsPage restart during save', () => {
 
         await act(async () => finishDisable());
         await waitFor(() =>
-            expect(invoke).toHaveBeenCalledWith('enable_plugin', {pluginId: 'test-plugin'}),
+            expect(invoke).toHaveBeenCalledWith(
+                'enable_plugin',
+                {pluginId: 'test-plugin'},
+                // It may have to download its Node.js first.
+                {deadlineMs: PLUGIN_INSTALL_DEADLINE_MS},
+            ),
         );
         await waitFor(() => expect(save).toHaveAttribute('aria-busy', 'false'));
         expect(save).toBeEnabled();
@@ -150,10 +156,90 @@ describe('PluginSettingsPage restart during save', () => {
             expect(saved['test-plugin'].shutdownGraceSeconds).toBeUndefined();
         });
     });
+
+    describe('of a plugin that runs on Node.js', () => {
+        const text = 'settings.plugins.nodeRuntime';
+        const nodeRuntime: PluginNodeRuntime = {
+            minVersion: '22.0.0',
+            system: {version: '22.3.0', path: '/usr/bin/node'},
+            managed: null,
+            downloadVersion: '24.1.0',
+        };
+        const savedConfig = () => {
+            const saved = updateSetting.mock.calls.at(-1)?.[1] as Record<string, object>;
+            return saved['test-plugin'];
+        };
+        let startError: Error | null;
+
+        beforeEach(() => {
+            startError = null;
+            vi.mocked(invoke).mockImplementation(async (command) => {
+                if (command === 'get_plugin_node_runtime') return nodeRuntime;
+                if (command === 'enable_plugin' && startError) throw startError;
+            });
+        });
+
+        it('offers the choice of the Node.js instead of an interpreter', async () => {
+            render(<PluginSettingsPage pluginId="test-plugin" />);
+            expect(await screen.findByText(`${text}.outcomes.system`)).toBeInTheDocument();
+            expect(
+                screen.queryByText('settings.plugins.pluginSettings.interpreter'),
+            ).not.toBeInTheDocument();
+
+            const managed = screen.getByRole('button', {name: `${text}.choices.managed`});
+            fireEvent.click(managed);
+            expect(managed).toHaveAttribute('aria-pressed', 'true');
+            expect(screen.getByText(`${text}.outcomes.download`)).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', {name: 'common.save'}));
+            await waitFor(() => expect(savedConfig()).toMatchObject({managedNode: true}));
+        });
+
+        it('saves the path of an executable', async () => {
+            render(<PluginSettingsPage pluginId="test-plugin" />);
+            fireEvent.click(await screen.findByRole('button', {name: `${text}.choices.custom`}));
+            fireEvent.change(screen.getByRole('textbox', {name: `${text}.choices.custom`}), {
+                target: {value: '/opt/node'},
+            });
+            fireEvent.click(screen.getByRole('button', {name: 'common.save'}));
+            await waitFor(() => expect(savedConfig()).toMatchObject({interpreter: '/opt/node'}));
+        });
+
+        it('says why the plugin did not start and tries again on the next save', async () => {
+            // Enabled, but not running: it is not among the registered drivers.
+            vi.mocked(useDrivers).mockReturnValue({
+                allDrivers: [],
+                installedPlugins: [manifest],
+                refresh,
+            } as unknown as ReturnType<typeof useDrivers>);
+            vi.mocked(invoke).mockImplementation(async (command) => {
+                if (command === 'get_plugin_manifest') return manifest;
+                if (command === 'get_plugin_node_runtime') return nodeRuntime;
+                if (command === 'enable_plugin' && startError) throw startError;
+            });
+            startError = new Error('NODE_RUNTIME_UNAVAILABLE: Offline.');
+            render(<PluginSettingsPage pluginId="test-plugin" />);
+            await screen.findByText(`${text}.outcomes.system`);
+            const save = screen.getByRole('button', {name: 'common.save'});
+            fireEvent.click(save);
+            expect(await screen.findByRole('alert')).toHaveTextContent(`${text}.notStarted`);
+            await waitFor(() => expect(save).toBeEnabled());
+
+            startError = null;
+            fireEvent.click(save);
+            await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+            await waitFor(() => expect(save).toBeEnabled());
+            expect(
+                vi.mocked(invoke).mock.calls.filter(([command]) => command === 'enable_plugin'),
+            ).toHaveLength(2);
+        });
+    });
 });
 
 vi.mock('@/hooks/useTabularisClient', () => {
-    const client = {call: (...args: unknown[]) => invoke(...args)};
+    const client = {
+        call: (...args: unknown[]) => invoke(...args),
+        subscribe: vi.fn().mockResolvedValue(() => {}),
+    };
     return {useTabularisClient: () => client};
 });
 

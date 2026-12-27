@@ -1,7 +1,9 @@
+use super::node_runtime::PluginNodeRuntime;
 use crate::config::AppConfig;
 use crate::drivers::driver_trait::PluginManifest;
 use crate::plugins::installer::{self, InstalledPluginInfo};
 use crate::plugins::manager::{ConfigManifest, PluginLoadError};
+use crate::plugins::node_runtime::InterpreterChoice;
 use crate::plugins::registry::{
     self, PluginReadme, RegistryPlugin, RegistryPluginWithStatus, RegistryReleaseWithStatus,
 };
@@ -46,6 +48,9 @@ pub enum PluginCommand {
         plugin_id: String,
     },
     GetManifest {
+        plugin_id: String,
+    },
+    GetNodeRuntime {
         plugin_id: String,
     },
     GetStartupErrors,
@@ -113,6 +118,9 @@ pub async fn execute(runtime: &RuntimeContext, command: PluginCommand) -> Result
             Ok(Value::Null)
         }
         PluginCommand::GetManifest { plugin_id } => json(get_plugin_manifest(runtime, plugin_id)?),
+        PluginCommand::GetNodeRuntime { plugin_id } => {
+            json(get_plugin_node_runtime(runtime, plugin_id).await?)
+        }
         PluginCommand::GetStartupErrors => json(get_plugin_startup_errors()),
         PluginCommand::GetRuntimeWarnings => {
             json(crate::plugins::runtime_version::get_plugin_runtime_warnings())
@@ -280,7 +288,7 @@ pub async fn install_plugin(
 
     cancellation.check()?;
     let plugins_dir = runtime.paths.plugins_dir();
-    installer::download_and_install_into(
+    let staged = installer::download_and_stage(
         &plugins_dir,
         &plugin_id,
         &download_url,
@@ -289,12 +297,23 @@ pub async fn install_plugin(
         cancellation,
     )
     .await?;
+    // Before the installed copy is replaced: when Node.js cannot be downloaded,
+    // or the user cancels, the version that worked is still there.
+    let (choice, settings) = plugin_configuration(&config, &plugin_id);
+    let interpreter = super::node_runtime::plugin_interpreter(
+        runtime,
+        &plugin_id,
+        staged.dir(),
+        choice,
+        cancellation,
+    )
+    .await?;
+    staged.commit(cancellation).await?;
 
     // Another version may read the models of its gateway differently.
     clear_assistant_models(runtime, &plugin_id);
-    let (interpreter_override, settings) = plugin_configuration(&config, &plugin_id);
     let plugin_dir = crate::plugins::layout::resolve_driver(&plugins_dir, &plugin_id)?;
-    crate::plugins::manager::load_plugin_from_dir(&plugin_dir, interpreter_override, settings)
+    crate::plugins::manager::load_plugin_from_dir(&plugin_dir, interpreter, settings)
         .await
         .map_err(|error| format!("Plugin installed but failed to load: {error}"))?;
     notify_plugin_reload(runtime, &plugin_id);
@@ -321,9 +340,12 @@ pub async fn uninstall_plugin(runtime: &RuntimeContext, plugin_id: String) -> Re
         crate::ai::invalidate_provider_models_cache(runtime, &plugin_id)?;
         return Ok(());
     }
+    // It may still be waiting for its Node.js in the background.
+    crate::plugins::install_cancellation::cancel(&plugin_id);
     crate::drivers::registry::unregister_driver(&plugin_id).await;
     crate::drivers::registry::unregister_manifest(&plugin_id).await;
     installer::uninstall_from(&runtime.paths.plugins_dir(), &plugin_id)?;
+    super::node_runtime::remove_unused(&runtime.paths.plugins_dir());
     // The driver may have declared an AI assistant, which leaves with it.
     clear_assistant_models(runtime, &plugin_id);
     crate::ai_assistants::notify_changed(runtime);
@@ -336,6 +358,8 @@ pub fn get_installed_plugins(runtime: &RuntimeContext) -> Vec<InstalledPluginInf
 
 pub async fn disable_plugin(plugin_id: String) -> Result<(), String> {
     validate_plugin_id(&plugin_id)?;
+    // It may still be waiting for its Node.js in the background.
+    crate::plugins::install_cancellation::cancel(&plugin_id);
     crate::drivers::registry::unregister_driver(&plugin_id).await;
     crate::drivers::registry::unregister_manifest(&plugin_id).await;
     Ok(())
@@ -359,6 +383,15 @@ pub fn get_plugin_manifest(
     let config: ConfigManifest = installer::read_manifest(&plugin_dir)
         .map_err(|error| format!("Failed to read manifest for '{plugin_id}': {error}"))?;
     Ok(plugin_manifest(config))
+}
+
+/// The Node.js copies a plugin can run on; `None` when it does not need one.
+pub async fn get_plugin_node_runtime(
+    runtime: &RuntimeContext,
+    plugin_id: String,
+) -> Result<Option<PluginNodeRuntime>, String> {
+    validate_plugin_id(&plugin_id)?;
+    super::node_runtime::plugin_node_runtime(runtime, &plugin_id).await
 }
 
 pub fn get_plugin_startup_errors() -> Vec<PluginLoadError> {
@@ -519,7 +552,7 @@ fn plugin_configuration(
     config: &AppConfig,
     plugin_id: &str,
 ) -> (
-    Option<String>,
+    InterpreterChoice,
     std::collections::HashMap<String, serde_json::Value>,
 ) {
     let plugin = config
@@ -527,7 +560,7 @@ fn plugin_configuration(
         .as_ref()
         .and_then(|plugins| plugins.get(plugin_id));
     (
-        plugin.and_then(|plugin| plugin.interpreter.clone()),
+        InterpreterChoice::of(plugin),
         plugin
             .map(|plugin| plugin.settings.clone())
             .unwrap_or_default(),
@@ -541,8 +574,17 @@ async fn load_plugin(
 ) -> Result<(), String> {
     let plugin_dir =
         crate::plugins::layout::resolve_driver(&runtime.paths.plugins_dir(), plugin_id)?;
-    let (interpreter_override, settings) = plugin_configuration(config, plugin_id);
-    crate::plugins::manager::load_plugin_from_dir(&plugin_dir, interpreter_override, settings).await
+    let (choice, settings) = plugin_configuration(config, plugin_id);
+    let install_guard = crate::plugins::install_cancellation::begin(plugin_id)?;
+    let interpreter = super::node_runtime::plugin_interpreter(
+        runtime,
+        plugin_id,
+        &plugin_dir,
+        choice,
+        install_guard.cancellation(),
+    )
+    .await?;
+    crate::plugins::manager::load_plugin_from_dir(&plugin_dir, interpreter, settings).await
 }
 
 fn plugin_manifest(config: ConfigManifest) -> PluginManifest {

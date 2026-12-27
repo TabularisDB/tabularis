@@ -353,6 +353,11 @@ export function defineTransportContractSuite(
                 }),
             ).resolves.toEqual(PLUGIN_MANIFEST);
             await expect(
+                harness.transport.call('get_plugin_node_runtime', {
+                    pluginId: 'postgres-driver',
+                }),
+            ).resolves.toBeNull();
+            await expect(
                 harness.transport.call('get_plugin_startup_errors', undefined),
             ).resolves.toEqual([]);
             await expect(
@@ -1321,6 +1326,10 @@ async function handleRequest(
         get_plugin_manifest: {
             request: {pluginId: 'postgres-driver'},
             response: PLUGIN_MANIFEST,
+        },
+        get_plugin_node_runtime: {
+            request: {pluginId: 'postgres-driver'},
+            response: null,
         },
         get_plugin_startup_errors: {request: null, response: []},
         cancel_plugin_install: {

@@ -200,6 +200,51 @@ pub async fn download_and_install_into(
     expected_version: Option<&str>,
     cancellation: &InstallCancellation,
 ) -> Result<(), String> {
+    download_and_stage(
+        plugins_dir,
+        plugin_id,
+        download_url,
+        expected_sha256,
+        expected_version,
+        cancellation,
+    )
+    .await?
+    .commit(cancellation)
+    .await
+}
+
+/// A downloaded and validated plugin that is not installed yet. The copy that
+/// is installed, if any, was not touched. Dropping this discards the download.
+pub struct StagedPlugin {
+    plugins_dir: PathBuf,
+    plugin_id: String,
+    tmp_dir: PathBuf,
+    final_dir: PathBuf,
+}
+
+impl StagedPlugin {
+    /// Folder with the unpacked plugin.
+    pub fn dir(&self) -> &Path {
+        &self.tmp_dir
+    }
+}
+
+impl Drop for StagedPlugin {
+    fn drop(&mut self) {
+        // Gone already when the plugin was committed.
+        fs::remove_dir_all(&self.tmp_dir).ok();
+    }
+}
+
+/// Downloads a plugin and checks it, ready for [`StagedPlugin::commit`].
+pub async fn download_and_stage(
+    plugins_dir: &Path,
+    plugin_id: &str,
+    download_url: &str,
+    expected_sha256: Option<&str>,
+    expected_version: Option<&str>,
+    cancellation: &InstallCancellation,
+) -> Result<StagedPlugin, String> {
     cancellation.check()?;
     let final_dir = super::layout::driver_destination(plugins_dir, plugin_id)?;
     let kind_dir = final_dir.parent().ok_or("Missing driver directory")?;
@@ -426,41 +471,52 @@ pub async fn download_and_install_into(
         return Err(e);
     }
 
-    // Cancellation remains safe until this commit point: the existing plugin
-    // is still registered and its files have not been touched.
-    if cancellation.is_cancelled() {
-        fs::remove_dir_all(&tmp_dir).ok();
-        return Err(INSTALL_CANCELLED_ERROR.to_string());
-    }
+    Ok(StagedPlugin {
+        plugins_dir: plugins_dir.to_path_buf(),
+        plugin_id: plugin_id.to_string(),
+        tmp_dir,
+        final_dir,
+    })
+}
 
-    // Updating an installed plugin must stop its process immediately before
-    // replacing files, otherwise the OS may keep them locked. Once this short
-    // commit phase starts, installation is completed atomically rather than
-    // leaving the existing plugin disabled.
-    let previous = super::layout::driver_candidates(plugins_dir)?
-        .into_iter()
-        .filter(|path| super::layout::driver_identity(path).as_deref() == Some(plugin_id))
-        .collect::<Vec<_>>();
-    if !previous.is_empty() || final_dir.exists() {
-        crate::drivers::registry::unregister_driver(plugin_id).await;
-        crate::drivers::registry::unregister_manifest(plugin_id).await;
-        sleep(Duration::from_millis(500)).await;
-    }
+impl StagedPlugin {
+    /// Puts the plugin in place of the installed copy.
+    pub async fn commit(self, cancellation: &InstallCancellation) -> Result<(), String> {
+        let plugin_id = self.plugin_id.as_str();
 
-    replace_plugin_dir(&tmp_dir, &final_dir, plugin_id)?;
+        // Cancellation remains safe until this commit point: the existing plugin
+        // is still registered and its files have not been touched.
+        cancellation.check()?;
 
-    // Retire flat/renamed copies only after the kind-scoped install succeeds.
-    for path in previous.into_iter().filter(|path| path != &final_dir) {
-        if let Err(error) = fs::remove_dir_all(&path) {
-            log::warn!(
-                "Installed driver but could not remove fallback {:?}: {}",
-                path,
-                error
-            );
+        // Updating an installed plugin must stop its process immediately before
+        // replacing files, otherwise the OS may keep them locked. Once this short
+        // commit phase starts, installation is completed atomically rather than
+        // leaving the existing plugin disabled.
+        let previous = super::layout::driver_candidates(&self.plugins_dir)?
+            .into_iter()
+            .filter(|path| super::layout::driver_identity(path).as_deref() == Some(plugin_id))
+            .collect::<Vec<_>>();
+        if !previous.is_empty() || self.final_dir.exists() {
+            crate::drivers::registry::unregister_driver(plugin_id).await;
+            crate::drivers::registry::unregister_manifest(plugin_id).await;
+            sleep(Duration::from_millis(500)).await;
         }
+
+        replace_plugin_dir(&self.tmp_dir, &self.final_dir, plugin_id)?;
+
+        // Retire flat/renamed copies only after the kind-scoped install succeeds.
+        for path in previous.into_iter().filter(|path| path != &self.final_dir) {
+            if let Err(error) = fs::remove_dir_all(&path) {
+                log::warn!(
+                    "Installed driver but could not remove fallback {:?}: {}",
+                    path,
+                    error
+                );
+            }
+        }
+        log::info!("Plugin '{}' installed successfully", plugin_id);
+        Ok(())
     }
-    log::info!("Plugin '{}' installed successfully", plugin_id);
-    Ok(())
 }
 
 /// Moves `new_dir` into `final_dir`. The installed copy is renamed aside rather
