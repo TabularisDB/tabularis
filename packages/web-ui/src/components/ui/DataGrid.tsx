@@ -10,6 +10,7 @@ import React, {
     useId,
 } from 'react';
 import {useTranslation} from 'react-i18next';
+import {useColumnDecorations} from '@/hooks/useColumnDecorations';
 import {isBooleanColumnType} from '@/utils/boolean';
 import {isOptimisticComparableValue} from '@/utils/gridConflicts';
 import {
@@ -269,6 +270,8 @@ export interface DataGridCommandTarget {
     focus: () => void;
     focusSortButton: (columnIndex: number, columnName: string) => boolean;
 }
+
+const EMPTY_COLUMN_METADATA: readonly TableColumn[] = [];
 
 interface DataGridProps {
     ref?: React.Ref<DataGridCommandTarget>;
@@ -932,6 +935,16 @@ export const DataGrid = React.memo(function DataGrid({
         if (!columnMetadata) return null;
         return new Map(columnMetadata.map((col) => [col.name, col.comment]));
     }, [columnMetadata]);
+
+    const columnHeaderDecorations = useColumnDecorations({
+        slot: 'data-grid.column-header.decoration',
+        connectionId,
+        driver: fkDriverId,
+        database,
+        schema: activeSchema,
+        tableName,
+        columns: columnMetadata ?? EMPTY_COLUMN_METADATA,
+    });
 
     // Create column length map for O(1) lookup during blob rendering decisions
     const columnLengthMap = useMemo(() => {
@@ -2463,7 +2476,11 @@ export const DataGrid = React.memo(function DataGrid({
                         const colType = columnTypeMap?.get(colName);
                         const colComment = columnCommentMap?.get(colName);
                         const colFk = fksByColumn.get(colName);
-                        const hasMetadataTooltip = Boolean(colType || colComment || colFk);
+                        const colDecoration = columnHeaderDecorations.get(colName);
+                        const colDecorationTooltip = colDecoration?.tooltip;
+                        const hasMetadataTooltip = Boolean(
+                            colType || colComment || colFk || colDecorationTooltip,
+                        );
                         const tooltipAlignment =
                             !transposed && index === visibleColIndices[visibleColIndices.length - 1]
                                 ? 'right-0'
@@ -2493,7 +2510,33 @@ export const DataGrid = React.memo(function DataGrid({
                                         : undefined
                                 }
                             >
-                                <span className="truncate">{colName}</span>
+                                {colDecoration?.secondaryText ? (
+                                    <span
+                                        className={
+                                            transposed
+                                                ? 'flex min-w-0 items-baseline gap-1.5'
+                                                : 'flex flex-col min-w-0 leading-tight'
+                                        }
+                                    >
+                                        <span className="truncate">{colName}</span>
+                                        <span
+                                            data-testid="column-header-decoration-secondary"
+                                            className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal text-muted"
+                                        >
+                                            {colDecoration.secondaryText}
+                                        </span>
+                                    </span>
+                                ) : (
+                                    <span className="truncate">{colName}</span>
+                                )}
+                                {colDecoration?.badge && (
+                                    <span
+                                        data-testid="column-header-decoration-badge"
+                                        className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal leading-none px-1.5 py-0.5 rounded bg-surface-secondary text-muted border border-default"
+                                    >
+                                        {colDecoration.badge}
+                                    </span>
+                                )}
                                 {colFk && (
                                     <Link2
                                         size={12}
@@ -2575,6 +2618,15 @@ export const DataGrid = React.memo(function DataGrid({
                                                 {colComment}
                                             </span>
                                         )}
+                                        {colDecorationTooltip &&
+                                            colDecorationTooltip !== colComment && (
+                                                <span
+                                                    data-testid="column-header-decoration-tooltip"
+                                                    className="mt-1 block whitespace-pre-wrap text-secondary"
+                                                >
+                                                    {colDecorationTooltip}
+                                                </span>
+                                            )}
                                     </span>
                                 )}
                             </div>
@@ -2591,6 +2643,7 @@ export const DataGrid = React.memo(function DataGrid({
             onSort,
             columnTypeMap,
             columnCommentMap,
+            columnHeaderDecorations,
             fksByColumn,
             fkDriverId,
             transposed,
