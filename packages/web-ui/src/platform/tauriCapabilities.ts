@@ -402,6 +402,28 @@ const selectedFileName = (reference: string): string => {
     return segments.at(-1) || reference;
 };
 
+/**
+ * Runs a native Tauri clipboard operation and falls back to the Web Clipboard
+ * API when the native plugin fails (for example, on Wayland sessions where
+ * the plugin cannot access the display server clipboard). Rethrows when no
+ * fallback is available or the fallback itself rejects.
+ */
+async function withClipboardFallback<T>(
+    primary: () => Promise<T>,
+    getFallback: () => (() => Promise<T>) | undefined,
+): Promise<T> {
+    try {
+        return await primary();
+    } catch (error) {
+        const fallback = getFallback();
+        if (!fallback) throw error;
+        return await fallback();
+    }
+}
+
+const getNavigatorClipboard = (): Clipboard | undefined =>
+    typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+
 export class TauriPlatformCapabilities implements PlatformCapabilities {
     readonly negotiation: PlatformCapabilityNegotiation;
     private readonly operations: TauriPlatformOperations;
@@ -526,17 +548,52 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
 
     async readClipboard(): Promise<string> {
         this.require('readClipboard');
-        return this.operations.readClipboardText();
+        return withClipboardFallback(
+            () => this.operations.readClipboardText(),
+            () => {
+                const clipboard = getNavigatorClipboard();
+                return typeof clipboard?.readText === 'function'
+                    ? () => clipboard.readText()
+                    : undefined;
+            },
+        );
     }
 
     async writeClipboard(text: string): Promise<void> {
         this.require('writeClipboard');
-        await this.operations.writeClipboardText(text);
+        await withClipboardFallback(
+            () => this.operations.writeClipboardText(text),
+            () => {
+                const clipboard = getNavigatorClipboard();
+                return typeof clipboard?.writeText === 'function'
+                    ? () => clipboard.writeText(text)
+                    : undefined;
+            },
+        );
     }
 
     async writeClipboardHtml(html: string, altText: string): Promise<void> {
         this.require('writeClipboard');
-        await this.operations.writeClipboardHtml(html, altText);
+        await withClipboardFallback(
+            () => this.operations.writeClipboardHtml(html, altText),
+            () => {
+                const clipboard = getNavigatorClipboard();
+                if (!clipboard) return undefined;
+                if (typeof ClipboardItem !== 'undefined' && typeof clipboard.write === 'function') {
+                    return () =>
+                        clipboard.write([
+                            new ClipboardItem({
+                                'text/html': new Blob([html], {type: 'text/html'}),
+                                'text/plain': new Blob([altText], {type: 'text/plain'}),
+                            }),
+                        ]);
+                }
+                if (typeof clipboard.writeText === 'function') {
+                    return () => clipboard.writeText(altText);
+                }
+                return undefined;
+            },
+        );
     }
 
     async downloadFile(request: DownloadFileRequest): Promise<boolean> {
