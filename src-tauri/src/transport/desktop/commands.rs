@@ -2849,6 +2849,7 @@ pub async fn get_alter_column_sql<R: Runtime>(
 ) -> Result<Vec<String>, String> {
     crate::application::database_objects::get_alter_column_sql(
         &app.state::<crate::runtime::RuntimeContext>(),
+        None,
         &connection_id,
         table,
         old_column,
