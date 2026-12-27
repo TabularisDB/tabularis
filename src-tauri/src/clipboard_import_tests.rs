@@ -269,13 +269,10 @@ fn existing_columns_match_import_headers_in_any_case() {
 fn string_literals_follow_the_resolved_literal_style() {
     let value = "O'Brien \\ a\nb";
     let style_of = |caps: &DriverCapabilities| SqlSyntax::resolve(caps).string_escape;
-    let mysql = crate::drivers::mysql::MysqlDriver::new();
     let sqlite = crate::drivers::sqlite::SqliteDriver::new();
-    // Built-in drivers keep the doubled quote, MySQL included.
     for caps in [
         DriverCapabilities::default(),
         sqlite.manifest().capabilities.clone(),
-        mysql.manifest().capabilities.clone(),
     ] {
         assert_eq!(
             escape_sql_string(value, style_of(&caps)),
@@ -298,6 +295,21 @@ fn string_literals_follow_the_resolved_literal_style() {
         ),
         "('it\\'s', NULL)"
     );
+}
+
+#[test]
+fn mysql_text_with_a_backslash_or_nul_is_sent_as_hex() {
+    let mysql = crate::drivers::mysql::MysqlDriver::new();
+    let style = SqlSyntax::resolve(&mysql.manifest().capabilities).string_escape;
+    for (value, literal) in [
+        ("C:\\", "_utf8mb4 X'433a5c'"),
+        ("a\0b", "_utf8mb4 X'610062'"),
+        ("\\'é", "_utf8mb4 X'5c27c3a9'"),
+        ("O'Brien\nb", "'O''Brien\nb'"),
+        ("", "''"),
+    ] {
+        assert_eq!(escape_sql_string(value, style), literal, "{value:?}");
+    }
 }
 
 #[test]

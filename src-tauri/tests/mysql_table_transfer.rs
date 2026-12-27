@@ -19,12 +19,15 @@ use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use tabularis_lib::application::database_transfers::DumpCancellationState;
+use tabularis_lib::application::database_transfers::{
+    dump_database, import_database, DumpCancellationState, DumpDestination, ImportSource,
+};
 use tabularis_lib::application::table_transfers::{
     export_table, import_table, IfTableExists, TableExportDestination, TableExportOptions,
     TableImportOptions, TableImportSource,
 };
 use tabularis_lib::drivers::mysql;
+use tabularis_lib::dump_commands::DumpOptions;
 use tabularis_lib::export::ExportCancellationState;
 use tabularis_lib::models::{
     ConnectionParams, ConnectionsFile, DatabaseSelection, SavedConnection,
@@ -510,4 +513,312 @@ async fn table_round_trips_into_another_database() {
         cleanup_errors.is_empty(),
         "fixture cleanup failed: {cleanup_errors:?}"
     );
+}
+
+/// Dumps `tables` of the source database into `path`.
+async fn dump(runtime: &RuntimeContext, path: &Path, tables: &[&str]) {
+    dump_database(
+        runtime,
+        &DumpCancellationState::default(),
+        None,
+        "mysql".to_string(),
+        DumpDestination::ServerPath(path.to_path_buf()),
+        DumpOptions {
+            format: None,
+            structure: true,
+            data: true,
+            tables: Some(tables.iter().map(|table| table.to_string()).collect()),
+        },
+        None,
+        None,
+    )
+    .await
+    .expect("dump");
+}
+
+/// "Run SQL File" with `path` on the `target` database.
+async fn restore(runtime: &RuntimeContext, path: &Path, target: &str) -> Result<(), String> {
+    import_database(
+        runtime,
+        &DumpCancellationState::default(),
+        None,
+        "mysql".to_string(),
+        ImportSource::ServerPath(path.to_path_buf()),
+        None,
+        Some(target.to_string()),
+        false,
+    )
+    .await
+}
+
+/// A database dump restores binary values, wide decimals and spatial values
+/// byte for byte, and writes rows too large for one statement in several.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_dump_restores_binary_values_exactly() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let source = format!("tabularis_dump_src_{suffix}");
+    let target = format!("tabularis_dump_dst_{suffix}");
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(source.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+
+    let outcome = AssertUnwindSafe(async {
+        for database in [&source, &target] {
+            execute(
+                &mut connection,
+                &format!("CREATE DATABASE {} CHARACTER SET utf8mb4", quoted(database)),
+            )
+            .await;
+        }
+        let src = quoted(&source);
+        execute(
+            &mut connection,
+            &format!(
+                "CREATE TABLE {src}.files (id binary(16) PRIMARY KEY, small blob, \
+                 large mediumblob, short varbinary(8), few bit(3), many bit(64), \
+                 fraction decimal(38,20), wide decimal(40,0), place point, meta json, \
+                 span time, note varchar(40))"
+            ),
+        )
+        .await;
+        execute(
+            &mut connection,
+            &format!(
+                "INSERT INTO {src}.files VALUES \
+                 (X'F47AC10B58CC4372A5670E02B2C3D479', X'00FF10FE', REPEAT(X'AB', 20000), \
+                  X'0001', b'101', \
+                  b'1111111111111111111111111111111111111111111111111111111111111111', \
+                  123456789012345678.12345678901234567890, \
+                  1234567890123456789012345678901234567890, \
+                  ST_GeomFromText('POINT(1 2)'), '{{\"a\": [1, \"x\"]}}', '-838:59:59', \
+                  'it''s plain'), \
+                 (X'00000000000000000000000000000001', '', '', '', b'0', b'0', 0, 0, NULL, \
+                  NULL, NULL, ''), \
+                 (X'00000000000000000000000000000002', NULL, NULL, NULL, NULL, NULL, NULL, \
+                  NULL, NULL, NULL, NULL, NULL)"
+            ),
+        )
+        .await;
+        // 40 MiB of values: far more than one statement may hold.
+        execute(
+            &mut connection,
+            &format!("CREATE TABLE {src}.bulk (id int PRIMARY KEY, data mediumblob)"),
+        )
+        .await;
+        for id in 0..40 {
+            execute(
+                &mut connection,
+                &format!("INSERT INTO {src}.bulk VALUES ({id}, REPEAT(X'CD', 1048576))"),
+            )
+            .await;
+        }
+
+        let path = temp.path().join("dump.sql");
+        dump(&runtime, &path, &["files", "bulk"]).await;
+        restore(&runtime, &path, &target).await.expect("restore");
+
+        for read in [
+            "SELECT HEX(id), HEX(small), CONCAT(LENGTH(large), ' ', MD5(large)), HEX(short), \
+             HEX(few), HEX(many), CAST(fraction AS CHAR), CAST(wide AS CHAR), HEX(place), \
+             CAST(meta AS CHAR), CAST(span AS CHAR), note FROM {db}.files ORDER BY id",
+            "SELECT CAST(id AS CHAR), CONCAT(LENGTH(data), ' ', MD5(data)) FROM {db}.bulk \
+             ORDER BY id",
+        ] {
+            let original =
+                text_rows(&mut connection, &read.replace("{db}", &quoted(&source))).await;
+            let restored =
+                text_rows(&mut connection, &read.replace("{db}", &quoted(&target))).await;
+            assert_eq!(restored, original);
+        }
+
+        // A zero date is written as it is, not turned into NULL.
+        execute(&mut connection, "SET SESSION sql_mode = ''").await;
+        execute(
+            &mut connection,
+            &format!("CREATE TABLE {src}.dates (d date)"),
+        )
+        .await;
+        execute(
+            &mut connection,
+            &format!("INSERT INTO {src}.dates VALUES ('0000-00-00')"),
+        )
+        .await;
+        let path = temp.path().join("dates.sql");
+        dump(&runtime, &path, &["dates"]).await;
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("('0000-00-00')"));
+        // MySQL's default mode rejects zero dates; MariaDB's takes them.
+        if let Err(error) = restore(&runtime, &path, &target).await {
+            assert!(error.contains("Incorrect date value"), "{error}");
+        }
+    })
+    .catch_unwind()
+    .await;
+
+    for database in [&source, &target] {
+        close_pool(&ConnectionParams {
+            database: DatabaseSelection::Single(database.clone()),
+            connection_id: Some("mysql".into()),
+            ..params.clone()
+        })
+        .await;
+        execute(
+            &mut connection,
+            &format!("DROP DATABASE IF EXISTS {}", quoted(database)),
+        )
+        .await;
+    }
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// A value whose `HEX()` is longer than `max_allowed_packet` is never written
+/// as NULL: MySQL still returns it, and the dump fails where MariaDB does not.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn database_dump_never_writes_a_large_value_as_null() {
+    assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
+    let host = required_env("_HOST");
+    let port: u16 = required_env("_PORT").parse().expect("valid MySQL port");
+    let username = required_env("_USER");
+    let password = required_env("_PASSWORD");
+    let options = MySqlConnectOptions::new()
+        .host(&host)
+        .port(port)
+        .username(&username)
+        .password(&password)
+        .ssl_mode(MySqlSslMode::Required);
+    let mut connection = MySqlConnection::connect_with(&options)
+        .await
+        .expect("cannot connect to the explicitly configured TLS test server");
+
+    tabularis_lib::drivers::registry::register_driver(mysql::MysqlDriver::new()).await;
+    let source = format!("tabularis_big_{}", uuid::Uuid::new_v4().simple());
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(source.clone()),
+        ssl_mode: Some("required".into()),
+        ..Default::default()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path(), &params);
+    let limit = text_rows(
+        &mut connection,
+        "SELECT CAST(@@global.max_allowed_packet AS CHAR)",
+    )
+    .await[0][0]
+        .clone()
+        .unwrap();
+
+    let version = text_rows(&mut connection, "SELECT VERSION()").await[0][0]
+        .clone()
+        .unwrap();
+    let mariadb = version.contains("MariaDB");
+
+    let outcome = AssertUnwindSafe(async {
+        execute(
+            &mut connection,
+            &format!("CREATE DATABASE {}", quoted(&source)),
+        )
+        .await;
+        // New connections, the dump's among them, get the small limit.
+        execute(&mut connection, "SET GLOBAL max_allowed_packet = 4194304").await;
+        let table = format!("{}.big", quoted(&source));
+        execute(
+            &mut connection,
+            &format!("CREATE TABLE {table} (v mediumblob)"),
+        )
+        .await;
+        execute(
+            &mut connection,
+            &format!("INSERT INTO {table} VALUES (REPEAT(X'AB', 3000000))"),
+        )
+        .await;
+
+        let path = temp.path().join("big.sql");
+        let result = dump_database(
+            &runtime,
+            &DumpCancellationState::default(),
+            None,
+            "mysql".to_string(),
+            DumpDestination::ServerPath(path.clone()),
+            DumpOptions {
+                format: None,
+                structure: true,
+                data: true,
+                tables: None,
+            },
+            None,
+            None,
+        )
+        .await;
+        match result {
+            Ok(_) => {
+                assert!(!mariadb, "MariaDB returns NULL for this HEX()");
+                let file = std::fs::read_to_string(&path).expect("read the dump");
+                assert!(
+                    file.contains(&"AB".repeat(3_000_000)),
+                    "the whole value is in the dump"
+                );
+            }
+            Err(error) => {
+                assert!(mariadb, "{error}");
+                assert!(error.contains("max_allowed_packet"), "{error}");
+                assert!(!path.exists(), "no partial dump is left");
+            }
+        }
+    })
+    .catch_unwind()
+    .await;
+
+    execute(
+        &mut connection,
+        &format!("SET GLOBAL max_allowed_packet = {limit}"),
+    )
+    .await;
+    close_pool(&ConnectionParams {
+        connection_id: Some("mysql".into()),
+        ..params.clone()
+    })
+    .await;
+    execute(
+        &mut connection,
+        &format!("DROP DATABASE IF EXISTS {}", quoted(&source)),
+    )
+    .await;
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
 }

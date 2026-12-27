@@ -428,6 +428,25 @@ describe('createBuiltInCommandItems', () => {
         expect(insertSemicolons).toHaveBeenCalledOnce();
     });
 
+    it('should list qualify and rename alias, with F2 on rename', async () => {
+        const renameAlias = vi.fn();
+        const scope = createScope({
+            getEditorCommands: () => ({
+                qualifyObjectNames: {label: 'Qualify object names', execute: vi.fn()},
+                renameAlias: {label: 'Rename alias', execute: renameAlias},
+            }),
+        });
+
+        const items = createBuiltInCommandItems(scope, labels, modals(), getShortcut);
+
+        expect(findItem(items, 'editor.qualify-object-names').keywords).toContain('qualify');
+        const rename = findItem(items, 'editor.rename-alias');
+        expect(rename.group).toBe('Editor');
+        expect(rename.shortcut).toBe(getShortcut('rename_alias'));
+        await rename.primaryAction.execute();
+        expect(renameAlias).toHaveBeenCalledOnce();
+    });
+
     it('should expose a word wrap toggle in the editor group', () => {
         const toggleWordWrap = vi.fn();
         const scope = createScope();
