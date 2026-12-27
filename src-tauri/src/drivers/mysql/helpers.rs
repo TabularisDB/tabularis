@@ -406,7 +406,7 @@ pub(super) fn mysql_alter_column_with_unknown_srid(
 }
 
 /// Whether the type of the column stays as it is.
-pub(super) fn mysql_column_type_unchanged(
+fn mysql_column_type_unchanged(
     old_column: &crate::models::ColumnDefinition,
     new_column: &crate::models::ColumnDefinition,
 ) -> bool {

@@ -43,10 +43,10 @@ use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_attributes_unchanged,
-    mysql_column_type_unchanged, mysql_column_types, mysql_default_sql, mysql_is_invisible,
-    mysql_on_update, mysql_reports_hex_binary_defaults, mysql_row_max_length, mysql_row_str,
-    mysql_row_str_opt, mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids,
-    mysql_spatial_srs_lookup, mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
+    mysql_column_types, mysql_default_sql, mysql_is_invisible, mysql_on_update,
+    mysql_reports_hex_binary_defaults, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
+    mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
     sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
 use row_identity::get_where_column_types;
@@ -3853,7 +3853,8 @@ impl DatabaseDriver for MysqlDriver {
             )
         });
         if rename.is_some()
-            && mysql_column_type_unchanged(&old_column, &new_column)
+            // Compared exactly: ENUM members differ by case.
+            && old_column.data_type == new_column.data_type
             && mysql_column_attributes_unchanged(&old_column, &new_column)
         {
             return Ok(rename.into_iter().collect());

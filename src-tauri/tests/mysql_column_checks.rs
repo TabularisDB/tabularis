@@ -169,6 +169,24 @@ async fn column_checks_survive_edits() {
         "{statements:?}"
     );
 
+    // ENUM members are values, so a change of their case is a change of type.
+    if mariadb {
+        connection
+            .execute(sqlx::raw_sql(&format!(
+                "CREATE TABLE `{schema}`.`members` (v ENUM('a') NULL CHECK (v <> ''))"
+            )))
+            .await
+            .unwrap();
+        edit(&params, "members", |column| {
+            column.name = "v2".into();
+            column.data_type = "enum('A')".into();
+        })
+        .await;
+        let columns = mysql::get_columns(&params, "members", None).await.unwrap();
+        let column = as_definition(columns.iter().find(|c| c.name == "v2").unwrap());
+        assert_eq!(column.data_type, "enum('A')");
+    }
+
     close_pool(&params).await;
     connection
         .execute(sqlx::raw_sql(&format!("DROP DATABASE `{schema}`")))
