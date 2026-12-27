@@ -1354,3 +1354,128 @@ fn a_row_that_would_pass_the_size_limit_starts_a_new_insert() {
     let dump = std::fs::read_to_string(&path).unwrap();
     assert_eq!(dump.matches("INSERT INTO").count(), 2);
 }
+
+async fn run_sqlite(params: &ConnectionParams, statements: &[&str]) {
+    let pool = get_sqlite_pool(params).await.unwrap();
+    for sql in statements {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+}
+
+async fn sqlite_text(params: &ConnectionParams, sql: &str) -> String {
+    let pool = get_sqlite_pool(params).await.unwrap();
+    sqlx::query(sql).fetch_one(&pool).await.unwrap().get(0)
+}
+
+/// Dumps `tables` (all of them if `None`) of `source` and restores the file
+/// into `target`.
+async fn restore_sqlite_dump(
+    directory: &Path,
+    source: &ConnectionParams,
+    tables: Option<Vec<String>>,
+    target: &ConnectionParams,
+) -> Result<(), String> {
+    let runtime = test_runtime(directory);
+    let path = directory.join("dump.sql");
+    let options = DumpOptions {
+        format: None,
+        structure: true,
+        data: true,
+        tables,
+    };
+    write_dump(
+        &runtime, None, "source", &path, source, "sqlite", None, &options,
+    )
+    .await?;
+    execute_import(
+        &runtime, None, &path, "dump.sql", "target", target, "sqlite", None, false,
+    )
+    .await
+}
+
+const SHOP: [&str; 4] = [
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)",
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, \
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE)",
+    "INSERT INTO users VALUES (1, 'Ada'), (2, 'Bob')",
+    "INSERT INTO orders VALUES (10, 1), (11, 2)",
+];
+const SHOP_ROWS: &str = "SELECT (SELECT group_concat(id || ':' || name) FROM users) || ' ' || \
+                         (SELECT group_concat(id || ':' || user_id) FROM orders)";
+
+#[tokio::test]
+async fn sqlite_dump_restores_a_table_that_sorts_before_the_one_it_references() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let target_dir = tempfile::tempdir().unwrap();
+    let source = sqlite_params(source_dir.path());
+    let target = sqlite_params(target_dir.path());
+    run_sqlite(&source, &SHOP).await;
+
+    // The second restore replaces the tables of the first.
+    for _ in 0..2 {
+        restore_sqlite_dump(source_dir.path(), &source, None, &target)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlite_text(&target, SHOP_ROWS).await,
+            "1:Ada,2:Bob 10:1,11:2"
+        );
+    }
+
+    // Later statements are checked again.
+    let pool = get_sqlite_pool(&target).await.unwrap();
+    let error = sqlx::query("INSERT INTO orders VALUES (12, 99)")
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
+}
+
+#[tokio::test]
+async fn sqlite_restore_over_the_same_database_keeps_rows_that_reference_a_table() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let params = sqlite_params(directory.path());
+    run_sqlite(&params, &SHOP).await;
+
+    for tables in [None, Some(vec!["users".to_string()])] {
+        restore_sqlite_dump(directory.path(), &params, tables, &params)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlite_text(&params, SHOP_ROWS).await,
+            "1:Ada,2:Bob 10:1,11:2"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sqlite_script_that_is_not_a_dump_keeps_foreign_key_actions() {
+    let _registry_guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let params = sqlite_params(directory.path());
+    let runtime = test_runtime(directory.path());
+    run_sqlite(&params, &SHOP).await;
+
+    let path = directory.path().join("script.sql");
+    fs::write(&path, "DELETE FROM users WHERE id = 1;\n").unwrap();
+    execute_import(
+        &runtime,
+        None,
+        &path,
+        "script.sql",
+        "target",
+        &params,
+        "sqlite",
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(sqlite_text(&params, SHOP_ROWS).await, "2:Bob 11:2");
+}
