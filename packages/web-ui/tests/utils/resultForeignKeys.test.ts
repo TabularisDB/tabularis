@@ -3,6 +3,7 @@ import type {ColumnSource} from '@/types/plugins';
 import type {ForeignKey} from '@/types/schema';
 import {followableSources, pickResultForeignKeys} from '@/utils/resultForeignKeys';
 import {getSourceTableKey} from '@/utils/columnEditability';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 const userFk: ForeignKey = {
     name: 'orders_user_fk',
@@ -106,6 +107,31 @@ describe('followableSources', () => {
         expect(mysql(`SELECT v.user_id, u.name ${join} # , orders v`)).toEqual([null, users]);
         const real = 'SELECT v.user_id, u.name FROM orders v JOIN users u ON u.id = v.user_id # x';
         expect(mysql(real)).toEqual([viewColumn, users]);
+    });
+
+    it("follows a statement that starts with a comment of the connection's dialect", () => {
+        const sql = "# it's a note\nSELECT o.user_id FROM orders o";
+        const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+        expect(followableSources(sql, [orders], 'shop', mysql)).toEqual([orders]);
+        const plugin = resolveSqlSyntax({sql_syntax: {hash_comments: true}});
+        expect(followableSources(sql, [orders], 'shop', plugin)).toEqual([orders]);
+        const postgres = resolveSqlSyntax({sql_dialect: 'postgres'});
+        expect(followableSources(sql, [orders], 'shop', postgres)).toBeUndefined();
+
+        const viewColumn = {...orders, table_alias: 'v'};
+        const commented = '# FROM orders v\nSELECT v.user_id FROM v_swap_d v';
+        expect(followableSources(commented, [viewColumn], 'shop', mysql)).toEqual([null]);
+        const subquery = '# note\nSELECT * FROM (SELECT user_id FROM orders o) x';
+        expect(followableSources(subquery, [orders], 'shop', mysql)).toBeUndefined();
+    });
+
+    it('drops a source without an alias that only a # comment lists', () => {
+        const noAlias = {...orders, table_alias: undefined};
+        const plugin = resolveSqlSyntax({sql_syntax: {hash_comments: true}});
+        const follow = (sql: string) => followableSources(sql, [noAlias], 'shop', plugin);
+        expect(follow('# FROM orders\nSELECT user_id FROM v_swap_d')).toEqual([null]);
+        expect(follow('SELECT user_id FROM v_swap_d # , orders')).toEqual([null]);
+        expect(follow('SELECT user_id FROM orders # note')).toEqual([noAlias]);
     });
 
     it('drops a source listed only by a comma outside the FROM list', () => {
