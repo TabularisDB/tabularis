@@ -580,21 +580,48 @@ enum ScanState {
 
 /// Walks SQL text one token start at a time and keeps the lexer state
 /// across calls, so it can be fed a file line by line.
-struct Scanner<'a> {
+pub(crate) struct Scanner<'a> {
     rules: &'a SqlScanRules,
     state: ScanState,
 }
 
 impl<'a> Scanner<'a> {
-    fn new(rules: &'a SqlScanRules) -> Self {
+    pub(crate) fn new(rules: &'a SqlScanRules) -> Self {
         Self {
             rules,
             state: ScanState::Code,
         }
     }
 
-    fn in_code(&self) -> bool {
+    pub(crate) fn in_code(&self) -> bool {
         self.state == ScanState::Code
+    }
+
+    fn in_comment(&self) -> bool {
+        self.state == ScanState::LineComment || self.in_block_comment()
+    }
+
+    pub(crate) fn in_block_comment(&self) -> bool {
+        matches!(self.state, ScanState::BlockComment(_))
+    }
+
+    /// Reads a whole line. Returns whether the last code character so far,
+    /// leaving out whitespace and comments, is a `;`. `ends` is the answer
+    /// for the lines before it, which a line without code doesn't change.
+    pub(crate) fn line_ends_statement(&mut self, line: &str, mut ends: bool) -> bool {
+        let mut at = 0;
+        while at < line.len() {
+            let was_in_comment = self.in_comment();
+            let (len, code) = self.step(line, at);
+            match code {
+                Some(ch) if ch.is_whitespace() => {}
+                Some(ch) => ends = ch == ';',
+                None if was_in_comment || self.in_comment() => {}
+                None => ends = false,
+            }
+            at += len;
+        }
+        ends
     }
 
     /// Reads from byte `at` of `text`. Returns how many bytes it read and,
