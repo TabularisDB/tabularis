@@ -13,7 +13,7 @@ use crate::table_transfer::TableTransferRequest;
 use flate2::read::MultiGzDecoder;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Connection as _, Row};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -26,6 +26,8 @@ use zip::ZipArchive;
 
 pub const DATABASE_IMPORT_PURPOSE: &str = "database-import";
 const SQL_MIME_TYPE: &str = "application/sql";
+/// First line of a database dump. The restore looks for it.
+const DUMP_HEADER: &str = "-- Tabularis Dump";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -684,7 +686,7 @@ async fn write_dump(
         .open(&pending)
         .map_err(|error| error.to_string())?;
     let mut writer = BufWriter::new(file);
-    writeln!(writer, "-- Tabularis Dump").map_err(|error| error.to_string())?;
+    writeln!(writer, "{DUMP_HEADER}").map_err(|error| error.to_string())?;
     let database_label = if session_id.is_some() {
         connection_id
     } else {
@@ -1246,7 +1248,21 @@ async fn execute_import(
         }
         "sqlite" => {
             let pool = get_sqlite_pool(params).await?;
-            let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+            let mut conn = pool.acquire().await.map_err(|error| error.to_string())?;
+            if stream.starts_with(DUMP_HEADER)? {
+                // A dump lists tables by name, so a row can come before the
+                // one it references, and dropping a table would delete the
+                // rows that reference it. Other scripts keep the checks:
+                // they may rely on ON DELETE CASCADE. SQLite ignores this
+                // setting inside a transaction, and an import that fails
+                // can't undo it, so the connection is closed afterwards.
+                conn.close_on_drop();
+                sqlx::query("PRAGMA foreign_keys = OFF")
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            let mut tx = conn.begin().await.map_err(|error| error.to_string())?;
             let mut executed = 0;
             while let Some(statement) = stream.next_statement()? {
                 sqlx::query(&statement)
@@ -1354,6 +1370,12 @@ impl<R: BufRead> SqlStatementStream<R> {
             line_buffer: Vec::new(),
             max_statement_bytes,
         }
+    }
+
+    /// Whether the unread script starts with `prefix`. Consumes nothing.
+    fn starts_with(&mut self, prefix: &str) -> Result<bool, String> {
+        let unread = self.reader.fill_buf().map_err(|error| error.to_string())?;
+        Ok(unread.starts_with(prefix.as_bytes()))
     }
 
     fn next_statement(&mut self) -> Result<Option<String>, String> {
