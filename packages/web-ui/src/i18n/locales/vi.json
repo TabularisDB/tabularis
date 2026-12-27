@@ -589,6 +589,9 @@
       "formatDescription": "Dùng khi lời gọi tool MCP không chỉ định output_format. JSON giữ tương thích; TOON có thể giảm số token sử dụng."
     },
     "safety": {
+      "accessTitle": "Quyền truy cập MCP",
+      "accessEnabled": "Bật quyền truy cập MCP",
+      "accessEnabledDesc": "Tắt để tạm dừng mọi ứng dụng khách MCP. Cấu hình ứng dụng khách, danh sách kết nối và quy tắc phê duyệt được giữ nguyên và áp dụng lại khi bạn bật lại. Đây không phải là chế độ phê duyệt, vốn chỉ quyết định khi nào Tabularis hỏi bạn trước, cũng không phải là mặc định bên dưới, vốn chỉ áp dụng cho kết nối không có quy tắc riêng. Các câu lệnh đã gửi đến cơ sở dữ liệu không bị hủy.",
       "connectionAccessTitle": "Quyền truy cập kết nối",
       "connectionAccessDefault": "Mặc định tắt mọi kết nối đối với MCP",
       "connectionAccessDefaultDesc": "Ẩn và chặn tất cả kết nối đã lưu khỏi các công cụ và tài nguyên MCP trừ khi được bật rõ ràng bên dưới.",

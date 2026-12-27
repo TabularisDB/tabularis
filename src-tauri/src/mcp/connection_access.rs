@@ -8,6 +8,33 @@ use super::protocol::{JsonRpcError, Resource};
 use super::tool_result;
 use serde_json::{json, Value};
 
+/// Refuses a request while the user has MCP access turned off. The answer is the
+/// same for every request, so it never tells whether a connection exists.
+pub(super) fn ensure_mcp_enabled(config: &AppConfig) -> Result<(), JsonRpcError> {
+    if config.mcp_enabled.unwrap_or(config::DEFAULT_MCP_ENABLED) {
+        return Ok(());
+    }
+    Err(JsonRpcError {
+        code: -32000,
+        message:
+            "MCP access is disabled in Tabularis. The user can enable it in MCP Server → Safety."
+                .to_string(),
+        data: None,
+    })
+}
+
+/// Reads the saved settings again and refuses the request while MCP access is
+/// off. Unreadable settings refuse it too.
+pub(super) fn load_enabled_config() -> Result<AppConfig, JsonRpcError> {
+    let config = config::load_trusted_config_from_disk().map_err(|message| JsonRpcError {
+        code: -32000,
+        message,
+        data: None,
+    })?;
+    ensure_mcp_enabled(&config)?;
+    Ok(config)
+}
+
 /// Returns references to saved connections currently enabled for MCP.
 pub(super) fn filter_enabled_connections<'a>(
     connections: &'a [SavedConnection],

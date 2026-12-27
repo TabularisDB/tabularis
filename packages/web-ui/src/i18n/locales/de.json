@@ -578,6 +578,9 @@
       "formatDescription": "Wird verwendet, wenn ein MCP-Tool-Aufruf output_format nicht angibt. JSON bewahrt die Kompatibilität; TOON kann den Token-Verbrauch reduzieren."
     },
     "safety": {
+      "accessTitle": "MCP-Zugriff",
+      "accessEnabled": "MCP-Zugriff aktivieren",
+      "accessEnabledDesc": "Ausschalten, um alle MCP-Clients zu pausieren. Client-Einrichtung, Verbindungslisten und Freigaberegeln bleiben erhalten und gelten beim Wiedereinschalten erneut. Dies ist weder der Freigabemodus, der nur bestimmt, wann Tabularis zuerst nachfragt, noch der Standard unten, der nur für Verbindungen ohne eigene Regel gilt. Bereits an eine Datenbank gesendete Anweisungen werden nicht abgebrochen.",
       "connectionAccessTitle": "Verbindungszugriff",
       "connectionAccessDefault": "Alle Verbindungen für MCP standardmäßig deaktivieren",
       "connectionAccessDefaultDesc": "Alle gespeicherten Verbindungen vor MCP-Tools und -Ressourcen verbergen und blockieren, sofern sie unten nicht ausdrücklich aktiviert sind.",
