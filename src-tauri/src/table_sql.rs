@@ -598,16 +598,17 @@ impl<'a> Scanner<'a> {
     }
 
     fn in_comment(&self) -> bool {
-        matches!(
-            self.state,
-            ScanState::LineComment | ScanState::BlockComment(_)
-        )
+        self.state == ScanState::LineComment || self.in_block_comment()
     }
 
-    /// Reads a whole line. Returns whether its last code character, leaving
-    /// out whitespace and comments, is a `;`.
-    pub(crate) fn line_ends_statement(&mut self, line: &str) -> bool {
-        let mut ends = false;
+    pub(crate) fn in_block_comment(&self) -> bool {
+        matches!(self.state, ScanState::BlockComment(_))
+    }
+
+    /// Reads a whole line. Returns whether the last code character so far,
+    /// leaving out whitespace and comments, is a `;`. `ends` is the answer
+    /// for the lines before it, which a line without code doesn't change.
+    pub(crate) fn line_ends_statement(&mut self, line: &str, mut ends: bool) -> bool {
         let mut at = 0;
         while at < line.len() {
             let was_in_comment = self.in_comment();

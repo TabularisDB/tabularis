@@ -546,6 +546,18 @@ fn comments_neither_open_a_value_nor_end_a_statement() {
 }
 
 #[test]
+fn a_block_comment_after_the_semicolon_stays_with_its_statement() {
+    let script = "SELECT 1; /* open;\n\ncomment */\nSELECT 2;\n";
+    for dialect in [SqlDialect::Mysql, SqlDialect::Sqlite, SqlDialect::Postgres] {
+        assert_eq!(
+            split_script(script, dialect),
+            ["SELECT 1; /* open;\n\ncomment */", "SELECT 2;"],
+            "{dialect:?}"
+        );
+    }
+}
+
+#[test]
 fn keeps_a_dollar_quoted_function_body_together() {
     let function = "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN\n\n  -- it's one\n  RETURN 1;\nEND;\n$$ LANGUAGE plpgsql;";
     assert_eq!(

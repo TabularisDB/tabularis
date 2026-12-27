@@ -1346,8 +1346,9 @@ fn scan_rules(drv: &dyn DatabaseDriver) -> SqlScanRules {
 }
 
 /// Reads a script one statement at a time. A statement ends on a line whose
-/// last code character is `;`; blank and `--` lines are skipped. Neither rule
-/// applies inside a quoted value or a block comment, whose lines are kept.
+/// last code character is `;`, or once a block comment opened after it closes;
+/// blank and `--` lines are skipped. Neither rule applies inside a quoted value
+/// or a block comment, whose lines are kept.
 struct SqlStatementStream<R: BufRead> {
     reader: R,
     rules: SqlScanRules,
@@ -1380,6 +1381,7 @@ impl<R: BufRead> SqlStatementStream<R> {
 
     fn next_statement(&mut self) -> Result<Option<String>, String> {
         let mut scanner = Scanner::new(&self.rules);
+        let mut ended = false;
         loop {
             self.line_buffer.clear();
             let remaining = self
@@ -1412,7 +1414,8 @@ impl<R: BufRead> SqlStatementStream<R> {
                 continue;
             }
             self.current_statement.push_str(line);
-            if scanner.line_ends_statement(line) {
+            ended = scanner.line_ends_statement(line, ended);
+            if ended && !scanner.in_block_comment() {
                 return Ok(Some(
                     std::mem::take(&mut self.current_statement)
                         .trim()
