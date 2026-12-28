@@ -801,6 +801,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Rechercher un réglage",
     "title": "Paramètres",
     "general": "Général",
     "snippets": {

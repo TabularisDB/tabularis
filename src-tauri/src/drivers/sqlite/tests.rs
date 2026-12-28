@@ -1568,3 +1568,34 @@ mod cancellable_query {
         assert!(refused.unwrap_err().contains("readonly"));
     }
 }
+
+#[tokio::test]
+async fn json_objects_and_arrays_are_saved_as_text() {
+    let (params, file) = setup_test_db().await;
+    let options = SqliteConnectOptions::new().filename(file.path());
+    let pool = SqlitePoolOptions::new()
+        .connect_with(options)
+        .await
+        .unwrap();
+    sqlx::query("CREATE TABLE docs (id INTEGER PRIMARY KEY, body JSON)")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let data = HashMap::from([
+        ("id".to_string(), serde_json::json!(1)),
+        ("body".to_string(), serde_json::json!({ "a": 1 })),
+    ]);
+    assert_eq!(insert_record(&params, "docs", data, 1024).await, Ok(1));
+    let read = "SELECT body FROM docs WHERE id = 1";
+    let stored: String = sqlx::query_scalar(read).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, r#"{"a":1}"#);
+
+    let pk = HashMap::from([("id".to_string(), serde_json::json!(1))]);
+    let value = serde_json::json!([1, "two"]);
+    let updated = update_record(&params, "docs", &pk, "body", value, 1024).await;
+    assert_eq!(updated, Ok(1));
+    let stored: String = sqlx::query_scalar(read).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, r#"[1,"two"]"#);
+    pool.close().await;
+}
