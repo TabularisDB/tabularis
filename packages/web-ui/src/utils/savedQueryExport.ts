@@ -12,21 +12,23 @@ function toCommentValue(value: string): string {
 function formatStatement(sql: string, options: DialectOptions): string {
     const source = sql.trimStart();
     const trimmed = source.trimEnd();
-    // MySQL recognizes `--` as a comment only when followed by whitespace.
+    // MySQL needs whitespace or a control character after `--`; scan before trimming.
     const comments = maskSqlComments(source, options);
     const lastLineComment = comments.lineCommentSpans.at(-1);
-    if (lastLineComment && lastLineComment.end >= trimmed.length) {
-        // A semicolon inside the comment is not a terminator; preserve the comment text.
-        return comments.text.trimEnd().endsWith(';') ? trimmed : `${trimmed}\n;`;
+    if (lastLineComment) {
+        if (lastLineComment.end >= trimmed.length) {
+            // A semicolon inside the comment is not a terminator.
+            return comments.text.trimEnd().endsWith(';') ? trimmed : `${trimmed}\n;`;
+        }
+
+        // If only terminators follow the comment, keep the first one in place.
+        // This preserves the comment's whitespace and any semicolons inside it.
+        const terminators = /^(\s*;)(?:\s*;)*$/.exec(trimmed.slice(lastLineComment.end));
+        if (terminators) return trimmed.slice(0, lastLineComment.end) + terminators[1];
     }
 
     const body = trimmed.replace(/(?:\s*;)+$/, '');
     if (!body) return ';';
-    // Stripping the terminator can expose a trailing line comment (e.g.
-    // `SELECT 1 -- note\n;`); keep the terminator on its own line then.
-    const bodyComments = maskSqlComments(body, options);
-    const bodyLastComment = bodyComments.lineCommentSpans.at(-1);
-    if (bodyLastComment && bodyLastComment.end >= body.length) return `${body}\n;`;
     // Preserve the existing layout for block comments.
     const lastLine = body.slice(body.lastIndexOf('\n') + 1);
     return lastLine.includes('/*') ? `${body}\n;` : `${body};`;

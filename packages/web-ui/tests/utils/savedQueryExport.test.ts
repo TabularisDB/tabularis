@@ -79,6 +79,11 @@ describe('savedQueryExport', () => {
             ['SELECT 1; -- ', 'SELECT 1; --'],
             ['SELECT 1--1', 'SELECT 1--1;'],
             ['SELECT 1 -- note\n;', 'SELECT 1 -- note\n;'],
+            ['SELECT 1 --\n;', 'SELECT 1 --\n;'],
+            ['SELECT 1 -- \n;', 'SELECT 1 -- \n;'],
+            ['SELECT 1 --\t\n;', 'SELECT 1 --\t\n;'],
+            ['SELECT 1 --\f\n;', 'SELECT 1 --\f\n;'],
+            ['SELECT 1 -- note;\r\n; ;', 'SELECT 1 -- note;\r\n;'],
             ['SELECT 1 --\f note', 'SELECT 1 --\f note\n;'],
         ])('preserves MySQL statement boundaries for %s', (sql, expected) => {
             const out = formatSavedQueriesAsSql(
