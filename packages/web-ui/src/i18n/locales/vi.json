@@ -792,6 +792,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Tìm trong cài đặt",
     "title": "Cài đặt",
     "general": "Chung",
     "snippets": {

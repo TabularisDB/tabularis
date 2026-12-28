@@ -7,6 +7,7 @@ import {RpcPort} from '../../web-ui/src/plugins/sandbox/rpc';
 import {hydratePluginSlotContext} from '../../web-ui/src/plugins/sandbox/slotContext';
 import {createProviderGuestApi} from '../../web-ui/src/plugins/sandbox/providerGuest';
 import {createGuestSettingsApi} from '../../web-ui/src/plugins/sandbox/guestHooks';
+import {API_VERSION} from '../../plugin-api/src/version';
 
 type PluginComponent = React.ComponentType<{context: Record<string, unknown>; pluginId: string}>;
 type GuestGlobal = Window & Record<string, unknown>;
@@ -308,7 +309,7 @@ Object.assign(guestWindow, {
     ReactJSXRuntime,
     __TABULARIS_EXPLAIN__: explainApi,
     __TABULARIS_API__: guestApi,
-    __TABULARIS_API_VERSION__: '0.4.3',
+    __TABULARIS_API_VERSION__: API_VERSION,
 });
 
 function loadExplainModule(): Promise<Record<string, unknown>[]> {

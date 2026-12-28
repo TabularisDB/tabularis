@@ -3,19 +3,19 @@ use super::file_transfers::{ClaimedUpload, FileTransferStore};
 use super::table_row_transfers;
 use super::table_transfers::{check_hex_reads, column_reads, export_select_unordered, render_row};
 use crate::commands::{register_abort_handle, unregister_abort_handle, AbortHandleMap};
-use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities};
+use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities, SqlDialect};
 use crate::drivers::sql_syntax::SqlSyntax;
 use crate::drivers::{mysql, sqlite};
 use crate::dump_utils::DumpDialect;
 use crate::models::{ConnectionParams, Pagination, TableColumn};
 use crate::pool_manager::{get_mysql_pool, get_sqlite_pool};
 use crate::runtime::RuntimeContext;
-use crate::table_sql::{Scanner, SqlScanRules};
+use crate::table_sql::{is_only_comments, Scanner, SqlScanRules};
 use crate::table_transfer::TableTransferRequest;
 use flate2::read::MultiGzDecoder;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{Connection as _, Row};
+use sqlx::{Connection as _, Executor as _, Row};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -1213,9 +1213,17 @@ async fn execute_import(
 
     match driver {
         "mysql" => {
-            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()));
+            let mut stream = statement_stream(reader, drv.as_ref());
             let pool = get_mysql_pool(params).await?;
-            let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+            let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
+            // A dump locks each table while it fills it, and a rollback keeps
+            // that lock. An import that stops there must not leave it in the
+            // pool, so the connection is closed afterwards.
+            connection.close_on_drop();
+            let mut tx = connection
+                .begin()
+                .await
+                .map_err(|error| error.to_string())?;
             for statement in [
                 "SET FOREIGN_KEY_CHECKS=0",
                 "SET UNIQUE_CHECKS=0",
@@ -1228,8 +1236,10 @@ async fn execute_import(
             }
             let mut executed = 0;
             while let Some(statement) = stream.next_statement()? {
-                sqlx::query(&statement)
-                    .execute(&mut *tx)
+                // Sent as text: MySQL refuses to prepare several statements
+                // that mysqldump writes, such as LOCK TABLES and CREATE TRIGGER.
+                (&mut *tx)
+                    .execute(sqlx::raw_sql(&statement))
                     .await
                     .map_err(|error| statement_error(executed, error, &statement))?;
                 executed += 1;
@@ -1249,7 +1259,7 @@ async fn execute_import(
             emit_import_complete(runtime, session_id, connection_id, executed);
         }
         "sqlite" => {
-            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()));
+            let mut stream = statement_stream(reader, drv.as_ref());
             let pool = get_sqlite_pool(params).await?;
             let mut conn = pool.acquire().await.map_err(|error| error.to_string())?;
             if stream.starts_with(DUMP_HEADER)? {
@@ -1280,7 +1290,7 @@ async fn execute_import(
         }
         _ => {
             let drv = crate::drivers::registry::get_connection_driver(params).await?;
-            let mut stream = SqlStatementStream::new(reader, scan_rules(drv.as_ref()));
+            let mut stream = statement_stream(reader, drv.as_ref());
             let is_postgres =
                 DumpDialect::from_capabilities(driver, &drv.manifest().capabilities).postgres;
             let fallback_schema = if is_postgres {
@@ -1361,15 +1371,50 @@ fn scan_rules(drv: &dyn DatabaseDriver) -> SqlScanRules {
     )
 }
 
+/// The statements of a script in `drv`'s SQL.
+fn statement_stream<R: BufRead>(reader: R, drv: &dyn DatabaseDriver) -> SqlStatementStream<R> {
+    let mut stream = SqlStatementStream::new(reader, scan_rules(drv));
+    stream.delimiter_command = drv.manifest().capabilities.sql_dialect == Some(SqlDialect::Mysql);
+    stream
+}
+
+/// The argument of the mysql client's `DELIMITER` command, if `line` is one.
+/// The client takes it with or without quotes.
+fn delimiter_argument(line: &str) -> Option<&str> {
+    let (command, argument) = line.trim().split_once(char::is_whitespace)?;
+    if !command.eq_ignore_ascii_case("DELIMITER") {
+        return None;
+    }
+    let argument = argument.trim_start();
+    let quoted = argument
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '\'' | '"' | '`'))
+        .and_then(|quote| argument[1..].split(quote).next());
+    quoted
+        .or_else(|| argument.split_whitespace().next())
+        .filter(|delimiter| !delimiter.is_empty())
+}
+
 /// Reads a script one statement at a time. A statement ends on a line whose
 /// last code character is `;`, or once a block comment opened after it closes;
 /// blank and `--` lines are skipped. Neither rule applies inside a quoted value
 /// or a block comment, whose lines are kept.
+///
+/// After a `DELIMITER` command, a statement ends at that delimiter instead and
+/// keeps all its lines, so the body of a trigger or routine arrives as written.
 struct SqlStatementStream<R: BufRead> {
     reader: R,
     rules: SqlScanRules,
     current_statement: String,
     line_buffer: Vec<u8>,
+    /// Whether the script may set its delimiter: `DELIMITER` is a command of
+    /// the mysql client that its dumps use, not something a server accepts.
+    delimiter_command: bool,
+    /// The delimiter the script has set, unless it is `;`.
+    delimiter: Option<String>,
+    /// What followed that delimiter on its line, still to be read.
+    pending: Vec<u8>,
     /// Bound on one statement, its lines and the comment lines between
     /// statements: a small compressed upload can decode to a single line of
     /// any length, which would otherwise be buffered whole.
@@ -1391,6 +1436,9 @@ impl<R: BufRead> SqlStatementStream<R> {
             rules,
             current_statement: String::new(),
             line_buffer: Vec::new(),
+            delimiter_command: false,
+            delimiter: None,
+            pending: Vec::new(),
             max_statement_bytes,
         }
     }
@@ -1409,10 +1457,15 @@ impl<R: BufRead> SqlStatementStream<R> {
             let remaining = self
                 .max_statement_bytes
                 .saturating_sub(self.current_statement.len() as u64);
-            let read = (&mut self.reader)
-                .take(remaining.saturating_add(1))
-                .read_until(b'\n', &mut self.line_buffer)
-                .map_err(|error| error.to_string())?;
+            let read = if self.pending.is_empty() {
+                (&mut self.reader)
+                    .take(remaining.saturating_add(1))
+                    .read_until(b'\n', &mut self.line_buffer)
+                    .map_err(|error| error.to_string())?
+            } else {
+                std::mem::swap(&mut self.line_buffer, &mut self.pending);
+                self.line_buffer.len()
+            };
             if read as u64 > remaining {
                 return Err(format!(
                     "A statement or line in the SQL file exceeds the {} byte import limit",
@@ -1432,8 +1485,36 @@ impl<R: BufRead> SqlStatementStream<R> {
             let line = std::str::from_utf8(&self.line_buffer)
                 .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
             let trimmed = line.trim();
-            if scanner.in_code() && (trimmed.starts_with("--") || trimmed.is_empty()) {
-                continue;
+            if scanner.in_code() {
+                if self.delimiter_command {
+                    if let Some(delimiter) = delimiter_argument(trimmed)
+                        .filter(|_| is_only_comments(&self.current_statement, &self.rules))
+                    {
+                        self.delimiter = (delimiter != ";").then(|| delimiter.to_string());
+                        self.current_statement.clear();
+                        continue;
+                    }
+                }
+                let in_body = self.delimiter.is_some() && !self.current_statement.is_empty();
+                if !in_body && (trimmed.starts_with("--") || trimmed.is_empty()) {
+                    continue;
+                }
+            }
+            if let Some(delimiter) = &self.delimiter {
+                let Some(end) = scanner.find_delimiter(line, delimiter) else {
+                    self.current_statement.push_str(line);
+                    continue;
+                };
+                self.current_statement.push_str(&line[..end]);
+                let rest = &line[end + delimiter.len()..];
+                if !rest.trim().is_empty() {
+                    self.pending.extend_from_slice(rest.as_bytes());
+                }
+                let statement = std::mem::take(&mut self.current_statement);
+                if statement.trim().is_empty() {
+                    continue;
+                }
+                return Ok(Some(statement.trim().to_string()));
             }
             self.current_statement.push_str(line);
             ended = scanner.line_ends_statement(line, ended);
