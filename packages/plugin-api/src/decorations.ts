@@ -27,9 +27,39 @@ export interface TableDecorationContext {
     };
 }
 
+export interface ColumnDecorationContext {
+    connectionId: string;
+    driver: string;
+    /**
+     * Schema name for schema-based drivers (e.g. PostgreSQL `"public"`), or the
+     * selected database name for flat multi-database drivers without schemas
+     * (e.g. MySQL `"shop"`).
+     */
+    schema: string | null;
+    /**
+     * Database name for nested multi-database trees (e.g. PostgreSQL multi-DB).
+     * `null` for single-database connections and flat multi-database drivers
+     * whose database name is carried in `schema`.
+     */
+    database: string | null;
+    tableName: string;
+    column: {
+        name: string;
+        data_type: string;
+        is_pk: boolean;
+        is_nullable: boolean;
+        comment?: string | null;
+    };
+}
+
 export type DecorationContextMap = {
     'explorer.table.decoration': TableDecorationContext;
+    'explorer.column.decoration': ColumnDecorationContext;
+    'data-grid.column-header.decoration': ColumnDecorationContext;
 };
+
+export type ColumnDecorationSlotName =
+    'explorer.column.decoration' | 'data-grid.column-header.decoration';
 
 export type DecorationSlotName = keyof DecorationContextMap;
 

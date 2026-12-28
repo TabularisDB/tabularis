@@ -795,6 +795,7 @@
     }
   },
   "settings": {
+    "searchSettings": "搜尋設定",
     "title": "設定",
     "general": "通用",
     "snippets": {

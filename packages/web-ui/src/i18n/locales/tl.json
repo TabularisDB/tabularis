@@ -801,6 +801,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Maghanap sa mga setting",
     "title": "Mga Setting",
     "general": "Pangkalahatan",
     "snippets": {
