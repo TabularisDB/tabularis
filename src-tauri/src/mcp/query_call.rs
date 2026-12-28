@@ -9,13 +9,16 @@ use super::{
 };
 use crate::ai_activity::{self, AiActivityEvent};
 use crate::ai_approval::{self, PendingApproval, PollOutcome};
+use crate::ai_undo::{self, NoUndo, Recovery, Server, UndoInfo};
+use crate::application::write_undo::{self, capture::WriteCall};
 use crate::config::{
     self, AppConfig, DEFAULT_AI_AUDIT_ENABLED, DEFAULT_AI_AUDIT_MAX_ENTRIES,
-    DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS, DEFAULT_MCP_PREFLIGHT_EXPLAIN,
+    DEFAULT_MCP_APPROVAL_TIMEOUT_SECONDS, DEFAULT_MCP_PREFLIGHT_EXPLAIN, DEFAULT_MCP_UNDO_CAPTURE,
 };
 use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities};
 use crate::heartbeat;
-use crate::models::ConnectionParams;
+use crate::models::{ConnectionParams, QueryResult};
+use crate::paths::get_app_config_dir;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -70,6 +73,8 @@ pub(super) struct PreparedQuery {
     /// Tracks whether a freshly loaded on-disk config adds read-only restrictions
     /// after a blocking approval wait. Never weakens the starting config.
     pub(super) reloaded_readonly: bool,
+    /// The user switched saving rows off while the approval was waiting.
+    undo_turned_off: bool,
 }
 
 impl PreparedQuery {
@@ -100,6 +105,39 @@ impl PreparedQuery {
             }
         })?;
         self.ensure_read()
+    }
+
+    /// Whether this is a write the activity log records, where it can be undone.
+    pub(super) fn is_logged_write(&self, config: &AppConfig) -> bool {
+        self.kind != "select" && config.ai_audit_enabled.unwrap_or(DEFAULT_AI_AUDIT_ENABLED)
+    }
+
+    /// Runs an approved write, and keeps what undoes it with the call's audit
+    /// data.
+    pub(super) async fn run_write(
+        &self,
+        max_rows: u32,
+        config: &AppConfig,
+        audit: &mut CallAudit,
+    ) -> Result<QueryResult, String> {
+        let written = write_undo::capture::execute(WriteCall {
+            driver: self.driver.as_ref(),
+            params: &self.db_params,
+            sql: &self.text,
+            kind: self.kind,
+            limit: Some(max_rows),
+            capture: config.mcp_undo_capture.unwrap_or(DEFAULT_MCP_UNDO_CAPTURE)
+                && !self.undo_turned_off,
+        })
+        .await?;
+        audit.undo = Some(written.undo.map(|captured| {
+            Box::new(Recovery::new(
+                self.conn.id.clone(),
+                Server::of(&self.conn.params, &self.db_params),
+                *captured,
+            ))
+        }));
+        Ok(written.result)
     }
 
     /// Whether the database itself has to refuse writes for this query.
@@ -200,6 +238,7 @@ pub(super) async fn prepare_query(
         approval,
         reads_only,
         reloaded_readonly: false,
+        undo_turned_off: false,
     };
     query.ensure_read()?;
     Ok(query)
@@ -302,19 +341,37 @@ pub(super) async fn approve_query(
                 audit.preview_sql = decision.preview_sql;
                 audit.preview_stale = decision.preview_stale;
                 if decision.decision == "approve" {
-                    // Re-verify policy from disk in case the connection was disabled
-                    // or flipped read-only while the approval prompt was waiting.
+                    let edited = decision
+                        .edited_query
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let Some(edited) = edited {
+                        // Re-classify and re-enforce read-only on the edited
+                        // query. Without this, an approver can flip a benign
+                        // SELECT into a DELETE/DROP (or a multi-statement
+                        // payload) and slip past the gate that runs against
+                        // the *original* query above.
+                        prepared.text = edited.to_string();
+                        prepared.kind = crate::application::read_only::classify_query(
+                            prepared.driver.as_ref(),
+                            &prepared.db_params,
+                            &prepared.text,
+                        )
+                        .await;
+                        audit.query = Some(prepared.text.clone());
+                        audit.query_kind = Some(prepared.kind.to_string());
+                    }
+
+                    // Re-verify policy from disk in case MCP access or the connection
+                    // was disabled, or flipped read-only, while the prompt was waiting.
+                    // This comes after classifying, which can wait for a plugin.
                     // Keep the original `config` as well so re-checking can only
                     // add restrictions and cannot drop in-memory settings.
                     let reloaded_config =
-                        config::load_trusted_config_from_disk().map_err(|message| {
+                        connection_access::load_enabled_config().inspect_err(|err| {
                             audit.status = "error".to_string();
-                            audit.error = Some(message.clone());
-                            JsonRpcError {
-                                code: -32000,
-                                message,
-                                data: None,
-                            }
+                            audit.error = Some(err.message.clone());
                         })?;
                     connection_access::ensure_connection_enabled(
                         &prepared.conn,
@@ -326,47 +383,23 @@ pub(super) async fn approve_query(
                         audit.error = Some(err.message.clone());
                         err
                     })?;
+                    prepared.undo_turned_off = !reloaded_config
+                        .mcp_undo_capture
+                        .unwrap_or(DEFAULT_MCP_UNDO_CAPTURE);
                     prepared.reloaded_readonly =
                         config::is_connection_readonly(&reloaded_config, &prepared.conn.id);
                     let is_readonly_after_approval =
                         config::is_connection_readonly(config, &prepared.conn.id)
                             || prepared.reloaded_readonly;
 
-                    if let Some(edited) = decision
-                        .edited_query
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        // Re-classify and re-enforce read-only on the edited
-                        // query. Without this, an approver can flip a benign
-                        // SELECT into a DELETE/DROP (or a multi-statement
-                        // payload) and slip past the gate that runs against
-                        // the *original* query above.
-                        prepared.text = edited.to_string();
-                        let new_kind = crate::application::read_only::classify_query(
-                            prepared.driver.as_ref(),
-                            &prepared.db_params,
-                            &prepared.text,
-                        )
-                        .await;
-                        prepared.kind = new_kind;
-                        audit.query = Some(prepared.text.clone());
-                        audit.query_kind = Some(new_kind.to_string());
-
-                        if is_readonly_after_approval && new_kind != "select" {
-                            audit.status = "blocked_readonly".to_string();
-                            let msg = "Edited query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
-                            audit.error = Some(msg.clone());
-                            return Err(JsonRpcError {
-                                code: -32000,
-                                message: msg,
-                                data: None,
-                            });
-                        }
-                    } else if is_readonly_after_approval && prepared.kind != "select" {
+                    if is_readonly_after_approval && prepared.kind != "select" {
                         audit.status = "blocked_readonly".to_string();
-                        let msg = "Query blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.".to_string();
+                        let subject = if edited.is_some() {
+                            "Edited query"
+                        } else {
+                            "Query"
+                        };
+                        let msg = format!("{subject} blocked by Tabularis read-only mode. Enable writes for this connection in Settings → MCP → Read-only mode.");
                         audit.error = Some(msg.clone());
                         return Err(JsonRpcError {
                             code: -32000,
@@ -457,8 +490,22 @@ impl ActivityLog {
         if !self.enabled || audit.unlogged {
             return;
         }
+        let id = ai_activity::new_uuid();
+        // The rows are saved before the entry that offers to undo the write.
+        let undo = audit.undo.as_ref().map(|undo| {
+            let saved = undo.as_ref().map_err(|reason| *reason).and_then(|rows| {
+                ai_undo::save_in(&get_app_config_dir(), &id, rows).map_err(|e| {
+                    eprintln!("[MCP] Failed to save undo data: {}", e);
+                    NoUndo::CaptureFailed
+                })
+            });
+            match saved {
+                Ok(()) => UndoInfo::available(),
+                Err(reason) => UndoInfo::unavailable(reason),
+            }
+        });
         let event = AiActivityEvent {
-            id: ai_activity::new_uuid(),
+            id,
             session_id: self.session_id.clone(),
             timestamp: ai_activity::now_iso8601(),
             tool: audit.tool.clone(),
@@ -475,9 +522,12 @@ impl ActivityLog {
             approval_id: audit.approval_id.clone(),
             preview_sql: audit.preview_sql.clone(),
             preview_stale: audit.preview_stale,
+            undo,
+            undo_of: None,
         };
         if let Err(e) = ai_activity::append_and_rotate(&event, self.max_entries) {
             eprintln!("[MCP] Failed to write audit log: {}", e);
+            ai_undo::remove_in(&get_app_config_dir(), &event.id);
         }
     }
 }

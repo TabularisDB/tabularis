@@ -639,6 +639,7 @@ pub async fn execute(
         } => json(
             get_alter_column_sql(
                 runtime,
+                session_id,
                 &connection_id,
                 table,
                 old_column,
@@ -1205,18 +1206,20 @@ pub async fn get_create_table_sql(
 
 async fn column_sql_builder_driver_and_params(
     runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
     connection_id: &str,
     database: Option<String>,
-    comment: Option<&str>,
+    needs_server: bool,
 ) -> Result<(Arc<dyn DatabaseDriver>, ConnectionParams), String> {
     let (driver, params) =
         sql_builder_driver_and_params(runtime, connection_id, database.clone()).await?;
-    // Only nonempty comments need mode-aware literals; ordinary previews stay offline.
-    if !comment.unwrap_or("").is_empty()
+    // Nonempty comments need mode-aware literals and an edited column may have a
+    // CHECK to restate; other previews stay offline.
+    if needs_server
         && driver.manifest().is_builtin
         && driver.manifest().capabilities.sql_dialect == Some(SqlDialect::Mysql)
     {
-        connected_driver_and_params(runtime, None, connection_id, database).await
+        connected_driver_and_params(runtime, session_id, connection_id, database).await
     } else {
         Ok((driver, params))
     }
@@ -1232,9 +1235,10 @@ pub async fn get_add_column_sql(
 ) -> Result<Vec<String>, String> {
     let (driver, params) = column_sql_builder_driver_and_params(
         runtime,
+        None,
         connection_id,
         database,
-        column.comment.as_deref(),
+        !column.comment.as_deref().unwrap_or("").is_empty(),
     )
     .await?;
     let statements = driver
@@ -1254,6 +1258,7 @@ pub async fn get_add_column_sql(
 
 pub async fn get_alter_column_sql(
     runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
     connection_id: &str,
     table: String,
     old_column: ColumnDefinition,
@@ -1261,13 +1266,9 @@ pub async fn get_alter_column_sql(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let (driver, params) = column_sql_builder_driver_and_params(
-        runtime,
-        connection_id,
-        database,
-        new_column.comment.as_deref(),
-    )
-    .await?;
+    let (driver, params) =
+        column_sql_builder_driver_and_params(runtime, session_id, connection_id, database, true)
+            .await?;
     let statements = driver
         .get_alter_column_sql_for_connection(
             &params,

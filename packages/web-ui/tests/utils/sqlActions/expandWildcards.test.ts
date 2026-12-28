@@ -3,9 +3,10 @@ import type {DriverCapabilities} from '@/types/plugins';
 import {
     expandWildcards,
     findWildcardEdits,
+    findTableWildcards,
     findWildcardTables,
-    wildcardTableKey,
 } from '@/utils/sqlActions/expandWildcards';
+import {tokenizeScript} from '@/utils/sqlActions/tokens';
 
 const COLUMNS = {
     users: ['id', 'email'],
@@ -362,6 +363,118 @@ describe('expandWildcards', () => {
         });
     });
 
+    describe('TOP', () => {
+        it('expands * after TOP n, TOP (n) PERCENT and WITH TIES (mssql)', () => {
+            const ctx = {tableColumns: COLUMNS};
+            expect(expandWildcards('SELECT TOP 5 * FROM users', ctx, 'mssql')).toBe(
+                'SELECT TOP 5 id, email FROM users',
+            );
+            expect(
+                expandWildcards('SELECT TOP (10) PERCENT WITH TIES * FROM users', ctx, 'mssql'),
+            ).toBe('SELECT TOP (10) PERCENT WITH TIES id, email FROM users');
+        });
+
+        it('reads top.* as the columns of a table or alias named top', () => {
+            expect(
+                expandWildcards('SELECT top.* FROM users top', {tableColumns: COLUMNS}, 'postgres'),
+            ).toBe('SELECT top.id, top.email FROM users top');
+        });
+    });
+
+    describe('same output as before the FROM parser was shared', () => {
+        const TABLES = {...COLUMNS, t: ['id', 'x']};
+
+        it.each([
+            [
+                'mssql',
+                'SELECT * FROM users u OPTION (RECOMPILE)',
+                'SELECT id, email FROM users u OPTION (RECOMPILE)',
+            ],
+            [
+                'mssql',
+                'SELECT * FROM users u JOIN orders o ON o.user_id = u.id OPTION (RECOMPILE)',
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u JOIN orders o ON o.user_id = u.id OPTION (RECOMPILE)',
+            ],
+            [
+                'generic',
+                'SELECT * FROM users u GLOBAL JOIN orders o ON o.user_id = u.id',
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u GLOBAL JOIN orders o ON o.user_id = u.id',
+            ],
+            [
+                'generic',
+                'SELECT * FROM users u ASOF JOIN orders o ON o.user_id = u.id',
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users u ASOF JOIN orders o ON o.user_id = u.id',
+            ],
+            [
+                'generic',
+                'SELECT * FROM users u LEFT SEMI JOIN orders o ON o.user_id = u.id',
+                'SELECT * FROM users u LEFT SEMI JOIN orders o ON o.user_id = u.id',
+            ],
+            [
+                'postgres',
+                'SELECT * FROM users u, unnest(u.tags) WITH ORDINALITY',
+                'SELECT * FROM users u, unnest(u.tags) WITH ORDINALITY',
+            ],
+            [
+                'postgres',
+                'SELECT u.* FROM users u, unnest(u.tags) WITH ORDINALITY AS a(v, n)',
+                'SELECT u.id, u.email FROM users u, unnest(u.tags) WITH ORDINALITY AS a(v, n)',
+            ],
+            [
+                'postgres',
+                'SELECT * FROM users u JOIN orders o JOIN t ON t.id = o.id ON o.user_id = u.id',
+                'SELECT u.id, u.email, o.id, o.user_id, o.total, t.id, t.x FROM users u JOIN orders o JOIN t ON t.id = o.id ON o.user_id = u.id',
+            ],
+            [
+                'postgres',
+                'SELECT DISTINCT ON (id) * FROM users',
+                'SELECT DISTINCT ON (id) * FROM users',
+            ],
+            [
+                'mysql',
+                'SELECT * FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
+                'SELECT * FROM users u USE INDEX FOR JOIN (PRIMARY) JOIN orders o ON o.user_id = u.id',
+            ],
+            [
+                'mysql',
+                'SELECT * FROM users u FORCE INDEX FOR ORDER BY (PRIMARY)',
+                'SELECT * FROM users u FORCE INDEX FOR ORDER BY (PRIMARY)',
+            ],
+            ['mssql', 'SELECT TOP 5 * FROM users', 'SELECT TOP 5 id, email FROM users'],
+        ])('%s: %s', (dialect, sql, expected) => {
+            expect(expandWildcards(sql, {tableColumns: TABLES}, dialect)).toBe(expected);
+        });
+
+        it('qualifies with the alias after a MySQL PARTITION list, not the table name', () => {
+            const sql = 'SELECT * FROM users PARTITION (p0) u JOIN orders o ON o.user_id = u.id';
+            expect(expandWildcards(sql, {tableColumns: TABLES}, 'mysql')).toBe(
+                'SELECT u.id, u.email, o.id, o.user_id, o.total FROM users PARTITION (p0) u JOIN orders o ON o.user_id = u.id',
+            );
+            expect(
+                expandWildcards(
+                    'SELECT u.* FROM users PARTITION (p0) u',
+                    {tableColumns: TABLES},
+                    'mysql',
+                ),
+            ).toBe('SELECT u.id, u.email FROM users PARTITION (p0) u');
+        });
+
+        it('keeps reading the FROM clause after a column called start, lock or connect', () => {
+            const sql =
+                'SELECT * FROM users u JOIN t ON t.lock = u.id JOIN orders o ON o.id = t.id';
+            expect(expandWildcards(sql, {tableColumns: TABLES}, 'postgres')).toBe(
+                'SELECT u.id, u.email, t.id, t.x, o.id, o.user_id, o.total FROM users u JOIN t ON t.lock = u.id JOIN orders o ON o.id = t.id',
+            );
+        });
+
+        it('reads IS [NOT] DISTINCT FROM in the select list as an operator, not the FROM clause', () => {
+            const sql = 'SELECT *, id IS NOT DISTINCT FROM user_id AS same FROM orders';
+            expect(expandWildcards(sql, {tableColumns: TABLES}, 'postgres')).toBe(
+                'SELECT id, user_id, total, id IS NOT DISTINCT FROM user_id AS same FROM orders',
+            );
+        });
+    });
+
     describe('findWildcardEdits', () => {
         it('returns edits only for items inside the range', () => {
             const sql = 'SELECT * FROM users;\nSELECT * FROM orders';
@@ -381,11 +494,16 @@ describe('expandWildcards', () => {
     describe('findWildcardTables', () => {
         it('lists the tables of selects with * items, without CTEs', () => {
             const sql =
-                'WITH recent AS (SELECT 1) SELECT * FROM users u JOIN sales.invoices i ON true JOIN recent r ON true;\nSELECT id FROM orders';
+                'WITH recent AS (SELECT 1) SELECT u.*, i.*, r.* FROM users u JOIN sales.invoices i ON true JOIN recent r ON true;\nSELECT id FROM orders';
             expect(findWildcardTables(sql, 'postgres')).toEqual([
                 {name: 'users'},
                 {name: 'invoices', schema: 'sales'},
             ]);
+        });
+
+        it('lists no table for a * that Expand leaves alone', () => {
+            const sql = 'SELECT * FROM users JOIN (SELECT 1 AS n) d ON true';
+            expect(findWildcardTables(sql, 'postgres')).toEqual([]);
         });
 
         it('limits the tables to the * items inside the range', () => {
@@ -401,8 +519,8 @@ describe('expandWildcards', () => {
             expect(findWildcardTables(sql, 'postgres')).toEqual([{name: 'orders'}]);
             const mixed = 'SELECT o.*, * FROM users u JOIN orders o ON true';
             expect(findWildcardTables(mixed, 'postgres')).toEqual([
-                {name: 'users'},
                 {name: 'orders'},
+                {name: 'users'},
             ]);
         });
 
@@ -428,10 +546,37 @@ describe('expandWildcards', () => {
         });
     });
 
-    describe('wildcardTableKey', () => {
-        it('prefixes the schema when there is one', () => {
-            expect(wildcardTableKey({name: 'users'})).toBe('users');
-            expect(wildcardTableKey({name: 'users', schema: 'public'})).toBe('public.users');
+    describe('findTableWildcards', () => {
+        const find = (sql: string, dialect = 'postgres') =>
+            findTableWildcards(sql, dialect, tokenizeScript(sql, dialect)).map(({start, end}) =>
+                sql.slice(start, end),
+            );
+
+        it('lists only the * items Expand SELECT * can rewrite', () => {
+            expect(find('SELECT *, u.* FROM users u JOIN (SELECT 1 AS n) d ON true')).toEqual([
+                'u.*',
+            ]);
+        });
+
+        it('leaves out items over CTEs, derived tables, script tables and EXISTS tests', () => {
+            expect(find('WITH c AS (SELECT 1) SELECT * FROM c')).toEqual([]);
+            expect(find('SELECT d.* FROM (SELECT 1 AS n) d')).toEqual([]);
+            expect(find('CREATE TABLE t (n INT);\nSELECT * FROM t')).toEqual([]);
+            expect(find('SELECT id FROM users WHERE NOT EXISTS (SELECT * FROM orders)')).toEqual(
+                [],
+            );
+        });
+
+        it('only reads the statements the filter accepts', () => {
+            const sql = 'INSERT INTO t SELECT * FROM users;\nSELECT * FROM orders';
+            const script = tokenizeScript(sql, 'postgres');
+            const ranges = findTableWildcards(
+                sql,
+                'postgres',
+                script,
+                (tokens) => tokens[0]?.upper === 'SELECT',
+            );
+            expect(ranges).toEqual([{start: sql.lastIndexOf('*'), end: sql.lastIndexOf('*') + 1}]);
         });
     });
 });

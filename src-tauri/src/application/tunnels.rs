@@ -957,6 +957,34 @@ pub fn resolve_connection_params(
     params: &ConnectionParams,
     session_id: Option<Uuid>,
 ) -> Result<ConnectionParams, String> {
+    resolve_connection_params_with_lease(runtime, params, session_id).map(without_lease)
+}
+
+/// Resolved params and the lease on the local Docker relay they point at,
+/// if they go through one.
+pub type LeasedParams = (ConnectionParams, Option<crate::docker_relay::RelayLease>);
+
+fn unleased(params: ConnectionParams) -> LeasedParams {
+    (params, None)
+}
+
+/// For a caller that dials the params only after it returns and so cannot
+/// hold the lease: a Docker relay they point at stays up for it.
+fn without_lease((params, lease): LeasedParams) -> ConnectionParams {
+    if let Some(lease) = lease {
+        lease.keep_until_shutdown();
+    }
+    params
+}
+
+/// [`resolve_connection_params`] for an operation that dials the result
+/// right away: while it holds the lease, disconnecting a saved connection
+/// that shares the relay does not stop it.
+pub fn resolve_connection_params_with_lease(
+    runtime: &RuntimeContext,
+    params: &ConnectionParams,
+    session_id: Option<Uuid>,
+) -> Result<LeasedParams, String> {
     let params = expand_connection_params(runtime, params)?;
     let askpass = scoped_askpass(runtime, &params, session_id)?;
     let events = runtime.events.clone();
@@ -968,7 +996,7 @@ pub fn resolve_expanded_connection_params(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
 ) -> Result<ConnectionParams, String> {
-    resolve_expanded_connection_params_with_hops(params, askpass_server, None)
+    resolve_expanded_connection_params_with_hops(params, askpass_server, None).map(without_lease)
 }
 
 type HopAskpassFactory<'a> = &'a (dyn Fn(&SshJumpHop) -> Result<Option<crate::askpass::AskpassServer>, String>
@@ -1016,14 +1044,15 @@ fn resolve_expanded_connection_params_with_hops(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
     hop_askpass: Option<HopAskpassFactory<'_>>,
-) -> Result<ConnectionParams, String> {
-    let mut resolved = resolve_connection_transport_with_hops(params, askpass_server, hop_askpass)?;
+) -> Result<LeasedParams, String> {
+    let (mut resolved, relay_lease) =
+        resolve_connection_transport_with_hops(params, askpass_server, hop_askpass)?;
     // Only file/folder drivers store a path in `database`; for network drivers
     // it is a schema name and must be passed through untouched.
     if crate::drivers::registry::is_local_path_driver(&resolved.driver) {
         resolved.database = crate::fs_path::sanitize_database_selection(&resolved.database);
     }
-    Ok(resolved)
+    Ok((resolved, relay_lease))
 }
 
 /// SSH, Kubernetes and AWS SSM each rewrite host/port to a local tunnel, so at
@@ -1053,7 +1082,7 @@ fn resolve_connection_transport(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
 ) -> Result<ConnectionParams, String> {
-    resolve_connection_transport_with_hops(params, askpass_server, None)
+    resolve_connection_transport_with_hops(params, askpass_server, None).map(|(params, _)| params)
 }
 
 /// Resolve the tunnel / proxy transport for a connection (K8s, SSM, SSH or a
@@ -1062,14 +1091,14 @@ fn resolve_connection_transport_with_hops(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
     hop_askpass: Option<HopAskpassFactory<'_>>,
-) -> Result<ConnectionParams, String> {
+) -> Result<LeasedParams, String> {
     ensure_single_tunnel(params)?;
     let params = without_socks5_proxy(params);
     let params = params.as_ref();
 
     // K8s results are already on localhost; do not re-proxy.
     if params.k8s_enabled.unwrap_or(false) {
-        return match k8s_ssh_mode(params)? {
+        let resolved = match k8s_ssh_mode(params)? {
             None => resolve_k8s_params(params),
             // The SSH tunnel's target is the port-forward on the SSH host.
             Some(K8sSshMode::Remote) => {
@@ -1085,12 +1114,13 @@ fn resolve_connection_transport_with_hops(
                 resolve_k8s_params_with(params, options)
             }
         };
+        return resolved.map(unleased);
     }
     if params.ssm_enabled.unwrap_or(false) {
-        return resolve_ssm_params(params);
+        return resolve_ssm_params(params).map(unleased);
     }
     if params.ssh_enabled.unwrap_or(false) {
-        return resolve_ssh_params_with_hops(params, askpass_server, hop_askpass);
+        return resolve_ssh_params_with_hops(params, askpass_server, hop_askpass).map(unleased);
     }
     if let Some(target) = docker_target(params) {
         return resolve_local_docker_params(params, &target);
@@ -1099,7 +1129,7 @@ fn resolve_connection_transport_with_hops(
     // A local Unix socket is a file on this machine: there is no host:port to
     // proxy, so the database-scope proxy does not apply.
     if params.local_unix_socket_path().is_some() {
-        return Ok(params.clone());
+        return Ok(unleased(params.clone()));
     }
 
     // Direct DB connection — apply database-scope proxy when configured.
@@ -1123,7 +1153,7 @@ fn resolve_connection_transport_with_hops(
             resolved.port = Some(fwd_port);
         }
     }
-    Ok(resolved)
+    Ok(unleased(resolved))
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -1155,15 +1185,14 @@ fn docker_target(params: &ConnectionParams) -> Option<crate::ssh_docker::DockerT
 fn resolve_local_docker_params(
     params: &ConnectionParams,
     target: &crate::ssh_docker::DockerTarget,
-) -> Result<ConnectionParams, String> {
+) -> Result<LeasedParams, String> {
     let mode = crate::docker_relay::RelayMode::parse(params.docker_relay.as_deref())?;
-    let local_port =
-        crate::docker_relay::ensure_relay(target, mode, params.connection_id.as_deref())?;
+    let lease = crate::docker_relay::ensure_relay(target, mode, params.connection_id.as_deref())?;
     let mut resolved = params.clone();
     resolved.host = Some("127.0.0.1".to_string());
-    resolved.port = Some(local_port);
+    resolved.port = Some(lease.port());
     resolved.unix_socket_path = None;
-    Ok(resolved)
+    Ok((resolved, Some(lease)))
 }
 
 /// How a Kubernetes connection uses the connection's SSH login.

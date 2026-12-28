@@ -292,6 +292,7 @@ enum AiRpcCommand {
     ListPendingApprovals,
     DecidePendingApproval,
     PreviewPendingApproval,
+    UndoWrite,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -678,6 +679,12 @@ struct AiApprovalDecisionRequest {
 struct AiApprovalPreviewRequest {
     approval_id: String,
     edited_query: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AiUndoWriteRequest {
+    event_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2874,6 +2881,7 @@ impl AiRpcCommand {
             "list_pending_approvals" => Self::ListPendingApprovals,
             "decide_pending_approval" => Self::DecidePendingApproval,
             "preview_pending_approval" => Self::PreviewPendingApproval,
+            "undo_ai_write" => Self::UndoWrite,
             _ => return None,
         })
     }
@@ -3402,6 +3410,12 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
             AiCommand::PreviewPendingApproval {
                 approval_id: request.approval_id,
                 edited_query: request.edited_query,
+            }
+        }
+        AiRpcCommand::UndoWrite => {
+            let request: AiUndoWriteRequest = decode_payload(body)?;
+            AiCommand::UndoWrite {
+                event_id: request.event_id,
             }
         }
     })
@@ -5318,7 +5332,8 @@ fn default_deadline(command: RpcCommand) -> Duration {
             | AiRpcCommand::AnalyzeCrashReport
             | AiRpcCommand::GenerateCellName
             | AiRpcCommand::GenerateTabRename
-            | AiRpcCommand::SuggestTableName,
+            | AiRpcCommand::SuggestTableName
+            | AiRpcCommand::UndoWrite,
         ) => AI_REPLY_DEADLINE,
         _ => DEFAULT_DEADLINE,
     }

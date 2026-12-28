@@ -16,6 +16,8 @@ const labels = {
     clearBookmarks: 'Clear Bookmarks',
     expandWildcards: 'Expand SELECT *',
     insertSemicolons: 'Insert missing semicolons',
+    qualifyObjectNames: 'Qualify object names',
+    renameAlias: 'Rename alias',
 };
 
 const actions = () => ({
@@ -32,6 +34,8 @@ const actions = () => ({
     clearBookmarks: vi.fn(),
     expandWildcards: vi.fn(),
     insertSemicolons: vi.fn(),
+    qualifyObjectNames: vi.fn(),
+    renameAlias: vi.fn(),
 });
 
 describe('createActiveEditorCommands', () => {
@@ -168,8 +172,11 @@ describe('createActiveEditorCommands', () => {
             'closeTab',
             'expandWildcards',
             'insertSemicolons',
+            'qualifyObjectNames',
+            'renameAlias',
         ]);
         expect(create({}).expandWildcards?.label).toBe('Expand SELECT *');
+        expect(create({}).renameAlias?.label).toBe('Rename alias');
         expect(Object.keys(create({hasSqlActions: false}))).toEqual(['closeTab']);
         expect(Object.keys(create({isReadOnly: true}))).toEqual(['closeTab']);
         expect(Object.keys(create({hasRunnableQuery: false}))).toEqual(['closeTab']);

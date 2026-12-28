@@ -3959,6 +3959,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 clearBookmarks: t('editor.bookmarks.clear'),
                 expandWildcards: t('editor.expandWildcards'),
                 insertSemicolons: t('editor.insertSemicolons'),
+                qualifyObjectNames: t('editor.qualifyObjectNames'),
+                renameAlias: t('editor.renameAlias'),
             },
             actions: {
                 run: handleRunButton,
@@ -3979,6 +3981,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.expandWildcards),
                 insertSemicolons: () =>
                     runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.insertSemicolons),
+                qualifyObjectNames: () =>
+                    runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.qualifyObjectNames),
+                renameAlias: () => runSqlEditorAction(editor, SQL_EDITOR_ACTIONS.renameAlias),
             },
         });
     }, [
@@ -7747,17 +7752,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     editor.getAction('tabularis.formatSql')?.run();
                                 }
                             }}
-                            onExpandWildcards={() =>
-                                runSqlEditorAction(
-                                    editorsRef.current[activeTab.id],
-                                    SQL_EDITOR_ACTIONS.expandWildcards,
-                                )
-                            }
-                            onInsertSemicolons={() =>
-                                runSqlEditorAction(
-                                    editorsRef.current[activeTab.id],
-                                    SQL_EDITOR_ACTIONS.insertSemicolons,
-                                )
+                            onSqlAction={(actionId) =>
+                                runSqlEditorAction(editorsRef.current[activeTab.id], actionId)
                             }
                         />
                     )}
@@ -8186,6 +8182,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 bookmarks={tab.type === 'console'}
                                 cursorStatus
                                 diagnostics={isActive ? sqlDiagnostics : undefined}
+                                smells={isActive}
                                 formatMetadata={isActive ? sqlFormatMetadata : undefined}
                                 inlineCompletion={isActive ? inlineCompletion : undefined}
                                 onChange={(val) => {

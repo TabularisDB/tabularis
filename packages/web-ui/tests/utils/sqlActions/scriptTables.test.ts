@@ -4,9 +4,8 @@ import {
     findCreatedTable,
     findCteNames,
 } from '@/utils/sqlActions/scriptTables';
-import {tokenizeSql} from '@/utils/sqlActions/tokens';
+import {tokenizeScript, tokenizeSql} from '@/utils/sqlActions/tokens';
 import {buildProtectedSpans, effectiveIdentifierQuoteRules} from '@/utils/sqlFormatStyles';
-import {splitStatements} from '@/utils/sqlSplitter';
 
 function tokenize(sql: string, dialect: string) {
     const rules = effectiveIdentifierQuoteRules(dialect);
@@ -17,12 +16,7 @@ function tokenize(sql: string, dialect: string) {
 }
 
 function checker(sql: string, dialect: string, inherited?: string[]) {
-    const rules = effectiveIdentifierQuoteRules(dialect);
-    const spans = buildProtectedSpans(sql, dialect, rules);
-    const statements = splitStatements(sql, dialect).map(({range}) => ({
-        range,
-        tokens: tokenizeSql(sql, range.start, range.end, spans, rules),
-    }));
+    const {statements, rules} = tokenizeScript(sql, dialect);
     return createLocalTableChecker(statements, rules, inherited);
 }
 
@@ -76,6 +70,16 @@ describe('scriptTables', () => {
             expect(isLocal({name: 'c'}, last)).toBe(false);
             expect(isLocal({name: 'T'}, last)).toBe(true);
             expect(isLocal({name: 't'}, 0)).toBe(false);
+        });
+
+        it('finds the statement of an offset among many', () => {
+            const parts = Array.from({length: 50}, (_, i) => `WITH c${i} AS (SELECT 1) SELECT 1`);
+            const sql = parts.join(';\n');
+            const isLocal = checker(sql, 'postgres');
+            const at = sql.indexOf('WITH c37');
+            expect(isLocal({name: 'c37'}, at + 5)).toBe(true);
+            expect(isLocal({name: 'c36'}, at + 5)).toBe(false);
+            expect(isLocal({name: 'c49'}, sql.length - 1)).toBe(true);
         });
 
         it('treats inherited CTE names as local everywhere', () => {

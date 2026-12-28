@@ -354,7 +354,7 @@ async fn database_scope_is_enforced_before_driver_access() {
                 "mysql",
                 DatabaseSelection::Multiple(vec!["sandbox".to_string(), "analytics".to_string()]),
             ),
-            ("saved-empty", "mysql", DatabaseSelection::default()),
+            ("saved-all", "mysql", DatabaseSelection::default()),
         ] {
             connections.push(json!({
                 "id": id,
@@ -363,6 +363,7 @@ async fn database_scope_is_enforced_before_driver_access() {
                     driver: driver.to_string(),
                     host: Some("127.0.0.1".to_string()),
                     port: Some(9),
+                    connect_timeout_secs: Some(1),
                     database,
                     ..Default::default()
                 }
@@ -425,7 +426,6 @@ async fn database_scope_is_enforced_before_driver_access() {
                 ("saved-file", "~/private.sqlite"),
                 ("saved-single", "production"),
                 ("saved-multiple", "production"),
-                ("saved-empty", "production"),
             ] {
                 let args = json!({
                     "connection_id": connection_id,
@@ -441,6 +441,21 @@ async fn database_scope_is_enforced_before_driver_access() {
                 assert_eq!(error.code, -32602, "{tool}: {error:?}");
                 assert_eq!(audit.database.as_deref(), Some(database));
             }
+
+            let args = json!({
+                "connection_id": "saved-all",
+                "database": "production",
+                "table_name": "visible",
+                "query": "SELECT value FROM visible",
+            });
+            let mut audit = CallAudit::for_tool(tool);
+            let error = dispatch_tool(tool, args.as_object(), &config, "scope-test", &mut audit)
+                .await
+                .expect_err("the test server is unreachable");
+            assert_eq!(
+                error.code, -32000,
+                "All databases must reach the driver: {tool}: {error:?}"
+            );
 
             let args = json!({
                 "connection_id": "saved-file",

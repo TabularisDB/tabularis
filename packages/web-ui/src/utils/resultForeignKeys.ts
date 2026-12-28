@@ -1,13 +1,9 @@
 import type {ColumnSource} from '@/types/plugins';
 import type {ForeignKey} from '@/types/schema';
-import {
-    countTableReferences,
-    getSourceTableKey,
-    listsTableAs,
-    stripSqlNoise,
-} from './columnEditability';
+import {getSourceTableKey, listsTableAs, stripSqlNoise} from './columnEditability';
 import {pickPrimaryForeignKeyByColumn} from './foreignKeys';
-import type {DialectInput} from './sqlSplitter';
+import {optionsFor, type DialectInput} from './sqlSplitter';
+import {maskSqlComments} from './sqlSplitter/comments';
 
 /**
  * The column sources a plain SELECT can follow, with null for a source whose
@@ -23,16 +19,18 @@ export function followableSources(
     defaultSchema?: string | null,
     dialect?: DialectInput,
 ): (ColumnSource | null)[] | undefined {
-    if (!sources || !isPlainSelect(sql)) return undefined;
+    if (!sources || !isPlainSelect(sql, dialect)) return undefined;
     return sources.map((source) =>
         source && isListedSource(sql, source, defaultSchema, dialect) ? source : null,
     );
 }
 
 /** One SELECT with no set operation, checked on the raw text so no comment hides one. */
-function isPlainSelect(sql: string): boolean {
+function isPlainSelect(sql: string, dialect: DialectInput): boolean {
+    // The dialect's own comments, such as MySQL `#`, can come before SELECT.
+    const code = stripSqlNoise(maskSqlComments(sql, optionsFor(dialect)).text);
     return (
-        /^[\s(]*SELECT\b/i.test(stripSqlNoise(sql)) &&
+        /^[\s(]*SELECT\b/i.test(code) &&
         (sql.match(/\bSELECT\b/gi) ?? []).length === 1 &&
         !/\b(?:UNION|INTERSECT|EXCEPT|TABLE)\b/i.test(sql)
     );
@@ -45,9 +43,7 @@ function isListedSource(
     dialect: DialectInput,
 ): boolean {
     const {table, table_alias: alias, schema} = source;
-    return alias
-        ? listsTableAs(sql, {table, alias, schema}, defaultSchema, dialect)
-        : countTableReferences(sql, table) > 0;
+    return listsTableAs(sql, {table, alias, schema}, defaultSchema, dialect);
 }
 
 /**

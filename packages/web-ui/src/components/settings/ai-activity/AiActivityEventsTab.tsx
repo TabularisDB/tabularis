@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {
     ArrowDown,
@@ -11,6 +11,7 @@ import {
     RefreshCw,
     Search,
     Trash2,
+    Undo2,
 } from 'lucide-react';
 import {
     clearAiActivity,
@@ -33,6 +34,7 @@ import {useSettings} from '@/hooks/useSettings';
 import {StatusBadge} from './StatusBadge';
 import {QueryKindBadge} from './QueryKindBadge';
 import {EventDetailModal} from './EventDetailModal';
+import {UndoWriteModal} from './UndoWriteModal';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {VisualExplainModal} from '@/components/modals/VisualExplainModal';
 import {Select} from '@/components/ui/Select';
@@ -55,7 +57,17 @@ export function AiActivityEventsTab() {
     const [filter, setFilter] = useState<AiEventFilter>({});
     const [detail, setDetail] = useState<AiActivityEvent | null>(null);
     const [explainTarget, setExplainTarget] = useState<ExplainTarget | null>(null);
+    const [undoTarget, setUndoTarget] = useState<AiActivityEvent | null>(null);
+    const [undoneCount, setUndoneCount] = useState(0);
+    const tabRef = useRef<HTMLDivElement>(null);
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+
+    // The dialog gives focus back to the undo button, which goes away once the
+    // events are read again.
+    useEffect(() => {
+        if (undoneCount > 0) tabRef.current?.focus();
+    }, [undoneCount]);
+
     const {events, loading, refetch} = useAiActivityEvents(filter);
 
     const stats = useMemo(() => {
@@ -115,7 +127,11 @@ export function AiActivityEventsTab() {
     };
 
     return (
-        <div className="space-y-4 min-w-0">
+        <div
+            ref={tabRef}
+            tabIndex={-1}
+            className="space-y-4 min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        >
             <FiltersBar
                 filter={filter}
                 onFilterChange={setFilter}
@@ -151,9 +167,32 @@ export function AiActivityEventsTab() {
                     showAlert(t('aiActivity.copied'), {kind: 'info'});
                 }}
                 onOpenInVisualExplain={handleOpenInVisualExplain}
+                onUndo={setUndoTarget}
             />
 
-            {detail && <EventDetailModal event={detail} onClose={() => setDetail(null)} />}
+            {detail && (
+                <EventDetailModal
+                    event={detail}
+                    onClose={() => setDetail(null)}
+                    onUndo={() => {
+                        setDetail(null);
+                        setUndoTarget(detail);
+                    }}
+                />
+            )}
+
+            {undoTarget && (
+                <UndoWriteModal
+                    event={undoTarget}
+                    onClose={() => setUndoTarget(null)}
+                    onUndone={(rows) => {
+                        setUndoTarget(null);
+                        setUndoneCount((count) => count + 1);
+                        showAlert(t('aiActivity.undo.done', {rows}), {kind: 'info'});
+                    }}
+                    onSettled={refetch}
+                />
+            )}
 
             <ConfirmModal
                 isOpen={clearConfirmOpen}
@@ -214,6 +253,7 @@ function FiltersBar({
         'fetch_result_page',
         'close_result',
         'open_in_editor',
+        'undo_write',
     ];
     const statusOptions = [
         '',
@@ -327,6 +367,7 @@ interface EventsTableProps {
     onView: (event: AiActivityEvent) => void;
     onCopyQuery: (query: string) => void;
     onOpenInVisualExplain: (event: AiActivityEvent) => void;
+    onUndo: (event: AiActivityEvent) => void;
 }
 
 function EventsTable({
@@ -335,6 +376,7 @@ function EventsTable({
     onView,
     onCopyQuery,
     onOpenInVisualExplain,
+    onUndo,
 }: EventsTableProps) {
     const {t} = useTranslation();
     const {settings} = useSettings();
@@ -417,7 +459,7 @@ function EventsTable({
                                 onToggle={toggleSort}
                                 className="w-[9.5rem]"
                             />
-                            <th className="w-[5.25rem] px-3 py-2 text-right font-medium">
+                            <th className="w-[6.75rem] px-3 py-2 text-right font-medium">
                                 {t('aiActivity.col.actions')}
                             </th>
                         </tr>
@@ -481,6 +523,17 @@ function EventsTable({
                                                     <GitGraph size={12} />
                                                 </button>
                                             )}
+                                        {ev.undo?.available && (
+                                            <button
+                                                type="button"
+                                                onClick={() => onUndo(ev)}
+                                                className="rounded p-1 text-muted hover:bg-accent-warning/10 hover:text-accent-warning focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                title={t('aiActivity.undo.action')}
+                                                aria-label={t('aiActivity.undo.action')}
+                                            >
+                                                <Undo2 size={12} aria-hidden="true" />
+                                            </button>
+                                        )}
                                     </div>
                                 </td>
                             </tr>

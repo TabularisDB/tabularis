@@ -1,5 +1,19 @@
-import type {NonCodeSpan, QuoteRule} from '@/utils/sqlSplitter';
-import {isCommentSpan, unquoteQuotedIdentifier} from '@/utils/sqlFormatStyles';
+import {
+    splitStatements,
+    type DialectInput,
+    type NonCodeSpan,
+    type QuoteRule,
+} from '@/utils/sqlSplitter';
+import {
+    buildProtectedSpans,
+    effectiveIdentifierQuoteRules,
+    isCommentSpan,
+    normalizeScanDialect,
+    unquoteQuotedIdentifier,
+    type SqlFormatContext,
+} from '@/utils/sqlFormatStyles';
+import type {SqlSyntax} from '@/utils/sqlSyntax';
+import type {TextRange} from './textEdits';
 
 export interface SqlToken {
     kind: 'word' | 'ident' | 'literal' | 'symbol';
@@ -84,6 +98,34 @@ export function tokenizeSql(
     return tokens;
 }
 
+/** One statement of a script and its tokens. */
+export interface TokenizedStatement {
+    range: TextRange;
+    tokens: SqlToken[];
+}
+
+/** A script split into statements and tokenized once, with the quote rules used. */
+export interface TokenizedScript {
+    rules: QuoteRule[];
+    statements: TokenizedStatement[];
+}
+
+/** Splits `sql` into statements and tokenizes each one. */
+export function tokenizeScript(
+    sql: string,
+    dialect?: DialectInput | SqlSyntax,
+    capabilities?: SqlFormatContext['capabilities'],
+): TokenizedScript {
+    const normDialect = normalizeScanDialect(dialect);
+    const rules = effectiveIdentifierQuoteRules(normDialect, capabilities);
+    const spans = buildProtectedSpans(sql, normDialect, rules);
+    const statements = splitStatements(sql, normDialect).map(({range}) => ({
+        range,
+        tokens: tokenizeSql(sql, range.start, range.end, spans, rules),
+    }));
+    return {rules, statements};
+}
+
 /** The identifier a word or quoted-identifier token names, without its quotes. */
 export function tokenName(token: SqlToken, identifierRules: readonly QuoteRule[]): string {
     if (token.kind !== 'ident') return token.text;
@@ -105,4 +147,16 @@ export function findClosingParen(tokens: readonly SqlToken[], openIdx: number): 
         if (isSymbol(tokens[k], ')') && tokens[k].depth === depth) return k;
     }
     return tokens.length;
+}
+
+/** A quoted name right after `U&` (PostgreSQL `U&"d\0061t"`): one identifier with its prefix. */
+export function isUnicodeIdentifier(tokens: readonly SqlToken[], k: number): boolean {
+    const [prefix, amp, token] = [tokens[k - 2], tokens[k - 1], tokens[k]];
+    return (
+        token?.kind === 'ident' &&
+        isSymbol(amp, '&') &&
+        isWord(prefix, 'U') &&
+        prefix.end === amp.start &&
+        amp.end === token.start
+    );
 }

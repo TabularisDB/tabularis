@@ -610,7 +610,10 @@ pub async fn update_record_with_expected(
         serde_json::Value::Null => {
             qb.push("NULL");
         }
-        _ => return Err("Unsupported Value type".into()),
+        // SQLite has no JSON type: store the text, as the MySQL driver does.
+        val @ (serde_json::Value::Object(_) | serde_json::Value::Array(_)) => {
+            qb.push_bind(val.to_string());
+        }
     }
 
     qb.push(" WHERE ");
@@ -686,7 +689,10 @@ pub async fn insert_record(
                 serde_json::Value::Null => {
                     separated.push("NULL");
                 }
-                _ => return Err("Unsupported value type".into()),
+                // SQLite has no JSON type: store the text, as the MySQL driver does.
+                val @ (serde_json::Value::Object(_) | serde_json::Value::Array(_)) => {
+                    separated.push_bind(val.to_string());
+                }
             }
         }
         separated.push_unseparated(")");
@@ -1515,6 +1521,7 @@ impl SqliteDriver {
                     read_only_queries: true,
                     // Comes with tab sessions for this driver (#1745).
                     manual_commit: false,
+                    write_undo: false,
                     table_copy: false,
                     transactional_batch: true,
                     table_export: None,
