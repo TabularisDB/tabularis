@@ -317,8 +317,10 @@ describe('TauriPlatformCapabilities host window integration', () => {
 describe('TauriPlatformCapabilities clipboard fallback', () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const originalClipboardItem = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+    const LINUX_USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64)';
 
     afterEach(() => {
+        vi.restoreAllMocks();
         if (originalClipboard) {
             Object.defineProperty(navigator, 'clipboard', originalClipboard);
         } else {
@@ -358,7 +360,8 @@ describe('TauriPlatformCapabilities clipboard fallback', () => {
         expect(navigatorClipboard.write).not.toHaveBeenCalled();
     });
 
-    it('falls back to navigator.clipboard when Tauri clipboard operations reject', async () => {
+    it('falls back to navigator.clipboard on Linux when Tauri clipboard operations reject', async () => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINUX_USER_AGENT);
         const operations = createOperations();
         vi.mocked(operations.readClipboardText).mockRejectedValue(new Error('native read failed'));
         vi.mocked(operations.writeClipboardText).mockRejectedValue(
@@ -402,6 +405,44 @@ describe('TauriPlatformCapabilities clipboard fallback', () => {
         expect(Object.keys(writtenItems[0].items)).toEqual(['text/html', 'text/plain']);
     });
 
+    it.each([
+        ['macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'],
+        ['Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'],
+        ['Android', 'Mozilla/5.0 (Linux; Android 15)'],
+    ])(
+        'does not fall back to navigator.clipboard.readText on %s when Tauri read rejects',
+        async (_platform, userAgent) => {
+            vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+            const operations = createOperations();
+            vi.mocked(operations.readClipboardText).mockRejectedValue(
+                new Error('The clipboard contents were not available in the requested format'),
+            );
+            vi.mocked(operations.writeClipboardText).mockRejectedValue(
+                new Error('native write failed'),
+            );
+
+            const navigatorClipboard = {
+                readText: vi.fn().mockResolvedValue('should not be read'),
+                writeText: vi.fn().mockResolvedValue(undefined),
+            };
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: navigatorClipboard,
+            });
+
+            const capabilities = new TauriPlatformCapabilities(operations);
+
+            await expect(capabilities.readClipboard()).rejects.toThrow(
+                'The clipboard contents were not available in the requested format',
+            );
+            expect(navigatorClipboard.readText).not.toHaveBeenCalled();
+
+            // Write fallback stays enabled across platforms.
+            await capabilities.writeClipboard('SELECT 1');
+            expect(navigatorClipboard.writeText).toHaveBeenCalledExactlyOnceWith('SELECT 1');
+        },
+    );
+
     it('falls back to navigator.clipboard.writeText for writeClipboardHtml when ClipboardItem is unavailable', async () => {
         const operations = createOperations();
         vi.mocked(operations.writeClipboardHtml).mockRejectedValue(
@@ -424,6 +465,7 @@ describe('TauriPlatformCapabilities clipboard fallback', () => {
     });
 
     it('rethrows when Tauri clipboard fails and navigator.clipboard is unavailable', async () => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINUX_USER_AGENT);
         const operations = createOperations();
         vi.mocked(operations.readClipboardText).mockRejectedValue(new Error('native read error'));
         vi.mocked(operations.writeClipboardText).mockRejectedValue(new Error('native write error'));
@@ -440,6 +482,7 @@ describe('TauriPlatformCapabilities clipboard fallback', () => {
     });
 
     it('rethrows when both Tauri clipboard and navigator.clipboard fallback reject', async () => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINUX_USER_AGENT);
         const operations = createOperations();
         vi.mocked(operations.readClipboardText).mockRejectedValue(new Error('native read error'));
         vi.mocked(operations.writeClipboardText).mockRejectedValue(new Error('native write error'));

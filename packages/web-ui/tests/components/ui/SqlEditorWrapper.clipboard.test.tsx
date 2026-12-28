@@ -241,7 +241,8 @@ describe('SqlEditorWrapper clipboard copy (#1824)', () => {
         expect(executeEdits).not.toHaveBeenCalled();
     });
 
-    it('falls back to navigator.clipboard.readText on paste when Tauri clipboard read fails', async () => {
+    it('falls back to navigator.clipboard.readText on paste on Linux when Tauri clipboard read fails', async () => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64)');
         const sql = 'SELECT 1;';
         const pasted = 'SELECT * FROM orders;';
         const readClipboardText = vi
@@ -273,5 +274,39 @@ describe('SqlEditorWrapper clipboard copy (#1824)', () => {
                 forceMoveMarkers: true,
             },
         ]);
+    });
+
+    it('does not fall back to navigator.clipboard.readText on macOS when Tauri clipboard read rejects for non-text clipboard', async () => {
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+        );
+        const sql = 'SELECT 1;';
+        const readClipboardText = vi
+            .fn<() => Promise<string>>()
+            .mockRejectedValue(
+                new Error('The clipboard contents were not available in the requested format'),
+            );
+        const navigatorReadText = vi
+            .fn<() => Promise<string>>()
+            .mockResolvedValue('should not prompt webview');
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {readText: navigatorReadText},
+        });
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        const {editor, executeEdits, findAction} = mountEditorWithCapabilities(sql, {
+            readClipboardText,
+        });
+        const pasteAction = findAction('tauri.clipboardPaste');
+        expect(pasteAction).toBeDefined();
+
+        await act(async () => {
+            await pasteAction?.run(editor);
+        });
+
+        expect(readClipboardText).toHaveBeenCalledOnce();
+        expect(navigatorReadText).not.toHaveBeenCalled();
+        expect(executeEdits).not.toHaveBeenCalled();
     });
 });

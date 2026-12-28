@@ -551,6 +551,12 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
         return withClipboardFallback(
             () => this.operations.readClipboardText(),
             () => {
+                // Only fall back to the Web Clipboard API on Linux (where the
+                // native plugin can fail under Wayland). On macOS and Windows,
+                // arboard rejects on empty or non-text clipboards, and calling
+                // navigator.clipboard.readText() on macOS triggers WKWebView's
+                // "Paste" permission prompt on every non-text paste.
+                if (typeof navigator === 'undefined' || !isLinuxDesktop()) return undefined;
                 const clipboard = getNavigatorClipboard();
                 return typeof clipboard?.readText === 'function'
                     ? () => clipboard.readText()
