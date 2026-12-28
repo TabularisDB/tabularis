@@ -163,6 +163,20 @@ describe('useQueryGuards', () => {
             result.current.resolve(false);
             await confirmation;
         });
+
+        // The unknown-dialect fallback reads dollar quotes too, so the prompt
+        // above does not show which reading was used. This statement does:
+        // PostgreSQL ends `'x\'` at its second quote and sees the WHERE, and
+        // the fallback's backslash reading would ask.
+        let allowed: boolean | undefined;
+        await act(async () => {
+            allowed = await result.current.guardQuery(
+                "UPDATE t SET a = 'x\\' WHERE id = 1 AND b = ' '",
+            );
+        });
+
+        expect(allowed).toBe(true);
+        expect(result.current.pending).toBeNull();
     });
 
     it('keeps the conservative fallback when driver capabilities omit sql_dialect', async () => {

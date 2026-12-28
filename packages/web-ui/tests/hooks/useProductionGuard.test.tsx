@@ -149,6 +149,12 @@ describe('read-only policy and the production guard', () => {
         };
         const sql = "SELECT $$'$$ AS q INTO backup FROM notes -- '";
         const {result} = renderHook(useProductionGuard, {wrapper});
+        // The unknown-dialect fallback would confirm the hidden INTO too. Only
+        // the PostgreSQL reading takes this E string for text, so no
+        // confirmation here shows the capabilities were used.
+        expect(await result.current('connection', "SELECT E'it\\'s INTO t'")).toBe(true);
+        expect(mocks.request).not.toHaveBeenCalled();
+
         expect(await result.current('connection', sql)).toBe(true);
         expect(mocks.request).toHaveBeenCalledWith('connection', 'Production', sql);
         expect(mocks.showAlert).not.toHaveBeenCalled();
