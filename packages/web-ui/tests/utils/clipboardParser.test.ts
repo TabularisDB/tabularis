@@ -358,6 +358,27 @@ describe('Type inference', () => {
         const optCol = result.inferredColumns.find((c) => c.name === 'optional');
         expect(optCol?.nullable).toBe(true);
     });
+
+    it('marks a column as nullable when a single cell is empty', () => {
+        const text = 'name\tcity\nAda\tRome\nBob\tOslo\nCy\t\nDee\tLima\nEve\tBonn\nFay\tKyiv';
+        const parsed = parseClipboardText(text);
+        const nullable = (columns: typeof parsed.inferredColumns) =>
+            columns.map((c) => [c.name, c.nullable]);
+        const expected = [
+            ['name', false],
+            ['city', true],
+        ];
+        expect(nullable(parsed.inferredColumns)).toEqual(expected);
+        expect(nullable(reParseWithHeaderOption(text, true, parsed).inferredColumns)).toEqual(
+            expected,
+        );
+    });
+
+    it('marks a column as nullable when its first empty cell is after the sampled rows', () => {
+        const rows = Array.from({length: 60}, (_, i) => `${i}\t${i === 59 ? '' : 'x'}`);
+        const result = parseClipboardText(['id\tnote', ...rows].join('\n'));
+        expect(result.inferredColumns.map((c) => c.nullable)).toEqual([false, true]);
+    });
 });
 
 describe('Header detection heuristic', () => {
