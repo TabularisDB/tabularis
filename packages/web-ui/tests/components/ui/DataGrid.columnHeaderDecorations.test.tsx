@@ -4,14 +4,14 @@ import {DataGrid} from '@/components/ui/DataGrid';
 import type {DecorationResult} from '@/types/pluginDecorations';
 import type {TableColumn} from '@/types/schema';
 
-const {useColumnDecorationsMock} = vi.hoisted(() => ({
-    useColumnDecorationsMock: vi.fn<() => ReadonlyMap<string, DecorationResult>>(() => new Map()),
+const {usePluginDecorationsMock} = vi.hoisted(() => ({
+    usePluginDecorationsMock: vi.fn<() => ReadonlyMap<string, DecorationResult>>(() => new Map()),
 }));
 
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
-vi.mock('@/hooks/useColumnDecorations', () => ({
-    useColumnDecorations: useColumnDecorationsMock,
+vi.mock('@/hooks/usePluginDecorations', () => ({
+    usePluginDecorations: usePluginDecorationsMock,
 }));
 
 vi.mock('@/hooks/useDatabase', () => ({
@@ -94,8 +94,8 @@ const sampleColumns: TableColumn[] = [
 
 describe('DataGrid column header decorations', () => {
     beforeEach(() => {
-        useColumnDecorationsMock.mockReset();
-        useColumnDecorationsMock.mockReturnValue(new Map());
+        usePluginDecorationsMock.mockReset();
+        usePluginDecorationsMock.mockReturnValue(new Map());
     });
 
     it('renders no decoration elements when no decoration plugin is active', () => {
@@ -115,7 +115,7 @@ describe('DataGrid column header decorations', () => {
     });
 
     it('renders secondary line, badge, and deduplicated tooltip from data-grid.column-header.decoration', () => {
-        useColumnDecorationsMock.mockReturnValue(
+        usePluginDecorationsMock.mockReturnValue(
             new Map<string, DecorationResult>([
                 [
                     'status',
@@ -148,6 +148,11 @@ describe('DataGrid column header decorations', () => {
 
         const secondaries = screen.getAllByTestId('column-header-decoration-secondary');
         expect(secondaries.map((el) => el.textContent)).toEqual(['Order status', 'Total USD']);
+        for (const secondary of secondaries) {
+            const nameSpan = secondary.previousElementSibling;
+            expect(nameSpan?.className).toContain('truncate');
+            expect(nameSpan?.className).not.toContain('shrink-0');
+        }
         expect(screen.getByTestId('column-header-decoration-badge')).toHaveTextContent('ENUM');
 
         const decorationTooltips = screen.getAllByTestId('column-header-decoration-tooltip');
@@ -165,7 +170,7 @@ describe('DataGrid column header decorations', () => {
     });
 
     it('renders single-line decorations associated with the correct logical column in transposed layout', () => {
-        useColumnDecorationsMock.mockReturnValue(
+        usePluginDecorationsMock.mockReturnValue(
             new Map<string, DecorationResult>([
                 [
                     'status',
@@ -200,6 +205,10 @@ describe('DataGrid column header decorations', () => {
         expect(secondaries.map((el) => el.textContent)).toEqual(['Order status', 'Total USD']);
         for (const secondary of secondaries) {
             expect(secondary.parentElement?.className).not.toContain('flex-col');
+            const nameSpan = secondary.previousElementSibling;
+            expect(nameSpan?.className).toContain('shrink-0');
+            expect(nameSpan?.className).toContain('max-w-[65%]');
+            expect(nameSpan?.className).toContain('truncate');
         }
 
         const badge = screen.getByTestId('column-header-decoration-badge');
@@ -215,5 +224,29 @@ describe('DataGrid column header decorations', () => {
         const amountTooltip = headerTooltips.find((el) => el.textContent?.includes('amount:'));
         expect(amountTooltip?.closest('tr')?.textContent).toContain('amount');
         expect(amountTooltip).toHaveTextContent('Net amount before tax');
+    });
+
+    it('keeps badge-only field names from shrinking in transposed layout', () => {
+        usePluginDecorationsMock.mockReturnValue(
+            new Map<string, DecorationResult>([['amount', {badge: 'MONEY-LONG-BADGE'}]]),
+        );
+
+        render(
+            <DataGrid
+                columns={['status', 'amount']}
+                data={[[1, 99]]}
+                tableName="orders"
+                connectionId="conn-1"
+                columnMetadata={sampleColumns}
+                transposed={true}
+            />,
+        );
+
+        const badge = screen.getByTestId('column-header-decoration-badge');
+        const amountNameSpan = badge.previousElementSibling;
+        expect(amountNameSpan?.textContent).toBe('amount');
+        expect(amountNameSpan?.className).toContain('shrink-0');
+        expect(amountNameSpan?.className).toContain('max-w-[65%]');
+        expect(amountNameSpan?.className).toContain('truncate');
     });
 });

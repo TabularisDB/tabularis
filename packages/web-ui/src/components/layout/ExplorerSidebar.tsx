@@ -130,7 +130,7 @@ import {SidebarTriggerItem} from './sidebar/SidebarTriggerItem';
 import {QueryHistorySection} from './sidebar/QueryHistorySection';
 import {SidebarPinnedGroup} from './sidebar/SidebarPinnedGroup';
 import {useExplorerPins} from '@/hooks/useExplorerPins';
-import {useTableDecorations} from '@/hooks/useTableDecorations';
+import {usePluginDecorations} from '@/hooks/usePluginDecorations';
 import {resolvePins, type PinnedObject} from '@/utils/explorerPins';
 import {NotebooksSection} from './sidebar/NotebooksSection';
 import {LinkedFoldersSection} from './sidebar/LinkedFoldersSection';
@@ -1224,7 +1224,8 @@ export const ExplorerSidebar = ({
         return () => cancelAnimationFrame(rafId);
     }, [activeTable, activeSchema]);
 
-    const flatTableDecorations = useTableDecorations({
+    const flatTableDecorations = usePluginDecorations({
+        slot: 'explorer.table.decoration',
         connectionId: activeConnectionId,
         driver: activeDriver,
         database: activeDatabaseName,
