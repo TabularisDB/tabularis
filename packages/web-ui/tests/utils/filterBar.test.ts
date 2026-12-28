@@ -1587,3 +1587,48 @@ describe('match case for text filters (issue #1164)', () => {
         expect(supportsMatchCaseToggle(null)).toBe(false);
     });
 });
+
+describe('filter values with lone or unbalanced quotes', () => {
+    const filter = (
+        value: string,
+        operator: StructuredFilter['operator'] = '=',
+    ): StructuredFilter => ({
+        id: 'q',
+        column: 'ch',
+        operator,
+        value,
+    });
+
+    it.each(['postgres', 'mysql', 'sqlite'])(
+        'quotes a lone apostrophe or double quote on %s',
+        (driver) => {
+            expect(buildSingleFilterClause(filter("'"), driver)).toBe("ch = ''''");
+            expect(buildSingleFilterClause(filter('"'), driver)).toBe(`ch = '"'`);
+            expect(buildSingleFilterClause(filter("'", 'IN'), driver)).toBe("ch IN ('''')");
+            expect(buildSingleFilterClause(filter('"', 'IN'), driver)).toBe(`ch IN ('"')`);
+        },
+    );
+
+    it('quotes a lone apostrophe on backslash-escape dialects', () => {
+        expect(buildSingleFilterClause(filter("'"), GOOGLESQL_CAPS, 'always')).toBe("`ch` = '\\''");
+        expect(buildSingleFilterClause(filter('"', 'IN'), GOOGLESQL_CAPS, 'always')).toBe(
+            "`ch` IN ('\"')",
+        );
+    });
+
+    it('quotes values that start and end with a quote but contain an unescaped interior quote', () => {
+        expect(buildSingleFilterClause(filter("'don't'"), 'postgres')).toBe("ch = '''don''t'''");
+        expect(buildSingleFilterClause(filter("'don't'"), GOOGLESQL_CAPS, 'always')).toBe(
+            "`ch` = '\\'don\\'t\\''",
+        );
+        expect(buildSingleFilterClause(filter('"a"b"'), 'postgres')).toBe(`ch = '"a"b"'`);
+        expect(buildSingleFilterClause(filter('"a"b"', 'IN'), 'postgres')).toBe(`ch IN ('"a"b"')`);
+    });
+
+    it('does not strip outer quotes from unbalanced literals in getPickedValues', () => {
+        expect(getPickedValues(filter("'don't'"))).toEqual(["'don't'"]);
+        expect(getPickedValues(filter('"a"b"'))).toEqual(['"a"b"']);
+        expect(getPickedValues(filter("'O''Brien'"))).toEqual(["O'Brien"]);
+        expect(getPickedValues(filter("''''"))).toEqual(["'"]);
+    });
+});

@@ -141,4 +141,36 @@ describe('SidebarColumnItem', () => {
             expect(screen.queryByText('sidebar.showColumnUsage')).toBeNull();
         });
     });
+
+    describe('plugin decorations', () => {
+        it('renders secondary text, badge, and tooltip when decorated', () => {
+            const {container} = render(
+                <SidebarColumnItem
+                    column={{...baseColumn, name: 'status', comment: 'DB comment'}}
+                    tableName="orders"
+                    connectionId="conn-1"
+                    driver="mysql"
+                    onRefresh={vi.fn()}
+                    onEdit={vi.fn()}
+                    decoration={{
+                        secondaryText: 'Order status code',
+                        badge: 'ENUM',
+                        tooltip: 'Plugin tooltip',
+                    }}
+                />,
+            );
+
+            expect(screen.getByTestId('column-decoration-secondary')).toHaveTextContent(
+                'Order status code',
+            );
+            expect(screen.getByTestId('column-decoration-badge')).toHaveTextContent('ENUM');
+            expect(container.querySelector('[title="Plugin tooltip"]')).not.toBeNull();
+        });
+
+        it('renders no decoration elements when undecorated', () => {
+            renderColumn({name: 'status'});
+            expect(screen.queryByTestId('column-decoration-secondary')).toBeNull();
+            expect(screen.queryByTestId('column-decoration-badge')).toBeNull();
+        });
+    });
 });

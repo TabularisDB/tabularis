@@ -796,6 +796,7 @@
     }
   },
   "settings": {
+    "searchSettings": "設定を検索",
     "title": "設定",
     "general": "一般",
     "snippets": {
