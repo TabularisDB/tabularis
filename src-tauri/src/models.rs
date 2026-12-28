@@ -143,6 +143,21 @@ pub struct SshConnection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_passphrase_prompt: Option<bool>,
     pub save_in_keychain: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host_id: Option<String>,
+    /// Id of the source that owns this profile (see [`crate::managed`]), e.g.
+    /// `"team-share"` when a shared connection tunnels through it. Its secrets
+    /// then come from that source instead of this machine's keychain, and
+    /// never reach this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl SshConnection {
+    /// True when the credentials of this profile come from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -160,6 +175,21 @@ pub struct SshConnectionInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_passphrase_prompt: Option<bool>,
     pub save_in_keychain: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host_id: Option<String>,
+}
+
+/// Runtime-only hop in an expanded SSH jump-host chain (outermost first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshJumpHop {
+    pub id: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: Option<String>,
+    pub key_file: Option<String>,
+    pub key_passphrase: Option<String>,
+    pub allow_passphrase_prompt: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -177,6 +207,8 @@ pub struct SshTestParams {
     pub allow_passphrase_prompt: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host_id: Option<String>,
     /// Id of the saved database connection whose inline SSH secrets should be
     /// used as a fallback: they live in the keychain under the DB connection
     /// id, not in the SSH connections file.
@@ -215,6 +247,12 @@ pub struct ConnectionParams {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub read_only: bool,
+    /// How the editor's tabs on this connection commit by default. `None`
+    /// reads as auto-commit. Manual commit needs a driver that declares
+    /// `capabilities.manual_commit`, and each tab can switch. Editor policy
+    /// only: it is never sent to plugin drivers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction_mode: Option<TransactionMode>,
     /// Omit to preserve the current override on update; send null to inherit.
     /// Persisted connections omit the field when they inherit.
     #[serde(
@@ -223,6 +261,9 @@ pub struct ConnectionParams {
         skip_serializing_if = "Option::is_none"
     )]
     pub mcp_approval_mode: Option<Option<McpApprovalMode>>,
+    /// MySQL compatibility opt-in. Omit on update to preserve, or send false to clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_skip_read_only_transaction: Option<bool>,
     pub host: Option<String>,
     pub port: Option<u16>,
     /// Absolute path of the Unix socket the database listens on, at the
@@ -236,6 +277,10 @@ pub struct ConnectionParams {
     pub unix_socket_path: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
+    /// Response-only hint for the credential editor. Never accept it from
+    /// saved files or clients as evidence of a stored password.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub has_inline_password: bool,
     /// Opaque driver-specific connection URI forwarded verbatim to the driver
     /// (e.g. a `mongodb+srv://` seedlist URI). Runtime only: command handlers
     /// strip it before persisting a connection, because it embeds credentials.
@@ -277,6 +322,21 @@ pub struct ConnectionParams {
     // Requires TLS; only meaningful for the `mysql` driver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_iam_auth: Option<bool>,
+    /// When true (alongside `use_iam_auth`), Tabularis runs
+    /// `aws rds generate-db-auth-token` at connect time and holds the
+    /// resulting token only in memory instead of expecting a manual paste.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_auto_generate_token: Option<bool>,
+    /// Optional AWS CLI `--profile` for RDS IAM token generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_aws_profile: Option<String>,
+    /// Optional AWS CLI `--region` for RDS IAM token generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_aws_region: Option<String>,
+    /// When true, prompt the user for an MFA/TOTP code before running
+    /// `aws rds generate-db-auth-token` and pass it via stdin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_prompt_mfa: Option<bool>,
     // SSH Tunnel
     pub ssh_enabled: Option<bool>,
     pub ssh_connection_id: Option<String>,
@@ -295,6 +355,27 @@ pub struct ConnectionParams {
     pub ssh_key_passphrase: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_allow_passphrase_prompt: Option<bool>,
+    /// Runtime-only expanded jump-host chain (outermost first), populated from
+    /// saved SSH profiles and never persisted to `connections.json`.
+    #[serde(skip)]
+    pub ssh_jump_chain: Vec<SshJumpHop>,
+    /// Docker container on the SSH host to forward to instead of host:port.
+    /// Its IP is looked up on the SSH host and followed while the tunnel
+    /// runs; `port` is the port inside the container. Set either a container
+    /// name or a Compose service (optionally narrowed by project).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_container: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_compose_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_compose_service: Option<String>,
+    /// Network whose address to use when the container is on several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_network: Option<String>,
+    /// How a container on this machine is reached without SSH: `exec`
+    /// (default) or `run`. See [`crate::docker_relay::RelayMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_relay: Option<String>,
     pub save_in_keychain: Option<bool>,
     /// When set, `username` (and the DB password in the keychain) are taken
     /// from this shared [`CredentialProfile`] instead of the inline fields.
@@ -310,7 +391,7 @@ pub struct ConnectionParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_namespace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub k8s_resource_type: Option<String>, // "service" or "pod"
+    pub k8s_resource_type: Option<String>, // one of `k8s_tunnel::RESOURCE_TYPES`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_resource_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +400,11 @@ pub struct ConnectionParams {
     pub k8s_kubectl_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_kubeconfig_path: Option<String>,
+    /// Reach the cluster through the connection's SSH login: `remote` runs
+    /// kubectl on the SSH host, `proxy` runs it here through a SOCKS5
+    /// tunnel. See [`crate::application::tunnels::K8sSshMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k8s_ssh_mode: Option<String>,
     // AWS SSM port forwarding (mutually exclusive with SSH and Kubernetes).
     // Forwards to `host`:`port` the same way the SSH tunnel does; a loopback
     // host means the managed node itself.
@@ -398,10 +484,22 @@ pub struct ConnectionParams {
 impl ConnectionParams {
     pub(crate) fn strip_host_policy_for_plugin(&mut self) {
         self.mcp_approval_mode = None;
+        self.transaction_mode = None;
+        self.mcp_skip_read_only_transaction = None;
+        self.iam_auto_generate_token = None;
+        self.iam_aws_profile = None;
+        self.iam_aws_region = None;
+        self.iam_prompt_mfa = None;
     }
 
     pub(crate) fn normalize_saved_approval(&mut self) {
         self.mcp_approval_mode = self.mcp_approval_mode.flatten().map(Some);
+    }
+
+    pub(crate) fn normalize_saved_mcp_read_only_transaction(&mut self) {
+        self.mcp_skip_read_only_transaction = (self.driver == "mysql"
+            && self.mcp_skip_read_only_transaction == Some(true))
+        .then_some(true);
     }
 
     /// The configured Unix socket path: trimmed and non-empty. Where it is
@@ -422,6 +520,16 @@ impl ConnectionParams {
         }
         self.unix_socket_path()
     }
+}
+
+/// How an editor tab commits its statements.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TransactionMode {
+    /// Every statement commits as it runs, unless it opens a transaction.
+    Auto,
+    /// Statements accumulate in one transaction until Commit or Rollback.
+    Manual,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -473,6 +581,20 @@ pub struct SavedConnection {
     /// protects: managed-only mode protects every connection regardless of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub managed: bool,
+    /// Id of the source that owns this connection (see [`crate::managed`]),
+    /// e.g. `"team-share"`. Its credentials are not in this file and not in
+    /// the OS keychain: core asks that source for them, and they are only
+    /// available while it can provide them. Unrelated to `managed`, which
+    /// marks connections provisioned by a Web instance administrator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl SavedConnection {
+    /// True when the credentials of this connection come from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 /// A user-defined colored label. Tags are purely organizational: a
@@ -517,13 +639,25 @@ pub struct K8sConnection {
     pub name: String,
     pub context: String,
     pub namespace: String,
-    pub resource_type: String, // "service" or "pod"
+    pub resource_type: String, // one of `k8s_tunnel::RESOURCE_TYPES`
     pub resource_name: String,
     pub port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kubectl_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kubeconfig_path: Option<String>,
+    /// Id of the source that owns this tunnel (see [`crate::managed`]), e.g.
+    /// `"team-share"` when a shared connection routes through it. Unlike an
+    /// SSH profile it carries no secrets, only reachability settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl K8sConnection {
+    /// True when this tunnel comes from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -606,6 +740,10 @@ pub struct TableColumn {
     pub is_auto_increment: bool,
     #[serde(default)]
     pub is_generated: bool,
+    /// Left out of `SELECT *` (MySQL and MariaDB `INVISIBLE` columns), so
+    /// the editor never expands `*` into it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_invisible: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -621,7 +759,8 @@ pub struct TableColumn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
     /// Full declared type with its modifiers (`varchar(255)`, `decimal(10,2)`,
-    /// `int unsigned`), for display only. Set when it says more than
+    /// `int unsigned`), for display, and as the column type of Generate SQL's
+    /// Create Table for the MySQL dialect. Set when it says more than
     /// `data_type`, which keeps the base name other code matches on (#1277).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_type: Option<String>,
@@ -668,6 +807,14 @@ pub struct Index {
     pub seq_in_index: i32,
     #[serde(default)]
     pub is_expression: bool,
+    /// The index covers only the rows its `WHERE` clause matches (a partial
+    /// index in PostgreSQL and SQLite).
+    #[serde(default)]
+    pub is_partial: bool,
+    /// Prefix length in characters/bytes when the index covers only a
+    /// leading prefix of the column (e.g. `UNIQUE (code(3))` in MySQL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_length: Option<i32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -756,6 +903,18 @@ impl BatchStatementResult {
             },
         }
     }
+}
+
+/// Outcome of an atomic single-connection transactional batch execution.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionalBatchResult {
+    pub completed_batches: usize,
+    pub total_batches: usize,
+    pub cancelled: bool,
+    pub rollback_error: Option<String>,
+    #[serde(default)]
+    pub affected_rows: Option<u64>,
 }
 
 /// Raw EXPLAIN output produced by a built-in driver.
@@ -892,6 +1051,64 @@ pub struct ServerSession {
     pub query: Option<String>,
     #[serde(default)]
     pub is_current: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockingWaitsStatus {
+    Available,
+    Unsupported,
+    InsufficientPrivileges,
+    Unavailable,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSessionWait {
+    pub waiting_session_id: String,
+    pub blocking_session_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSessionWaitsResult {
+    pub status: BlockingWaitsStatus,
+    #[serde(default)]
+    pub waits: Vec<ServerSessionWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl ServerSessionWaitsResult {
+    pub fn available(waits: Vec<ServerSessionWait>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::Available,
+            waits,
+            message: None,
+        }
+    }
+
+    pub fn unsupported() -> Self {
+        Self {
+            status: BlockingWaitsStatus::Unsupported,
+            waits: Vec::new(),
+            message: None,
+        }
+    }
+
+    pub fn insufficient_privileges(message: Option<String>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::InsufficientPrivileges,
+            waits: Vec::new(),
+            message,
+        }
+    }
+
+    pub fn unavailable(message: Option<String>) -> Self {
+        Self {
+            status: BlockingWaitsStatus::Unavailable,
+            waits: Vec::new(),
+            message,
+        }
+    }
 }
 
 /// The privilege keywords a driver accepts in `apply_db_user_privileges`,

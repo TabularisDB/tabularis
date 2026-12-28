@@ -188,6 +188,16 @@ export const SplitPaneLayout = ({layout, connectionIds}: SplitView) => {
                 const accent = accentFor(connId);
                 const isActivePanel = explorerConnectionId === connId;
                 const isDropCandidate = !!draggedPanelId && draggedPanelId !== connId;
+                // Portal events follow the React tree, but dialogs outside the pane
+                // must not take ownership of the editor's keyboard shortcuts.
+                const activatePane = (event: React.SyntheticEvent<HTMLDivElement>) => {
+                    if (
+                        event.target instanceof Node &&
+                        event.currentTarget.contains(event.target)
+                    ) {
+                        setExplorerConnectionId(connId);
+                    }
+                };
                 return (
                     <div
                         key={connId}
@@ -196,9 +206,10 @@ export const SplitPaneLayout = ({layout, connectionIds}: SplitView) => {
                             else panelRefs.current.delete(connId);
                         }}
                         className="absolute flex flex-col min-w-0 min-h-0"
-                        onClickCapture={() => {
-                            if (explorerConnectionId !== connId) setExplorerConnectionId(connId);
-                        }}
+                        data-split-pane
+                        onFocusCapture={activatePane}
+                        onClickCapture={activatePane}
+                        onKeyDownCapture={isActivePanel ? undefined : activatePane}
                         style={{
                             left: `${rect.left}%`,
                             top: `${rect.top}%`,

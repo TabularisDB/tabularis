@@ -75,7 +75,7 @@ describe('FilterValuePicker', () => {
         const use = screen.getByRole('button', {name: 'toolbar.valuePicker.use'});
         expect(use).toBeEnabled();
         fireEvent.click(use);
-        expect(onApply).toHaveBeenCalledWith(['open', 'reopened']);
+        expect(onApply).toHaveBeenCalledWith([values[0], values[2]]);
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
@@ -88,7 +88,7 @@ describe('FilterValuePicker', () => {
         expect(onApply).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole('checkbox', {name: /closed/}));
         fireEvent.keyDown(search, {key: 'Enter'});
-        expect(onApply).toHaveBeenCalledWith(['closed']);
+        expect(onApply).toHaveBeenCalledWith([values[1]]);
     });
 
     it('opens with the current values ticked, ignoring ones not in the list', async () => {
@@ -97,7 +97,7 @@ describe('FilterValuePicker', () => {
         expect(await screen.findByRole('checkbox', {name: /closed/})).toBeChecked();
         expect(screen.getByRole('checkbox', {name: /^open/})).not.toBeChecked();
         fireEvent.click(screen.getByRole('button', {name: /toolbar.valuePicker.use/}));
-        expect(onApply).toHaveBeenCalledWith(['closed']);
+        expect(onApply).toHaveBeenCalledWith([values[1]]);
     });
 
     it('closes on Escape without applying and without closing the filter panel', async () => {

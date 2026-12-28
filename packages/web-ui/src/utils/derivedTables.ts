@@ -346,3 +346,34 @@ export function maskNestedSqlBodies(sql: string): string {
     }
     return masked.join('');
 }
+
+const queryBlockStarts = new Set(['select', 'union', 'intersect', 'except']);
+
+/**
+ * Keep only the code of the query block `sql` ends in, for regex-based
+ * physical-table parsing. The block starts at the last top-level SELECT or
+ * set operator. The text before it (an INSERT target, an earlier UNION
+ * branch), comments and the contents of string literals are blanked, so a
+ * table named there is not read as one of the block's tables.
+ */
+export function maskOutsideLastQueryBlock(sql: string): string {
+    const tokens = lex(sql);
+    let blockStart = 0;
+    for (const token of tokens) {
+        if (token.depth === 0 && token.kind === 'word' && queryBlockStarts.has(token.text)) {
+            blockStart = token.start;
+        }
+    }
+    // `lex` skips comments, so only what a token covers is copied back.
+    const masked = sql.replace(/[^\n]/g, ' ').split('');
+    for (const token of tokens) {
+        if (token.start < blockStart) continue;
+        if (token.kind === 'literal') {
+            // An empty literal of the same width still reads as an operand.
+            masked[token.start] = masked[token.end - 1] = "'";
+            continue;
+        }
+        for (let p = token.start; p < token.end; p++) masked[p] = sql[p];
+    }
+    return masked.join('');
+}

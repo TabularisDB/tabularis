@@ -127,6 +127,7 @@ export function SqlCellExplain({
                     onClick={() => explain(analyze)}
                     disabled={viewState.isLoading || !canRun}
                     title={t('editor.visualExplain.rerun')}
+                    aria-label={t('editor.visualExplain.rerun')}
                     className="p-1 text-muted hover:text-secondary hover:bg-surface-secondary rounded transition-colors disabled:opacity-30 disabled:pointer-events-none"
                 >
                     <RefreshCw size={12} className={viewState.isLoading ? 'animate-spin' : ''} />
@@ -136,13 +137,16 @@ export function SqlCellExplain({
                     onClick={() => setIsModalOpen(true)}
                     disabled={!viewState.plan || viewState.isLoading}
                     title={t('editor.notebook.explainPopout')}
+                    aria-label={t('editor.notebook.explainPopout')}
                     className="p-1 text-muted hover:text-secondary hover:bg-surface-secondary rounded transition-colors disabled:opacity-30 disabled:pointer-events-none"
                 >
                     <Maximize2 size={12} />
                 </button>
             </CellSectionHeader>
-            <div style={{height}} className="flex flex-col overflow-hidden border-t border-default">
-                <VisualExplainView {...viewState} />
+            <div className="min-w-0 max-w-full overflow-x-auto border-t border-default">
+                <div style={{height}} className="notebook-explain flex flex-col">
+                    <VisualExplainView {...viewState} />
+                </div>
             </div>
             <ResizeHandle onResize={setHeight} minHeight={200} maxHeight={1200} />
             <VisualExplainModal

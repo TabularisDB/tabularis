@@ -1,5 +1,6 @@
 import {useState, useCallback, useEffect} from 'react';
 import {useDatabase} from './useDatabase';
+import {useConfirmDisconnect} from './useConfirmDisconnect';
 import {buildConnectionStatus, partitionConnections} from '@/utils/connectionManager';
 import {toErrorMessage} from '@/utils/errors';
 
@@ -17,6 +18,7 @@ export function useConnectionManager() {
         isConnectionOpen,
     } = useDatabase();
 
+    const confirmDisconnect = useConfirmDisconnect();
     const [connectingId, setConnectingId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -54,18 +56,21 @@ export function useConnectionManager() {
         [connect],
     );
 
+    /** Resolves `false` when the user keeps the connection open. */
     const handleDisconnect = useCallback(
-        async (connectionId: string) => {
+        async (connectionId: string): Promise<boolean> => {
             setError(null);
+            if (!(await confirmDisconnect(connectionId))) return false;
             try {
                 await disconnect(connectionId);
+                return true;
             } catch (e) {
                 const errorMsg = toErrorMessage(e);
                 setError(errorMsg);
                 throw e;
             }
         },
-        [disconnect],
+        [confirmDisconnect, disconnect],
     );
 
     const handleSwitch = useCallback(

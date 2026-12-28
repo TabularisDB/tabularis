@@ -5,6 +5,7 @@ import clsx from 'clsx';
 
 export interface SchemaTableNodeData extends Record<string, unknown> {
     label: string;
+    highlightedColumns?: string[];
     columns: {name: string; type: string; isPk: boolean; isFk: boolean}[];
 }
 
@@ -30,6 +31,8 @@ export const SchemaTableNodeComponent = memo(({data}: NodeProps<SchemaTableNode>
                         className={clsx(
                             'flex items-center justify-between text-xs py-1.5 px-3 border-b border-default/50 last:border-0 relative group',
                             col.isPk ? 'bg-semantic-pk/5 text-semantic-pk' : 'text-secondary',
+                            data.highlightedColumns?.includes(col.name) &&
+                                'bg-accent-primary/20 ring-1 ring-inset ring-accent-primary',
                         )}
                     >
                         <div className="flex items-center gap-2 flex-1 min-w-0">

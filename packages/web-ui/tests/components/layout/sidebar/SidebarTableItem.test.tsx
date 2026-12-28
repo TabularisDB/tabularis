@@ -1,6 +1,7 @@
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {SidebarTableItem} from '@/components/layout/sidebar/SidebarTableItem';
+import {areTableItemPropsEqual} from '@/utils/sidebarTableItem';
 import {invoke} from '@tauri-apps/api/core';
 
 // Mock Tauri invoke
@@ -19,7 +20,7 @@ vi.mock('@/hooks/usePlatformCapabilities', () => import('../../../support/tauriB
 
 describe('SidebarTableItem', () => {
     const defaultProps = {
-        table: {name: 'products'},
+        table: {name: 'products', comment: 'Product catalog'},
         activeTable: null,
         onTableClick: vi.fn(),
         onTableDoubleClick: vi.fn(),
@@ -150,6 +151,77 @@ describe('SidebarTableItem', () => {
                 expect.objectContaining({database: 'db_two'}),
             );
         });
+    });
+
+    it('renders identically without decorations and preserves table comment tooltip', () => {
+        render(<SidebarTableItem {...defaultProps} />);
+
+        const nameEl = screen.getByText('products');
+        expect(nameEl).toBeInTheDocument();
+        expect(nameEl.parentElement).toHaveAttribute('title', 'Product catalog');
+        expect(screen.queryByTestId('table-decoration-secondary')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('table-decoration-badge')).not.toBeInTheDocument();
+    });
+
+    it('renders secondaryText, badge, and overrides tooltip when decoration is provided', () => {
+        render(
+            <SidebarTableItem
+                {...defaultProps}
+                decoration={{
+                    secondaryText: '商品表',
+                    badge: 'PII',
+                    tooltip: 'products — 商品表',
+                }}
+            />,
+        );
+
+        expect(screen.getByText('products')).toBeInTheDocument();
+        expect(screen.getByTestId('table-decoration-secondary')).toHaveTextContent('商品表');
+        expect(screen.getByTestId('table-decoration-badge')).toHaveTextContent('PII');
+        expect(screen.getByText('products').parentElement).toHaveAttribute(
+            'title',
+            'products — 商品表',
+        );
+    });
+
+    it('falls back to table.comment for tooltip when decoration omits tooltip', () => {
+        render(
+            <SidebarTableItem {...defaultProps} decoration={{secondaryText: 'Product catalog'}} />,
+        );
+
+        expect(screen.getByText('products').parentElement).toHaveAttribute(
+            'title',
+            'Product catalog',
+        );
+    });
+
+    it('compares decoration fields in areTableItemPropsEqual', () => {
+        const base = {
+            table: {name: 'products'},
+            activeTable: null,
+            connectionId: 'conn-123',
+            driver: 'mysql',
+            schemaVersion: 1,
+            schema: 'store',
+        };
+        expect(
+            areTableItemPropsEqual(
+                {...base, decoration: {secondaryText: 'A', badge: 'B'}},
+                {...base, decoration: {secondaryText: 'A', badge: 'B'}},
+            ),
+        ).toBe(true);
+        expect(
+            areTableItemPropsEqual(
+                {...base, decoration: null},
+                {...base, decoration: {secondaryText: 'A'}},
+            ),
+        ).toBe(false);
+        expect(
+            areTableItemPropsEqual(
+                {...base, decoration: {secondaryText: 'A'}},
+                {...base, decoration: {secondaryText: 'B'}},
+            ),
+        ).toBe(false);
     });
 });
 

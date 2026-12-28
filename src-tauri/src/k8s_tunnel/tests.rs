@@ -233,6 +233,86 @@ mod command_construction_tests {
         let contexts = get_k8s_contexts(&options).expect("empty output is still successful");
         assert!(contexts.is_empty());
     }
+
+    #[test]
+    fn proxy_drops_both_no_proxy_spellings() {
+        let options = K8sCommandOptions::new(None, None).with_proxy("socks5://127.0.0.1:1".into());
+        let command = kubectl_command(&options);
+        let envs: Vec<_> = command.get_envs().collect();
+        for name in ["NO_PROXY", "no_proxy"] {
+            assert!(
+                envs.contains(&(std::ffi::OsStr::new(name), None)),
+                "{name} is not removed: {envs:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proxy_refuses_a_kubeconfig_proxy_url() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let kubectl = dir.path().join("kubectl");
+        // `config view` reports a proxy-url; anything else would succeed.
+        std::fs::write(
+            &kubectl,
+            "#!/bin/sh\n[ \"$1\" = config ] && echo socks5://corp:1080\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path = Some(kubectl.display().to_string());
+        let proxied =
+            K8sCommandOptions::new(path.clone(), None).with_proxy("socks5://127.0.0.1:1".into());
+        let error = get_k8s_namespaces("prod", &proxied).expect_err("proxy-url must be refused");
+        assert!(error.contains("proxy-url socks5://corp:1080"), "{error}");
+        // Without the SSH proxy, the kubeconfig's own route is fine.
+        get_k8s_namespaces("prod", &K8sCommandOptions::new(path, None)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proxy_refuses_a_loopback_api_server() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let kubectl = dir.path().join("kubectl");
+        std::fs::write(
+            &kubectl,
+            "#!/bin/sh\n[ \"$1\" = config ] && printf '\\nhttps://127.0.0.1:6443\\n'\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let proxied = K8sCommandOptions::new(Some(kubectl.display().to_string()), None)
+            .with_proxy("socks5://127.0.0.1:1".into());
+        let error = get_k8s_namespaces("kind", &proxied).expect_err("loopback must be refused");
+        assert!(error.contains("https://127.0.0.1:6443"), "{error}");
+    }
+
+    #[test]
+    fn loopback_api_servers_are_recognised() {
+        use super::command::is_loopback_server;
+        for server in [
+            "https://127.0.0.1:6443",
+            "https://localhost:6443/",
+            "https://[::1]:6443",
+            "http://127.0.0.2",
+            "https://[::ffff:127.0.0.1]:6443",
+        ] {
+            assert!(is_loopback_server(server), "{server}");
+        }
+        for server in [
+            "https://10.0.0.1:6443",
+            "https://api.localhost",
+            "https://k8s.example.com",
+            "",
+            "https://[fd00::1]:443",
+        ] {
+            assert!(!is_loopback_server(server), "{server}");
+        }
+    }
 }
 
 mod path_validation_tests {
@@ -450,6 +530,70 @@ mod parse_lines_with_prefix_tests {
     fn test_empty_output() {
         let result = parse_lines_with_prefix("", "namespace/");
         assert!(result.is_empty());
+    }
+}
+
+mod parse_resource_names_tests {
+    use super::*;
+
+    #[test]
+    fn test_core_kinds_without_group() {
+        let output = "service/my-db\npod/mysql-0\n";
+        assert_eq!(parse_resource_names(output), vec!["my-db", "mysql-0"]);
+    }
+
+    #[test]
+    fn test_workload_kinds_with_api_group() {
+        let output = "deployment.apps/api\nreplicaset.apps/api-7d9f\nstatefulset.apps/oracle-db\n";
+        assert_eq!(
+            parse_resource_names(output),
+            vec!["api", "api-7d9f", "oracle-db"]
+        );
+    }
+
+    #[test]
+    fn test_line_without_kind_is_kept() {
+        assert_eq!(parse_resource_names("  my-db  \n\n"), vec!["my-db"]);
+    }
+
+    #[test]
+    fn test_empty_output() {
+        assert!(parse_resource_names("").is_empty());
+    }
+}
+
+mod parse_active_replica_sets_tests {
+    use super::*;
+
+    #[test]
+    fn test_keeps_only_replica_sets_with_replicas() {
+        let output = "api-7d9f   2\napi-6c8f   <none>\napi-5b2a   0\nworker-1a   1\n";
+        assert_eq!(
+            parse_active_replica_sets(output),
+            vec!["api-7d9f", "worker-1a"]
+        );
+    }
+
+    #[test]
+    fn test_skips_blank_and_incomplete_rows() {
+        assert!(parse_active_replica_sets("\n  \napi-7d9f\n").is_empty());
+    }
+
+    #[test]
+    fn test_empty_output() {
+        assert!(parse_active_replica_sets("").is_empty());
+    }
+}
+
+mod get_k8s_resources_tests {
+    use super::*;
+
+    #[test]
+    fn test_unsupported_type_is_rejected_before_kubectl_runs() {
+        let error =
+            get_k8s_resources("ctx", "ns", "job", &K8sCommandOptions::default()).unwrap_err();
+        assert!(error.contains("Unsupported resource type 'job'"));
+        assert!(error.contains("service, pod, deployment, replicaset, statefulset"));
     }
 }
 

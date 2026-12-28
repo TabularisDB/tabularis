@@ -26,6 +26,7 @@ import type {
 } from '@/types/plugins';
 import type {ConnectionTag} from '@/types/tags';
 import type {ExplainQueryOutput} from '@tabularis/explain';
+import type {TabTransactionStateEvent} from './events';
 import type {
     BatchStatementResult,
     EditorPreferences,
@@ -33,6 +34,7 @@ import type {
     TableColumn,
     TableSchema,
 } from '@/types/editor';
+import type {EditorRequest} from '@/types/editorRequests';
 import type {ForeignKey, Index} from '@/types/schema';
 import type {MonacoThemeDefinition, Theme} from '@/types/theme';
 import type {Settings} from '@/contexts/SettingsContext';
@@ -46,6 +48,7 @@ import type {
 } from '@/types/queryHistory';
 import type {SchemaNoteTarget, SchemaNotesState} from '@/types/schemaNotes';
 import type {UserOverrides} from '@/utils/keybindings';
+import type {K8sResourceType} from '@/utils/k8sResourceTypes';
 import type {NotebookMetadata} from '@/types/notebook';
 import type {
     AiActivityEvent,
@@ -59,6 +62,7 @@ import type {
     AiProviderModels,
     AiSessionSummary,
     AiTableNameRequest,
+    AiUndoOutcome,
     ApprovalDecisionPayload,
     PendingApproval,
 } from '@/types/ai';
@@ -95,6 +99,7 @@ import type {
 } from '@/types/themeCatalog';
 import type {ThemeRegistryPlugin, ThemeRegistrySnapshot} from '@/utils/themeDiscovery';
 import type {StorageLocationInfo, StorageLocationInspection} from '@/utils/storageLocation';
+import type {TeamShareStatus} from '@/utils/teamShare';
 
 export type AuthorizationLevel = 'session' | 'database' | 'sensitive' | 'local-admin';
 
@@ -191,6 +196,7 @@ export interface ConnectionParameters {
     read_only?: boolean;
     /** Omit to preserve the current override on edit; send null to inherit. */
     mcp_approval_mode?: McpApprovalMode | null;
+    mcp_skip_read_only_transaction?: boolean;
     driver: string;
     database: string | string[];
     default_database?: string;
@@ -207,6 +213,10 @@ export interface ConnectionParameters {
     enable_cleartext_plugin?: boolean;
     pipes_as_concat?: boolean;
     use_iam_auth?: boolean;
+    iam_auto_generate_token?: boolean;
+    iam_aws_profile?: string;
+    iam_aws_region?: string;
+    iam_prompt_mfa?: boolean;
     credential_profile_id?: string;
     ssh_enabled?: boolean;
     ssh_connection_id?: string;
@@ -217,6 +227,12 @@ export interface ConnectionParameters {
     ssh_key_file?: string;
     ssh_key_passphrase?: string;
     ssh_allow_passphrase_prompt?: boolean;
+    /** Docker container on the SSH host to forward to instead of host:port. */
+    docker_container?: string;
+    docker_compose_project?: string;
+    docker_compose_service?: string;
+    docker_network?: string;
+    docker_relay?: 'exec' | 'run';
     save_in_keychain?: boolean;
     k8s_enabled?: boolean;
     k8s_connection_id?: string;
@@ -227,6 +243,7 @@ export interface ConnectionParameters {
     k8s_port?: number;
     k8s_kubectl_path?: string;
     k8s_kubeconfig_path?: string;
+    k8s_ssh_mode?: K8sSshMode;
     startup_script?: string;
     extra?: Record<string, string>;
     connection_id?: string;
@@ -254,6 +271,7 @@ export interface SshConnection {
     key_passphrase?: string;
     allow_passphrase_prompt?: boolean;
     save_in_keychain?: boolean;
+    jump_host_id?: string;
 }
 
 export type SshConnectionInput = Partial<Omit<SshConnection, 'id' | 'name'>>;
@@ -262,6 +280,17 @@ export interface CredentialProfile {
     id: string;
     name: string;
     username: string;
+}
+
+/** A running container on an SSH host, offered as a Docker tunnel target. */
+export interface DockerContainerInfo {
+    name: string;
+    image: string;
+    compose_project: string | null;
+    compose_service: string | null;
+    /** TCP ports the container exposes, as seen inside the container. */
+    ports: number[];
+    networks: string[];
 }
 
 export interface SshTestRequest extends Partial<SshConnection> {
@@ -275,7 +304,7 @@ export interface K8sConnection {
     name: string;
     context: string;
     namespace: string;
-    resource_type: 'service' | 'pod';
+    resource_type: K8sResourceType;
     resource_name: string;
     port: number;
     kubectl_path?: string;
@@ -293,14 +322,25 @@ export interface K8sConnectionInput {
     kubeconfig_path?: string;
 }
 
+/** Where kubectl runs for a Kubernetes route that goes through SSH. */
+export type K8sSshMode = 'remote' | 'proxy';
+
+/** Kubernetes discovery through an SSH login: kubectl on the SSH host, or here through its SOCKS5 proxy. */
+export interface K8sSshRoute {
+    mode: K8sSshMode;
+    ssh: SshTestRequest;
+}
+
 export interface K8sCommandOptions {
     kubectl_path?: string;
     kubeconfig_path?: string;
+    ssh?: K8sSshRoute;
 }
 
 export interface K8sCommandRequest {
     kubectlPath?: string;
     kubeconfigPath?: string;
+    ssh?: K8sSshRoute;
 }
 
 export interface SaveConnectionRequest {
@@ -313,6 +353,8 @@ export interface SaveConnectionRequest {
 
 export interface UpdateConnectionRequest extends SaveConnectionRequest {
     id: string;
+    /** Redacted snapshot from the list when recovering a missing password. */
+    expectedConnection?: SavedConnection;
 }
 
 interface ConnectionIdRequest {
@@ -347,7 +389,11 @@ interface ViewMetadataRequest extends MetadataRequest {
 }
 
 export interface ExecuteQueryRequest extends MetadataRequest {
+    /** Accept only a single read and run it with the driver's read-only protection. */
+    readOnly?: boolean;
     sessionId?: string;
+    /** Run in the tab session's transaction instead of committing each statement. */
+    manualCommit?: boolean;
     query: string;
     limit?: number;
     page?: number;
@@ -359,10 +405,26 @@ export interface ExecutePluginReadOnlyQueryRequest extends MetadataRequest {
 
 export interface ExecuteQueryBatchRequest extends MetadataRequest {
     sessionId?: string;
+    /** Run in the tab session's transaction instead of committing each statement. */
+    manualCommit?: boolean;
     queries: string[];
     limit?: number;
     page?: number;
     batchId?: string;
+}
+
+export interface ExecuteTransactionalBatchRequest extends MetadataRequest {
+    queries: string[];
+    batchId?: string;
+    queryRequestId?: string;
+}
+
+export interface TransactionalBatchResult {
+    completedBatches: number;
+    totalBatches: number;
+    cancelled: boolean;
+    rollbackError?: string | null;
+    affectedRows?: number | null;
 }
 
 export interface ExplainQueryRequest extends MetadataRequest {
@@ -386,10 +448,58 @@ export interface DmlPreview {
     assignedColumns: string[];
     hasFilter: boolean;
     limit: number;
+    /** Exact number of rows the statement targets, from the same snapshot as `result`. */
+    matchedRows: number;
     truncated: boolean;
+    /** When the count and the rows were read, in UTC. */
+    computedAt: string;
     triggers: number;
     rules: number;
+    /** Row-level security applies, so the statement can affect a different number of rows. */
+    rowSecurity: boolean;
     result: QueryResult;
+}
+
+export interface PreviewPendingApprovalRequest {
+    approvalId: string;
+    /** The reviewer's text, when it differs from the requested one. */
+    editedQuery?: string;
+}
+
+export interface PreviewDeleteImpactRequest extends MetadataRequest {
+    table: string;
+    /** The identity of each row to delete, as `delete_record` gets it. */
+    rows: Record<string, unknown>[];
+    /** Check even when there are more rows than `rowCap`. */
+    force?: boolean;
+}
+
+export type DeleteImpactAction = 'cascade' | 'setNull' | 'setDefault' | 'block' | 'unknown';
+
+export interface DeleteImpactEntry {
+    table: string;
+    schema: string | null;
+    constraint: string;
+    columns: string[];
+    /** The table whose deleted rows these rows reference. */
+    via: string;
+    depth: number;
+    action: DeleteImpactAction;
+    rows: number;
+    /** The cascade reached a table already on its path and was not followed further. */
+    cycle: boolean;
+}
+
+export interface DeleteImpact {
+    status: 'checked' | 'unsupported' | 'tooManyRows' | 'timedOut';
+    entries: DeleteImpactEntry[];
+    blocked: boolean;
+    limitReached: boolean;
+    /** The foreign keys of some schemas could not be read: references from there are missing. */
+    incomplete: boolean;
+    maxDepth: number;
+    rowCap: number;
+    timeoutSecs: number;
 }
 
 export interface CancelQueryRequest extends ConnectionIdRequest {
@@ -450,6 +560,20 @@ export interface ServerSession {
     duration_ms: number | null;
     query: string | null;
     is_current: boolean;
+}
+
+export type BlockingWaitsStatus =
+    'available' | 'unsupported' | 'insufficient_privileges' | 'unavailable';
+
+export interface ServerSessionWait {
+    waiting_session_id: string;
+    blocking_session_id: string;
+}
+
+export interface ServerSessionWaitsResult {
+    status: BlockingWaitsStatus;
+    waits: ServerSessionWait[];
+    message?: string | null;
 }
 
 export interface DbPrivilegeCatalog {
@@ -724,6 +848,9 @@ export type ExecuteXlsxImportRequest = XlsxImportSourceRequest & {
         create_table: boolean;
         if_exists: 'fail' | 'append' | 'replace';
         add_columns?: ColumnDefinition[];
+        /** Same as `execute_clipboard_import`; `insert` when omitted. */
+        row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+        key_columns?: string[];
     };
 };
 
@@ -807,6 +934,16 @@ export interface CommandMap {
         void,
         'database'
     >;
+    commit_query_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'database'
+    >;
+    rollback_query_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'database'
+    >;
     set_selected_databases: CommandDefinition<
         ConnectionIdRequest & {databases: string[]},
         void,
@@ -831,15 +968,19 @@ export interface CommandMap {
                 create_table: boolean;
                 if_exists: 'fail' | 'append' | 'replace';
                 add_columns: ColumnDefinition[];
+                /** What to do with rows whose key exists; `insert` when omitted (#1716). */
+                row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+                /** The primary or unique key `row_mode` matches rows by. */
+                key_columns?: string[];
             };
         },
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     preview_xlsx_import: CommandDefinition<PreviewXlsxImportRequest, XlsxPreviewResult, 'database'>;
     execute_xlsx_import: CommandDefinition<
         ExecuteXlsxImportRequest,
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     is_debug_mode: CommandDefinition<undefined, boolean, 'local-admin'>;
@@ -859,6 +1000,9 @@ export interface CommandMap {
     open_data_file: CommandDefinition<OpenDataFileRequest, OpenedDataFile, 'local-admin'>;
     /** Desktop-only: host paths the system handed to the app ("Open with", command line). */
     consume_pending_data_files: CommandDefinition<undefined, string[], 'local-admin'>;
+    /** Desktop-only: queries sent by the `open_in_editor` MCP tool. */
+    claim_editor_requests: CommandDefinition<undefined, EditorRequest[], 'local-admin'>;
+    complete_editor_request: CommandDefinition<{id: string; error?: string}, void, 'local-admin'>;
     get_installation_source: CommandDefinition<undefined, string | null, 'local-admin'>;
     // MCP client status and installation operate on host configuration files or
     // local client CLIs, so browsers may use them only in local-admin Web mode.
@@ -1041,6 +1185,7 @@ export interface CommandMap {
 
     test_connection: CommandDefinition<{request: TestConnectionRequest}, string, 'database'>;
     open_saved_connection: CommandDefinition<ConnectionIdRequest, string, 'database'>;
+    respond_iam_mfa_prompt: CommandDefinition<{id: number; code: string | null}, void, 'sensitive'>;
     disconnect_connection: CommandDefinition<ConnectionIdRequest, void, 'database'>;
 
     export_connections_file: CommandDefinition<
@@ -1136,6 +1281,11 @@ export interface CommandMap {
     >;
     delete_ssh_connection: CommandDefinition<{id: string}, void, 'local-admin'>;
     test_ssh_connection: CommandDefinition<{ssh: SshTestRequest}, string, 'local-admin'>;
+    list_docker_containers: CommandDefinition<
+        {ssh?: SshTestRequest},
+        DockerContainerInfo[],
+        'local-admin'
+    >;
     respond_ssh_askpass: CommandDefinition<
         {id: number; response: string | null},
         void,
@@ -1339,6 +1489,11 @@ export interface CommandMap {
         'sensitive'
     >;
     list_server_sessions: CommandDefinition<ConnectionIdRequest, ServerSession[], 'session'>;
+    list_server_session_waits: CommandDefinition<
+        ConnectionIdRequest,
+        ServerSessionWaitsResult,
+        'session'
+    >;
     cancel_server_session: CommandDefinition<
         ConnectionIdRequest & {sessionId: string},
         void,
@@ -1361,6 +1516,11 @@ export interface CommandMap {
         BatchStatementResult[],
         'database'
     >;
+    execute_transactional_batch: CommandDefinition<
+        ExecuteTransactionalBatchRequest,
+        TransactionalBatchResult,
+        'database'
+    >;
     count_query: CommandDefinition<
         MetadataRequest & {query: string; sessionId?: string},
         number,
@@ -1379,8 +1539,15 @@ export interface CommandMap {
     temporary_write_status: CommandDefinition<ConnectionIdRequest, WriteUnlockStatus, 'database'>;
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
+    preview_delete_impact: CommandDefinition<PreviewDeleteImpactRequest, DeleteImpact, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
+    cancel_transactional_batch: CommandDefinition<CancelQueryRequest, void, 'database'>;
     get_server_now: CommandDefinition<ConnectionIdRequest, string, 'database'>;
+    get_open_transactions: CommandDefinition<
+        ConnectionIdRequest,
+        TabTransactionStateEvent[],
+        'database'
+    >;
 
     get_saved_queries: CommandDefinition<ConnectionIdRequest, SavedQuery[], 'database'>;
     save_query: CommandDefinition<
@@ -1492,7 +1659,11 @@ export interface CommandMap {
 
     delete_record: CommandDefinition<RecordIdentityRequest, number, 'database'>;
     update_record: CommandDefinition<
-        RecordIdentityRequest & {colName: string; newVal: unknown},
+        RecordIdentityRequest & {
+            colName: string;
+            newVal: unknown;
+            expectedValues?: Record<string, unknown>;
+        },
         number,
         'database'
     >;
@@ -1552,6 +1723,12 @@ export interface CommandMap {
     clear_ai_activity: CommandDefinition<undefined, void, 'sensitive'>;
     list_pending_approvals: CommandDefinition<undefined, PendingApproval[], 'sensitive'>;
     decide_pending_approval: CommandDefinition<ApprovalDecisionPayload, void, 'sensitive'>;
+    preview_pending_approval: CommandDefinition<
+        PreviewPendingApprovalRequest,
+        DmlPreview,
+        'sensitive'
+    >;
+    undo_ai_write: CommandDefinition<{eventId: string}, AiUndoOutcome, 'sensitive'>;
 
     get_config: CommandDefinition<undefined, PersistedConfig, 'local-admin'>;
     save_config: CommandDefinition<{config: PersistedConfig}, void, 'local-admin'>;
@@ -1697,6 +1874,28 @@ export interface CommandMap {
     >;
     reset_storage_location: CommandDefinition<undefined, StorageLocationInfo, 'local-admin'>;
     get_app_data_dir: CommandDefinition<undefined, string, 'local-admin'>;
+
+    /** Team share: selected connections and their credentials in a vault on a shared folder. */
+    get_team_share_status: CommandDefinition<undefined, TeamShareStatus, 'local-admin'>;
+    /** `path` is a host folder; browsers may only use server file browser roots. */
+    setup_team_share: CommandDefinition<
+        {path: string; masterPassword: string},
+        TeamShareStatus,
+        'local-admin'
+    >;
+    unlock_team_share: CommandDefinition<{masterPassword: string}, TeamShareStatus, 'local-admin'>;
+    lock_team_share: CommandDefinition<undefined, TeamShareStatus, 'local-admin'>;
+    sync_team_share: CommandDefinition<undefined, TeamShareStatus, 'local-admin'>;
+    disable_team_share: CommandDefinition<
+        {keepConnections: boolean},
+        TeamShareStatus,
+        'local-admin'
+    >;
+    set_connections_shared: CommandDefinition<
+        {connectionIds: string[]; shared: boolean},
+        TeamShareStatus,
+        'local-admin'
+    >;
 
     /** Paths are host paths; browsers may only use server file browser roots. */
     read_sql_file: CommandDefinition<{path: string}, string, 'local-admin'>;

@@ -3,6 +3,8 @@ import {useTranslation} from 'react-i18next';
 import {Loader2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
 import type {DmlPreview} from '@/api/contract';
+import {DmlPreviewNotices} from './DmlPreviewNotices';
+import {DmlPreviewTable} from './DmlPreviewTable';
 
 interface DmlPreviewModalProps {
     isOpen: boolean;
@@ -11,13 +13,6 @@ interface DmlPreviewModalProps {
     error: string | null;
     loading: boolean;
     onRunStatement?: (sql: string) => void;
-}
-
-function formatCell(value: unknown): string {
-    if (value === null || value === undefined) return 'NULL';
-    if (typeof value === 'string') return value;
-    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-    return JSON.stringify(value);
 }
 
 export const DmlPreviewModal = ({
@@ -87,29 +82,7 @@ export const DmlPreviewModal = ({
                     )}
                     {preview && !loading && (
                         <>
-                            {!preview.hasFilter && (
-                                <p
-                                    className="text-sm text-accent-warning bg-accent-warning/10 border border-accent-warning/30 rounded px-3 py-2"
-                                    role="status"
-                                >
-                                    {t('editor.dmlPreview.noFilter', {target: preview.target})}
-                                </p>
-                            )}
-                            {preview.truncated && (
-                                <p className="text-sm text-secondary" role="status">
-                                    {t('editor.dmlPreview.truncated', {limit: preview.limit})}
-                                </p>
-                            )}
-                            {(preview.triggers > 0 || preview.rules > 0) && (
-                                <p className="text-sm text-secondary" role="status">
-                                    {t('editor.dmlPreview.triggers', {
-                                        triggers: preview.triggers,
-                                        rules: preview.rules,
-                                        target: preview.target,
-                                    })}
-                                </p>
-                            )}
-                            <p className="text-sm text-muted">{t('editor.dmlPreview.canDiffer')}</p>
+                            <DmlPreviewNotices preview={preview} />
                             <div>
                                 <h3 className="text-xs font-medium text-secondary mb-1">
                                     {t('editor.dmlPreview.previewSql')}
@@ -118,52 +91,7 @@ export const DmlPreviewModal = ({
                                     {preview.previewSql}
                                 </pre>
                             </div>
-                            {preview.result.rows.length === 0 ? (
-                                <p className="text-sm text-secondary">
-                                    {t('editor.dmlPreview.empty')}
-                                </p>
-                            ) : (
-                                <div className="overflow-auto border border-default rounded max-h-[40vh]">
-                                    <table className="min-w-full text-xs font-mono border-collapse">
-                                        <thead className="bg-surface-secondary sticky top-0">
-                                            <tr>
-                                                {preview.result.columns.map((column, index) => (
-                                                    <th
-                                                        key={`${column}-${index}`}
-                                                        scope="col"
-                                                        className={headerClass(preview, index)}
-                                                    >
-                                                        {column}
-                                                    </th>
-                                                ))}
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {preview.result.rows.map((row, rowIndex) => (
-                                                <tr
-                                                    key={rowIndex}
-                                                    className="border-t border-default odd:bg-elevated even:bg-surface-secondary/40"
-                                                >
-                                                    {preview.result.columns.map(
-                                                        (column, colIndex) => (
-                                                            <td
-                                                                key={`${rowIndex}-${column}-${colIndex}`}
-                                                                className={cellClass(
-                                                                    preview,
-                                                                    colIndex,
-                                                                    row[colIndex],
-                                                                )}
-                                                            >
-                                                                {formatCell(row[colIndex])}
-                                                            </td>
-                                                        ),
-                                                    )}
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
+                            <DmlPreviewTable preview={preview} />
                         </>
                     )}
                 </div>
@@ -190,29 +118,3 @@ export const DmlPreviewModal = ({
         </Modal>
     );
 };
-
-function isAssignedPair(preview: DmlPreview, index: number): 'current' | 'proposed' | null {
-    if (preview.kind !== 'update') return null;
-    const assigned = preview.assignedColumns.length * 2;
-    if (index >= assigned) return null;
-    return index % 2 === 0 ? 'current' : 'proposed';
-}
-
-function headerClass(preview: DmlPreview, index: number): string {
-    const kind = isAssignedPair(preview, index);
-    const base =
-        'text-left font-medium text-secondary px-3 py-2 whitespace-nowrap border-r border-default last:border-r-0';
-    if (kind === 'current') return `${base} bg-surface-tertiary`;
-    if (kind === 'proposed') return `${base} bg-accent-primary/10 text-primary`;
-    return base;
-}
-
-function cellClass(preview: DmlPreview, index: number, value: unknown): string {
-    const kind = isAssignedPair(preview, index);
-    const nullish = value === null || value === undefined;
-    const base =
-        'px-3 py-1.5 whitespace-nowrap border-r border-default last:border-r-0 text-primary';
-    const muted = nullish ? ' text-muted italic' : '';
-    if (kind === 'proposed') return `${base}${muted} bg-accent-primary/5`;
-    return `${base}${muted}`;
-}

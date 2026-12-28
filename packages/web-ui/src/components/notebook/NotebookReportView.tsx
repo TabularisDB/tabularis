@@ -4,7 +4,7 @@ import {DataGrid} from '@/components/ui/DataGrid';
 import {ErrorDisplay} from '@/components/ui/ErrorDisplay';
 import type {NotebookCell, NotebookParam, RunAllResult} from '@/types/notebook';
 import {isCellIncludedInReport, isCellOutputOutdated} from '@/utils/notebook';
-import type {ParamDrafts} from '@/utils/notebookParams';
+import type {NewParamStore, ParamDrafts} from '@/utils/notebookParams';
 import {canRenderChart} from '@/utils/notebookChart';
 import {CellChart} from './CellChart';
 import {CellKpi} from './CellKpi';
@@ -17,6 +17,8 @@ interface NotebookReportViewProps {
     params: NotebookParam[];
     onParamsChange: (params: NotebookParam[]) => void;
     paramDrafts?: ParamDrafts;
+    newParam?: NewParamStore;
+    controlsKey?: string | null;
     onParamDraftsChange?: (drafts: ParamDrafts) => void;
     typedParamsSupported?: boolean;
     runAllResult: RunAllResult | null;
@@ -117,6 +119,8 @@ export function NotebookReportView({
     params,
     onParamsChange,
     paramDrafts,
+    newParam,
+    controlsKey,
     onParamDraftsChange,
     typedParamsSupported,
     runAllResult,
@@ -131,6 +135,8 @@ export function NotebookReportView({
         <div className="flex-1 overflow-auto p-4 sm:p-6">
             <div className="max-w-4xl mx-auto w-full space-y-4">
                 <ParamsPanel
+                    key={controlsKey}
+                    newParam={newParam}
                     params={params}
                     onParamsChange={onParamsChange}
                     drafts={paramDrafts}

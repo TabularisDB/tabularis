@@ -1,6 +1,9 @@
 import type {QueryResult} from '@/types/editor';
 import {
     csvField,
+    csvRecord,
+    jsonExportKeys,
+    rowToResultObject,
     rowsToHtmlTable,
     rowsToMarkdown,
     rowsToSqlInsert,
@@ -62,6 +65,18 @@ export function resolveExportScope(
 }
 
 /**
+ * The scope the export menu starts on, before the user picks one. A result
+ * the driver cut without paging it (`truncated`, no `pagination`) starts on
+ * the loaded rows: streaming it runs the statement again, and such a statement
+ * is not always a read (`UPDATE ... RETURNING`, a CTE that writes). Every
+ * other result starts on all rows; a paged one comes from a query the grid
+ * already runs again for each page.
+ */
+export function defaultExportScope(result: QueryResult): ExportScope {
+    return result.truncated && !result.pagination ? 'loaded' : 'all';
+}
+
+/**
  * Describes a loaded-rows export that may not contain the whole query result.
  * `totalRows` is null when the backend did not report a count, in which case
  * the result is treated as partial if more pages exist or the loaded page is
@@ -104,14 +119,6 @@ export function getLoadedRowsExportLimit(result: QueryResult): {
  */
 const NULL_CSV_VALUE = 'NULL';
 
-function rowToResultObject(columns: string[], row: unknown[]): Record<string, unknown> {
-    const obj: Record<string, unknown> = {};
-    columns.forEach((column, index) => {
-        obj[column] = row[index] ?? null;
-    });
-    return obj;
-}
-
 function csvValue(value: unknown, delimiter: string): string {
     const text =
         value === null || value === undefined
@@ -124,8 +131,9 @@ function csvValue(value: unknown, delimiter: string): string {
 }
 
 function rowsToCsvExport(rows: unknown[][], columns: string[], delimiter: string): string {
-    const header = columns.map((column) => csvValue(column, delimiter)).join(delimiter);
-    const body = rows.map((row) => row.map((value) => csvValue(value, delimiter)).join(delimiter));
+    const encode = (value: unknown) => csvValue(value, delimiter);
+    const header = csvRecord(columns, delimiter, encode);
+    const body = rows.map((row) => csvRecord(row, delimiter, encode));
     return toLineFile([header, ...body]);
 }
 
@@ -181,13 +189,16 @@ export function formatRowsForExport(
     tableName?: string | null,
     driver?: CopyDriver,
 ): string {
-    if (format === 'json') {
-        const objects = rows.map((row) => rowToResultObject(columns, row));
-        return JSON.stringify(objects, null, 2);
-    }
-
-    if (format === 'ndjson') {
-        return toLineFile(rows.map((row) => JSON.stringify(rowToResultObject(columns, row))));
+    if (format === 'json' || format === 'ndjson') {
+        const keys = jsonExportKeys(columns);
+        if (format === 'json') {
+            return JSON.stringify(
+                rows.map((row) => rowToResultObject(keys, row)),
+                null,
+                2,
+            );
+        }
+        return toLineFile(rows.map((row) => JSON.stringify(rowToResultObject(keys, row))));
     }
 
     if (format === 'markdown') {

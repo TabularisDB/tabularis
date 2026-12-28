@@ -2,8 +2,48 @@ import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig, ChartType} from '@/types/notebook';
 
 export interface ChartDataPoint {
-    label: string;
-    [key: string]: string | number;
+    category: string;
+    /**
+     * Series values keyed by value column. Recharts copies a data point's
+     * fields onto the SVG elements it draws for pie sectors and bars when the
+     * field name is an SVG attribute (`values` is one), and React then fails to
+     * stringify this prototype-less object. Keep this name off the SVG
+     * attribute list.
+     */
+    series: Record<string, number>;
+}
+
+/**
+ * A prototype-less dictionary for series values. SQL aliases are arbitrary
+ * strings, so a plain object would treat names such as `__proto__`,
+ * `constructor` or `toString` as inherited members instead of series entries.
+ */
+function createSeriesValues(): Record<string, number> {
+    return Object.create(null) as Record<string, number>;
+}
+
+/**
+ * SQL results can contain JSON objects. An object without a callable
+ * `toString`/`valueOf` throws when coerced, which would abort the whole chart
+ * render or HTML export. Treat uncoercible values as zero instead.
+ */
+function toChartNumber(value: unknown): number {
+    if (typeof value === 'number') return value;
+    try {
+        return Number(value) || 0;
+    } catch {
+        return 0;
+    }
+}
+
+/** Same guard for category labels; an uncoercible value becomes an empty label. */
+function toChartLabel(value: unknown): string {
+    if (value == null) return '';
+    try {
+        return String(value);
+    } catch {
+        return '';
+    }
 }
 
 export function canRenderChart(result: QueryResult): boolean {
@@ -65,10 +105,44 @@ export function buildDefaultChartConfig(result: QueryResult): CellChartConfig | 
     };
 }
 
+/** A chart type this build knows how to render. */
+export function isKnownChartType(type: string): type is ChartType {
+    return type === 'bar' || type === 'line' || type === 'pie';
+}
+
+/**
+ * A chart config from an untrusted notebook file, or null. An incomplete
+ * config (no label column field, or no value column) is dropped instead of failing the
+ * whole import: the cell keeps its result and can get a fresh default config
+ * when the chart is toggled on again. A type named by a non-empty string this
+ * build does not know (a later build may have added it) is kept as found, like
+ * `sanitizeParam` keeps unknown parameter types: the chart renders nothing
+ * today, and dropping it would let the next save strip it from the file.
+ */
+export function sanitizeChartConfig(raw: unknown): CellChartConfig | null {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.type !== 'string' || obj.type === '') return null;
+    // Column names may be empty: SQLite accepts `SELECT 'West' AS ""`, and
+    // buildDefaultChartConfig picks such a column like any other.
+    if (typeof obj.labelColumn !== 'string') return null;
+    if (!Array.isArray(obj.valueColumns) || obj.valueColumns.length === 0) return null;
+    if (!obj.valueColumns.every((col) => typeof col === 'string')) return null;
+    return {
+        type: obj.type as ChartType,
+        labelColumn: obj.labelColumn,
+        valueColumns: obj.valueColumns as string[],
+    };
+}
+
 export function transformResultToChartData(
     result: QueryResult,
     config: CellChartConfig,
 ): ChartDataPoint[] {
+    // Defense in depth for configs that entered the app before import
+    // sanitization existed: a config without value columns renders nothing.
+    if (!Array.isArray(config.valueColumns)) return [];
+
     const labelIdx = result.columns.indexOf(config.labelColumn);
     if (labelIdx === -1) return [];
 
@@ -79,13 +153,13 @@ export function transformResultToChartData(
     if (valueIndices.length === 0) return [];
 
     return result.rows.map((row) => {
-        const point: ChartDataPoint = {
-            label: row[labelIdx] != null ? String(row[labelIdx]) : '',
-        };
+        const series = createSeriesValues();
         for (const {name, idx} of valueIndices) {
-            const val = row[idx];
-            point[name] = typeof val === 'number' ? val : Number(val) || 0;
+            series[name] = toChartNumber(row[idx]);
         }
-        return point;
+        return {
+            category: toChartLabel(row[labelIdx]),
+            series,
+        };
     });
 }

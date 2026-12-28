@@ -2,12 +2,14 @@ import {describe, it, expect} from 'vitest';
 import {
     extractOutline,
     filterOutlineEntries,
+    filterOutlineNeedsAttention,
     type OutlineEntry,
     getSqlCellExecutionStatus,
     getUnnamedCellsWithContent,
 } from '@/utils/notebookOutline';
 import type {NotebookCell} from '@/types/notebook';
 import type {QueryResult} from '@/types/editor';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 function makeQueryResult(overrides: Partial<QueryResult> = {}): QueryResult {
     return {
@@ -294,6 +296,23 @@ describe('notebookOutline', () => {
             expect(getSqlCellExecutionStatus(cells[2], cells)).toBe('idle');
         });
 
+        it("is not blocked by a reference in a comment of the connection's dialect", () => {
+            const cells = [
+                makeCell({
+                    id: 'a',
+                    type: 'sql',
+                    alias: 'off',
+                    content: 'SELECT 1',
+                    isDisabled: true,
+                }),
+                makeCell({id: 'b', type: 'sql', content: 'SELECT 1 # {{off}}', result: output}),
+            ];
+            const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+            expect(getSqlCellExecutionStatus(cells[1], cells, mysql)).toBe('has_output');
+            expect(extractOutline(cells, mysql)[1].status).toBe('has_output');
+            expect(getSqlCellExecutionStatus(cells[1], cells)).toBe('blocked');
+        });
+
         it('does not look for prerequisites without the notebook cells', () => {
             expect(
                 getSqlCellExecutionStatus({content: 'SELECT * FROM {{cell_1}}', result: output}),
@@ -444,5 +463,22 @@ describe('notebookOutline', () => {
             expect(result[1].cellIndex).toBe(0);
             expect(result[2].cellIndex).toBe(1);
         });
+    });
+});
+
+describe('filterOutlineNeedsAttention', () => {
+    const base = {level: 1, cellIndex: 0};
+    const entries: OutlineEntry[] = [
+        {...base, text: 'a', cellId: 'a', cellType: 'sql', status: 'failed'},
+        {...base, text: 'b', cellId: 'b', cellType: 'sql', status: 'blocked'},
+        {...base, text: 'c', cellId: 'c', cellType: 'sql', status: 'has_output'},
+        {...base, text: 'd', cellId: 'd', cellType: 'sql', status: 'disabled'},
+        {...base, text: 'e', cellId: 'e', cellType: 'sql', status: 'idle'},
+        {...base, text: 'f', cellId: 'f', cellType: 'sql', status: 'running'},
+        {...base, text: 'g', cellId: 'g', cellType: 'markdown'},
+    ];
+
+    it('keeps only failed and blocked SQL entries', () => {
+        expect(filterOutlineNeedsAttention(entries).map((e) => e.cellId)).toEqual(['a', 'b']);
     });
 });

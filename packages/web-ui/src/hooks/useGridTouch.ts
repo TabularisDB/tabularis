@@ -44,6 +44,7 @@ export function useGridTouch(width: number) {
 
     return {
         compact: compactLayout || lastClickWasTouch,
+        isTouchClick,
         shouldOpenDraft,
         handlers: {
             onPointerDownCapture(event: PointerEvent) {

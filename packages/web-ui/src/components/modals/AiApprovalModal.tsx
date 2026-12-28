@@ -29,8 +29,9 @@ import type {PendingApproval} from '@/types/ai';
 import {QueryKindBadge} from '@/components/settings/ai-activity/QueryKindBadge';
 import {VisualExplainView} from '@/components/explain/VisualExplainView';
 import type {ExplainViewMode} from '@tabularis/explain/react';
-import {approvalConnectionLabel, isDestructiveApproval} from '@/utils/aiActivity';
+import {approvalConnectionLabel, approvalEdit, isDestructiveApproval} from '@/utils/aiActivity';
 import {parseApprovalExplainPlan} from '@/utils/approvalExplain';
+import {ApprovalRowPreview} from './ApprovalRowPreview';
 
 interface AiApprovalModalProps {
     approval: PendingApproval;
@@ -95,13 +96,12 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
     }, [explainPlan, selectedNodeId]);
 
     const destructive = isDestructiveApproval(approval);
+    const edit = approvalEdit(approval, editing, editedQuery);
 
     const handleApprove = async () => {
         setSubmitting(true);
         try {
-            const final =
-                editing && editedQuery.trim() !== approval.query.trim() ? editedQuery : undefined;
-            await onApprove(final);
+            await onApprove(edit);
         } finally {
             setSubmitting(false);
         }
@@ -203,6 +203,8 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
                         </div>
                     </section>
 
+                    <ApprovalRowPreview key={approval.id} approval={approval} edit={edit} />
+
                     <section>
                         <div className="flex items-center justify-between mb-2">
                             <label className="text-xs uppercase font-bold text-muted">
@@ -219,6 +221,11 @@ export function AiApprovalModal({approval, onApprove, onDeny, onClose}: AiApprov
                                 </button>
                             )}
                         </div>
+                        {edit !== undefined && (
+                            <p className="text-xs text-accent-warning mb-2" role="status">
+                                {t('aiApproval.planForOriginal')}
+                            </p>
+                        )}
                         {explainPlan && planSummary ? (
                             <PlanSummaryBox plan={explainPlan} summary={planSummary} />
                         ) : (

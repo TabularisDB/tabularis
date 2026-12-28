@@ -1,5 +1,6 @@
 use serde_json::ser::{CompactFormatter, Formatter};
 use serde_json::Value;
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::io::Write;
 
 use super::format::value_to_csv_string;
@@ -96,12 +97,39 @@ impl<W: Write> RowSink for MarkdownSink<W> {
     }
 }
 
-/// Builds the `{ column: value }` object for one row, in column order. A
-/// missing value becomes `null`; a repeated column name keeps its first
-/// position and its last value, like the frontend `rowToResultObject`.
-fn row_to_object(headers: &[String], values: &[Value]) -> serde_json::Map<String, Value> {
-    let mut obj = serde_json::Map::with_capacity(headers.len());
-    for (i, name) in headers.iter().enumerate() {
+/// Reserve all original labels before allocating suffixes, matching jsonExportKeys in the frontend.
+fn json_export_keys(headers: &[String]) -> Vec<String> {
+    let mut used: HashSet<String> = headers.iter().cloned().collect();
+    if used.len() == headers.len() {
+        return headers.to_vec();
+    }
+
+    let mut next_suffix = HashMap::new();
+    headers
+        .iter()
+        .map(|header| match next_suffix.entry(header.as_str()) {
+            Entry::Vacant(entry) => {
+                entry.insert(1_usize);
+                header.clone()
+            }
+            Entry::Occupied(entry) => {
+                let suffix = entry.into_mut();
+                loop {
+                    let key = format!("{header}_{suffix}");
+                    *suffix += 1;
+                    if used.insert(key.clone()) {
+                        break key;
+                    }
+                }
+            }
+        })
+        .collect()
+}
+
+/// Builds the `{ column: value }` object in column order, padding missing values with `null`.
+fn row_to_object(keys: &[String], values: &[Value]) -> serde_json::Map<String, Value> {
+    let mut obj = serde_json::Map::with_capacity(keys.len());
+    for (i, name) in keys.iter().enumerate() {
         let val = values.get(i).cloned().unwrap_or(Value::Null);
         obj.insert(name.clone(), val);
     }
@@ -112,6 +140,7 @@ fn row_to_object(headers: &[String], values: &[Value]) -> serde_json::Map<String
 /// `serde_json::ser::CompactFormatter` so we never reinvent JSON framing.
 pub struct JsonSink<W: Write> {
     writer: W,
+    keys: Option<Vec<String>>,
     formatter: CompactFormatter,
     started: bool,
     first: bool,
@@ -121,6 +150,7 @@ impl<W: Write> JsonSink<W> {
     pub fn new(writer: W) -> Self {
         Self {
             writer,
+            keys: None,
             formatter: CompactFormatter,
             started: false,
             first: true,
@@ -146,7 +176,8 @@ impl<W: Write> RowSink for JsonSink<W> {
             .map_err(|e| e.to_string())?;
         self.first = false;
 
-        serde_json::to_writer(&mut self.writer, &row_to_object(headers, values))
+        let keys = self.keys.get_or_insert_with(|| json_export_keys(headers));
+        serde_json::to_writer(&mut self.writer, &row_to_object(keys, values))
             .map_err(|e| e.to_string())?;
 
         self.formatter
@@ -168,17 +199,19 @@ impl<W: Write> RowSink for JsonSink<W> {
 /// empty file, like the frontend NDJSON export.
 pub struct NdjsonSink<W: Write> {
     writer: W,
+    keys: Option<Vec<String>>,
 }
 
 impl<W: Write> NdjsonSink<W> {
     pub fn new(writer: W) -> Self {
-        Self { writer }
+        Self { writer, keys: None }
     }
 }
 
 impl<W: Write> RowSink for NdjsonSink<W> {
     fn write_row(&mut self, headers: &[String], values: &[Value]) -> Result<(), String> {
-        serde_json::to_writer(&mut self.writer, &row_to_object(headers, values))
+        let keys = self.keys.get_or_insert_with(|| json_export_keys(headers));
+        serde_json::to_writer(&mut self.writer, &row_to_object(keys, values))
             .map_err(|e| e.to_string())?;
         self.writer.write_all(b"\n").map_err(|e| e.to_string())
     }

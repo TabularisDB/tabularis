@@ -39,7 +39,8 @@ export async function renderWithSlotProbe(children: ReactNode, slots: SlotName[]
   const wrapper = ({ children }: { children: ReactNode }) => (
     <SettingsContext.Provider value={{
       settings: { ...DEFAULT_SETTINGS, activeExternalDrivers: ['context-probe'] },
-      updateSetting: vi.fn(), isLoading: false,
+      updateSetting: vi.fn(), updateSettings: vi.fn(), isLoading: false,
+      isLanguageReady: true, isLanguageSettled: true,
     }}>
       <TabularisClientProvider client={client}>
         <MemoryRouter><PluginSlotProvider>{children}</PluginSlotProvider></MemoryRouter>

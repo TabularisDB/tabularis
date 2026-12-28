@@ -605,6 +605,8 @@ async fn read_only_connection_is_refused_before_the_workbook_is_read() {
         create_table: true,
         if_exists: IfExistsStrategy::Fail,
         add_columns: Vec::new(),
+        row_mode: Default::default(),
+        key_columns: Vec::new(),
     };
 
     // The workbook does not exist, so the read-only error proves it was never opened.
@@ -903,6 +905,112 @@ fn rejects_out_of_range_date_and_duration_serials_and_keeps_valid_boundaries() {
         vec![
             vec!["1900-01-01", "00:00:00"],
             vec!["9999-12-31", "71003160:00:00"],
+        ]
+    );
+}
+
+/// The row mode and key chosen in the modal reach the import: an upsert from a
+/// sheet updates the row whose key exists and inserts the other one.
+#[tokio::test(flavor = "multi_thread")]
+async fn xlsx_import_passes_the_row_mode_and_key_through() {
+    use crate::application::import_row_modes::RowMode;
+    use crate::models::{ColumnDefinition, DatabaseSelection};
+
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(temp.path());
+    let db = temp.path().join("items.db");
+    // The driver opens an existing file only.
+    std::fs::File::create(&db).unwrap();
+    let params = ConnectionParams {
+        driver: "sqlite".into(),
+        database: DatabaseSelection::Single(db.to_str().unwrap().to_string()),
+        ..Default::default()
+    };
+    crate::drivers::sqlite::execute_in_transaction(
+        &params,
+        &[
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)".into(),
+            "INSERT INTO items VALUES (1, 'old')".into(),
+        ],
+    )
+    .await
+    .unwrap();
+    std::fs::write(
+        runtime.paths.connections_file(),
+        serde_json::to_vec(&serde_json::json!([
+            {"id": "items", "name": "Items", "params": params}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let rows = r#"
+<row r="1">
+  <c r="A1" t="inlineStr"><is><t>id</t></is></c>
+  <c r="B1" t="inlineStr"><is><t>name</t></is></c>
+</row>
+<row r="2">
+  <c r="A2"><v>1</v></c>
+  <c r="B2" t="inlineStr"><is><t>new</t></is></c>
+</row>
+<row r="3">
+  <c r="A3"><v>2</v></c>
+  <c r="B3" t="inlineStr"><is><t>two</t></is></c>
+</row>"#;
+    let workbook = temp.path().join("items.xlsx");
+    std::fs::write(
+        &workbook,
+        build_xlsx(&[SheetSpec {
+            name: "Sheet1",
+            rows_xml: rows,
+        }]),
+    )
+    .unwrap();
+    let column = |name: &str, data_type: &str| ColumnDefinition {
+        name: name.into(),
+        data_type: data_type.into(),
+        is_nullable: false,
+        is_pk: false,
+        is_auto_increment: false,
+        default_value: None,
+        comment: None,
+        on_update: None,
+    };
+    let req = ExecuteXlsxImportRequest {
+        connection_id: "items".to_string(),
+        table_name: "items".to_string(),
+        schema: None,
+        sheet_name: "Sheet1".to_string(),
+        has_header_row: true,
+        column_indices: vec![0, 1],
+        columns: vec![column("id", "INTEGER"), column("name", "TEXT")],
+        create_table: false,
+        if_exists: IfExistsStrategy::Fail,
+        add_columns: Vec::new(),
+        row_mode: RowMode::Upsert,
+        key_columns: vec!["id".to_string()],
+    };
+
+    let result = execute_xlsx_import(&runtime, None, XlsxImportSource::FilePath(workbook), req)
+        .await
+        .unwrap();
+    assert_eq!(
+        (result.rows_inserted, result.rows_updated, result.rows_skipped),
+        (1, 1, 0)
+    );
+    let table = crate::drivers::sqlite::execute_query(
+        &params,
+        "SELECT id, name FROM items ORDER BY id",
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        table.rows,
+        vec![
+            vec![serde_json::json!(1), serde_json::json!("new")],
+            vec![serde_json::json!(2), serde_json::json!("two")],
         ]
     );
 }

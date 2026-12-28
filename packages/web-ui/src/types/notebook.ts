@@ -21,7 +21,25 @@ export interface CellKpiConfig {
     suffix?: string;
 }
 
-export type NotebookRunMode = 'all' | 'cell' | 'affected';
+/**
+ * An SQL cell's expectation about how many rows it returns (#1873). It only
+ * judges the result: setting or changing it never runs the query.
+ */
+export type RowCountCheck =
+    {kind: 'zero'} | {kind: 'atLeastOne'} | {kind: 'exactly'; count: number};
+
+/** The verdict of a row count check on a current, successful result. */
+export type RowCountCheckVerdict =
+    /** `partial`: more rows exist than were loaded, so `observed` is a lower bound. */
+    | {status: 'passed' | 'failed'; observed: number; partial?: true}
+    /** `observed` is a lower bound: more rows exist than were loaded. */
+    | {status: 'inconclusive'; reason: 'partial'; observed: number}
+    /** A statement without a result set: no rows to count, which is not zero rows. */
+    | {status: 'inconclusive'; reason: 'noResultSet'}
+    /** Built from a referenced cell that loaded only part of its rows. */
+    | {status: 'inconclusive'; reason: 'partialInput'};
+
+export type NotebookRunMode = 'all' | 'cell' | 'affected' | 'above' | 'below';
 
 export interface NotebookCellLocation {
     cellId: string;
@@ -41,6 +59,8 @@ export interface RunAllResult {
     errors: Array<NotebookCellLocation & {error: string}>;
     blockedCells: Array<NotebookCellLocation & {prerequisite: NotebookCellLocation}>;
     changedCells: NotebookCellLocation[];
+    /** Row count checks of the cells that ran successfully in this run, in cell order. */
+    checks: Array<NotebookCellLocation & {check: RowCountCheck; verdict: RowCountCheckVerdict}>;
 }
 
 /** How a typed parameter's value is validated and written into SQL. */
@@ -87,6 +107,7 @@ export interface NotebookCell {
     type: NotebookCellType;
     content: string;
     name?: string; // Optional display name shown in header and outline
+    alias?: string; // SQL only: unique result alias other cells reference as {{alias}}
     schema?: string; // SQL only: per-cell database override
     result?: QueryResult | null;
     error?: string;
@@ -105,6 +126,7 @@ export interface NotebookCell {
     isKpiVisible?: boolean; // SQL only: KPI section visible (defaults to whether kpiConfig is set)
     isQueryPlanVisible?: boolean; // SQL only: query plan (EXPLAIN) section visible, off by default
     includeInReport?: boolean; // Whether cell participates in Report view (defaults to true)
+    rowCountCheck?: RowCountCheck | null; // SQL only: expected number of returned rows
     history?: CellExecutionEntry[]; // Last N executions
 }
 
@@ -126,6 +148,7 @@ export interface NotebookFile {
         type: NotebookCellType;
         content: string;
         name?: string;
+        alias?: string;
         schema?: string;
         chartConfig?: CellChartConfig | null;
         isParallel?: boolean;
@@ -138,6 +161,7 @@ export interface NotebookFile {
         isKpiVisible?: boolean;
         isQueryPlanVisible?: boolean;
         includeInReport?: boolean;
+        rowCountCheck?: RowCountCheck;
     }>;
     params?: NotebookParam[];
     stopOnError?: boolean;

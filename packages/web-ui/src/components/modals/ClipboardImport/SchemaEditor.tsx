@@ -8,6 +8,8 @@ import {ColumnResizeHandle} from '@/components/ui/ColumnResizeHandle';
 
 export interface SchemaColumn {
     name: string;
+    /** The header as the source wrote it (see `InferredColumn.sourceName`). */
+    sourceName?: string;
     sqlType: string;
     nullable: boolean;
     confidence: 'high' | 'low';

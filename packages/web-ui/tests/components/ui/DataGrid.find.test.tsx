@@ -222,8 +222,12 @@ describe('DataGrid find in results (#1298)', () => {
             try {
                 fireEvent.click(cell(0, 0));
                 await nextFrame();
-                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                // A mounted row is revealed without asking the virtualizer to
+                // scroll: scrollToIndex to an in-view row arms its reconcile.
+                expect(scrollToIndexMock).not.toHaveBeenCalled();
+                expect(scrollIntoView.mock.contexts).toContain(cell(0, 0));
                 scrollToIndexMock.mockClear();
+                scrollIntoView.mockClear();
                 grid[recordAxis] = 17_500;
                 grid[fieldAxis] = 200;
 
@@ -248,7 +252,7 @@ describe('DataGrid find in results (#1298)', () => {
                 fireEvent.keyDown(grid, {key: transposed ? 'ArrowDown' : 'ArrowRight'});
                 expect(cell(0, 1)).toHaveClass('sticky');
                 await nextFrame();
-                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                expect(scrollToIndexMock).not.toHaveBeenCalled();
                 expect(scrollIntoView.mock.contexts).toContain(cell(0, 1));
                 expect(grid[fieldAxis]).toBe(200);
 
@@ -270,7 +274,7 @@ describe('DataGrid find in results (#1298)', () => {
                 });
                 fireEvent.keyDown(grid, {key: transposed ? 'ArrowUp' : 'ArrowLeft'});
                 await nextFrame();
-                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                expect(scrollToIndexMock).not.toHaveBeenCalled();
                 expect(scrollIntoView.mock.contexts).toContain(cell(0, 0));
                 expect(grid[fieldAxis]).toBe(0);
             } finally {

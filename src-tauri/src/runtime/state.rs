@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 pub struct ApplicationState {
-    pub provisioning_lock: tokio::sync::Mutex<()>,
+    pub provisioning_lock: Arc<tokio::sync::Mutex<()>>,
+    pub access_grants: Arc<crate::application::AccessGrantStore>,
     pub pending_install: Arc<crate::plugins::deep_link::PendingInstall>,
     pub query_cancellation: Arc<crate::commands::QueryCancellationState>,
     pub export_cancellation: Arc<crate::export::ExportCancellationState>,
@@ -16,6 +17,8 @@ pub struct ApplicationState {
     pub pending_explain_file: Arc<crate::explain_import::PendingExplainFile>,
     pub web_active_connections: Mutex<HashMap<Uuid, HashSet<String>>>,
     pub web_approval_owners: Mutex<HashMap<String, Uuid>>,
+    /// The last completed row preview of each write waiting for approval.
+    pub approval_previews: Mutex<HashMap<String, crate::application::ai::CompletedPreview>>,
     pub web_preferences:
         Mutex<HashMap<Uuid, crate::application::persistence::WebSessionPreferences>>,
 }
@@ -45,7 +48,8 @@ fn abort_all(handles: &Arc<Mutex<AbortHandleMap>>) {
 impl Default for ApplicationState {
     fn default() -> Self {
         Self {
-            provisioning_lock: tokio::sync::Mutex::new(()),
+            provisioning_lock: Arc::new(tokio::sync::Mutex::new(())),
+            access_grants: Arc::new(crate::application::AccessGrantStore::empty()),
             pending_install: Arc::new(crate::plugins::deep_link::PendingInstall::default()),
             query_cancellation: Arc::new(crate::commands::QueryCancellationState::default()),
             export_cancellation: Arc::new(crate::export::ExportCancellationState::default()),
@@ -56,6 +60,7 @@ impl Default for ApplicationState {
             pending_explain_file: Arc::new(crate::explain_import::PendingExplainFile::default()),
             web_active_connections: Mutex::new(HashMap::new()),
             web_approval_owners: Mutex::new(HashMap::new()),
+            approval_previews: Mutex::new(HashMap::new()),
             web_preferences: Mutex::new(HashMap::new()),
         }
     }

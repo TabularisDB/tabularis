@@ -2,44 +2,59 @@ pub mod export;
 pub mod extract;
 pub mod types;
 
+mod bit_values;
 mod cancel;
 mod explain;
 mod helpers;
 mod multi_result;
 mod routines;
+mod row_count;
 mod row_identity;
 mod sessions;
 mod stmt_classify;
+pub mod tab_session;
 mod users;
 
+#[cfg(test)]
+mod bit_values_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
 mod column_comment_tests;
+#[cfg(test)]
+mod row_count_tests;
 #[cfg(test)]
 mod stmt_classify_tests;
 
 #[cfg(test)]
 mod tests;
 
+use crate::commands::TransactionalCancelSignal;
+use crate::drivers::cancellable::{Cancellable, CancellableQuery};
 use crate::drivers::common::parse_unsafe_bigint_string;
 use crate::models::{
     ConnectionParams, ForeignKey, Index, Pagination, QueryResult, RoutineInfo, RoutineParameter,
     TableColumn, TableInfo, TriggerInfo, ViewInfo,
 };
 use crate::pool_manager::get_mysql_pool;
+use bit_values::{bit_number_for_column, bit_numbers_for_columns, typed_bit_number};
 pub use explain::explain_query;
 use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
-    mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
-    mysql_default_sql, mysql_on_update, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
-    mysql_server_flags,  mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, SpatialSrsLookup, qualified_name,
+    mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_attributes_unchanged,
+    mysql_column_types, mysql_default_sql, mysql_is_invisible, mysql_on_update,
+    mysql_reports_hex_binary_defaults, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
+    mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
+    sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
-use row_identity::get_float_columns;
+use row_identity::get_where_column_types;
 use sqlx::{Column, Row};
-use stmt_classify::{is_single_statement, is_text_protocol_stmt, HASH_COMMENTS};
+use stmt_classify::{
+    extract_transactional_target_table, is_single_statement, is_text_protocol_stmt,
+    validate_transactional_mysql_statements, HASH_COMMENTS,
+};
 
 /// Whether this connection must avoid the prepared-statement protocol.
 ///
@@ -103,18 +118,57 @@ async fn resolve_text_proto(
     }
 }
 
-/// Reads `@@sql_mode` and reports whether `NO_BACKSLASH_ESCAPES` is in effect.
-/// Issued over the text protocol because the bastion path can't prepare.
+/// Reads `@@sql_mode` from a pooled connection and reports `NO_BACKSLASH_ESCAPES`.
 async fn server_no_backslash_escapes(pool: &sqlx::MySqlPool) -> Result<bool, String> {
     use sqlx::Executor;
     let row = pool
         .fetch_one(sqlx::raw_sql("SELECT @@sql_mode"))
         .await
         .map_err(|e| e.to_string())?;
-    let mode = mysql_row_str(&row, 0);
-    Ok(mode
-        .split(',')
-        .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES")))
+    Ok(sql_mode_has_no_backslash_escapes(&mysql_row_str(&row, 0)))
+}
+
+/// The CHECK that MariaDB holds as part of a column's definition (its JSON
+/// validation is one). MySQL turns column checks into table constraints, which
+/// `CHANGE` and `MODIFY` leave alone.
+async fn mariadb_column_check(
+    pool: &sqlx::MySqlPool,
+    text: TextProto,
+    db_name: &str,
+    table: &str,
+    column: &str,
+) -> Result<Option<String>, String> {
+    use sqlx::Executor;
+    let row = pool
+        .fetch_one(sqlx::raw_sql("SELECT VERSION()"))
+        .await
+        .map_err(|e| e.to_string())?;
+    if !mysql_server_flags(&mysql_row_str(&row, 0), "").0 {
+        return Ok(None);
+    }
+    let query = r#"
+        SELECT check_clause
+        FROM information_schema.check_constraints
+        WHERE constraint_schema = ? AND table_name = ? AND constraint_name = ? AND `level` = 'Column'
+    "#;
+    match fetch_all_rows(pool, text, query, &[db_name, table, column]).await {
+        Ok(rows) => Ok(rows.first().map(|row| mysql_row_str(row, 0))),
+        // Some older MariaDB servers (seen on 10.4) have no `level` column in
+        // `check_constraints`. Their columns are altered without looking for
+        // a check, so a column check is still lost there.
+        Err(error) if error.contains("(42S22)") || error.contains("(42S02)") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Reads `@@SESSION.sql_mode` from an already-acquired connection and reports `NO_BACKSLASH_ESCAPES`.
+async fn conn_no_backslash_escapes(conn: &mut sqlx::MySqlConnection) -> Result<bool, String> {
+    use sqlx::Executor;
+    let row = conn
+        .fetch_one(sqlx::raw_sql("SELECT @@SESSION.sql_mode"))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(sql_mode_has_no_backslash_escapes(&mysql_row_str(&row, 0)))
 }
 
 /// The SRID attribute of the spatial columns of a table.
@@ -331,19 +385,70 @@ fn push_pk_value(
 /// Appends a full `col = <val>` (or `col IS NULL`) comparison for one pk_map
 /// entry. Keyless tables identify rows by all comparable columns, so the map
 /// may legitimately carry NULLs — `= NULL` never matches, hence IS NULL.
+/// DECIMAL/NUMERIC expected values are cast using the column's declared
+/// precision and scale so string binding/inlining never triggers lossy MySQL
+/// DOUBLE coercion or out-of-range integer truncation.
 fn push_pk_condition(
     qb: &mut sqlx::QueryBuilder<'_, sqlx::MySql>,
     col: &str,
     val: &serde_json::Value,
     text: TextProto,
+    decimal_precision: Option<row_identity::DecimalPrecision>,
 ) -> Result<(), String> {
     if val.is_null() {
         qb.push(format!("`{}` IS NULL", escape_identifier(col)));
     } else {
         qb.push(format!("`{}` = ", escape_identifier(col)));
-        push_pk_value(qb, val, text)?;
+        if let Some(row_identity::DecimalPrecision { precision, scale }) = decimal_precision {
+            qb.push("CAST(");
+            push_pk_value(qb, val, text)?;
+            qb.push(format!(" AS DECIMAL({precision},{scale}))"));
+        } else {
+            push_pk_value(qb, val, text)?;
+        }
     }
     Ok(())
+}
+
+fn push_expected_condition(
+    qb: &mut sqlx::QueryBuilder<'_, sqlx::MySql>,
+    col: &str,
+    val: &serde_json::Value,
+    text: TextProto,
+    col_types: &row_identity::WhereColumnTypes,
+) -> Result<(), String> {
+    if !val.is_null() && col_types.text_columns.contains(col) {
+        if let serde_json::Value::String(s) = val {
+            if crate::drivers::common::decode_blob_wire_format(
+                s,
+                crate::drivers::common::DEFAULT_MAX_BLOB_SIZE,
+            )
+            .is_none()
+            {
+                // Transcode to utf8mb4 before casting to BINARY so non-utf8mb4
+                // columns (e.g. latin1) compare non-ASCII bytes identically to
+                // the utf8mb4 connection parameter rather than their raw encoding.
+                qb.push(format!(
+                    "CAST(CONVERT(`{}` USING utf8mb4) AS BINARY) = CAST(",
+                    escape_identifier(col)
+                ));
+                if text.enabled {
+                    qb.push(mysql_string_literal(s, text.no_backslash_escapes));
+                } else {
+                    qb.push_bind(s.clone());
+                }
+                qb.push(" AS BINARY)");
+                return Ok(());
+            }
+        }
+    }
+    push_pk_condition(
+        qb,
+        col,
+        val,
+        text,
+        col_types.decimal_columns.get(col).copied(),
+    )
 }
 
 pub async fn get_schemas(_params: &ConnectionParams) -> Result<Vec<String>, String> {
@@ -351,6 +456,27 @@ pub async fn get_schemas(_params: &ConnectionParams) -> Result<Vec<String>, Stri
 }
 
 pub async fn get_databases(params: &ConnectionParams) -> Result<Vec<String>, String> {
+    // Ad-hoc discovery with an auto-generated IAM token uses a one-shot
+    // connection so throwaway token digests never accumulate in `MYSQL_POOLS`.
+    if params.connection_id.is_none() && crate::rds_iam_auth::is_auto_generate_enabled(params) {
+        use sqlx::Connection as _;
+        let options = crate::pool_manager::build_mysql_options(params, None)?;
+        let timeout = crate::pool_manager::mysql_connect_timeout(params);
+        let mut conn = tokio::time::timeout(timeout, sqlx::MySqlConnection::connect_with(&options))
+            .await
+            .map_err(|_| {
+                format!(
+                    "Timed out connecting to MySQL after {} ms",
+                    timeout.as_millis()
+                )
+            })?
+            .map_err(|e| e.to_string())?;
+        let rows = sqlx::Executor::fetch_all(&mut conn, sqlx::raw_sql("SHOW DATABASES"))
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = conn.close().await;
+        return Ok(rows.iter().map(|r| mysql_row_str(r, 0)).collect());
+    }
     let pool = get_mysql_pool(params).await?;
     // Some MySQL-compatible servers reject SHOW DATABASES as a prepared statement.
     let rows = sqlx::raw_sql("SHOW DATABASES")
@@ -408,7 +534,10 @@ pub async fn get_columns(
     let rows = fetch_all_rows(&pool, text, query, &[db_name, table_name]).await?;
     // The server version comes with the rows: the SRID attribute of a spatial
     // column exists from MySQL 8 on.
-    let version = rows.first().map(|row| mysql_row_str(row, 11)).unwrap_or_default();
+    let version = rows
+        .first()
+        .map(|row| mysql_row_str(row, 11))
+        .unwrap_or_default();
     let srs_ids = fetch_spatial_srs_ids(&pool, text, db_name, table_name, &version).await;
 
     Ok(rows
@@ -438,8 +567,8 @@ pub async fn get_columns(
             // its full type, the way MySQL writes the column definition. A
             // column whose reference system could not be read is marked as
             // unknown, so nothing is written into it blind.
-            let full_type = mysql_spatial_column_type(&data_type, &column_name, &srs_ids)
-                .or(full_type);
+            let full_type =
+                mysql_spatial_column_type(&data_type, &column_name, &srs_ids).or(full_type);
 
             let is_auto_increment = extra.contains("auto_increment");
 
@@ -452,6 +581,7 @@ pub async fn get_columns(
                     &data_type,
                     is_mariadb,
                     no_backslash_escapes,
+                    mysql_reports_hex_binary_defaults(&mysql_row_str(r, 11)),
                 )
             } else {
                 None
@@ -474,6 +604,7 @@ pub async fn get_columns(
                 is_nullable: null_str == "YES",
                 is_auto_increment,
                 is_generated: false,
+                is_invisible: mysql_is_invisible(&extra),
                 default_value,
                 character_maximum_length,
                 numeric_precision,
@@ -509,7 +640,9 @@ pub async fn get_foreign_keys(
             kcu.REFERENCED_COLUMN_NAME,
             rc.UPDATE_RULE,
             rc.DELETE_RULE,
-            CAST(kcu.ORDINAL_POSITION AS SIGNED)
+            CAST(kcu.ORDINAL_POSITION AS SIGNED),
+            -- Only another database; the server applies its own name case rule.
+            NULLIF(kcu.REFERENCED_TABLE_SCHEMA, kcu.TABLE_SCHEMA)
         FROM information_schema.KEY_COLUMN_USAGE kcu
         JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
         ON kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
@@ -536,7 +669,7 @@ pub async fn get_foreign_keys(
             column_name: mysql_row_str(r, 1),
             ref_table: mysql_row_str(r, 2),
             ref_column: mysql_row_str(r, 3),
-            ref_schema: None,
+            ref_schema: mysql_row_str_opt(r, 7),
             on_update: mysql_row_str_opt(r, 4),
             on_delete: mysql_row_str_opt(r, 5),
             // ORDINAL_POSITION is 1-based position within the key (#840).
@@ -606,6 +739,7 @@ pub async fn get_all_columns_batch(
                 &data_type,
                 is_mariadb,
                 no_backslash_escapes,
+                mysql_reports_hex_binary_defaults(&mysql_row_str(row, 12)),
             )
         } else {
             None
@@ -628,6 +762,7 @@ pub async fn get_all_columns_batch(
             is_nullable: null_str == "YES",
             is_auto_increment,
             is_generated: false,
+            is_invisible: mysql_is_invisible(&extra),
             default_value,
             character_maximum_length,
             numeric_precision,
@@ -666,7 +801,9 @@ pub async fn get_all_foreign_keys_batch(
             kcu.REFERENCED_COLUMN_NAME,
             rc.UPDATE_RULE,
             rc.DELETE_RULE,
-            CAST(kcu.ORDINAL_POSITION AS SIGNED)
+            CAST(kcu.ORDINAL_POSITION AS SIGNED),
+            -- Only another database; the server applies its own name case rule.
+            NULLIF(kcu.REFERENCED_TABLE_SCHEMA, kcu.TABLE_SCHEMA)
         FROM information_schema.KEY_COLUMN_USAGE kcu
         JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
         ON kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
@@ -689,7 +826,7 @@ pub async fn get_all_foreign_keys_batch(
             column_name: mysql_row_str(row, 2),
             ref_table: mysql_row_str(row, 3),
             ref_column: mysql_row_str(row, 4),
-            ref_schema: None,
+            ref_schema: mysql_row_str_opt(row, 8),
             on_update: mysql_row_str_opt(row, 5),
             on_delete: mysql_row_str_opt(row, 6),
             seq_in_fk: row
@@ -740,6 +877,7 @@ pub async fn get_indexes(
             COLUMN_NAME,
             NON_UNIQUE,
             CAST(SEQ_IN_INDEX AS SIGNED),
+            CAST(SUB_PART AS SIGNED),
             EXPRESSION
         FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA = ?
@@ -752,7 +890,8 @@ pub async fn get_indexes(
             INDEX_NAME,
             COLUMN_NAME,
             NON_UNIQUE,
-            CAST(SEQ_IN_INDEX AS SIGNED)
+            CAST(SEQ_IN_INDEX AS SIGNED),
+            CAST(SUB_PART AS SIGNED)
         FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA = ?
         AND TABLE_NAME = ?
@@ -768,8 +907,14 @@ pub async fn get_indexes(
             let index_name = mysql_row_str(r, 0);
             let column_name = mysql_row_str_opt(r, 1);
             let non_unique: i64 = r.try_get(2).unwrap_or(1);
+            let prefix_length = r
+                .try_get::<Option<i64>, _>(4)
+                .ok()
+                .flatten()
+                .filter(|&v| v > 0)
+                .map(|v| v as i32);
             let expression = if has_expression {
-                mysql_row_str_opt(r, 4)
+                mysql_row_str_opt(r, 5)
             } else {
                 None
             };
@@ -790,6 +935,8 @@ pub async fn get_indexes(
                     0
                 }) as i32,
                 is_expression,
+                is_partial: false,
+                prefix_length,
             }
         })
         .collect())
@@ -801,16 +948,11 @@ fn r_count(row: &sqlx::mysql::MySqlRow) -> i64 {
         .unwrap_or_else(|_| mysql_row_str(row, 0).trim().parse::<i64>().unwrap_or(0))
 }
 
-/// Sort the pk_map into a deterministic (col, val) vec for use with QueryBuilder.
-fn build_mysql_pk_where(
-    pk_map: &HashMap<String, serde_json::Value>,
+fn normalize_mysql_where_pairs<'a>(
+    entries: impl Iterator<Item = (&'a String, &'a serde_json::Value)>,
     float_columns: &std::collections::HashSet<String>,
-) -> Result<Vec<(String, serde_json::Value)>, String> {
-    if pk_map.is_empty() {
-        return Err("pk_map must not be empty".into());
-    }
-    let mut pairs: Vec<(String, serde_json::Value)> = pk_map
-        .iter()
+) -> Vec<(String, serde_json::Value)> {
+    let mut pairs: Vec<(String, serde_json::Value)> = entries
         .map(|(k, v)| {
             let value = if float_columns.contains(k) {
                 // MySQL compares FLOAT as DOUBLE, so the shortest decimal misses the
@@ -826,7 +968,18 @@ fn build_mysql_pk_where(
         })
         .collect();
     pairs.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(pairs)
+    pairs
+}
+
+/// Sort the pk_map into a deterministic (col, val) vec for use with QueryBuilder.
+fn build_mysql_pk_where(
+    pk_map: &HashMap<String, serde_json::Value>,
+    float_columns: &std::collections::HashSet<String>,
+) -> Result<Vec<(String, serde_json::Value)>, String> {
+    if pk_map.is_empty() {
+        return Err("pk_map must not be empty".into());
+    }
+    Ok(normalize_mysql_where_pairs(pk_map.iter(), float_columns))
 }
 
 pub async fn save_blob_column_to_file(
@@ -881,15 +1034,21 @@ async fn mysql_fetch_one_with_pk(
 ) -> Result<sqlx::mysql::MySqlRow, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let float_columns = get_float_columns(&pool, text, table, pk_map).await;
-    let pairs = build_mysql_pk_where(pk_map, &float_columns)?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map, None, false).await?;
+    let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut first = true;
     let mut qb3 = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", select_from));
     for (col, val) in &pairs {
         if !first {
             qb3.push(" AND ");
         }
-        push_pk_condition(&mut qb3, col, val, text)?;
+        push_pk_condition(
+            &mut qb3,
+            col,
+            val,
+            text,
+            col_types.decimal_columns.get(col).copied(),
+        )?;
         first = false;
     }
     if text.enabled {
@@ -915,15 +1074,21 @@ async fn mysql_execute_with_pk(
 ) -> Result<u64, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let float_columns = get_float_columns(&pool, text, table, pk_map).await;
-    let pairs = build_mysql_pk_where(pk_map, &float_columns)?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map, None, false).await?;
+    let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", prefix));
     let mut first = true;
     for (col, val) in &pairs {
         if !first {
             qb.push(" AND ");
         }
-        push_pk_condition(&mut qb, col, val, text)?;
+        push_pk_condition(
+            &mut qb,
+            col,
+            val,
+            text,
+            col_types.decimal_columns.get(col).copied(),
+        )?;
         first = false;
     }
     // With a real primary key the WHERE already matches at most one row; for
@@ -968,6 +1133,8 @@ fn push_mysql_update_value(
                 }
             } else if text.enabled {
                 qb.push(n.to_string());
+            } else if let Some(unsigned) = n.as_u64() {
+                qb.push_bind(unsigned);
             } else {
                 qb.push_bind(n.as_f64());
             }
@@ -1041,12 +1208,56 @@ pub async fn update_record(
     new_val: serde_json::Value,
     max_blob_size: u64,
 ) -> Result<u64, String> {
+    update_record_with_expected(
+        params,
+        table,
+        pk_map,
+        col_name,
+        new_val,
+        None,
+        max_blob_size,
+    )
+    .await
+}
+
+pub async fn update_record_with_expected(
+    params: &ConnectionParams,
+    table: &str,
+    pk_map: &HashMap<String, serde_json::Value>,
+    col_name: &str,
+    new_val: serde_json::Value,
+    expected_values: Option<&HashMap<String, serde_json::Value>>,
+    max_blob_size: u64,
+) -> Result<u64, String> {
+    if pk_map.is_empty() {
+        return Err("pk_map must not be empty".into());
+    }
     let pool = get_mysql_pool(params).await?;
     // Behind a prepared-statement-less bastion every value is inlined as an
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
-    let float_columns = get_float_columns(&pool, text, table, pk_map).await;
-    let pk_pairs = build_mysql_pk_where(pk_map, &float_columns)?;
+    let writes_bit_number = typed_bit_number(&new_val).is_some();
+    let col_types = get_where_column_types(
+        &pool,
+        text,
+        table,
+        pk_map,
+        expected_values,
+        writes_bit_number,
+    )
+    .await?;
+    let new_val = bit_number_for_column(&col_types.bit_columns, col_name, new_val);
+    let pk_pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
+    let expected_pairs = expected_values
+        .map(|expected| {
+            normalize_mysql_where_pairs(
+                expected
+                    .iter()
+                    .filter(|(col, _)| !pk_map.contains_key(*col)),
+                &col_types.float_columns,
+            )
+        })
+        .unwrap_or_default();
 
     let mut qb = sqlx::QueryBuilder::new(format!(
         "UPDATE `{}` SET `{}` = ",
@@ -1062,8 +1273,18 @@ pub async fn update_record(
         if !first {
             qb.push(" AND ");
         }
-        push_pk_condition(&mut qb, col, val, text)?;
+        push_pk_condition(
+            &mut qb,
+            col,
+            val,
+            text,
+            col_types.decimal_columns.get(col).copied(),
+        )?;
         first = false;
+    }
+    for (col, val) in &expected_pairs {
+        qb.push(" AND ");
+        push_expected_condition(&mut qb, col, val, text, &col_types)?;
     }
     // With a real primary key the WHERE already matches at most one row; for
     // keyless tables (all-columns identity) LIMIT 1 keeps duplicate rows from
@@ -1088,6 +1309,7 @@ pub async fn insert_record(
     // Behind a prepared-statement-less bastion every value is inlined as an
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
+    let data = bit_numbers_for_columns(&pool, text, table, data).await?;
 
     let mut cols = Vec::new();
     let mut vals = Vec::new();
@@ -1119,6 +1341,8 @@ pub async fn insert_record(
                         }
                     } else if text.enabled {
                         separated.push(n.to_string());
+                    } else if let Some(unsigned) = n.as_u64() {
+                        separated.push_bind(unsigned);
                     } else {
                         separated.push_bind(n.as_f64());
                     }
@@ -1415,6 +1639,7 @@ pub async fn get_view_columns(
                 is_nullable: null_str == "YES",
                 is_auto_increment,
                 is_generated: false,
+                is_invisible: false,
                 default_value,
                 character_maximum_length,
                 numeric_precision,
@@ -1636,17 +1861,32 @@ async fn exec_on_mysql_conn(
     if is_select && limit.is_some() {
         let l = limit.unwrap();
 
-        final_query = crate::drivers::common::build_paginated_query_for(
-            query,
-            l,
-            page,
-            crate::drivers::common::ScanRules {
-                hash_comments: *HASH_COMMENTS,
-                line_comment_requires_space: true,
-                backslash_escapes: true,
-                negative_limit_unbounded: false,
-            },
-        );
+        use crate::drivers::common::{build_paginated_query_for, ScanRules};
+        let rules = ScanRules {
+            hash_comments: *HASH_COMMENTS,
+            line_comment_requires_space: true,
+            backslash_escapes: true,
+            dollar_quoting: false,
+            negative_limit_unbounded: false,
+        };
+        let mut paginated = build_paginated_query_for(query, l, page, rules);
+        if query.contains('\\') {
+            let without_escapes = build_paginated_query_for(
+                query,
+                l,
+                page,
+                ScanRules {
+                    backslash_escapes: false,
+                    ..rules
+                },
+            );
+            // Check the session that will run the query only when the two
+            // interpretations disagree on how to rewrite the page.
+            if paginated != without_escapes && conn_no_backslash_escapes(conn).await? {
+                paginated = without_escapes;
+            }
+        }
+        final_query = paginated;
 
         pagination = Some(Pagination {
             page,
@@ -1810,19 +2050,73 @@ pub async fn execute_read_only_query(
     page: u32,
     schema: Option<&str>,
 ) -> Result<QueryResult, String> {
+    let mut run = begin_read_only(params, schema).await?;
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    let outcome = run
+        .exec_within_query_timeout(params, query, limit, page, text)
+        .await?;
+    end_read_only(run).await;
+    outcome
+}
+
+async fn begin_read_only(
+    params: &ConnectionParams,
+    schema: Option<&str>,
+) -> Result<cancel::InFlight, String> {
     use sqlx::Executor as _;
     let mut run = acquire_mysql_conn(params, schema).await?;
     run.conn()
         .execute(sqlx::raw_sql("START TRANSACTION READ ONLY"))
         .await
         .map_err(|e| e.to_string())?;
-    let text = TextProto::protocol_only(force_text_protocol(params));
-    let outcome = run
-        .exec_within_query_timeout(params, query, limit, page, text)
-        .await?;
-    match run.conn().execute(sqlx::raw_sql("ROLLBACK")).await {
+    Ok(run)
+}
+
+/// Rolls back without chaining, so `completion_type` CHAIN can't hand the pool
+/// a connection still inside a read-only transaction.
+async fn end_read_only(mut run: cancel::InFlight) {
+    use sqlx::Executor as _;
+    match run
+        .conn()
+        .execute(sqlx::raw_sql(tab_session::ROLLBACK))
+        .await
+    {
         Ok(_) => run.release(),
         Err(e) => log::warn!("MySQL: ROLLBACK after a read-only query failed: {e}"),
+    }
+}
+
+/// Runs a query until it ends or `cancel` is signalled. A stopped statement
+/// is reported only once the server has ended it. The stop is a `KILL QUERY`
+/// for the connection this query runs on, never for another session.
+pub async fn execute_cancellable(
+    query: CancellableQuery<'_>,
+    cancel: &TransactionalCancelSignal,
+) -> Result<Cancellable<QueryResult>, String> {
+    let params = query.params;
+    let start = async {
+        if query.read_only {
+            begin_read_only(params, query.schema).await
+        } else {
+            acquire_mysql_conn(params, query.schema).await
+        }
+    };
+    let mut run = tokio::select! {
+        biased;
+        // The query has not been sent yet.
+        _ = cancel.notified() => return Ok(Cancellable::Stopped),
+        run = start => run?,
+    };
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    let (outcome, ended) = run
+        .exec_until_cancelled(params, query.query, query.limit, text, cancel)
+        .await;
+    if ended {
+        if query.read_only {
+            end_read_only(run).await;
+        } else {
+            run.release();
+        }
     }
     outcome
 }
@@ -1862,6 +2156,453 @@ pub async fn execute_batch(
     }
     run.release();
     Ok(results)
+}
+
+/// Runs `queries` in one transaction on one connection. At the first failure
+/// the transaction is rolled back and that error is returned; if the rollback
+/// fails too, the connection is closed rather than pooled. A table the queries
+/// write to whose storage engine has no transactions (MyISAM) is refused
+/// before any of them runs, as in [`execute_transactional_batch`]: `ROLLBACK`
+/// would not undo its earlier writes.
+pub async fn execute_in_transaction(
+    params: &ConnectionParams,
+    queries: &[String],
+    schema: Option<&str>,
+) -> Result<Vec<QueryResult>, String> {
+    let mut run = acquire_mysql_conn(params, schema).await?;
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    // The preflight lookups run under the query timeout like the writes. An
+    // outer `Err` drops `run` unreleased, which closes the connection.
+    let mut preflight_text = text;
+    if text.enabled {
+        let killer = run.killer();
+        match cancel::within_query_timeout(params, killer, conn_no_backslash_escapes(run.conn()))
+            .await?
+        {
+            Ok(no_bs) => preflight_text.no_backslash_escapes = no_bs,
+            Err(error) => {
+                run.release();
+                return Err(error);
+            }
+        }
+    }
+    let killer = run.killer();
+    if let Err(error) = cancel::within_query_timeout(
+        params,
+        killer,
+        ensure_transactional_mysql_engines(run.conn(), preflight_text, schema, queries),
+    )
+    .await?
+    {
+        run.release();
+        return Err(error);
+    }
+    run.exec_within_query_timeout(params, "START TRANSACTION", None, 1, text)
+        .await??;
+    let mut results = Vec::with_capacity(queries.len());
+    for query in queries {
+        match run
+            .exec_within_query_timeout(params, query, None, 1, text)
+            .await
+        {
+            Ok(Ok(result)) => results.push(result),
+            Ok(Err(error)) | Err(error) => {
+                if let Ok(Ok(_)) = run
+                    .exec_within_query_timeout(params, "ROLLBACK", None, 1, text)
+                    .await
+                {
+                    run.release();
+                }
+                return Err(error);
+            }
+        }
+    }
+    run.exec_within_query_timeout(params, "COMMIT", None, 1, text)
+        .await??;
+    run.release();
+    Ok(results)
+}
+
+async fn ensure_transactional_mysql_engines(
+    conn: &mut sqlx::MySqlConnection,
+    text: TextProto,
+    schema: Option<&str>,
+    queries: &[String],
+) -> Result<(), String> {
+    use sqlx::Executor;
+
+    let mut targets = std::collections::BTreeSet::new();
+    for query in queries {
+        if let Some((explicit_schema, table)) = extract_transactional_target_table(query) {
+            let effective_schema = explicit_schema
+                .filter(|s| !s.is_empty())
+                .or_else(|| schema.filter(|s| !s.is_empty()).map(str::to_string));
+            targets.insert((effective_schema, table));
+        }
+    }
+
+    for (target_schema, table) in targets {
+        let rows = match target_schema.as_deref() {
+            Some(db) => {
+                let sql = "SELECT t.engine, COALESCE(e.transactions, 'NO') \
+                     FROM information_schema.tables t \
+                     LEFT JOIN information_schema.engines e ON UPPER(e.engine) = UPPER(t.engine) \
+                     WHERE t.table_schema = ? AND t.table_name = ? AND t.engine IS NOT NULL \
+                     LIMIT 1";
+                let binds = [db, table.as_str()];
+                if sends_as_text(text, sql, &binds) {
+                    let rendered = inline_str_placeholders(sql, &binds, text.no_backslash_escapes);
+                    conn.fetch_all(sqlx::raw_sql(&rendered)).await
+                } else {
+                    conn.fetch_all(sqlx::query(sql).bind(db).bind(table.as_str()))
+                        .await
+                }
+            }
+            None => {
+                let sql = "SELECT t.engine, COALESCE(e.transactions, 'NO') \
+                     FROM information_schema.tables t \
+                     LEFT JOIN information_schema.engines e ON UPPER(e.engine) = UPPER(t.engine) \
+                     WHERE t.table_schema = DATABASE() AND t.table_name = ? AND t.engine IS NOT NULL \
+                     LIMIT 1";
+                let binds = [table.as_str()];
+                if sends_as_text(text, sql, &binds) {
+                    let rendered = inline_str_placeholders(sql, &binds, text.no_backslash_escapes);
+                    conn.fetch_all(sqlx::raw_sql(&rendered)).await
+                } else {
+                    conn.fetch_all(sqlx::query(sql).bind(table.as_str())).await
+                }
+            }
+        }
+        .map_err(|e| format!("Failed to inspect storage engine for `{table}`: {e}"))?;
+
+        if let Some(row) = rows.first() {
+            let engine = mysql_row_str(row, 0);
+            let transactions = mysql_row_str(row, 1);
+            if !transactions.eq_ignore_ascii_case("YES") {
+                return Err(format!(
+                    "Table `{table}` uses storage engine `{engine}`, which does not support transactions and cannot guarantee rollback"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn run_cancellable_mysql_startup<T, Fut>(
+    cancel: &crate::commands::TransactionalCancelSignal,
+    killer: cancel::Killer,
+    timeout_msg: &str,
+    fut: Fut,
+) -> Result<Result<T, String>, (bool, Option<String>)>
+where
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    tokio::pin!(fut);
+    tokio::select! {
+        biased;
+        res = &mut fut => Ok(res),
+        _ = cancel.notified() => {
+            killer.kill_query().await;
+            match tokio::time::timeout(cancel::CANCEL_GRACE, &mut fut).await {
+                Ok(_) => Err((false, None)),
+                Err(_) => Err((true, Some(timeout_msg.to_string()))),
+            }
+        }
+    }
+}
+
+/// Runs `queries` sequentially inside one MySQL transaction on a single
+/// pooled connection, with cooperative `KILL QUERY` cancellation and explicit
+/// rollback error reporting.
+pub async fn execute_transactional_batch(
+    params: &ConnectionParams,
+    queries: &[String],
+    schema: Option<&str>,
+    cancel: &crate::commands::TransactionalCancelSignal,
+    on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+) -> Result<crate::models::TransactionalBatchResult, String> {
+    let total_batches = queries.len();
+    if total_batches == 0 {
+        return Ok(crate::models::TransactionalBatchResult {
+            completed_batches: 0,
+            total_batches: 0,
+            cancelled: false,
+            rollback_error: None,
+            affected_rows: Some(0),
+        });
+    }
+    validate_transactional_mysql_statements(queries)?;
+    if cancel.is_cancelled() {
+        return Ok(crate::models::TransactionalBatchResult {
+            completed_batches: 0,
+            total_batches,
+            cancelled: true,
+            rollback_error: None,
+            affected_rows: None,
+        });
+    }
+
+    let mut run = tokio::select! {
+        biased;
+        _ = cancel.notified() => {
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches,
+                cancelled: true,
+                rollback_error: None,
+                affected_rows: None,
+            });
+        }
+        res = acquire_mysql_conn(params, schema) => res?,
+    };
+    let mut text = TextProto::protocol_only(force_text_protocol(params));
+    if text.enabled {
+        let killer = run.killer();
+        let no_bs = match run_cancellable_mysql_startup(
+            cancel,
+            killer,
+            "MySQL did not confirm sql_mode preflight stop after cancel; the connection was closed.",
+            conn_no_backslash_escapes(run.conn()),
+        )
+        .await
+        {
+            Ok(res) => match res {
+                Ok(flag) => flag,
+                Err(err) => {
+                    run.release();
+                    return Err(err);
+                }
+            },
+            Err((detach, rollback_error)) => {
+                if detach {
+                    run.detach();
+                } else {
+                    run.release();
+                }
+                return Ok(crate::models::TransactionalBatchResult {
+                    completed_batches: 0,
+                    total_batches,
+                    cancelled: true,
+                    rollback_error,
+                    affected_rows: None,
+                });
+            }
+        };
+        text.no_backslash_escapes = no_bs;
+    }
+
+    let killer = run.killer();
+    match run_cancellable_mysql_startup(
+        cancel,
+        killer,
+        "MySQL did not confirm storage-engine preflight stop after cancel; the connection was closed.",
+        ensure_transactional_mysql_engines(run.conn(), text, schema, queries),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            run.release();
+            return Err(err);
+        }
+        Err((detach, rollback_error)) => {
+            if detach {
+                run.detach();
+            } else {
+                run.release();
+            }
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches,
+                cancelled: true,
+                rollback_error,
+                affected_rows: None,
+            });
+        }
+    }
+
+    let killer = run.killer();
+    match run_cancellable_mysql_startup(
+        cancel,
+        killer,
+        "MySQL did not confirm transaction start stop after cancel; the connection was closed.",
+        async {
+            exec_on_mysql_conn(run.conn(), "START TRANSACTION", None, 1, text)
+                .await
+                .map_err(|err| format!("Failed to start transaction: {err}"))
+        },
+    )
+    .await
+    {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => {
+            run.release();
+            return Err(err);
+        }
+        Err((true, rollback_error)) => {
+            run.detach();
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches,
+                cancelled: true,
+                rollback_error,
+                affected_rows: None,
+            });
+        }
+        Err((false, _)) => {
+            // `START TRANSACTION` may have succeeded before cancellation settled;
+            // roll back defensively so the pooled connection stays clean.
+            let rollback_error =
+                match exec_on_mysql_conn(run.conn(), "ROLLBACK", None, 1, text).await {
+                    Ok(_) => None,
+                    Err(err) => Some(format!("Failed to roll back after cancel: {err}")),
+                };
+            run.release();
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches,
+                cancelled: true,
+                rollback_error,
+                affected_rows: None,
+            });
+        }
+    }
+
+    enum StepOutcome {
+        Ok(u64),
+        SqlErr(String),
+        Cancelled,
+        FatalDetach { cancelled: bool, err: String },
+    }
+
+    let mut completed_batches = 0usize;
+    let mut affected_rows = 0u64;
+    let mut was_cancelled = false;
+    let mut stmt_error: Option<String> = None;
+
+    for (idx, q) in queries.iter().enumerate() {
+        if cancel.is_cancelled() {
+            was_cancelled = true;
+            break;
+        }
+        let step = {
+            let killer = run.killer();
+            let stmt = run.exec_within_query_timeout(params, q, None, 1, text);
+            tokio::pin!(stmt);
+            tokio::select! {
+                res = &mut stmt => match res {
+                    Ok(Ok(qr)) => StepOutcome::Ok(qr.affected_rows),
+                    Ok(Err(err)) => StepOutcome::SqlErr(err),
+                    Err(outer_err) => StepOutcome::FatalDetach { cancelled: false, err: outer_err },
+                },
+                _ = cancel.notified() => {
+                    killer.kill_query().await;
+                    match tokio::time::timeout(cancel::CANCEL_GRACE, &mut stmt).await {
+                        Ok(Ok(_)) => StepOutcome::Cancelled,
+                        Ok(Err(outer_err)) => StepOutcome::FatalDetach { cancelled: true, err: outer_err },
+                        Err(_) => StepOutcome::FatalDetach {
+                            cancelled: true,
+                            err: "MySQL did not confirm statement stop after cancel; the connection was closed and transaction state may be incomplete.".to_string(),
+                        },
+                    }
+                }
+            }
+        };
+
+        match step {
+            StepOutcome::Ok(rows) => {
+                affected_rows = affected_rows.saturating_add(rows);
+                completed_batches = idx + 1;
+                if let Some(cb) = on_progress {
+                    cb(completed_batches, total_batches);
+                }
+            }
+            StepOutcome::SqlErr(err) => {
+                stmt_error = Some(err);
+                break;
+            }
+            StepOutcome::Cancelled => {
+                was_cancelled = true;
+                break;
+            }
+            StepOutcome::FatalDetach { cancelled, err } => {
+                run.detach();
+                if cancelled {
+                    return Ok(crate::models::TransactionalBatchResult {
+                        completed_batches,
+                        total_batches,
+                        cancelled: true,
+                        rollback_error: Some(err),
+                        affected_rows: None,
+                    });
+                }
+                return Err(err);
+            }
+        }
+    }
+
+    if was_cancelled || cancel.is_cancelled() {
+        return match exec_on_mysql_conn(run.conn(), "ROLLBACK", None, 1, text).await {
+            Ok(_) => {
+                run.release();
+                Ok(crate::models::TransactionalBatchResult {
+                    completed_batches,
+                    total_batches,
+                    cancelled: true,
+                    rollback_error: None,
+                    affected_rows: None,
+                })
+            }
+            Err(rb_err) => {
+                run.detach();
+                Ok(crate::models::TransactionalBatchResult {
+                    completed_batches,
+                    total_batches,
+                    cancelled: true,
+                    rollback_error: Some(rb_err),
+                    affected_rows: None,
+                })
+            }
+        };
+    }
+
+    if let Some(err) = stmt_error {
+        return match exec_on_mysql_conn(run.conn(), "ROLLBACK", None, 1, text).await {
+            Ok(_) => {
+                run.release();
+                Err(err)
+            }
+            Err(rb_err) => {
+                run.detach();
+                Err(format!("{err} (Rollback also failed: {rb_err})"))
+            }
+        };
+    }
+
+    match exec_on_mysql_conn(run.conn(), "COMMIT", None, 1, text).await {
+        Ok(_) => {
+            run.release();
+            Ok(crate::models::TransactionalBatchResult {
+                completed_batches,
+                total_batches,
+                cancelled: false,
+                rollback_error: None,
+                affected_rows: Some(affected_rows),
+            })
+        }
+        Err(commit_err) => match exec_on_mysql_conn(run.conn(), "ROLLBACK", None, 1, text).await {
+            Ok(_) => {
+                run.release();
+                Err(format!("Failed to commit transaction: {commit_err}"))
+            }
+            Err(rb_err) => {
+                run.detach();
+                Err(format!(
+                    "Failed to commit transaction: {commit_err} (Rollback also failed: {rb_err})"
+                ))
+            }
+        },
+    }
 }
 
 pub async fn get_triggers(
@@ -2175,6 +2916,7 @@ impl MysqlDriver {
                     column_stats: false,
                     query_classification: false,
                     query_timeout: true,
+                    optimistic_concurrency: true,
                     alter_column: true,
                     create_foreign_keys: true,
                     no_connection_required: false,
@@ -2182,12 +2924,17 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    manual_commit: true,
+                    write_undo: false,
                     table_copy: false,
+                    transactional_batch: true,
                     table_export: None,
                     table_import: None,
                     triggers: true,
                     user_management: true,
                     server_sessions: true,
+                    server_session_cancel: true,
+                    server_session_blocking_chains: true,
                     supports_ssl: true,
                     unix_socket: true,
                     sql_dialect: Some(SqlDialect::Mysql),
@@ -2360,10 +3107,26 @@ impl DatabaseDriver for MysqlDriver {
             return Err("No active connection pool".into());
         }
         let pool = crate::pool_manager::get_mysql_pool_with_id(params, conn_id).await?;
-        let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
-        sqlx::Connection::ping(&mut *conn)
-            .await
-            .map_err(|e| e.to_string())
+        // COM_PING does not touch the current schema, so it still succeeds
+        // after that database has been dropped. `USE` fails with errno 1049
+        // when the schema is gone and is a no-op when it is still selected.
+        // MySQL rejects `USE` in the prepared-statement protocol (server
+        // error 1295), the same constraint as `ALTER VIEW` / `DROP VIEW`,
+        // so this goes through the text protocol.
+        let database = params.database.primary();
+        if database.is_empty() {
+            let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+            sqlx::Connection::ping(&mut *conn)
+                .await
+                .map_err(|e| e.to_string())
+        } else {
+            let sql = format!("USE `{}`", escape_identifier(database));
+            sqlx::raw_sql(&sql)
+                .execute(&pool)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
     }
 
     async fn get_databases(
@@ -2523,6 +3286,13 @@ impl DatabaseDriver for MysqlDriver {
         sessions::list_server_sessions(params).await
     }
 
+    async fn list_server_session_waits(
+        &self,
+        params: &crate::models::ConnectionParams,
+    ) -> Result<crate::models::ServerSessionWaitsResult, String> {
+        sessions::list_server_session_waits(params).await
+    }
+
     async fn cancel_server_session(
         &self,
         params: &crate::models::ConnectionParams,
@@ -2629,6 +3399,7 @@ impl DatabaseDriver for MysqlDriver {
         routine_type: &str,
         args: &[crate::models::RoutineCallArg],
         _schema: Option<&str>,
+        _identity_args: Option<&str>,
     ) -> Result<String, String> {
         Ok(routines::routine_call_sql(routine_name, routine_type, args))
     }
@@ -2714,6 +3485,23 @@ impl DatabaseDriver for MysqlDriver {
         execute_read_only_query(params, query, limit, page, schema).await
     }
 
+    async fn execute_cancellable(
+        &self,
+        query: CancellableQuery<'_>,
+        cancel: &TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        execute_cancellable(query, cancel).await
+    }
+
+    async fn count_rows_by_reading(
+        &self,
+        params: &crate::models::ConnectionParams,
+        query: &str,
+        schema: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        row_count::count_rows(params, query, schema).await
+    }
+
     async fn execute_batch(
         &self,
         params: &crate::models::ConnectionParams,
@@ -2724,6 +3512,76 @@ impl DatabaseDriver for MysqlDriver {
         on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
     ) -> Result<Vec<crate::models::BatchStatementResult>, String> {
         execute_batch(params, queries, limit, page, schema, on_progress).await
+    }
+
+    async fn execute_in_transaction(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+    ) -> Result<Vec<crate::models::QueryResult>, String> {
+        execute_in_transaction(params, queries, schema).await
+    }
+
+    async fn execute_transactional_batch(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+        on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+    ) -> Result<crate::models::TransactionalBatchResult, String> {
+        execute_transactional_batch(params, queries, schema, cancel, on_progress).await
+    }
+
+    async fn execute_query_in_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        query: &str,
+        limit: Option<u32>,
+        page: u32,
+        schema: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
+    ) -> Result<(crate::models::QueryResult, bool), String> {
+        tab_session::execute_query_in_session(params, query, limit, page, schema, session).await
+    }
+
+    async fn execute_batch_in_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        limit: Option<u32>,
+        page: u32,
+        schema: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
+        on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
+    ) -> Result<(Vec<crate::models::BatchStatementResult>, bool), String> {
+        tab_session::execute_batch_in_session(
+            params,
+            queries,
+            limit,
+            page,
+            schema,
+            session,
+            on_progress,
+        )
+        .await
+    }
+
+    async fn release_session(&self, session_id: &str) {
+        tab_session::release(session_id).await;
+    }
+
+    async fn commit_session(&self, session_id: &str) -> Result<(), String> {
+        tab_session::commit(session_id).await
+    }
+
+    async fn rollback_session(&self, session_id: &str) -> Result<(), String> {
+        tab_session::rollback(session_id).await
+    }
+
+    async fn session_in_transaction(&self, session_id: &str) -> Option<bool> {
+        Some(tab_session::in_transaction(session_id).await)
     }
 
     async fn explain_query(
@@ -2758,6 +3616,29 @@ impl DatabaseDriver for MysqlDriver {
         max_blob_size: u64,
     ) -> Result<u64, String> {
         update_record(params, table, pk_map, col_name, new_val, max_blob_size).await
+    }
+
+    async fn update_record_with_expected(
+        &self,
+        params: &crate::models::ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        _schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        update_record_with_expected(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            expected_values,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(
@@ -2947,17 +3828,47 @@ impl DatabaseDriver for MysqlDriver {
         new_column: crate::models::ColumnDefinition,
         schema: Option<&str>,
     ) -> Result<Vec<String>, String> {
-        if new_column.comment.as_deref().unwrap_or("").is_empty() {
-            return self
-                .get_alter_column_sql(table, old_column, new_column, schema)
-                .await;
-        }
         let pool = get_mysql_pool(params).await?;
         let mut driver = Self::new();
         driver.no_backslash_escapes = server_no_backslash_escapes(&pool).await?;
-        driver
-            .get_alter_column_sql(table, old_column, new_column, schema)
-            .await
+        let db_name = schema.unwrap_or_else(|| params.database.primary());
+        let text = resolve_text_proto(&pool, params).await?;
+        let Some(check) =
+            mariadb_column_check(&pool, text, db_name, table, &old_column.name).await?
+        else {
+            return driver
+                .get_alter_column_sql(table, old_column, new_column, schema)
+                .await;
+        };
+
+        // MariaDB keeps a column CHECK in the column definition, so CHANGE and
+        // MODIFY drop it unless it is restated. It names the column, so a
+        // rename has to be a separate RENAME COLUMN, which carries it along.
+        let rename = (old_column.name != new_column.name).then(|| {
+            format!(
+                "ALTER TABLE `{}` RENAME COLUMN `{}` TO `{}`",
+                escape_identifier(table),
+                escape_identifier(&old_column.name),
+                escape_identifier(&new_column.name)
+            )
+        });
+        if rename.is_some()
+            // Compared exactly: ENUM members differ by case.
+            && old_column.data_type == new_column.data_type
+            && mysql_column_attributes_unchanged(&old_column, &new_column)
+        {
+            return Ok(rename.into_iter().collect());
+        }
+        let mut in_place = new_column;
+        in_place.name = old_column.name.clone();
+        let mut statements: Vec<String> = driver
+            .get_alter_column_sql(table, old_column, in_place, schema)
+            .await?
+            .into_iter()
+            .map(|statement| format!("{statement} CHECK ({check})"))
+            .collect();
+        statements.extend(rename);
+        Ok(statements)
     }
 
     async fn get_create_index_sql(

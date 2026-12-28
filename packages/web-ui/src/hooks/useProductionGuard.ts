@@ -1,5 +1,7 @@
 import {createContext, useCallback, useContext} from 'react';
 import {useDatabase} from './useDatabase';
+import {useDriverManifests} from './useDriverManifests';
+import {resolveConnectionCapabilities} from '@/utils/driverCapabilities';
 import {isReadOnlyQuery} from '@/utils/sqlAnalysis';
 import {isTemporaryWriteUnlocked} from '@/utils/writeUnlock';
 import {useTranslation} from 'react-i18next';
@@ -34,7 +36,8 @@ export const ProductionGuardContext = createContext<GuardRequest | null>(null);
 export const snoozedConnectionIds = new Set<string>();
 
 export function useProductionGuard() {
-    const {connections} = useDatabase();
+    const {connections, connectionDataMap, activeConnectionId, activeCapabilities} = useDatabase();
+    const drivers = useDriverManifests();
     const request = useContext(ProductionGuardContext);
     const {t} = useTranslation();
     const {showAlert} = useAlert();
@@ -42,33 +45,52 @@ export function useProductionGuard() {
     return useCallback(
         async (
             connectionId: string | null | undefined,
-            sql?: string,
+            sql?: string | string[],
             signal?: AbortSignal,
         ): Promise<boolean> => {
             if (signal?.aborted) return false;
             if (!connectionId) return true;
             const conn = connections.find((c) => c.id === connectionId);
-            if (
-                conn?.params.read_only &&
-                !isTemporaryWriteUnlocked(connectionId) &&
-                (sql === undefined || !isReadOnlyQuery(sql))
-            ) {
+            const capabilities = resolveConnectionCapabilities({
+                connectionId,
+                connections,
+                connectionDataMap,
+                activeConnectionId,
+                activeCapabilities,
+                drivers,
+            });
+            const allReadOnly =
+                sql !== undefined &&
+                (Array.isArray(sql)
+                    ? sql.every((stmt) => isReadOnlyQuery(stmt, capabilities))
+                    : isReadOnlyQuery(sql, capabilities));
+            const displaySql = Array.isArray(sql) ? sql.join('\n;\n') : sql;
+            if (conn?.params.read_only && !isTemporaryWriteUnlocked(connectionId) && !allReadOnly) {
                 showAlert(t('readOnly.writeBlocked'), {kind: 'warning'});
                 return false;
             }
             if (!conn || conn.environment !== 'production') return true;
-            if (sql !== undefined && isReadOnlyQuery(sql)) return true;
+            if (allReadOnly) return true;
             const grantedReadOnly = conn.params.read_only && isTemporaryWriteUnlocked(connectionId);
             if (!grantedReadOnly && snoozedConnectionIds.has(connectionId)) return true;
             // No provider in this window: don't silently block the operation.
             if (!request) return true;
             if (grantedReadOnly) {
-                return request(connectionId, conn.name, sql, signal, {allowSnooze: false});
+                return request(connectionId, conn.name, displaySql, signal, {allowSnooze: false});
             }
             return signal
-                ? request(connectionId, conn.name, sql, signal)
-                : request(connectionId, conn.name, sql);
+                ? request(connectionId, conn.name, displaySql, signal)
+                : request(connectionId, conn.name, displaySql);
         },
-        [connections, request, showAlert, t],
+        [
+            activeCapabilities,
+            activeConnectionId,
+            connectionDataMap,
+            connections,
+            drivers,
+            request,
+            showAlert,
+            t,
+        ],
     );
 }

@@ -12,6 +12,8 @@
 //! values as a JSON array for the `mysql-tabular-rows` format.
 
 use super::helpers::{mysql_row_str, mysql_row_str_opt};
+use crate::drivers::common::check_explainable_statement_for_dialect;
+use crate::drivers::driver_trait::SqlDialect;
 use crate::models::{ConnectionParams, ExplainQueryOutput, RawExplainOutput};
 use crate::pool_manager::get_mysql_pool;
 use sqlx::{Column, Row};
@@ -82,6 +84,12 @@ pub async fn explain_query(
     analyze: bool,
     schema: Option<&str>,
 ) -> Result<ExplainQueryOutput, String> {
+    // Every stage below prefixes the query (`EXPLAIN … {query}`). Over the
+    // text protocol a `; DELETE …` tail would run as its own statement, and a
+    // query starting with `ANALYZE` would make the plain fallback an
+    // executing `EXPLAIN ANALYZE`. Refuse both before touching the pool.
+    check_explainable_statement_for_dialect(query, SqlDialect::Mysql, true)?;
+
     let effective_params;
     let pool = if let Some(db) = schema {
         effective_params = {

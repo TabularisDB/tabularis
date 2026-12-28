@@ -28,8 +28,8 @@ describe("What's New translations", () => {
             expect(locale.default.whatsNew[key], key).toBeTypeOf('string');
             expect(locale.default.whatsNew[key].trim(), key).not.toBe('');
         }
-        expect(locale.default.whatsNew.supportDescription).toContain('Tabularis');
-        expect(locale.default.whatsNew.supportDescription).toContain('GitHub Sponsors');
+        expect(locale.default.whatsNew.supportDescription).toContain('TabularisDB');
+        expect(locale.default.whatsNew.supportDescription).toContain('GitHub');
         expect(locale.default.whatsNew.supportAction).toContain('GitHub Sponsors');
         expect(locale.default.whatsNew.subtitle).toContain('{{version}}');
     });

@@ -16,6 +16,26 @@ export const toBindParamName = (name: string): string => {
     return sanitized;
 };
 
+/**
+ * Maps each name to a distinct bind-parameter name. Names that sanitize to
+ * the same value (e.g. `ship-to` and `ship_to`) get a numeric suffix, so the
+ * console asks for one value per column instead of reusing a single value.
+ */
+export const toUniqueBindParamNames = (names: string[]): string[] => {
+    // Inherited names such as `constructor` would resolve to Object.prototype
+    // members when the editor looks up stored parameter values.
+    const used = new Set<string>(Object.getOwnPropertyNames(Object.prototype));
+    return names.map((name) => {
+        const base = toBindParamName(name);
+        let candidate = base;
+        for (let suffix = 2; used.has(candidate); suffix++) {
+            candidate = `${base}_${suffix}`;
+        }
+        used.add(candidate);
+        return candidate;
+    });
+};
+
 // Matches :paramName but ignores ::cast (Postgres) and table:id (SurrealQL record ids)
 // Look for colon followed by word characters, ensuring it's not preceded by a colon or
 // a word character

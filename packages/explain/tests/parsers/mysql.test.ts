@@ -1,8 +1,10 @@
 import {describe, expect, it} from 'vitest';
 import type {ExplainNode} from '../../src/types';
+import {computeExplainMetrics} from '../../src/metrics';
 import {
     parseAnalyzeActual,
-    parseMysqlAnalyzeText,
+    parseMysqlJson,
+    parseMysqlText,
     parseMysqlQueryBlock,
     parseMysqlTabularRows,
 } from '../../src/parsers/mysql';
@@ -398,19 +400,17 @@ describe('mysql parsers', () => {
     });
 
     describe('parseAnalyzeActual', () => {
-        it('multiplies the per-loop time by the loop count', () => {
-            // MySQL tree-format EXPLAIN ANALYZE reports per-loop time. The total
-            // node time is the per-loop end time multiplied by the loop count.
-            // Regression for github issue #300.
+        it('keeps the per-loop time, leaving loop scaling to the metrics', () => {
+            // MySQL tree-format EXPLAIN ANALYZE reports per-loop time, like
+            // PostgreSQL. computeExplainMetrics scales it by loops (issue #300),
+            // so the parser must not scale it as well.
             const [timeMs, rows, loops] = parseAnalyzeActual(
                 '  (actual time=0.00773..0.00798 rows=1 loops=331603)',
             );
 
             expect(loops).toBe(331603);
             expect(rows).toBe(1.0);
-            // 0.00798 * 331603 ≈ 2646.19 ms (not the bare 0.00798 ms per loop)
-            expect(timeMs).not.toBeNull();
-            expect(Math.abs((timeMs ?? 0) - 2646.19)).toBeLessThan(1.0);
+            expect(timeMs).toBeCloseTo(0.00798, 9);
         });
 
         it('keeps a single-loop time unchanged', () => {
@@ -429,17 +429,123 @@ describe('mysql parsers', () => {
     });
 
     describe('parseMysqlAnalyzeText', () => {
-        it('reports the total time for a looped node', () => {
+        it('reports the total time of a looped node once', () => {
             const text =
-                '-> Nested loop inner join  (cost=10.00 rows=5) (actual time=0.50..1.20 rows=5 loops=1)\n    -> Index lookup on ms using <auto_key0>  (cost=0.35 rows=1) (actual time=0.00773..0.00798 rows=1 loops=331603)';
-            const root = parseMysqlAnalyzeText(text, new NodeIdAllocator());
-
-            expect(root.node_type).toBe('Nested Loop');
-            const lookup = root.children[0];
+                '-> Nested loop inner join  (cost=10.00 rows=5) (actual time=0.50..2700 rows=5 loops=1)\n    -> Index lookup on ms using <auto_key0>  (cost=0.35 rows=1) (actual time=0.00773..0.00798 rows=1 loops=331603)';
+            const plan = parseMysqlText(text);
+            const lookup = plan.root.children[0];
             expect(lookup.node_type).toBe('Index Lookup');
             expect(lookup.actual_loops).toBe(331603);
-            expect(lookup.actual_time_ms).not.toBeNull();
-            expect(Math.abs((lookup.actual_time_ms ?? 0) - 2646.19)).toBeLessThan(1.0);
+            expect(lookup.actual_time_ms).toBeCloseTo(0.00798, 9);
+
+            // 0.00798 ms * 331603 loops ≈ 2646.19 ms, not 2646.19 * 331603.
+            const metrics = computeExplainMetrics(plan);
+            expect(metrics.byId.get(lookup.id)?.inclusiveTimeMs).toBeCloseTo(2646.19, 0);
+        });
+
+        it('keeps dependent subquery timings inside the query time', () => {
+            // Cell "Correlated Subqueries (Expensive)", MySQL 8.4: the query
+            // ran in 190 ms but node #8 showed 356 s (0.089 * 2000 * 2000).
+            const text = [
+                '-> Limit: 20 row(s)  (cost=217 rows=20) (actual time=190..190 rows=20 loops=1)',
+                '    -> Sort: p.view_count DESC, limit input to 20 row(s) per chunk  (cost=217 rows=1930) (actual time=190..190 rows=20 loops=1)',
+                '        -> Filter: (p.view_count > (select #5))  (cost=217 rows=1930) (actual time=0.18..190 rows=996 loops=1)',
+                '            -> Table scan on p  (cost=217 rows=1930) (actual time=0.0369..0.617 rows=2000 loops=1)',
+                '            -> Select #5 (subquery in condition; dependent)',
+                '                -> Aggregate: avg(p2.view_count)  (cost=43.4 rows=1) (actual time=0.0941..0.0941 rows=1 loops=2000)',
+                '                    -> Index lookup on p2 using idx_category (category_id=p.category_id)  (cost=33.8 rows=96.5) (actual time=0.00972..0.089 rows=101 loops=2000)',
+            ].join('\n');
+            const plan = parseMysqlText(text);
+            const metrics = computeExplainMetrics(plan);
+            const filter = plan.root.children[0].children[0];
+            const aggregate = filter.children[1].children[0];
+            const lookup = aggregate.children[0];
+            const m = (node: ExplainNode) => metrics.byId.get(node.id);
+
+            expect(m(lookup)?.inclusiveTimeMs).toBeCloseTo(178, 6);
+            expect(m(lookup)?.exclusiveTimeMs).toBeCloseTo(178, 6);
+            expect(m(aggregate)?.exclusiveTimeMs).toBeCloseTo(10.2, 6);
+            // The subquery runs inside the filter, so it is not the filter's own time.
+            expect(m(filter)?.exclusiveTimeMs).toBeCloseTo(190 - 0.617 - 188.2, 6);
+            // Self times add up to the query's wall-clock time.
+            expect(metrics.totalExclusiveTimeMs).toBeCloseTo(190, 6);
+        });
+    });
+
+    describe('MariaDB ANALYZE loop timings', () => {
+        it('stores a per-loop time so the metrics count r_loops once', () => {
+            // MariaDB 10.11: r_*_time_ms are totals across r_loops. The inner
+            // eq_ref table took 1.70 ms over 20000 loops in a 3.5 ms query,
+            // and used to be shown as 33.98 s.
+            const plan = parseMysqlJson(`{
+                "query_block": {
+                    "select_id": 1,
+                    "r_loops": 1,
+                    "r_total_time_ms": 3.499080739,
+                    "nested_loop": [
+                        {"table": {"table_name": "a", "access_type": "index", "r_loops": 1,
+                            "rows": 20000, "r_rows": 20000,
+                            "r_table_time_ms": 0.263357158, "r_other_time_ms": 1.53559273}},
+                        {"table": {"table_name": "b", "access_type": "eq_ref", "r_loops": 20000,
+                            "rows": 1, "r_rows": 1,
+                            "r_table_time_ms": 0.413410704, "r_other_time_ms": 1.285438671}}
+                    ]
+                }
+            }`);
+            const inner = plan.root.children[1];
+            expect(inner.actual_loops).toBe(20000);
+            expect(inner.actual_time_ms).toBeCloseTo(1.698849375 / 20000, 12);
+
+            const metrics = computeExplainMetrics(plan);
+            expect(metrics.byId.get(inner.id)?.inclusiveTimeMs).toBeCloseTo(1.698849375, 9);
+            expect(metrics.totalExclusiveTimeMs).toBeCloseTo(3.499080739, 9);
+        });
+
+        it('keeps a looped filesort and its table on the same scale', () => {
+            // 20 ms of filesort over 10 loops, 19 ms of it reading the table:
+            // the sort itself took 1 ms, not 181 ms.
+            const plan = parseMysqlJson(`{
+                "query_block": {
+                    "select_id": 1,
+                    "filesort": {
+                        "sort_key": "t.id",
+                        "r_loops": 10,
+                        "r_total_time_ms": 20,
+                        "r_output_rows": 5,
+                        "table": {"table_name": "t", "access_type": "ALL", "rows": 50, "r_loops": 10,
+                            "r_rows": 50, "r_table_time_ms": 15, "r_other_time_ms": 4}
+                    }
+                }
+            }`);
+            const filesort = plan.root.children[0];
+            expect(filesort.node_type).toBe('Filesort');
+            expect(filesort.actual_time_ms).toBeCloseTo(2, 9);
+
+            const metrics = computeExplainMetrics(plan);
+            expect(metrics.byId.get(filesort.id)?.inclusiveTimeMs).toBeCloseTo(20, 9);
+            expect(metrics.byId.get(filesort.id)?.exclusiveTimeMs).toBeCloseTo(1, 9);
+            expect(metrics.byId.get(filesort.children[0].id)?.inclusiveTimeMs).toBeCloseTo(19, 9);
+        });
+
+        it('stores a per-loop time for looped MariaDB wrappers', () => {
+            const plan = parseMysqlJson(`{
+                "query_block": {
+                    "select_id": 1,
+                    "read_sorted_file": {
+                        "r_loops": 4,
+                        "r_total_time_ms": 8,
+                        "filesort": {"sort_key": "t.id", "r_loops": 4, "r_total_time_ms": 6, "r_output_rows": 5,
+                            "table": {"table_name": "t", "access_type": "ALL", "rows": 5, "r_loops": 4,
+                                "r_rows": 5, "r_table_time_ms": 4}}
+                    }
+                }
+            }`);
+            const wrapper = plan.root.children[0];
+            expect(wrapper.actual_time_ms).toBeCloseTo(2, 9);
+
+            const metrics = computeExplainMetrics(plan);
+            expect(metrics.byId.get(wrapper.id)?.inclusiveTimeMs).toBeCloseTo(8, 9);
+            expect(metrics.byId.get(wrapper.id)?.exclusiveTimeMs).toBeCloseTo(2, 9);
         });
     });
 

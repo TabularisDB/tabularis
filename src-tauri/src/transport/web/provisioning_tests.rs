@@ -286,6 +286,7 @@ async fn provisioning_validation_and_body_limits_preserve_error_statuses() {
         ProvisioningToken::new(TOKEN).unwrap(),
         security,
         application,
+        WebEventBus::default(),
         Default::default(),
     );
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -417,6 +418,8 @@ async fn provisioning_delete_waits_for_in_flight_saved_connection_open() {
         authorization: AuthorizationLevel::Database,
         session_id: None,
         lease: Default::default(),
+        principal: None,
+        grant_epoch: None,
     };
     let opening_application = application.clone();
     let opening = tokio::spawn(async move {
@@ -501,6 +504,8 @@ async fn provisioned_mysql_and_postgres_reach_real_databases() {
             authorization: AuthorizationLevel::Database,
             session_id: None,
             lease: Default::default(),
+            principal: None,
+            grant_epoch: None,
         };
         application
             .execute_connection_command(

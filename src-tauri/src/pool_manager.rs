@@ -240,10 +240,23 @@ pub(crate) fn build_connection_key(
     };
 
     // Same for the connect timeout: the pool applies it when it is built.
-    match connect_timeout(params) {
+    let key = match connect_timeout(params) {
         Some(timeout) => format!("{key}:connect_timeout:{}", timeout.as_secs()),
         None => key,
+    };
+
+    // Auto-generated AWS RDS IAM tokens expire every 15 minutes and are scoped
+    // per session. Fold a digest of the active token into the MySQL pool key so
+    // each freshly minted token opens its own pool without retiring another
+    // session's warm pool or reusing a pool built on an expired token.
+    if crate::rds_iam_auth::is_auto_generate_enabled(params) {
+        if let Some(token) = params.password.as_deref().filter(|t| !t.is_empty()) {
+            let digest = Sha256::digest(token.as_bytes());
+            return format!("{key}:iam_token:{digest:x}");
+        }
     }
+
+    key
 }
 
 pub(crate) fn build_mysql_options(
@@ -331,11 +344,10 @@ pub(crate) fn build_mysql_options(
         if matches!(ssl_mode, MySqlSslMode::Preferred) {
             ssl_mode = MySqlSslMode::Required;
         }
-        // Empty token is rejected unconditionally: `find_connection_by_id` and
-        // `duplicate_connection` deliberately skip the keychain for IAM
-        // connections (tokens are 15-minute pre-signed RDS auth tokens that
-        // must come from the form on every connect), so there is no path that
-        // injects the password after this builder returns.
+        // Empty token is rejected unconditionally: manual IAM connections
+        // never read from the keychain (tokens are 15-minute pre-signed RDS
+        // auth tokens), while auto-generated IAM connections inject their
+        // in-memory session token before reaching this builder.
         if password.is_empty() {
             return Err(
                 "AWS IAM authentication is enabled but the password field is \
@@ -946,6 +958,110 @@ pub async fn close_pool_with_id(params: &ConnectionParams, connection_id: Option
     }
 }
 
+/// How long a pruned database's pool may spend in `Pool::close` before the
+/// caller moves on. A connection still checked out keeps `close` waiting;
+/// the pool has already left the map, and the close finishes in the
+/// background once that connection returns. Matches the health check's
+/// pool-close bound.
+const PRUNED_POOL_CLOSE_LIMIT: Duration = Duration::from_secs(5);
+
+/// Close the pool that was opened for `database` on this connection.
+///
+/// The primary pool is keyed by the selection's primary name. A per-database
+/// override pool is that key plus `:{database}`. Other databases on a
+/// multi-database connection keep their pools.
+///
+/// Pools are taken out of the map under the write lock and closed only after
+/// that lock is released, so one checked-out connection cannot block every
+/// other pool operation.
+pub async fn close_database_pool(params: &ConnectionParams, database: &str) {
+    let connection_id = params.connection_id.as_deref();
+    let close_primary = params.database.primary() == database;
+    let primary_key = build_connection_key(params, connection_id);
+    let override_key = format!("{primary_key}:{database}");
+    let read_only_key = format!("read_only:{override_key}");
+
+    match params.driver.as_str() {
+        "mysql" => {
+            if close_primary {
+                MYSQL_POOL_SESSION_IDS.write().await.remove(&primary_key);
+            }
+            let removed = {
+                let mut pools = MYSQL_POOLS.write().await;
+                take_database_pools(
+                    &mut pools,
+                    close_primary,
+                    &primary_key,
+                    &override_key,
+                    &read_only_key,
+                )
+            };
+            finish_pool_close("MySQL", async move {
+                for pool in removed {
+                    pool.close().await;
+                }
+            })
+            .await;
+        }
+        "sqlite" => {
+            let removed = {
+                let mut pools = SQLITE_POOLS.write().await;
+                take_database_pools(
+                    &mut pools,
+                    close_primary,
+                    &primary_key,
+                    &override_key,
+                    &read_only_key,
+                )
+            };
+            finish_pool_close("SQLite", async move {
+                for pool in removed {
+                    pool.close().await;
+                }
+            })
+            .await;
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn take_database_pools<P>(
+    pools: &mut HashMap<String, P>,
+    close_primary: bool,
+    primary_key: &str,
+    override_key: &str,
+    read_only_key: &str,
+) -> Vec<P> {
+    let mut removed = Vec::new();
+    if close_primary {
+        if let Some(pool) = pools.remove(primary_key) {
+            removed.push(pool);
+        }
+    }
+    if let Some(pool) = pools.remove(override_key) {
+        removed.push(pool);
+    }
+    if let Some(pool) = pools.remove(read_only_key) {
+        removed.push(pool);
+    }
+    removed
+}
+
+async fn finish_pool_close(
+    label: &str,
+    close: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    let close = tokio::spawn(close);
+    if tokio::time::timeout(PRUNED_POOL_CLOSE_LIMIT, close)
+        .await
+        .is_err()
+    {
+        log::warn!(
+            "{label} database pool is still closing; a checked-out connection has not been returned"
+        );
+    }
+}
+
 /// Pool-key prefix matching every pool created for a saved connection, across
 /// every database it has browsed. `build_connection_key` embeds the database
 /// (and TLS/startup-script suffixes) after `{driver}:conn:{id}:`, so a plain
@@ -1091,6 +1207,54 @@ pub async fn close_pools_for_connection_id_within(
     let close =
         tokio::spawn(async move { close_pools_for_connection_id(&driver, &connection_id).await });
     tokio::time::timeout(limit, close).await.is_ok()
+}
+
+/// Closes only the MySQL pools for `connection_id` whose key carries the
+/// SHA-256 digest of `token`. Used when an auto-generated RDS IAM token is
+/// refreshed so expired-token pools do not linger without disturbing other
+/// web sessions that hold their own tokens for the same connection.
+///
+/// Returns the number of pools removed from the registry.
+pub async fn close_mysql_pools_for_iam_token(connection_id: &str, token: &str) -> usize {
+    if token.is_empty() {
+        return 0;
+    }
+    let prefix = connection_pool_prefix("mysql", connection_id);
+    let digest = Sha256::digest(token.as_bytes());
+    let token_suffix = format!(":iam_token:{digest:x}");
+    let matches_key = |key: &str| {
+        key.strip_prefix("read_only:")
+            .unwrap_or(key)
+            .starts_with(&prefix)
+            && key.ends_with(&token_suffix)
+    };
+
+    {
+        let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
+        sessions.retain(|k, _| !matches_key(k));
+    }
+    let removed: Vec<(String, Pool<MySql>)> = {
+        let mut pools = MYSQL_POOLS.write().await;
+        let keys: Vec<String> = pools
+            .keys()
+            .filter(|k| matches_key(k))
+            .cloned()
+            .collect();
+        let removed: Vec<(String, Pool<MySql>)> = keys
+            .into_iter()
+            .filter_map(|k| pools.remove(&k).map(|pool| (k, pool)))
+            .collect();
+        if !removed.is_empty() {
+            crate::rds_iam_auth::global_cache().mark_retired_old_pool(connection_id, token);
+        }
+        removed
+    };
+    let count = removed.len();
+    for (key, pool) in removed {
+        log::info!("Closing expired-token MySQL pool (key: {key})");
+        pool.close().await;
+    }
+    count
 }
 
 /// Close all connection pools (useful on app shutdown)

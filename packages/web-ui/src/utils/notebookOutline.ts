@@ -1,5 +1,6 @@
 import type {NotebookCell} from '@/types/notebook';
 import {findDisabledPrerequisites} from './notebookRunAll';
+import type {DialectInput} from './sqlSplitter';
 
 export type SqlCellExecutionStatus =
     'idle' | 'running' | 'disabled' | 'blocked' | 'failed' | 'has_output';
@@ -29,6 +30,7 @@ export function getSqlCellExecutionStatus(
     cell: Pick<NotebookCell, 'isLoading' | 'error' | 'result' | 'isDisabled'> &
         Partial<Pick<NotebookCell, 'content'>>,
     cells?: NotebookCell[],
+    dialect?: DialectInput,
 ): SqlCellExecutionStatus {
     if (cell.isLoading) {
         return 'running';
@@ -36,7 +38,11 @@ export function getSqlCellExecutionStatus(
     if (cell.isDisabled) {
         return 'disabled';
     }
-    if (cells && cell.content && findDisabledPrerequisites(cell.content, cells).length > 0) {
+    if (
+        cells &&
+        cell.content &&
+        findDisabledPrerequisites(cell.content, cells, undefined, dialect).length > 0
+    ) {
         return 'blocked';
     }
     if (cell.error) {
@@ -54,7 +60,7 @@ export function getUnnamedCellsWithContent(cells: NotebookCell[]): NotebookCell[
 }
 
 /** Extract outline entries from all cells for TOC rendering. */
-export function extractOutline(cells: NotebookCell[]): OutlineEntry[] {
+export function extractOutline(cells: NotebookCell[], dialect?: DialectInput): OutlineEntry[] {
     const entries: OutlineEntry[] = [];
 
     for (let i = 0; i < cells.length; i++) {
@@ -67,7 +73,7 @@ export function extractOutline(cells: NotebookCell[]): OutlineEntry[] {
                 cellId: cell.id,
                 cellIndex: i,
                 cellType: 'sql',
-                status: getSqlCellExecutionStatus(cell, cells),
+                status: getSqlCellExecutionStatus(cell, cells, dialect),
             });
             continue;
         }
@@ -135,4 +141,12 @@ export function filterOutlineEntries(entries: OutlineEntry[], query: string): Ou
         return entries;
     }
     return entries.filter((entry) => entry.text.toLowerCase().includes(trimmed));
+}
+
+/** Keep only SQL entries whose status is failed or blocked. */
+export function filterOutlineNeedsAttention(entries: OutlineEntry[]): OutlineEntry[] {
+    return entries.filter(
+        (entry) =>
+            entry.cellType === 'sql' && (entry.status === 'failed' || entry.status === 'blocked'),
+    );
 }

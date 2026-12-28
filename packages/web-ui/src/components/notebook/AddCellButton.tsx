@@ -1,20 +1,25 @@
 import {useCallback, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Plus} from 'lucide-react';
-import {useEscapeKey} from '@/hooks/useEscapeKey';
+import {Database, FileText, Plus} from 'lucide-react';
+import {ContextMenu} from '@/components/ui/ContextMenu';
+import {useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
 
 interface AddCellButtonProps {
     onAddSql: () => void;
     onAddMarkdown: () => void;
+    compact?: boolean;
 }
 
-export function AddCellButton({onAddSql, onAddMarkdown}: AddCellButtonProps) {
+export function AddCellButton({onAddSql, onAddMarkdown, compact}: AddCellButtonProps) {
     const {t} = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [openUpward, setOpenUpward] = useState(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
     const closeMenu = useCallback(() => setIsOpen(false), []);
-    useEscapeKey(isOpen, closeMenu);
+    useNotebookPanelEscape(isOpen, () => {
+        closeMenu();
+        buttonRef.current?.focus();
+    });
 
     const handleToggle = () => {
         if (!isOpen && buttonRef.current) {
@@ -26,7 +31,7 @@ export function AddCellButton({onAddSql, onAddMarkdown}: AddCellButtonProps) {
     };
 
     return (
-        <div className="relative flex items-center justify-center h-8 group">
+        <div className="notebook-add relative flex items-center justify-center h-8 group">
             {/* Divider line */}
             <div className="absolute inset-x-4 top-1/2 h-px bg-default opacity-0 group-hover:opacity-100 transition-opacity" />
 
@@ -37,13 +42,31 @@ export function AddCellButton({onAddSql, onAddMarkdown}: AddCellButtonProps) {
                 onClick={handleToggle}
                 aria-label={t('editor.notebook.addCell')}
                 aria-expanded={isOpen}
-                className="relative z-10 flex items-center justify-center w-6 h-6 rounded-full bg-surface-secondary text-muted hover:text-primary hover:bg-surface-tertiary opacity-0 group-hover:opacity-100 transition-all"
+                className="notebook-reveal relative z-10 flex items-center justify-center w-6 h-6 rounded-full bg-surface-secondary text-muted hover:text-primary hover:bg-surface-tertiary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
                 <Plus size={14} />
             </button>
 
             {/* Dropdown */}
-            {isOpen && (
+            {isOpen && compact && (
+                <ContextMenu
+                    compact
+                    x={0}
+                    y={0}
+                    items={[
+                        {label: t('editor.notebook.addSqlCell'), icon: Database, action: onAddSql},
+                        {
+                            label: t('editor.notebook.addMarkdownCell'),
+                            icon: FileText,
+                            action: onAddMarkdown,
+                        },
+                    ]}
+                    onClose={closeMenu}
+                    listenForDocumentEscape={false}
+                    onEscape={() => buttonRef.current?.focus()}
+                />
+            )}
+            {isOpen && !compact && (
                 <>
                     <div role="presentation" className="fixed inset-0 z-10" onClick={closeMenu} />
                     <div

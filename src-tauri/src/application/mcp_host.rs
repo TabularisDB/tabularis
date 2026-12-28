@@ -2,7 +2,7 @@ use directories::BaseDirs;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod tests;
@@ -65,16 +65,10 @@ fn get_status_blocking() -> Result<Vec<McpClientStatus>, String> {
     Ok(get_all_clients()
         .into_iter()
         .map(|client| {
-            let installed = match client.client_type {
-                "command" => client
-                    .config_path
-                    .as_ref()
-                    .is_some_and(is_command_client_installed),
-                _ => client
-                    .config_path
-                    .as_ref()
-                    .is_some_and(is_tabularis_in_mcp_servers),
-            };
+            let installed = client
+                .config_path
+                .as_deref()
+                .is_some_and(|path| is_client_installed(client.id, path));
             McpClientStatus {
                 client_id: client.id.to_string(),
                 client_name: client.name.to_string(),
@@ -127,27 +121,48 @@ fn install_config_blocking(client_id: &str) -> Result<String, String> {
         .config_path
         .as_ref()
         .ok_or("Could not determine config path for this OS")?;
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-
-    let mut config: Value = if config_path.exists() {
-        let content = fs::read_to_string(config_path).map_err(|error| error.to_string())?;
-        serde_json::from_str(&content).unwrap_or_else(|_| json!({}))
-    } else {
-        json!({})
-    };
-    if config.get("mcpServers").is_none() {
-        config["mcpServers"] = json!({});
-    }
-    config["mcpServers"]["tabularis"] = json!({
-        "command": executable,
-        "args": ["--mcp"]
-    });
-
-    let content = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
-    fs::write(config_path, content).map_err(|error| error.to_string())?;
+    write_file_client_config(config_path, &executable)?;
     Ok(client.name.to_string())
+}
+
+fn write_file_client_config(config_path: &Path, executable: &str) -> Result<(), String> {
+    let path = config_path.display();
+    let mut config: Value = match fs::read(config_path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Failed to parse MCP config at {path}: {error}"))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = config_path.parent() {
+                fs::create_dir_all(parent).map_err(|error| {
+                    format!(
+                        "Failed to create MCP config directory at {}: {error}",
+                        parent.display()
+                    )
+                })?;
+            }
+            json!({})
+        }
+        Err(error) => return Err(format!("Failed to read MCP config at {path}: {error}")),
+    };
+
+    let servers = config
+        .as_object_mut()
+        .ok_or_else(|| format!("MCP config at {path} must be a JSON object"))?
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| format!("MCP config at {path} has a non-object mcpServers value"))?;
+    servers.insert(
+        "tabularis".to_string(),
+        json!({
+            "command": executable,
+            "args": ["--mcp"]
+        }),
+    );
+
+    let content = serde_json::to_string_pretty(&config)
+        .map_err(|error| format!("Failed to serialize MCP config at {path}: {error}"))?;
+    fs::write(config_path, content)
+        .map_err(|error| format!("Failed to write MCP config at {path}: {error}"))
 }
 
 fn get_all_clients() -> Vec<McpClient> {
@@ -202,34 +217,30 @@ fn get_all_clients() -> Vec<McpClient> {
             name: "Antigravity",
             config_path: base
                 .as_ref()
-                .map(|base| base.home_dir().join(".gemini/antigravity/mcp_config.json")),
+                .map(|base| base.home_dir().join(".gemini/config/mcp_config.json")),
             client_type: "file",
         },
     ]
 }
 
-fn is_tabularis_in_mcp_servers(path: &PathBuf) -> bool {
-    if !path.exists() {
+fn is_client_installed(client_id: &str, path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(path) else {
         return false;
-    }
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|content| serde_json::from_str::<Value>(&content).ok())
-        .and_then(|config| config.get("mcpServers").cloned())
-        .is_some_and(|servers| servers.get("tabularis").is_some())
-}
+    };
 
-fn is_command_client_installed(path: &PathBuf) -> bool {
-    if !path.exists() {
-        return false;
+    match client_id {
+        "codex" => content.parse::<toml::Table>().is_ok_and(|config| {
+            config
+                .get("mcp_servers")
+                .and_then(|servers| servers.get("tabularis"))
+                .is_some_and(toml::Value::is_table)
+        }),
+        _ => serde_json::from_str::<Value>(&content).is_ok_and(|config| {
+            config
+                .pointer("/mcpServers/tabularis")
+                .is_some_and(Value::is_object)
+        }),
     }
-    fs::read_to_string(path)
-        .map(|content| {
-            content.contains("\"tabularis\"")
-                || content.contains("[mcp_servers.tabularis]")
-                || content.contains("[mcp_servers.\"tabularis\"]")
-        })
-        .unwrap_or(false)
 }
 
 fn build_command_client_invocation(
@@ -266,5 +277,22 @@ fn build_command_client_invocation(
 
 fn build_manual_command(client_id: &str, executable: &str) -> Option<String> {
     let (program, args) = build_command_client_invocation(client_id, executable)?;
-    Some(format!("{} {}", program, args.join(" ")))
+    let windows = cfg!(windows);
+    std::iter::once(program)
+        .chain(args)
+        .map(|arg| quote_manual_arg(&arg, windows))
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join(" "))
+}
+
+fn quote_manual_arg(arg: &str, windows: bool) -> Option<String> {
+    if windows {
+        if arg.contains(' ') {
+            Some(format!("\"{arg}\""))
+        } else {
+            Some(arg.to_string())
+        }
+    } else {
+        shlex::try_quote(arg).ok().map(|quoted| quoted.into_owned())
+    }
 }

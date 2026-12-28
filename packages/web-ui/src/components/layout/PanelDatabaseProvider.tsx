@@ -37,6 +37,7 @@ export const PanelDatabaseProvider = ({connectionId, children}: Props) => {
                 needsSchemaSelection: data?.needsSchemaSelection ?? false,
                 selectedDatabases: data?.selectedDatabases ?? [],
                 databaseDataMap: data?.databaseDataMap ?? {},
+                nestedDatabaseDataMap: data?.nestedDatabaseDataMap ?? {},
                 // Mutation functions — bound to this panel's connectionId
                 refreshTables: () => sharedContext.refreshTables(connectionId),
                 refreshViews: () => sharedContext.refreshViews(connectionId),

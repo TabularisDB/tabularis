@@ -1,6 +1,8 @@
+import {readFileSync} from 'node:fs';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {
     approvalConnectionLabel,
+    approvalEdit,
     buildVisualExplainDeepLink,
     defaultExportFilename,
     eventConnectionLabel,
@@ -18,7 +20,9 @@ import {
     sortAiEvents,
     sortAiSessions,
     truncateQuery,
+    undoReasonKey,
 } from '@/utils/aiActivity';
+import en from '@/i18n/locales/en.json';
 import type {
     AiActivityEvent,
     AiNotebookExport,
@@ -71,6 +75,25 @@ describe('getQueryKindBadgeStyle', () => {
     it('falls back when null or unknown', () => {
         expect(getQueryKindBadgeStyle(null).text).toBe('text-muted');
         expect(getQueryKindBadgeStyle('garbage').text).toBe('text-muted');
+    });
+});
+
+describe('undoReasonKey', () => {
+    it('has a text for every reason the backend can store', () => {
+        const {unknown, ...known} = en.aiActivity.undo.reasons;
+        expect(unknown).toBeTruthy();
+        const names = readFileSync('src-tauri/src/ai_undo.rs', 'utf8').matchAll(
+            /Self::\w+ => "(\w+)"/g,
+        );
+        expect(Array.from(names, ([, name]) => name).sort()).toEqual(Object.keys(known).sort());
+        for (const reason of Object.keys(known)) {
+            expect(undoReasonKey(reason)).toBe(`aiActivity.undo.reasons.${reason}`);
+        }
+    });
+
+    it('falls back for a reason it does not know', () => {
+        expect(undoReasonKey('fromANewerBuild')).toBe('aiActivity.undo.reasons.unknown');
+        expect(undoReasonKey(undefined)).toBe('aiActivity.undo.reasons.unknown');
     });
 });
 
@@ -407,6 +430,22 @@ describe('approvalConnectionLabel', () => {
     });
 });
 
+describe('approvalEdit', () => {
+    const request = {query: 'DELETE FROM t WHERE id = 1'} as PendingApproval;
+
+    it('is the typed text while the editor is unlocked', () => {
+        expect(approvalEdit(request, true, 'DELETE FROM t WHERE id = 2')).toBe(
+            'DELETE FROM t WHERE id = 2',
+        );
+    });
+
+    it('is nothing when the request would run as it was made', () => {
+        expect(approvalEdit(request, true, request.query)).toBeUndefined();
+        expect(approvalEdit(request, true, `  ${request.query}\n`)).toBeUndefined();
+        expect(approvalEdit(request, false, 'DELETE FROM t WHERE id = 2')).toBeUndefined();
+    });
+});
+
 describe('eventConnectionLabel', () => {
     it('shows the connection alone when no database was picked', () => {
         expect(eventConnectionLabel(baseEvent())).toBe('dev');
@@ -470,12 +509,13 @@ describe('sortAiEvents', () => {
         expect(input.map((e) => e.id)).toEqual(['a', 'b', 'c']);
     });
 
-    it('orders status from success → blocked → denied → error → timeout', () => {
+    it('orders status from success → blocked → denied → error → timeout → cancelled', () => {
         const s1 = baseEvent({id: 'ok', status: 'success'});
         const s2 = baseEvent({id: 'err', status: 'error'});
         const s3 = baseEvent({id: 'den', status: 'denied'});
-        const result = sortAiEvents([s2, s3, s1], 'status', 'asc');
-        expect(result.map((e) => e.id)).toEqual(['ok', 'den', 'err']);
+        const s4 = baseEvent({id: 'can', status: 'cancelled'});
+        const result = sortAiEvents([s4, s2, s3, s1], 'status', 'asc');
+        expect(result.map((e) => e.id)).toEqual(['ok', 'den', 'err', 'can']);
     });
 });
 

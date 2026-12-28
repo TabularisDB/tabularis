@@ -1,0 +1,15 @@
+{
+  "id": "table-comment-decorator",
+  "name": "Table Comment Decorator",
+  "version": "0.1.0",
+  "description": "Shows MySQL table comments inline as secondary text in the Explorer tree.",
+  "ui_extensions": [
+    {
+      "slot": "explorer.table.decoration",
+      "module": "dist/decorations.js",
+      "driver": "mysql",
+      "order": 100,
+      "api_version": "0.4.3"
+    }
+  ]
+}

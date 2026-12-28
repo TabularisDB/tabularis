@@ -27,3 +27,5 @@ pub mod base_path;
 
 #[cfg(test)]
 mod proxy_request_tests;
+#[cfg(test)]
+mod tenant_access_tests;

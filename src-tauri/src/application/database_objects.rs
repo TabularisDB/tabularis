@@ -1,7 +1,7 @@
 use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
 use crate::models::{
     ColumnDefinition, ConnectionParams, DbPrivilegeCatalog, DbUserGrantSet, DbUserInfo,
-    RoutineCallArg, RoutineParameter, ServerSession,
+    RoutineCallArg, RoutineParameter, ServerSession, ServerSessionWaitsResult,
 };
 use crate::runtime::RuntimeContext;
 use serde::Serialize;
@@ -109,6 +109,8 @@ pub enum DatabaseObjectCommand {
         routine_type: String,
         args: Vec<RoutineCallArg>,
         schema: Option<String>,
+        database: Option<String>,
+        identity_args: Option<String>,
     },
     GetRoutineCreateTemplate {
         connection_id: String,
@@ -254,6 +256,9 @@ pub enum DatabaseObjectCommand {
         grant: bool,
     },
     ListServerSessions {
+        connection_id: String,
+    },
+    ListServerSessionWaits {
         connection_id: String,
     },
     CancelServerSession {
@@ -478,6 +483,8 @@ pub async fn execute(
             routine_type,
             args,
             schema,
+            database,
+            identity_args,
         } => json(
             build_routine_call_sql(
                 runtime,
@@ -487,6 +494,8 @@ pub async fn execute(
                 routine_type,
                 args,
                 schema,
+                database,
+                identity_args,
             )
             .await?,
         ),
@@ -630,6 +639,7 @@ pub async fn execute(
         } => json(
             get_alter_column_sql(
                 runtime,
+                session_id,
                 &connection_id,
                 table,
                 old_column,
@@ -733,6 +743,9 @@ pub async fn execute(
         }
         DatabaseObjectCommand::ListServerSessions { connection_id } => {
             json(list_server_sessions(runtime, session_id, &connection_id).await?)
+        }
+        DatabaseObjectCommand::ListServerSessionWaits { connection_id } => {
+            json(list_server_session_waits(runtime, session_id, &connection_id).await?)
         }
         DatabaseObjectCommand::CancelServerSession {
             connection_id,
@@ -1037,6 +1050,7 @@ pub async fn get_routine_definition(
         .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn build_routine_call_sql(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
@@ -1045,9 +1059,11 @@ pub async fn build_routine_call_sql(
     routine_type: String,
     args: Vec<RoutineCallArg>,
     schema: Option<String>,
+    database: Option<String>,
+    identity_args: Option<String>,
 ) -> Result<String, String> {
     let (driver, params) =
-        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+        connected_driver_and_params(runtime, session_id, connection_id, database).await?;
     driver
         .build_routine_call_sql(
             &params,
@@ -1055,6 +1071,7 @@ pub async fn build_routine_call_sql(
             &routine_type,
             &args,
             schema.as_deref(),
+            identity_args.as_deref(),
         )
         .await
 }
@@ -1189,18 +1206,20 @@ pub async fn get_create_table_sql(
 
 async fn column_sql_builder_driver_and_params(
     runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
     connection_id: &str,
     database: Option<String>,
-    comment: Option<&str>,
+    needs_server: bool,
 ) -> Result<(Arc<dyn DatabaseDriver>, ConnectionParams), String> {
     let (driver, params) =
         sql_builder_driver_and_params(runtime, connection_id, database.clone()).await?;
-    // Only nonempty comments need mode-aware literals; ordinary previews stay offline.
-    if !comment.unwrap_or("").is_empty()
+    // Nonempty comments need mode-aware literals and an edited column may have a
+    // CHECK to restate; other previews stay offline.
+    if needs_server
         && driver.manifest().is_builtin
         && driver.manifest().capabilities.sql_dialect == Some(SqlDialect::Mysql)
     {
-        connected_driver_and_params(runtime, None, connection_id, database).await
+        connected_driver_and_params(runtime, session_id, connection_id, database).await
     } else {
         Ok((driver, params))
     }
@@ -1216,9 +1235,10 @@ pub async fn get_add_column_sql(
 ) -> Result<Vec<String>, String> {
     let (driver, params) = column_sql_builder_driver_and_params(
         runtime,
+        None,
         connection_id,
         database,
-        column.comment.as_deref(),
+        !column.comment.as_deref().unwrap_or("").is_empty(),
     )
     .await?;
     let statements = driver
@@ -1238,6 +1258,7 @@ pub async fn get_add_column_sql(
 
 pub async fn get_alter_column_sql(
     runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
     connection_id: &str,
     table: String,
     old_column: ColumnDefinition,
@@ -1245,13 +1266,9 @@ pub async fn get_alter_column_sql(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let (driver, params) = column_sql_builder_driver_and_params(
-        runtime,
-        connection_id,
-        database,
-        new_column.comment.as_deref(),
-    )
-    .await?;
+    let (driver, params) =
+        column_sql_builder_driver_and_params(runtime, session_id, connection_id, database, true)
+            .await?;
     let statements = driver
         .get_alter_column_sql_for_connection(
             &params,
@@ -1381,6 +1398,16 @@ pub async fn list_server_sessions(
     let (driver, params) =
         connected_driver_and_params(runtime, session_id, connection_id, None).await?;
     driver.list_server_sessions(&params).await
+}
+
+pub async fn list_server_session_waits(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<ServerSessionWaitsResult, String> {
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver.list_server_session_waits(&params).await
 }
 
 pub async fn cancel_server_session(

@@ -1,8 +1,10 @@
 import type {ForeignKey} from './schema';
 import type {ColumnSource} from './plugins';
-import type {GridHistory} from '@/utils/gridUndo';
+import type {OrderByClause, WhereCondition} from '@/utils/visualQuery';
+import type {GridHistory, PendingOriginalValuesMap} from '@/utils/gridUndo';
 import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import type {LinkedFileRef} from './linkedFolders';
+import type {TransactionMode} from '@/utils/transactionMode';
 
 export type {ForeignKey};
 
@@ -20,6 +22,8 @@ export interface TableColumn {
     is_nullable: boolean;
     is_auto_increment: boolean;
     is_generated?: boolean;
+    /** Left out of `SELECT *` (MySQL and MariaDB `INVISIBLE` columns). */
+    is_invisible?: boolean;
     default_value?: string;
     character_maximum_length?: number;
     numeric_precision?: number;
@@ -99,6 +103,12 @@ import type {Node, Edge} from '@xyflow/react';
 export interface FlowState {
     nodes: Node[];
     edges: Edge[];
+    settings?: {
+        whereConditions: WhereCondition[];
+        orderBy: OrderByClause[];
+        groupBy: string[];
+        limit: string;
+    };
 }
 
 export interface PendingInsertion {
@@ -139,6 +149,8 @@ export interface Tab {
     connectionId: string;
     flowState?: FlowState;
     pendingChanges?: Record<string, {pkOriginalValue: unknown; changes: Record<string, unknown>}>;
+    /** Pre-edit column values captured per serialized row key for conflict detection. */
+    pendingOriginalValues?: PendingOriginalValuesMap;
     gridHistory?: GridHistory;
     pendingDeletions?: Record<string, unknown>; // Map of stringified PK -> original PK value
     pendingInsertions?: Record<string, PendingInsertion>; // Map of tempId -> pending insertion
@@ -176,6 +188,8 @@ export interface Tab {
     sourceFileLink?: LinkedFileRef;
     /** Pinned tabs come first in the tab bar, and bulk close actions skip them. */
     pinned?: boolean;
+    /** The console's own commit mode; unset follows the connection. */
+    transactionMode?: TransactionMode;
 }
 
 export interface EditorPreferences {
@@ -202,6 +216,10 @@ export interface ConsoleEditorNavigationRequest extends EditorNavigationBase {
     kind: 'console';
     queryName?: string;
     preventAutoRun?: boolean;
+    /** Id of an `EditorRequest`, confirmed once the tab is open. */
+    requestId?: string;
+    /** Run automatically only with the driver's read-only protection. */
+    readOnlyRun?: boolean;
 }
 
 export interface DefinitionEditorNavigationRequest extends EditorNavigationBase {
@@ -230,9 +248,11 @@ export interface AddTabInput {
 export interface EditorNavigationIntent {
     targetConnectionId?: string;
     key: string;
+    requestId?: string;
     addTabInput: AddTabInput;
     execution: {
         autoRun: boolean;
+        readOnlyRun?: boolean;
         patchReadOnlyOnDuplicate: boolean;
     };
 }

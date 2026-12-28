@@ -1,9 +1,9 @@
-use super::sqlite_push_pk_where;
 use super::{
     alter_view, create_view, drop_view, get_all_columns_batch, get_columns, get_indexes,
     get_view_columns, get_view_definition, get_views, insert_record, parse_sqlite_index_columns,
     update_record,
 };
+use super::{sqlite_push_expected_where, sqlite_push_pk_where};
 use crate::models::{ConnectionParams, DatabaseSelection};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::collections::HashMap;
@@ -214,6 +214,7 @@ async fn test_get_indexes_includes_expression_indexes() {
         "CREATE INDEX idx_name ON users (name)",
         "CREATE INDEX idx_lower_name ON users (lower(name))",
         "CREATE INDEX idx_mixed ON users (id, lower(name))",
+        "CREATE UNIQUE INDEX idx_partial_name ON users (name) WHERE id > 0",
     ] {
         sqlx::query(stmt)
             .execute(&pool)
@@ -250,6 +251,10 @@ async fn test_get_indexes_includes_expression_indexes() {
     let mixed_expr = find("idx_mixed", 1);
     assert_eq!(mixed_expr.column_name, "lower(name)");
     assert!(mixed_expr.is_expression);
+
+    // A partial index is flagged; the others cover every row.
+    assert!(find("idx_partial_name", 0).is_partial);
+    assert!(!plain.is_partial && !expr.is_partial && !mixed_plain.is_partial);
 }
 
 #[tokio::test]
@@ -492,6 +497,147 @@ async fn test_generated_table_columns_are_not_inserted_or_updated() {
     crate::pool_manager::close_pool(&params).await;
 }
 
+#[tokio::test]
+async fn update_record_with_expected_detects_conflicts_and_deletions() {
+    let (params, _file) = setup_test_db().await;
+    let path = params.database.primary().to_string();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .expect("connect to test DB");
+
+    sqlx::query("ALTER TABLE users ADD COLUMN note TEXT")
+        .execute(&pool)
+        .await
+        .expect("add nullable note column");
+
+    let mut pk_alice = HashMap::new();
+    pk_alice.insert("id".to_string(), serde_json::json!(1));
+    let expected_alice = HashMap::from([
+        ("name".to_string(), serde_json::json!("Alice")),
+        ("note".to_string(), serde_json::Value::Null),
+    ]);
+
+    // Non-conflicting update matching expected value and IS NULL succeeds with 1 row.
+    let updated = super::update_record_with_expected(
+        &params,
+        "users",
+        &pk_alice,
+        "name",
+        serde_json::json!("Alicia"),
+        Some(&expected_alice),
+        1024,
+    )
+    .await
+    .expect("non-conflicting update should run");
+    assert_eq!(updated, 1);
+
+    // Stale expected value after server change returns 0 and leaves DB untouched.
+    let conflict = super::update_record_with_expected(
+        &params,
+        "users",
+        &pk_alice,
+        "name",
+        serde_json::json!("Alice-Overwrite"),
+        Some(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!("Alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("conflicting update should not error");
+    assert_eq!(conflict, 0);
+
+    let persisted: (String,) = sqlx::query_as("SELECT name FROM users WHERE id = 1")
+        .fetch_one(&pool)
+        .await
+        .expect("read user 1");
+    assert_eq!(persisted.0, "Alicia");
+
+    // Deleted row returns 0 affected rows.
+    let deleted_pk = HashMap::from([("id".to_string(), serde_json::json!(999))]);
+    let missing = super::update_record_with_expected(
+        &params,
+        "users",
+        &deleted_pk,
+        "name",
+        serde_json::json!("Ghost"),
+        Some(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!("Gone"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("missing row returns 0");
+    assert_eq!(missing, 0);
+
+    // Case-insensitive columns (`COLLATE NOCASE`): keep PK lookup semantics on
+    // `pk_map`, but compare `expected_values` text case-sensitively (`COLLATE BINARY`).
+    sqlx::query(
+        "CREATE TABLE nocase_items (code TEXT PRIMARY KEY COLLATE NOCASE, note TEXT COLLATE NOCASE)",
+    )
+    .execute(&pool)
+    .await
+    .expect("create nocase_items");
+    sqlx::query("INSERT INTO nocase_items (code, note) VALUES ('ABC', 'alice')")
+        .execute(&pool)
+        .await
+        .expect("insert nocase item");
+
+    let nocase_pk = HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+    let case_conflict = super::update_record_with_expected(
+        &params,
+        "nocase_items",
+        &nocase_pk,
+        "note",
+        serde_json::json!("Bob"),
+        Some(&HashMap::from([(
+            "note".to_string(),
+            serde_json::json!("Alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("case-only expected drift must not error");
+    assert_eq!(case_conflict, 0);
+
+    let after_conflict: (String,) =
+        sqlx::query_as("SELECT note FROM nocase_items WHERE code = 'ABC'")
+            .fetch_one(&pool)
+            .await
+            .expect("read nocase note");
+    assert_eq!(after_conflict.0, "alice");
+
+    // Exact expected case matches while PK lookup keeps normal COLLATE NOCASE matching.
+    let exact_update = super::update_record_with_expected(
+        &params,
+        "nocase_items",
+        &nocase_pk,
+        "note",
+        serde_json::json!("Bob"),
+        Some(&HashMap::from([(
+            "note".to_string(),
+            serde_json::json!("alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("exact expected case with NOCASE PK succeeds");
+    assert_eq!(exact_update, 1);
+
+    let after_update: (String,) =
+        sqlx::query_as("SELECT note FROM nocase_items WHERE code = 'ABC'")
+            .fetch_one(&pool)
+            .await
+            .expect("read updated nocase note");
+    assert_eq!(after_update.0, "Bob");
+
+    pool.close().await;
+    crate::pool_manager::close_pool(&params).await;
+}
+
 mod sqlite_push_pk_where_tests {
     use super::*;
 
@@ -550,6 +696,23 @@ mod sqlite_push_pk_where_tests {
         sqlite_push_pk_where(&mut qb, &pk_map).unwrap();
         assert_eq!(qb.sql(), "\"a\"\"b\" = ?");
     }
+
+    #[test]
+    fn expected_text_predicate_appends_collate_binary_and_keeps_pk_normal() {
+        let pk_map = HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+        let expected = HashMap::from([
+            ("code".to_string(), serde_json::json!("abc")),
+            ("note".to_string(), serde_json::json!("Alice")),
+            ("empty".to_string(), serde_json::Value::Null),
+        ]);
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
+        sqlite_push_pk_where(&mut qb, &pk_map).unwrap();
+        sqlite_push_expected_where(&mut qb, &pk_map, &expected).unwrap();
+        assert_eq!(
+            qb.sql(),
+            "\"code\" = ? AND \"empty\" IS NULL AND \"note\" = ? COLLATE BINARY"
+        );
+    }
 }
 
 #[tokio::test]
@@ -567,7 +730,7 @@ async fn read_only_query_rejects_writes() {
     let (params, _file) = setup_test_db().await;
     for write in [
         "INSERT INTO users (name) VALUES ('Mallory')",
-        "UPDATE users SET name = 'x'",
+        "UPDATE users SET name = 'x' WHERE id = 2",
         "CREATE TABLE stolen (id INTEGER)",
         "PRAGMA user_version = 42",
     ] {
@@ -1008,4 +1171,431 @@ mod query_timeout {
         .expect("the write does not wait on the stopped statement");
         write.expect("the write succeeds");
     }
+
+    #[tokio::test]
+    async fn transactional_batch_rolls_back_all_batches_on_error() {
+        let (params, _file) = setup_test_db().await;
+        let signal = crate::commands::TransactionalCancelSignal::new();
+
+        // Force a SQL failure in batch 2 after batch 1 inserts two rows.
+        let batches = vec![
+            "INSERT INTO users (id, name) VALUES (10, 'First'), (11, 'Second')".to_string(),
+            "INSERT INTO users (id, name) VALUES (10, 'DuplicateId')".to_string(),
+        ];
+
+        let err = super::super::execute_transactional_batch(&params, &batches, &signal, None)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_lowercase().contains("unique") || err.to_lowercase().contains("constraint"),
+            "unexpected error: {err}"
+        );
+
+        let rows = super::super::execute_query(&params, "SELECT COUNT(*) FROM users", None, 1)
+            .await
+            .expect("count query succeeds after rollback");
+        assert_eq!(rows.rows[0][0], serde_json::json!(2));
+    }
+
+    #[tokio::test]
+    async fn transactional_batch_cancels_after_first_batch_and_concurrent_query_survives() {
+        let (params, _file) = setup_test_db().await;
+        let signal = std::sync::Arc::new(crate::commands::TransactionalCancelSignal::new());
+        let first_batch_done = std::sync::Arc::new(tokio::sync::Notify::new());
+        let progress_notify = first_batch_done.clone();
+
+        let progress: Box<crate::drivers::driver_trait::TransactionalProgressFn> =
+            Box::new(move |completed, _total| {
+                if completed == 1 {
+                    progress_notify.notify_one();
+                }
+            });
+
+        let batches = vec![
+            "INSERT INTO users (name) VALUES ('Temp1'), ('Temp2')".to_string(),
+            SLOW_WRITE.to_string(),
+        ];
+
+        let tx_params = params.clone();
+        let tx_signal = signal.clone();
+        let tx_task = tokio::spawn(async move {
+            super::super::execute_transactional_batch(
+                &tx_params,
+                &batches,
+                &tx_signal,
+                Some(&*progress),
+            )
+            .await
+        });
+
+        first_batch_done.notified().await;
+
+        // Run a concurrent read on the same database simulating a second tab query.
+        let concurrent_params = params.clone();
+        let concurrent_query = tokio::spawn(async move {
+            super::super::execute_query(
+                &concurrent_params,
+                "SELECT name FROM users ORDER BY id",
+                None,
+                1,
+            )
+            .await
+        });
+
+        // Cancel only the generator's transactional signal after batch 1 finished.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        signal.cancel();
+
+        let tx_outcome = tx_task
+            .await
+            .expect("tx task joins")
+            .expect("rollback completes cleanly without error");
+        assert!(tx_outcome.cancelled);
+        assert_eq!(tx_outcome.rollback_error, None);
+
+        let concurrent_res = concurrent_query
+            .await
+            .expect("concurrent query task joins")
+            .expect("second-tab query survives generator cancel");
+        assert_eq!(concurrent_res.rows.len(), 2);
+
+        let count_res = super::super::execute_query(&params, "SELECT COUNT(*) FROM users", None, 1)
+            .await
+            .expect("count succeeds");
+        assert_eq!(count_res.rows[0][0], serde_json::json!(2));
+    }
+
+    #[tokio::test]
+    async fn transactional_batch_reports_actual_affected_rows_for_on_conflict_ignore() {
+        let (params, _file) = setup_test_db().await;
+        super::super::execute_query(
+            &params,
+            "CREATE TABLE uniq_items (id INTEGER PRIMARY KEY, code TEXT UNIQUE ON CONFLICT IGNORE)",
+            None,
+            1,
+        )
+        .await
+        .expect("create uniq_items");
+
+        let signal = crate::commands::TransactionalCancelSignal::new();
+        let batches =
+            vec!["INSERT INTO uniq_items (code) VALUES ('dup'), ('dup'), ('fresh')".to_string()];
+        let result = super::super::execute_transactional_batch(&params, &batches, &signal, None)
+            .await
+            .expect("batch succeeds");
+        assert!(!result.cancelled);
+        assert_eq!(result.completed_batches, 1);
+        assert_eq!(result.affected_rows, Some(2));
+    }
+
+    #[tokio::test]
+    async fn transactional_batch_reports_actual_affected_rows_for_cte_inserts() {
+        let (params, _file) = setup_test_db().await;
+        super::super::execute_query(
+            &params,
+            "CREATE TABLE cte_items (id INTEGER PRIMARY KEY, code TEXT UNIQUE ON CONFLICT IGNORE)",
+            None,
+            1,
+        )
+        .await
+        .expect("create cte_items");
+
+        let signal = crate::commands::TransactionalCancelSignal::new();
+        // Mix a CTE write, a zero-row read/CTE select, and an ignored CTE insert
+        // so both genuine CTE write counts and zero-row ignored inserts are verified
+        // against the persisted row count.
+        let batches = vec![
+            "WITH src(code) AS (VALUES ('alpha'), ('beta'), ('alpha')) INSERT INTO cte_items (code) SELECT code FROM src".to_string(),
+            "WITH noop AS (SELECT 1) SELECT * FROM noop".to_string(),
+            "SELECT * FROM cte_items WHERE 1 = 0".to_string(),
+            "WITH dup(code) AS (VALUES ('alpha'), ('beta')) INSERT OR IGNORE INTO cte_items (code) SELECT code FROM dup".to_string(),
+        ];
+        let result = super::super::execute_transactional_batch(&params, &batches, &signal, None)
+            .await
+            .expect("cte batch succeeds");
+        assert!(!result.cancelled);
+        assert_eq!(result.completed_batches, 4);
+
+        let count_res =
+            super::super::execute_query(&params, "SELECT COUNT(*) FROM cte_items", None, 1)
+                .await
+                .expect("count cte_items");
+        assert_eq!(count_res.rows[0][0], serde_json::json!(2));
+        assert_eq!(result.affected_rows, Some(2));
+
+        // A standalone ignored WITH ... INSERT must genuinely report 0 rows.
+        let ignored_only = vec![
+            "WITH dup(code) AS (VALUES ('alpha')) INSERT OR IGNORE INTO cte_items (code) SELECT code FROM dup".to_string(),
+        ];
+        let ignored_res =
+            super::super::execute_transactional_batch(&params, &ignored_only, &signal, None)
+                .await
+                .expect("ignored cte batch succeeds");
+        assert_eq!(ignored_res.affected_rows, Some(0));
+    }
+}
+
+/// `~` follows `HOME` on Unix. The check runs in a subprocess so the shared
+/// test process keeps its own home directory. Windows resolves `~` from the
+/// profile folder instead, and the injected-home unit tests cover that path.
+#[cfg(unix)]
+#[test]
+fn ping_stats_a_home_relative_path_after_expanding_it() {
+    let home = tempfile::tempdir().expect("home");
+    std::fs::File::create(home.path().join("db.sqlite")).expect("create database file");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "drivers::sqlite::tests::ping_stats_a_home_relative_path_child",
+            "--nocapture",
+        ])
+        .env("HOME", home.path())
+        .env("TABULARIS_SQLITE_PING_HOME", "1")
+        .output()
+        .expect("re-run the ping test");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ping_stats_a_home_relative_path_child() {
+    if std::env::var_os("TABULARIS_SQLITE_PING_HOME").is_none() {
+        return;
+    }
+    use crate::drivers::driver_trait::DatabaseDriver as _;
+    use crate::pool_manager::{close_pools_for_connection_id, get_sqlite_pool_with_id};
+
+    let home = std::env::var("HOME").expect("HOME");
+    let expanded = std::path::Path::new(&home).join("db.sqlite");
+    let conn_id = format!("tilde-ping-{}", ulid::Ulid::new());
+    let params = ConnectionParams {
+        driver: "sqlite".to_string(),
+        database: DatabaseSelection::Single("~/db.sqlite".to_string()),
+        connection_id: Some(conn_id.clone()),
+        ..Default::default()
+    };
+    get_sqlite_pool_with_id(&params, Some(&conn_id))
+        .await
+        .expect("pool opens the expanded path");
+    assert!(expanded.is_file(), "pool opened {}", expanded.display());
+
+    let driver = super::SqliteDriver::new();
+    driver
+        .ping(&params)
+        .await
+        .expect("ping stats the expanded file");
+
+    std::fs::remove_file(&expanded).expect("remove database file");
+    let err = driver.ping(&params).await.expect_err("file is gone");
+    assert!(err.contains("unable to open database file"), "{err}");
+
+    close_pools_for_connection_id("sqlite", &conn_id).await;
+}
+
+async fn count_users(params: &ConnectionParams) -> i64 {
+    let pool = crate::pool_manager::get_sqlite_pool(params).await.unwrap();
+    sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+}
+
+/// SQLite runs every statement of a string, so the `EXPLAIN QUERY PLAN`
+/// prefix must never be glued to a payload with a second statement: the tail
+/// would run, and commit, as itself. The MCP pre-flight calls this before the
+/// user has approved anything.
+#[tokio::test]
+async fn explain_never_runs_a_trailing_statement() {
+    let (params, _file) = setup_test_db().await;
+
+    for payload in [
+        "SELECT 1; DELETE FROM users",
+        "SELECT * FROM users;DELETE FROM users;",
+        "SELECT 1 -- comment\n; DROP TABLE users",
+        "DELETE FROM users WHERE id = 1; DELETE FROM users",
+    ] {
+        let result = super::explain::explain_query(&params, payload).await;
+        assert!(result.is_err(), "{payload:?} must be refused");
+        assert_eq!(count_users(&params).await, 2, "{payload:?} ran a statement");
+    }
+}
+
+#[tokio::test]
+async fn explain_still_plans_a_single_statement() {
+    let (params, _file) = setup_test_db().await;
+
+    for query in [
+        "SELECT * FROM users",
+        "SELECT * FROM users;",
+        "DELETE FROM users WHERE id = 1",
+        "-- note\nUPDATE users SET name = 'x'",
+    ] {
+        let result = super::explain::explain_query(&params, query).await;
+        assert!(result.is_ok(), "{query:?}: {:?}", result.err());
+    }
+    // A planned DELETE/UPDATE is not executed.
+    assert_eq!(count_users(&params).await, 2);
+}
+
+mod cancellable_query {
+    use super::setup_test_db;
+    use crate::commands::TransactionalCancelSignal;
+    use crate::drivers::cancellable::{Cancellable, CancellableQuery};
+    use crate::models::{ConnectionParams, QueryResult};
+    use std::time::Duration;
+
+    const SLOW_COUNT: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 300000000) SELECT count(*) FROM c";
+
+    async fn run(
+        params: &ConnectionParams,
+        query: &str,
+        read_only: bool,
+        cancel: &TransactionalCancelSignal,
+    ) -> Result<Cancellable<QueryResult>, String> {
+        let query = CancellableQuery {
+            params,
+            query,
+            limit: Some(10),
+            schema: None,
+            read_only,
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            super::super::execute_cancellable(query, cancel),
+        )
+        .await
+        .expect("the query ends")
+    }
+
+    #[tokio::test]
+    async fn a_stopped_query_leaves_a_usable_connection() {
+        let (params, _file) = setup_test_db().await;
+        for read_only in [true, false] {
+            let cancel = TransactionalCancelSignal::new();
+            let (outcome, ()) = tokio::join!(run(&params, SLOW_COUNT, read_only, &cancel), async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                cancel.cancel();
+            });
+            assert!(matches!(outcome, Ok(Cancellable::Stopped)), "{outcome:?}");
+            for _ in 0..6 {
+                super::super::execute_query(
+                    &params,
+                    "INSERT INTO users (name) VALUES ('Carol')",
+                    None,
+                    1,
+                )
+                .await
+                .expect("the pool still takes writes");
+            }
+        }
+    }
+
+    /// `LIMIT 2+1` is run as written, so reading stops at the limit of the
+    /// call while SQLite goes on to the third row, which takes long.
+    #[tokio::test]
+    async fn a_result_does_not_wait_for_the_row_after_the_limit() {
+        let (params, _file) = setup_test_db().await;
+        let query = format!(
+            "SELECT x FROM (SELECT 1 AS x UNION ALL SELECT 2 UNION ALL SELECT ({SLOW_COUNT})) LIMIT 2+1"
+        );
+        for read_only in [true, false] {
+            let query = CancellableQuery {
+                params: &params,
+                query: &query,
+                limit: Some(1),
+                schema: None,
+                read_only,
+            };
+            let cancel = TransactionalCancelSignal::new();
+            let (outcome, ()) = tokio::join!(
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    super::super::execute_cancellable(query, &cancel),
+                ),
+                async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    cancel.cancel();
+                }
+            );
+            let outcome = outcome.expect("neither the limit nor the cancel ended the statement");
+            match outcome.unwrap() {
+                Cancellable::Finished(result) => {
+                    assert_eq!(result.rows, [[serde_json::json!(1)]]);
+                    assert!(result.truncated);
+                }
+                other => panic!("{other:?}"),
+            }
+            super::super::execute_query(
+                &params,
+                "INSERT INTO users (name) VALUES ('Carol')",
+                None,
+                1,
+            )
+            .await
+            .expect("the connection still takes writes");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_query_cancelled_before_it_starts_is_stopped() {
+        let (params, _file) = setup_test_db().await;
+        let cancel = TransactionalCancelSignal::new();
+        cancel.cancel();
+        let outcome = run(&params, "SELECT * FROM missing", true, &cancel).await;
+        assert!(matches!(outcome, Ok(Cancellable::Stopped)), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn a_query_left_alone_returns_its_rows_or_its_error() {
+        let (params, _file) = setup_test_db().await;
+        let cancel = TransactionalCancelSignal::new();
+        let outcome = run(&params, "SELECT name FROM users", true, &cancel).await;
+        match outcome.unwrap() {
+            Cancellable::Finished(result) => assert_eq!(result.rows.len(), 2),
+            other => panic!("{other:?}"),
+        }
+        let error = run(&params, "SELECT * FROM missing", true, &cancel).await;
+        assert!(error.unwrap_err().contains("no such table"));
+
+        // Read-only is enforced by SQLite, not only by who calls this.
+        let write = "INSERT INTO users (name) VALUES ('Dave') RETURNING id";
+        let refused = run(&params, write, true, &cancel).await;
+        assert!(refused.unwrap_err().contains("readonly"));
+    }
+}
+
+#[tokio::test]
+async fn json_objects_and_arrays_are_saved_as_text() {
+    let (params, file) = setup_test_db().await;
+    let options = SqliteConnectOptions::new().filename(file.path());
+    let pool = SqlitePoolOptions::new()
+        .connect_with(options)
+        .await
+        .unwrap();
+    sqlx::query("CREATE TABLE docs (id INTEGER PRIMARY KEY, body JSON)")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let data = HashMap::from([
+        ("id".to_string(), serde_json::json!(1)),
+        ("body".to_string(), serde_json::json!({ "a": 1 })),
+    ]);
+    assert_eq!(insert_record(&params, "docs", data, 1024).await, Ok(1));
+    let read = "SELECT body FROM docs WHERE id = 1";
+    let stored: String = sqlx::query_scalar(read).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, r#"{"a":1}"#);
+
+    let pk = HashMap::from([("id".to_string(), serde_json::json!(1))]);
+    let value = serde_json::json!([1, "two"]);
+    let updated = update_record(&params, "docs", &pk, "body", value, 1024).await;
+    assert_eq!(updated, Ok(1));
+    let stored: String = sqlx::query_scalar(read).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, r#"[1,"two"]"#);
+    pool.close().await;
 }

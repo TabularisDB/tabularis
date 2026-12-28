@@ -73,6 +73,19 @@ export function getTrailingLineCommentEnding(
     return source[lineBreakStart];
 }
 
+/**
+ * Whether appending SQL directly after `source` would put it inside a line
+ * comment. True for a genuine trailing line comment, and, where the dialect
+ * requires whitespace after `--` (MySQL/MariaDB), for a bare `--` at EOF: on
+ * its own it is subtraction, but the appended text supplies the space that
+ * turns it into a comment (`name ASC --` + ` LIMIT 100` hides the LIMIT).
+ * Callers that append generated SQL use this to break the line first.
+ */
+export function endsInsideLineComment(source: string, options: DialectOptions): boolean {
+    if (maskSqlComments(source, options).trailingLineCommentAtEnd) return true;
+    return options.lineComments && options.lineCommentRequiresSpace && source.endsWith('--');
+}
+
 export function trimSqlPreservingTrailingLineComment(
     source: string,
     options: DialectOptions,
@@ -80,5 +93,5 @@ export function trimSqlPreservingTrailingLineComment(
     const trimmed = source.trim();
     const lineCommentEnding = getTrailingLineCommentEnding(source, options);
     if (lineCommentEnding) return `${trimmed}${lineCommentEnding}`;
-    return maskSqlComments(trimmed, options).trailingLineCommentAtEnd ? `${trimmed}\n` : trimmed;
+    return endsInsideLineComment(trimmed, options) ? `${trimmed}\n` : trimmed;
 }

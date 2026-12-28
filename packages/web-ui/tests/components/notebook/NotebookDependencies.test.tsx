@@ -124,4 +124,14 @@ describe('NotebookDependencies', () => {
         );
         expect(screen.getByRole('button', {name: 'selectCell'})).toHaveTextContent('#1 Sales');
     });
+    it('names an alias that no single cell has', () => {
+        open(
+            <NotebookDependencies
+                cells={[sql('a', 'SELECT * FROM {{ghost}}')]}
+                params={[]}
+                onRevealCell={vi.fn()}
+            />,
+        );
+        expect(screen.getByText(/^unknownAlias .*"reference":"\{\{ghost\}\}"/)).toBeInTheDocument();
+    });
 });

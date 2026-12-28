@@ -25,7 +25,9 @@ import {
     canRenderChart,
     getNumericColumns,
     getLabelColumns,
+    isKnownChartType,
     transformResultToChartData,
+    type ChartDataPoint,
 } from '@/utils/notebookChart';
 import {CompactSelect} from '@/components/notebook/CompactSelect';
 
@@ -42,7 +44,7 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
     const chartTypes: ChartType[] = ['bar', 'line', 'pie'];
 
     return (
-        <div className="flex items-center gap-3 px-3 py-1.5 bg-elevated border-b border-default flex-wrap">
+        <div className="notebook-config flex items-center gap-3 px-3 py-1.5 bg-elevated border-b border-default flex-wrap">
             <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-muted uppercase font-semibold">
                     {t('editor.notebook.chartType')}
@@ -53,6 +55,7 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
                             key={type}
                             type="button"
                             onClick={() => onConfigChange({...config, type})}
+                            aria-pressed={config.type === type}
                             className={`px-1.5 py-0.5 text-[10px] rounded transition-colors ${
                                 config.type === type
                                     ? 'bg-accent-primary/20 text-accent font-semibold'
@@ -81,13 +84,14 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
                 <span className="text-[10px] text-muted uppercase font-semibold">
                     {t('editor.notebook.chartValues')}
                 </span>
-                <div className="flex gap-1">
+                <div className="flex gap-1 min-w-0 max-w-full overflow-x-auto">
                     {numericCols.map((col) => {
                         const isSelected = config.valueColumns.includes(col);
                         return (
                             <button
                                 key={col}
                                 type="button"
+                                aria-pressed={isSelected}
                                 onClick={() => {
                                     const next = isSelected
                                         ? config.valueColumns.filter((c) => c !== col)
@@ -130,14 +134,18 @@ function BarChartView({data, valueColumns, palette}: ChartViewProps) {
         <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data} margin={{top: 10, right: 20, left: 0, bottom: 0}}>
                 <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} />
-                <XAxis dataKey="label" tick={{fontSize: 10, fill: palette.tick}} />
+                <XAxis
+                    dataKey={(point: ChartDataPoint) => point.category}
+                    tick={{fontSize: 10, fill: palette.tick}}
+                />
                 <YAxis tick={{fontSize: 10, fill: palette.tick}} />
                 <Tooltip contentStyle={tooltipStyle(palette)} />
                 {valueColumns.length > 1 && <Legend wrapperStyle={{fontSize: 11}} />}
                 {valueColumns.map((col, i) => (
                     <Bar
                         key={col}
-                        dataKey={col}
+                        dataKey={(point: ChartDataPoint) => point.series[col] ?? 0}
+                        name={col}
                         fill={palette.series[i % palette.series.length]}
                         radius={[3, 3, 0, 0]}
                     />
@@ -152,7 +160,10 @@ function LineChartView({data, valueColumns, palette}: ChartViewProps) {
         <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{top: 10, right: 20, left: 0, bottom: 0}}>
                 <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} />
-                <XAxis dataKey="label" tick={{fontSize: 10, fill: palette.tick}} />
+                <XAxis
+                    dataKey={(point: ChartDataPoint) => point.category}
+                    tick={{fontSize: 10, fill: palette.tick}}
+                />
                 <YAxis tick={{fontSize: 10, fill: palette.tick}} />
                 <Tooltip contentStyle={tooltipStyle(palette)} />
                 {valueColumns.length > 1 && <Legend wrapperStyle={{fontSize: 11}} />}
@@ -160,7 +171,8 @@ function LineChartView({data, valueColumns, palette}: ChartViewProps) {
                     <Line
                         key={col}
                         type="monotone"
-                        dataKey={col}
+                        dataKey={(point: ChartDataPoint) => point.series[col] ?? 0}
+                        name={col}
                         stroke={palette.series[i % palette.series.length]}
                         strokeWidth={2}
                         dot={{r: 3}}
@@ -180,8 +192,8 @@ function PieChartView({data, valueColumns, palette}: ChartViewProps) {
                 <Legend wrapperStyle={{fontSize: 11}} />
                 <Pie
                     data={data}
-                    dataKey={valueCol}
-                    nameKey="label"
+                    dataKey={(point: ChartDataPoint) => point.series[valueCol] ?? 0}
+                    nameKey={(point: ChartDataPoint) => point.category}
                     cx="50%"
                     cy="50%"
                     outerRadius="70%"
@@ -208,7 +220,7 @@ export function CellChart({result, config, onConfigChange, readOnly = false}: Ce
     if (data.length === 0) return null;
 
     return (
-        <div className="border-t border-default">
+        <div className="min-w-0 max-w-full overflow-x-auto border-t border-default">
             {!readOnly && onConfigChange && (
                 <ChartTypeSelector
                     config={config}
@@ -216,29 +228,34 @@ export function CellChart({result, config, onConfigChange, readOnly = false}: Ce
                     onConfigChange={onConfigChange}
                 />
             )}
-            <div className="h-[250px] p-2">
-                {config.type === 'bar' && (
-                    <BarChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-                {config.type === 'line' && (
-                    <LineChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-                {config.type === 'pie' && (
-                    <PieChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-            </div>
+            {/* An unknown chart type kept by import sanitization (written by a
+                later build) shows only the selector, so a known type can be
+                picked; no view matches it, so no chart body is rendered. */}
+            {isKnownChartType(config.type) && (
+                <div className="h-[250px] p-2">
+                    {config.type === 'bar' && (
+                        <BarChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                    {config.type === 'line' && (
+                        <LineChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                    {config.type === 'pie' && (
+                        <PieChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                </div>
+            )}
         </div>
     );
 }

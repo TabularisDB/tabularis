@@ -9,6 +9,8 @@ vi.mock('@/components/ui/DataGrid', () => ({
     DataGrid: () => <div data-testid="mock-data-grid" />,
 }));
 
+// The chart reads the column masking settings, as the grid does.
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
 vi.mock('@/hooks/useChartPalette', () => ({
     useChartPalette: () => ({
         series: ['var(--a)', 'var(--b)'],

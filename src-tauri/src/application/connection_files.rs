@@ -286,6 +286,47 @@ pub async fn generate_export_file(
     }
 }
 
+fn collect_referenced_ssh_ids(
+    ssh_connections: &[SshConnection],
+    selected: &HashSet<&str>,
+    connections: &[SavedConnection],
+) -> HashSet<String> {
+    let mut kept: HashSet<String> = HashSet::new();
+    let mut queue: Vec<&str> = Vec::new();
+
+    for profile in ssh_connections {
+        if selected.contains(profile.id.as_str()) {
+            queue.push(profile.id.as_str());
+        }
+    }
+    for connection in connections {
+        if !connection.params.ssh_enabled.unwrap_or(false) {
+            continue;
+        }
+        if let Some(ssh_id) = crate::application::tunnels::normalized_id_ref(
+            connection.params.ssh_connection_id.as_deref(),
+        ) {
+            queue.push(ssh_id);
+        }
+    }
+
+    while let Some(id) = queue.pop() {
+        let Some(profile) = ssh_connections.iter().find(|p| p.id == id) else {
+            continue;
+        };
+        if !kept.insert(profile.id.clone()) {
+            continue;
+        }
+        if let Some(jump_id) =
+            crate::application::tunnels::normalized_id_ref(profile.jump_host_id.as_deref())
+        {
+            queue.push(jump_id);
+        }
+    }
+
+    kept
+}
+
 pub async fn export_payload(
     runtime: &RuntimeContext,
     include_secrets: bool,
@@ -300,7 +341,8 @@ pub async fn export_payload(
         let selected: HashSet<&str> = ids.iter().map(String::as_str).collect();
         file.connections
             .retain(|connection| selected.contains(connection.id.as_str()));
-        ssh_connections.retain(|connection| selected.contains(connection.id.as_str()));
+        let kept_ssh = collect_referenced_ssh_ids(&ssh_connections, &selected, &file.connections);
+        ssh_connections.retain(|connection| kept_ssh.contains(&connection.id));
         k8s_connections.retain(|connection| selected.contains(connection.id.as_str()));
         let kept_groups = crate::models::collect_group_ancestors(
             &file.groups,
@@ -329,6 +371,30 @@ pub async fn export_payload(
     let mut credential_profile_secrets = HashMap::new();
     for connection in &mut file.connections {
         connection.params.normalize_saved_approval();
+        connection
+            .params
+            .normalize_saved_mcp_read_only_transaction();
+        if let Some(managed_by) = connection.managed_by.clone() {
+            // Which source owns a record is this machine's bookkeeping: an
+            // export restored elsewhere yields ordinary local connections. The
+            // credentials come from the source, when it can give them; like a
+            // missing keychain entry, a locked one does not abort the export.
+            if include_secrets {
+                if crate::managed::is_available(&managed_by) {
+                    crate::managed::resolve_connection_secrets(runtime, connection)?;
+                } else {
+                    log::warn!(
+                        "Export: connection {} is managed by {managed_by}, which is locked; exported without credentials",
+                        connection.id
+                    );
+                }
+            }
+            connection.managed_by = None;
+            if !include_secrets {
+                crate::managed::strip_connection_secrets(&mut connection.params);
+            }
+            continue;
+        }
         if include_secrets {
             // A missing keychain entry must not abort the whole export (or a
             // scheduled backup): the connection is exported without that value.
@@ -362,6 +428,13 @@ pub async fn export_payload(
             connection.params.ssh_key_passphrase = None;
             connection.plugin_secret_keys.clear();
         }
+    }
+
+    for profile in &mut ssh_connections {
+        profile.managed_by = None;
+    }
+    for profile in &mut k8s_connections {
+        profile.managed_by = None;
     }
 
     Ok(ExportPayload {
@@ -520,7 +593,9 @@ pub async fn preview_tabularis_payload(
 ) -> Result<analyzer::ImportPreview, String> {
     let existing = load_file(runtime)?.connections;
     let registered_ids = registered_driver_ids().await;
-    Ok(tabularis::preview(payload, &existing, &registered_ids))
+    Ok(preview_ssh_profiles(runtime, &existing, |profiles| {
+        tabularis::preview_with_ssh(payload, &existing, profiles, &registered_ids)
+    }))
 }
 
 pub async fn apply_export_payload(
@@ -531,13 +606,15 @@ pub async fn apply_export_payload(
     allow_approval_overrides: bool,
 ) -> Result<(), String> {
     crate::persistence::with_connections_file_exclusive(|| {
-        apply_export_payload_locked(
-            runtime,
-            connection_cache,
-            credential_cache,
-            payload,
-            allow_approval_overrides,
-        )
+        crate::application::tunnels::with_ssh_profiles_exclusive(|| {
+            apply_export_payload_locked(
+                runtime,
+                connection_cache,
+                credential_cache,
+                payload,
+                allow_approval_overrides,
+            )
+        })
     })
 }
 
@@ -555,7 +632,13 @@ fn apply_export_payload_locked(
     let mut imported_plugin_secrets = std::mem::take(&mut payload.plugin_secrets);
     let imported_profile_secrets = std::mem::take(&mut payload.credential_profile_secrets);
     let mut plugin_secret_writes = Vec::new();
-    let mut current_ssh: Vec<SshConnection> = load_json(&ssh_path(runtime))?;
+    // A direct import must neither depend on nor rewrite the SSH profile store.
+    let imports_ssh = !payload.ssh_connections.is_empty();
+    let mut current_ssh: Vec<SshConnection> = if imports_ssh {
+        load_json(&ssh_path(runtime))?
+    } else {
+        Vec::new()
+    };
     crate::commands::merge_groups(&mut current.groups, payload.groups);
     let tag_remap = crate::connection_tags::merge_imported_tags(&mut current.tags, payload.tags);
     for mut profile in payload.credential_profiles {
@@ -585,6 +668,27 @@ fn apply_export_payload_locked(
 
     let mut stale_connection_db_deletes = Vec::new();
     let mut incoming = payload.connections;
+    // An imported record is always local. One that collides with a managed
+    // record here is that same record exported earlier: its source keeps
+    // owning it, rather than an import quietly turning it into a local copy
+    // the source would then lose track of.
+    incoming.retain(|connection| {
+        !current
+            .connections
+            .iter()
+            .any(|existing| existing.id == connection.id && existing.is_managed())
+    });
+    for connection in &mut incoming {
+        connection.managed_by = None;
+    }
+    payload.ssh_connections.retain(|profile| {
+        !current_ssh
+            .iter()
+            .any(|existing| existing.id == profile.id && existing.is_managed())
+    });
+    for profile in &mut payload.ssh_connections {
+        profile.managed_by = None;
+    }
     remap_tags(&mut current.connections, &mut incoming, &tag_remap);
 
     // Profiles are merged above, still only in memory. Reject a dangling link
@@ -602,6 +706,31 @@ fn apply_export_payload_locked(
                 ));
             }
         }
+    }
+
+    // Validate imported SSH jump-host links (and any local profiles whose route
+    // traverses them) before writing any connection credentials or files.
+    if imports_ssh {
+        let mut candidate_ssh = current_ssh.clone();
+        let mut imported_ids: Vec<String> = Vec::with_capacity(payload.ssh_connections.len());
+        for mut connection in payload.ssh_connections.clone() {
+            connection.jump_host_id =
+                crate::application::tunnels::normalize_optional_id(connection.jump_host_id);
+            imported_ids.push(connection.id.clone());
+            if let Some(existing) = candidate_ssh
+                .iter_mut()
+                .find(|existing| existing.id == connection.id)
+            {
+                *existing = connection;
+            } else {
+                candidate_ssh.push(connection);
+            }
+        }
+        let id_refs: Vec<&str> = imported_ids.iter().map(String::as_str).collect();
+        crate::application::tunnels::validate_affected_ssh_jump_chains_for_ids(
+            &id_refs,
+            &candidate_ssh,
+        )?;
     }
 
     for mut connection in incoming {
@@ -653,18 +782,29 @@ fn apply_export_payload_locked(
             connection.managed = existing.managed;
             if !allow_approval_overrides {
                 connection.params.mcp_approval_mode = existing.params.mcp_approval_mode;
+                connection.params.mcp_skip_read_only_transaction =
+                    existing.params.mcp_skip_read_only_transaction;
             }
+            connection
+                .params
+                .normalize_saved_mcp_read_only_transaction();
             *existing = connection;
         } else {
             connection.managed = false;
             if !allow_approval_overrides {
                 connection.params.mcp_approval_mode = None;
+                connection.params.mcp_skip_read_only_transaction = None;
             }
+            connection
+                .params
+                .normalize_saved_mcp_read_only_transaction();
             current.connections.push(connection);
         }
     }
 
     for mut connection in payload.ssh_connections {
+        connection.jump_host_id =
+            crate::application::tunnels::normalize_optional_id(connection.jump_host_id);
         persist_imported_ssh_secrets(runtime, credential_cache, &mut connection)?;
         if let Some(existing) = current_ssh
             .iter_mut()
@@ -700,19 +840,27 @@ fn apply_export_payload_locked(
         connection_cache.invalidate();
         return Err(error);
     }
-    save_json(&ssh_path(runtime), &current_ssh)?;
-    let mut current_k8s: Vec<K8sConnection> = load_json(&k8s_path(runtime))?;
-    for connection in payload.k8s_connections {
-        if let Some(existing) = current_k8s
-            .iter_mut()
-            .find(|existing| existing.id == connection.id)
-        {
-            *existing = connection;
-        } else {
-            current_k8s.push(connection);
-        }
+    if imports_ssh {
+        crate::persistence::write_ssh_connections_file(&ssh_path(runtime), &current_ssh)?;
     }
-    save_json(&k8s_path(runtime), &current_k8s)?;
+    crate::application::tunnels::with_k8s_profiles_exclusive(|| {
+        let mut current_k8s: Vec<K8sConnection> = load_json(&k8s_path(runtime))?;
+        for mut connection in payload.k8s_connections {
+            connection.managed_by = None;
+            if let Some(existing) = current_k8s
+                .iter_mut()
+                .find(|existing| existing.id == connection.id)
+            {
+                if existing.is_managed() {
+                    continue;
+                }
+                *existing = connection;
+            } else {
+                current_k8s.push(connection);
+            }
+        }
+        crate::persistence::write_k8s_connections_file(&k8s_path(runtime), &current_k8s)
+    })?;
     connection_cache.invalidate();
     Ok(())
 }
@@ -740,6 +888,38 @@ async fn store_download(
     })
 }
 
+fn preview_ssh_profiles(
+    runtime: &RuntimeContext,
+    existing: &[SavedConnection],
+    build: impl FnOnce(&[SshConnection]) -> analyzer::ImportPreview,
+) -> analyzer::ImportPreview {
+    if !existing
+        .iter()
+        .any(|c| c.params.ssh_enabled == Some(true) && c.params.ssh_connection_id.is_some())
+    {
+        return build(&[]);
+    }
+    if let Ok(profiles) = load_json(&ssh_path(runtime)) {
+        return build(&profiles);
+    }
+    // Never guess a route for unresolved profiles or expose file contents.
+    let mut preview = build(&[]);
+    for item in &mut preview.items {
+        use analyzer::ImportItemStatus::*;
+        let warning =
+            "Could not read saved SSH profiles. Some duplicates may not be detected.".to_string();
+        match &mut item.status {
+            Ready => {
+                item.status = Warnings {
+                    warnings: vec![warning],
+                }
+            }
+            Warnings { warnings } | Duplicate { warnings, .. } => warnings.push(warning),
+        }
+    }
+    preview
+}
+
 async fn analyze_import(
     runtime: &RuntimeContext,
     envelope: &ImportEnvelope,
@@ -747,12 +927,9 @@ async fn analyze_import(
     let existing = load_file(runtime)?.connections;
     let registered_ids = registered_driver_ids().await;
     let file_exists = |path: &str| PathBuf::from(expand_home(path)).exists();
-    Ok(analyzer::analyze(
-        envelope,
-        &existing,
-        &registered_ids,
-        &file_exists,
-    ))
+    Ok(preview_ssh_profiles(runtime, &existing, |profiles| {
+        analyzer::analyze_with_ssh(envelope, &existing, profiles, &registered_ids, &file_exists)
+    }))
 }
 
 async fn registered_driver_ids() -> Vec<String> {
@@ -1059,16 +1236,6 @@ fn load_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Vec<T>, Stri
     }
     serde_json::from_str(&fs::read_to_string(path).map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())
-}
-
-fn save_json(path: &Path, values: &[impl Serialize]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    crate::persistence::write_private_file(
-        path,
-        serde_json::to_string_pretty(values).map_err(|error| error.to_string())?,
-    )
 }
 
 fn json(value: impl Serialize) -> Result<Value, String> {

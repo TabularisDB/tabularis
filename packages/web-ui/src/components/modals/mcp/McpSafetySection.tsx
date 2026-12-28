@@ -1,6 +1,6 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Braces, ShieldCheck, Lock} from 'lucide-react';
+import {Braces, Database, Loader2, Lock, Plug, ShieldCheck} from 'lucide-react';
 import {useSettings} from '@/hooks/useSettings';
 import {
     SettingRow,
@@ -10,28 +10,54 @@ import {
     SettingNumberInput,
 } from '@/components/settings/SettingControls';
 import type {McpApprovalMode} from '@/types/ai';
+import {useAlert} from '@/hooks/useAlert';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {toggleConnectionOverride} from '@/utils/mcpConnections';
 
 interface ConnectionItem {
     id: string;
     name: string;
 }
 
-/// Settings block embedded in McpPage: read-only + approval gate controls.
+/// Settings block embedded in McpPage: MCP switch, read-only and approval gate controls.
 export function McpSafetySection() {
     const client = useTabularisClient();
+    const {showAlert} = useAlert();
+    const showAlertRef = useRef(showAlert);
     const {t} = useTranslation();
     const {settings, updateSetting} = useSettings();
     const [connections, setConnections] = useState<ConnectionItem[]>([]);
+    const [connectionsError, setConnectionsError] = useState<string | null>(null);
+    const [savingAccess, setSavingAccess] = useState(false);
 
     useEffect(() => {
+        showAlertRef.current = showAlert;
+    }, [showAlert]);
+
+    const loadConnections = useCallback(() => {
         client
             .call('get_connections', undefined)
-            .then((list) => setConnections(list.map((c) => ({id: c.id, name: c.name}))))
-            .catch(() => setConnections([]));
+            .then((list) => {
+                setConnections(list.map((c) => ({id: c.id, name: c.name})));
+                setConnectionsError(null);
+            })
+            .catch((error) => {
+                const message = String(error);
+                setConnectionsError(message);
+                showAlertRef.current(message, {kind: 'error'});
+            });
     }, [client]);
 
+    useEffect(() => {
+        loadConnections();
+    }, [loadConnections]);
+
     const outputFormat = settings.mcpOutputFormat ?? 'json';
+    const mcpEnabled = settings.mcpEnabled ?? true;
+    const disabledDefault = settings.mcpDisabledDefault ?? false;
+    const disabledList = settings.mcpDisabledConnections ?? [];
+    const allowedList = settings.mcpAllowedConnections ?? [];
+    const connectionAccessList = disabledDefault ? allowedList : disabledList;
     const readonlyDefault = settings.mcpReadonlyDefault ?? false;
     const overrideList = settings.mcpReadonlyConnections ?? [];
     const approvalMode = (settings.mcpApprovalMode ?? 'writes_only') as McpApprovalMode;
@@ -40,15 +66,59 @@ export function McpSafetySection() {
     const approvalAlwaysOnTop = settings.mcpApprovalAlwaysOnTop ?? true;
     const approvalNotifySound = settings.mcpApprovalNotifySound ?? true;
 
+    // `updateSetting` only logs a failed save. Save first, so the switch never
+    // shows MCP as off while clients still have access. One save at
+    // a time, so a slow earlier one cannot undo a later click.
+    const toggleMcpEnabled = async (enabled: boolean) => {
+        if (savingAccess) return;
+        setSavingAccess(true);
+        try {
+            await client.call('save_config', {config: {mcpEnabled: enabled}});
+            await updateSetting('mcpEnabled', enabled, {alreadySaved: true});
+        } catch (error) {
+            showAlert(String(error), {kind: 'error'});
+        } finally {
+            setSavingAccess(false);
+        }
+    };
+
     const toggleConnection = (id: string) => {
-        const next = overrideList.includes(id)
-            ? overrideList.filter((c) => c !== id)
-            : [...overrideList, id];
-        updateSetting('mcpReadonlyConnections', next);
+        updateSetting('mcpReadonlyConnections', toggleConnectionOverride(overrideList, id));
+    };
+
+    const toggleConnectionAccess = (id: string) => {
+        if (disabledDefault) {
+            updateSetting('mcpAllowedConnections', toggleConnectionOverride(allowedList, id));
+        } else {
+            updateSetting('mcpDisabledConnections', toggleConnectionOverride(disabledList, id));
+        }
     };
 
     return (
         <>
+            <SettingSection
+                title={t('mcp.safety.accessTitle')}
+                icon={<Plug size={14} className="text-accent" />}
+            >
+                <SettingRow
+                    label={t('mcp.safety.accessEnabled')}
+                    description={t('mcp.safety.accessEnabledDesc')}
+                >
+                    <div className="flex items-center gap-2">
+                        {savingAccess && (
+                            <span role="status" aria-label={t('common.loading')}>
+                                <Loader2
+                                    size={14}
+                                    className="animate-spin text-accent"
+                                    aria-hidden="true"
+                                />
+                            </span>
+                        )}
+                        <SettingToggle checked={mcpEnabled} onChange={toggleMcpEnabled} />
+                    </div>
+                </SettingRow>
+            </SettingSection>
+
             <SettingSection
                 title={t('mcp.output.title')}
                 icon={<Braces size={14} className="text-accent" />}
@@ -67,6 +137,76 @@ export function McpSafetySection() {
                         mono
                     />
                 </SettingRow>
+            </SettingSection>
+
+            <SettingSection
+                title={t('mcp.safety.connectionAccessTitle')}
+                icon={<Database size={14} className="text-accent" />}
+            >
+                <SettingRow
+                    label={t('mcp.safety.connectionAccessDefault')}
+                    description={t('mcp.safety.connectionAccessDefaultDesc')}
+                >
+                    <SettingToggle
+                        checked={disabledDefault}
+                        onChange={(v) => updateSetting('mcpDisabledDefault', v)}
+                    />
+                </SettingRow>
+
+                {connections.length > 0 && (
+                    <SettingRow
+                        label={
+                            disabledDefault
+                                ? t('mcp.safety.allowedConnectionsList')
+                                : t('mcp.safety.disabledConnectionsList')
+                        }
+                        description={
+                            disabledDefault
+                                ? t('mcp.safety.allowedConnectionsListDesc')
+                                : t('mcp.safety.disabledConnectionsListDesc')
+                        }
+                        vertical
+                    >
+                        <div className="space-y-1.5 max-h-48 overflow-auto pr-2">
+                            {connections.map((c) => {
+                                const checked = connectionAccessList.includes(c.id);
+                                return (
+                                    <label
+                                        key={c.id}
+                                        className="flex items-center gap-2 text-sm text-secondary cursor-pointer hover:text-primary"
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() => toggleConnectionAccess(c.id)}
+                                            className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                        />
+                                        <span className="font-mono text-xs">{c.name}</span>
+                                    </label>
+                                );
+                            })}
+                        </div>
+                    </SettingRow>
+                )}
+
+                {connectionsError && (
+                    <div
+                        role="alert"
+                        className="mt-2 flex items-center justify-between gap-3 rounded-md border border-accent-error/20 bg-accent-error/10 px-3 py-2 text-xs text-accent-error"
+                    >
+                        <span className="break-words">{connectionsError}</span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setConnectionsError(null);
+                                loadConnections();
+                            }}
+                            className="shrink-0 rounded border border-accent-error/20 bg-accent-error/15 px-2.5 py-1 font-medium text-accent-error hover:bg-accent-error/25 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        >
+                            {t('sidebar.retry')}
+                        </button>
+                    </div>
+                )}
             </SettingSection>
 
             <SettingSection
@@ -160,6 +300,16 @@ export function McpSafetySection() {
                     <SettingToggle
                         checked={preflightExplain}
                         onChange={(v) => updateSetting('mcpPreflightExplain', v)}
+                    />
+                </SettingRow>
+
+                <SettingRow
+                    label={t('mcp.safety.undoCapture')}
+                    description={t('mcp.safety.undoCaptureDesc')}
+                >
+                    <SettingToggle
+                        checked={settings.mcpUndoCapture ?? true}
+                        onChange={(v) => updateSetting('mcpUndoCapture', v)}
                     />
                 </SettingRow>
 

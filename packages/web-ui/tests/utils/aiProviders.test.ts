@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {mergeLocalAiProviders} from '@/utils/aiProviders';
+import {mergeLocalAiProviders, usesSavedConnection} from '@/utils/aiProviders';
 import type {AiAssistantManifest} from '@/types/ai';
 
 const provider: AiAssistantManifest = {
@@ -33,4 +33,29 @@ it('never exposes built-in providers as removable or updatable packages', () => 
     const builtin = {...provider, builtin: true};
     expect(mergeLocalAiProviders([{...local, latest_version: '99.0.0'}], [builtin])).toEqual([]);
     expect(mergeLocalAiProviders([], [builtin])).toEqual([]);
+});
+
+describe('assistants declared by a driver plugin', () => {
+    const owned: AiAssistantManifest = {
+        ...provider,
+        id: 'cloud-db',
+        ai_assistant: {
+            ...provider.ai_assistant,
+            authentication: 'api-key',
+            connection: {api_key: 'TOKEN', settings: {}},
+        },
+    };
+
+    it('recognises them by their connection credentials', () => {
+        expect(usesSavedConnection(owned)).toBe(true);
+        expect(usesSavedConnection(provider)).toBe(false);
+        expect(usesSavedConnection(undefined)).toBe(false);
+    });
+
+    it('never offers them as packages, so removing one cannot delete the driver', () => {
+        expect(mergeLocalAiProviders([], [owned])).toEqual([]);
+        const [local] = mergeLocalAiProviders([], [{...provider, id: 'cloud-db'}]);
+        const driver = {...local, kind: 'cloud'};
+        expect(mergeLocalAiProviders([driver], [owned])).toEqual([driver]);
+    });
 });

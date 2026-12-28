@@ -1,9 +1,13 @@
 import type {NotebookCell, NotebookRunMode} from '@/types/notebook';
 import type {ParamError, resolveParams} from './notebookParams';
+import {findCellsByAlias} from './notebookAlias';
 import {extractCellReferences, type CellReferenceToken} from './notebookVariables';
 import type {SqlSyntax} from './sqlSyntax';
 
-export type NotebookRunRequest = {mode: 'all'} | {mode: 'cell' | 'affected'; cellId: string};
+export type NotebookRunRequest =
+    {mode: 'all'} | {mode: 'cell' | 'affected' | 'above' | 'below'; cellId: string};
+
+export type NotebookRunRange = 'above' | 'below';
 
 export interface PlannedCell {
     cell: NotebookCell;
@@ -20,7 +24,13 @@ export interface PlannedCell {
 export type PlanIssue =
     | {kind: 'self'; index: number}
     | {kind: 'cycle'; path: number[]}
-    | {kind: 'missing' | 'disabled'; index: number; reference: string};
+    /** Run above/below: a target reads a cell outside the range that would have to run. */
+    | {kind: 'outsideRange'; index: number; prerequisite: number}
+    | {
+          kind: 'missing' | 'duplicate' | 'disabled' | 'unsupported';
+          index: number;
+          reference: string;
+      };
 
 export interface NotebookExecutionPlan {
     mode: NotebookRunMode;
@@ -36,6 +46,29 @@ type PlanResult =
 
 function isSqlCell(cell: NotebookCell): boolean {
     return cell.type === 'sql' && cell.content.trim() !== '';
+}
+
+/** The non-empty SQL cells strictly before or after `index`, disabled ones included. */
+function rangeIndices(cells: NotebookCell[], index: number, range: NotebookRunRange): number[] {
+    const indices: number[] = [];
+    const [start, end] = range === 'above' ? [0, index] : [index + 1, cells.length];
+    for (let i = start; i < end; i++) if (isSqlCell(cells[i])) indices.push(i);
+    return indices;
+}
+
+/**
+ * The first and last enabled, non-empty SQL cells (-1 when there is none).
+ * Run above from cell `i` has a target when `first < i`; Run below when `last > i`.
+ */
+export function runnableCellBounds(cells: NotebookCell[]): {first: number; last: number} {
+    let first = -1;
+    let last = -1;
+    cells.forEach((cell, index) => {
+        if (!isSqlCell(cell) || cell.isDisabled) return;
+        if (first < 0) first = index;
+        last = index;
+    });
+    return {first, last};
 }
 
 // Only numeric literals with optional aliases. Even a plain projection may
@@ -70,6 +103,7 @@ export function buildNotebookExecutionPlan({
     connectionId = '',
     schemaIsDatabase = false,
     syntax,
+    namedReferences = true,
     canReuse = () => false,
 }: {
     cells: NotebookCell[];
@@ -79,6 +113,11 @@ export function buildNotebookExecutionPlan({
     connectionId?: string;
     schemaIsDatabase?: boolean;
     syntax?: SqlSyntax;
+    /**
+     * Whether `{{alias}}` references can be expanded for this driver (see
+     * `supportsNamedResultReferences`); when not, each one is reported.
+     */
+    namedReferences?: boolean;
     canReuse?: (node: PlannedCell, cells: NotebookCell[]) => boolean;
 }): PlanResult {
     const snapshot = cells.map((cell) => ({...cell}));
@@ -93,8 +132,10 @@ export function buildNotebookExecutionPlan({
     snapshot.forEach((cell, index) => {
         if (!isSqlCell(cell)) return;
         const {sql, errors} = prepare(cell.content.trim());
-        const references = extractCellReferences(sql, syntax);
-        const referencedIndices = [...new Set(references.map((ref) => ref.cellIndex))];
+        const references = extractCellReferences(sql, syntax, snapshot);
+        const referencedIndices = [
+            ...new Set(references.map((ref) => ref.cellIndex).filter((i) => i >= 0)),
+        ];
         // A parameter error is reported without resolving this cell's inputs.
         // Keep its reverse edges so Run affected still reports the failed consumer.
         const prerequisites = errors.length ? [] : referencedIndices;
@@ -125,6 +166,12 @@ export function buildNotebookExecutionPlan({
     const targets = new Set<number>();
     if (request.mode === 'all') {
         for (const index of nodes.keys()) targets.add(index);
+    } else if (request.mode === 'above' || request.mode === 'below') {
+        // Disabled cells in the range are targets so the summary counts them as skipped.
+        const index = snapshot.findIndex((cell) => cell.id === request.cellId);
+        if (index >= 0) {
+            for (const target of rangeIndices(snapshot, index, request.mode)) targets.add(target);
+        }
     } else {
         const index = snapshot.findIndex((cell) => cell.id === request.cellId);
         if (nodes.has(index) && !snapshot[index].isDisabled) {
@@ -141,7 +188,7 @@ export function buildNotebookExecutionPlan({
     const issues: PlanIssue[] = [];
     const visited = new Set<number>();
     const visiting = new Map<number, number>();
-    const stack: Array<{node: PlannedCell; cursor: number; seen: Set<number>}> = [];
+    const stack: Array<{node: PlannedCell; cursor: number; seen: Set<number | string>}> = [];
     const dependencyOrder: number[] = [];
     let skipped = 0;
     let cycleCount = 0;
@@ -171,9 +218,28 @@ export function buildNotebookExecutionPlan({
                 dependencyOrder.push(source);
                 continue;
             }
-            const {cellIndex: prerequisite, match} = ref;
-            if (frame.seen.has(prerequisite)) continue;
-            frame.seen.add(prerequisite);
+            const {cellIndex: prerequisite, match, alias} = ref;
+            // Checked per reference, before deduplicating by target: `{{cell_1}}`
+            // must not let a later `{{source}}` for the same cell through.
+            const aliasIssue =
+                alias === undefined
+                    ? undefined
+                    : !namedReferences
+                      ? 'unsupported'
+                      : findCellsByAlias(snapshot, alias).length > 1
+                        ? 'duplicate'
+                        : undefined;
+            if (aliasIssue) {
+                if (!frame.seen.has(match)) {
+                    frame.seen.add(match);
+                    issues.push({kind: aliasIssue, index: source, reference: match});
+                }
+                continue;
+            }
+            // An alias no single cell answers to has no index: tell each one apart.
+            const key = prerequisite < 0 ? match : prerequisite;
+            if (frame.seen.has(key)) continue;
+            frame.seen.add(key);
             const target = nodes.get(prerequisite);
             const cycleStart = visiting.get(prerequisite);
             if (prerequisite === source) issues.push({kind: 'self', index: source});
@@ -209,6 +275,21 @@ export function buildNotebookExecutionPlan({
         ) {
             required.add(index);
         }
+    }
+
+    // A range runs only its own cells. An input outside it must already have a
+    // usable output; otherwise name it rather than run more than was asked.
+    if (request.mode === 'above' || request.mode === 'below') {
+        for (const index of targets) {
+            const node = nodes.get(index)!;
+            if (node.cell.isDisabled) continue;
+            for (const prerequisite of node.prerequisites) {
+                if (!targets.has(prerequisite) && required.has(prerequisite)) {
+                    issues.push({kind: 'outsideRange', index, prerequisite});
+                }
+            }
+        }
+        if (issues.length > 0) return {kind: 'invalid', issues, targetCount: targets.size};
     }
 
     // Topological order, with the earliest document position winning among ready cells.

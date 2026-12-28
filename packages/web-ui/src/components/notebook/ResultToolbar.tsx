@@ -42,13 +42,13 @@ export function ResultToolbar({result, executionTime}: ResultToolbarProps) {
 
     return (
         <>
-            <span>
+            <span className="min-w-0 max-w-full wrap-anywhere">
                 {t('editor.notebook.cellResult', {
                     count: result.rows.length,
                     time: executionTime != null ? Math.round(executionTime) : '—',
                 })}
             </span>
-            <div className="flex items-center gap-0.5">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5">
                 <button
                     type="button"
                     onClick={() => handleExport('csv')}

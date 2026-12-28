@@ -41,9 +41,9 @@ export function CellKpi({result, error, config, onConfigChange, readOnly = false
     })();
 
     return (
-        <div className="border-t border-default">
+        <div className="min-w-0 max-w-full overflow-x-auto border-t border-default">
             {!readOnly && onConfigChange && (
-                <div className="flex items-center gap-3 px-3 py-1.5 bg-elevated border-b border-default flex-wrap">
+                <div className="notebook-config flex items-center gap-3 px-3 py-1.5 bg-elevated border-b border-default flex-wrap">
                     <div className="flex items-center gap-1.5">
                         <label htmlFor={`${id}-column`} className={fieldLabelClass}>
                             {t('editor.notebook.kpiColumn')}
@@ -130,7 +130,7 @@ export function CellKpi({result, error, config, onConfigChange, readOnly = false
                     </div>
                 </div>
             )}
-            <section aria-label={label} className="px-4 py-4">
+            <section aria-label={label} className="px-4 py-4 wrap-anywhere">
                 <p className="text-sm font-medium text-secondary">{label}</p>
                 {state.kind === 'value' ? (
                     <p className="mt-1 text-4xl font-semibold text-primary tabular-nums break-all">

@@ -8,6 +8,7 @@ export interface ConnectionCredentialFields {
     username?: string;
     password?: string;
     use_iam_auth?: boolean;
+    iam_auto_generate_token?: boolean;
 }
 
 export function findCredentialProfile(
@@ -31,8 +32,12 @@ export function shouldShowDatabasePasswordField(options: {
     credentialFieldsHidden: boolean;
     passwordFieldHidden: boolean;
     useIamAuth: boolean;
+    iamAutoGenerateToken?: boolean;
 }): boolean {
     if (options.credentialFieldsHidden || options.passwordFieldHidden) {
+        return false;
+    }
+    if (options.useIamAuth && options.iamAutoGenerateToken) {
         return false;
     }
     if (options.credentialProfileId && !options.useIamAuth) {
@@ -83,6 +88,12 @@ export function isProvablyPrePersistenceConnectionSaveError(error: unknown): boo
         return true;
     }
     if (/^Invalid environment:/i.test(message)) {
+        return true;
+    }
+    if (
+        message ===
+        'The connection changed. Close the editor and reload the connection before saving.'
+    ) {
         return true;
     }
     return false;

@@ -75,6 +75,7 @@ fn saved_connection(driver: &str, keys: &[&str]) -> SavedConnection {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }
 }
 

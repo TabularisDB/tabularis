@@ -22,10 +22,19 @@ function findFirstMatch(text: string, term: string): {index: number; length: num
     return found ? {index: found.index, length: found[0].length} : null;
 }
 
-export function matchesSavedQuery(query: SearchableSavedQuery, rawTerm: string): boolean {
+/**
+ * Tells whether a saved query matches the search. With `namesOnly` the SQL body
+ * is ignored and only the name is matched.
+ */
+export function matchesSavedQuery(
+    query: SearchableSavedQuery,
+    rawTerm: string,
+    namesOnly = false,
+): boolean {
     const term = rawTerm.trim();
     if (!term) return true;
-    return findFirstMatch(query.name, term) !== null || findFirstMatch(query.sql, term) !== null;
+    if (findFirstMatch(query.name, term) !== null) return true;
+    return !namesOnly && findFirstMatch(query.sql, term) !== null;
 }
 
 /**

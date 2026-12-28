@@ -93,12 +93,14 @@ vi.mock('@/components/notebook/NotebookToolbar', () => ({
         onExportHtml,
         onExportSql,
         onExportMarkdown,
+        onExportIpynb,
     }: ComponentProps<typeof NotebookToolbar>) => (
         <>
             <button onClick={onExport}>Export Notebook</button>
             <button onClick={onExportHtml}>Export HTML</button>
             <button onClick={onExportSql}>Export SQL</button>
             <button onClick={onExportMarkdown}>Export Markdown</button>
+            <button onClick={onExportIpynb}>Export Jupyter</button>
         </>
     ),
 }));
@@ -137,7 +139,14 @@ function renderNotebook() {
     };
     return render(
         <SettingsContext.Provider
-            value={{settings: DEFAULT_SETTINGS, updateSetting: vi.fn(), isLoading: false}}
+            value={{
+                settings: DEFAULT_SETTINGS,
+                updateSetting: vi.fn(),
+                updateSettings: vi.fn(),
+                isLoading: false,
+                isLanguageReady: true,
+                isLanguageSettled: true,
+            }}
         >
             <NotebookView tab={tab} updateTab={vi.fn()} connectionId="connection" isActive />
         </SettingsContext.Provider>,
@@ -152,7 +161,7 @@ describe('NotebookView exports with the real SQL editor', () => {
         mockWriteFile.mockResolvedValue(undefined);
     });
 
-    it.each(['Export Markdown', 'Export SQL', 'Export HTML', 'Export Notebook'])(
+    it.each(['Export Markdown', 'Export SQL', 'Export HTML', 'Export Notebook', 'Export Jupyter'])(
         '%s includes an edit typed just before, inside the editor debounce',
         async (button) => {
             renderNotebook();

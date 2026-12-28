@@ -315,9 +315,8 @@ pub(super) fn mysql_spatial_srs_ids(
     let mut ids = std::collections::HashMap::new();
     for row in rows {
         let (column, srs_id) = row?;
-        let srs_id = srs_id.ok_or_else(|| {
-            format!("the SRS_ID of the column `{column}` could not be read")
-        })?;
+        let srs_id = srs_id
+            .ok_or_else(|| format!("the SRS_ID of the column `{column}` could not be read"))?;
         let srs_id = u32::try_from(srs_id)
             .map_err(|_| format!("the SRS_ID of the column `{column}` is out of range"))?;
         ids.insert(column, srs_id);
@@ -418,7 +417,7 @@ fn mysql_column_type_unchanged(
 }
 
 /// Whether everything but the name and the type of the column stays as it is.
-fn mysql_column_attributes_unchanged(
+pub(super) fn mysql_column_attributes_unchanged(
     old_column: &crate::models::ColumnDefinition,
     new_column: &crate::models::ColumnDefinition,
 ) -> bool {
@@ -470,6 +469,8 @@ pub(super) fn mysql_supports_srs_lookup(version: &str) -> bool {
 /// - MySQL reports literals as raw text (`new`, `5`, `2020-01-02`): they are
 ///   quoted as string literals, as `SHOW CREATE TABLE` does. Bit literals
 ///   (`b'1'`) are kept as they are.
+/// - MySQL 8.0+ reports a `BINARY`/`VARBINARY` literal as hex (`0x6162` for
+///   `'ab'`), which is kept as a hex literal (`hex_binary_defaults`).
 /// - Expression defaults are marked `DEFAULT_GENERATED` in `EXTRA` (MySQL
 ///   8.0.13+): `CURRENT_TIMESTAMP` style values stay bare, any other
 ///   expression (`uuid()`) is wrapped in parentheses. MySQL 5.7 has no marker,
@@ -482,6 +483,7 @@ pub(super) fn mysql_default_sql(
     data_type: &str,
     is_mariadb: bool,
     no_backslash_escapes: bool,
+    hex_binary_defaults: bool,
 ) -> Option<String> {
     let raw = raw?;
     if is_mariadb {
@@ -512,7 +514,36 @@ pub(super) fn mysql_default_sql(
     if data_type == "bit" && raw.starts_with("b'") {
         return Some(raw.to_string());
     }
+    if hex_binary_defaults && matches!(data_type.as_str(), "binary" | "varbinary") {
+        if let Some(sql) = binary_hex_default_sql(raw) {
+            return Some(sql);
+        }
+    }
     Some(mysql_string_literal(raw, no_backslash_escapes))
+}
+
+/// A hex default as SQL: `0x6162` stays as is, a bare `0x` (empty) is `''`.
+fn binary_hex_default_sql(raw: &str) -> Option<String> {
+    let digits = raw.strip_prefix("0x")?;
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(if digits.is_empty() {
+        "''".to_string()
+    } else {
+        raw.to_string()
+    })
+}
+
+/// Whether the server reports binary column defaults as hex: MySQL 8.0+ does,
+/// MySQL 5.7 reports the raw bytes and MariaDB a quoted literal.
+pub(super) fn mysql_reports_hex_binary_defaults(version: &str) -> bool {
+    let (is_mariadb, _) = mysql_server_flags(version, "");
+    let major = version
+        .split('.')
+        .next()
+        .and_then(|m| m.parse::<u32>().ok());
+    !is_mariadb && major.is_some_and(|m| m >= 8)
 }
 
 /// `information_schema.COLUMNS.COLUMN_DEFAULT` reports an expression default
@@ -607,12 +638,23 @@ pub(super) fn mysql_on_update(extra: &str) -> Option<String> {
     (!expr.is_empty()).then(|| expr.to_string())
 }
 
+/// Whether the `EXTRA` of a column marks it `INVISIBLE` (MySQL 8.0.23+,
+/// MariaDB 10.3+), such as `DEFAULT_GENERATED INVISIBLE`.
+pub(super) fn mysql_is_invisible(extra: &str) -> bool {
+    extra
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("INVISIBLE"))
+}
+
+/// Returns `true` when a MySQL `@@sql_mode` string includes `NO_BACKSLASH_ESCAPES`.
+pub(super) fn sql_mode_has_no_backslash_escapes(mode: &str) -> bool {
+    mode.split(',')
+        .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"))
+}
+
 /// Whether `VERSION()` / `@@sql_mode`, read along with the column metadata,
 /// say the server is MariaDB / runs with `NO_BACKSLASH_ESCAPES`.
 pub(super) fn mysql_server_flags(version: &str, sql_mode: &str) -> (bool, bool) {
     let is_mariadb = version.to_ascii_lowercase().contains("mariadb");
-    let no_backslash_escapes = sql_mode
-        .split(',')
-        .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"));
-    (is_mariadb, no_backslash_escapes)
+    (is_mariadb, sql_mode_has_no_backslash_escapes(sql_mode))
 }

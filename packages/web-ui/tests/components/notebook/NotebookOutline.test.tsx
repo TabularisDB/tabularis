@@ -218,4 +218,28 @@ describe('NotebookOutline', () => {
         expect(blockedIndicator).toHaveClass('text-accent-warning');
         expect(blockedIndicator).toHaveTextContent(/^$/);
     });
+
+    it('toggles a needs-attention filter that combines with the text filter', () => {
+        const cells: NotebookCell[] = [
+            makeCell({id: 'c1', content: 'SELECT 1', name: 'Alpha failed', error: 'boom'}),
+            makeCell({id: 'c2', content: 'SELECT 2', name: 'Beta ok', result: {} as never}),
+            makeCell({id: 'c3', content: 'SELECT 3', name: 'Gamma failed', error: 'boom'}),
+        ];
+        render(<NotebookOutline cells={cells} onScrollToCell={vi.fn()} />);
+
+        const toggle = screen.getByRole('button', {name: 'editor.notebook.needsAttention'});
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.queryByText('Beta ok')).not.toBeInTheDocument();
+        expect(screen.getByText('Alpha failed')).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('editor.notebook.filterOutline'), {
+            target: {value: 'gamma'},
+        });
+        expect(screen.queryByText('Alpha failed')).not.toBeInTheDocument();
+        expect(screen.getByText('Gamma failed')).toBeInTheDocument();
+
+        fireEvent.click(toggle);
+        expect(screen.getByLabelText('editor.notebook.filterOutline')).toHaveValue('gamma');
+    });
 });

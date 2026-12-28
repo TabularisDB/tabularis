@@ -10,6 +10,7 @@ This directory records the architectural constraints for browser-based Tabularis
 | [ADR-0004](ADR-0004-local-secure-default.md) | Make local authenticated access the secure default | Accepted |
 | [ADR-0005](ADR-0005-opaque-file-transfer-tokens.md) | Transfer browser files through opaque tokens | Accepted |
 | [ADR-0006](ADR-0006-browser-semantic-adaptations.md) | Adapt desktop lifecycle semantics for browsers | Accepted |
+| [ADR-0007](ADR-0007-web-tenant-access.md) | Opt-in per-user and tenant-scoped access in Tabularis Web | Proposed |
 
 ## Status meanings
 

@@ -542,7 +542,11 @@ describe('SandboxedPluginFrame lifecycle', () => {
             suggestedName: 'a.txt',
         });
         await screen.findByRole('dialog');
-        fireEvent.keyDown(screen.getByRole('button', {name: 'common.cancel'}), {key: 'Escape'});
+        // The dialog takes focus and starts listening for keys in an effect.
+        // Wait for it, or the Escape can arrive before anything handles it.
+        const cancel = screen.getByRole('button', {name: 'common.cancel'});
+        await waitFor(() => expect(cancel).toHaveFocus());
+        fireEvent.keyDown(cancel, {key: 'Escape'});
         await expect(cancelled).resolves.toBe(false);
 
         expect(mocks.call).not.toHaveBeenCalledWith('ui.closeModal');
@@ -569,7 +573,8 @@ describe('SandboxedPluginFrame lifecycle', () => {
         const cancel = screen.getByRole('button', {name: 'common.cancel'});
         const download = screen.getByRole('button', {name: 'settings.plugins.saveFileConfirm'});
         const close = screen.getByRole('button', {name: 'common.close'});
-        expect(cancel).toHaveFocus();
+        // Initial focus moves in an effect that can run after the dialog shows up.
+        await waitFor(() => expect(cancel).toHaveFocus());
 
         // Tab and Shift+Tab stay inside the dialog.
         download.focus();

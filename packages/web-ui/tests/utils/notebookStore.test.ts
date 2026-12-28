@@ -12,6 +12,7 @@ import {
     deleteNotebook,
     evictFromCache,
     flushAllPendingSaves,
+    flushSave,
     getNotebookTitle,
     setNotebookTitle,
     NOTEBOOKS_CHANGED_EVENT,
@@ -61,6 +62,17 @@ describe('notebookStore', () => {
             setNotebookState('test-1', state);
             expect(getNotebookState('test-1')).toBe(state);
         });
+    });
+
+    it('reports skipped flushes for a missing document or an unknown connection', async () => {
+        await expect(flushSave('missing')).resolves.toBe(false);
+        setNotebookState('orphan', makeState());
+        await expect(flushSave('orphan')).resolves.toBe(false);
+        expect(call).not.toHaveBeenCalled();
+
+        await seedConnection('orphan');
+        await expect(flushSave('orphan')).resolves.toBe(true);
+        expect(call).toHaveBeenCalledExactlyOnceWith('save_notebook', expect.anything());
     });
 
     describe('debounced save', () => {
@@ -429,6 +441,92 @@ describe('notebookStore', () => {
     });
 
     describe('flushAllPendingSaves', () => {
+        it('retries a rejected manual flush after recovery without a new edit', async () => {
+            const id = 'retry';
+            await seedConnection(id);
+            setNotebookState(id, makeState('SELECT 11'));
+            call.mockRejectedValueOnce(new Error('offline'));
+            await expect(flushSave(id)).rejects.toThrow('offline');
+            call.mockClear();
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(call).toHaveBeenCalledExactlyOnceWith(
+                'save_notebook',
+                expect.objectContaining({
+                    notebookId: id,
+                    content: expect.stringContaining('SELECT 11'),
+                }),
+            );
+            await flushAllPendingSaves();
+            expect(call).toHaveBeenCalledOnce();
+        });
+
+        it('retains the dirty edit for shutdown when the autosave retry also fails', async () => {
+            const id = 'retry-offline';
+            await seedConnection(id);
+            setNotebookState(id, makeState('SELECT 23'));
+            call.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(
+                new Error('offline'),
+            );
+            await expect(flushSave(id)).rejects.toThrow('offline');
+            await vi.advanceTimersByTimeAsync(6000);
+            expect(call.mock.calls.filter(([cmd]) => cmd === 'save_notebook')).toHaveLength(2);
+            call.mockClear();
+            await flushAllPendingSaves();
+            expect(call).toHaveBeenCalledExactlyOnceWith(
+                'save_notebook',
+                expect.objectContaining({
+                    content: expect.stringContaining('SELECT 23'),
+                }),
+            );
+        });
+
+        it('keeps an edit pending when two overlapping manual saves both fail', async () => {
+            const id = 'retry-queued';
+            await seedConnection(id);
+            setNotebookState(id, makeState('SELECT 24'));
+            call.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(
+                new Error('offline'),
+            );
+            const writes = await Promise.allSettled([flushSave(id), flushSave(id)]);
+            expect(writes.map((write) => write.status)).toEqual(['rejected', 'rejected']);
+            call.mockClear();
+            await flushAllPendingSaves();
+            expect(call).toHaveBeenCalledExactlyOnceWith(
+                'save_notebook',
+                expect.objectContaining({
+                    content: expect.stringContaining('SELECT 24'),
+                }),
+            );
+        });
+
+        it('keeps newer edits on a failed flush and never retries a deleted notebook', async () => {
+            const id = 'retry-latest';
+            await seedConnection(id);
+            setNotebookState(id, makeState('SELECT 11'));
+            const slow = Promise.withResolvers<void>();
+            call.mockReturnValueOnce(slow.promise);
+            const first = flushSave(id);
+            setNotebookState(id, makeState('SELECT 22'));
+            slow.reject(new Error('offline'));
+            await expect(first).rejects.toThrow('offline');
+            await flushAllPendingSaves();
+            expect(call).toHaveBeenLastCalledWith(
+                'save_notebook',
+                expect.objectContaining({
+                    content: expect.stringContaining('SELECT 22'),
+                }),
+            );
+            setNotebookState(id, makeState('SELECT 33'));
+            call.mockRejectedValueOnce(new Error('offline'));
+            await expect(flushSave(id)).rejects.toThrow('offline');
+            await deleteNotebook(id, CONN, client);
+            call.mockClear();
+            await vi.advanceTimersByTimeAsync(3000);
+            await flushAllPendingSaves();
+            expect(call).not.toHaveBeenCalled();
+            expect(getNotebookState(id)).toBeUndefined();
+        });
+
         it('flushes all pending timers', async () => {
             await seedConnection('flush-1');
             await seedConnection('flush-2');

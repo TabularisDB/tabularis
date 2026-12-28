@@ -1,8 +1,11 @@
 import {registerActivePlatformCapabilities} from '../../../src/platform/activeCapabilities';
 import type {PlatformCapabilities} from '../../../src/platform/capabilities';
 import {useState} from 'react';
-import {describe, it, expect, vi, beforeEach} from 'vitest';
-import {render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
+import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
+import {combineFilterClauses} from '@/utils/cellValueFilter';
 import {TableToolbar} from '@/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import type {DriverCapabilities} from '../../../src/types/plugins';
@@ -113,12 +116,49 @@ describe('TableToolbar', () => {
         } as ReturnType<typeof useDatabase>);
     });
 
+    afterEach(() => localStorage.clear());
+
     it('renders with default state', () => {
         render(<TableToolbar {...defaultProps} />);
 
         expect(screen.getByText('WHERE')).toBeInTheDocument();
         expect(screen.getByText('ORDER BY')).toBeInTheDocument();
         expect(screen.getByText('LIMIT')).toBeInTheDocument();
+    });
+
+    it('searches and recalls a WHERE clause without applying it until Enter', async () => {
+        const user = userEvent.setup();
+        const scope = filterHistoryKey('test', null, null, 'orders');
+        render(<TableToolbar {...defaultProps} filterHistoryScope={scope} />);
+        const trigger = screen.getByRole('button', {name: 'toolbar.history.where'});
+        await user.click(trigger);
+        expect(screen.getByRole('status')).toHaveTextContent('toolbar.history.whereEmpty');
+        await user.keyboard('{Escape}');
+
+        recordFilterHistory(scope, 'where', 'id > 5');
+        recordFilterHistory(scope, 'where', "status = 'active'");
+        await user.click(trigger);
+        const list = within(screen.getByRole('listbox', {name: 'toolbar.history.where'}));
+        const search = screen.getByRole('combobox', {name: 'toolbar.history.search'});
+        expect(search).toHaveFocus();
+        expect(fireEvent.keyDown(search, {key: 'Enter', isComposing: true})).toBe(true);
+        expect(search).toHaveFocus();
+        await user.type(search, 'xyz');
+        expect(screen.getByRole('status')).toHaveTextContent('toolbar.history.whereNoMatches');
+        await user.clear(search);
+        await user.type(search, 'ID');
+        expect(list.queryByRole('option', {name: "status = 'active'"})).toBeNull();
+        await user.click(list.getByRole('option', {name: 'id > 5'}));
+
+        const input = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+        expect(input).toHaveValue('id > 5');
+        expect(input).toHaveFocus();
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+        await user.keyboard('{Enter}');
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 5', '', undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
     });
 
     it('applies filter, sort and limit from the compact button without requiring Enter', () => {
@@ -139,6 +179,128 @@ describe('TableToolbar', () => {
             filters: [],
             combinator: 'AND',
         });
+    });
+
+    it('clears ORDER BY history without clearing the current input', async () => {
+        const user = userEvent.setup();
+        const scope = filterHistoryKey('test', null, null, 'customers');
+        recordFilterHistory(scope, 'sort', 'name ASC');
+        render(<TableToolbar {...defaultProps} initialSort="id DESC" filterHistoryScope={scope} />);
+
+        const trigger = screen.getByRole('button', {name: 'toolbar.history.sort'});
+        await user.click(trigger);
+        const listbox = screen.getByRole('listbox', {name: 'toolbar.history.sort'});
+        expect(within(listbox).getByRole('option', {name: 'name ASC'})).toBeInTheDocument();
+        const search = () => screen.getByRole('combobox', {name: 'toolbar.history.search'});
+        await user.type(search(), 'xyz');
+        expect(screen.getByRole('status')).toHaveTextContent('toolbar.history.sortNoMatches');
+        expect(fireEvent.keyDown(search(), {key: 'Escape', isComposing: true})).toBe(true);
+        expect(search()).toHaveFocus();
+        expect(search()).toHaveValue('xyz');
+        await user.keyboard('{Escape}');
+        expect(trigger).toHaveFocus();
+        expect(
+            screen.queryByRole('listbox', {name: 'toolbar.history.sort'}),
+        ).not.toBeInTheDocument();
+        await user.keyboard('{Enter}');
+        await user.tab();
+        expect(screen.getByRole('listbox', {name: 'toolbar.history.sort'})).toHaveFocus();
+        await user.tab({shift: true});
+        expect(search()).toHaveFocus();
+        await user.tab();
+        await user.tab();
+        expect(screen.getByRole('button', {name: 'toolbar.history.clear'})).toHaveFocus();
+        await user.keyboard('{Enter}');
+        expect(screen.getByRole('status')).toHaveTextContent('toolbar.history.sortEmpty');
+        expect(search()).toHaveFocus();
+        await user.tab();
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        expect(sortInput).toHaveFocus();
+        expect(sortInput).toHaveValue('id DESC');
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+    });
+
+    it('navigates the history list with arrows, Home, End, and typeahead before picking a draft', async () => {
+        const user = userEvent.setup();
+        const scope = filterHistoryKey('test', null, null, 'products');
+        recordFilterHistory(scope, 'sort', 'id ASC');
+        recordFilterHistory(scope, 'sort', 'price DESC');
+        recordFilterHistory(scope, 'sort', 'name ASC');
+        render(<TableToolbar {...defaultProps} filterHistoryScope={scope} />);
+
+        await user.click(screen.getByRole('button', {name: 'toolbar.history.sort'}));
+        const listbox = screen.getByRole('listbox', {name: 'toolbar.history.sort'});
+        await user.keyboard('{ArrowDown}');
+        await user.tab();
+        const activeOption = () =>
+            document.getElementById(listbox.getAttribute('aria-activedescendant') ?? '');
+        expect(listbox).toHaveFocus();
+        expect(listbox).toHaveClass(
+            'm-1',
+            'focus-visible:outline',
+            'focus-visible:outline-2',
+            'focus-visible:outline-offset-2',
+            'focus-visible:outline-focus',
+        );
+        expect(activeOption()).toHaveTextContent('price DESC');
+        await user.keyboard('{End}');
+        expect(activeOption()).toHaveTextContent('id ASC');
+        await user.keyboard('{Home}');
+        expect(activeOption()).toHaveTextContent('name ASC');
+        await user.keyboard('p');
+        expect(activeOption()).toHaveTextContent('price DESC');
+        await user.keyboard('{Enter}');
+        expect(screen.getByPlaceholderText('created_at DESC')).toHaveValue('price DESC');
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+    });
+
+    it('starts with a fresh typeahead buffer when history is reopened', () => {
+        vi.useFakeTimers();
+        try {
+            const scope = filterHistoryKey('test', null, null, 'invoices');
+            recordFilterHistory(scope, 'sort', 'price DESC');
+            recordFilterHistory(scope, 'sort', 'id ASC');
+            render(<TableToolbar {...defaultProps} filterHistoryScope={scope} />);
+
+            const trigger = screen.getByRole('button', {name: 'toolbar.history.sort'});
+            fireEvent.click(trigger);
+            const listbox = () => screen.getByRole('listbox', {name: 'toolbar.history.sort'});
+            listbox().focus();
+            fireEvent.keyDown(listbox(), {key: 'p'});
+            expect(
+                document.getElementById(listbox().getAttribute('aria-activedescendant') ?? ''),
+            ).toHaveTextContent('price DESC');
+            fireEvent.keyDown(listbox(), {key: 'Escape'});
+            expect(trigger).toHaveFocus();
+
+            fireEvent.click(trigger);
+            listbox().focus();
+            fireEvent.keyDown(listbox(), {key: ' '});
+            expect(screen.getByPlaceholderText('created_at DESC')).toHaveValue('id ASC');
+            expect(mockOnUpdate).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('displays full history clauses that differ only at the end', async () => {
+        const user = userEvent.setup();
+        const scope = filterHistoryKey('test', null, null, 'accounts');
+        const prefix = "account_status = 'active' AND last_login_at IS NOT NULL AND region = ";
+        const clauses = [`${prefix}'North America'`, `${prefix}'South America'`];
+        for (const clause of clauses) {
+            recordFilterHistory(scope, 'where', clause);
+        }
+        render(<TableToolbar {...defaultProps} filterHistoryScope={scope} />);
+
+        await user.click(screen.getByRole('button', {name: 'toolbar.history.where'}));
+        const listbox = within(screen.getByRole('listbox', {name: 'toolbar.history.where'}));
+        for (const clause of clauses) {
+            const option = listbox.getByRole('option', {name: clause});
+            const label = within(option).getByText(clause);
+            expect(label).toHaveClass('whitespace-pre-wrap', 'wrap-anywhere');
+            expect(label).not.toHaveClass('line-clamp-2');
+        }
     });
 
     it.each([false, true])(
@@ -373,6 +535,140 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate).toHaveBeenCalledWith('id > 10', '', undefined, {
             filters: [],
             combinator: 'AND',
+        });
+    });
+
+    it('drops the line comments of a multi-line paste into the filter', async () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            activeDriver: 'mysql',
+        } as ReturnType<typeof useDatabase>);
+        const user = userEvent.setup();
+        render(<TableToolbar {...defaultProps} />);
+
+        const filterInput = screen.getByRole('combobox', {name: 'toolbar.filters'});
+        await user.click(filterInput);
+        await user.paste("status = 'paid' -- settled only\nAND id > 5");
+        expect(filterInput).toHaveValue("status = 'paid' AND id > 5");
+
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledWith("status = 'paid' AND id > 5", '', undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it.each([
+        ['mysql', 'qty > 2 # big orders'],
+        ['mysql', 'qty > 2 -- big orders'],
+        ['sqlite', 'qty > 2 -- big orders'],
+    ])(
+        'keeps a %s "Filter by this value" clause through an edit of the box',
+        async (driver, existing) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: driver,
+            } as ReturnType<typeof useDatabase>);
+            const combined = combineFilterClauses(existing, 'status = 1', driver);
+            const user = userEvent.setup();
+            render(<TableToolbar {...defaultProps} initialFilter={combined} />);
+
+            // The <input> drops line breaks, so its value must be the clause as it is.
+            const filterInput = screen.getByRole('combobox', {name: 'toolbar.filters'});
+            expect(filterInput).toHaveValue(combined);
+            await user.type(filterInput, ' AND id > 0');
+            fireEvent.keyDown(filterInput, {key: 'Enter'});
+            expect(mockOnUpdate).toHaveBeenCalledWith(
+                '(qty > 2) AND status = 1 AND id > 0',
+                '',
+                undefined,
+                {filters: [], combinator: 'AND'},
+            );
+        },
+    );
+
+    describe('multi-line paste into the filter', () => {
+        const pasteInto = async (driver: string, typed: string, caret: number, clip: string) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: driver,
+            } as ReturnType<typeof useDatabase>);
+            const user = userEvent.setup();
+            render(<TableToolbar {...defaultProps} />);
+            const filterInput = screen.getByRole<HTMLInputElement>('combobox', {
+                name: 'toolbar.filters',
+            });
+            if (typed) await user.type(filterInput, typed);
+            await user.click(filterInput);
+            filterInput.setSelectionRange(caret, caret);
+            await user.paste(clip);
+            return filterInput;
+        };
+
+        it('keeps a space between the paste and the text before it', async () => {
+            const input = await pasteInto(
+                'mysql',
+                'id > 5',
+                6,
+                "\nOR name = 'ann' -- x\nOR id = 2",
+            );
+            expect(input).toHaveValue("id > 5 OR name = 'ann' OR id = 2");
+        });
+
+        it('keeps a space between the paste and the text after it', async () => {
+            const input = await pasteInto('mysql', 'AND id < 9', 0, 'id > 5 -- x\n');
+            expect(input).toHaveValue('id > 5 AND id < 9');
+        });
+
+        it('keeps a space after a paste that ends in a line comment', async () => {
+            const input = await pasteInto(
+                'mysql',
+                'AND active = 1',
+                0,
+                'id > 5\nAND id < 9 -- note',
+            );
+            expect(input).toHaveValue('id > 5 AND id < 9 AND active = 1');
+        });
+
+        it('pastes into the middle of the filter and puts the caret after the paste', async () => {
+            const input = await pasteInto('mysql', 'id > 5 AND id < 9', 7, 'OR id = 2 -- b\r\n');
+            expect(input).toHaveValue('id > 5 OR id = 2 AND id < 9');
+            expect(input.selectionStart).toBe(17);
+
+            fireEvent.keyDown(input, {key: 'Enter'});
+            expect(mockOnUpdate).toHaveBeenCalledWith(
+                'id > 5 OR id = 2 AND id < 9',
+                '',
+                undefined,
+                {
+                    filters: [],
+                    combinator: 'AND',
+                },
+            );
+        });
+
+        it('inserts the paste through the undoable insertText command', async () => {
+            const execCommand = vi.mocked(document.execCommand);
+            execCommand.mockReturnValueOnce(true);
+            await pasteInto('mysql', '', 0, "status = 'paid' -- settled\nAND id > 5");
+            expect(execCommand).toHaveBeenCalledWith(
+                'insertText',
+                false,
+                "status = 'paid' AND id > 5",
+            );
+        });
+
+        it('pastes as it is when the caret is inside a string', async () => {
+            const input = await pasteInto('mysql', "name = ''", 8, 'foo -- bar\nbaz');
+            expect(document.execCommand).not.toHaveBeenCalledWith(
+                'insertText',
+                false,
+                expect.anything(),
+            );
+            // The test DOM drops the line break of a native paste; the comment stays.
+            expect(input.value).toMatch(/^name = 'foo -- bar\s?baz'$/);
+        });
+
+        it('keeps 3--1 on a driver of unknown dialect', async () => {
+            const input = await pasteInto('acme', '', 0, 'id = 3--1 -- x\nAND id > 1');
+            expect(input).toHaveValue('id = 3--1 AND id > 1');
         });
     });
 

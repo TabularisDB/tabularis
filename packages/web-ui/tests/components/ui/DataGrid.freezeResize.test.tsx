@@ -113,6 +113,7 @@ function renderGrid(
 let width: number;
 let height: number;
 let movingMatchRect: DOMRect | undefined;
+let clipThirdCell: boolean;
 const observers = new Set<LayoutObserver>();
 class LayoutObserver implements ResizeObserver {
     readonly targets = new Set<Element>();
@@ -151,6 +152,7 @@ beforeEach(() => {
     width = 800;
     height = 400;
     movingMatchRect = undefined;
+    clipThirdCell = false;
     vi.stubGlobal('ResizeObserver', LayoutObserver);
     for (const key of ['clientWidth', 'offsetWidth'] as const) {
         vi.spyOn(HTMLElement.prototype, key, 'get').mockImplementation(() => width);
@@ -162,8 +164,12 @@ beforeEach(() => {
         this: HTMLElement,
     ) {
         if (this.matches('div[tabindex="0"]')) return DOMRect.fromRect({width, height});
-        if (movingMatchRect && this.matches('td[data-row-index="0"][data-col-index="2"]')) {
-            return movingMatchRect;
+        if (this.matches('td[data-row-index="0"][data-col-index="2"]')) {
+            if (movingMatchRect) return movingMatchRect;
+            if (clipThirdCell) {
+                const offset = this.closest('div[tabindex="0"]')?.scrollLeft ?? 0;
+                return DOMRect.fromRect({x: 730 - offset, y: 180, width: 100, height: 35});
+            }
         }
         return DOMRect.fromRect({width: 100, height: 35});
     });
@@ -269,10 +275,10 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
             const {grid, header, cell, freezeThroughSecond} = renderGrid(false);
             await freezeThroughSecond();
             const handle = within(header(0)).getByRole('separator');
-            const reveal = vi.mocked(Element.prototype.scrollIntoView);
+            clipThirdCell = true;
             fireEvent.click(cell(0));
             await nextFrame();
-            reveal.mockClear();
+            grid().scrollLeft = 0;
 
             fireEvent.mouseDown(handle, {button: 0, clientX: 200});
             fireEvent.mouseMove(window, {clientX: 260});
@@ -283,25 +289,27 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
             fireEvent.keyDown(grid(), {key: 'ArrowRight'});
             expect(cell(2)).toHaveClass('ring-accent-primary');
             await nextFrame();
-            expect(reveal).not.toHaveBeenCalled();
+            expect(grid().scrollLeft).toBe(0);
 
             if (end === 'Escape') fireEvent.keyDown(window, {key: 'Escape'});
             else fireEvent.mouseUp(window);
             expect(handle).toHaveAttribute('aria-valuenow', end === 'Escape' ? '100' : '160');
             await nextFrame();
-            expect(reveal.mock.contexts).toEqual([cell(2)]);
+            expect(grid().scrollLeft).toBeGreaterThanOrEqual(30);
         },
     );
 
     it('does not reveal an unchanged selection when a resize preview ends', async () => {
-        const {header, cell, freezeThroughSecond} = renderGrid(false);
+        const {grid, header, cell, freezeThroughSecond} = renderGrid(false);
         await freezeThroughSecond();
         const handle = within(header(0)).getByRole('separator');
-        const reveal = vi.mocked(Element.prototype.scrollIntoView);
+        clipThirdCell = true;
         fireEvent.click(cell(2));
         await nextFrame();
-        expect(reveal.mock.contexts).toContain(cell(2));
-        reveal.mockClear();
+        expect(grid().scrollLeft).toBeGreaterThanOrEqual(30);
+        // Let the correction confirm the cell is visible before scrolling away.
+        await nextFrame();
+        grid().scrollLeft = 0;
 
         fireEvent.mouseDown(handle, {button: 0, clientX: 200});
         fireEvent.mouseMove(window, {clientX: 260});
@@ -309,29 +317,30 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
         expect(handle).toHaveAttribute('aria-valuenow', '160');
         fireEvent.mouseUp(window);
         await nextFrame();
-        expect(reveal).not.toHaveBeenCalled();
+        expect(grid().scrollLeft).toBe(0);
     });
 
     it('drops the deferred selection reveal when Find takes focus before the preview ends', async () => {
         const {grid, header, cell, freezeThroughSecond} = renderGrid(false);
         await freezeThroughSecond();
         const handle = within(header(0)).getByRole('separator');
-        const reveal = vi.mocked(Element.prototype.scrollIntoView);
+        clipThirdCell = true;
         fireEvent.click(cell(0));
         await nextFrame();
-        reveal.mockClear();
+        grid().scrollLeft = 0;
 
         fireEvent.mouseDown(handle, {button: 0, clientX: 200});
         fireEvent.mouseMove(window, {clientX: 260});
         await nextFrame();
         expect(handle).toHaveAttribute('aria-valuenow', '160');
         fireEvent.keyDown(grid(), {key: 'ArrowRight'});
+        fireEvent.keyDown(grid(), {key: 'ArrowRight'});
         fireEvent.keyDown(grid(), {key: 'f', ctrlKey: true});
         const input = screen.getByRole('searchbox');
         expect(input).toHaveFocus();
         fireEvent.mouseUp(window);
         await nextFrame();
-        expect(reveal).not.toHaveBeenCalled();
+        expect(grid().scrollLeft).toBe(0);
         expect(input).toHaveFocus();
     });
 
@@ -339,10 +348,10 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
         const {grid, header, cell, freezeThroughSecond, transpose} = renderGrid(false);
         await freezeThroughSecond();
         const handle = within(header(0)).getByRole('separator');
-        const reveal = vi.mocked(Element.prototype.scrollIntoView);
+        clipThirdCell = true;
         fireEvent.click(cell(1));
         await nextFrame();
-        reveal.mockClear();
+        grid().scrollLeft = 0;
 
         fireEvent.mouseDown(handle, {button: 0, clientX: 200});
         fireEvent.mouseMove(window, {clientX: 260});
@@ -350,7 +359,7 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
         expect(handle).toHaveAttribute('aria-valuenow', '160');
         fireEvent.keyDown(grid(), {key: 'ArrowRight'});
         await nextFrame();
-        expect(reveal).not.toHaveBeenCalled();
+        expect(grid().scrollLeft).toBe(0);
 
         const normalCell = cell(2);
         transpose();
@@ -358,7 +367,7 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
         await nextFrame();
         expect(cell(2)).not.toBe(normalCell);
         expect(cell(2)).toHaveClass('ring-accent-primary');
-        expect(reveal.mock.contexts).toEqual([cell(2)]);
+        expect(grid().scrollLeft).toBeGreaterThanOrEqual(30);
     });
 
     it.each([false, true])(

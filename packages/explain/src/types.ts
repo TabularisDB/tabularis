@@ -26,4 +26,10 @@ export interface ExplainPlan {
     driver: string;
     has_analyze_data: boolean;
     raw_output: string | null;
+    /**
+     * Meaning of `actual_time_ms`, see `EXPLAIN_TIMING_VERSION`. Missing on
+     * plans built before version 2, including ones saved or handed over by an
+     * older build.
+     */
+    timing_version?: number;
 }

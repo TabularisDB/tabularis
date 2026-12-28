@@ -1,6 +1,10 @@
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import '@/i18n/config';
+import en from '@/i18n/locales/en.json';
 import {McpPage} from '@/pages/McpPage';
+
+vi.unmock('react-i18next');
 
 const mocks = vi.hoisted(() => {
     const call = vi.fn();
@@ -61,7 +65,7 @@ describe('McpPage transport parity', () => {
         await screen.findByText('Claude Desktop');
         expect(mocks.call).toHaveBeenCalledWith('get_mcp_status', undefined);
 
-        fireEvent.click(screen.getByRole('button', {name: 'mcp.install'}));
+        fireEvent.click(screen.getByRole('button', {name: en.mcp.install}));
 
         await waitFor(() => {
             expect(mocks.call).toHaveBeenCalledWith('install_mcp_config', {
@@ -69,5 +73,31 @@ describe('McpPage transport parity', () => {
             });
             expect(mocks.showAlert).toHaveBeenCalled();
         });
+    });
+
+    it('updates the restart hint when switching command clients', async () => {
+        mocks.call.mockResolvedValueOnce([
+            {
+                client_id: 'claude_code',
+                client_name: 'Claude Code',
+                client_type: 'command',
+                installed: false,
+                manual_command: 'claude mcp add --scope user tabularis tabularis -- --mcp',
+            },
+            {
+                client_id: 'codex',
+                client_name: 'Codex',
+                client_type: 'command',
+                installed: false,
+                manual_command: 'codex mcp add tabularis -- tabularis --mcp',
+            },
+        ]);
+        render(<McpPage />);
+
+        fireEvent.click(await screen.findByText('Codex'));
+        expect(screen.getByText(/then restart Codex\./)).toBeInTheDocument();
+
+        fireEvent.click(screen.getByText('Claude Code'));
+        expect(screen.getByText(/then restart Claude Code\./)).toBeInTheDocument();
     });
 });

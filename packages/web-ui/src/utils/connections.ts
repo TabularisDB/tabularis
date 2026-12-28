@@ -88,6 +88,12 @@ export interface ConnectionParams {
     ssh_key_file?: string;
     ssh_key_passphrase?: string;
     ssh_allow_passphrase_prompt?: boolean;
+    /** Docker container on the SSH host to forward to instead of host:port. */
+    docker_container?: string;
+    docker_compose_project?: string;
+    docker_compose_service?: string;
+    docker_network?: string;
+    docker_relay?: 'exec' | 'run';
     // K8s
     k8s_enabled?: boolean;
     k8s_connection_id?: string;
@@ -96,6 +102,8 @@ export interface ConnectionParams {
     k8s_resource_type?: string;
     k8s_resource_name?: string;
     k8s_port?: number;
+    /** kubectl on the SSH host (`remote`) or here through its SOCKS5 proxy (`proxy`). */
+    k8s_ssh_mode?: 'remote' | 'proxy';
     // AWS SSM
     ssm_enabled?: boolean;
     ssm_target?: string;

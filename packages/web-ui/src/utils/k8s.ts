@@ -6,10 +6,12 @@
 import {TauriTransport} from '@/api/transports/tauriTransport';
 import type {
     K8sCommandOptions,
+    K8sCommandRequest,
     K8sConnection,
     K8sConnectionInput,
     TypedCommandCaller,
 } from '@/api/contract';
+import {isK8sResourceType} from './k8sResourceTypes';
 
 export type {K8sCommandOptions, K8sConnection, K8sConnectionInput} from '@/api/contract';
 
@@ -21,15 +23,13 @@ function commandClient(client?: TypedCommandCaller): TypedCommandCaller {
 
 export type K8sPathValidationKind = 'kubectl' | 'kubeconfig';
 
-function toK8sCommandPayload(options?: K8sCommandOptions): {
-    kubectlPath?: string;
-    kubeconfigPath?: string;
-} {
+function toK8sCommandPayload(options?: K8sCommandOptions): K8sCommandRequest {
     return {
         ...(options?.kubectl_path !== undefined ? {kubectlPath: options.kubectl_path} : {}),
         ...(options?.kubeconfig_path !== undefined
             ? {kubeconfigPath: options.kubeconfig_path}
             : {}),
+        ...(options?.ssh ? {ssh: options.ssh} : {}),
     };
 }
 
@@ -118,7 +118,7 @@ export async function getK8sNamespaces(
 }
 
 /**
- * List resources (services or pods) in a context/namespace
+ * List the resources of one supported type (see `K8S_RESOURCE_TYPES`) in a context/namespace
  */
 export async function getK8sResources(
     context: string,
@@ -204,7 +204,7 @@ export function validateK8sConnection(k8s: Partial<K8sConnectionInput>): K8sVali
         return {isValid: false, errorKey: 'k8sConnections.errors.namespaceRequired'};
     }
 
-    if (!k8s.resource_type || (k8s.resource_type !== 'service' && k8s.resource_type !== 'pod')) {
+    if (!isK8sResourceType(k8s.resource_type)) {
         return {isValid: false, errorKey: 'k8sConnections.errors.resourceTypeInvalid'};
     }
 

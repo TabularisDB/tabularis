@@ -24,6 +24,8 @@ import {
     computePasteTargets,
     getRangeCursor,
     buildCellRange,
+    getNearestRevealDelta,
+    getSnappedRevealDelta,
     extendCellRange,
     moveCellPosition,
     type ColumnDisplayInfo,
@@ -1145,6 +1147,24 @@ describe('dataGrid utils', () => {
                 ]),
                 termCount: 2,
             });
+        });
+
+        it('appends outside a bare trailing MySQL -- instead of inside its new comment', () => {
+            // `name ASC --` is subtraction alone (MySQL needs whitespace after
+            // `--`), but the appended `, id ASC` starts with the space that
+            // would turn it into a comment and hide the new key. Break the line.
+            const caps = {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities;
+            const updated = updateSortClause('name ASC --', 'id', true, 'asc', caps, [
+                'name',
+                'id',
+            ]);
+
+            expect(updated).toBe('name ASC --\n, id ASC');
+            // Both keys survive: the newline ends any comment the bare `--`
+            // would otherwise start, so the appended key is not swallowed.
+            const byColumn = getColumnSortInfo(['name', 'id'], updated, caps).byColumn;
+            expect(byColumn.get('name')).toEqual({direction: 'asc', priority: 1});
+            expect(byColumn.get('id')).toEqual({direction: 'asc', priority: 2});
         });
 
         it('appends after an existing line-comment newline', () => {
@@ -2426,6 +2446,79 @@ describe('dataGrid utils', () => {
         });
     });
 
+    describe('getSnappedRevealDelta', () => {
+        it.each([
+            [120, 270, 225],
+            [342.1, 492.1, 0],
+            [219.75, 369.75, 90],
+        ])(
+            'keeps both edges visible from %s..%s at device offset %s',
+            (start, end, deviceOffset) => {
+                const ratio = 0.9;
+                const offset = Math.floor(deviceOffset / ratio);
+                const delta = getSnappedRevealDelta(start, end, 220, 371, ratio, offset);
+                const snapped = Math.floor((offset + delta) * ratio);
+                const movement = (snapped - deviceOffset) / ratio;
+                expect(start - movement).toBeGreaterThanOrEqual(220);
+                expect(end - movement).toBeLessThanOrEqual(371);
+            },
+        );
+
+        it.each([
+            [119.983, 269.967, 225],
+            [339.99, 489.98, 27],
+        ])('minimizes clipping when no physical offset fits %s..%s', (start, end, deviceOffset) => {
+            const ratio = 0.9;
+            const offset = Math.floor(deviceOffset / ratio);
+            const delta = getSnappedRevealDelta(start, end, 220, 371, ratio, offset);
+            const snapped = Math.floor((offset + delta) * ratio);
+            const overflow = (target: number) => {
+                const movement = (target - deviceOffset) / ratio;
+                return Math.max(0, 220 - (start - movement), end - movement - 371);
+            };
+            expect(overflow(snapped)).toBeLessThan(0.02);
+            expect(overflow(snapped)).toBeLessThan(overflow(snapped - 1));
+            expect(overflow(snapped)).toBeLessThan(overflow(snapped + 1));
+        });
+
+        it('preserves fractional offsets and avoids unnecessary writes', () => {
+            expect(getSnappedRevealDelta(342.1, 492.1, 220, 371, 0.9, 10 / 0.9)).toBeCloseTo(
+                109 / 0.9,
+            );
+            expect(getSnappedRevealDelta(220.5, 370.5, 220, 371, 0.9, 250)).toBe(0);
+            expect(getSnappedRevealDelta(219.9, 370.9, 220, 371, 0.9, 250)).toBe(0);
+        });
+
+        it('caps the rounding allowance at the free space on the opposite edge', () => {
+            expect(getSnappedRevealDelta(70.5, 170, 50, 150)).toBe(20.5);
+            expect(getSnappedRevealDelta(29.5, 129, 50, 150)).toBe(-21);
+        });
+
+        it('aligns the start exactly for oversized cells and leaves visible cells alone', () => {
+            expect(getSnappedRevealDelta(70.5, 175, 50, 150)).toBe(20.5);
+            expect(getSnappedRevealDelta(50, 150, 50, 150)).toBe(0);
+            expect(getSnappedRevealDelta(60, 120, 50, 150)).toBe(0);
+        });
+    });
+
+    describe('getNearestRevealDelta', () => {
+        it('is zero when the element already fits', () => {
+            expect(getNearestRevealDelta(10, 30, 0, 100)).toBe(0);
+        });
+
+        it('scrolls just enough for an element clipped at the end', () => {
+            expect(getNearestRevealDelta(80, 120, 0, 100)).toBe(20);
+        });
+
+        it('scrolls just enough for an element clipped at the start', () => {
+            expect(getNearestRevealDelta(-5, 20, 0, 100)).toBe(-5);
+        });
+
+        it('aligns the start of an element larger than the viewport', () => {
+            expect(getNearestRevealDelta(40, 160, 0, 100)).toBe(40);
+        });
+    });
+
     describe('buildCellRange', () => {
         it('should normalize the two corners regardless of order', () => {
             const expected = {minRow: 1, maxRow: 5, minCol: 0, maxCol: 2};
@@ -3142,6 +3235,7 @@ describe('summarizeSelection', () => {
     it('returns the count for an empty selection', () => {
         expect(summarizeSelection([])).toEqual({
             count: 0,
+            nullCount: 0,
             sum: null,
             average: null,
             minimum: null,
@@ -3152,6 +3246,7 @@ describe('summarizeSelection', () => {
     it('summarizes one numeric cell', () => {
         expect(summarizeSelection([42])).toEqual({
             count: 1,
+            nullCount: 0,
             sum: '42',
             average: '42',
             minimum: '42',
@@ -3194,6 +3289,7 @@ describe('summarizeSelection', () => {
             ),
         ).toEqual({
             count: 5,
+            nullCount: 0,
             sum: '9007199254740996',
             average: '3002399751580332',
             minimum: '0.75',
@@ -3207,6 +3303,7 @@ describe('summarizeSelection', () => {
             summarizeSelection([null, undefined, '', '   ', 'abc', true, false, {}, 4]),
         ).toMatchObject({
             count: 9,
+            nullCount: 1,
             sum: '4',
             average: '4',
             minimum: '4',
@@ -3214,6 +3311,56 @@ describe('summarizeSelection', () => {
         });
         expect(summarizeSelection([null, undefined, 'text', true])).toEqual({
             count: 4,
+            nullCount: 1,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+    });
+
+    it('counts only actual null values', () => {
+        expect(summarizeSelection([null, '', 'NULL', 0])).toEqual({
+            count: 4,
+            nullCount: 1,
+            sum: '0',
+            average: '0',
+            minimum: '0',
+            maximum: '0',
+        });
+    });
+
+    it('excludes placeholder cells from the null count without changing other aggregates', () => {
+        expect(summarizeSelection([null, null, 4], undefined, new Set([0]))).toEqual({
+            count: 3,
+            nullCount: 1,
+            sum: '4',
+            average: '4',
+            minimum: '4',
+            maximum: '4',
+        });
+        expect(summarizeSelection([null, null], undefined, new Set([0, 1]))).toEqual({
+            count: 2,
+            nullCount: 0,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+    });
+
+    it('keeps the null count for text columns and all-null selections', () => {
+        expect(summarizeSelection(['abc', 'NULL', null], ['TEXT', 'TEXT', 'TEXT'])).toEqual({
+            count: 3,
+            nullCount: 1,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+        expect(summarizeSelection([null, null])).toEqual({
+            count: 2,
+            nullCount: 2,
             sum: null,
             average: null,
             minimum: null,
@@ -3280,6 +3427,7 @@ describe('summarizeSelection', () => {
     it('mixes BigInt, decimal, and exponent values without precision loss', () => {
         expect(summarizeSelection([9007199254740993n, 0.125, '1.25e2', '1e-2'])).toEqual({
             count: 4,
+            nullCount: 0,
             sum: '9007199254741118.135',
             average: '2251799813685279.53375',
             minimum: '0.01',
@@ -3290,6 +3438,7 @@ describe('summarizeSelection', () => {
     it('handles large negative integers and decimal scaling', () => {
         expect(summarizeSelection([-9007199254740993n, '-9007199254740994', 1.5])).toEqual({
             count: 3,
+            nullCount: 0,
             sum: '-18014398509481985.5',
             average: '-6004799503160661.833333333333',
             minimum: '-9007199254740994',

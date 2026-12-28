@@ -1,8 +1,17 @@
 import type {ExplainSnapshot, ExplainSnapshotContext} from '@tabularis/explain';
-import type {ExplainPlan} from '@tabularis/explain';
+import {normalizePlanTimings, type ExplainPlan} from '@tabularis/explain';
 
 const SNAPSHOTS_STORAGE_KEY = 'tabularis_explain_snapshots';
 export const MAX_EXPLAIN_SNAPSHOTS = 50;
+/**
+ * Bring a saved snapshot onto the current EXPLAIN timing convention, so an old
+ * baseline and a fresh plan are compared in the same unit.
+ */
+export function migrateExplainSnapshot(snapshot: ExplainSnapshot): ExplainSnapshot {
+    if (!snapshot?.plan?.root) return snapshot;
+    const plan = normalizePlanTimings(snapshot.plan);
+    return plan === snapshot.plan ? snapshot : {...snapshot, plan};
+}
 
 function getStorage(): Storage {
     if (typeof window === 'undefined' || !window.localStorage) {
@@ -21,7 +30,7 @@ export function loadExplainSnapshots(): ExplainSnapshot[] {
         if (!raw) return [];
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) return [];
-        return parsed;
+        return (parsed as ExplainSnapshot[]).map(migrateExplainSnapshot);
     } catch (e) {
         console.error('Failed to parse explain snapshots from storage:', e);
         return [];
@@ -41,10 +50,12 @@ export function persistExplainSnapshots(snapshots: ExplainSnapshot[]): void {
  * Create a new snapshot from a plan and save it.
  */
 export function saveExplainSnapshot(
-    plan: ExplainPlan,
+    rawPlan: ExplainPlan,
     name: string,
     context: ExplainSnapshotContext,
 ): ExplainSnapshot {
+    // A plan handed over by a window on an older build may still be unstamped.
+    const plan = normalizePlanTimings(rawPlan);
     const snapshots = loadExplainSnapshots();
 
     const snapshot: ExplainSnapshot = {

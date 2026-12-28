@@ -179,6 +179,7 @@ impl ForeignAppImporter for BeekeeperImporter {
                 ssl: build_ssl(row),
                 group_name,
                 warnings: Vec::new(),
+                unix_socket_path: None,
             };
             let index = envelope.connections.len();
             envelope.connections.push(conn);

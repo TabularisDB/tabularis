@@ -127,7 +127,7 @@ A small definition is enough; missing values use permanent host-owned bases:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/TabularisDB/tabularis/main/src/schemas/theme-definition-v1.json",
+  "$schema": "https://raw.githubusercontent.com/TabularisDB/tabularis/main/packages/web-ui/src/schemas/theme-definition-v1.json",
   "schemaVersion": 1,
   "mode": "dark",
   "attribution": "Your name; license and upstream credits",
@@ -143,7 +143,7 @@ A small definition is enough; missing values use permanent host-owned bases:
 
 Modes are `light`, `dark`, and `high-contrast`. Supported application leaves,
 local font-family lists, radii, registered editor color keys and SQL token rules
-are defined in `src/schemas/theme-definition-v1.json` in Tabularis. Unknown
+are defined in `packages/web-ui/src/schemas/theme-definition-v1.json` in Tabularis. Unknown
 fields fail validation. The optional `$schema` property enables completion in external authoring projects.
 The manifest hint points to Tabularium's existing kind-scoped schema; the theme
 hint points directly to the host's versioned definition on GitHub (raw JSON).

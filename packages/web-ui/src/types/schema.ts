@@ -58,4 +58,8 @@ export interface Index {
     is_primary: boolean;
     seq_in_index?: number;
     is_expression?: boolean;
+    /** The index has a WHERE clause (a partial index in PostgreSQL and SQLite). */
+    is_partial?: boolean;
+    /** Prefix length when the index covers only a leading column prefix (e.g. MySQL `UNIQUE (code(3))`). */
+    prefix_length?: number | null;
 }

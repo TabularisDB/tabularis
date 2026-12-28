@@ -5,7 +5,7 @@ import {RpcPort} from './rpc';
 export async function pluginFrameUrl(
     pluginId: string,
     modulePath: string,
-    mode: 'ui' | 'explain' = 'ui',
+    mode: 'ui' | 'explain' | 'decoration' = 'ui',
 ): Promise<string> {
     const query = new URLSearchParams({module: modulePath, mode});
     const base = getActivePlatformCapabilities().pluginFrameBaseUrl();

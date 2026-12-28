@@ -3,10 +3,16 @@
  * Extracted for testability and reusability
  */
 
-import type {SshConnection, SshConnectionInput, TypedCommandCaller} from '@/api/contract';
+import type {
+    DockerContainerInfo,
+    SshConnection,
+    SshConnectionInput,
+    SshTestRequest,
+    TypedCommandCaller,
+} from '@/api/contract';
 import {TauriTransport} from '@/api/transports/tauriTransport';
 
-export type {SshConnection, SshConnectionInput} from '@/api/contract';
+export type {DockerContainerInfo, SshConnection, SshConnectionInput} from '@/api/contract';
 
 const legacyTauriClient = new TauriTransport();
 
@@ -43,6 +49,10 @@ function normalizeSshParams(ssh: Partial<SshConnection>): Partial<SshConnection>
 
     if (ssh.key_passphrase !== undefined && !ssh.key_passphrase?.trim()) {
         result.key_passphrase = undefined;
+    }
+
+    if (ssh.jump_host_id !== undefined && !ssh.jump_host_id?.trim()) {
+        result.jump_host_id = undefined;
     }
 
     return result;
@@ -110,6 +120,118 @@ export async function testSshConnection(
         },
         {deadlineMs: 180_000},
     );
+}
+
+/** The test request for a saved SSH profile; the backend restores its secrets by id. */
+export function sshProfileRequest(ssh: SshConnection): SshTestRequest {
+    return {...normalizeSshParams(ssh), connection_id: ssh.id};
+}
+
+/** Running containers on the SSH host, or on this machine without `ssh`. */
+export async function listDockerContainers(
+    ssh: Partial<SshConnection> | null,
+    options: {dbConnectionId?: string} = {},
+    client?: TypedCommandCaller,
+): Promise<DockerContainerInfo[]> {
+    return await commandClient(client).call(
+        'list_docker_containers',
+        ssh
+            ? {
+                  ssh: {
+                      ...normalizeSshParams(ssh),
+                      connection_id: ssh.id,
+                      db_connection_id: options.dbConnectionId,
+                  },
+              }
+            : {},
+        {deadlineMs: 180_000},
+    );
+}
+
+export const MAX_SSH_JUMP_HOPS = 5;
+
+function countOutgoingJumpHops(
+    startId: string,
+    byId: Map<string, SshConnection>,
+    blockedId: string | null,
+): number | null {
+    const visited = new Set<string>();
+    if (blockedId) visited.add(blockedId);
+    let hops = 0;
+    let currentId: string | undefined = startId;
+    while (currentId) {
+        if (visited.has(currentId)) return null;
+        visited.add(currentId);
+        const next = byId.get(currentId);
+        if (!next) return null;
+        hops += 1;
+        if (hops > MAX_SSH_JUMP_HOPS) return null;
+        currentId = next.jump_host_id?.trim() || undefined;
+    }
+    return hops;
+}
+
+function maxUpstreamDependentsDepth(targetId: string, connections: SshConnection[]): number {
+    let maxDepth = 0;
+    const queue: Array<{id: string; depth: number}> = [{id: targetId, depth: 0}];
+    const visited = new Set<string>([targetId]);
+    while (queue.length > 0) {
+        const current = queue.shift()!;
+        if (current.depth > maxDepth) maxDepth = current.depth;
+        for (const conn of connections) {
+            if (conn.jump_host_id?.trim() === current.id && !visited.has(conn.id)) {
+                visited.add(conn.id);
+                queue.push({id: conn.id, depth: current.depth + 1});
+            }
+        }
+    }
+    return maxDepth;
+}
+
+/**
+ * Returns SSH profiles that can safely serve as jump host for `editingId`
+ * without introducing a cycle or exceeding MAX_SSH_JUMP_HOPS (including any
+ * profiles that already jump through `editingId`).
+ */
+export function getAvailableJumpHosts(
+    connections: SshConnection[],
+    editingId: string | null,
+): SshConnection[] {
+    const byId = new Map(connections.map((c) => [c.id, c]));
+    const upstreamDepth = editingId ? maxUpstreamDependentsDepth(editingId, connections) : 0;
+    return connections.filter((candidate) => {
+        if (editingId && candidate.id === editingId) return false;
+        const outgoingHops = countOutgoingJumpHops(candidate.id, byId, editingId);
+        if (outgoingHops === null) return false;
+        return outgoingHops + upstreamDepth <= MAX_SSH_JUMP_HOPS;
+    });
+}
+
+/**
+ * Formats a profile's jump-host chain outermost-first (e.g. "Outer -> Inner"),
+ * or returns null if the profile connects directly.
+ */
+export function formatJumpChainLabel(
+    conn: SshConnection,
+    connections: SshConnection[],
+): string | null {
+    const firstId = conn.jump_host_id?.trim();
+    if (!firstId) return null;
+    const byId = new Map(connections.map((c) => [c.id, c]));
+    const visited = new Set<string>([conn.id]);
+    const names: string[] = [];
+    let currentId: string | undefined = firstId;
+    while (currentId && names.length < MAX_SSH_JUMP_HOPS) {
+        if (visited.has(currentId)) break;
+        visited.add(currentId);
+        const hop = byId.get(currentId);
+        if (!hop) break;
+        names.push(hop.name);
+        currentId = hop.jump_host_id?.trim() || undefined;
+    }
+    if (names.length === 0) return null;
+    names.reverse();
+    return names.join(' \u2192 ');
 }
 
 /**

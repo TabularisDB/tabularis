@@ -109,6 +109,7 @@ fn parse_connection(node: Node) -> Option<ImportedConnection> {
         ssl: None,
         group_name: None,
         warnings: Vec::new(),
+        unix_socket_path: None,
     })
 }
 

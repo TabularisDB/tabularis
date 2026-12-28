@@ -268,9 +268,11 @@ async fn a_saved_read_only_connection_hears_the_plugin_in_the_editor_paths() {
     )
     .unwrap();
     let cancellation = crate::commands::QueryCancellationState::default();
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
     let query = |text: &str| {
         queries::execute_query(
             &runtime,
+            &state,
             &cancellation,
             QueryRequestScope::DESKTOP,
             QueryResponsePolicy::Unbounded,
@@ -280,12 +282,14 @@ async fn a_saved_read_only_connection_hears_the_plugin_in_the_editor_paths() {
             None,
             None,
             None,
+            false,
             None,
         )
     };
     let batch = |texts: &[&str]| {
         queries::execute_query_batch(
             &runtime,
+            &state,
             &cancellation,
             QueryRequestScope::DESKTOP,
             QueryResponsePolicy::Unbounded,
@@ -295,6 +299,7 @@ async fn a_saved_read_only_connection_hears_the_plugin_in_the_editor_paths() {
             None,
             None,
             None,
+            false,
             None,
             None,
         )

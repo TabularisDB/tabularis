@@ -211,6 +211,7 @@ pub async fn download_and_install_into(
         fs::remove_dir_all(&tmp_dir)
             .map_err(|e| format!("Failed to clean temp directory: {}", e))?;
     }
+    remove_retired_copies(kind_dir, plugin_id);
 
     // Download ZIP to memory
     log::info!("Downloading plugin '{}' from: {}", plugin_id, download_url);
@@ -444,15 +445,9 @@ pub async fn download_and_install_into(
         crate::drivers::registry::unregister_driver(plugin_id).await;
         crate::drivers::registry::unregister_manifest(plugin_id).await;
         sleep(Duration::from_millis(500)).await;
-        if final_dir.exists() {
-            fs::remove_dir_all(&final_dir)
-                .map_err(|e| format!("Failed to remove existing plugin: {}", e))?;
-        }
     }
 
-    // Rename temp to final
-    fs::rename(&tmp_dir, &final_dir)
-        .map_err(|e| format!("Failed to finalize plugin installation: {}", e))?;
+    replace_plugin_dir(&tmp_dir, &final_dir, plugin_id)?;
 
     // Retire flat/renamed copies only after the kind-scoped install succeeds.
     for path in previous.into_iter().filter(|path| path != &final_dir) {
@@ -466,6 +461,76 @@ pub async fn download_and_install_into(
     }
     log::info!("Plugin '{}' installed successfully", plugin_id);
     Ok(())
+}
+
+/// Moves `new_dir` into `final_dir`. The installed copy is renamed aside rather
+/// than deleted in place: another process (such as an MCP server) may still run
+/// its executable, and Windows refuses to delete that file but allows renaming
+/// its folder. A partial delete would leave the plugin without a manifest.
+pub(crate) fn replace_plugin_dir(
+    new_dir: &Path,
+    final_dir: &Path,
+    plugin_id: &str,
+) -> Result<(), String> {
+    let retired = if final_dir.exists() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let retired = final_dir.with_file_name(format!(".old-{}-{}", plugin_id, stamp));
+        if let Err(e) = fs::rename(final_dir, &retired) {
+            fs::remove_dir_all(new_dir).ok();
+            return Err(format!(
+                "Failed to replace plugin '{}': {}. Stop any program using it, such as a running MCP server, and try again.",
+                plugin_id, e
+            ));
+        }
+        Some(retired)
+    } else {
+        None
+    };
+
+    if let Err(e) = fs::rename(new_dir, final_dir) {
+        if let Some(retired) = &retired {
+            if let Err(restore) = fs::rename(retired, final_dir) {
+                log::error!(
+                    "Could not restore plugin '{}' from {:?}: {}",
+                    plugin_id,
+                    retired,
+                    restore
+                );
+            }
+        }
+        fs::remove_dir_all(new_dir).ok();
+        return Err(format!("Failed to finalize plugin installation: {}", e));
+    }
+
+    if let Some(retired) = retired {
+        if let Err(e) = fs::remove_dir_all(&retired) {
+            log::warn!(
+                "Plugin '{}' updated; the old copy {:?} is still in use and will be removed on the next install: {}",
+                plugin_id,
+                retired,
+                e
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Best-effort removal of old copies an earlier update could not delete.
+pub(crate) fn remove_retired_copies(kind_dir: &Path, plugin_id: &str) {
+    let prefix = format!(".old-{}-", plugin_id);
+    let Ok(entries) = fs::read_dir(kind_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let stamp = name.strip_prefix(&prefix).unwrap_or_default();
+        if !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()) {
+            fs::remove_dir_all(entry.path()).ok();
+        }
+    }
 }
 
 pub fn uninstall(plugin_id: &str) -> Result<(), String> {

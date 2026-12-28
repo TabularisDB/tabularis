@@ -1,11 +1,11 @@
 #[cfg(test)]
 mod tests {
     use crate::ai_activity::{
-        append_event_in, classify_query_kind, classify_query_kind_for_dialect, clear_in,
-        compute_or_rotate_session_id_in, load_session_state_in, read_events_in,
-        read_session_events_in, read_sessions_in, rotate_if_needed_in, save_session_state_in,
-        set_client_hint_in, strip_strings_and_comments, to_local_rfc3339, AiActivityEvent,
-        EventFilter, SessionState,
+        append_and_rotate_in, append_event_in, classify_query_kind,
+        classify_query_kind_for_dialect, clear_in, compute_or_rotate_session_id_in,
+        load_session_state_in, read_events_in, read_session_events_in, read_sessions_in,
+        rotate_if_needed_in, save_session_state_in, set_client_hint_in, strip_strings_and_comments,
+        to_local_rfc3339, AiActivityEvent, EventFilter, SessionState,
     };
     use crate::drivers::driver_trait::SqlDialect;
     use std::path::Path;
@@ -28,6 +28,10 @@ mod tests {
             error: None,
             client_hint: Some("claude-desktop".to_string()),
             approval_id: None,
+            preview_sql: None,
+            preview_stale: None,
+            undo: None,
+            undo_of: None,
         }
     }
 
@@ -47,6 +51,27 @@ mod tests {
         let read = read_events_in(tmp.path(), &EventFilter::default()).unwrap();
         assert_eq!(read.len(), 1);
         assert_eq!(read[0], ev);
+    }
+
+    #[test]
+    fn the_preview_fields_are_optional_in_the_log() {
+        let without = make_event("a", "s", "run_query", "2026-04-24T10:00:00Z");
+        let line = serde_json::to_string(&without).unwrap();
+        // An entry without a preview looks like one from an older build.
+        assert!(!line.contains("preview"), "{line}");
+        assert_eq!(
+            serde_json::from_str::<AiActivityEvent>(&line).unwrap(),
+            without
+        );
+
+        let with = AiActivityEvent {
+            preview_sql: Some("SELECT 1".to_string()),
+            preview_stale: Some(true),
+            ..without
+        };
+        let line = serde_json::to_string(&with).unwrap();
+        assert!(line.contains("\"previewSql\":\"SELECT 1\""), "{line}");
+        assert!(line.contains("\"previewStale\":true"), "{line}");
     }
 
     #[test]
@@ -226,11 +251,15 @@ mod tests {
             tmp.path(),
             make_event("3", "s2", "run_query", "2026-04-24T11:00:00Z"),
         );
+        append(
+            tmp.path(),
+            make_event("4", "s1", "start_query", "2026-04-24T10:04:00Z"),
+        );
         let sessions = read_sessions_in(tmp.path()).unwrap();
         assert_eq!(sessions.len(), 2);
         let s1 = sessions.iter().find(|s| s.session_id == "s1").unwrap();
-        assert_eq!(s1.event_count, 2);
-        assert_eq!(s1.run_query_count, 1);
+        assert_eq!(s1.event_count, 3);
+        assert_eq!(s1.run_query_count, 2, "background queries count too");
         assert_eq!(s1.started_at, "2026-04-24T10:00:00Z");
         assert_eq!(s1.ended_at, "2026-04-24T10:05:00Z");
     }
@@ -666,6 +695,76 @@ mod tests {
             classify_query_kind("EXPLAIN (ANALYZE DELETE FROM t"),
             "unknown"
         );
+    }
+
+    /// PostgreSQL accepts the British spelling `ANALYSE` as the same
+    /// executing option, in both the bare and the parenthesized form.
+    #[test]
+    fn classify_explain_analyse_spelling_is_gated_like_analyze() {
+        assert_eq!(
+            classify_query_kind("EXPLAIN ANALYSE DELETE FROM t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("explain analyse delete from t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN ANALYSE VERBOSE UPDATE t SET x = 1"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN (ANALYSE) DELETE FROM t"),
+            "write"
+        );
+        assert_eq!(
+            classify_query_kind("EXPLAIN (ANALYSE TRUE, BUFFERS) INSERT INTO t VALUES (1)"),
+            "write"
+        );
+        assert_eq!(classify_query_kind("EXPLAIN ANALYSE DROP TABLE t"), "ddl");
+        assert_ne!(
+            classify_query_kind("EXPLAIN ANALYSE SELECT pg_terminate_backend(1)"),
+            "select"
+        );
+        assert_ne!(
+            classify_query_kind("EXPLAIN (ANALYSE) SELECT lo_export(1, '/tmp/x')"),
+            "select"
+        );
+        assert_eq!(classify_query_kind("EXPLAIN ANALYSE SELECT 1"), "select");
+    }
+
+    /// Plan-only options and values that the classifier knows stay reads.
+    #[test]
+    fn classify_explain_known_plan_only_options_stay_select() {
+        for sql in [
+            "EXPLAIN (VERBOSE, COSTS OFF, BUFFERS ON, SETTINGS, WAL FALSE) SELECT 1",
+            "EXPLAIN (FORMAT YAML, SUMMARY TRUE, TIMING 0, MEMORY, SERIALIZE TEXT) SELECT 1",
+            "EXPLAIN (GENERIC_PLAN) SELECT * FROM t WHERE id = $1",
+            "EXPLAIN FORMAT=JSON SELECT 1",
+            "EXPLAIN FORMAT = TREE SELECT 1",
+            "EXPLAIN FORMAT=TRADITIONAL DELETE FROM t",
+            "EXPLAIN EXTENDED SELECT 1",
+            "EXPLAIN PARTITIONS SELECT 1",
+            "EXPLAIN FOR CONNECTION 42",
+            "EXPLAIN QUERY PLAN SELECT 1",
+        ] {
+            assert_eq!(classify_query_kind(sql), "select", "{sql}");
+        }
+    }
+
+    /// An option the classifier does not recognise fails closed instead of
+    /// passing as a plan-only read.
+    #[test]
+    fn classify_explain_unknown_option_fails_closed() {
+        for sql in [
+            "EXPLAIN (ANALYS) DELETE FROM t",
+            "EXPLAIN (EXECUTE_IT) DELETE FROM t",
+            "EXPLAIN ANALYZ DELETE FROM t",
+            "EXPLAIN EXECUTE stmt(1)",
+            "EXPLAIN some_table",
+        ] {
+            assert_eq!(classify_query_kind(sql), "unknown", "{sql}");
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1283,5 +1382,97 @@ mod tests {
         let events = read_events_in(tmp.path(), &EventFilter::default()).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].database, None);
+    }
+
+    // -----------------------------------------------------------------------
+    // Undo
+    // -----------------------------------------------------------------------
+
+    fn undoable(id: &str) -> AiActivityEvent {
+        AiActivityEvent {
+            undo: Some(crate::ai_undo::UndoInfo::available()),
+            ..make_event(id, "s1", "run_query", "2026-04-24T10:00:00Z")
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_archive_keeps_the_undo_of_a_new_entry() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new().unwrap();
+        let archive = tmp.path().join("ai_activity.1.jsonl");
+        std::fs::write(&archive, "").unwrap();
+        std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let id = crate::ai_activity::new_uuid();
+        let recovery = crate::ai_undo::tests::recovery();
+        crate::ai_undo::save_in(tmp.path(), &id, &recovery).unwrap();
+        append_and_rotate_in(tmp.path(), &undoable(&id), 1).unwrap();
+        assert_eq!(crate::ai_undo::blocked_in(tmp.path(), &id), None);
+        assert!(tmp.path().join("ai_activity.2.jsonl").exists());
+    }
+
+    #[test]
+    fn the_undo_fields_are_optional_in_the_log() {
+        let without = make_event("a", "s", "run_query", "2026-04-24T10:00:00Z");
+        let line = serde_json::to_string(&without).unwrap();
+        assert!(!line.contains("undo"), "{line}");
+
+        // A reason this build does not know keeps the entry readable.
+        let mut json = serde_json::to_value(&without).unwrap();
+        json["undo"] = serde_json::json!({"available": false, "reason": "fromTheFuture"});
+        json["undoOf"] = serde_json::json!("b");
+        let event: AiActivityEvent = serde_json::from_value(json).unwrap();
+        assert_eq!(event.undo.unwrap().reason.as_deref(), Some("fromTheFuture"));
+        assert_eq!(event.undo_of.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn saved_rows_leave_with_the_entry_that_rotation_drops() {
+        use crate::ai_undo::{blocked_in, save_in, tests::recovery, NoUndo};
+        let tmp = TempDir::new().unwrap();
+        let id = crate::ai_activity::new_uuid();
+        save_in(tmp.path(), &id, &recovery()).unwrap();
+        append_and_rotate_in(tmp.path(), &undoable(&id), 1).unwrap();
+        for i in 0..4 {
+            let other = make_event(&format!("e{i}"), "s1", "run_query", "2026-04-24T10:00:00Z");
+            append_and_rotate_in(tmp.path(), &other, 1).unwrap();
+        }
+        assert_eq!(blocked_in(tmp.path(), &id), None);
+        let last = make_event("last", "s1", "run_query", "2026-04-24T10:00:00Z");
+        append_and_rotate_in(tmp.path(), &last, 1).unwrap();
+        assert_eq!(blocked_in(tmp.path(), &id), Some(NoUndo::Expired));
+    }
+
+    #[test]
+    fn clearing_the_log_removes_the_saved_rows() {
+        let tmp = TempDir::new().unwrap();
+        let id = crate::ai_activity::new_uuid();
+        crate::ai_undo::save_in(tmp.path(), &id, &crate::ai_undo::tests::recovery()).unwrap();
+        append(tmp.path(), undoable(&id));
+        clear_in(tmp.path()).unwrap();
+        assert!(!tmp.path().join(crate::ai_undo::UNDO_DIR).exists());
+        assert!(read_events_in(tmp.path(), &EventFilter::default())
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn an_entry_shows_the_state_of_its_saved_rows() {
+        use crate::ai_undo::{claim_in, finish_in, refresh_in, save_in, tests::recovery};
+        let tmp = TempDir::new().unwrap();
+        let id = crate::ai_activity::new_uuid();
+        let state = || {
+            let mut events = vec![undoable(&id)];
+            refresh_in(tmp.path(), &mut events);
+            let undo = events.remove(0).undo.unwrap();
+            (undo.available, undo.reason)
+        };
+        assert_eq!(state(), (false, Some("expired".to_string())));
+        save_in(tmp.path(), &id, &recovery()).unwrap();
+        assert_eq!(state(), (true, None));
+        claim_in(tmp.path(), &id).unwrap();
+        assert_eq!(state(), (false, Some("undoInterrupted".to_string())));
+        finish_in(tmp.path(), &id).unwrap();
+        assert_eq!(state(), (false, Some("undone".to_string())));
     }
 }

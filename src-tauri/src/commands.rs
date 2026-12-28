@@ -25,6 +25,7 @@ const DEFAULT_MYSQL_PORT: u16 = 3306;
 /// Used by `QueryCancellationState`, `ExportCancellationState`, and
 /// `DumpCancellationState`.
 pub(crate) type AbortHandleMap = HashMap<String, Vec<Arc<AbortHandle>>>;
+pub(crate) type ScopedSignalMap = HashMap<String, Vec<Arc<TransactionalCancelSignal>>>;
 
 /// Tracks abort handles for in-flight queries keyed by connection id. A
 /// slot can hold multiple handles when the UI fires several queries (or
@@ -32,12 +33,80 @@ pub(crate) type AbortHandleMap = HashMap<String, Vec<Arc<AbortHandle>>>;
 /// — `cancel_query` must abort all of them, not just the most recent.
 pub struct QueryCancellationState {
     pub handles: Arc<Mutex<AbortHandleMap>>,
+    pub scoped_signals: Arc<Mutex<ScopedSignalMap>>,
 }
 
 impl Default for QueryCancellationState {
     fn default() -> Self {
         Self {
             handles: Arc::new(Mutex::new(HashMap::new())),
+            scoped_signals: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+}
+
+/// Cooperative cancellation signal for operations that have to do something
+/// before they end: transactional ones execute an explicit `ROLLBACK` before
+/// releasing or detaching the connection, and background queries wait until
+/// the statement has stopped.
+#[derive(Default)]
+pub struct TransactionalCancelSignal {
+    cancelled: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl TransactionalCancelSignal {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub async fn notified(&self) {
+        loop {
+            let fut = self.notify.notified();
+            tokio::pin!(fut);
+            fut.as_mut().enable();
+            if self.is_cancelled() {
+                return;
+            }
+            fut.await;
+            if self.is_cancelled() {
+                return;
+            }
+        }
+    }
+}
+
+pub(crate) fn register_scoped_signal(
+    signals: &Mutex<ScopedSignalMap>,
+    key: String,
+    signal: Arc<TransactionalCancelSignal>,
+) {
+    let mut guard = signals.lock().unwrap_or_else(|error| error.into_inner());
+    let entry = guard.entry(key).or_default();
+    entry.retain(|s| !s.is_cancelled());
+    entry.push(signal);
+}
+
+pub(crate) fn unregister_scoped_signal(
+    signals: &Mutex<ScopedSignalMap>,
+    key: &str,
+    signal: &Arc<TransactionalCancelSignal>,
+) {
+    let mut guard = signals.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(entry) = guard.get_mut(key) {
+        entry.retain(|s| !Arc::ptr_eq(s, signal));
+        if entry.is_empty() {
+            guard.remove(key);
         }
     }
 }
@@ -110,6 +179,9 @@ pub(crate) fn params_for_pool_close(
     for_close.k8s_enabled = Some(false);
     for_close.ssh_enabled = Some(false);
     for_close.ssm_enabled = Some(false);
+    // A container target would otherwise start a local Docker relay.
+    for_close.docker_container = None;
+    for_close.docker_compose_service = None;
     resolve_connection_params_with_id(&for_close, connection_id)
 }
 
@@ -248,10 +320,14 @@ mod tests {
             ssh_host: Some("bastion".to_string()),
             ssh_port: Some(22),
             ssh_user: Some("user".to_string()),
+            docker_container: Some("db".to_string()),
+            docker_compose_service: Some("db".to_string()),
             ..base_params()
         };
 
         let resolved = params_for_pool_close(&params, "conn-1").expect("resolve");
+        assert_eq!(resolved.docker_container, None);
+        assert_eq!(resolved.docker_compose_service, None);
         assert_eq!(resolved.k8s_enabled, Some(false));
         assert_eq!(resolved.ssh_enabled, Some(false));
         assert_eq!(resolved.ssm_enabled, Some(false));
@@ -339,6 +415,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }
     }
 
@@ -374,6 +451,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         };
 
         // Simulate the pattern used in update_connection after the fix.
@@ -391,6 +469,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         };
 
         let app = updated
@@ -507,6 +586,7 @@ mod tests {
             save_in_keychain: bool,
         ) -> SshConnection {
             SshConnection {
+                managed_by: None,
                 id: id.to_string(),
                 name: "Test".to_string(),
                 host: "localhost".to_string(),
@@ -518,6 +598,7 @@ mod tests {
                 key_passphrase: None,
                 allow_passphrase_prompt: None,
                 save_in_keychain: Some(save_in_keychain),
+                jump_host_id: None,
             }
         }
 
@@ -1321,6 +1402,7 @@ mod tests {
             environment: None,
             plugin_secret_keys: Vec::new(),
             managed: false,
+            managed_by: None,
         }
     }
 
@@ -1559,7 +1641,17 @@ pub(crate) async fn read_in_open_transaction(
         "RELEASE SAVEPOINT tabularis_read".to_string(),
     ];
     let (results, _) = drv
-        .execute_batch_in_session(params, &batch, limit, page, schema, Some(session_id), None)
+        .execute_batch_in_session(
+            params,
+            &batch,
+            limit,
+            page,
+            schema,
+            Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                session_id,
+            )),
+            None,
+        )
         .await?;
     // With no transaction open (a stale badge) only the savepoint lines fail; the read still runs.
     match results.into_iter().nth(1) {
@@ -1592,7 +1684,17 @@ pub(crate) async fn write_in_open_transaction(
         "RELEASE SAVEPOINT tabularis_write".to_string(),
     ];
     let (results, _) = drv
-        .execute_batch_in_session(params, &batch, limit, page, schema, Some(session_id), None)
+        .execute_batch_in_session(
+            params,
+            &batch,
+            limit,
+            page,
+            schema,
+            Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                session_id,
+            )),
+            None,
+        )
         .await?;
     match results.into_iter().nth(1) {
         Some(BatchStatementResult {
@@ -1606,7 +1708,17 @@ pub(crate) async fn write_in_open_transaction(
                 "RELEASE SAVEPOINT tabularis_write".to_string(),
             ];
             let _ = drv
-                .execute_batch_in_session(params, &undo, None, 1, schema, Some(session_id), None)
+                .execute_batch_in_session(
+                    params,
+                    &undo,
+                    None,
+                    1,
+                    schema,
+                    Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                        session_id,
+                    )),
+                    None,
+                )
                 .await;
             Err(e)
         }

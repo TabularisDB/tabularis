@@ -1,5 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {inspectCellDependencies} from '@/utils/notebookDependencies';
+import {
+    findCellsWithOutdatedInputs,
+    findCellsWithPartialInputs,
+    inspectCellDependencies,
+} from '@/utils/notebookDependencies';
 import {reorderCells} from '@/utils/notebookDnd';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 
@@ -184,5 +188,155 @@ describe('inspectCellDependencies', () => {
             sql('d', 'SELECT * FROM {{cell_2}}, {{cell_3}}'),
         ];
         expect(inspectCellDependencies(cells, 'd')!.cycle).toBeNull();
+    });
+    describe('named references', () => {
+        const cells = [
+            sql('sales', 'SELECT * FROM orders', {alias: 'sales', name: 'Sales'}),
+            sql('summary', 'SELECT * FROM {{sales}} JOIN {{sales}} USING (id) -- {{nope}}'),
+            sql('chart', "SELECT '{{sales}}', * FROM {{summary_x}}"),
+        ];
+
+        it('resolves an alias to its cell in uses and used-by', () => {
+            const summary = inspectCellDependencies(cells, 'summary', [], 'sqlite')!;
+            expect(summary.uses).toEqual([
+                {
+                    kind: 'cell',
+                    target: {cellId: 'sales', cellIndex: 0, name: 'Sales'},
+                    disabled: false,
+                    occurrences: 2,
+                },
+            ]);
+            // The quoted '{{sales}}' in the chart is text, not a use.
+            expect(inspectCellDependencies(cells, 'sales', [], 'sqlite')!.usedBy).toEqual([
+                {cellId: 'summary', cellIndex: 1},
+            ]);
+        });
+
+        it('reports an alias no single cell has, without a position', () => {
+            expect(inspectCellDependencies(cells, 'chart', [], 'sqlite')!.uses).toEqual([
+                {kind: 'unknownAlias', reference: '{{summary_x}}', occurrences: 1},
+            ]);
+            const shared = [
+                sql('a', 'SELECT 1', {alias: 'dup'}),
+                sql('b', 'SELECT 2', {alias: 'dup'}),
+                sql('c', 'SELECT * FROM {{dup}}'),
+            ];
+            expect(inspectCellDependencies(shared, 'c')!.uses).toEqual([
+                {kind: 'unknownAlias', reference: '{{dup}}', occurrences: 1},
+            ]);
+        });
+
+        it('follows the aliased cell when it moves, and finds cycles through aliases', () => {
+            const moved = reorderCells(cells, 0, 2);
+            expect(inspectCellDependencies(moved, 'summary', [], 'sqlite')!.uses).toMatchObject([
+                {kind: 'cell', target: {cellId: 'sales', cellIndex: 2}},
+            ]);
+            const loop = [
+                sql('a', 'SELECT * FROM {{b}}', {alias: 'a'}),
+                sql('b', 'SELECT * FROM {{a}}', {alias: 'b'}),
+            ];
+            expect(inspectCellDependencies(loop, 'a')!.cycle?.map((c) => c.cellId)).toEqual([
+                'a',
+                'b',
+                'a',
+            ]);
+        });
+    });
+});
+
+describe('findCellsWithPartialInputs', () => {
+    const partial = new Set(['base']);
+    const find = (cells: NotebookCell[]) =>
+        findCellsWithPartialInputs(
+            cells,
+            cells.map((c) => c.id),
+            (c) => partial.has(c.id),
+        );
+
+    it('finds cells built from a partial result through any number of references', () => {
+        const cells = [
+            sql('base', 'SELECT * FROM big'),
+            sql('middle', 'SELECT * FROM {{cell_1}}'),
+            sql('check', 'SELECT * FROM {{cell_2}}'),
+            sql('other', 'SELECT 1'),
+        ];
+        // The partial cell itself is judged on its own rows.
+        expect(find(cells)).toEqual(new Set(['middle', 'check']));
+    });
+
+    it('stops at reference cycles', () => {
+        const cells = [sql('a', 'SELECT * FROM {{cell_2}}'), sql('b', 'SELECT * FROM {{cell_1}}')];
+        expect(find(cells)).toEqual(new Set());
+    });
+
+    it('follows a reference that a parameter fills in', () => {
+        const cells = [sql('base', 'SELECT * FROM big'), sql('check', 'SELECT * FROM @source')];
+        expect(find(cells)).toEqual(new Set());
+        const found = findCellsWithPartialInputs(
+            cells,
+            ['check'],
+            (c) => partial.has(c.id),
+            undefined,
+            (text) => text.replace('@source', '{{cell_1}}'),
+        );
+        expect(found).toEqual(new Set(['check']));
+    });
+});
+
+describe('findCellsWithOutdatedInputs', () => {
+    const ran = (at: number, content: string) => ({
+        result: {columns: ['n'], rows: [[1]], affected_rows: 0},
+        history: [{query: content, result: null, executionTime: 1, timestamp: at}],
+    });
+    const cell = (id: string, content: string, at: number, extra: Partial<NotebookCell> = {}) =>
+        sql(id, content, {...ran(at, content), ...extra});
+    const ownOutdated = (c: NotebookCell) => c.history?.[0]?.query !== c.content;
+    const find = (cells: NotebookCell[], ids = cells.map((c) => c.id)) =>
+        findCellsWithOutdatedInputs(cells, ids, ownOutdated);
+
+    it('finds a cell whose referenced cell ran again after it', () => {
+        const cells = [
+            cell('source', 'SELECT 1', 30),
+            cell('check', 'SELECT * FROM {{cell_1}}', 20),
+            cell('other', 'SELECT 2', 10),
+        ];
+        expect(find(cells)).toEqual(new Set(['check']));
+        cells[0] = cell('source', 'SELECT 1', 5);
+        expect(find(cells)).toEqual(new Set());
+    });
+
+    it('finds a cell whose input is outdated through any number of references', () => {
+        const cells = [
+            cell('base', 'SELECT 1', 1),
+            cell('middle', 'SELECT * FROM {{cell_1}}', 2),
+            cell('check', 'SELECT * FROM {{cell_2}}', 3),
+        ];
+        expect(find(cells)).toEqual(new Set());
+        cells[0] = {...cells[0], content: 'SELECT 2'};
+        expect(find(cells)).toEqual(new Set(['middle', 'check']));
+        expect(find(cells, ['check'])).toEqual(new Set(['check']));
+    });
+
+    it('ignores cells that never ran and stops at reference cycles', () => {
+        const cells = [
+            cell('a', 'SELECT * FROM {{cell_2}}', 1),
+            cell('b', 'SELECT * FROM {{cell_1}}', 2),
+            sql('fresh', 'SELECT * FROM {{cell_1}}'),
+        ];
+        // Returns instead of looping; a cell that never ran has no output to judge.
+        expect(find(cells).has('fresh')).toBe(false);
+    });
+
+    it('follows a reference that a parameter fills in', () => {
+        const cells = [cell('source', 'SELECT 1', 30), cell('check', 'SELECT * FROM @source', 20)];
+        expect(find(cells)).toEqual(new Set());
+        const found = findCellsWithOutdatedInputs(
+            cells,
+            ['check'],
+            () => false,
+            undefined,
+            (text) => text.replace('@source', '{{cell_1}}'),
+        );
+        expect(found).toEqual(new Set(['check']));
     });
 });

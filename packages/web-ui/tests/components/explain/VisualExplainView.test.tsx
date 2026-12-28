@@ -7,6 +7,7 @@ import {writeText} from '@tauri-apps/plugin-clipboard-manager';
 import {VisualExplainView} from '@/components/explain/VisualExplainView';
 import {AlertContext} from '@/contexts/AlertContext';
 import type {AlertContextType} from '@/contexts/AlertContext';
+import {Modal} from '@/components/ui/Modal';
 import {ToastContext} from '@/contexts/ToastContext';
 import type {ToastContextType} from '@/contexts/ToastContext';
 
@@ -518,5 +519,38 @@ describe('VisualExplainView node details copy', () => {
         });
         expect(screen.queryByText('editor.visualExplain.copied')).not.toBeInTheDocument();
         expect(console.error).toHaveBeenCalled();
+    });
+});
+
+describe('VisualExplainView plan search inside a modal', () => {
+    it('clears the search on Escape and only then lets the modal close', () => {
+        const onClose = vi.fn();
+        render(
+            <AlertContext.Provider value={{showAlert}}>
+                <ToastContext.Provider value={{showToast}}>
+                    <Modal isOpen onClose={onClose}>
+                        <VisualExplainView
+                            plan={createTestPlan()}
+                            isLoading={false}
+                            error={null}
+                            viewMode="graph"
+                            onViewModeChange={vi.fn()}
+                            selectedNodeId={null}
+                            onSelectNode={vi.fn()}
+                            aiEnabled={false}
+                        />
+                    </Modal>
+                </ToastContext.Provider>
+            </AlertContext.Provider>,
+        );
+        const box = screen.getByRole('textbox', {name: 'editor.visualExplain.search.label'});
+
+        fireEvent.change(box, {target: {value: 'users'}});
+        fireEvent.keyDown(box, {key: 'Escape'});
+        expect(box).toHaveValue('');
+        expect(onClose).not.toHaveBeenCalled();
+
+        fireEvent.keyDown(box, {key: 'Escape'});
+        expect(onClose).toHaveBeenCalledTimes(1);
     });
 });

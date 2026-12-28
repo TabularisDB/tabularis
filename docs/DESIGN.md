@@ -140,6 +140,15 @@ Every built-in theme meets WCAG 2.2 AA on the token pairs the UI paints, listed 
 - 4.5:1 for accent fills used as status text (`text-accent-error`, `text-accent-success`,
   ...) and for every `semantic.*` data color on `bg.base` and `bg.elevated`.
 - 3:1 for `border.focus` on `bg.base`, `bg.elevated` and `bg.input`.
+- 4.5:1 for `text.primary` and `text.secondary` on a 10% accent tint (`bg-accent-*/10`) over
+  `bg.base` and `bg.elevated`, and 3:1 for the accent itself (icons) on that tint. Text on a
+  status tint stays neutral: color the icon or border, not the text, use `text.secondary`
+  rather than `text.muted`, and show hover with a stronger border, not a stronger tint. The
+  audit composites these as `tint:accent.<tone>/10@<surface>` tokens. Rows that carry status
+  icons hover with `surface.hover` at 40% (`hover:bg-surface-hover/40`), checked for text and
+  for those icons. Tokens nest, so a chip on such a row is checked as its own tint over the
+  row (`tint:accent.error/10@tint:surface.hover/40@bg.base`): Visual Explain's diagnostic
+  chips are audited on bare, hovered and selected (`bg-accent-info/10`) rows.
 - `text.primary` reads stronger than `text.secondary`, which reads stronger than
   `text.muted`.
 

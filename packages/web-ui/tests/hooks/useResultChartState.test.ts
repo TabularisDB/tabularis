@@ -25,6 +25,23 @@ describe('useResultChartState', () => {
         expect(result.current.config).toBeNull();
     });
 
+    it('keeps the map columns per key with the view', () => {
+        const {result} = renderHook(() => ({
+            a: useResultChartState('tab-a'),
+            b: useResultChartState('tab-b'),
+        }));
+        expect(result.current.a.mapColumns).toBeNull();
+        act(() => {
+            result.current.a.setView('map');
+            result.current.a.setMapColumns({lat: 2, lon: 3});
+        });
+        expect(result.current.a.view).toBe('map');
+        expect(result.current.a.mapColumns).toEqual({lat: 2, lon: 3});
+        expect(result.current.b.mapColumns).toBeNull();
+        act(() => result.current.a.setView('grid'));
+        expect(result.current.a.mapColumns).toEqual({lat: 2, lon: 3});
+    });
+
     it('stores view and config per key', () => {
         const {result} = renderHook(() => ({
             a: useResultChartState('tab-a'),

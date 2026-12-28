@@ -315,19 +315,17 @@ export function statementLabel(query: string): string {
 
 /**
  * Extracts the table name from a SELECT query.
- * Handles quotes: `table`, "table", 'table', and unquoted table names.
+ * Handles quotes: `table`, "table", 'table', [table], and unquoted table names.
  * Schema-qualified names are accepted only when the qualifier matches
  * `expectedSchema`, preventing edits from targeting the active schema by mistake.
  * Returns null if no table is found or if it's not a SELECT query.
  * Returns null for aggregate queries (COUNT, SUM, etc.) since they don't return table rows.
  */
 export function extractTableName(sql: string, expectedSchema?: string | null): string | null {
-    // Remove comments and normalize whitespace
-    const cleaned = sql
-        .replace(/--[^\n]*/g, '') // Remove line comments
-        .replace(/\/\*[\s\S]*?\*\//g, '') // Remove block comments
-        .replace(/\s+/g, ' ') // Normalize whitespace
-        .trim();
+    const lookup = maskSqlForTableLookup(sql);
+    if (!lookup) return null;
+    const {blanked, masked, depths} = lookup;
+    const cleaned = masked.replace(/\s+/g, ' ').trim();
 
     // Check if it's a SELECT query
     if (!/^\s*SELECT\s+/i.test(cleaned)) {
@@ -359,23 +357,182 @@ export function extractTableName(sql: string, expectedSchema?: string | null): s
         return null;
     }
 
-    // Subquery in FROM clause (derived table)
-    if (/\bFROM\s*\(/i.test(cleaned)) {
-        return null;
+    // Only a FROM at the top level of the statement names the table; a FROM
+    // inside a function call such as EXTRACT(YEAR FROM x) does not.
+    const ident = '[\\p{L}\\p{M}\\p{N}_$]';
+    const fromRe = new RegExp(`(?<!${ident})FROM(?!${ident})`, 'giu');
+    let fromEnd = -1;
+    for (const m of masked.matchAll(fromRe)) {
+        // Preserve conservative rejection of derived sources, including those
+        // in scalar projections that can replace the displayed primary key.
+        if (/^\s*\(/.test(masked.slice(m.index + m[0].length))) return null;
+        if (fromEnd < 0 && depths[m.index] === 0) {
+            fromEnd = m.index + m[0].length;
+        }
     }
+    if (fromEnd < 0) return null;
 
     // Match an optionally schema-qualified identifier. Each identifier can be
     // quoted independently, for example `Ops`.`Addresses` or Ops.Addresses.
-    const fromMatch = cleaned.match(
-        /\bFROM\s+(?:(?:`([^`]+)`|"([^"]+)"|'([^']+)'|([\w$]+))\s*\.\s*)?(?:`([^`]+)`|"([^"]+)"|'([^']+)'|([\w$]+))/i,
-    );
+    // A doubled quote inside a quoted name is an escaped quote. Unquoted names
+    // may contain any Unicode letter, combining mark or digit.
+    const name =
+        '(?:`(?:[^`]|``)+`|"(?:[^"]|"")+"|\'(?:[^\']|\'\')+\'|\\[(?:[^\\]]|\\]\\])+\\]|' +
+        ident +
+        '+)';
+    // Require a complete identifier. Unsupported dialect-specific characters
+    // must never turn a valid table name into a different, shorter name.
+    const boundary = '(?=\\s|[,;()]|$)';
+    const nameRe = new RegExp(`\\s+(?:(${name})\\s*\\.\\s*)?(${name})${boundary}`, 'uy');
+    nameRe.lastIndex = fromEnd;
+    const fromMatch = nameRe.exec(blanked);
     if (!fromMatch) return null;
 
-    const schema = fromMatch[1] ?? fromMatch[2] ?? fromMatch[3] ?? fromMatch[4];
-    const table = fromMatch[5] ?? fromMatch[6] ?? fromMatch[7] ?? fromMatch[8];
+    // Consume the table and its alias before recognizing clauses: WINDOW and
+    // FETCH can be SQLite source names or aliases. Only known hint groups may
+    // contain parentheses or commas before the next real clause.
+    const group = '\\([^()]*\\)';
+    const hint = `(?:${[
+        `WITH\\s*${group}`,
+        `(?:USE|FORCE|IGNORE)\\s+(?:INDEX|KEY)(?:\\s+FOR\\s+(?:JOIN|ORDER\\s+BY|GROUP\\s+BY))?\\s*${group}`,
+        `TABLESAMPLE\\s+${ident}+\\s*${group}(?:\\s+REPEATABLE\\s*${group})?`,
+    ].join('|')})`;
+    const clause = `(?:${[
+        'WHERE(?=\\s|\\()',
+        'GROUP\\s+BY\\s',
+        'ORDER\\s+BY\\s',
+        'HAVING(?=\\s|\\()',
+        'LIMIT\\s',
+        'OFFSET\\s',
+        'FETCH\\s+(?:FIRST|NEXT)\\s',
+        `WINDOW\\s+${name}\\s+AS\\s*\\(`,
+        'FOR\\s+(?:UPDATE|SHARE|NO\\s+KEY\\s+UPDATE|KEY\\s+SHARE)\\b',
+    ].join('|')})`;
+    const alias = `(?:AS\\s+${name}${boundary}|(?!(?:${clause}|${hint}))${name}${boundary})`;
+    const tailRe = new RegExp(
+        `^\\s*(?:PARTITION\\s*${group}\\s*)?(?:${alias}\\s*)?(?:${hint}\\s*)*(?:${clause}|;?\\s*$)`,
+        'iu',
+    );
+    if (!tailRe.test(masked.slice(nameRe.lastIndex))) return null;
+    if (masked.replace(/;\s*$/, '').includes(';')) return null;
+
+    const unquote = (value: string | undefined): string | undefined => {
+        if (!value || !['`', '"', "'", '['].includes(value[0])) return value;
+        const quote = value[0] === '[' ? ']' : value[0];
+        return value
+            .slice(1, -1)
+            .split(quote + quote)
+            .join(quote);
+    };
+    const schema = unquote(fromMatch[1]);
+    const table = unquote(fromMatch[2]);
     if (!table) return null;
 
     if (schema && schema !== expectedSchema) return null;
 
     return table;
+}
+
+/**
+ * Scans `sql` once and returns three strings of the same length:
+ * - `blanked`: comments replaced by spaces;
+ * - `masked`: additionally, the contents of string literals and quoted
+ *   identifiers replaced by `x`, so keywords inside them are never matched;
+ * - `depths`: the parenthesis depth at each character of `masked`.
+ * Returns null for malformed SQL or quoting that needs dialect settings.
+ */
+function maskSqlForTableLookup(
+    sql: string,
+): {blanked: string; masked: string; depths: number[]} | null {
+    const blanked: string[] = [];
+    const masked: string[] = [];
+    const depths: number[] = [];
+    let depth = 0;
+    let i = 0;
+    const n = sql.length;
+
+    const push = (b: string, m: string) => {
+        blanked.push(b);
+        masked.push(m);
+        depths.push(depth);
+    };
+
+    while (i < n) {
+        const ch = sql[i];
+        const next = sql[i + 1];
+
+        if (ch === '-' && next === '-') {
+            while (i < n && sql[i] !== '\n') {
+                push(' ', ' ');
+                i += 1;
+            }
+            continue;
+        }
+
+        if (ch === '/' && next === '*') {
+            const end = sql.indexOf('*/', i + 2);
+            const nested = sql.indexOf('/*', i + 2);
+            // Nesting rules differ by dialect. With no dialect input, an
+            // ambiguous comment cannot safely establish an edit target.
+            if (end === -1 || (nested !== -1 && nested < end)) return null;
+            const stop = end + 2;
+            for (; i < stop; i += 1) push(' ', ' ');
+            continue;
+        }
+
+        // Dollar strings and backslash escapes need dialect/session settings.
+        // Reject them before an ambiguous delimiter can hide a real keyword.
+        if (
+            ch === '$' &&
+            !/[\p{L}\p{M}\p{N}_$]/u.test(sql[i - 1] ?? '') &&
+            /^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u.test(sql.slice(i))
+        )
+            return null;
+
+        const bracketName = ch === '[' && !/[\p{L}\p{M}\p{N}_$\])]/u.test(sql[i - 1] ?? '');
+        if (ch === "'" || ch === '"' || ch === '`' || bracketName) {
+            const close = bracketName ? ']' : ch;
+            push(ch, ch);
+            i += 1;
+            while (i < n) {
+                if (sql[i] === '\\' && !bracketName) return null;
+                if (sql[i] === close) {
+                    // A doubled quote is an escaped quote inside the literal.
+                    if (sql[i + 1] === close) {
+                        push(close, 'x');
+                        push(close, 'x');
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                push(sql[i], 'x');
+                i += 1;
+            }
+            if (i === n) return null;
+            push(close, close);
+            i += 1;
+            continue;
+        }
+
+        if (ch === '(') {
+            push(ch, ch);
+            depth += 1;
+            i += 1;
+            continue;
+        }
+
+        if (ch === ')') {
+            if (depth === 0) return null;
+            depth -= 1;
+            push(ch, ch);
+            i += 1;
+            continue;
+        }
+
+        push(ch, ch);
+        i += 1;
+    }
+
+    return depth === 0 ? {blanked: blanked.join(''), masked: masked.join(''), depths} : null;
 }

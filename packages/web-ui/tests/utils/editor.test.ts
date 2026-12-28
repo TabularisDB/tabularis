@@ -31,6 +31,8 @@ import {
     calculateTotalPages,
     resolveTabPageSize,
     toSqlList,
+    mergeStoredTabs,
+    createInitialTabState as tabState,
 } from '@/utils/editor';
 
 describe('editor', () => {
@@ -1027,6 +1029,67 @@ describe('editor', () => {
         });
 
         it.each([
+            ['unwrapped', false],
+            ['wrapped', true],
+        ])(
+            'keeps a generated MySQL LIMIT out of a bare trailing -- (%s)',
+            (_, wrapLimitSubquery) => {
+                // `name ASC --` alone is subtraction (MySQL needs whitespace
+                // after `--`), but appending ` LIMIT 100` supplies that space
+                // and turns the generated LIMIT into comment text. The rebuilt
+                // query must break the line first.
+                const tab = createMockTab({sortClause: 'name ASC --', limitClause: 100});
+                const result = reconstructTableQuery(tab, 'mysql', {wrapLimitSubquery});
+                const expected = wrapLimitSubquery ? '--\n LIMIT 100)' : '--\n LIMIT 100';
+
+                expect(result).toContain(expected);
+                expect(result).not.toContain('-- LIMIT 100');
+            },
+        );
+
+        it.each([
+            [
+                'mysql',
+                'id > 0 -- all rows',
+                'SELECT * FROM `users` WHERE id > 0 -- all rows\n ORDER BY name ASC',
+            ],
+            [
+                'mysql',
+                'id > 0 # all rows',
+                'SELECT * FROM `users` WHERE id > 0 # all rows\n ORDER BY name ASC',
+            ],
+            [
+                'postgres',
+                'id > 0 --all rows',
+                'SELECT * FROM "users" WHERE id > 0 --all rows\n ORDER BY name ASC',
+            ],
+        ])(
+            'keeps ORDER BY out of a trailing filter comment (%s: %s)',
+            (driver, filterClause, expected) => {
+                const tab = createMockTab({filterClause, sortClause: 'name ASC'});
+                expect(reconstructTableQuery(tab, driver)).toBe(expected);
+            },
+        );
+
+        it('keeps a filter without a trailing line comment on one line', () => {
+            const tab = createMockTab({
+                filterClause: "id > 0 --1 AND note <> 'a -- b' /* -- c */",
+                sortClause: 'name ASC',
+            });
+            expect(reconstructTableQuery(tab, 'mysql')).toBe(
+                "SELECT * FROM `users` WHERE id > 0 --1 AND note <> 'a -- b' /* -- c */ ORDER BY name ASC",
+            );
+        });
+
+        it('still appends MySQL LIMIT inline after subtraction with no comment boundary', () => {
+            const tab = createMockTab({sortClause: 'balance--1 ASC', limitClause: 100});
+
+            expect(reconstructTableQuery(tab, 'mysql')).toContain(
+                'ORDER BY balance--1 ASC LIMIT 100',
+            );
+        });
+
+        it.each([
             [
                 'normal click',
                 updateSortClause('name ASC -- preserve\n', 'name', false, 'asc', 'postgres', [
@@ -1668,6 +1731,42 @@ describe('editor', () => {
             const result = closeTabsToRight(tabs, 'conn-1', 'p1', 'a');
             expect(result.newTabs.map((t) => t.id)).toEqual(['x', 'p1', 'p2']);
             expect(result.newActiveTabId).toBe('p1');
+        });
+    });
+
+    describe('mergeStoredTabs', () => {
+        const held = tabState('c', {
+            id: 't',
+            query: 'SELECT :a, :b',
+            queryParams: {b: '2', a: '1'},
+            result: {columns: [], rows: [], affected_rows: 0},
+        });
+
+        const stored = {...held, result: null};
+
+        it('keeps the held tabs, unsaved changes included, if storage was not touched', () => {
+            const live = {...held, query: 'SELECT 9'};
+            expect(mergeStoredTabs([live], [stored], [held])[0]).toBe(live);
+        });
+
+        it('takes the stored tabs when none are held', () => {
+            expect(mergeStoredTabs([], [stored], [held])).toEqual([stored]);
+        });
+
+        it('takes the stored tab when another window changed it', () => {
+            const changed = {...stored, query: 'SELECT 2'};
+            expect(mergeStoredTabs([held], [changed], [held])).toEqual([changed]);
+        });
+
+        it('keeps the held tab when only another tab changed', () => {
+            const other = tabState('c', {id: 'u', query: 'SELECT 3'});
+            expect(mergeStoredTabs([held], [stored, other], [held])[0]).toBe(held);
+        });
+
+        it('ignores key order and missing defaults', () => {
+            const sparse = {...held, pkColumns: undefined} as unknown as Tab;
+            const reordered = {...stored, queryParams: {a: '1', b: '2'}, pkColumns: null};
+            expect(mergeStoredTabs([sparse], [reordered], [])[0]).toBe(sparse);
         });
     });
 });

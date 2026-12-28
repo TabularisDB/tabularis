@@ -254,7 +254,7 @@ function ShareBar({share}: {share: number | null}) {
         <div className="flex items-center gap-2">
             <div className="h-2 flex-1 overflow-hidden rounded bg-surface-secondary/60">
                 <div
-                    className="h-full rounded bg-blue-500/70"
+                    className="h-full rounded bg-accent-info/70"
                     style={{width: `${Math.min(100, share * 100)}%`}}
                 />
             </div>

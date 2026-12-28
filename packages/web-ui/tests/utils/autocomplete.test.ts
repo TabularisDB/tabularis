@@ -145,6 +145,19 @@ describe('autocomplete', () => {
             expect(invoke).toHaveBeenCalledTimes(2);
         });
 
+        it('marks invisible columns', async () => {
+            vi.mocked(invoke).mockResolvedValue([
+                column('id'),
+                {...column('secret'), is_invisible: true},
+            ]);
+            await expect(
+                getTableColumns(autocompleteClient, 'c1', 'invisible_cols'),
+            ).resolves.toEqual([
+                {label: 'id', detail: 'int4'},
+                {label: 'secret', detail: 'int4', isInvisible: true},
+            ]);
+        });
+
         it('re-reads an entry older than maxAgeMs and refreshes the cache', async () => {
             vi.useFakeTimers();
             vi.mocked(invoke).mockResolvedValueOnce([column('id')]);

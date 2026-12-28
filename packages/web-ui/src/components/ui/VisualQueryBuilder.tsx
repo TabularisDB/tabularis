@@ -1,5 +1,13 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useTranslation} from 'react-i18next';
 import {Select} from './Select';
+import {DiagramPanel} from './DiagramPanel';
+import {QueryTables, type JoinDraft} from './QueryTables';
+import {DiagramVisibilityContext} from '@/contexts/DiagramVisibilityContext';
+import {useDiagramDelete} from '@/hooks/useDiagramDelete';
+import {useDiagramLayout} from '@/hooks/useDiagramLayout';
+import type {Tab} from '@/types/editor';
+import {resolveTabQuerySchema, usesMultiDatabaseLayout} from '@/utils/database';
 import {
     ReactFlow,
     Background,
@@ -16,7 +24,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {TableNodeComponent, type TableNodeData, type ColumnAggregation} from './TableNode';
-import {JoinEdge} from './JoinEdge';
+import {JoinEdge, type JoinType} from './JoinEdge';
 import {useDatabase} from '@/hooks/useDatabase';
 import {dragState} from '@/utils/dragState';
 import {useEditor} from '@/hooks/useEditor';
@@ -26,6 +34,8 @@ import {Filter, SortAsc, Group, Hash, X, Plus} from 'lucide-react';
 import {generateVisualQuerySQL, type WhereCondition, type OrderByClause} from '@/utils/visualQuery';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 
+const TOOL_BUTTON =
+    'min-w-0 truncate rounded-lg border border-strong px-3 py-2 bg-elevated hover:bg-surface-secondary pointer-coarse:min-h-touch focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 const OPERATORS = ['=', '!=', '>', '<', '>=', '<=', 'LIKE', 'IN'];
 const OPERATOR_LABELS: Record<string, string> = {'>=': '\u2265', '<=': '\u2264'};
 const DIRECTION_LABELS: Record<string, string> = {ASC: 'ASC ↑', DESC: 'DESC ↓'};
@@ -38,22 +48,158 @@ const edgeTypes = {
     join: JoinEdge,
 };
 
-const VisualQueryBuilderContent = () => {
+interface VisualQueryBuilderProps {
+    tab: Tab;
+    isVisible: boolean;
+}
+
+function SettingsPanel({
+    compact,
+    onClose,
+    children,
+}: {
+    compact: boolean;
+    onClose: () => void;
+    children: ReactNode;
+}) {
+    const {t} = useTranslation();
+    if (compact)
+        return (
+            <DiagramPanel title={t('queryBuilder.settings')} onClose={onClose}>
+                {children}
+            </DiagramPanel>
+        );
+    return (
+        <div className="w-96 shrink-0 bg-elevated border-l border-default flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-default flex items-center justify-between bg-base">
+                <h3 className="font-semibold text-base text-primary">
+                    {t('queryBuilder.settings')}
+                </h3>
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className="text-muted hover:text-primary transition-colors p-1.5 hover:bg-surface-secondary rounded pointer-coarse:min-h-touch pointer-coarse:min-w-touch focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    aria-label={t('common.close')}
+                >
+                    <X size={18} />
+                </button>
+            </div>
+            {children}
+        </div>
+    );
+}
+
+const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) => {
+    const {t} = useTranslation();
     const client = useTabularisClient();
-    const {activeConnectionId, activeDriver, activeCapabilities, activeSchema} = useDatabase();
-    const {activeTab, activeTabId, updateTab} = useEditor();
+    const {
+        activeConnectionId,
+        connectionDataMap,
+        activeDatabaseName,
+        activeDriver,
+        activeCapabilities,
+        activeSchema,
+        tables,
+        schemaDataMap,
+        databaseDataMap,
+        nestedDatabaseDataMap,
+        selectedDatabases,
+        selectedSchemas,
+    } = useDatabase();
+    const {updateTab} = useEditor();
+    const {ref, compact, visible, ariaLabelConfig} = useDiagramLayout(
+        isVisible && activeConnectionId === tab.connectionId,
+    );
+    const multiDb = usesMultiDatabaseLayout(activeCapabilities, selectedDatabases);
+    const [graphDatabase, setGraphDatabase] = useState<string>();
+    const database = activeCapabilities?.schemas
+        ? (tab.database ?? graphDatabase ?? selectedDatabases[0])
+        : undefined;
+    const nested = database ? nestedDatabaseDataMap[database] : undefined;
+    const schema = resolveTabQuerySchema(
+        tab,
+        multiDb,
+        selectedDatabases,
+        nested?.activeSchema ?? activeSchema,
+    );
+    const tableMap = nested?.schemaDataMap ?? (multiDb ? databaseDataMap : schemaDataMap);
+    const sources = multiDb
+        ? selectedDatabases
+        : activeCapabilities?.schemas && !tab.schema
+          ? (nested?.selectedSchemas ?? selectedSchemas)
+          : undefined;
+    const missingDatabase =
+        database && !nested && (selectedDatabases.length > 0 || database !== activeDatabaseName);
+    const availableTables = useMemo(() => {
+        // List loaded flat databases or selected schemas within this database,
+        // not just the default used for execution.
+        if (missingDatabase) return [];
+        if (sources && sources.length > 1) {
+            const loaded = sources.filter((source) => tableMap[source]?.tables.length);
+            return loaded.flatMap((source) =>
+                tableMap[source].tables.map(({name}) => ({
+                    name,
+                    schema: source,
+                    label: multiDb || loaded.length > 1 ? `${source}.${name}` : name,
+                })),
+            );
+        }
+        const scoped = schema ? (tableMap[schema]?.tables ?? tables) : tables;
+        return scoped.map((table) => ({
+            name: table.name,
+            schema: table.schema ?? schema,
+            label: table.name,
+        }));
+    }, [missingDatabase, multiDb, sources, schema, tableMap, tables]);
     const {currentTheme} = useTheme();
     const {screenToFlowPosition} = useReactFlow();
 
-    const [nodes, setNodes, onNodesChange] = useNodesState<Node>(activeTab?.flowState?.nodes || []);
-    const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(activeTab?.flowState?.edges || []);
-    const [showSettings, setShowSettings] = useState(true);
+    const [nodes, setNodes, onNodesChange] = useNodesState<Node>(tab.flowState?.nodes || []);
+    const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(tab.flowState?.edges || []);
+    const [sidebar, setSidebar] = useState(true);
+    const [panel, setPanel] = useState<'settings' | 'sql' | null>(null);
+    const [draft, setDraft] = useState<JoinDraft>({});
+    const [adding, setAdding] = useState(false);
+    const [addFailed, setAddFailed] = useState(false);
+    const onCanvasKeyDown = useDiagramDelete(visible && !panel);
+    const showSettings = compact ? panel === 'settings' : sidebar;
+    if (panel && (!visible || (!compact && panel === 'settings'))) setPanel(null);
 
-    // Query Settings State
-    const [whereConditions, setWhereConditions] = useState<WhereCondition[]>([]);
-    const [orderBy, setOrderBy] = useState<OrderByClause[]>([]);
-    const [groupBy, setGroupBy] = useState<string[]>([]);
-    const [limit, setLimit] = useState<string>('');
+    const saved = tab.flowState?.settings;
+    const [whereConditions, setWhereConditions] = useState<WhereCondition[]>(
+        saved?.whereConditions ?? [],
+    );
+    const [orderBy, setOrderBy] = useState<OrderByClause[]>(saved?.orderBy ?? []);
+    const [groupBy, setGroupBy] = useState<string[]>(saved?.groupBy ?? []);
+    const [limit, setLimit] = useState(saved?.limit ?? '');
+    const settings = useMemo(
+        () => ({whereConditions, orderBy, groupBy, limit}),
+        [whereConditions, orderBy, groupBy, limit],
+    );
+
+    // SQL clauses use positional aliases. Rebase them before generating SQL
+    // when either React Flow or the settings panel removes a table.
+    const [tableIds, setTableIds] = useState(() => nodes.map((node) => node.id));
+    if (tableIds.length !== nodes.length || nodes.some((node, i) => node.id !== tableIds[i])) {
+        const nextIds = nodes.map((node) => node.id);
+        setTableIds(nextIds);
+        if (tableIds.some((id, i) => id !== nextIds[i])) {
+            const rebase = (column: string) => {
+                if (!column) return '';
+                const dot = column.indexOf('.');
+                const id = tableIds[Number(column.slice(1, dot)) - 1];
+                const index = nextIds.indexOf(id);
+                return index === -1 ? null : `t${index + 1}${column.slice(dot)}`;
+            };
+            const rebaseClause = <T extends {column: string}>(clause: T) => {
+                const column = rebase(clause.column);
+                return column === null ? [] : [{...clause, column}];
+            };
+            setWhereConditions(whereConditions.flatMap(rebaseClause));
+            setOrderBy(orderBy.flatMap(rebaseClause));
+            setGroupBy(groupBy.flatMap((column) => rebase(column) ?? []));
+        }
+    }
 
     // Handle Column Check
     const onColumnCheck = useCallback(
@@ -142,105 +288,120 @@ const VisualQueryBuilderContent = () => {
     // Restore handlers on mount (if loading from state)
     useEffect(() => {
         setNodes((nds) =>
-            nds.map((n) => ({
-                ...n,
-                data: {
-                    ...(n.data as TableNodeData),
-                    onColumnCheck: (col: string, checked: boolean) =>
-                        onColumnCheck(n.id, col, checked),
-                    onColumnAggregation: (col: string, agg: ColumnAggregation) =>
-                        onColumnAggregation(n.id, col, agg),
-                    onColumnAlias: (col: string, alias: string, order?: number) =>
-                        onColumnAlias(n.id, col, alias, order),
-                    onDelete: () => deleteNode(n.id),
-                },
-            })),
+            !nds.length
+                ? nds
+                : nds.map((n) => ({
+                      ...n,
+                      data: {
+                          ...(n.data as TableNodeData),
+                          onColumnCheck: (col: string, checked: boolean) =>
+                              onColumnCheck(n.id, col, checked),
+                          onColumnAggregation: (col: string, agg: ColumnAggregation) =>
+                              onColumnAggregation(n.id, col, agg),
+                          onColumnAlias: (col: string, alias: string, order?: number) =>
+                              onColumnAlias(n.id, col, alias, order),
+                          onDelete: () => deleteNode(n.id),
+                      },
+                  })),
         );
     }, [deleteNode, onColumnCheck, onColumnAggregation, onColumnAlias]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Persist State
+    const sql = useMemo(
+        () =>
+            generateVisualQuerySQL(
+                nodes as Node<TableNodeData>[],
+                edges.map((edge) => ({
+                    id: edge.id,
+                    source: edge.source,
+                    target: edge.target,
+                    sourceHandle: edge.sourceHandle ?? undefined,
+                    targetHandle: edge.targetHandle ?? undefined,
+                    data: edge.data as {joinType: JoinType} | undefined,
+                })),
+                whereConditions,
+                orderBy,
+                groupBy,
+                limit,
+                activeCapabilities ?? activeDriver,
+            ),
+        [nodes, edges, whereConditions, orderBy, groupBy, limit, activeDriver, activeCapabilities],
+    );
+
+    // A manifest can be provisional until connection discovery overrides it.
+    // A successful connection with no metadata uses the manifest as-is.
+    const connection = connectionDataMap[tab.connectionId];
+    const dialectReady =
+        activeConnectionId === tab.connectionId &&
+        !!(activeCapabilities || activeDriver) &&
+        (!connection?.usesConnectionMetadata || !!connection.metadata || connection.isConnected);
+
+    // A reconnect can change quoting without remounting the builder. Only trust
+    // a dialect once the graph reproduces the saved SQL or the user applies it.
+    const dialect = activeCapabilities
+        ? `${activeCapabilities.sql_dialect}:${activeCapabilities.identifier_quote}`
+        : activeDriver;
+    const [restoredDialect, setRestoredDialect] = useState<string | null>(null);
+    const restoring = !!tab.query && (!dialectReady || restoredDialect !== dialect);
+    if (restoring && dialectReady && tab.query === sql) setRestoredDialect(dialect);
+
+    const previous = useRef({nodes, edges, settings, sql: tab.query});
+    const saveGraph = useCallback(
+        (includeQuery: boolean) => {
+            previous.current = {nodes, edges, settings, sql};
+            updateTab(tab.id, {
+                flowState: {nodes, edges, settings},
+                ...(includeQuery && {query: sql}),
+                ...(graphDatabase && !tab.database && {database: graphDatabase}),
+            });
+        },
+        [nodes, edges, settings, sql, updateTab, tab.id, graphDatabase, tab.database],
+    );
     useEffect(() => {
-        if (!activeTabId) return;
-        const timer = setTimeout(() => {
-            updateTab(activeTabId, {flowState: {nodes, edges}});
-        }, 500);
-        return () => clearTimeout(timer);
-    }, [nodes, edges, activeTabId, updateTab]);
-
-    // Generate SQL whenever nodes or edges change
-    useEffect(() => {
-        if (!activeTabId) return;
-
-        const sql = generateVisualQuerySQL(
-            nodes as Node<TableNodeData>[],
-            edges.map((edge) => ({
-                id: edge.id,
-                source: edge.source,
-                target: edge.target,
-                sourceHandle: edge.sourceHandle ?? undefined,
-                targetHandle: edge.targetHandle ?? undefined,
-                data: edge.data as
-                    {joinType: 'INNER' | 'LEFT' | 'RIGHT' | 'FULL OUTER' | 'CROSS'} | undefined,
-            })),
-            whereConditions,
-            orderBy,
-            groupBy,
-            limit,
-            activeCapabilities ?? activeDriver,
-        );
-
-        if (sql) {
-            updateTab(activeTabId, {query: sql});
-        }
-    }, [
-        nodes,
-        edges,
-        activeTabId,
-        updateTab,
-        whereConditions,
-        orderBy,
-        groupBy,
-        limit,
-        activeDriver,
-        activeCapabilities,
-    ]);
+        if (!dialectReady || restoring) return;
+        const graphChanged = nodes !== previous.current.nodes || edges !== previous.current.edges;
+        const queryChanged = sql !== previous.current.sql;
+        if (
+            !queryChanged &&
+            settings === previous.current.settings &&
+            (!graphChanged || nodes.some((node) => node.dragging))
+        )
+            return;
+        // Save even unfinished filters (which may not change the SQL yet),
+        // together with the graph on the owning tab. Skip intermediate drag frames.
+        saveGraph(queryChanged);
+    }, [dialectReady, restoring, nodes, edges, settings, sql, saveGraph]);
 
     const onConnect = useCallback(
-        (params: Connection) => {
+        (params: Connection, joinType: JoinType = 'INNER') => {
             const newEdge = {
                 ...params,
                 type: 'join',
-                data: {joinType: 'INNER'},
-                label: 'INNER',
+                data: {joinType},
+                label: joinType,
             };
             setEdges((eds) => addEdge(newEdge, eds));
         },
         [setEdges],
     );
 
-    const onPointerUp = useCallback(
-        async (event: React.PointerEvent) => {
-            const tableName = dragState.table;
-            const tableSchema = dragState.schema ?? activeSchema;
-            if (!tableName || !activeConnectionId) return;
-
-            const position = screenToFlowPosition({
-                x: event.clientX,
-                y: event.clientY,
-            });
-
+    const addTable = useCallback(
+        async (tableName: string, tableSchema?: string | null, position?: Node['position']) => {
+            if (!activeConnectionId || !visible || (adding && database && !tab.database)) return;
+            setAdding(true);
+            setAddFailed(false);
             try {
                 const columns = await client.call('get_columns', {
                     connectionId: activeConnectionId,
                     tableName,
                     ...(tableSchema ? {schema: tableSchema} : {}),
+                    ...(database ? {database} : {}),
                 });
                 const newNodeId = `${tableName}-${Date.now()}`;
 
                 const newNode: Node = {
                     id: newNodeId,
                     type: 'table',
-                    position,
+                    position: position ?? {x: 16, y: 64},
                     data: {
                         label: tableName,
                         schema: tableSchema,
@@ -258,23 +419,45 @@ const VisualQueryBuilderContent = () => {
                     },
                 };
 
-                setNodes((nds) => nds.concat(newNode));
+                // Bind the first successful request, not the default database at
+                // response time. Persist it with the graph, even on a hidden tab.
+                if (database && !tab.database) setGraphDatabase(database);
+                setNodes((nds) => {
+                    if (position || !nds.length) return nds.concat(newNode);
+                    const x =
+                        Math.max(...nds.map((n) => n.position.x + (n.measured?.width ?? 220))) + 80;
+                    return nds.concat({...newNode, position: {...newNode.position, x}});
+                });
             } catch (e) {
                 console.error('Failed to fetch columns', e);
+                setAddFailed(true);
+            } finally {
+                setAdding(false);
             }
         },
         [
             client,
             activeConnectionId,
-            screenToFlowPosition,
+            visible,
+            adding,
+            tab.database,
             setNodes,
             onColumnCheck,
             onColumnAggregation,
             onColumnAlias,
             deleteNode,
-            activeSchema,
+            database,
         ],
     );
+
+    const onPointerUp = (event: React.PointerEvent) => {
+        if (!dragState.table) return;
+        void addTable(
+            dragState.table,
+            dragState.schema ?? activeSchema,
+            screenToFlowPosition({x: event.clientX, y: event.clientY}),
+        );
+    };
 
     // Get all available columns from all nodes
     const getAllColumns = useCallback(() => {
@@ -289,74 +472,145 @@ const VisualQueryBuilderContent = () => {
         return cols;
     }, [nodes]);
 
-    return (
-        <div style={{width: '100%', height: '100%', display: 'flex'}}>
-            <div style={{flex: 1, position: 'relative'}} onPointerUp={onPointerUp}>
-                <ReactFlow
-                    nodes={nodes}
-                    edges={edges}
-                    onNodesChange={onNodesChange}
-                    onEdgesChange={onEdgesChange}
-                    onConnect={onConnect}
-                    panActivationKeyCode={null}
-                    nodeTypes={nodeTypes}
-                    edgeTypes={edgeTypes}
-                    fitView
-                    minZoom={0.1}
-                    maxZoom={2}
-                    defaultViewport={{x: 0, y: 0, zoom: 1}}
-                    zoomOnScroll={true}
-                    zoomOnPinch={true}
-                    panOnScroll={false}
-                    panOnDrag={true}
-                    zoomOnDoubleClick={false}
-                    preventScrolling={true}
-                    defaultEdgeOptions={{
-                        animated: true,
-                        style: {stroke: 'var(--accent-primary)', strokeWidth: 2},
-                    }}
-                >
-                    <Controls
-                        className="!bg-surface-secondary !border-strong !shadow-xl"
-                        showInteractive={false}
-                    />
-                    <MiniMap
-                        nodeColor={() => currentTheme.colors.accent.primary}
-                        maskColor={withThemeAlpha(currentTheme.colors.bg.base, 0.85)}
-                        className="!bg-elevated !border !border-strong !shadow-xl"
-                        style={{
-                            backgroundColor: currentTheme.colors.bg.elevated,
-                            width: 150,
-                            height: 100,
+    const preview = panel === 'sql' && (
+        <DiagramPanel title={t('modifyColumn.sqlPreview')} onClose={() => setPanel(null)}>
+            <pre className="p-4 text-sm text-primary font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {tab.query || sql}
+            </pre>
+        </DiagramPanel>
+    );
+    if (restoring) {
+        if (!dialectReady) return <div ref={ref}>{t('common.loading')}</div>;
+        return (
+            <div
+                ref={ref}
+                className="w-full h-full overflow-auto p-4 space-y-3 text-sm text-primary"
+            >
+                <h3 className="font-semibold">{t('queryBuilder.settings')}</h3>
+                <p role="alert">{t('queryBuilder.restoreMismatch')}</p>
+                <div className="flex flex-wrap gap-2">
+                    <button type="button" className={TOOL_BUTTON} onClick={() => setPanel('sql')}>
+                        {t('modifyColumn.sqlPreview')}
+                    </button>
+                    <button
+                        type="button"
+                        className={TOOL_BUTTON}
+                        onClick={() => {
+                            // The editor may have changed the tab SQL since the last graph save.
+                            saveGraph(true);
+                            setRestoredDialect(dialect);
                         }}
-                        zoomable
-                        pannable
-                    />
-                    <Background gap={16} size={1} color={currentTheme.colors.border.default} />
-                </ReactFlow>
+                    >
+                        {t('toolbar.apply')}
+                    </button>
+                </div>
+                {preview}
+            </div>
+        );
+    }
+
+    return (
+        <div ref={ref} className="relative flex w-full h-full min-w-0 overflow-hidden">
+            <div className="flex-1 min-w-0 relative" onPointerUp={onPointerUp}>
+                <DiagramVisibilityContext value={visible}>
+                    <ReactFlow
+                        className="[&>.react-flow\_\_renderer]:touch-none"
+                        ariaLabelConfig={ariaLabelConfig}
+                        deleteKeyCode={null}
+                        onKeyDown={onCanvasKeyDown}
+                        nodes={nodes}
+                        edges={edges}
+                        onNodesChange={onNodesChange}
+                        onEdgesChange={onEdgesChange}
+                        onConnect={onConnect}
+                        panActivationKeyCode={null}
+                        nodeTypes={nodeTypes}
+                        edgeTypes={edgeTypes}
+                        fitView
+                        minZoom={0.1}
+                        maxZoom={2}
+                        defaultViewport={{x: 0, y: 0, zoom: 1}}
+                        zoomOnScroll={true}
+                        zoomOnPinch={true}
+                        panOnScroll={false}
+                        panOnDrag={true}
+                        zoomOnDoubleClick={false}
+                        preventScrolling={true}
+                        defaultEdgeOptions={{
+                            animated: true,
+                            style: {stroke: 'var(--accent-primary)', strokeWidth: 2},
+                        }}
+                    >
+                        <Controls
+                            orientation={compact ? 'horizontal' : 'vertical'}
+                            className="!bg-surface-secondary !border-strong !shadow-xl max-lg:!m-1 pointer-coarse:[&_button]:min-w-touch pointer-coarse:[&_button]:min-h-touch"
+                            showInteractive={false}
+                        />
+                        {!compact && (
+                            <MiniMap
+                                nodeColor={() => currentTheme.colors.accent.primary}
+                                maskColor={withThemeAlpha(currentTheme.colors.bg.base, 0.85)}
+                                className="!bg-elevated !border !border-strong !shadow-xl"
+                                style={{
+                                    backgroundColor: currentTheme.colors.bg.elevated,
+                                    width: 150,
+                                    height: 100,
+                                }}
+                                zoomable
+                                pannable
+                            />
+                        )}
+                        <Background gap={16} size={1} color={currentTheme.colors.border.default} />
+                    </ReactFlow>
+                </DiagramVisibilityContext>
             </div>
 
-            {/* Settings Sidebar */}
-            {showSettings && (
-                <div className="w-96 bg-elevated border-l border-default flex flex-col overflow-hidden shadow-2xl">
-                    <div className="px-5 py-4 border-b border-default flex items-center justify-between bg-base">
-                        <h3 className="font-semibold text-base text-primary">Query Settings</h3>
-                        <button
-                            onClick={() => setShowSettings(false)}
-                            className="text-muted hover:text-primary transition-colors p-1.5 hover:bg-surface-secondary rounded"
-                            title="Collapse Settings"
-                        >
-                            <X size={18} />
-                        </button>
-                    </div>
-
-                    <div className="flex-1 overflow-y-auto custom-scrollbar">
+            {visible && showSettings && (
+                <SettingsPanel
+                    compact={compact}
+                    onClose={() => (compact ? setPanel(null) : setSidebar(false))}
+                >
+                    <div className="flex-1 overflow-y-auto custom-scrollbar pointer-coarse:[&_button]:min-h-touch pointer-coarse:[&_button]:min-w-touch pointer-coarse:[&_input:not([type=checkbox])]:min-h-touch [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-focus">
+                        <div className="p-5 border-b border-default space-y-2">
+                            <Select
+                                variant="surface"
+                                value={null}
+                                disabled={adding || !activeConnectionId}
+                                ariaLabel={t('queryBuilder.addTable')}
+                                placeholder={
+                                    adding ? t('common.loading') : t('queryBuilder.addTable')
+                                }
+                                options={availableTables.map((_, index) => String(index))}
+                                labels={Object.fromEntries(
+                                    availableTables.map(({label}, index) => [index, label]),
+                                )}
+                                onChange={(index) => {
+                                    const table = availableTables[Number(index)];
+                                    void addTable(table.name, table.schema);
+                                }}
+                            />
+                            {addFailed && (
+                                <p role="alert" className="text-accent-error text-sm">
+                                    {t('queryBuilder.addFailed')}
+                                </p>
+                            )}
+                            <QueryTables
+                                nodes={nodes as Node<TableNodeData>[]}
+                                edges={edges}
+                                draft={draft}
+                                setDraft={setDraft}
+                                onConnect={onConnect}
+                                removeJoin={(id) =>
+                                    setEdges((current) => current.filter((edge) => edge.id !== id))
+                                }
+                            />
+                        </div>
                         {/* WHERE Conditions */}
                         <div className="p-5 border-b border-default">
                             <div className="flex items-center justify-between mb-4">
                                 <div className="flex items-center gap-2 text-sm font-semibold text-primary">
                                     <Filter size={16} className="text-accent" />
-                                    WHERE Conditions
+                                    WHERE
                                 </div>
                                 <button
                                     onClick={() =>
@@ -373,16 +627,12 @@ const VisualQueryBuilderContent = () => {
                                         ])
                                     }
                                     className="text-accent transition-colors p-1.5 hover:bg-accent-primary/10 rounded"
-                                    title="Add condition"
+                                    aria-label={t('toolbar.addFilter')}
+                                    title={t('toolbar.addFilter')}
                                 >
                                     <Plus size={16} />
                                 </button>
                             </div>
-                            {whereConditions.length === 0 && (
-                                <div className="text-xs text-muted italic py-2">
-                                    No conditions added
-                                </div>
-                            )}
                             {whereConditions.map((condition, idx) => (
                                 <div
                                     key={condition.id}
@@ -392,6 +642,7 @@ const VisualQueryBuilderContent = () => {
                                     {idx > 0 && (
                                         <div className="flex gap-2 mb-1">
                                             <button
+                                                aria-pressed={condition.logicalOperator === 'AND'}
                                                 onClick={() =>
                                                     setWhereConditions(
                                                         whereConditions.map((c) =>
@@ -410,6 +661,7 @@ const VisualQueryBuilderContent = () => {
                                                 AND
                                             </button>
                                             <button
+                                                aria-pressed={condition.logicalOperator === 'OR'}
                                                 onClick={() =>
                                                     setWhereConditions(
                                                         whereConditions.map((c) =>
@@ -433,8 +685,8 @@ const VisualQueryBuilderContent = () => {
                                     {/* Column Selection */}
                                     <Select
                                         variant="surface"
-                                        ariaLabel="Condition column"
-                                        placeholder="Select column"
+                                        ariaLabel="WHERE"
+                                        placeholder={t('dataGrid.selectColumn')}
                                         value={condition.column}
                                         options={getAllColumns()}
                                         onChange={(column) =>
@@ -450,7 +702,7 @@ const VisualQueryBuilderContent = () => {
                                     <div className="flex items-center gap-2">
                                         <input
                                             type="checkbox"
-                                            id={`agg-${condition.id}`}
+                                            id={`agg-${tab.id}-${condition.id}`}
                                             checked={condition.isAggregate}
                                             onChange={(e) =>
                                                 setWhereConditions(
@@ -464,10 +716,10 @@ const VisualQueryBuilderContent = () => {
                                             className="rounded border-strong bg-surface-tertiary text-accent-secondary focus:ring-0 w-4 h-4"
                                         />
                                         <label
-                                            htmlFor={`agg-${condition.id}`}
-                                            className="text-xs text-secondary select-none cursor-pointer"
+                                            htmlFor={`agg-${tab.id}-${condition.id}`}
+                                            className="text-xs text-secondary select-none cursor-pointer flex items-center pointer-coarse:min-h-touch"
                                         >
-                                            Use aggregate function (HAVING)
+                                            HAVING
                                         </label>
                                     </div>
 
@@ -475,7 +727,7 @@ const VisualQueryBuilderContent = () => {
                                     <div className="flex gap-2 items-center">
                                         <Select
                                             variant="surface"
-                                            ariaLabel="Operator"
+                                            ariaLabel={t('queryBuilder.operator')}
                                             className="w-24 shrink-0"
                                             value={condition.operator}
                                             searchable={false}
@@ -491,7 +743,7 @@ const VisualQueryBuilderContent = () => {
                                                 )
                                             }
                                         />
-                                        <div className="flex-1 relative">
+                                        <div className="flex-1 min-w-0 relative">
                                             <input
                                                 autoCorrect="off"
                                                 autoCapitalize="off"
@@ -508,8 +760,9 @@ const VisualQueryBuilderContent = () => {
                                                         ),
                                                     )
                                                 }
-                                                placeholder="Value"
-                                                className="w-full bg-surface-secondary border border-strong rounded-md pl-3 pr-9 py-2.5 text-sm text-primary placeholder:text-muted focus:border-focus focus:ring-1 focus:ring-focus transition-colors"
+                                                aria-label={t('dataGrid.setToValueLabel')}
+                                                placeholder={t('dataGrid.setToValueLabel')}
+                                                className="w-full bg-surface-secondary border border-strong rounded-md pl-3 pr-12 py-2.5 text-sm text-primary placeholder:text-muted focus:border-focus focus:ring-1 focus:ring-focus transition-colors"
                                             />
                                             <button
                                                 onClick={() =>
@@ -519,8 +772,9 @@ const VisualQueryBuilderContent = () => {
                                                         ),
                                                     )
                                                 }
-                                                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-accent-error transition-colors"
-                                                title="Remove condition"
+                                                className="absolute right-0 flex justify-center items-center min-w-8 top-1/2 -translate-y-1/2 text-muted hover:text-accent-error transition-colors"
+                                                aria-label={t('toolbar.removeFilter')}
+                                                title={t('toolbar.removeFilter')}
                                             >
                                                 <X size={16} />
                                             </button>
@@ -540,22 +794,21 @@ const VisualQueryBuilderContent = () => {
                                 <button
                                     onClick={() => setGroupBy([...groupBy, ''])}
                                     className="text-accent transition-colors p-1.5 hover:bg-accent-primary/10 rounded"
-                                    title="Add grouping"
+                                    aria-label={t('queryBuilder.addGrouping')}
+                                    title={t('queryBuilder.addGrouping')}
                                 >
                                     <Plus size={16} />
                                 </button>
                             </div>
-                            {groupBy.length === 0 && (
-                                <div className="text-xs text-muted italic py-2">
-                                    No grouping added
-                                </div>
-                            )}
                             {groupBy.map((col, idx) => (
-                                <div key={idx} className="flex gap-2 mb-3 items-center">
+                                <div
+                                    key={idx}
+                                    className="flex gap-2 mb-3 items-center max-md:flex-wrap"
+                                >
                                     <Select
                                         variant="surface"
-                                        ariaLabel="Group by column"
-                                        placeholder="Select column"
+                                        ariaLabel="GROUP BY"
+                                        placeholder={t('dataGrid.selectColumn')}
                                         className="flex-1 min-w-0"
                                         value={col}
                                         options={getAllColumns()}
@@ -570,7 +823,8 @@ const VisualQueryBuilderContent = () => {
                                             setGroupBy(groupBy.filter((_, i) => i !== idx))
                                         }
                                         className="text-accent-error hover:bg-accent-error/10 p-2.5 rounded transition-colors shrink-0"
-                                        title="Remove grouping"
+                                        aria-label={t('queryBuilder.removeGrouping')}
+                                        title={t('queryBuilder.removeGrouping')}
                                     >
                                         <X size={16} />
                                     </button>
@@ -597,22 +851,21 @@ const VisualQueryBuilderContent = () => {
                                         ])
                                     }
                                     className="text-accent transition-colors p-1.5 hover:bg-accent-primary/10 rounded"
-                                    title="Add sorting"
+                                    aria-label={t('queryBuilder.addSorting')}
+                                    title={t('queryBuilder.addSorting')}
                                 >
                                     <Plus size={16} />
                                 </button>
                             </div>
-                            {orderBy.length === 0 && (
-                                <div className="text-xs text-muted italic py-2">
-                                    No sorting added
-                                </div>
-                            )}
                             {orderBy.map((order) => (
-                                <div key={order.id} className="flex gap-2 mb-3 items-center">
+                                <div
+                                    key={order.id}
+                                    className="flex gap-2 mb-3 items-center max-md:flex-wrap"
+                                >
                                     <Select
                                         variant="surface"
-                                        ariaLabel="Order by column"
-                                        placeholder="Select column"
+                                        ariaLabel="ORDER BY"
+                                        placeholder={t('dataGrid.selectColumn')}
                                         className="flex-1 min-w-0"
                                         value={order.column}
                                         options={getAllColumns()}
@@ -626,8 +879,8 @@ const VisualQueryBuilderContent = () => {
                                     />
                                     <Select
                                         variant="surface"
-                                        ariaLabel="Sort direction"
-                                        className="w-28 shrink-0"
+                                        ariaLabel={t('queryBuilder.sortDirection')}
+                                        className="w-28 shrink-0 max-md:w-24"
                                         value={order.direction}
                                         searchable={false}
                                         options={['ASC', 'DESC']}
@@ -651,7 +904,8 @@ const VisualQueryBuilderContent = () => {
                                             setOrderBy(orderBy.filter((o) => o.id !== order.id))
                                         }
                                         className="text-accent-error hover:bg-accent-error/10 p-2.5 rounded transition-colors shrink-0"
-                                        title="Remove sorting"
+                                        aria-label={t('queryBuilder.removeSorting')}
+                                        title={t('queryBuilder.removeSorting')}
                                     >
                                         <X size={16} />
                                     </button>
@@ -673,32 +927,39 @@ const VisualQueryBuilderContent = () => {
                                 type="number"
                                 value={limit}
                                 onChange={(e) => setLimit(e.target.value)}
-                                placeholder="e.g., 100"
+                                aria-label="LIMIT"
+                                placeholder="100"
                                 min="1"
                                 className="w-full bg-surface-secondary border border-strong rounded-md px-3 py-2.5 text-sm text-primary placeholder:text-muted focus:border-focus focus:ring-1 focus:ring-focus transition-colors"
                             />
                         </div>
                     </div>
-                </div>
+                </SettingsPanel>
             )}
 
-            {/* Show Settings Button (when hidden) */}
-            {!showSettings && (
-                <button
-                    onClick={() => setShowSettings(true)}
-                    className="absolute top-4 right-4 z-10 bg-elevated border border-strong rounded-lg px-3 py-2 text-secondary hover:text-primary hover:border-strong hover:bg-surface-secondary transition-colors shadow-xl flex items-center gap-2"
-                    title="Show Query Settings"
-                >
-                    <Filter size={16} />
-                    <span className="text-sm font-medium">Query Settings</span>
-                </button>
+            {visible && (
+                <div className="absolute top-1 left-1 z-10 flex gap-2 max-w-[calc(100%-0.5rem)] text-sm text-primary">
+                    {(compact || !showSettings) && (
+                        <button
+                            type="button"
+                            className={TOOL_BUTTON}
+                            onClick={() => (compact ? setPanel('settings') : setSidebar(true))}
+                        >
+                            {t('queryBuilder.settings')}
+                        </button>
+                    )}
+                    <button type="button" className={TOOL_BUTTON} onClick={() => setPanel('sql')}>
+                        {t('modifyColumn.sqlPreview')}
+                    </button>
+                </div>
             )}
+            {preview}
         </div>
     );
 };
 
-export const VisualQueryBuilder = () => (
+export const VisualQueryBuilder = (props: VisualQueryBuilderProps) => (
     <ReactFlowProvider>
-        <VisualQueryBuilderContent />
+        <VisualQueryBuilderContent {...props} />
     </ReactFlowProvider>
 );
