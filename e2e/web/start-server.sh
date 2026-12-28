@@ -30,8 +30,35 @@ if [[ "$SERVER_BINARY" == */* ]]; then
     echo "Web E2E server binary not found or not executable: $SERVER_BINARY" >&2
     exit 1
   fi
-elif ! command -v "$SERVER_BINARY" >/dev/null 2>&1; then
-  echo "Web E2E server binary not found in PATH: $SERVER_BINARY" >&2
+  RESOLVED_SERVER_BINARY="$SERVER_BINARY"
+else
+  if ! RESOLVED_SERVER_BINARY="$(command -v "$SERVER_BINARY" 2>/dev/null)"; then
+    echo "Web E2E server binary not found in PATH: $SERVER_BINARY" >&2
+    exit 1
+  fi
+fi
+
+if python3 - "$RUNTIME_DIR" "$RESOLVED_SERVER_BINARY" <<'PY'
+import os
+import sys
+
+runtime_dir = sys.argv[1]
+binary_path = sys.argv[2]
+
+def is_within(parent: str, child: str) -> bool:
+    try:
+        return os.path.commonpath([parent, child]) == parent
+    except ValueError:
+        return False
+
+if is_within(os.path.abspath(runtime_dir), os.path.abspath(binary_path)) or is_within(
+    os.path.realpath(runtime_dir), os.path.realpath(binary_path)
+):
+    sys.exit(0)
+sys.exit(1)
+PY
+then
+  echo "Refusing to use Web E2E server binary inside E2E runtime directory ($RUNTIME_DIR): $RESOLVED_SERVER_BINARY" >&2
   exit 1
 fi
 
