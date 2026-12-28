@@ -387,6 +387,14 @@ function inferClipboardColumnType(
     return inferred;
 }
 
+/**
+ * Whether any row leaves this column empty. The import writes an empty cell as NULL, so
+ * a single one, also after the sampled rows, means the new column can't be NOT NULL.
+ */
+function hasEmptyCell(rows: string[][], column: number): boolean {
+    return rows.some((row) => (row[column] ?? '') === '');
+}
+
 function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
     if (dataRows.length === 0) return true;
     // If all first-row values are non-numeric strings while data has numerics, likely header
@@ -493,7 +501,7 @@ export function parseClipboardText(
     const inferredColumns: InferredColumn[] = headers.map((name, i) => {
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
-        const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
+        const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         if (confidence === 'low') {
             warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
@@ -570,7 +578,7 @@ export function reParseWithHeaderOption(
     const inferredColumns: InferredColumn[] = headers.map((name, i) => {
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
-        const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
+        const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         return {
             name,

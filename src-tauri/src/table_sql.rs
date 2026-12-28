@@ -624,6 +624,27 @@ impl<'a> Scanner<'a> {
         ends
     }
 
+    /// Reads up to a statement delimiter set with `DELIMITER`. Returns where
+    /// it starts, or `None` after reading the whole line. MySQL runs the text
+    /// of an executable comment (`/*!50003 … */`), so that is read as code.
+    pub(crate) fn find_delimiter(&mut self, line: &str, delimiter: &str) -> Option<usize> {
+        let mut at = 0;
+        while at < line.len() {
+            if self.in_code() {
+                let rest = &line[at..];
+                if rest.starts_with(delimiter) {
+                    return Some(at);
+                }
+                if let Some(opener) = executable_comment(rest) {
+                    at += opener.len();
+                    continue;
+                }
+            }
+            at += self.step(line, at).0;
+        }
+        None
+    }
+
     /// Reads from byte `at` of `text`. Returns how many bytes it read and,
     /// when they are a plain code character (not part of a quote or a
     /// comment), that character.
@@ -735,6 +756,31 @@ impl<'a> Scanner<'a> {
             }
         }
     }
+}
+
+/// The opener of the MySQL or MariaDB executable comment `text` starts with.
+fn executable_comment(text: &str) -> Option<&'static str> {
+    ["/*!", "/*M!"]
+        .into_iter()
+        .find(|opener| text.starts_with(opener))
+}
+
+/// Whether `text` holds nothing to run: only whitespace and comments.
+pub(crate) fn is_only_comments(text: &str, rules: &SqlScanRules) -> bool {
+    let mut scanner = Scanner::new(rules);
+    let mut at = 0;
+    while at < text.len() {
+        if scanner.in_code() && executable_comment(&text[at..]).is_some() {
+            return false;
+        }
+        let (len, code) = scanner.step(text, at);
+        let blank = scanner.in_comment() || scanner.in_code();
+        if !blank || code.is_some_and(|ch| !ch.is_whitespace()) {
+            return false;
+        }
+        at += len;
+    }
+    true
 }
 
 /// Whether the character before byte `at` is part of a word, so a `$` or
