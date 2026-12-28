@@ -311,6 +311,7 @@ fn docker_live_russh_tunnel_follows_recreated_container() {
         None,
         ForwardTarget::Watched(WatchTarget::Docker(fixture.target())),
         free_local_port().unwrap(),
+        next_generation(),
         "127.0.0.1",
         fixture.ssh_port,
     )
@@ -358,6 +359,7 @@ fn docker_live_wrong_container_port_reports_why_on_both_backends() {
         None,
         ForwardTarget::Watched(WatchTarget::Docker(target)),
         free_local_port().unwrap(),
+        next_generation(),
         "127.0.0.1",
         fixture.ssh_port,
     )
@@ -406,6 +408,7 @@ fn docker_live_stopped_container_is_not_dialed() {
         None,
         ForwardTarget::Watched(WatchTarget::Docker(fixture.target())),
         free_local_port().unwrap(),
+        next_generation(),
         "127.0.0.1",
         fixture.ssh_port,
     )
