@@ -73,8 +73,8 @@ jobs:
 
           frontend=false
           rust=false
-          # Frontend tests also inspect Rust/Tauri files (cli.rs, capabilities, tauri.conf.json).
-          if printf '%s\n' "$changed" | grep -qE '^(packages/web-ui/|packages/explain/|packages/plugin-guest/|src-tauri/|tests/|e2e/web/|scripts/web/|docs/web/|docs/architecture/decisions/|package\.json|pnpm-lock\.yaml|eslint\.config\.js|\.github/workflows/ci\.yml)'; then
+          # Frontend tests also inspect Rust/Tauri files (cli.rs, capabilities, tauri.conf.json) and plugin schemas/manifests.
+          if printf '%s\n' "$changed" | grep -qE '^(packages/web-ui/|packages/explain/|packages/plugin-guest/|src-tauri/|plugins/|tests/|e2e/web/|scripts/web/|docs/web/|docs/architecture/decisions/|package\.json|pnpm-lock\.yaml|eslint\.config\.js|\.github/workflows/ci\.yml)'; then
             frontend=true
           fi
           # Rust tests also embed plugin schemas/manifests, shared fixtures, and theme/schema assets via include_str!/include_bytes!.
@@ -255,7 +255,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: src-tauri -> target/web-e2e
           shared-key: web-e2e-server
 
       - name: Install dependencies

@@ -16,6 +16,24 @@ APP_DATA_DIR="$DATA_HOME/tabularis"
 LAUNCH_URL_FILE="${TABULARIS_E2E_LAUNCH_URL_FILE:-$RUNTIME_DIR/launch-url}"
 SQLITE_PATH="${TABULARIS_E2E_SQLITE_PATH:-$RUNTIME_DIR/tabularis-e2e.sqlite}"
 FIXTURE_PLUGINS="$ROOT_DIR/e2e/web/fixtures/plugins"
+SERVER_TARGET_DIR="${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/web-e2e}"
+SERVER_TARGET_DIR="${SERVER_TARGET_DIR:-$ROOT_DIR/src-tauri/target/web-e2e}"
+if [[ "$SERVER_TARGET_DIR" != /* ]]; then
+  SERVER_TARGET_DIR="$PWD/$SERVER_TARGET_DIR"
+fi
+SERVER_BINARY="${TABULARIS_E2E_BINARY:-$SERVER_TARGET_DIR/debug/tabularis}"
+if [[ "$SERVER_BINARY" == */* && "$SERVER_BINARY" != /* ]]; then
+  SERVER_BINARY="$PWD/$SERVER_BINARY"
+fi
+if [[ "$SERVER_BINARY" == */* ]]; then
+  if [[ ! -f "$SERVER_BINARY" || ! -x "$SERVER_BINARY" ]]; then
+    echo "Web E2E server binary not found or not executable: $SERVER_BINARY" >&2
+    exit 1
+  fi
+elif ! command -v "$SERVER_BINARY" >/dev/null 2>&1; then
+  echo "Web E2E server binary not found in PATH: $SERVER_BINARY" >&2
+  exit 1
+fi
 
 rm -rf "$RUNTIME_DIR"
 mkdir -p "$APP_CONFIG_DIR" "$APP_DATA_DIR/plugins" "$RUNTIME_DIR/home" "$RUNTIME_DIR/bin"
@@ -69,7 +87,7 @@ export TABULARIS_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_h
 export BROWSER="$RUNTIME_DIR/bin/xdg-open"
 export PATH="$RUNTIME_DIR/bin:$PATH"
 
-exec "$ROOT_DIR/src-tauri/target/debug/tabularis" \
+exec "$SERVER_BINARY" \
   web \
   --host 127.0.0.1 \
   --port "$PORT" \
