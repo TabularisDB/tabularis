@@ -34,6 +34,14 @@ const SSH_KEEPALIVE_INTERVAL_SECS: u64 = 15;
 /// Unanswered keepalives after which the session counts as dropped.
 const SSH_KEEPALIVE_MAX: usize = 3;
 const LOG_BUFFER_INITIAL_CAPACITY: usize = 64;
+const SSH_TUNNEL_TIMEOUT_MESSAGE: &str =
+    "Timed out waiting for SSH tunnel to establish connection.";
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
+const UPSTREAM_FORWARD_ERROR_WAIT: Duration = Duration::from_millis(100);
+const MAX_CAPTURED_LOG_LINES: usize = 256;
+const MAX_STDERR_SUMMARY_LINES: usize = 10;
+const MAX_STDERR_DEBUG_FALLBACK_LINES: usize = 5;
+const MAX_STDERR_SUMMARY_BYTES: usize = 1024;
 
 #[derive(Clone)]
 enum TunnelBackend {
@@ -154,8 +162,295 @@ pub fn take_forward_error(local_port: u16) -> Option<String> {
         .remove(&local_port)
 }
 
+/// Takes a forward error recorded on `local_port`, polling briefly for the
+/// parent hop's stderr reader thread to finish recording a concurrent failure.
+fn take_forward_error_within(local_port: u16, wait: Duration) -> Option<String> {
+    if let Some(error) = take_forward_error(local_port) {
+        return Some(error);
+    }
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+        if let Some(error) = take_forward_error(local_port) {
+            return Some(error);
+        }
+    }
+    None
+}
+
+fn attach_upstream_forward_error(error: String, upstream_port: Option<u16>) -> String {
+    match upstream_port
+        .and_then(|port| take_forward_error_within(port, UPSTREAM_FORWARD_ERROR_WAIT))
+    {
+        Some(reason) => format!("{reason}\n{error}"),
+        None => error,
+    }
+}
+
 fn unreachable_target(target: &str, error: impl std::fmt::Display) -> String {
     format!("The SSH host could not connect to {}: {}", target, error)
+}
+
+fn parse_forward_error_line(line: &str, target_desc: &str) -> Option<String> {
+    let trimmed = line.trim();
+    // OpenSSH: "channel 2: open failed: connect failed: Connection refused".
+    if let Some((_, reason)) = trimmed.split_once("open failed: ") {
+        let reason = reason.trim();
+        if !reason.is_empty() {
+            return Some(unreachable_target(target_desc, reason));
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix("connect_to ") {
+        if rest.ends_with("failed.") || rest.contains(": failed") {
+            return Some(unreachable_target(target_desc, trimmed));
+        }
+    }
+    None
+}
+
+fn collect_ssh_secrets<'a>(
+    ssh_password: Option<&'a str>,
+    ssh_key_passphrase: Option<&'a str>,
+) -> Vec<&'a str> {
+    [ssh_password, ssh_key_passphrase]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
+        .collect()
+}
+
+fn redact_ssh_secrets(text: &str, secrets: &[&str]) -> String {
+    let mut active: Vec<&str> = secrets
+        .iter()
+        .copied()
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    if active.is_empty() {
+        return text.to_string();
+    }
+    // Single-pass leftmost-longest scan so shorter secrets cannot leave a
+    // partial suffix behind or match inside an already-inserted `[REDACTED]`.
+    active.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let mut out = String::with_capacity(text.len());
+    let mut idx = 0;
+    while idx < text.len() {
+        let rest = &text[idx..];
+        if let Some(&matched) = active.iter().find(|&&s| rest.starts_with(s)) {
+            out.push_str("[REDACTED]");
+            idx += matched.len();
+        } else if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            idx += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Keeps the tail of `text` within `max_bytes` on a valid UTF-8 boundary so
+/// fatal OpenSSH errors printed at the end of stderr are preserved.
+fn truncate_utf8_tail(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut start = text.len().saturating_sub(max_bytes);
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("...{}", &text[start..])
+}
+
+/// Reads lines lossily until EOF or I/O error so a single non-UTF-8 banner or
+/// localized message never terminates stdout/stderr capture for a tunnel.
+fn for_each_lossy_line<R: std::io::Read, F: FnMut(String)>(reader: R, mut on_line: F) {
+    let mut buf_reader = BufReader::new(reader);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match buf_reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                if buf.last() == Some(&b'\n') {
+                    buf.pop();
+                    if buf.last() == Some(&b'\r') {
+                        buf.pop();
+                    }
+                }
+                on_line(String::from_utf8_lossy(&buf).into_owned());
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn is_ssh_debug_line(line: &str) -> bool {
+    line.starts_with("debug1:") || line.starts_with("debug2:") || line.starts_with("debug3:")
+}
+
+fn is_ssh_banner_line(line: &str) -> bool {
+    line.starts_with("OpenSSH_")
+}
+
+fn summarize_ssh_stderr(lines: &[String], secrets: &[&str]) -> Option<String> {
+    let cleaned: Vec<&str> = lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let relevant: Vec<&str> = cleaned
+        .iter()
+        .copied()
+        .filter(|l| !is_ssh_debug_line(l) && !is_ssh_banner_line(l))
+        .collect();
+    let selected: &[&str] = if !relevant.is_empty() {
+        let start = relevant.len().saturating_sub(MAX_STDERR_SUMMARY_LINES);
+        &relevant[start..]
+    } else {
+        let start = cleaned
+            .len()
+            .saturating_sub(MAX_STDERR_DEBUG_FALLBACK_LINES);
+        &cleaned[start..]
+    };
+    let joined = selected.join("\n");
+    let redacted = redact_ssh_secrets(&joined, secrets);
+    Some(truncate_utf8_tail(&redacted, MAX_STDERR_SUMMARY_BYTES))
+}
+
+fn format_system_ssh_timeout_error(
+    upstream_error: Option<&str>,
+    stderr_summary: Option<&str>,
+) -> String {
+    let mut parts = Vec::with_capacity(3);
+    if let Some(upstream) = upstream_error.map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(upstream.to_string());
+    }
+    parts.push(SSH_TUNNEL_TIMEOUT_MESSAGE.to_string());
+    if let Some(stderr) = stderr_summary.map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(format!("SSH stderr: {}", stderr));
+    }
+    parts.join("\n")
+}
+
+fn format_system_ssh_exit_error(
+    status: std::process::ExitStatus,
+    upstream_error: Option<&str>,
+    stderr_summary: Option<&str>,
+    stdout_content: &str,
+) -> String {
+    let base = format!(
+        "SSH process exited prematurely with status: {}.\nStderr: {}\nStdout: {}",
+        status,
+        stderr_summary.unwrap_or_default(),
+        stdout_content
+    );
+    match upstream_error.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(upstream) => format!("{upstream}\n{base}"),
+        None => base,
+    }
+}
+
+fn push_captured_line(log: &Mutex<Vec<String>>, line: String) {
+    if let Ok(mut g) = log.lock() {
+        if g.len() >= MAX_CAPTURED_LOG_LINES {
+            g.remove(0);
+        }
+        g.push(line);
+    }
+}
+
+fn drain_reader(done: Option<mpsc::Receiver<()>>) {
+    if let Some(rx) = done {
+        let _ = rx.recv_timeout(STDERR_DRAIN_TIMEOUT);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait_for_system_ssh_ready(
+    child_arc: &Arc<Mutex<Child>>,
+    ssh_forward_port: u16,
+    timeout: Duration,
+    askpass_server: Option<&crate::askpass::AskpassServer>,
+    stdout_log: &Arc<Mutex<Vec<String>>>,
+    stderr_log: &Arc<Mutex<Vec<String>>>,
+    stdout_done: Option<mpsc::Receiver<()>>,
+    stderr_done: Option<mpsc::Receiver<()>>,
+    upstream_forward_port: Option<u16>,
+    secrets: &[&str],
+) -> Result<(), String> {
+    let mut start = Instant::now();
+
+    while start.elapsed() < timeout {
+        // While the user is answering an askpass prompt (PIN entry,
+        // security-key touch) the clock must not run against them. The
+        // prompt itself is bounded by the askpass response timeout.
+        if askpass_server.is_some_and(|s| s.has_pending()) {
+            start = Instant::now();
+        }
+
+        // Check if process is still alive
+        let exited = {
+            let mut c = child_arc.lock().unwrap();
+            c.try_wait().ok().flatten()
+        };
+        if let Some(status) = exited {
+            drain_reader(stderr_done);
+            drain_reader(stdout_done);
+            let stdout_raw = stdout_log.lock().unwrap().join("\n");
+            let stdout_content = redact_ssh_secrets(&stdout_raw, secrets);
+            let stderr_summary = {
+                let lines = stderr_log.lock().unwrap();
+                summarize_ssh_stderr(&lines, secrets)
+            };
+            let upstream = upstream_forward_port
+                .and_then(|port| take_forward_error_within(port, UPSTREAM_FORWARD_ERROR_WAIT))
+                .map(|msg| redact_ssh_secrets(&msg, secrets));
+            let err_msg = format_system_ssh_exit_error(
+                status,
+                upstream.as_deref(),
+                stderr_summary.as_deref(),
+                &stdout_content,
+            );
+            eprintln!("[SSH Tunnel Error] {}", err_msg);
+            return Err(err_msg);
+        }
+
+        // Try connecting to the local port to see if forwarding is active
+        match TcpStream::connect(format!("127.0.0.1:{}", ssh_forward_port)) {
+            Ok(_) => {
+                eprintln!(
+                    "[SSH Tunnel] Tunnel established successfully on port {}",
+                    ssh_forward_port
+                );
+                return Ok(());
+            }
+            Err(_) => {
+                // Not ready yet, wait a bit
+                thread::sleep(Duration::from_millis(SSH_CONNECT_RETRY_MS));
+            }
+        }
+    }
+
+    // If we timed out, kill and reap the process so its stderr pipe closes and
+    // any diagnostic lines emitted before timeout are drained.
+    if let Ok(mut c) = child_arc.lock() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    drain_reader(stderr_done);
+    let stderr_summary = {
+        let lines = stderr_log.lock().unwrap();
+        summarize_ssh_stderr(&lines, secrets)
+    };
+    let upstream = upstream_forward_port
+        .and_then(|port| take_forward_error_within(port, UPSTREAM_FORWARD_ERROR_WAIT))
+        .map(|msg| redact_ssh_secrets(&msg, secrets));
+    let err_msg = format_system_ssh_timeout_error(upstream.as_deref(), stderr_summary.as_deref());
+    eprintln!("[SSH Tunnel Error] {}", err_msg);
+    Err(err_msg)
 }
 
 fn next_generation() -> u64 {
@@ -309,6 +604,12 @@ impl SshTunnel {
         eprintln!("[SSH Tunnel] Assigned Local Port: {}", local_port);
         // A port can be reused: drop a failure left by an earlier tunnel on it.
         note_forward_error(local_port, None);
+        // When dialing through a local jump-host forward, drop any stale error
+        // left by an earlier attempt so only a failure from this dial is surfaced.
+        let upstream_forward_port = tcp_port.filter(|_| tcp_host == Some("127.0.0.1"));
+        if let Some(port) = upstream_forward_port {
+            take_forward_error(port);
+        }
 
         if use_system_ssh {
             match Self::new_system_ssh(
@@ -324,6 +625,7 @@ impl SshTunnel {
                 askpass_server,
                 connect_host,
                 connect_port,
+                upstream_forward_port,
             ) {
                 Ok(tunnel) => Ok(tunnel),
                 Err(e) if should_fall_back_to_russh(&e, ssh_password, ssh_key_passphrase) => {
@@ -344,6 +646,7 @@ impl SshTunnel {
                         connect_port,
                     )
                     .map_err(|err| {
+                        let err = attach_upstream_forward_error(err, upstream_forward_port);
                         eprintln!("[SSH Tunnel Error] Russh failed: {}", err);
                         err
                     })
@@ -367,12 +670,14 @@ impl SshTunnel {
                 connect_port,
             )
             .map_err(|e| {
+                let e = attach_upstream_forward_error(e, upstream_forward_port);
                 eprintln!("[SSH Tunnel Error] Russh failed: {}", e);
                 e
             })
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_system_ssh(
         ssh_host: &str,
         ssh_port: u16,
@@ -386,6 +691,7 @@ impl SshTunnel {
         askpass_server: Option<crate::askpass::AskpassServer>,
         connect_host: &str,
         connect_port: u16,
+        upstream_forward_port: Option<u16>,
     ) -> Result<Self, String> {
         // A Docker target runs its watcher as the remote command, behind a
         // `-D` forward on a second port; the tunnel's own listener on
@@ -515,110 +821,61 @@ impl SshTunnel {
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
 
         // Spawn threads to capture and log stdout/stderr in real-time
-        if let Some(stdout) = stdout {
+        let stdout_done = stdout.map(|stdout| {
             let log = stdout_log.clone();
             let docker_watch = docker.clone().zip(docker_address.clone());
+            let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
             thread::spawn(move || {
-                let reader = BufReader::new(stdout);
-                for line in reader.lines() {
-                    if let Ok(l) = line {
-                        #[cfg(debug_assertions)]
-                        eprintln!("[SSH System Out] {}", l);
+                for_each_lossy_line(stdout, |l| {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[SSH System Out] {}", l);
 
-                        // The watcher writes for the life of the tunnel, so its
-                        // output is consumed here rather than kept in the log.
-                        if let Some((docker, address)) = &docker_watch {
-                            address.feed(docker, &l);
-                            continue;
-                        }
-
-                        if let Ok(mut g) = log.lock() {
-                            g.push(l);
-                        }
+                    // The watcher writes for the life of the tunnel, so its
+                    // output is consumed here rather than kept in the log.
+                    if let Some((docker, address)) = &docker_watch {
+                        address.feed(docker, &l);
+                        return;
                     }
-                }
-            });
-        }
 
-        if let Some(stderr) = stderr {
+                    push_captured_line(&log, l);
+                });
+                let _ = done_tx.send(());
+            });
+            done_rx
+        });
+
+        let stderr_done = stderr.map(|stderr| {
             let log = stderr_log.clone();
             let target_desc = target.log_description();
+            let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
             thread::spawn(move || {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines() {
-                    if let Ok(l) = line {
-                        #[cfg(debug_assertions)]
-                        eprintln!("[SSH System Err] {}", l);
-                        // OpenSSH: "channel 2: open failed: connect failed: Connection refused".
-                        if let Some((_, reason)) = l.split_once("open failed: ") {
-                            note_forward_error(
-                                local_port,
-                                Some(unreachable_target(&target_desc, reason)),
-                            );
-                        }
-
-                        if let Ok(mut g) = log.lock() {
-                            g.push(l);
-                        }
+                for_each_lossy_line(stderr, |l| {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[SSH System Err] {}", l);
+                    if let Some(forward_error) = parse_forward_error_line(&l, &target_desc) {
+                        note_forward_error(local_port, Some(forward_error));
                     }
-                }
+
+                    push_captured_line(&log, l);
+                });
+                let _ = done_tx.send(());
             });
-        }
+            done_rx
+        });
 
-        // Wait for the tunnel to become ready (port listening)
-        let mut start = Instant::now();
-        let timeout = Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS);
-        let mut ready = false;
-
-        while start.elapsed() < timeout {
-            // While the user is answering an askpass prompt (PIN entry,
-            // security-key touch) the clock must not run against them. The
-            // prompt itself is bounded by the askpass response timeout.
-            if askpass_server.as_ref().is_some_and(|s| s.has_pending()) {
-                start = Instant::now();
-            }
-
-            // Check if process is still alive
-            {
-                let mut c = child_arc.lock().unwrap();
-                if let Ok(Some(status)) = c.try_wait() {
-                    // Collect captured logs
-                    let stdout_content = stdout_log.lock().unwrap().join("\n");
-                    let stderr_content = stderr_log.lock().unwrap().join("\n");
-
-                    let err_msg = format!(
-                        "SSH process exited prematurely with status: {}.\nStderr: {}\nStdout: {}",
-                        status, stderr_content, stdout_content
-                    );
-                    eprintln!("[SSH Tunnel Error] {}", err_msg);
-                    return Err(err_msg);
-                }
-            }
-
-            // Try connecting to the local port to see if forwarding is active
-            match TcpStream::connect(format!("127.0.0.1:{}", ssh_forward_port)) {
-                Ok(_) => {
-                    eprintln!(
-                        "[SSH Tunnel] Tunnel established successfully on port {}",
-                        ssh_forward_port
-                    );
-                    ready = true;
-                    break;
-                }
-                Err(_) => {
-                    // Not ready yet, wait a bit
-                    thread::sleep(Duration::from_millis(SSH_CONNECT_RETRY_MS));
-                }
-            }
-        }
-
-        if !ready {
-            // If we timed out, kill the process
-            if let Ok(mut c) = child_arc.lock() {
-                let _ = c.kill();
-            }
-            return Err("Timed out waiting for SSH tunnel to establish connection.".to_string());
-        }
+        let secrets = collect_ssh_secrets(ssh_password, ssh_key_passphrase);
+        wait_for_system_ssh_ready(
+            &child_arc,
+            ssh_forward_port,
+            Duration::from_secs(SSH_TUNNEL_TIMEOUT_SECS),
+            askpass_server.as_ref(),
+            &stdout_log,
+            &stderr_log,
+            stdout_done,
+            stderr_done,
+            upstream_forward_port,
+            &secrets,
+        )?;
 
         if let Some(address) = docker_address {
             let started = address
@@ -980,6 +1237,7 @@ impl SshTunnel {
     }
 
     pub fn stop(&self) {
+        note_forward_error(self.local_port, None);
         match &self.backend {
             TunnelBackend::Russh(running) => {
                 running.store(false, Ordering::Relaxed);
@@ -1251,12 +1509,16 @@ fn ssh_exec_with_askpass(
     let use_system_ssh = should_use_system_ssh(ssh_password, ssh_key_file);
     let connect_host = tcp_host.unwrap_or(ssh_host);
     let connect_port = tcp_port.unwrap_or(ssh_port);
+    let upstream_forward_port = tcp_port.filter(|_| tcp_host == Some("127.0.0.1"));
+    if let Some(port) = upstream_forward_port {
+        take_forward_error(port);
+    }
     eprintln!(
         "[SSH Test] Testing connection to {}:{} (Connect={}:{}) as {} (UseSystemSSH={}, AllowPrompt={})",
         ssh_host, ssh_port, connect_host, connect_port, ssh_user, use_system_ssh, ssh_allow_passphrase_prompt
     );
 
-    if use_system_ssh {
+    let result = if use_system_ssh {
         match test_ssh_connection_system(
             ssh_host,
             ssh_port,
@@ -1301,7 +1563,8 @@ fn ssh_exec_with_askpass(
             connect_port,
             command,
         )
-    }
+    };
+    result.map_err(|err| attach_upstream_forward_error(err, upstream_forward_port))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1457,7 +1720,8 @@ fn test_ssh_connection_system(
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let secrets = collect_ssh_secrets(ssh_password, ssh_key_passphrase);
+        let stderr = redact_ssh_secrets(&String::from_utf8_lossy(&output.stderr), &secrets);
         let err = match remote_command {
             // ssh exits with 255 for its own errors; any other code is the
             // remote command's.
@@ -2227,6 +2491,315 @@ mod tests {
             assert!(args.contains(&"Hostname=127.0.0.1".to_string()));
             assert!(args.contains(&"HostKeyAlias=[db-bastion.internal]:2222".to_string()));
             assert!(args.contains(&"deploy@db-bastion.internal".to_string()));
+        }
+    }
+
+    mod stderr_surfacing_tests {
+        use super::*;
+
+        #[test]
+        fn parse_forward_error_line_extracts_open_failed_and_connect_to_reasons() {
+            assert_eq!(
+                parse_forward_error_line(
+                    "channel 2: open failed: connect failed: Connection refused",
+                    "bastion2:22",
+                ),
+                Some(
+                    "The SSH host could not connect to bastion2:22: connect failed: Connection refused"
+                        .to_string()
+                )
+            );
+            assert_eq!(
+                parse_forward_error_line(
+                    "connect_to bastion2 port 22: failed.\r",
+                    "bastion2:22",
+                ),
+                Some(
+                    "The SSH host could not connect to bastion2:22: connect_to bastion2 port 22: failed."
+                        .to_string()
+                )
+            );
+            assert_eq!(
+                parse_forward_error_line("debug1: Connection established.", "bastion2:22"),
+                None
+            );
+        }
+
+        #[test]
+        fn summarize_ssh_stderr_prefers_non_debug_lines_and_strips_banner() {
+            let lines = vec![
+                "OpenSSH_9.6p1, LibreSSL 3.3.6".to_string(),
+                "debug1: Reading configuration data /etc/ssh/ssh_config".to_string(),
+                "debug2: fd 3 setting O_NONBLOCK".to_string(),
+                "channel 2: open failed: connect failed: Connection refused".to_string(),
+                "debug1: channel 2: free: direct-tcpip".to_string(),
+            ];
+            assert_eq!(
+                summarize_ssh_stderr(&lines, &[]),
+                Some("channel 2: open failed: connect failed: Connection refused".to_string())
+            );
+        }
+
+        #[test]
+        fn summarize_ssh_stderr_falls_back_to_tail_debug_lines_when_no_errors() {
+            let lines: Vec<String> = (1..=8)
+                .map(|i| format!("debug1: handshake step {i}"))
+                .collect();
+            assert_eq!(
+                summarize_ssh_stderr(&lines, &[]),
+                Some(
+                    [
+                        "debug1: handshake step 4",
+                        "debug1: handshake step 5",
+                        "debug1: handshake step 6",
+                        "debug1: handshake step 7",
+                        "debug1: handshake step 8",
+                    ]
+                    .join("\n")
+                )
+            );
+        }
+
+        #[test]
+        fn summarize_ssh_stderr_redacts_secrets_and_passphrases() {
+            let lines = vec![
+                "ssh: failed with pass and passphrase-123 and acct-secret and RED".to_string(),
+            ];
+            let summary =
+                summarize_ssh_stderr(&lines, &["pass", "passphrase-123", "acct-secret", "RED"])
+                    .unwrap();
+            assert!(!summary.contains("passphrase-123"));
+            assert!(!summary.contains("acct-secret"));
+            assert!(!summary.contains("pass"));
+            assert_eq!(
+                summary,
+                "ssh: failed with [REDACTED] and [REDACTED] and [REDACTED] and [REDACTED]"
+            );
+        }
+
+        #[test]
+        fn summarize_ssh_stderr_returns_none_for_empty_or_whitespace() {
+            let lines = vec!["".to_string(), "   \r\n  ".to_string()];
+            assert_eq!(summarize_ssh_stderr(&lines, &[]), None);
+        }
+
+        #[test]
+        fn summarize_ssh_stderr_truncates_utf8_tail_preserving_fatal_error() {
+            let lines = vec!["é".repeat(MAX_STDERR_SUMMARY_BYTES)];
+            let summary = summarize_ssh_stderr(&lines, &[]).unwrap();
+            assert!(summary.starts_with("..."));
+            assert!(summary.len() <= MAX_STDERR_SUMMARY_BYTES + 3);
+
+            let mut banner_plus_fatal: Vec<String> = (1..=9)
+                .map(|i| format!("Notice {i}: {}", "x".repeat(170)))
+                .collect();
+            banner_plus_fatal.push("Permission denied (publickey).".to_string());
+            let tail_summary = summarize_ssh_stderr(&banner_plus_fatal, &[]).unwrap();
+            assert!(tail_summary.starts_with("..."));
+            assert!(tail_summary.ends_with("Permission denied (publickey)."));
+        }
+
+        #[test]
+        fn lossy_line_reader_continues_past_non_utf8_bytes() {
+            let raw = b"Latin-1 banner: \xe9\xe8\nPermission denied (publickey).\nchannel 2: open failed: connect failed: Connection refused\n";
+            let mut captured = Vec::new();
+            for_each_lossy_line(&raw[..], |line| captured.push(line));
+            assert_eq!(captured.len(), 3);
+            assert!(captured[0].starts_with("Latin-1 banner:"));
+            assert_eq!(captured[1], "Permission denied (publickey).");
+            assert_eq!(
+                parse_forward_error_line(&captured[2], "bastion2:22"),
+                Some(
+                    "The SSH host could not connect to bastion2:22: connect failed: Connection refused"
+                        .to_string()
+                )
+            );
+        }
+
+        #[test]
+        fn format_timeout_error_includes_upstream_and_stderr_when_present() {
+            assert_eq!(
+                format_system_ssh_timeout_error(None, None),
+                SSH_TUNNEL_TIMEOUT_MESSAGE
+            );
+            assert_eq!(
+                format_system_ssh_timeout_error(
+                    Some("The SSH host could not connect to bastion2:22: connect failed: Connection refused"),
+                    Some("kex_exchange_identification: Connection closed by remote host"),
+                ),
+                "The SSH host could not connect to bastion2:22: connect failed: Connection refused\n\
+                 Timed out waiting for SSH tunnel to establish connection.\n\
+                 SSH stderr: kex_exchange_identification: Connection closed by remote host"
+            );
+        }
+
+        #[cfg(unix)]
+        struct CapturedChild {
+            child: Arc<Mutex<Child>>,
+            stdout_log: Arc<Mutex<Vec<String>>>,
+            stderr_log: Arc<Mutex<Vec<String>>>,
+            stdout_done: Option<mpsc::Receiver<()>>,
+            stderr_done: Option<mpsc::Receiver<()>>,
+        }
+
+        #[cfg(unix)]
+        fn spawn_sh_with_readers(script: &str) -> CapturedChild {
+            let mut child = Command::new("sh")
+                .arg("-c")
+                .arg(script)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+            let stdout_log = Arc::new(Mutex::new(Vec::new()));
+            let stderr_log = Arc::new(Mutex::new(Vec::new()));
+
+            let stdout_done = stdout.map(|out| {
+                let log = stdout_log.clone();
+                let (tx, rx) = mpsc::sync_channel::<()>(1);
+                thread::spawn(move || {
+                    for_each_lossy_line(out, |line| push_captured_line(&log, line));
+                    let _ = tx.send(());
+                });
+                rx
+            });
+            let stderr_done = stderr.map(|err| {
+                let log = stderr_log.clone();
+                let (tx, rx) = mpsc::sync_channel::<()>(1);
+                thread::spawn(move || {
+                    for_each_lossy_line(err, |line| push_captured_line(&log, line));
+                    let _ = tx.send(());
+                });
+                rx
+            });
+
+            CapturedChild {
+                child: Arc::new(Mutex::new(child)),
+                stdout_log,
+                stderr_log,
+                stdout_done,
+                stderr_done,
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn timeout_surfaces_captured_stderr_and_redacts_passphrase() {
+            let unused_port = free_local_port().unwrap();
+            let captured = spawn_sh_with_readers(
+                "echo 'debug1: Connecting to bastion2 port 22.' >&2; \
+                 echo 'channel 2: open failed: connect failed: Connection refused (key-passphrase-secret)' >&2; \
+                 sleep 30",
+            );
+
+            let err = wait_for_system_ssh_ready(
+                &captured.child,
+                unused_port,
+                Duration::from_millis(150),
+                None,
+                &captured.stdout_log,
+                &captured.stderr_log,
+                captured.stdout_done,
+                captured.stderr_done,
+                None,
+                &["key-passphrase-secret"],
+            )
+            .unwrap_err();
+
+            assert!(err.contains(SSH_TUNNEL_TIMEOUT_MESSAGE), "err was: {err}");
+            assert!(
+                err.contains("connect failed: Connection refused"),
+                "err was: {err}"
+            );
+            assert!(
+                !err.contains("key-passphrase-secret"),
+                "secret leaked in: {err}"
+            );
+            assert!(err.contains("[REDACTED]"), "err was: {err}");
+            assert!(!err.contains("debug1:"), "debug noise in: {err}");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn timeout_surfaces_upstream_bastion_forward_error() {
+            let unused_port = free_local_port().unwrap();
+            let parent_hop_port = free_local_port().unwrap();
+            note_forward_error(
+                parent_hop_port,
+                Some(unreachable_target(
+                    "bastion2:22",
+                    "connect failed: Name or service not known",
+                )),
+            );
+            let captured = spawn_sh_with_readers("sleep 30");
+
+            let err = wait_for_system_ssh_ready(
+                &captured.child,
+                unused_port,
+                Duration::from_millis(150),
+                None,
+                &captured.stdout_log,
+                &captured.stderr_log,
+                captured.stdout_done,
+                captured.stderr_done,
+                Some(parent_hop_port),
+                &[],
+            )
+            .unwrap_err();
+
+            assert!(
+                err.contains(
+                    "The SSH host could not connect to bastion2:22: connect failed: Name or service not known"
+                ),
+                "err was: {err}"
+            );
+            assert!(err.contains(SSH_TUNNEL_TIMEOUT_MESSAGE), "err was: {err}");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn premature_exit_surfaces_upstream_forward_error_and_drains_stderr() {
+            let unused_port = free_local_port().unwrap();
+            let parent_hop_port = free_local_port().unwrap();
+            note_forward_error(
+                parent_hop_port,
+                Some(unreachable_target(
+                    "bastion2:22",
+                    "connect failed: Connection refused",
+                )),
+            );
+            let captured = spawn_sh_with_readers(
+                "echo 'kex_exchange_identification: Connection closed by remote host (my-secret-pw)' >&2; exit 255",
+            );
+
+            let err = wait_for_system_ssh_ready(
+                &captured.child,
+                unused_port,
+                Duration::from_secs(2),
+                None,
+                &captured.stdout_log,
+                &captured.stderr_log,
+                captured.stdout_done,
+                captured.stderr_done,
+                Some(parent_hop_port),
+                &["my-secret-pw"],
+            )
+            .unwrap_err();
+
+            assert!(
+                err.contains(
+                    "The SSH host could not connect to bastion2:22: connect failed: Connection refused"
+                ),
+                "err was: {err}"
+            );
+            assert!(
+                err.contains("kex_exchange_identification: Connection closed by remote host"),
+                "err was: {err}"
+            );
+            assert!(!err.contains("my-secret-pw"), "secret leaked in: {err}");
+            assert!(err.contains("[REDACTED]"), "err was: {err}");
         }
     }
 }
