@@ -396,9 +396,12 @@ const LEADING_ZERO_RE = /^-?0\d/;
 const REAL_RE = /^-?(?:\d*\.\d+|\d+(?:\.\d+)?[eE][+-]?\d+)$/;
 const BOOL_VALUES = new Set(['true', 'false', 'yes', 'no', '1', '0']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
-// Header detection still reads those values as data: a first row of `1,5` or
-// `31/12/2024` is not a row of column names.
+// The whole value has to be a date and time: `2024-01-01 10:00 Server started` is text.
+const DATETIME_RE =
+    /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?: ?[AP]M)?(?: ?(?:Z|UTC|GMT|[+-]\d{2}(?::?\d{2})?))?$/i;
+// Header detection still reads those values as data: a first row of `1,5`, `31/12/2024`
+// or `2024-01-01 10:00 Server started` is not a row of column names.
+const DATETIME_START_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
 const LOCALE_REAL_RE = /^-?(?:\d*,\d+|\d+(?:,\d+)?[eE][+-]?\d+)$/;
 const LOCALE_DATE_RE = /^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
 
@@ -427,10 +430,11 @@ function classifyValue(v: string): RawType {
     return 'TEXT';
 }
 
-/** Like `classifyValue`, but also reads decimal commas and day/month dates as data. */
+/** Like `classifyValue`, but also reads decimal commas, day/month dates and log lines as data. */
 function classifyValueShape(v: string): RawType {
     const type = classifyValue(v);
     if (type !== 'TEXT') return type;
+    if (DATETIME_START_RE.test(v)) return 'DATETIME';
     if (LOCALE_DATE_RE.test(v)) return 'DATE';
     if (LOCALE_REAL_RE.test(v) && !LEADING_ZERO_RE.test(v)) return 'REAL';
     return type;
@@ -470,6 +474,14 @@ function inferClipboardColumnType(
         return {type: 'TEXT', confidence: 'high'};
     }
     return inferred;
+}
+
+/**
+ * Whether any row leaves this column empty. The import writes an empty cell as NULL, so
+ * a single one, also after the sampled rows, means the new column can't be NOT NULL.
+ */
+function hasEmptyCell(rows: string[][], column: number): boolean {
+    return rows.some((row) => (row[column] ?? '') === '');
 }
 
 function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
@@ -579,7 +591,7 @@ export function parseClipboardText(
     const inferredColumns: InferredColumn[] = headers.map((name, i) => {
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
-        const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
+        const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         if (confidence === 'low') {
             warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
@@ -656,7 +668,7 @@ export function reParseWithHeaderOption(
     const inferredColumns: InferredColumn[] = headers.map((name, i) => {
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
-        const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
+        const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         return {
             name,
