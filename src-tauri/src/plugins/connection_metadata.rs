@@ -30,6 +30,7 @@ pub struct ConnectionCapabilityOverrides {
     pub triggers: Option<bool>,
     pub user_management: Option<bool>,
     pub server_sessions: Option<bool>,
+    pub server_session_cancel: Option<bool>,
     pub server_session_blocking_chains: Option<bool>,
     pub routine_management: Option<bool>,
     pub identifier_quote: Option<String>,
@@ -83,8 +84,10 @@ impl ConnectionCapabilityOverrides {
         if let Some(dialect) = self.sql_dialect {
             result.sql_dialect = Some(dialect);
         }
-        // Discovery cannot lift a manifest-level read-only restriction.
+        // Discovery cannot lift a manifest-level read-only or cancel restriction.
         result.readonly = base.readonly || self.readonly.unwrap_or(false);
+        result.server_session_cancel =
+            base.server_session_cancel && self.server_session_cancel.unwrap_or(true);
         if let Some(quote) = &self.identifier_quote {
             if !matches!(quote.as_str(), "\"" | "`") {
                 return Err(

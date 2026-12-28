@@ -79,6 +79,12 @@ function parseTsv(text: string): string[][] {
     const rows: string[][] = [];
     let cells: string[] = [];
     let current = '';
+    let quotedField = false;
+    const finishField = () => {
+        cells.push(quotedField ? current : current.trim());
+        current = '';
+        quotedField = false;
+    };
     // Strip only surrounding line breaks: a leading or trailing tab is an empty
     // cell (a range copied with an empty top-left cell starts with one), and
     // trimming it would shift that row's cells one column to the left.
@@ -87,22 +93,21 @@ function parseTsv(text: string): string[][] {
         const ch = input[i];
         const quoted = ch === '"' && current === '' ? readQuotedTsvField(input, i) : null;
         if (quoted) {
+            quotedField = true;
             current = quoted.text;
             i = quoted.end - 1;
         } else if (ch === '\t') {
-            cells.push(current.trim());
-            current = '';
+            finishField();
         } else if (ch === '\n' || ch === '\r') {
             if (ch === '\r' && input[i + 1] === '\n') i++;
-            cells.push(current.trim());
+            finishField();
             rows.push(cells);
             cells = [];
-            current = '';
         } else {
             current += ch;
         }
     }
-    cells.push(current.trim());
+    finishField();
     rows.push(cells);
     return rows;
 }
@@ -174,8 +179,9 @@ function parseCsv(text: string): string[][] {
 }
 
 function nonEmptyRows(rows: string[][], format: ClipboardFormat): string[][] {
-    // parseCsv already trimmed unquoted fields. Remaining whitespace is data.
-    return rows.filter((row) => row.some((cell) => (format === 'csv' ? cell : cell.trim()) !== ''));
+    // CSV and TSV parsers already trimmed unquoted fields. Remaining whitespace is data.
+    const delimited = format === 'csv' || format === 'tsv';
+    return rows.filter((row) => row.some((cell) => (delimited ? cell : cell.trim()) !== ''));
 }
 
 function jsonRowFields(row: Node): Record<string, Node> {
@@ -296,10 +302,19 @@ const INTEGER_RE = /^-?\d+$/;
 // `007`, `01234` or `00.5`: codes (ZIP codes, phone numbers, ids) whose leading zeros
 // a numeric column would drop.
 const LEADING_ZERO_RE = /^-?0\d/;
-const REAL_RE = /^-?(?:\d*[.,]\d+|\d+(?:[.,]\d+)?[eE][+-]?\d+)$/;
+// Values are inserted as written, so only types the database reads directly are inferred;
+// decimal commas (`1,5`) and day/month dates (`31/12/2024`) stay TEXT.
+const REAL_RE = /^-?(?:\d*\.\d+|\d+(?:\.\d+)?[eE][+-]?\d+)$/;
 const BOOL_VALUES = new Set(['true', 'false', 'yes', 'no', '1', '0']);
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$|^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
-const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// The whole value has to be a date and time: `2024-01-01 10:00 Server started` is text.
+const DATETIME_RE =
+    /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?: ?[AP]M)?(?: ?(?:Z|UTC|GMT|[+-]\d{2}(?::?\d{2})?))?$/i;
+// Header detection still reads those values as data: a first row of `1,5`, `31/12/2024`
+// or `2024-01-01 10:00 Server started` is not a row of column names.
+const DATETIME_START_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+const LOCALE_REAL_RE = /^-?(?:\d*,\d+|\d+(?:,\d+)?[eE][+-]?\d+)$/;
+const LOCALE_DATE_RE = /^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
 
 type RawType = InferredSqlType;
 
@@ -309,7 +324,7 @@ function classifyValue(v: string): RawType {
     if (DATE_RE.test(v)) return 'DATE';
     if (LEADING_ZERO_RE.test(v)) return 'TEXT';
     if (INTEGER_RE.test(v)) return 'INTEGER';
-    if (REAL_RE.test(v.replace(',', '.'))) return 'REAL';
+    if (REAL_RE.test(v)) return 'REAL';
     if (BOOL_VALUES.has(lv)) return 'BOOLEAN';
     if (
         (v.startsWith('{') || v.startsWith('[')) &&
@@ -326,11 +341,24 @@ function classifyValue(v: string): RawType {
     return 'TEXT';
 }
 
-function inferType(values: string[]): {type: InferredSqlType; confidence: 'high' | 'low'} {
+/** Like `classifyValue`, but also reads decimal commas, day/month dates and log lines as data. */
+function classifyValueShape(v: string): RawType {
+    const type = classifyValue(v);
+    if (type !== 'TEXT') return type;
+    if (DATETIME_START_RE.test(v)) return 'DATETIME';
+    if (LOCALE_DATE_RE.test(v)) return 'DATE';
+    if (LOCALE_REAL_RE.test(v) && !LEADING_ZERO_RE.test(v)) return 'REAL';
+    return type;
+}
+
+function inferType(
+    values: string[],
+    classify: (v: string) => RawType = classifyValue,
+): {type: InferredSqlType; confidence: 'high' | 'low'} {
     const nonEmpty = values.filter((v) => v !== '');
     if (nonEmpty.length === 0) return {type: 'TEXT', confidence: 'low'};
 
-    const types = nonEmpty.map(classifyValue);
+    const types = nonEmpty.map(classify);
     const unique = new Set(types);
 
     if (unique.size === 1) return {type: types[0], confidence: 'high'};
@@ -359,6 +387,14 @@ function inferClipboardColumnType(
     return inferred;
 }
 
+/**
+ * Whether any row leaves this column empty. The import writes an empty cell as NULL, so
+ * a single one, also after the sampled rows, means the new column can't be NOT NULL.
+ */
+function hasEmptyCell(rows: string[][], column: number): boolean {
+    return rows.some((row) => (row[column] ?? '') === '');
+}
+
 function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
     if (dataRows.length === 0) return true;
     // If all first-row values are non-numeric strings while data has numerics, likely header
@@ -367,8 +403,8 @@ function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
     firstRow.forEach((h, i) => {
         const colValues = sample.map((r) => r[i] ?? '').filter(Boolean);
         if (colValues.length === 0) return;
-        const {type: colType} = inferType(colValues);
-        const {type: headerType} = inferType([h]);
+        const {type: colType} = inferType(colValues, classifyValueShape);
+        const {type: headerType} = inferType([h], classifyValueShape);
         if (colType !== 'TEXT' && headerType === colType) headerMatchesDataType++;
     });
     return headerMatchesDataType < firstRow.length / 2;
@@ -465,7 +501,7 @@ export function parseClipboardText(
     const inferredColumns: InferredColumn[] = headers.map((name, i) => {
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
-        const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
+        const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         if (confidence === 'low') {
             warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
@@ -542,7 +578,7 @@ export function reParseWithHeaderOption(
     const inferredColumns: InferredColumn[] = headers.map((name, i) => {
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
-        const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
+        const nullable = hasEmptyCell(dataRows, i);
         const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         return {
             name,

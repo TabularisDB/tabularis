@@ -1,4 +1,5 @@
 mod approval_preview;
+mod undo_write;
 
 pub use approval_preview::CompletedPreview;
 
@@ -78,6 +79,9 @@ pub enum AiCommand {
         approval_id: String,
         edited_query: Option<String>,
     },
+    UndoWrite {
+        event_id: String,
+    },
 }
 
 pub async fn execute(
@@ -99,7 +103,7 @@ pub async fn execute(
             .and_then(|value| value.get("pending").cloned())
             .unwrap_or_else(|| serde_json::json!([]));
             Ok(
-                serde_json::json!({"providers":crate::ai_assistants::list_installed(&runtime.paths.plugins_dir()), "pendingMigration":pending}),
+                serde_json::json!({"providers":crate::ai_assistants::list_available(runtime), "pendingMigration":pending}),
             )
         }
         AiCommand::MigrateProviders => {
@@ -116,10 +120,10 @@ pub async fn execute(
             Ok(Value::Null)
         }
         AiCommand::CheckKey { provider } => {
-            json(get_api_key(runtime, &state.credential_cache, &provider).is_ok())
+            json(provider_status(runtime, &state.credential_cache, &provider).configured)
         }
         AiCommand::CheckKeyStatus { provider } => {
-            json(key_status(runtime, &state.credential_cache, &provider))
+            json(provider_status(runtime, &state.credential_cache, &provider))
         }
         AiCommand::GetModels { force_refresh } => {
             json(crate::ai::get_models(runtime, &state.credential_cache, force_refresh).await?)
@@ -173,7 +177,9 @@ pub async fn execute(
             let filter = filter.unwrap_or_default();
             json(
                 tokio::task::spawn_blocking(move || {
-                    crate::ai_activity::read_events_in(&config_dir, &filter)
+                    let mut events = crate::ai_activity::read_events_in(&config_dir, &filter)?;
+                    crate::ai_undo::refresh_in(&config_dir, &mut events);
+                    Ok::<_, String>(events)
                 })
                 .await
                 .map_err(|error| error.to_string())??,
@@ -193,7 +199,10 @@ pub async fn execute(
             let config_dir = runtime.paths.config_dir().to_path_buf();
             json(
                 tokio::task::spawn_blocking(move || {
-                    crate::ai_activity::read_session_events_in(&config_dir, &session_id)
+                    let mut events =
+                        crate::ai_activity::read_session_events_in(&config_dir, &session_id)?;
+                    crate::ai_undo::refresh_in(&config_dir, &mut events);
+                    Ok::<_, String>(events)
                 })
                 .await
                 .map_err(|error| error.to_string())??,
@@ -234,6 +243,9 @@ pub async fn execute(
             approval_preview::preview(runtime, state, web_session_id, &approval_id, edited_query)
                 .await?,
         ),
+        AiCommand::UndoWrite { event_id } => {
+            json(undo_write::undo(runtime, state, web_session_id, event_id).await?)
+        }
     }
 }
 
@@ -286,6 +298,21 @@ pub fn get_api_key(
     }
 
     environment_key(runtime, provider).ok_or_else(|| missing_key_error(provider))
+}
+
+/// Status of any provider: its own key, or the connection of a driver plugin.
+pub fn provider_status(
+    runtime: &RuntimeContext,
+    cache: &CredentialCache,
+    provider: &str,
+) -> AiKeyStatus {
+    match crate::ai_assistants::connection_ready(runtime, provider) {
+        Some(configured) => AiKeyStatus {
+            configured,
+            from_env: false,
+        },
+        None => key_status(runtime, cache, provider),
+    }
 }
 
 pub fn key_status(

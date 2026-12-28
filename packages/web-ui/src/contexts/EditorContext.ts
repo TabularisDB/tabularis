@@ -59,6 +59,8 @@ export interface EditorContextType {
     /** Preview switches do not change MRU history until the selection is committed. */
     setActiveTabId: (id: string, options?: {preview?: boolean}) => void;
     getRecentTabIds: () => string[];
+    /** The saved tabs of the active connection are in; loading them replaces its tabs. */
+    tabsLoaded: boolean;
     getSchema: (
         connectionId: string,
         schemaVersion?: number,

@@ -197,8 +197,8 @@ describe('plugin isolation acceptance contract', () => {
         expect(explainDesign).toContain('migration');
         expect(guide).toContain('UI_SANDBOX_DESIGN.md');
         expect(apiReadme).toContain('has no direct Tauri `invoke` access');
-        expect(apiVersion).toMatch(/API_VERSION = ["']0\.4\.3["']/);
-        expect(apiVersion).toMatch(/MIN_HOST_VERSION = ["']0\.4\.3["']/);
+        expect(apiVersion).toMatch(/API_VERSION = ["']0\.4\.4["']/);
+        expect(apiVersion).toMatch(/MIN_HOST_VERSION = ["']0\.4\.4["']/);
         expect(uiDesign).toContain('database-enforced read-only context');
         expect(uiDesign).toContain('Related connection-export hardening');
         expect(uiDesign).toContain('exchangeGoogleOAuthToken');

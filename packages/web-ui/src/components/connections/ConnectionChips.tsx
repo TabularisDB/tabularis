@@ -1,5 +1,5 @@
 import type {SyntheticEvent} from 'react';
-import {Shield, PlugZap, LockKeyhole} from 'lucide-react';
+import {Shield, PlugZap, LockKeyhole, Share2} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import type {SavedConnection} from '@/contexts/DatabaseContext';
@@ -7,6 +7,7 @@ import type {PluginManifest} from '@/types/plugins';
 import type {ConnectionTag} from '@/types/tags';
 import {usePluginRegistry} from '@/hooks/usePluginRegistry';
 import {getPluginDriverDisplayName} from '@/utils/driverUI';
+import {isTeamShared} from '@/utils/teamShare';
 import {Chip} from '@/components/ui/Chip';
 import {UpdateTooltip} from '@/components/ui/UpdateTooltip';
 import {PluginUpdateIndicator} from '@/components/plugins/PluginUpdateIndicator';
@@ -30,8 +31,8 @@ const stopCardEvents = {
 /**
  * The attribute chips of a saved connection, in a fixed order shared by the
  * grid card and the list row: driver facts first (name, deprecation, pending
- * update), then where it lives (environment, tags), then how it is reached
- * (SSH, K8s, SSM), then anything blocking it (plugin disabled).
+ * update), then where it lives (environment, team sharing, tags), then how it
+ * is reached (SSH, K8s, SSM), then anything blocking it (plugin disabled).
  */
 export const ConnectionChips = ({
     conn,
@@ -84,6 +85,15 @@ export const ConnectionChips = ({
                 </UpdateTooltip>
             )}
             <EnvironmentBadge environment={conn.environment} />
+            {isTeamShared(conn) && (
+                <Chip
+                    tone="theme"
+                    icon={<Share2 size={8} />}
+                    title={t('connections.sharedTooltip')}
+                >
+                    {t('connections.shared')}
+                </Chip>
+            )}
             {(conn.params.read_only || driverManifest?.capabilities.readonly) && (
                 <Chip tone="warning" icon={<LockKeyhole size={8} />}>
                     {t('readOnly.label')}

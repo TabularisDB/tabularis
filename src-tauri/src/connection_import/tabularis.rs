@@ -360,6 +360,7 @@ mod tests {
             tag_ids: None,
             environment: None,
             managed: false,
+            managed_by: None,
         }
     }
 
@@ -550,6 +551,7 @@ mod tests {
         c.params.ssh_connection_id = Some("ssh-old".into());
         let mut p = payload(vec![], vec![c]);
         p.ssh_connections.push(SshConnection {
+            managed_by: None,
             id: "ssh-old".into(),
             name: "bastion".into(),
             host: "bastion".into(),
@@ -580,6 +582,7 @@ mod tests {
         c.params.ssh_connection_id = Some("ssh-target".into());
         let mut p = payload(vec![], vec![c]);
         p.ssh_connections.push(SshConnection {
+            managed_by: None,
             id: "ssh-bastion".into(),
             name: "bastion".into(),
             host: "bastion.internal".into(),
@@ -594,6 +597,7 @@ mod tests {
             jump_host_id: None,
         });
         p.ssh_connections.push(SshConnection {
+            managed_by: None,
             id: "ssh-target".into(),
             name: "target".into(),
             host: "db-gate.internal".into(),
@@ -640,6 +644,7 @@ mod tests {
         // Build a 6-hop chain (7 profiles: ssh-0 <- ssh-1 <- ... <- ssh-6) with padded jump IDs.
         for idx in 0..=6 {
             p.ssh_connections.push(SshConnection {
+                managed_by: None,
                 id: format!("ssh-{idx}"),
                 name: format!("hop-{idx}"),
                 host: format!("hop-{idx}.internal"),

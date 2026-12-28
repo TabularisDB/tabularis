@@ -6,6 +6,7 @@ import {
     formatSessionDuration,
     isSessionActive,
     sortServerSessions,
+    supportsServerSessionCancel,
     supportsServerSessions,
     truncateSessionQuery,
     parseSessionMinDuration,
@@ -183,6 +184,20 @@ describe('serverSessions', () => {
             expect(
                 filterServerSessions(sampleSessions, '127.0.0.1', false).map((s) => s.id),
             ).toEqual(['2']);
+        });
+    });
+
+    describe('supportsServerSessionCancel', () => {
+        it('defaults to true when server_sessions is enabled and respects explicit false', () => {
+            expect(supportsServerSessionCancel(null)).toBe(false);
+            expect(supportsServerSessionCancel({server_sessions: false})).toBe(false);
+            expect(supportsServerSessionCancel({server_sessions: true})).toBe(true);
+            expect(
+                supportsServerSessionCancel({server_sessions: true, server_session_cancel: true}),
+            ).toBe(true);
+            expect(
+                supportsServerSessionCancel({server_sessions: true, server_session_cancel: false}),
+            ).toBe(false);
         });
     });
 

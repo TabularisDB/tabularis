@@ -2,8 +2,10 @@ import type {ConnectionTestProgressPayload} from '@/utils/connectionTest';
 import type {BatchStatementResult} from '@/types/editor';
 import type {AuthorizationLevel, TableTransferStatus} from './contract';
 import type {SshAskpassRequest} from '@/types/askpass';
+import type {IamMfaRequest} from '@/types/iamMfa';
 import type {RequestId} from './errors';
 import type {AiActivityEvent, PendingApproval} from '@/types/ai';
+import type {TeamShareStatus, TeamShareSyncReport} from '@/utils/teamShare';
 
 export interface EventDefinition<Payload, Authorization extends AuthorizationLevel> {
     readonly payload: Payload;
@@ -95,6 +97,8 @@ export interface EventMap {
     export_progress: EventDefinition<{connection_id: string; rows_processed: number}, 'database'>;
     'ssh-askpass://request': EventDefinition<SshAskpassRequest, 'sensitive'>;
     'ssh-askpass://dismiss': EventDefinition<number, 'sensitive'>;
+    'iam-mfa://request': EventDefinition<IamMfaRequest, 'sensitive'>;
+    'iam-mfa://dismiss': EventDefinition<number, 'sensitive'>;
     'ai://pending_approval': EventDefinition<PendingApproval, 'sensitive'>;
     'ai://activity': EventDefinition<AiActivityEvent, 'sensitive'>;
     'theme-catalog-changed': EventDefinition<null, 'session'>;
@@ -108,6 +112,12 @@ export interface EventMap {
     'tabularis://plugin-installed': EventDefinition<{slug: string}, 'session'>;
     /** Desktop-only: files are waiting in `consume_pending_data_files`. */
     'tabularis://open-data-files': EventDefinition<null, 'local-admin'>;
+    /** Desktop-only: queries are waiting in `claim_editor_requests`. */
+    'tabularis://editor-requests': EventDefinition<null, 'local-admin'>;
+    'team-share-synced': EventDefinition<TeamShareSyncReport, 'local-admin'>;
+    /** `explicit` when the user asked for the shared connection (edit, export, duplicate). */
+    'team-share-locked': EventDefinition<{explicit?: boolean} | null, 'local-admin'>;
+    'team-share-status': EventDefinition<TeamShareStatus, 'local-admin'>;
 }
 
 export type EventName = keyof EventMap;
@@ -152,6 +162,8 @@ export const EVENT_AUTHORIZATION = {
     export_progress: 'database',
     'ssh-askpass://request': 'sensitive',
     'ssh-askpass://dismiss': 'sensitive',
+    'iam-mfa://request': 'sensitive',
+    'iam-mfa://dismiss': 'sensitive',
     'ai://pending_approval': 'sensitive',
     'ai://activity': 'sensitive',
     'theme-catalog-changed': 'session',
@@ -161,4 +173,8 @@ export const EVENT_AUTHORIZATION = {
     'tabularis://ai-providers-changed': 'session',
     'tabularis://plugin-installed': 'session',
     'tabularis://open-data-files': 'local-admin',
+    'tabularis://editor-requests': 'local-admin',
+    'team-share-synced': 'local-admin',
+    'team-share-locked': 'local-admin',
+    'team-share-status': 'local-admin',
 } satisfies {[K in EventName]: EventAuthorization<K>};

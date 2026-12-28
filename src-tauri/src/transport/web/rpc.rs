@@ -50,9 +50,9 @@ mod tenant_policy;
 #[path = "rpc_host_commands.rs"]
 mod host_commands;
 use host_commands::{
-    decode_host_settings_command, decode_theme_command, decode_ui_state_command,
-    HostSettingsRpcCommand, ReadSqlFileRequest, ThemeRpcCommand, UiStateRpcCommand,
-    WriteSqlFileRequest,
+    decode_host_settings_command, decode_team_share_command, decode_theme_command,
+    decode_ui_state_command, HostSettingsRpcCommand, ReadSqlFileRequest, TeamShareRpcCommand,
+    ThemeRpcCommand, UiStateRpcCommand, WriteSqlFileRequest,
 };
 
 pub const RPC_DEADLINE_HEADER_NAME: &str = "x-tabularis-deadline-ms";
@@ -60,6 +60,8 @@ pub const RPC_CANCELLATION_HEADER_NAME: &str = "x-tabularis-cancellation-id";
 pub const RPC_WINDOW_HEADER_NAME: &str = "x-tabularis-window-id";
 
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
+/// Room for a model to answer. The configurable AI call timeout ends it earlier.
+const AI_REPLY_DEADLINE: Duration = Duration::from_secs(10 * 60);
 const MAX_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_CANCELLATION_ID_LENGTH: usize = 128;
 const DEFAULT_MAX_CONCURRENT_RPC_REQUESTS: usize = 64;
@@ -192,6 +194,7 @@ enum RpcCommand {
     WriteSqlFile,
     Theme(ThemeRpcCommand),
     HostSettings(HostSettingsRpcCommand),
+    TeamShare(TeamShareRpcCommand),
     UiState(UiStateRpcCommand),
     Connection(ConnectionRpcCommand),
     ConnectionFiles(ConnectionFilesRpcCommand),
@@ -289,6 +292,7 @@ enum AiRpcCommand {
     ListPendingApprovals,
     DecidePendingApproval,
     PreviewPendingApproval,
+    UndoWrite,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -500,6 +504,7 @@ enum TunnelRpcCommand {
     UpdateSshConnection,
     DeleteSshConnection,
     TestSshConnection,
+    ListDockerContainers,
     RespondSshAskpass,
     GetK8sConnections,
     SaveK8sConnection,
@@ -553,6 +558,7 @@ enum ConnectionRpcCommand {
     TestConnection,
     ListDatabases,
     OpenSavedConnection,
+    RespondIamMfaPrompt,
 }
 
 #[derive(Clone, Copy)]
@@ -673,6 +679,12 @@ struct AiApprovalDecisionRequest {
 struct AiApprovalPreviewRequest {
     approval_id: String,
     edited_query: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AiUndoWriteRequest {
+    event_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1272,6 +1284,8 @@ struct ExecuteQueryRequest {
     session_id: Option<String>,
     #[serde(default)]
     manual_commit: bool,
+    #[serde(default)]
+    read_only: bool,
     database: Option<String>,
 }
 
@@ -1384,6 +1398,8 @@ struct UpdateRecordRequest {
     pk_map: std::collections::HashMap<String, Value>,
     col_name: String,
     new_val: Value,
+    #[serde(default)]
+    expected_values: Option<std::collections::HashMap<String, Value>>,
     schema: Option<String>,
     database: Option<String>,
 }
@@ -1587,9 +1603,23 @@ struct TestSshRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ListDockerContainersRequest {
+    #[serde(default)]
+    ssh: Option<SshTestParams>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AskpassResponseRequest {
     id: u64,
     response: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IamMfaResponseRequest {
+    id: u64,
+    code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1610,6 +1640,8 @@ struct UpdateK8sRequest {
 struct K8sOptionsRequest {
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1619,6 +1651,8 @@ struct TestK8sRequest {
     namespace: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1627,6 +1661,8 @@ struct K8sContextRequest {
     context: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1637,6 +1673,8 @@ struct K8sResourcesRequest {
     resource_type: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1648,6 +1686,8 @@ struct K8sPortsRequest {
     resource_name: String,
     kubectl_path: Option<String>,
     kubeconfig_path: Option<String>,
+    #[serde(default)]
+    ssh: Option<crate::application::tunnels::K8sSshRoute>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1725,6 +1765,7 @@ impl RpcDispatcher {
     }
 
     /// Runs one RPC for a session holding `granted_authorization`.
+    #[cfg(test)]
     pub(crate) async fn dispatch(
         &self,
         command_name: &str,
@@ -1803,7 +1844,7 @@ impl RpcDispatcher {
             );
         }
 
-        let deadline = match request_deadline(headers) {
+        let deadline = match request_deadline(headers, command) {
             Ok(deadline) => deadline,
             Err(message) => {
                 return failure(
@@ -2469,6 +2510,18 @@ impl RpcDispatcher {
                     .await
                     .map_err(InvocationError::Application)
             }
+            RpcCommand::TeamShare(command) => {
+                let command = decode_team_share_command(
+                    command,
+                    body,
+                    &self.access_policy.server_file_browser_roots,
+                )
+                .map_err(InvocationError::InvalidPayload)?;
+                self.application
+                    .execute_team_share_command(context, command)
+                    .await
+                    .map_err(InvocationError::Application)
+            }
             RpcCommand::UiState(command) => {
                 let command = decode_ui_state_command(command, body)
                     .map_err(InvocationError::InvalidPayload)?;
@@ -2538,6 +2591,7 @@ impl RpcCommand {
                 .or_else(|| WriteUnlockRpcCommand::parse(name).map(Self::WriteUnlock))
                 .or_else(|| ThemeRpcCommand::parse(name).map(Self::Theme))
                 .or_else(|| HostSettingsRpcCommand::parse(name).map(Self::HostSettings))
+                .or_else(|| TeamShareRpcCommand::parse(name).map(Self::TeamShare))
                 .or_else(|| UiStateRpcCommand::parse(name).map(Self::UiState)),
         }
     }
@@ -2706,6 +2760,11 @@ impl RpcCommand {
                 application_error_code: "HOST_SETTINGS_COMMAND_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
+            Self::TeamShare(_) => CommandMetadata {
+                authorization: AuthorizationLevel::LocalAdmin,
+                application_error_code: "TEAM_SHARE_COMMAND_FAILED",
+                application_error_status: StatusCode::CONFLICT,
+            },
             Self::UiState(_) => CommandMetadata {
                 authorization: AuthorizationLevel::Session,
                 application_error_code: "UI_STATE_COMMAND_FAILED",
@@ -2822,6 +2881,7 @@ impl AiRpcCommand {
             "list_pending_approvals" => Self::ListPendingApprovals,
             "decide_pending_approval" => Self::DecidePendingApproval,
             "preview_pending_approval" => Self::PreviewPendingApproval,
+            "undo_ai_write" => Self::UndoWrite,
             _ => return None,
         })
     }
@@ -3149,6 +3209,7 @@ impl TunnelRpcCommand {
             "update_ssh_connection" => Self::UpdateSshConnection,
             "delete_ssh_connection" => Self::DeleteSshConnection,
             "test_ssh_connection" => Self::TestSshConnection,
+            "list_docker_containers" => Self::ListDockerContainers,
             "respond_ssh_askpass" => Self::RespondSshAskpass,
             "get_k8s_connections" => Self::GetK8sConnections,
             "save_k8s_connection" => Self::SaveK8sConnection,
@@ -3205,6 +3266,7 @@ impl ConnectionRpcCommand {
             "test_connection" => Self::TestConnection,
             "list_databases" => Self::ListDatabases,
             "open_saved_connection" => Self::OpenSavedConnection,
+            "respond_iam_mfa_prompt" => Self::RespondIamMfaPrompt,
             _ => return None,
         })
     }
@@ -3215,6 +3277,7 @@ impl ConnectionRpcCommand {
             | Self::CreateCredentialProfile
             | Self::UpdateCredentialProfile
             | Self::DeleteCredentialProfile => AuthorizationLevel::LocalAdmin,
+            Self::RespondIamMfaPrompt => AuthorizationLevel::Sensitive,
             _ => AuthorizationLevel::Database,
         }
     }
@@ -3347,6 +3410,12 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
             AiCommand::PreviewPendingApproval {
                 approval_id: request.approval_id,
                 edited_query: request.edited_query,
+            }
+        }
+        AiRpcCommand::UndoWrite => {
+            let request: AiUndoWriteRequest = decode_payload(body)?;
+            AiCommand::UndoWrite {
+                event_id: request.event_id,
             }
         }
     })
@@ -4095,6 +4164,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 schema: request.schema,
                 query_session_id: request.session_id,
                 manual_commit: request.manual_commit,
+                read_only: request.read_only,
                 database: request.database,
             }
         }
@@ -4222,6 +4292,7 @@ fn decode_record_command(command: RecordRpcCommand, body: &[u8]) -> Result<Recor
                 pk_map: request.pk_map,
                 col_name: request.col_name,
                 new_val: request.new_val,
+                expected_values: request.expected_values,
                 schema: request.schema,
                 database: request.database,
             }
@@ -4866,6 +4937,10 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
             let request: TestSshRequest = decode_payload(body)?;
             TunnelCommand::TestSshConnection { ssh: request.ssh }
         }
+        TunnelRpcCommand::ListDockerContainers => {
+            let request: ListDockerContainersRequest = decode_payload(body)?;
+            TunnelCommand::ListDockerContainers { ssh: request.ssh }
+        }
         TunnelRpcCommand::RespondSshAskpass => {
             let request: AskpassResponseRequest = decode_payload(body)?;
             TunnelCommand::RespondSshAskpass {
@@ -4898,12 +4973,14 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
                 context: request.context,
                 namespace: request.namespace,
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::GetK8sContexts => {
             let request: K8sOptionsRequest = decode_optional_payload(body)?;
             TunnelCommand::GetK8sContexts {
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::GetK8sNamespaces => {
@@ -4911,6 +4988,7 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
             TunnelCommand::GetK8sNamespaces {
                 context: request.context,
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::GetK8sResources => {
@@ -4920,6 +4998,7 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
                 namespace: request.namespace,
                 resource_type: request.resource_type,
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::GetK8sResourcePorts => {
@@ -4930,6 +5009,7 @@ fn decode_tunnel_command(command: TunnelRpcCommand, body: &[u8]) -> Result<Tunne
                 resource_type: request.resource_type,
                 resource_name: request.resource_name,
                 options: k8s_options(request.kubectl_path, request.kubeconfig_path),
+                ssh: request.ssh,
             }
         }
         TunnelRpcCommand::ValidateK8sPath => {
@@ -5207,6 +5287,13 @@ fn decode_connection_command(
                 connection_id: request.connection_id,
             }
         }
+        ConnectionRpcCommand::RespondIamMfaPrompt => {
+            let request: IamMfaResponseRequest = decode_payload(body)?;
+            ConnectionCommand::RespondIamMfaPrompt {
+                id: request.id,
+                code: request.code,
+            }
+        }
     })
 }
 
@@ -5235,9 +5322,26 @@ fn decode_payload<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, String
     serde_json::from_slice(body).map_err(|error| format!("Invalid command payload: {error}"))
 }
 
-fn request_deadline(headers: &HeaderMap) -> Result<Duration, String> {
+/// Deadline of a request that does not ask for one.
+fn default_deadline(command: RpcCommand) -> Duration {
+    match command {
+        RpcCommand::Ai(
+            AiRpcCommand::GenerateQuery
+            | AiRpcCommand::ExplainQuery
+            | AiRpcCommand::AnalyzeExplainPlan
+            | AiRpcCommand::AnalyzeCrashReport
+            | AiRpcCommand::GenerateCellName
+            | AiRpcCommand::GenerateTabRename
+            | AiRpcCommand::SuggestTableName
+            | AiRpcCommand::UndoWrite,
+        ) => AI_REPLY_DEADLINE,
+        _ => DEFAULT_DEADLINE,
+    }
+}
+
+fn request_deadline(headers: &HeaderMap, command: RpcCommand) -> Result<Duration, String> {
     let Some(value) = headers.get(RPC_DEADLINE_HEADER_NAME) else {
-        return Ok(DEFAULT_DEADLINE);
+        return Ok(default_deadline(command));
     };
     let milliseconds = value
         .to_str()

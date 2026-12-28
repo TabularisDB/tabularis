@@ -65,6 +65,18 @@ export function resolveExportScope(
 }
 
 /**
+ * The scope the export menu starts on, before the user picks one. A result
+ * the driver cut without paging it (`truncated`, no `pagination`) starts on
+ * the loaded rows: streaming it runs the statement again, and such a statement
+ * is not always a read (`UPDATE ... RETURNING`, a CTE that writes). Every
+ * other result starts on all rows; a paged one comes from a query the grid
+ * already runs again for each page.
+ */
+export function defaultExportScope(result: QueryResult): ExportScope {
+    return result.truncated && !result.pagination ? 'loaded' : 'all';
+}
+
+/**
  * Describes a loaded-rows export that may not contain the whole query result.
  * `totalRows` is null when the backend did not report a count, in which case
  * the result is treated as partial if more pages exist or the loaded page is

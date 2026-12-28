@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
         negotiation: {environment: 'tauri'},
         supports: (capability: string) => capability === 'chooseSaveTarget',
         chooseSaveTarget: vi.fn(),
+        downloadFile: vi.fn().mockResolvedValue(true),
         subscribeRouteEvent: vi.fn().mockResolvedValue(() => {}),
         publishRouteEvent: vi.fn().mockResolvedValue(undefined),
     },
@@ -140,6 +141,9 @@ const consoleTab = (id = 'console-1'): Tab => ({
     pkColumns: ['region'],
 });
 
+// The mounted harness's `updateTab`, so a test can put the next result in a tab.
+let updateHarnessTab: EditorContextType['updateTab'] = () => {};
+
 function Harness({initialTabs}: {initialTabs: Tab[]}) {
     const [tabs, setTabs] = useState(initialTabs);
     const [activeTabId, setActiveTabId] = useState(initialTabs[0].id);
@@ -153,6 +157,7 @@ function Harness({initialTabs}: {initialTabs: Tab[]}) {
             ),
         );
     }, []);
+    updateHarnessTab = updateTab;
     const value = {
         tabs,
         activeTabId,
@@ -270,5 +275,161 @@ describe('Streaming export of all rows', () => {
         });
 
         expect(screen.queryByTestId('export-modal')).not.toBeInTheDocument();
+    });
+});
+
+// A statement the driver could not page, cut at the page size: `truncated`
+// with no `pagination`. Running it again is the only way to get the rest, and
+// it is not always a read.
+const cappedWriteTab = (): Tab => ({
+    ...consoleTab(),
+    query: 'UPDATE sales SET revenue = revenue + 1 RETURNING region, revenue',
+    result: {
+        columns: ['region', 'revenue'],
+        rows: [
+            ['North', 101],
+            ['South', 201],
+        ],
+        affected_rows: 0,
+        truncated: true,
+    },
+});
+async function openExportMenu(tab: Tab) {
+    render(<Harness initialTabs={[tab]} />);
+    await act(async () => {
+        screen.getByTitle('editor.export').click();
+    });
+}
+const scopeRadio = (scope: 'All' | 'Loaded') =>
+    screen.getByRole('menuitemradio', {name: `editor.exportScope${scope}`});
+async function clickFormat(format: string) {
+    await act(async () => {
+        screen.getByRole('menuitem', {name: new RegExp(`^${format}`)}).click();
+    });
+}
+const streamedQueries = () =>
+    mocks.client.call.mock.calls
+        .filter(([method]) => method === 'export_query_to_file')
+        .map(([, args]) => (args as {query: string}).query);
+const writtenFiles = () =>
+    mocks.platform.downloadFile.mock.calls.map(([file]) =>
+        new TextDecoder().decode((file as {contents: Uint8Array}).contents),
+    );
+
+describe('Export scope the menu starts on', () => {
+    beforeEach(() => {
+        mocks.platform.chooseSaveTarget.mockReset();
+        mocks.platform.chooseSaveTarget.mockResolvedValue({reference: 'result.csv'});
+        mocks.platform.downloadFile.mockClear();
+    });
+
+    it('writes the loaded rows of a result cut without paging and runs nothing again', async () => {
+        await exportTo('CSV', cappedWriteTab());
+
+        expect(streamedQueries()).toEqual([]);
+        expect(writtenFiles()).toEqual(['region,revenue\nNorth,101\nSouth,201\n']);
+    });
+
+    it('shows Current results as the scope of a result cut without paging', async () => {
+        await openExportMenu(cappedWriteTab());
+
+        expect(scopeRadio('Loaded')).toBeChecked();
+        expect(scopeRadio('All')).not.toBeChecked();
+    });
+
+    it('shows All rows as the scope of a paged result', async () => {
+        await openExportMenu(pagedTab());
+
+        expect(scopeRadio('All')).toBeChecked();
+        expect(scopeRadio('Loaded')).not.toBeChecked();
+    });
+
+    it('streams a result cut without paging once All rows is picked', async () => {
+        await openExportMenu(cappedWriteTab());
+        await act(async () => {
+            scopeRadio('All').click();
+        });
+        await clickFormat('CSV');
+
+        expect(streamedQueries()).toEqual([
+            'UPDATE sales SET revenue = revenue + 1 RETURNING region, revenue',
+        ]);
+        expect(writtenFiles()).toEqual([]);
+    });
+
+    it('streams a paged SELECT with the scope left as the menu opens', async () => {
+        await exportTo('CSV', pagedTab());
+
+        expect(streamedQueries()).toEqual(['SELECT region, revenue FROM sales']);
+        expect(writtenFiles()).toEqual([]);
+    });
+});
+
+// Another result takes the tab, as when its next statement finishes.
+async function showNextResult(next: Pick<Tab, 'query' | 'result'>) {
+    await act(async () => {
+        updateHarnessTab('console-1', next);
+    });
+}
+
+describe('A picked export scope', () => {
+    beforeEach(() => {
+        mocks.platform.chooseSaveTarget.mockReset();
+        mocks.platform.chooseSaveTarget.mockResolvedValue({reference: 'result.csv'});
+        mocks.platform.downloadFile.mockClear();
+    });
+
+    it('stays with its result when the tab shows the next one', async () => {
+        await openExportMenu(pagedTab());
+        await act(async () => {
+            scopeRadio('Loaded').click();
+        });
+        expect(scopeRadio('Loaded')).toBeChecked();
+
+        await showNextResult({
+            query: 'SELECT region, revenue FROM sales WHERE revenue > 150',
+            result: {...pagedTab().result!, rows: [['South', 200]]},
+        });
+
+        expect(scopeRadio('All')).toBeChecked();
+        await clickFormat('CSV');
+        expect(streamedQueries()).toEqual([
+            'SELECT region, revenue FROM sales WHERE revenue > 150',
+        ]);
+        expect(writtenFiles()).toEqual([]);
+    });
+
+    it('does not carry All rows to a later result cut without paging', async () => {
+        const cappedRead: Tab = {
+            ...cappedWriteTab(),
+            query: 'WITH s AS (SELECT * FROM sales) SELECT region, revenue FROM s',
+        };
+        await openExportMenu(cappedRead);
+        await act(async () => {
+            scopeRadio('All').click();
+        });
+        expect(scopeRadio('All')).toBeChecked();
+
+        const write = cappedWriteTab();
+        await showNextResult({query: write.query, result: write.result});
+
+        expect(scopeRadio('Loaded')).toBeChecked();
+        await clickFormat('CSV');
+        expect(streamedQueries()).toEqual([]);
+        expect(writtenFiles()).toEqual(['region,revenue\nNorth,101\nSouth,201\n']);
+    });
+
+    it('is kept while its result stays on screen', async () => {
+        await openExportMenu(cappedWriteTab());
+        await act(async () => {
+            scopeRadio('All').click();
+        });
+
+        // The tab changes around the same result.
+        await act(async () => {
+            updateHarnessTab('console-1', {title: 'renamed'});
+        });
+
+        expect(scopeRadio('All')).toBeChecked();
     });
 });

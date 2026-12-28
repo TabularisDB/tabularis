@@ -167,6 +167,127 @@ describe('sql utils', () => {
     });
 
     describe('extractTableName', () => {
+        it.each([
+            'SELECT * FROM users WITH (NOLOCK) WHERE id = 1',
+            "SELECT * FROM users USE INDEX (idx_email) WHERE email = 'a@b.c'",
+            'SELECT * FROM users FORCE INDEX (idx_a, idx_b)',
+            'SELECT * FROM users IGNORE KEY FOR ORDER BY (idx_a)',
+            'SELECT * FROM users PARTITION (p0)',
+            'SELECT * FROM users PARTITION (p0, p1) AS u USE INDEX (PRIMARY)',
+            'SELECT * FROM users TABLESAMPLE SYSTEM (10)',
+            'SELECT * FROM users TABLESAMPLE BERNOULLI (10) REPEATABLE (42)',
+        ])('should keep single-table hints editable: %s', (sql) => {
+            expect(extractTableName(sql)).toBe('users');
+        });
+
+        it.each([
+            'SELECT [from] FROM orders',
+            'SELECT a AS [from] FROM orders',
+            'SELECT [a(b] FROM orders',
+            'SELECT [a]] FROM hidden] FROM orders',
+            'SELECT arr[1], ARRAY[1, 2], (arr)[1] FROM orders',
+        ])('should distinguish bracket identifiers from array subscripts: %s', (sql) => {
+            expect(extractTableName(sql)).toBe('orders');
+        });
+
+        it('should decode bracket-quoted table and schema names', () => {
+            expect(extractTableName('SELECT * FROM [a]]b]')).toBe('a]b');
+            expect(extractTableName('SELECT * FROM [Ops].[orders]', 'Ops')).toBe('orders');
+            expect(extractTableName('SELECT * FROM [Other].[orders]', 'Ops')).toBeNull();
+        });
+
+        it.each([
+            'SELECT window.id, d.amount FROM users AS window, (SELECT * FROM orders) d',
+            'SELECT window.id, d.amount FROM users window, (SELECT * FROM orders) d',
+            'SELECT * FROM users AS fetch, orders',
+            'SELECT * FROM users fetch, orders',
+            'SELECT * FROM window, orders',
+            'SELECT * FROM users WITH (NOLOCK), orders',
+            'SELECT * FROM users FORCE INDEX (idx_a, idx_b), orders',
+            'SELECT * FROM users TABLESAMPLE SYSTEM (10), orders',
+            'SELECT * FROM users CROSS APPLY fn(1)',
+            'SELECT (SELECT id FROM (SELECT id FROM orders) d) AS id FROM users',
+            "SELECT * FROM users WHERE c = 'it\\'s' UNION SELECT * FROM admins WHERE d = 'x'",
+            'SELECT /* a /* b */ FROM x */ * FROM users',
+            "SELECT $$' FROM hidden$$ FROM users",
+            'SELECT * FROM \u00e9\u2603',
+            'SELECT * FROM \u00e9\u200dname',
+            'SELECT * FROM users.extra.name',
+            'SELECT * FROM users; SELECT * FROM orders',
+            "SELECT * FROM users WHERE name = 'unterminated",
+            'SELECT * FROM users /* unterminated',
+            'SELECT * FROM users WHERE id IN (1, 2',
+            'SELECT * FROM users WHERE id = 1)',
+        ])('should reject ambiguous or multiple edit sources: %s', (sql) => {
+            expect(extractTableName(sql)).toBeNull();
+        });
+
+        it.each([
+            'SELECT * FROM users AS window WHERE id IN (1, 2)',
+            'SELECT * FROM users window ORDER BY id, name',
+            'SELECT * FROM users fetch LIMIT 10',
+            'SELECT * FROM users AS [from] ORDER BY id, name',
+        ])('should consume aliases before checking clauses: %s', (sql) => {
+            expect(extractTableName(sql)).toBe('users');
+        });
+
+        it.each([
+            ['SELECT * FROM orders', 'orders'],
+            ['SELECT * FROM sales$archive$', 'sales$archive$'],
+            ['SELECT * FROM 订单', '订单'],
+            ['SELECT * FROM пользователи', 'пользователи'],
+            ['SELECT * FROM café', 'café'],
+            ['SELECT * FROM usuários WHERE id = 1', 'usuários'],
+            ['SELECT * FROM `café`', 'café'],
+        ])('should read a non-ASCII table name: %s', (sql, expected) => {
+            expect(extractTableName(sql)).toBe(expected);
+        });
+
+        it.each([
+            ['SELECT id, EXTRACT(YEAR FROM created_at) AS y FROM orders', 'orders'],
+            ['SELECT id, SUBSTRING(name FROM 2 FOR 3) AS s FROM customers', 'customers'],
+            ["SELECT id, TRIM(LEADING '0' FROM code) AS c FROM items", 'items'],
+            ["SELECT id, 'imported from legacy' AS note FROM customers", 'customers'],
+            ["SELECT id, name FROM customers WHERE note LIKE '%join%'", 'customers'],
+            ["SELECT id FROM t WHERE label = 'count(*)'", 't'],
+            ["SELECT id FROM t WHERE label = 'it''s from x'", 't'],
+            ['SELECT id /* from hidden */ FROM t -- from other', 't'],
+        ])('should use only the top-level FROM: %s', (sql, expected) => {
+            expect(extractTableName(sql)).toBe(expected);
+        });
+
+        it.each([
+            'SELECT * FROM a, b',
+            'SELECT * FROM a x, (SELECT id FROM y) z WHERE 1 = 1',
+            'SELECT * FROM a, LATERAL f(a.id) g',
+            'SELECT * FROM generate_series(1, 3)',
+        ])('should return null for more than one source: %s', (sql) => {
+            expect(extractTableName(sql)).toBeNull();
+        });
+
+        it('should keep a single source with an alias, filter or ordering', () => {
+            expect(
+                extractTableName('SELECT * FROM users u WHERE u.id IN (1, 2) ORDER BY u.id'),
+            ).toBe('users');
+            expect(extractTableName('SELECT * FROM users LIMIT 10')).toBe('users');
+        });
+
+        it('should read the whole name, including combining marks and doubled quotes', () => {
+            expect(extractTableName('SELECT * FROM cafe\u0301')).toBe('cafe\u0301');
+            expect(extractTableName('SELECT * FROM "a""b"')).toBe('a"b');
+            expect(extractTableName('SELECT * FROM `a``b`')).toBe('a`b');
+            expect(extractTableName('SELECT * FROM "a"" JOIN ""b"')).toBe('a" JOIN "b');
+            expect(extractTableName('SELECT * FROM "O""ps"."t"', 'O"ps')).toBe('t');
+        });
+
+        it('should still return null when a keyword is outside strings', () => {
+            expect(
+                extractTableName("SELECT * FROM a JOIN b ON a.id = b.id WHERE x = 'y'"),
+            ).toBeNull();
+            expect(extractTableName('SELECT * FROM (SELECT 1) t')).toBeNull();
+            expect(extractTableName('SELECT EXTRACT(YEAR FROM d) AS y')).toBeNull();
+        });
+
         it('should extract table name from simple SELECT', () => {
             expect(extractTableName('SELECT * FROM users')).toBe('users');
             expect(extractTableName('select * from "users"')).toBe('users');

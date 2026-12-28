@@ -225,6 +225,13 @@ pub fn set_schema_preference(
     .map(|_| ())
 }
 
+/// Record (or clear, with `None`) the team share vault path. Kept out of
+/// [`save_config`] on purpose: the path is only set once the master password
+/// was checked against the vault.
+pub fn set_team_share_path(runtime: &RuntimeContext, path: Option<String>) -> Result<(), String> {
+    update_config(runtime, |config| config.team_share_path = path).map(|_| ())
+}
+
 fn update_config(
     runtime: &RuntimeContext,
     update: impl FnOnce(&mut AppConfig),
@@ -350,6 +357,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         connection_color_bar,
         row_editor_follow_selection,
         group_sidebar_connections_by_folder,
+        christmas_mode,
         sticky_column_headers,
         default_sort_direction,
         remember_table_layout,
@@ -359,6 +367,8 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         editor_render_whitespace,
         autocomplete_keyword_case,
         sql_diagnostics_enabled,
+        sql_smells_enabled,
+        sql_smells_disabled_rules,
         theme,
         follow_system_theme,
         light_theme_id,
@@ -420,6 +430,10 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         formatter_function_case,
         formatter_lines_between_queries,
         formatter_dense_operators,
+        formatter_preset,
+        formatter_insert_semicolons,
+        formatter_qualify_identifiers,
+        formatter_expand_star,
         ping_interval,
         auto_reconnect,
         query_history_max_entries,
@@ -433,12 +447,14 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         mcp_output_format,
         mcp_readonly_default,
         mcp_readonly_connections,
+        mcp_enabled,
         mcp_disabled_default,
         mcp_disabled_connections,
         mcp_allowed_connections,
         mcp_approval_mode,
         mcp_approval_timeout_seconds,
         mcp_preflight_explain,
+        mcp_undo_capture,
         mcp_approval_always_on_top,
         mcp_approval_notify_sound,
         backup_mode,

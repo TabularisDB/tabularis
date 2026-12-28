@@ -27,6 +27,12 @@ fn classifies_core_command_categories() {
         TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
     );
     assert_eq!(
+        access(RpcCommand::Connection(
+            ConnectionRpcCommand::RespondIamMfaPrompt
+        )),
+        TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
+    );
+    assert_eq!(
         access(RpcCommand::DatabaseTransfer(
             DatabaseTransferRpcCommand::PlanTableTransfer
         )),
@@ -72,15 +78,19 @@ fn classifies_core_command_categories() {
         access(RpcCommand::Productivity(
             ProductivityRpcCommand::GetSavedQueries
         )),
-        TenantAccess::DenyFailClosed
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::Productivity(ProductivityRpcCommand::SaveQuery)),
+        TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
     );
     assert_eq!(
         access(RpcCommand::Notebook(NotebookRpcCommand::List)),
-        TenantAccess::DenyFailClosed
+        TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
     );
     assert_eq!(
         access(RpcCommand::UiState(UiStateRpcCommand::Set)),
-        TenantAccess::DenyFailClosed
+        TenantAccess::AllowSession
     );
     assert_eq!(
         access(RpcCommand::Ai(AiRpcCommand::GetProviders)),
@@ -90,6 +100,18 @@ fn classifies_core_command_categories() {
         access(RpcCommand::Operational(OperationalRpcCommand::GetLogs)),
         TenantAccess::DenyFailClosed
     );
+    for name in [
+        "get_team_share_status",
+        "setup_team_share",
+        "unlock_team_share",
+        "lock_team_share",
+        "sync_team_share",
+        "disable_team_share",
+        "set_connections_shared",
+    ] {
+        let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("{name} is not a command"));
+        assert_eq!(access(command), TenantAccess::DenyFailClosed, "{name}");
+    }
 }
 
 #[tokio::test]

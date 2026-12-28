@@ -48,7 +48,9 @@ vi.mock('lucide-react', async (importOriginal) => ({
     Loader2: () => null,
     Plus: () => null,
     Search: () => null,
+    Share2: () => null,
     Trash2: () => null,
+    Users: () => null,
     X: () => null,
 }));
 
@@ -145,6 +147,17 @@ vi.mock('@/hooks/useConnectionCatalogue', () => ({
         registryOffline: false,
         registry: [],
         refresh: vi.fn(),
+    }),
+}));
+
+// The page reads the team share status on mount; these tests are not about
+// the share, so it is simply absent.
+vi.mock('@/hooks/useTeamShare', () => ({
+    useTeamShare: () => ({
+        status: null,
+        setStatus: vi.fn(),
+        refresh: vi.fn(),
+        setConnectionsShared: vi.fn(),
     }),
 }));
 

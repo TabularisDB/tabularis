@@ -202,10 +202,11 @@ describe('CommandPaletteModal', () => {
         connectionData.schemaDataMap = {};
     });
 
-    it.each([true, false])('shows Run hints only for Monaco focus (inMonaco=%s)', (inMonaco) => {
+    it.each([true, false])('shows key hints only for Monaco focus (inMonaco=%s)', (inMonaco) => {
         commandScopeState.getEditorCommands = () => ({
             run: {label: 'Run statement', execute: vi.fn()},
             runAll: {label: 'Run all statements', execute: vi.fn()},
+            renameAlias: {label: 'Rename alias', execute: vi.fn()},
         });
         const editor = document.createElement('div');
         editor.className = 'monaco-editor';
@@ -223,6 +224,10 @@ describe('CommandPaletteModal', () => {
                 expect(row.querySelector('kbd')).toBeNull();
             }
         }
+        // F2 is bound on the Monaco editor only.
+        const rename = screen.getByRole('option', {name: 'Rename alias'});
+        if (inMonaco) expect(rename.querySelector('kbd')).toHaveTextContent('F2');
+        else expect(rename.querySelector('kbd')).toBeNull();
     });
 
     it.each(['input', 'button'])(

@@ -1062,6 +1062,7 @@ fn sql_builder_secrets_bind_stored_plugin_secrets_and_tolerate_missing_ones() {
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     };
 
     bind_sql_builder_secrets(&runtime, &mut connection).unwrap();
@@ -1469,6 +1470,7 @@ fn profile_connection(
         tag_ids: None,
         environment: None,
         managed: false,
+        managed_by: None,
     }
 }
 
@@ -3498,6 +3500,7 @@ fn redacted_connections_drop_every_credential_field() {
         tag_ids: None,
         environment: None,
         managed: true,
+        managed_by: None,
     };
 
     let redacted = redact_connection(connection);
@@ -4328,6 +4331,7 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
                 params: params_a,
                 plugin_secret_keys: Vec::new(),
                 managed: true,
+                managed_by: None,
                 group_id: Some("grp-child".into()),
                 sort_order: None,
                 detect_json_in_text_columns: None,
@@ -4341,6 +4345,7 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
                 params: params_b,
                 plugin_secret_keys: Vec::new(),
                 managed: true,
+                managed_by: None,
                 group_id: Some("grp-bob".into()),
                 sort_order: None,
                 detect_json_in_text_columns: None,
@@ -4417,4 +4422,151 @@ fn filter_connections_file_for_principal_filters_groups_tags_and_credential_prof
         .map(|p| p.id.as_str())
         .collect();
     assert_eq!(profile_ids, vec!["prof-a"]);
+}
+
+#[test]
+fn updating_credential_profile_username_evicts_dependent_auto_iam_tokens() {
+    let (_temp, runtime, state) = fixture();
+    let profile = create_credential_profile(
+        &runtime,
+        &state,
+        "RDS Shared".to_string(),
+        "iam-user-a".to_string(),
+        "unused".to_string(),
+    )
+    .unwrap();
+
+    let saved = save_connection(
+        &runtime,
+        &state,
+        "RDS MySQL".to_string(),
+        ConnectionParams {
+            driver: "mysql".to_string(),
+            host: Some("mydb.rds.amazonaws.com".to_string()),
+            port: Some(3306),
+            database: DatabaseSelection::Single("app".to_string()),
+            credential_profile_id: Some(profile.id.clone()),
+            use_iam_auth: Some(true),
+            iam_auto_generate_token: Some(true),
+            iam_aws_region: Some("eu-central-1".to_string()),
+            ..Default::default()
+        },
+        HashMap::new(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    let cache = crate::rds_iam_auth::global_cache();
+    cache.set(None, &saved.id, "tok-user-a".to_string());
+
+    // Renaming the profile without changing the username preserves the cached IAM token.
+    let affected = update_credential_profile(
+        &runtime,
+        &state,
+        profile.id.clone(),
+        "RDS Shared Renamed".to_string(),
+        "iam-user-a".to_string(),
+        None,
+    )
+    .unwrap();
+    assert!(affected.is_empty());
+    assert_eq!(cache.get(None, &saved.id).as_deref(), Some("tok-user-a"));
+
+    // Changing the username evicts the cached IAM token and reports the connection for pool close.
+    let affected = update_credential_profile(
+        &runtime,
+        &state,
+        profile.id.clone(),
+        "RDS Shared Renamed".to_string(),
+        "iam-user-b".to_string(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(affected, vec![(saved.id.clone(), "mysql".to_string())]);
+    assert_eq!(cache.get(None, &saved.id), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_database_listing_holds_its_relay_lease_until_it_finishes() {
+    // The driver is looked up in the process-wide registry.
+    let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let (_temp, runtime, _state) = fixture();
+    let target = crate::ssh_docker::DockerTarget {
+        container: Some("tbx-listing-lease-db".to_string()),
+        compose_project: None,
+        compose_service: None,
+        network: None,
+        port: 5432,
+    };
+    let stopped = crate::docker_relay::cache_for_tests(
+        &target,
+        crate::docker_relay::RelayMode::Exec,
+        &["tbx-listing-lease-saved"],
+    );
+    // A connection test holds a lease while the saved connection disconnects,
+    // so the relay is only marked released.
+    let test_params = ConnectionParams {
+        driver: "relay-listing-test".to_string(),
+        docker_container: target.container.clone(),
+        port: Some(target.port),
+        ..ConnectionParams::default()
+    };
+    let (_, test_lease) = crate::application::tunnels::resolve_connection_params_with_lease(
+        &runtime,
+        &test_params,
+        None,
+    )
+    .unwrap();
+    crate::docker_relay::release_relays("tbx-listing-lease-saved");
+
+    let mut manifest = crate::plugins::driver::test_manifest();
+    manifest.id = "relay-listing-test".to_string();
+    let (dialed_tx, dialed_rx) = mpsc::channel::<()>();
+    let (finish_tx, finish_rx) = mpsc::channel::<()>();
+    let finish_rx = Mutex::new(finish_rx);
+    crate::drivers::registry::register_driver(crate::plugins::driver::test_driver_with_manifest(
+        manifest,
+        move |request| {
+            assert_eq!(request.method, "get_databases");
+            dialed_tx.send(()).unwrap();
+            finish_rx.lock().unwrap().recv().unwrap();
+            Ok(serde_json::json!(["app"]))
+        },
+    ))
+    .await;
+
+    let listing = tokio::spawn({
+        let runtime = runtime.clone();
+        async move {
+            list_databases(
+                &runtime,
+                None,
+                TestConnectionRequest {
+                    params: test_params,
+                    connection_id: None,
+                    plugin_secret_changes: HashMap::new(),
+                    progress_id: None,
+                },
+            )
+            .await
+        }
+    });
+    tokio::task::spawn_blocking(move || dialed_rx.recv_timeout(Duration::from_secs(10)))
+        .await
+        .unwrap()
+        .expect("the listing reaches the driver");
+    // The test finishes while the listing is still dialing.
+    drop(test_lease);
+    assert!(
+        !stopped.load(Ordering::SeqCst),
+        "the relay stopped while the listing was using it"
+    );
+    finish_tx.send(()).unwrap();
+    assert_eq!(listing.await.unwrap().unwrap(), vec!["app".to_string()]);
+    crate::drivers::registry::unregister_driver("relay-listing-test").await;
+    assert!(
+        stopped.load(Ordering::SeqCst),
+        "the released relay stayed up after the listing finished"
+    );
 }

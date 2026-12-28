@@ -20,7 +20,10 @@ const tab = createInitialTabState('connection-1', {
 const settingsValue = {
     settings: {...DEFAULT_SETTINGS, activeExternalDrivers: ['provider']},
     updateSetting: vi.fn(),
+    updateSettings: vi.fn(),
     isLoading: false,
+    isLanguageReady: true,
+    isLanguageSettled: true,
 };
 
 describe('PluginWorkspaceView', () => {

@@ -145,6 +145,19 @@ pub struct SshConnection {
     pub save_in_keychain: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_host_id: Option<String>,
+    /// Id of the source that owns this profile (see [`crate::managed`]), e.g.
+    /// `"team-share"` when a shared connection tunnels through it. Its secrets
+    /// then come from that source instead of this machine's keychain, and
+    /// never reach this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl SshConnection {
+    /// True when the credentials of this profile come from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -309,6 +322,21 @@ pub struct ConnectionParams {
     // Requires TLS; only meaningful for the `mysql` driver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_iam_auth: Option<bool>,
+    /// When true (alongside `use_iam_auth`), Tabularis runs
+    /// `aws rds generate-db-auth-token` at connect time and holds the
+    /// resulting token only in memory instead of expecting a manual paste.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_auto_generate_token: Option<bool>,
+    /// Optional AWS CLI `--profile` for RDS IAM token generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_aws_profile: Option<String>,
+    /// Optional AWS CLI `--region` for RDS IAM token generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_aws_region: Option<String>,
+    /// When true, prompt the user for an MFA/TOTP code before running
+    /// `aws rds generate-db-auth-token` and pass it via stdin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iam_prompt_mfa: Option<bool>,
     // SSH Tunnel
     pub ssh_enabled: Option<bool>,
     pub ssh_connection_id: Option<String>,
@@ -331,6 +359,23 @@ pub struct ConnectionParams {
     /// saved SSH profiles and never persisted to `connections.json`.
     #[serde(skip)]
     pub ssh_jump_chain: Vec<SshJumpHop>,
+    /// Docker container on the SSH host to forward to instead of host:port.
+    /// Its IP is looked up on the SSH host and followed while the tunnel
+    /// runs; `port` is the port inside the container. Set either a container
+    /// name or a Compose service (optionally narrowed by project).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_container: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_compose_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_compose_service: Option<String>,
+    /// Network whose address to use when the container is on several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_network: Option<String>,
+    /// How a container on this machine is reached without SSH: `exec`
+    /// (default) or `run`. See [`crate::docker_relay::RelayMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_relay: Option<String>,
     pub save_in_keychain: Option<bool>,
     /// When set, `username` (and the DB password in the keychain) are taken
     /// from this shared [`CredentialProfile`] instead of the inline fields.
@@ -355,6 +400,11 @@ pub struct ConnectionParams {
     pub k8s_kubectl_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k8s_kubeconfig_path: Option<String>,
+    /// Reach the cluster through the connection's SSH login: `remote` runs
+    /// kubectl on the SSH host, `proxy` runs it here through a SOCKS5
+    /// tunnel. See [`crate::application::tunnels::K8sSshMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k8s_ssh_mode: Option<String>,
     // AWS SSM port forwarding (mutually exclusive with SSH and Kubernetes).
     // Forwards to `host`:`port` the same way the SSH tunnel does; a loopback
     // host means the managed node itself.
@@ -436,6 +486,10 @@ impl ConnectionParams {
         self.mcp_approval_mode = None;
         self.transaction_mode = None;
         self.mcp_skip_read_only_transaction = None;
+        self.iam_auto_generate_token = None;
+        self.iam_aws_profile = None;
+        self.iam_aws_region = None;
+        self.iam_prompt_mfa = None;
     }
 
     pub(crate) fn normalize_saved_approval(&mut self) {
@@ -527,6 +581,20 @@ pub struct SavedConnection {
     /// protects: managed-only mode protects every connection regardless of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub managed: bool,
+    /// Id of the source that owns this connection (see [`crate::managed`]),
+    /// e.g. `"team-share"`. Its credentials are not in this file and not in
+    /// the OS keychain: core asks that source for them, and they are only
+    /// available while it can provide them. Unrelated to `managed`, which
+    /// marks connections provisioned by a Web instance administrator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl SavedConnection {
+    /// True when the credentials of this connection come from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 /// A user-defined colored label. Tags are purely organizational: a
@@ -578,6 +646,18 @@ pub struct K8sConnection {
     pub kubectl_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kubeconfig_path: Option<String>,
+    /// Id of the source that owns this tunnel (see [`crate::managed`]), e.g.
+    /// `"team-share"` when a shared connection routes through it. Unlike an
+    /// SSH profile it carries no secrets, only reachability settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
+}
+
+impl K8sConnection {
+    /// True when this tunnel comes from a managed source.
+    pub fn is_managed(&self) -> bool {
+        self.managed_by.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -660,6 +740,10 @@ pub struct TableColumn {
     pub is_auto_increment: bool,
     #[serde(default)]
     pub is_generated: bool,
+    /// Left out of `SELECT *` (MySQL and MariaDB `INVISIBLE` columns), so
+    /// the editor never expands `*` into it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_invisible: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -675,7 +759,8 @@ pub struct TableColumn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
     /// Full declared type with its modifiers (`varchar(255)`, `decimal(10,2)`,
-    /// `int unsigned`), for display only. Set when it says more than
+    /// `int unsigned`), for display, and as the column type of Generate SQL's
+    /// Create Table for the MySQL dialect. Set when it says more than
     /// `data_type`, which keeps the base name other code matches on (#1277).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_type: Option<String>,

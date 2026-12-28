@@ -104,6 +104,10 @@ export interface SavedConnection {
     environment?: 'development' | 'staging' | 'production';
     /** Set on administrator-provisioned connections; absent means false. */
     managed?: boolean;
+    /** Source that owns this connection, e.g. `"team-share"`. Its credentials
+     * then live with that source, not on this machine, and are only usable
+     * while it is unlocked. Unrelated to `managed`. */
+    managed_by?: string;
 }
 
 export interface ConnectionGroup {

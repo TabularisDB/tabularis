@@ -1,7 +1,7 @@
 # Per-user and tenant-scoped access (design)
 
 > [!NOTE]
-> **Status: Proposed design for issue #1276.** See [ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md) for the binding architectural decisions and rejected alternatives. Until Milestone 1 lands, `--access-scope tenant` is not yet available and `managed-only` mode continues to share all instance connections across authenticated users (see [WEB_MANAGED_MODE.md](WEB_MANAGED_MODE.md)).
+> **Status: Partially implemented for issue #1276 (Milestone 1 and Milestone 2 workspace partitioning).** Per-tenant metadata/connection caches and group grant subjects remain deferred to a follow-up milestone. See [ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md) for the binding architectural decisions and rejected alternatives. Default `--access-scope instance` continues to preserve standalone and `managed-only` behavior (see [WEB_MANAGED_MODE.md](WEB_MANAGED_MODE.md)).
 
 This document specifies how an operator enables opt-in, server-enforced per-user and tenant-scoped database access in `tabularis web`, and traces one user end to end through sign-in, opening an assigned connection, and losing access after revocation.
 
@@ -172,29 +172,38 @@ Revocation and narrowing provide immediate API-boundary enforcement and best-eff
 
 `rpc_tenant_policy.rs` exhaustively classifies every `RpcCommand`:
 
-| Category | Commands | Milestone 1 behavior | Milestone 2 target |
-| --- | --- | --- | --- |
-| Connection-scoped | `GetConnectionById`, `OpenSavedConnection`, `RegisterActiveConnection`, `DisconnectConnection`, `CancelQuery`, all `Query`, `Metadata`, `DatabaseObject`, `Record`, `GenericExport`, `DatabaseTransfer` commands | Allowed only if `(tenant, user)` holds a grant for every referenced connection ID and each endpoint's resolved effective database (explicit override, schema-routed plugin target, or saved connection default—checked independently for source and target on transfers) | Unchanged (plus per-tenant cache keys where metadata caches exist) |
-| Catalogue-filtered | `GetConnections`, `GetConnectionsWithGroups`, `GetConnectionGroups`, `ListConnectionTags`, `GetActiveConnections` | Filtered to connections granted to `(tenant, user)` and groups/tags referenced by them | Unchanged |
-| Session/read-only metadata | `IsDebugMode`, `GetRegisteredDrivers`, `GetDriverManifest`, `Theme` (read-only), `HostSettings` (read-only) | Allowed | Unchanged |
-| Managed-mode denied | Connection CRUD/import/export, backups, tunnel CRUD/test, credential profile CRUD | Already denied by `managed_policy` (`403 managed_connection_denied`) | Unchanged |
-| Shared workspace stores | `Persistence` (saved queries, query history), `Notebook`, `UiState` writes, `Ai`, `Operational` (`get_logs`) | Denied fail-closed (`403 tenant_access_denied`) in Milestone 1 so shared instance files never leak across tenants | Partitioned storage per `(tenant_id, user_id)` / `(tenant_id, connection_id)` |
+| Category | Commands | Behavior |
+| --- | --- | --- |
+| Connection-scoped (database-checked) | `GetConnectionById`, `OpenSavedConnection`, `RegisterActiveConnection`, `DisconnectConnection`, `CancelQuery`, `Query`, `Metadata`, `DatabaseObject` (table/view/routine/trigger/export), `Record`, `GenericExport`, `DatabaseTransfer`, and database-aware `Productivity` (`SaveQuery`, `UpdateSavedQuery`, `AddQueryHistoryEntry`, `GetQueryHistoryInsights`) | Allowed only if `(tenant, user)` holds a grant for every referenced connection ID and each endpoint's resolved effective database (explicit override, schema-routed plugin target, or saved connection default—checked independently for source and target on transfers). |
+| Connection-scoped (server-level actions) | `GetDbPrivilegeCatalog`, `GetDbUsers`, `GetDbUserGrants`, `GetDbUserPrivileges`, `CreateDbUser`, `DropDbUser`, `SetDbUserPassword`, `ListServerSessions`, `ListServerSessionWaits`, `CancelServerSession`, `TerminateServerSession` | Authorized on `ConnectionOnly` (any active grant for that connection ID; no database parameter exists on these server-level commands). Operators who restrict a user to a subset of databases via `allowed_databases` should also scope the underlying DB account's server privileges accordingly. |
+| Partitioned workspace stores | `Productivity` (saved queries, folders, versions, query history, schema notes), `Notebook`, and `UiState` (`get_ui_state`, `set_ui_state`, `delete_ui_state`) | Stored under `<config_dir>/tenants/<sha256(tenant_id)>/users/<sha256(user_id)>/`. `Productivity` and `Notebook` commands also require an active grant for `connection_id` (and `database` when provided). `ui-state://changed` notifications are delivered only to the caller's session and never broadcast across tenants. |
+| Catalogue-filtered | `GetConnections`, `GetConnectionsWithGroups`, `GetConnectionGroups`, `ListConnectionTags`, `GetActiveConnections` | Filtered to connections granted to `(tenant, user)` and groups/tags referenced by them. |
+| Session/read-only metadata | `IsDebugMode`, `GetRegisteredDrivers`, `GetDriverManifest`, `Theme` (read-only), `HostSettings` (read-only) | Allowed. |
+| Managed-mode denied | Connection CRUD/import/export, backups, tunnel CRUD/test, credential profile CRUD | Denied by `managed_policy` (`403 managed_connection_denied`). |
+| Unpartitioned instance-wide stores | `Persistence` (global `config.json`, keybindings, custom themes, prompts), `Ai`, `Operational` (`get_logs`) | Denied fail-closed (`403 tenant_access_denied`). |
 
-For `WebEventBus`: in `--access-scope tenant` mode, unscoped (`target_session: None`) broadcasts of `AuthorizationLevel::Database` events (`connections:active-changed`, `connection-metadata-invalidated`, `query-status`, `session-transaction-state`, progress events) are not fanned out across other tenants' sessions; only session-targeted (`target_session: Some(session_id)`) events are delivered.
+For `WebEventBus`: in `--access-scope tenant` mode, unscoped (`target_session: None`) broadcasts of `AuthorizationLevel::Database` events (`connections:active-changed`, `connection-metadata-invalidated`, `query-status`, `session-transaction-state`, progress events) and `ui-state://changed` are not fanned out across other tenants' sessions; database events require a targeted session, and `ui-state://changed` is delivered only to WebSocket sessions bound to the same authenticated principal (preserving live multi-browser sync for one user without leaking across tenants or users).
+
+### Workspace data retention and mode switching
+
+- **Per-principal storage and retention:** In `--access-scope tenant` mode, saved queries, query history, schema notes, notebooks, and UI state are stored under `<config_dir>/tenants/<sha256(tenant_id)>/<sha256(user_id)>/`, while instance-wide settings such as `query_history_max_entries` continue to be read from the root `<config_dir>/config.json`. Deleting a connection or revoking a grant denies all further access immediately, but does not automatically purge historical per-principal workspace files on disk; operators who require hard deletion of a user's workspace data can remove that principal's partition directory directly.
+- **Switching from `instance` to `tenant` mode:** Moving an existing deployment from `--access-scope instance` to `--access-scope tenant` leaves the root workspace files (`saved_queries/`, `query_history/`, `schema_notes/`, `notebooks/`, `ui_state.db`) untouched on disk, but authenticated tenant sessions read and write exclusively inside their per-principal partition directories and will not see the pre-existing root workspace data.
 
 ## Rollout plan
 
-1. **PR 1 (this PR):** Architecture decision record ([ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md)) and design specification (`WEB_TENANT_ACCESS.md`).
-2. **PR 2 (Milestone 1):**
+1. **PR 1 (merged, #1792):** Architecture decision record ([ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md)) and design specification (`WEB_TENANT_ACCESS.md`).
+2. **PR 2 (Milestone 1, merged, #1858):**
    - `--access-scope tenant` CLI flag and fail-closed startup validation.
    - `AuthenticatedPrincipal` in `application/access_control.rs`, `x-tabularis-tenant` verification, cookie-to-principal binding, and mismatch invalidation in `auth.rs` / `server.rs`.
    - `AccessGrantStore` (`access_grants.json`), machine `/api/v1/provisioning/grants` routes, cascade on connection delete, and live revocation teardown.
    - Exhaustive `rpc_tenant_policy.rs`, catalogue filtering in `application/connections.rs`, event broadcast scoping in `events.rs`, and `tenant=`/`user=` audit logging.
    - Adversarial integration test suite covering two tenants, direct RPC bypass, database-override and schema-routing escape, two-endpoint table transfer escape, identity switch on an existing cookie, live revocation via `DELETE` (RPC denial + handle teardown + WebSocket close), live grant narrowing via `PUT` (two databases narrowed to one: active tasks and pinned sessions on the connection torn down, WebSocket closed, dropped database denied with `403 tenant_access_denied`, retained database immediately usable on the same cookie, and widening/no-op `PUT` non-disruptive), revocation between admission and the driver call (a test hook pauses one `execute_query` just before its admission check and another just after it; `DELETE` commits; both resume. The first returns `403 tenant_access_denied` and the fake driver records no call for it. The second is aborted by teardown, its pinned session is released, and its RPC returns `403 tenant_access_denied`), a result that arrives after revocation (a hook pauses `execute_query` after the fake driver returns and before the result check; `DELETE` commits; the RPC returns `403 tenant_access_denied` and the fake driver shows the call ran), a retained-database transaction opened after a narrowing commits that stays open through teardown, and standalone regression checks.
-3. **PR 3 (Milestone 2):**
-   - Tenant-partitioned storage for saved queries, query history, notebooks, UI state, and per-tenant metadata/connection caches.
-   - Group/team-based grant subjects (`subject_type: "user" | "group"` with gateway `x-tabularis-groups`) if needed by operators.
-   - Optional Web UI polish for revoked-connection handling (clear message instead of generic error toast when a previously open tab receives `tenant_access_denied`).
+3. **PR 3 (Milestone 2, #1969 + follow-up):**
+   - Tenant-partitioned storage for saved queries, query history, schema notes, notebooks, and UI state (with same-principal `ui-state://changed` sync and root `config.json` history limit).
+   - Web UI polish for revoked-connection handling (clear message instead of generic error toast when a previously open tab receives `tenant_access_denied`).
+4. **Milestone 3 (Deferred):**
+   - Per-tenant metadata and connection caches.
+   - Group/team-based grant subjects (`subject_type: "user" | "group"` with gateway `x-tabularis-groups`).
 
 ## Open design questions for review
 

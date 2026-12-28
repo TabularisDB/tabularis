@@ -1337,6 +1337,7 @@ async fn executes_representative_commands_over_versioned_rpc() {
                 tag_ids: None,
                 environment: None,
                 managed: false,
+                managed_by: None,
             }],
             ..Default::default()
         },

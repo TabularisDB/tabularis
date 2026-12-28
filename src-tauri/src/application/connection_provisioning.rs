@@ -144,6 +144,7 @@ pub async fn execute_with_affected(
                         params: input.params,
                         plugin_secret_keys: keys,
                         managed: true,
+                        managed_by: None,
                         group_id: None,
                         sort_order: None,
                         detect_json_in_text_columns: None,

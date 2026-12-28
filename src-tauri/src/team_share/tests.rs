@@ -5,6 +5,7 @@ use super::vault::{
     self, KdfParams, VaultEntry, VaultGroup, VaultK8sProfile, VaultPayload, VaultSshProfile,
     VaultTag, DEFAULT_VAULT_FILENAME,
 };
+use super::{EntrySecrets, SshSecrets};
 use crate::models::{
     ConnectionGroup, ConnectionParams, ConnectionTag, DatabaseSelection, K8sConnection,
     SshConnection,
@@ -24,6 +25,7 @@ fn ssh_profile(id: &str, host: &str, password: Option<&str>) -> SshConnection {
         allow_passphrase_prompt: None,
         save_in_keychain: Some(true),
         jump_host_id: None,
+        managed_by: None,
     }
 }
 
@@ -355,6 +357,7 @@ mod merge {
                 port: 5432,
                 kubectl_path: None,
                 kubeconfig_path: None,
+                managed_by: None,
             },
             updated_at: updated_at.to_string(),
             updated_by: "alice@box".to_string(),
@@ -705,4 +708,904 @@ mod appearance {
     fn nothing_anywhere_stays_nothing() {
         assert_eq!(vault::merge_appearance(None, None), None);
     }
+}
+
+mod secrets {
+    use super::*;
+
+    #[test]
+    fn blank_secrets_are_read_as_absent() {
+        let mut p = params("db", Some("   "));
+        p.ssh_password = Some(String::new());
+        let secrets = EntrySecrets::from_params(&p);
+
+        assert_eq!(secrets, EntrySecrets::default());
+    }
+
+    #[test]
+    fn an_edit_that_omits_the_password_keeps_the_shared_one() {
+        // The connection modal only sends a password back when the user
+        // retyped it. Treating "absent" as "cleared" would wipe the
+        // credential for the whole team.
+        let mut stored = EntrySecrets::from_params(&params("db", Some("team-pw")));
+        stored.ssh_password = Some("ssh-pw".to_string());
+
+        let mut edited = params("db.new", None);
+        edited.ssh_enabled = Some(true);
+        stored.overlay(&edited);
+
+        assert_eq!(stored.password.as_deref(), Some("team-pw"));
+        assert_eq!(stored.ssh_password.as_deref(), Some("ssh-pw"));
+    }
+
+    #[test]
+    fn a_retyped_password_replaces_the_shared_one() {
+        let mut stored = EntrySecrets::from_params(&params("db", Some("old-pw")));
+        stored.overlay(&params("db", Some("new-pw")));
+        assert_eq!(stored.password.as_deref(), Some("new-pw"));
+    }
+
+    #[test]
+    fn turning_the_ssh_tunnel_off_drops_the_ssh_secrets() {
+        let mut stored = EntrySecrets::from_params(&params("db", Some("pw")));
+        stored.ssh_password = Some("ssh-pw".to_string());
+        stored.ssh_key_passphrase = Some("phrase".to_string());
+
+        let mut edited = params("db", None);
+        edited.ssh_enabled = Some(false);
+        stored.overlay(&edited);
+
+        assert!(stored.ssh_password.is_none());
+        assert!(stored.ssh_key_passphrase.is_none());
+        // The database password is untouched by an SSH change.
+        assert_eq!(stored.password.as_deref(), Some("pw"));
+    }
+
+    #[test]
+    fn an_ssh_edit_that_omits_the_password_keeps_the_shared_one() {
+        let mut stored = SshSecrets {
+            password: Some("tunnel-pw".to_string()),
+            key_passphrase: Some("phrase".to_string()),
+        };
+        stored.overlay(&SshSecrets::default());
+
+        assert_eq!(stored.password.as_deref(), Some("tunnel-pw"));
+        assert_eq!(stored.key_passphrase.as_deref(), Some("phrase"));
+    }
+
+    #[test]
+    fn a_retyped_tunnel_password_replaces_the_shared_one() {
+        let mut stored = SshSecrets {
+            password: Some("old".to_string()),
+            key_passphrase: None,
+        };
+        stored.overlay(&SshSecrets {
+            password: Some("new".to_string()),
+            key_passphrase: None,
+        });
+
+        assert_eq!(stored.password.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn secrets_round_trip_through_params() {
+        let mut source = params("db", Some("pw"));
+        source.ssh_password = Some("ssh-pw".to_string());
+        let secrets = EntrySecrets::from_params(&source);
+
+        let mut target = params("db", None);
+        secrets.apply_to(&mut target);
+
+        assert_eq!(target.password.as_deref(), Some("pw"));
+        assert_eq!(target.ssh_password.as_deref(), Some("ssh-pw"));
+    }
+}
+
+mod local_side {
+    use super::*;
+    use crate::models::{ConnectionsFile, SavedConnection};
+    use crate::team_share::local::{
+        apply_payload, build_payload, is_team, leave_share, reconcile_k8s_flags, wanted_profiles,
+        LocalFiles, LocalRemovals, SecretMaps,
+    };
+    use crate::team_share::SOURCE_ID;
+
+    fn saved(id: &str, managed_by: Option<&str>) -> SavedConnection {
+        SavedConnection {
+            id: id.to_string(),
+            name: format!("conn-{id}"),
+            params: params("db", None),
+            group_id: None,
+            sort_order: None,
+            detect_json_in_text_columns: None,
+            appearance: None,
+            tag_ids: None,
+            environment: None,
+            managed: false,
+            plugin_secret_keys: Vec::new(),
+            managed_by: managed_by.map(str::to_string),
+        }
+    }
+
+    fn group(id: &str, parent_id: Option<&str>) -> ConnectionGroup {
+        ConnectionGroup {
+            id: id.to_string(),
+            name: format!("group-{id}"),
+            collapsed: false,
+            sort_order: 0,
+            parent_id: parent_id.map(str::to_string),
+        }
+    }
+
+    fn tag(id: &str) -> ConnectionTag {
+        ConnectionTag {
+            id: id.to_string(),
+            name: format!("tag-{id}"),
+            color: "#f97316".to_string(),
+        }
+    }
+
+    fn k8s(id: &str, managed_by: Option<&str>) -> K8sConnection {
+        K8sConnection {
+            id: id.to_string(),
+            name: format!("tunnel-{id}"),
+            context: "prod".to_string(),
+            namespace: "default".to_string(),
+            resource_type: "service".to_string(),
+            resource_name: "db".to_string(),
+            port: 5432,
+            kubectl_path: None,
+            kubeconfig_path: None,
+            managed_by: managed_by.map(str::to_string),
+        }
+    }
+
+    fn files(connections: Vec<SavedConnection>) -> LocalFiles {
+        LocalFiles {
+            connections: ConnectionsFile {
+                connections,
+                ..ConnectionsFile::default()
+            },
+            ..LocalFiles::default()
+        }
+    }
+
+    fn group_tombstone(id: &str) -> VaultGroup {
+        VaultGroup {
+            group: group(id, None),
+            updated_at: "T2".to_string(),
+            deleted: true,
+        }
+    }
+
+    fn tag_tombstone(id: &str) -> VaultTag {
+        VaultTag {
+            tag: tag(id),
+            updated_at: "T2".to_string(),
+            deleted: true,
+        }
+    }
+
+    #[test]
+    fn only_the_team_share_owns_what_it_flags() {
+        assert!(is_team(&Some(SOURCE_ID.to_string())));
+        assert!(!is_team(&None));
+        assert!(!is_team(&Some("another-source".to_string())));
+    }
+
+    #[test]
+    fn the_local_payload_carries_only_shared_connections_with_their_secrets() {
+        let local = files(vec![
+            saved("shared", Some(SOURCE_ID)),
+            saved("local", None),
+            saved("plugin", Some("another-source")),
+        ]);
+        let mut secrets = SecretMaps::default();
+        secrets.connections.insert(
+            "shared".to_string(),
+            EntrySecrets::from_params(&params("db", Some("team-pw"))),
+        );
+
+        let payload = build_payload(
+            &local,
+            &secrets,
+            &VaultPayload::default(),
+            &LocalRemovals::default(),
+        );
+
+        assert_eq!(payload.entries.len(), 1);
+        assert_eq!(payload.entries[0].id, "shared");
+        assert_eq!(
+            payload.entries[0].params.password.as_deref(),
+            Some("team-pw")
+        );
+    }
+
+    #[test]
+    fn a_shared_ssh_profile_travels_without_this_machines_flag() {
+        let mut shared = saved("c1", Some(SOURCE_ID));
+        shared.params.ssh_enabled = Some(true);
+        shared.params.ssh_connection_id = Some("s1".to_string());
+        let mut local = files(vec![shared]);
+        let mut profile = ssh_profile("s1", "bastion", None);
+        profile.managed_by = Some(SOURCE_ID.to_string());
+        local.ssh = vec![profile];
+
+        let payload = build_payload(
+            &local,
+            &SecretMaps::default(),
+            &VaultPayload::default(),
+            &LocalRemovals::default(),
+        );
+
+        assert_eq!(payload.ssh_profiles.len(), 1);
+        assert_eq!(payload.ssh_profiles[0].profile.managed_by, None);
+    }
+
+    #[test]
+    fn a_pulled_connection_lands_flagged_and_without_secrets() {
+        let mut local = files(vec![]);
+        let remote = payload(vec![entry("c1", "db", Some("team-pw"), "T1")]);
+
+        let secrets = apply_payload(&mut local, &remote);
+
+        let landed = &local.connections.connections[0];
+        assert!(is_team(&landed.managed_by));
+        assert!(landed.params.password.is_none());
+        assert_eq!(
+            secrets.connections["c1"].password.as_deref(),
+            Some("team-pw")
+        );
+    }
+
+    #[test]
+    fn a_teammates_deletion_leaves_a_local_connection_with_the_same_id_alone() {
+        let mut local = files(vec![saved("c1", None)]);
+        let mut tombstone = entry("c1", "db", None, "T2");
+        tombstone.deleted = true;
+
+        apply_payload(&mut local, &payload(vec![tombstone]));
+
+        assert_eq!(local.connections.connections.len(), 1);
+    }
+
+    #[test]
+    fn a_dropped_group_stays_while_a_local_connection_still_uses_it() {
+        let mut shared = saved("shared", Some(SOURCE_ID));
+        shared.group_id = Some("g1".to_string());
+        let mut mine = saved("mine", None);
+        mine.group_id = Some("g1".to_string());
+        let mut local = files(vec![shared, mine]);
+        local.connections.groups = vec![group("g1", None)];
+
+        let remote = VaultPayload {
+            groups: vec![group_tombstone("g1")],
+            ..Default::default()
+        };
+        apply_payload(&mut local, &remote);
+
+        let connections = &local.connections.connections;
+        // The shared connection follows the team out of the group…
+        assert_eq!(connections[0].group_id, None);
+        // …the local one keeps its organisation, and so does the group.
+        assert_eq!(connections[1].group_id.as_deref(), Some("g1"));
+        assert_eq!(local.connections.groups.len(), 1);
+    }
+
+    #[test]
+    fn a_dropped_group_used_by_a_local_subgroup_stays_too() {
+        let mut mine = saved("mine", None);
+        mine.group_id = Some("child".to_string());
+        let mut local = files(vec![mine]);
+        local.connections.groups = vec![group("parent", None), group("child", Some("parent"))];
+
+        let remote = VaultPayload {
+            groups: vec![group_tombstone("parent")],
+            ..Default::default()
+        };
+        apply_payload(&mut local, &remote);
+
+        assert_eq!(local.connections.groups.len(), 2);
+    }
+
+    #[test]
+    fn a_dropped_group_nobody_here_uses_goes_and_its_subgroups_become_roots() {
+        let mut shared = saved("shared", Some(SOURCE_ID));
+        shared.group_id = Some("parent".to_string());
+        let mut local = files(vec![shared]);
+        local.connections.groups = vec![group("parent", None), group("child", Some("parent"))];
+
+        let remote = VaultPayload {
+            groups: vec![group_tombstone("parent")],
+            ..Default::default()
+        };
+        apply_payload(&mut local, &remote);
+
+        let groups = &local.connections.groups;
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].id, "child");
+        assert_eq!(groups[0].parent_id, None);
+    }
+
+    #[test]
+    fn a_dropped_tag_leaves_the_shared_connections_only() {
+        let mut shared = saved("shared", Some(SOURCE_ID));
+        shared.tag_ids = Some(vec!["t1".to_string()]);
+        let mut mine = saved("mine", None);
+        mine.tag_ids = Some(vec!["t1".to_string()]);
+        let mut local = files(vec![shared, mine]);
+        local.connections.tags = vec![tag("t1")];
+
+        let remote = VaultPayload {
+            tags: vec![tag_tombstone("t1")],
+            ..Default::default()
+        };
+        apply_payload(&mut local, &remote);
+
+        let connections = &local.connections.connections;
+        assert_eq!(connections[0].tag_ids, Some(vec![]));
+        assert_eq!(connections[1].tag_ids, Some(vec!["t1".to_string()]));
+        assert_eq!(local.connections.tags.len(), 1);
+    }
+
+    #[test]
+    fn a_dropped_tag_nobody_here_wears_goes() {
+        let mut shared = saved("shared", Some(SOURCE_ID));
+        shared.tag_ids = Some(vec!["t1".to_string()]);
+        let mut local = files(vec![shared]);
+        local.connections.tags = vec![tag("t1")];
+
+        let remote = VaultPayload {
+            tags: vec![tag_tombstone("t1")],
+            ..Default::default()
+        };
+        apply_payload(&mut local, &remote);
+
+        assert!(local.connections.tags.is_empty());
+    }
+
+    #[test]
+    fn leaving_an_open_share_gives_the_credentials_back() {
+        let mut local = files(vec![saved("shared", Some(SOURCE_ID)), saved("mine", None)]);
+        let mut profile = ssh_profile("s1", "bastion", None);
+        profile.managed_by = Some(SOURCE_ID.to_string());
+        local.ssh = vec![profile];
+        let mut secrets = SecretMaps::default();
+        secrets.connections.insert(
+            "shared".to_string(),
+            EntrySecrets::from_params(&params("db", Some("team-pw"))),
+        );
+        secrets.ssh.insert(
+            "s1".to_string(),
+            SshSecrets {
+                password: Some("tunnel-pw".to_string()),
+                key_passphrase: None,
+            },
+        );
+
+        let outcome = leave_share(&mut local, true, Some(&secrets));
+
+        let kept = &local.connections.connections[0];
+        assert_eq!(kept.managed_by, None);
+        assert_eq!(kept.params.password.as_deref(), Some("team-pw"));
+        assert_eq!(local.ssh[0].managed_by, None);
+        assert_eq!(local.ssh[0].password.as_deref(), Some("tunnel-pw"));
+        assert_eq!(outcome.restored_connections, vec!["shared".to_string()]);
+        assert_eq!(outcome.restored_ssh_profiles, vec!["s1".to_string()]);
+        assert_eq!(outcome.kept_without_credentials, 0);
+    }
+
+    #[test]
+    fn leaving_a_locked_share_keeps_the_connections_without_credentials() {
+        let mut local = files(vec![saved("shared", Some(SOURCE_ID))]);
+
+        let outcome = leave_share(&mut local, true, None);
+
+        assert_eq!(local.connections.connections[0].managed_by, None);
+        assert!(local.connections.connections[0].params.password.is_none());
+        assert_eq!(outcome.kept_without_credentials, 1);
+    }
+
+    #[test]
+    fn leaving_without_keeping_drops_only_the_team_share_records() {
+        let mut local = files(vec![
+            saved("shared", Some(SOURCE_ID)),
+            saved("mine", None),
+            saved("plugin", Some("another-source")),
+        ]);
+        local.k8s = vec![k8s("k1", Some(SOURCE_ID)), k8s("k2", None)];
+
+        leave_share(&mut local, false, None);
+
+        let ids: Vec<&str> = local
+            .connections
+            .connections
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["mine", "plugin"]);
+        assert_eq!(local.k8s.len(), 1);
+        assert_eq!(local.k8s[0].id, "k2");
+    }
+
+    #[test]
+    fn tunnels_follow_the_shared_connections_that_use_them() {
+        let mut shared = saved("shared", Some(SOURCE_ID));
+        shared.params.k8s_enabled = Some(true);
+        shared.params.k8s_connection_id = Some("k1".to_string());
+        shared.params.ssh_enabled = Some(true);
+        shared.params.ssh_connection_id = Some("s1".to_string());
+        let mut mine = saved("mine", None);
+        mine.params.k8s_enabled = Some(true);
+        mine.params.k8s_connection_id = Some("k2".to_string());
+        let local = files(vec![shared, mine]);
+
+        let (wanted_ssh, wanted_k8s) = wanted_profiles(&local.connections, &local.ssh);
+        assert!(wanted_ssh.contains("s1"));
+        assert!(wanted_k8s.contains("k1"));
+        assert!(!wanted_k8s.contains("k2"));
+
+        let mut tunnels = vec![
+            k8s("k1", None),
+            k8s("k2", Some(SOURCE_ID)),
+            k8s("k3", Some("another-source")),
+        ];
+        assert!(reconcile_k8s_flags(&mut tunnels, &wanted_k8s));
+        assert!(is_team(&tunnels[0].managed_by));
+        assert_eq!(tunnels[1].managed_by, None);
+        assert_eq!(tunnels[2].managed_by.as_deref(), Some("another-source"));
+        assert!(!reconcile_k8s_flags(&mut tunnels, &wanted_k8s));
+    }
+
+    fn shared_base(ids: &[&str]) -> VaultPayload {
+        payload(
+            ids.iter()
+                .map(|id| entry(id, "db", Some("team-pw"), "T1"))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_shared_connection_missing_here_travels_unchanged_unless_deleted_here() {
+        // The file lost "gone" (a stale copy written over a sync result, say)
+        // but nobody here deleted it: the share must not read that as a
+        // deletion.
+        let local = files(vec![saved("kept", Some(SOURCE_ID))]);
+        let base = shared_base(&["kept", "gone"]);
+
+        let payload = build_payload(
+            &local,
+            &SecretMaps::default(),
+            &base,
+            &LocalRemovals::default(),
+        );
+
+        let carried = payload.entries.iter().find(|e| e.id == "gone").unwrap();
+        assert_eq!(carried, &base.entries[1]);
+        let (merged, _) = merge_payload(&base, &base, &payload, &ctx());
+        assert!(merged.entries.iter().all(|e| !e.deleted));
+    }
+
+    #[test]
+    fn a_shared_connection_deleted_here_is_tombstoned() {
+        let local = files(vec![saved("kept", Some(SOURCE_ID))]);
+        let base = shared_base(&["kept", "gone"]);
+        let mut removals = LocalRemovals::default();
+        removals.record(crate::managed::ManagedKind::Connection, "gone");
+
+        let payload = build_payload(&local, &SecretMaps::default(), &base, &removals);
+
+        assert!(payload.entries.iter().all(|e| e.id != "gone"));
+        let (merged, _) = merge_payload(&base, &base, &payload, &ctx());
+        assert!(merged.entries.iter().any(|e| e.id == "gone" && e.deleted));
+    }
+
+    #[test]
+    fn a_synced_removal_is_forgotten_and_a_newer_one_kept() {
+        let mut removals = LocalRemovals::default();
+        removals.record(crate::managed::ManagedKind::Connection, "a");
+        let synced = removals.clone();
+        removals.record(crate::managed::ManagedKind::SshProfile, "s");
+
+        removals.forget(&synced);
+
+        assert!(removals.connections.is_empty());
+        assert!(removals.ssh.contains("s"));
+    }
+
+    #[test]
+    fn a_shared_profile_brings_its_jump_hosts() {
+        let mut shared = saved("shared", Some(SOURCE_ID));
+        shared.params.ssh_enabled = Some(true);
+        shared.params.ssh_connection_id = Some("inner".to_string());
+        let mut local = files(vec![shared]);
+        let mut inner = ssh_profile("inner", "db-host", None);
+        inner.jump_host_id = Some("middle".to_string());
+        let mut middle = ssh_profile("middle", "hop", None);
+        middle.jump_host_id = Some("outer".to_string());
+        local.ssh = vec![
+            inner,
+            middle,
+            ssh_profile("outer", "bastion", None),
+            ssh_profile("other", "x", None),
+        ];
+
+        let (wanted_ssh, _) = wanted_profiles(&local.connections, &local.ssh);
+
+        assert_eq!(wanted_ssh.len(), 3);
+        assert!(wanted_ssh.contains("outer"));
+        assert!(!wanted_ssh.contains("other"));
+    }
+}
+
+/// Membership changes and syncs against a real vault in a temp directory, with
+/// a sync step that can be made to fail before or after the vault is written.
+mod membership_side {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    use zeroize::Zeroizing;
+
+    use super::{cheap_kdf, entry, params, payload};
+    use crate::credential_cache::CredentialCache;
+    use crate::managed::ManagedKind;
+    use crate::models::{ConnectionsFile, SavedConnection};
+    use crate::persistence;
+    use crate::runtime::events::NoopRuntimeEvents;
+    use crate::runtime::paths::FixedRuntimePaths;
+    use crate::runtime::secrets::RuntimeSecrets;
+    use crate::runtime::RuntimeContext;
+    use crate::team_share::membership::{disable_with, set_connections_shared_with};
+    use crate::team_share::vault::{self, VaultPayload};
+    use crate::team_share::{
+        open_session, sync_session, Session, SyncFailure, SyncReport, TeamShareState, SOURCE_ID,
+    };
+
+    #[derive(Default)]
+    struct MemorySecrets(Mutex<HashMap<String, String>>);
+
+    impl RuntimeSecrets for MemorySecrets {
+        fn get(&self, account: &str) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().get(account).cloned())
+        }
+        fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(account.to_string(), secret.to_string());
+            Ok(())
+        }
+        fn delete(&self, account: &str) -> Result<(), String> {
+            self.0.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        runtime: RuntimeContext,
+        secrets: Arc<MemorySecrets>,
+        cache: CredentialCache,
+        state: TeamShareState,
+        key: Zeroizing<[u8; 32]>,
+        vault_path: PathBuf,
+    }
+
+    impl Fixture {
+        /// A local connection "c1" with its password in the keychain, and an
+        /// unlocked share holding `remote`.
+        fn new(remote: VaultPayload) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let secrets = Arc::new(MemorySecrets::default());
+            let runtime = RuntimeContext::new(
+                Arc::new(FixedRuntimePaths::new(dir.path().into(), dir.path().into())),
+                Arc::new(NoopRuntimeEvents),
+                secrets.clone(),
+            );
+            let mut c1 = saved("c1");
+            c1.params.save_in_keychain = Some(true);
+            secrets.set("c1:db", "local-pw").unwrap();
+            write_connections(
+                &runtime,
+                ConnectionsFile {
+                    connections: vec![c1],
+                    ..Default::default()
+                },
+            );
+
+            let kdf = cheap_kdf();
+            let key = vault::derive_key("master", &kdf).unwrap();
+            let file = vault::create(kdf, &key, &remote).unwrap();
+            let vault_path = dir.path().join("share").join("team.vault");
+            std::fs::create_dir_all(vault_path.parent().unwrap()).unwrap();
+            vault::write(&vault_path, &file).unwrap();
+
+            let state = TeamShareState::default();
+            open_session(&runtime, &state, key.clone(), vault_path.clone(), &file).unwrap();
+            Self {
+                _dir: dir,
+                runtime,
+                secrets,
+                cache: CredentialCache::default(),
+                state,
+                key,
+                vault_path,
+            }
+        }
+
+        fn share(
+            &self,
+            shared: bool,
+            sync: &mut dyn FnMut(
+                &RuntimeContext,
+                &TeamShareState,
+                &mut Session,
+            ) -> Result<SyncReport, SyncFailure>,
+        ) -> Result<(), String> {
+            set_connections_shared_with(
+                &self.runtime,
+                &self.cache,
+                &self.state,
+                vec!["c1".to_string()],
+                shared,
+                sync,
+            )
+            .map(|_| ())
+        }
+
+        fn sync(&self) {
+            let mut session = self.state.session();
+            sync_session(&self.runtime, &self.state, session.as_mut().unwrap()).unwrap();
+        }
+
+        fn local(&self) -> ConnectionsFile {
+            persistence::read_connections_file(&self.runtime.paths.connections_file()).unwrap()
+        }
+
+        fn connection(&self, id: &str) -> Option<SavedConnection> {
+            self.local().connections.into_iter().find(|c| c.id == id)
+        }
+
+        fn remote(&self) -> VaultPayload {
+            let file = vault::read(&self.vault_path).unwrap().unwrap();
+            vault::open_payload(&file, &self.key).unwrap()
+        }
+
+        fn keychain(&self, account: &str) -> Option<String> {
+            self.secrets.get(account).unwrap()
+        }
+    }
+
+    fn saved(id: &str) -> SavedConnection {
+        SavedConnection {
+            id: id.to_string(),
+            name: format!("conn-{id}"),
+            params: params("db", None),
+            group_id: None,
+            sort_order: None,
+            detect_json_in_text_columns: None,
+            appearance: None,
+            tag_ids: None,
+            environment: None,
+            managed: false,
+            plugin_secret_keys: Vec::new(),
+            managed_by: None,
+        }
+    }
+
+    fn write_connections(runtime: &RuntimeContext, file: ConnectionsFile) {
+        let path = runtime.paths.connections_file();
+        persistence::with_connections_file_exclusive(|| {
+            persistence::write_connections_file(&path, &file)
+        })
+        .unwrap();
+    }
+
+    fn fail_before_write(
+        _: &RuntimeContext,
+        _: &TeamShareState,
+        _: &mut Session,
+    ) -> Result<SyncReport, SyncFailure> {
+        Err(SyncFailure {
+            message: "share unreachable".to_string(),
+            vault_written: false,
+        })
+    }
+
+    /// Runs the real sync, so the vault is written, then fails as if the
+    /// local write-back had.
+    fn fail_after_write(
+        runtime: &RuntimeContext,
+        state: &TeamShareState,
+        session: &mut Session,
+    ) -> Result<SyncReport, SyncFailure> {
+        sync_session(runtime, state, session)?;
+        Err(SyncFailure {
+            message: "disk full".to_string(),
+            vault_written: true,
+        })
+    }
+
+    fn remote_entry(fixture: &Fixture, id: &str) -> Option<vault::VaultEntry> {
+        fixture.remote().entries.into_iter().find(|e| e.id == id)
+    }
+
+    #[test]
+    fn sharing_moves_the_password_from_the_keychain_into_the_vault() {
+        let fixture = Fixture::new(VaultPayload::default());
+
+        fixture.share(true, &mut sync_session).unwrap();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by.as_deref(), Some(SOURCE_ID));
+        assert_eq!(c1.params.password, None);
+        let shared = remote_entry(&fixture, "c1").unwrap();
+        assert_eq!(shared.params.password.as_deref(), Some("local-pw"));
+        assert_eq!(fixture.keychain("c1:db"), None);
+    }
+
+    #[test]
+    fn sharing_that_fails_before_the_vault_write_is_undone() {
+        let fixture = Fixture::new(VaultPayload::default());
+
+        let err = fixture.share(true, &mut fail_before_write).unwrap_err();
+
+        assert_eq!(err, "share unreachable");
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by, None);
+        assert_eq!(c1.params.save_in_keychain, Some(true));
+        assert_eq!(fixture.keychain("c1:db").as_deref(), Some("local-pw"));
+        assert!(remote_entry(&fixture, "c1").is_none());
+        assert!(fixture
+            .state
+            .read()
+            .as_ref()
+            .unwrap()
+            .secrets
+            .connections
+            .get("c1")
+            .is_none());
+    }
+
+    #[test]
+    fn sharing_that_fails_after_the_vault_write_stays_shared() {
+        let fixture = Fixture::new(VaultPayload::default());
+
+        fixture.share(true, &mut fail_after_write).unwrap();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by.as_deref(), Some(SOURCE_ID));
+        let shared = remote_entry(&fixture, "c1").unwrap();
+        assert_eq!(shared.params.password.as_deref(), Some("local-pw"));
+        // The vault holds the password, so the keychain copy goes.
+        assert_eq!(fixture.keychain("c1:db"), None);
+    }
+
+    #[test]
+    fn unsharing_that_fails_after_the_vault_write_stays_local() {
+        let fixture = Fixture::new(VaultPayload::default());
+        fixture.share(true, &mut sync_session).unwrap();
+
+        fixture.share(false, &mut fail_after_write).unwrap();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by, None);
+        assert_eq!(c1.params.save_in_keychain, Some(true));
+        assert_eq!(fixture.keychain("c1:db").as_deref(), Some("local-pw"));
+        assert!(remote_entry(&fixture, "c1").unwrap().deleted);
+    }
+
+    #[test]
+    fn unsharing_that_fails_before_the_vault_write_is_undone() {
+        let fixture = Fixture::new(VaultPayload::default());
+        fixture.share(true, &mut sync_session).unwrap();
+
+        fixture.share(false, &mut fail_before_write).unwrap_err();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.managed_by.as_deref(), Some(SOURCE_ID));
+        // The share still holds the password: no second copy in the keychain.
+        assert_eq!(fixture.keychain("c1:db"), None);
+        assert!(fixture.state.removals().connections.is_empty());
+        assert!(!remote_entry(&fixture, "c1").unwrap().deleted);
+    }
+
+    #[test]
+    fn a_rollback_keeps_an_edit_made_while_the_sync_ran() {
+        let fixture = Fixture::new(VaultPayload::default());
+        let path = fixture.runtime.paths.connections_file();
+
+        let mut edit_then_fail =
+            |runtime: &RuntimeContext, state: &TeamShareState, session: &mut Session| {
+                persistence::update_connections_file(&path, |file| {
+                    file.connections[0].name = "renamed meanwhile".to_string();
+                    file.connections.push(saved("c2"));
+                    Ok(())
+                })
+                .unwrap();
+                fail_before_write(runtime, state, session)
+            };
+        fixture.share(true, &mut edit_then_fail).unwrap_err();
+
+        let c1 = fixture.connection("c1").unwrap();
+        assert_eq!(c1.name, "renamed meanwhile");
+        assert_eq!(c1.managed_by, None);
+        assert!(fixture.connection("c2").is_some());
+    }
+
+    #[test]
+    fn a_stale_save_does_not_delete_a_shared_connection_for_everyone() {
+        let fixture = Fixture::new(payload(vec![entry("team", "db", Some("pw"), "T1")]));
+        assert!(fixture.connection("team").is_some());
+
+        // A writer holding a copy read before the pull saves it back.
+        write_connections(
+            &fixture.runtime,
+            ConnectionsFile {
+                connections: vec![saved("c1")],
+                ..Default::default()
+            },
+        );
+        fixture.sync();
+
+        assert!(!remote_entry(&fixture, "team").unwrap().deleted);
+        assert!(fixture.connection("team").is_some());
+    }
+
+    #[test]
+    fn a_shared_connection_deleted_here_is_deleted_on_the_share() {
+        let fixture = Fixture::new(payload(vec![entry("team", "db", Some("pw"), "T1")]));
+        let path = fixture.runtime.paths.connections_file();
+        persistence::update_connections_file(&path, |file| {
+            file.connections.retain(|c| c.id != "team");
+            Ok(())
+        })
+        .unwrap();
+        fixture
+            .state
+            .removals()
+            .record(ManagedKind::Connection, "team");
+
+        fixture.sync();
+
+        assert!(remote_entry(&fixture, "team").unwrap().deleted);
+        assert!(fixture.state.removals().connections.is_empty());
+    }
+
+    #[test]
+    fn leaving_with_kept_connections_puts_passwords_in_the_keychain() {
+        // Whoever shared it chose not to use the keychain; this machine must
+        // still not write the team's password into its file.
+        let mut team = entry("team", "db", Some("team-pw"), "T1");
+        team.params.save_in_keychain = Some(false);
+        let fixture = Fixture::new(payload(vec![team]));
+
+        disable_with(&fixture.runtime, &fixture.cache, &fixture.state, true).unwrap();
+
+        let kept = fixture.connection("team").unwrap();
+        assert_eq!(kept.managed_by, None);
+        assert_eq!(kept.params.password, None);
+        assert_eq!(kept.params.save_in_keychain, Some(true));
+        assert_eq!(fixture.keychain("team:db").as_deref(), Some("team-pw"));
+        assert!(fixture.state.read().is_none());
+    }
+
+    #[test]
+    fn locking_clears_the_credentials() {
+        let fixture = Fixture::new(VaultPayload::default());
+
+        crate::team_share::lock_with(&fixture.state);
+
+        assert!(fixture.state.read().is_none());
+        assert!(fixture.state.session().is_none());
+    }
+}
+
+#[test]
+fn a_command_never_prints_the_master_password() {
+    let command = super::TeamShareCommand::Unlock {
+        master_password: zeroize::Zeroizing::new("hunter2".to_string()),
+    };
+    assert!(!format!("{command:?}").contains("hunter2"));
 }

@@ -31,9 +31,11 @@ pub mod productivity;
 #[cfg(test)]
 mod productivity_tests;
 pub mod queries;
+pub mod query_jobs;
 pub mod query_sessions;
 pub mod read_only;
 pub mod records;
+pub mod result_snapshots;
 pub mod routine_debug;
 mod schema_changes;
 pub mod schema_notes;
@@ -43,6 +45,7 @@ pub mod table_transfers;
 pub mod themes;
 pub mod tunnels;
 pub mod ui_state;
+pub mod write_undo;
 pub mod xlsx_import;
 
 pub use access_control::{

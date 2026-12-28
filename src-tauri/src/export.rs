@@ -176,10 +176,9 @@ where
         Ok(())
     };
 
-    // Plugin drivers receive session_id for pinned-connection streaming;
-    // built-in mysql/sqlite do not pin.
+    // SQLite does not pin, so it receives no session.
     match driver {
-        "mysql" => mysql::export::stream_query(params, query, &mut on_row).await,
+        "mysql" => mysql::export::stream_query(params, query, session_id, &mut on_row).await,
         "sqlite" => sqlite::export::stream_query(params, query, &mut on_row).await,
         other => stream_query_via_plugin(other, params, query, session_id, &mut on_row).await,
     }

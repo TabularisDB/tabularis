@@ -164,7 +164,7 @@ const tabs = [
     baseTab({id: 'last', title: 'Last'}),
 ];
 
-const tabEl = (title: string) => screen.getByRole('button', {name: title});
+const tabEl = (title: string) => screen.getByRole('button', {name: `${title} (testdb / public)`});
 
 // jsdom has no DragEvent, so pointer coordinates are attached by hand.
 const dragOver = (el: HTMLElement, point: {clientX: number; clientY: number}) => {

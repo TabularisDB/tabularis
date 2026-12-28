@@ -335,6 +335,36 @@ describe('Type inference', () => {
         expect(result.inferredColumns[0].sqlType).toBe('DATE');
     });
 
+    it('keeps text that only starts with a date and time as TEXT', () => {
+        const result = parseClipboardText(
+            'entry\n2024-01-01 10:00 Server started\n2024-01-01 10:05:12 Server stopped',
+        );
+        expect(result.headers).toEqual(['entry']);
+        expect(result.inferredColumns[0].sqlType).toBe('TEXT');
+    });
+
+    it('does not take the first line of a pasted log for a header', () => {
+        const result = parseClipboardText(
+            '2024-01-01 10:00 Server started\n2024-01-01 10:05 Server stopped',
+        );
+        expect(result.hasHeaderRow).toBe(false);
+        expect(result.rowCount).toBe(2);
+        expect(result.inferredColumns[0].sqlType).toBe('TEXT');
+    });
+
+    it.each([
+        '2024-01-01 10:00',
+        '2024-01-01 10:00:00.123456',
+        '2024-01-01T10:00:00Z',
+        '2024-01-01 10:00:00+00',
+        '2024-01-01T10:00:00.5-05:30',
+        '2024-01-01 10:00:00 UTC',
+        '2024-01-01 10:00:00 PM',
+    ])('infers DATETIME for %s', (value) => {
+        const result = parseClipboardText(`created_at\n${value}\n${value}`);
+        expect(result.inferredColumns[0].sqlType).toBe('DATETIME');
+    });
+
     it('infers DATETIME for datetime columns', () => {
         const result = parseClipboardText('created_at\n2024-01-01T10:00:00\n2024-06-15 12:30:00');
         expect(result.inferredColumns[0].sqlType).toBe('DATETIME');
@@ -357,6 +387,27 @@ describe('Type inference', () => {
         const result = parseClipboardText('name\toptional\nAlice\t\nBob\t\nCarol\t');
         const optCol = result.inferredColumns.find((c) => c.name === 'optional');
         expect(optCol?.nullable).toBe(true);
+    });
+
+    it('marks a column as nullable when a single cell is empty', () => {
+        const text = 'name\tcity\nAda\tRome\nBob\tOslo\nCy\t\nDee\tLima\nEve\tBonn\nFay\tKyiv';
+        const parsed = parseClipboardText(text);
+        const nullable = (columns: typeof parsed.inferredColumns) =>
+            columns.map((c) => [c.name, c.nullable]);
+        const expected = [
+            ['name', false],
+            ['city', true],
+        ];
+        expect(nullable(parsed.inferredColumns)).toEqual(expected);
+        expect(nullable(reParseWithHeaderOption(text, true, parsed).inferredColumns)).toEqual(
+            expected,
+        );
+    });
+
+    it('marks a column as nullable when its first empty cell is after the sampled rows', () => {
+        const rows = Array.from({length: 60}, (_, i) => `${i}\t${i === 59 ? '' : 'x'}`);
+        const result = parseClipboardText(['id\tnote', ...rows].join('\n'));
+        expect(result.inferredColumns.map((c) => c.nullable)).toEqual([false, true]);
     });
 });
 
@@ -427,6 +478,32 @@ describe('file format hints', () => {
 });
 
 describe('cells copied from a spreadsheet', () => {
+    it('preserves quoted TSV whitespace at tabs, line breaks and EOF', () => {
+        const text =
+            'id\tnote\ttag\n1\t"  red  "\t  plain  \n2\t"   "\t"\nblue\n"\n3\tx\t"\r\ny\r\n"';
+        const expected = [
+            ['1', '  red  ', 'plain'],
+            ['2', '   ', '\nblue\n'],
+            ['3', 'x', '\r\ny\r\n'],
+        ];
+        const result = parseClipboardText(text);
+        expect(result.rows).toEqual(expected);
+        expect(parseClipboardText(text, 'tsv').rows).toEqual(expected);
+        const withoutHeaders = reParseWithHeaderOption(text, false, result);
+        expect(withoutHeaders.rows.slice(1)).toEqual(expected);
+        expect(reParseWithHeaderOption(text, true, withoutHeaders).rows).toEqual(expected);
+    });
+
+    it('keeps TSV records of quoted spaces but skips blank and unquoted whitespace rows', () => {
+        const text = 'a\tb\n1\tx\n\n   \t  \n"  "\t" "';
+        const result = parseClipboardText(text, 'tsv');
+        expect(result.rows).toEqual([
+            ['1', 'x'],
+            ['  ', ' '],
+        ]);
+        expect(reParseWithHeaderOption(text, true, result).rows).toEqual(result.rows);
+    });
+
     it('keeps a quoted cell with a line break in one cell', () => {
         const result = parseClipboardText('name\tnote\nAlice\t"line 1\nline 2"\nBob\tok');
         expect(result.rows).toEqual([
@@ -473,6 +550,36 @@ describe('cells copied from a spreadsheet', () => {
             ['5"', '"quoted" text'],
             ['6"', 'plain'],
         ]);
+    });
+});
+
+describe('values the database reads as written', () => {
+    const typeOf = (text: string) => parseClipboardText(text, 'tsv').inferredColumns[0].sqlType;
+
+    it('keeps decimal commas as TEXT, since `1,234` may be a thousands separator', () => {
+        expect(typeOf('price\n1,5\n29,99')).toBe('TEXT');
+        expect(typeOf('total\n1,234\n5,678')).toBe('TEXT');
+        expect(typeOf('price\n1.5\n29.99')).toBe('REAL');
+        expect(typeOf('n\n1e3\n-2.5E-2')).toBe('REAL');
+    });
+
+    it('infers DATE only for ISO dates', () => {
+        expect(typeOf('day\n31/12/2024\n15/06/2024')).toBe('TEXT');
+        expect(typeOf('day\n12/31/2024\n06/15/2024')).toBe('TEXT');
+        expect(typeOf('day\n31-12-2024\n15-06-2024')).toBe('TEXT');
+        expect(typeOf('day\n2024-12-31\n2024-06-15')).toBe('DATE');
+    });
+
+    it('still reads a first row of decimal commas or day/month dates as data', () => {
+        for (const text of [
+            '1,5\n2,5\n3,5',
+            '31/12/2024\n15/06/2024\n01/01/2025',
+            'Alice\t31/12/2024\t1,5\nBob\t15/06/2024\t2,5',
+        ]) {
+            const result = parseClipboardText(text, 'tsv');
+            expect(result.hasHeaderRow).toBe(false);
+            expect(result.rowCount).toBe(text.split('\n').length);
+        }
     });
 });
 

@@ -63,6 +63,7 @@ fn saved_connection(id: &str, params: ConnectionParams, marker: bool) -> SavedCo
         tag_ids: None,
         environment: None,
         managed: marker,
+        managed_by: None,
     }
 }
 

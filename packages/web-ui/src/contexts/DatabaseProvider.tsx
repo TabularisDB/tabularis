@@ -35,6 +35,7 @@ import {
     sessionDatabaseNames,
 } from '@/utils/database';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {listenTeamShare} from '@/hooks/useTeamShare';
 import type {TypedCommandCaller} from '@/api/contract';
 
 /** Label of the main window; Tauri defaults to this when none is configured. */
@@ -2252,6 +2253,14 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             unlisten.then((fn) => fn());
         };
     }, [client, loadConnections]);
+
+    // A team share sync rewrites connections.json behind our back (it adds the
+    // connections a teammate shared and drops the ones they removed), so the
+    // list has to be re-read rather than patched.
+    useEffect(
+        () => listenTeamShare(client, 'team-share-synced', () => void loadConnections()),
+        [client, loadConnections],
+    );
 
     // Listen for backend health-check failures and clean up dead connections.
     useEffect(() => {

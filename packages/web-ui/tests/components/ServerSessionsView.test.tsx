@@ -240,4 +240,37 @@ describe('ServerSessionsView blocking chains', () => {
         expect(rows[1].textContent).toContain('#8');
         expect(rows[1].textContent).not.toContain('#15');
     });
+
+    it('hides Cancel query while keeping Terminate available when supportsCancel is false', async () => {
+        mockCall.mockImplementation(async (command: string) => {
+            if (command === 'list_server_sessions') {
+                return [
+                    {
+                        id: '55',
+                        user: 'sa',
+                        host: '127.0.0.1:50000',
+                        database: 'master',
+                        command: 'SELECT',
+                        duration_ms: 1500,
+                        state: 'running',
+                        query: 'SELECT * FROM dbo.orders',
+                        is_current: false,
+                    },
+                ];
+            }
+            return undefined;
+        });
+
+        render(
+            <ServerSessionsView
+                connectionId="conn-sqlserver"
+                isActive={true}
+                supportsCancel={false}
+            />,
+        );
+
+        await screen.findByText('SELECT * FROM dbo.orders');
+        expect(screen.queryByRole('button', {name: 'serverSessions.cancelQuery'})).toBeNull();
+        expect(screen.getByRole('button', {name: 'serverSessions.terminateSession'})).toBeTruthy();
+    });
 });

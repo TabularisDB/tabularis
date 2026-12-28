@@ -10,7 +10,9 @@ import React, {
     useId,
 } from 'react';
 import {useTranslation} from 'react-i18next';
+import {useColumnDecorations} from '@/hooks/useColumnDecorations';
 import {isBooleanColumnType} from '@/utils/boolean';
+import {isOptimisticComparableValue} from '@/utils/gridConflicts';
 import {
     useReactTable,
     getCoreRowModel,
@@ -50,6 +52,7 @@ import {
     EyeOff,
     Hash,
     KeyRound,
+    Link2,
     ListChecks,
     PencilLine,
     ArrowDownToLine,
@@ -67,6 +70,7 @@ import {
     ArrowLeft,
     ArrowRight,
     Paintbrush,
+    Lock,
 } from 'lucide-react';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getJsonViewerSessionHost} from '@/platform/secondaryWindowSessions';
@@ -122,6 +126,7 @@ import {
     MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH,
 } from '@/utils/dataGrid';
 import {isTypingTarget, isTextCompositionKeyEvent, onActivationKey} from '@/utils/keyboardEvents';
+import type {JoinEditGridBinding} from '@/utils/columnEditability';
 import {getSortButtonAction} from '@/utils/tableToolbar';
 import {useSettings} from '@/hooks/useSettings';
 import {getNullDisplayLabel} from '@/utils/nullDisplay';
@@ -144,6 +149,7 @@ import {
     type TypedEditResult,
 } from '@/utils/bulkCellEdit';
 import {
+    formatForeignKeyReference,
     pickPrimaryForeignKeyByColumn,
     getForeignKeyForPreview,
     isNumericColumnType,
@@ -265,11 +271,26 @@ export interface DataGridCommandTarget {
     focusSortButton: (columnIndex: number, columnName: string) => boolean;
 }
 
+const EMPTY_COLUMN_METADATA: readonly TableColumn[] = [];
+
 interface DataGridProps {
     ref?: React.Ref<DataGridCommandTarget>;
     columns: string[];
     data: unknown[][];
     tableName?: string | null;
+    /**
+     * Why each column of a result that spans several tables (a JOIN) can't be
+     * edited, by column name: shown as a lock icon in the header with the
+     * reason as its tooltip. Columns without an entry show no lock.
+     */
+    columnLocks?: ReadonlyMap<string, string>;
+    /**
+     * Set for a result that spans several tables (a JOIN), instead of
+     * `tableName`: its editable columns can be edited cell by cell. `pkColumns`
+     * then holds the primary key columns of every editable table. Rows can't
+     * be inserted, duplicated or deleted.
+     */
+    joinEdit?: JoinEditGridBinding;
     pkColumns?: string[] | null;
     /** True when pkColumns is a value-based fallback, not a primary key. */
     isKeyless?: boolean;
@@ -278,6 +299,8 @@ interface DataGridProps {
     nullableColumns?: string[];
     columnMetadata?: TableColumn[];
     foreignKeys?: ForeignKey[];
+    /** Foreign keys by column for a result with no single table (a JOIN). */
+    columnForeignKeys?: ReadonlyMap<string, ForeignKey>;
     onForeignKeyNavigate?: (fk: ForeignKey, value: unknown) => void;
     onFilterByValue?: (
         column: string,
@@ -490,11 +513,15 @@ function claimActiveGrid(own: GridActivity) {
     }
 }
 
+const NO_COLUMN_FOREIGN_KEYS: ReadonlyMap<string, ForeignKey> = new Map();
+
 export const DataGrid = React.memo(function DataGrid({
     ref,
     columns,
     data,
     tableName,
+    columnLocks,
+    joinEdit,
     pkColumns,
     isKeyless,
     autoIncrementColumns,
@@ -502,6 +529,7 @@ export const DataGrid = React.memo(function DataGrid({
     nullableColumns,
     columnMetadata,
     foreignKeys,
+    columnForeignKeys,
     onForeignKeyNavigate,
     onFilterByValue,
     onLoadColumnStats,
@@ -562,6 +590,12 @@ export const DataGrid = React.memo(function DataGrid({
     const {t} = useTranslation();
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
+    // A result that spans several tables has no `tableName`, but its editable
+    // columns can still be edited, one table row at a time.
+    const canEditRows = !!tableName || !!joinEdit;
+    // The key of a result that is not one table's rows is not a table key, so
+    // "Copy as SQL UPDATE" has no WHERE clause to build.
+    const copyKeyColumns = joinEdit ? null : pkColumns;
     const keybindings = useContext(KeybindingsContext);
     const {
         activeSchema: globalActiveSchema,
@@ -581,6 +615,7 @@ export const DataGrid = React.memo(function DataGrid({
     // Whether the column types come from a PostgreSQL dialect, where `point`
     // and `polygon` are native types and not geometries.
     const postgresDialect = isPostgresDialect(copyDriver);
+    const fkDriverId = connectionData?.driver ?? activeDriver;
     const activeSchema = schemaProp ?? globalActiveSchema;
     const guardProductionWrite = useProductionGuard();
     const {showAlert} = useAlert();
@@ -901,6 +936,16 @@ export const DataGrid = React.memo(function DataGrid({
         return new Map(columnMetadata.map((col) => [col.name, col.comment]));
     }, [columnMetadata]);
 
+    const columnHeaderDecorations = useColumnDecorations({
+        slot: 'data-grid.column-header.decoration',
+        connectionId,
+        driver: fkDriverId,
+        database,
+        schema: activeSchema,
+        tableName,
+        columns: columnMetadata ?? EMPTY_COLUMN_METADATA,
+    });
+
     // Create column length map for O(1) lookup during blob rendering decisions
     const columnLengthMap = useMemo(() => {
         if (!columnMetadata) return null;
@@ -1053,7 +1098,16 @@ export const DataGrid = React.memo(function DataGrid({
         ],
     );
 
-    const fksByColumn = useMemo(() => pickPrimaryForeignKeyByColumn(foreignKeys), [foreignKeys]);
+    // FKs belong to the source table; ignore stale ones for table-less results,
+    // whose columns carry their own source table's keys.
+    const fksByColumn = useMemo(
+        () =>
+            tableName
+                ? pickPrimaryForeignKeyByColumn(foreignKeys)
+                : (columnForeignKeys ?? NO_COLUMN_FOREIGN_KEYS),
+        [foreignKeys, tableName, columnForeignKeys],
+    );
+    const headerTooltipIdPrefix = useId();
 
     const insertionOrder = useMemo(() => Object.keys(pendingInsertions ?? {}), [pendingInsertions]);
     const previousInsertionLayout = useRef({order: insertionOrder, storedCount: data.length});
@@ -1768,6 +1822,8 @@ export const DataGrid = React.memo(function DataGrid({
     // Unified handler for opening a row in the right sidebar
     const openInSidebar = useCallback(
         (rowIndex: number, focusField?: string, touchMode?: boolean, trigger?: HTMLElement) => {
+            // The row editor writes one table; a join result has several.
+            if (joinEdit) return;
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) return;
             const isInsertion = mergedRow.type === 'insertion';
@@ -1828,6 +1884,7 @@ export const DataGrid = React.memo(function DataGrid({
             connectionId,
             tableName,
             pkColumns,
+            joinEdit,
             activeSchema,
             database,
             rightSidebar.openRowEditor,
@@ -1894,7 +1951,7 @@ export const DataGrid = React.memo(function DataGrid({
                 return;
             }
             // Don't open if readonly or no table context
-            if (readonlyProp || !tableName) return;
+            if (readonlyProp || !tableName || joinEdit) return;
             // Find the single selected row to open
             if (selectedRowIndices.size === 1) {
                 const rowIndex = selectedRowIndices.values().next().value as number;
@@ -1905,7 +1962,7 @@ export const DataGrid = React.memo(function DataGrid({
         return () => {
             window.removeEventListener('tabularis:toggle-right-sidebar', handler);
         };
-    }, [rightSidebar, selectedRowIndices, openInSidebar, readonlyProp, tableName]);
+    }, [rightSidebar, selectedRowIndices, openInSidebar, readonlyProp, tableName, joinEdit]);
 
     const handleCellDoubleClick = useCallback(
         (
@@ -1919,7 +1976,11 @@ export const DataGrid = React.memo(function DataGrid({
             if (!mergedRow) return;
 
             const colName = columns[colIndex];
-            const isGeneratedColumn = generatedColumns?.has(colName.toLowerCase()) ?? false;
+            // A cell of a join result is locked when its column is, or when its
+            // table has no row here (a LEFT JOIN with no match).
+            const isGeneratedColumn =
+                (generatedColumns?.has(colName.toLowerCase()) ?? false) ||
+                (joinEdit?.isCellLocked(rowIndex, colName) ?? false);
 
             const colType = columnTypeMap?.get(colName);
 
@@ -1945,7 +2006,7 @@ export const DataGrid = React.memo(function DataGrid({
                 return;
             }
 
-            if (!tableName || readonlyProp) return;
+            if (!canEditRows || readonlyProp) return;
 
             // No usable row identity (no primary key and no safe all-columns
             // fallback, see resolveRowIdentity) → explain instead of silently
@@ -2027,7 +2088,9 @@ export const DataGrid = React.memo(function DataGrid({
 
             const doubleClickAction = settings.cellDoubleClickAction ?? 'inline';
 
-            if (doubleClickAction === 'sidebar') {
+            // A join result has no row editor, so a sidebar-only preference
+            // would leave its cells with no way to edit: they edit inline.
+            if (doubleClickAction === 'sidebar' && !joinEdit) {
                 openInSidebar(rowIndex, colName);
             } else if (doubleClickAction === 'both') {
                 setEditingCell({rowIndex, colIndex, value: editValue, openReason});
@@ -2040,6 +2103,8 @@ export const DataGrid = React.memo(function DataGrid({
         },
         [
             tableName,
+            canEditRows,
+            joinEdit,
             readonlyProp,
             mergedRows,
             pkColumns,
@@ -2090,11 +2155,14 @@ export const DataGrid = React.memo(function DataGrid({
         [closeEditor],
     );
 
+    // The latest `editableCellValue`, for a handler that runs after a commit.
+    const editableCellValueRef = useRef<((row: MergedRow, col: number) => unknown) | null>(null);
+
     const handleEditCommit = useCallback(async () => {
         // Prevent multiple concurrent commits (e.g., from rapid blur events)
         if (isCommittingRef.current) return;
         const editingCell = editingCellRef.current;
-        if (!editingCell || !tableName) {
+        if (!editingCell || !canEditRows) {
             closeEditor();
             return;
         }
@@ -2111,6 +2179,13 @@ export const DataGrid = React.memo(function DataGrid({
 
         try {
             const {rowIndex, colIndex, value} = editingCell;
+
+            // An editor that didn't pass the double-click guard (opened by Tab)
+            // must not stage a value the save would drop.
+            if (joinEdit?.isCellLocked(rowIndex, columns[colIndex])) {
+                closeEditor();
+                return;
+            }
 
             // Safety check: ensure mergedRows has data
             if (!mergedRows || rowIndex >= mergedRows.length) {
@@ -2167,7 +2242,7 @@ export const DataGrid = React.memo(function DataGrid({
                 return;
             }
 
-            if (!connectionId) return;
+            if (!connectionId || !tableName) return;
 
             // Production safety: this path writes immediately, without the
             // staged-changes commit (which has its own guard upstream).
@@ -2178,15 +2253,29 @@ export const DataGrid = React.memo(function DataGrid({
 
             // Legacy immediate update
             try {
-                await client.call('update_record', {
+                const colMeta = columnMetadata?.find((c) => c.name === colName);
+                const expectedValues =
+                    isOptimisticComparableValue(originalValue, colMeta) && !(colName in pkMapVal)
+                        ? {[colName]: originalValue}
+                        : undefined;
+                const affected = await client.call('update_record', {
                     connectionId,
                     table: tableName,
                     pkMap: pkMapVal,
                     colName,
                     newVal: value,
+                    ...(expectedValues ? {expectedValues} : {}),
                     ...(activeSchema ? {schema: activeSchema} : {}),
                     ...(database ? {database} : {}),
                 });
+                if (affected === 0) {
+                    showAlert(t('dataGrid.conflict.immediateZeroAffected'), {
+                        title: t('common.error'),
+                        kind: 'warning',
+                    });
+                    closeEditor();
+                    return;
+                }
                 if (onRefresh) onRefresh();
             } catch (e) {
                 console.error('Update failed:', e);
@@ -2201,6 +2290,8 @@ export const DataGrid = React.memo(function DataGrid({
         }
     }, [
         tableName,
+        canEditRows,
+        joinEdit,
         mergedRows,
         columns,
         onPendingInsertionChange,
@@ -2215,6 +2306,7 @@ export const DataGrid = React.memo(function DataGrid({
         t,
         guardProductionWrite,
         client,
+        columnMetadata,
         closeEditor,
         commitTypedEdit,
     ]);
@@ -2268,28 +2360,35 @@ export const DataGrid = React.memo(function DataGrid({
                 const totalRows = mergedRows.length;
 
                 // Calculate next position, skipping hidden columns (#1299)
+                // and, in a join result, the cells that are locked.
                 let nextRowIndex = rowIndex;
-                const position = toViewColumn(colIndex, visibleColIndices) + 1;
-                let nextColIndex = visibleColIndices[position];
-
-                // If we're at the last column, move to next row
-                if (position >= visibleColIndices.length) {
-                    nextColIndex = visibleColIndices[0];
-                    nextRowIndex = rowIndex + 1;
-
-                    // If we're at the last row, wrap to first row
-                    if (nextRowIndex >= totalRows) {
-                        nextRowIndex = 0;
+                let position = toViewColumn(colIndex, visibleColIndices);
+                let nextColIndex = colIndex;
+                const maxSteps = Math.max(1, totalRows * visibleColIndices.length);
+                for (let step = 0; step < maxSteps; step++) {
+                    position += 1;
+                    // If we're at the last column, move to next row
+                    if (position >= visibleColIndices.length) {
+                        position = 0;
+                        // At the last row, wrap to the first row
+                        nextRowIndex = nextRowIndex + 1 >= totalRows ? 0 : nextRowIndex + 1;
                     }
+                    nextColIndex = visibleColIndices[position];
+                    if (!joinEdit?.isCellLocked(nextRowIndex, columns[nextColIndex])) break;
                 }
 
                 // Get the value of the next cell
                 const nextRow = mergedRows[nextRowIndex];
                 if (nextRow) {
-                    const nextValue = nextRow.rowData[nextColIndex];
-
                     // Set editing on the next cell
                     setTimeout(() => {
+                        // As the grid shows it, pending edits included: an editor
+                        // seeded with the raw value would, committed unchanged,
+                        // roll the staged value back (on every copy of a join row).
+                        // Read after the commit above has been applied.
+                        const nextValue =
+                            editableCellValueRef.current?.(nextRow, nextColIndex) ??
+                            nextRow.rowData[nextColIndex];
                         setEditingCell({
                             rowIndex: nextRowIndex,
                             colIndex: nextColIndex,
@@ -2299,7 +2398,7 @@ export const DataGrid = React.memo(function DataGrid({
                 }
             }
         },
-        [handleEditCommit, commitTypedEdit, mergedRows, visibleColIndices],
+        [handleEditCommit, commitTypedEdit, mergedRows, visibleColIndices, joinEdit, columns],
     );
 
     // Commit a specific value in a single event, bypassing the editingCellRef
@@ -2376,9 +2475,14 @@ export const DataGrid = React.memo(function DataGrid({
                         // browse), not for arbitrary query results.
                         const colType = columnTypeMap?.get(colName);
                         const colComment = columnCommentMap?.get(colName);
-                        const hasMetadataTooltip = Boolean(colType || colComment);
+                        const colFk = fksByColumn.get(colName);
+                        const colDecoration = columnHeaderDecorations.get(colName);
+                        const colDecorationTooltip = colDecoration?.tooltip;
+                        const hasMetadataTooltip = Boolean(
+                            colType || colComment || colFk || colDecorationTooltip,
+                        );
                         const tooltipAlignment =
-                            index === visibleColIndices[visibleColIndices.length - 1]
+                            !transposed && index === visibleColIndices[visibleColIndices.length - 1]
                                 ? 'right-0'
                                 : 'left-0';
 
@@ -2400,8 +2504,47 @@ export const DataGrid = React.memo(function DataGrid({
                                         handleColumnHeaderSelectRef.current(index, e),
                                 )}
                                 title={hasMetadataTooltip ? undefined : t('dataGrid.selectColumn')}
+                                aria-describedby={
+                                    hasMetadataTooltip
+                                        ? `${headerTooltipIdPrefix}-hdr-${index}`
+                                        : undefined
+                                }
                             >
-                                <span className="truncate">{colName}</span>
+                                {colDecoration?.secondaryText ? (
+                                    <span
+                                        className={
+                                            transposed
+                                                ? 'flex min-w-0 items-baseline gap-1.5'
+                                                : 'flex flex-col min-w-0 leading-tight'
+                                        }
+                                    >
+                                        <span className="truncate">{colName}</span>
+                                        <span
+                                            data-testid="column-header-decoration-secondary"
+                                            className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal text-muted"
+                                        >
+                                            {colDecoration.secondaryText}
+                                        </span>
+                                    </span>
+                                ) : (
+                                    <span className="truncate">{colName}</span>
+                                )}
+                                {colDecoration?.badge && (
+                                    <span
+                                        data-testid="column-header-decoration-badge"
+                                        className="min-w-0 truncate text-[10px] font-normal normal-case tracking-normal leading-none px-1.5 py-0.5 rounded bg-surface-secondary text-muted border border-default"
+                                    >
+                                        {colDecoration.badge}
+                                    </span>
+                                )}
+                                {colFk && (
+                                    <Link2
+                                        size={12}
+                                        className="shrink-0 text-muted"
+                                        aria-hidden="true"
+                                        data-fk-indicator={colName}
+                                    />
+                                )}
                                 {onSort && (
                                     <button
                                         type="button"
@@ -2456,6 +2599,7 @@ export const DataGrid = React.memo(function DataGrid({
                                 {hasMetadataTooltip && (
                                     <span
                                         role="tooltip"
+                                        id={`${headerTooltipIdPrefix}-hdr-${index}`}
                                         className={`pointer-events-none absolute ${tooltipAlignment} top-full z-20 mt-1 hidden max-w-sm whitespace-normal rounded-lg border border-strong bg-tooltip px-2 py-1 text-left text-xs font-normal normal-case tracking-normal text-secondary shadow-xl group-hover/header:block group-focus-within/header:block`}
                                     >
                                         {colType && (
@@ -2464,11 +2608,25 @@ export const DataGrid = React.memo(function DataGrid({
                                                 {colType}
                                             </span>
                                         )}
+                                        {colFk && (
+                                            <span className="block break-words">
+                                                → {formatForeignKeyReference(colFk, fkDriverId)}
+                                            </span>
+                                        )}
                                         {colComment && (
                                             <span className="mt-1 block whitespace-pre-wrap text-secondary">
                                                 {colComment}
                                             </span>
                                         )}
+                                        {colDecorationTooltip &&
+                                            colDecorationTooltip !== colComment && (
+                                                <span
+                                                    data-testid="column-header-decoration-tooltip"
+                                                    className="mt-1 block whitespace-pre-wrap text-secondary"
+                                                >
+                                                    {colDecorationTooltip}
+                                                </span>
+                                            )}
                                     </span>
                                 )}
                             </div>
@@ -2485,6 +2643,10 @@ export const DataGrid = React.memo(function DataGrid({
             onSort,
             columnTypeMap,
             columnCommentMap,
+            columnHeaderDecorations,
+            fksByColumn,
+            fkDriverId,
+            transposed,
             visibleColIndices,
         ],
     );
@@ -3156,11 +3318,19 @@ export const DataGrid = React.memo(function DataGrid({
             contextMenu.mergedRow?.tempId,
             !!readonlyProp ||
                 !canEditRecordField(contextMenu.colName) ||
+                (joinEdit?.isCellLocked(contextMenu.rowIndex, contextMenu.colName) ?? false) ||
                 (contextMenu.compact === true &&
                     (!contextMenu.mergedRow || !canEditRecord(contextMenu.mergedRow))),
         );
         setContextMenu(null);
-    }, [contextMenu, openJsonViewerWindow, readonlyProp, canEditRecordField, canEditRecord]);
+    }, [
+        contextMenu,
+        openJsonViewerWindow,
+        readonlyProp,
+        canEditRecordField,
+        canEditRecord,
+        joinEdit,
+    ]);
 
     // Unified handler for setting cell values from context menu actions
     const setCellValue = useCallback(
@@ -3255,8 +3425,8 @@ export const DataGrid = React.memo(function DataGrid({
     // SQL UPDATE needs the primary key for its WHERE clause, so its row copies keep a
     // hidden key column and leave only the other hidden columns out of SET.
     const hiddenNonKeyColIndices = useMemo(
-        () => withoutKeyColumns(hiddenColIndices, columns, pkColumns),
-        [hiddenColIndices, columns, pkColumns],
+        () => withoutKeyColumns(hiddenColIndices, columns, copyKeyColumns),
+        [hiddenColIndices, columns, copyKeyColumns],
     );
     const rowCopyHiddenColIndices =
         copyFormat === 'sql-update' ? hiddenNonKeyColIndices : hiddenColIndices;
@@ -3270,7 +3440,7 @@ export const DataGrid = React.memo(function DataGrid({
                 tableName,
                 driver: copyDriver,
                 nullLabel: copyNullLabel,
-                pkColumns,
+                pkColumns: copyKeyColumns,
             }),
         [
             columns,
@@ -3280,7 +3450,7 @@ export const DataGrid = React.memo(function DataGrid({
             tableName,
             copyDriver,
             copyNullLabel,
-            pkColumns,
+            copyKeyColumns,
         ],
     );
 
@@ -3288,10 +3458,11 @@ export const DataGrid = React.memo(function DataGrid({
     // back to SQL INSERT (see formatRowsForCopy), and the toast says so.
     const copiedRowsToast = useCallback(
         (rows: unknown[][], copiedColumns: string[] = columns) =>
-            copyFormat === 'sql-update' && sqlUpdateBlocker(copiedColumns, pkColumns, rows) !== null
+            copyFormat === 'sql-update' &&
+            sqlUpdateBlocker(copiedColumns, copyKeyColumns, rows) !== null
                 ? t('dataGrid.copiedAsInsertNoKey', {count: rows.length})
                 : rowsCopiedToast(rows.length),
-        [columns, copyFormat, pkColumns, rowsCopiedToast, t],
+        [columns, copyFormat, copyKeyColumns, rowsCopiedToast, t],
     );
 
     // Rows the row context menu acts on: the selected rows (pending insertions
@@ -3357,20 +3528,20 @@ export const DataGrid = React.memo(function DataGrid({
     // the default copy format is. The menu enables it only when sqlUpdateBlocker allows.
     const copySelectedOrContextRowAsSqlUpdate = useCallback(async () => {
         const contextRows = getContextRows();
-        if (!contextRows || !pkColumns) return;
+        if (!contextRows || !copyKeyColumns) return;
         const {rows, columns: copiedColumns} = projectVisibleColumns(
             contextRows,
             columns,
             hiddenNonKeyColIndices,
         );
-        if (sqlUpdateBlocker(copiedColumns, pkColumns, rows) !== null) return;
+        if (sqlUpdateBlocker(copiedColumns, copyKeyColumns, rows) !== null) return;
         await copyToClipboard(
-            rowsToSqlUpdate(rows, copiedColumns, tableName ?? 'table', pkColumns, copyDriver),
+            rowsToSqlUpdate(rows, copiedColumns, tableName ?? 'table', copyKeyColumns, copyDriver),
             rowsCopiedToast(rows.length),
         );
     }, [
         getContextRows,
-        pkColumns,
+        copyKeyColumns,
         columns,
         hiddenNonKeyColIndices,
         tableName,
@@ -3604,7 +3775,7 @@ export const DataGrid = React.memo(function DataGrid({
                 tableName,
                 driver: copyDriver,
                 nullLabel: copyNullLabel,
-                pkColumns,
+                pkColumns: copyKeyColumns,
             }),
             copiedRowsToast(projected.rows, projected.columns),
         );
@@ -3618,7 +3789,7 @@ export const DataGrid = React.memo(function DataGrid({
         tableName,
         copyDriver,
         copyNullLabel,
-        pkColumns,
+        copyKeyColumns,
         copyToClipboard,
         copiedRowsToast,
     ]);
@@ -3642,10 +3813,10 @@ export const DataGrid = React.memo(function DataGrid({
                 tableName,
                 driver: copyDriver,
                 nullLabel: copyNullLabel,
-                pkColumns,
+                pkColumns: copyKeyColumns,
             }),
             copyFormat === 'sql-update' &&
-                sqlUpdateBlocker(projected.columns, pkColumns, projected.rows) !== null
+                sqlUpdateBlocker(projected.columns, copyKeyColumns, projected.rows) !== null
                 ? t('dataGrid.copiedAsInsertNoKey', {count: rangeRows.length})
                 : t('dataGrid.copiedCells', {
                       count: rangeRows.length * projected.columns.length,
@@ -3662,7 +3833,7 @@ export const DataGrid = React.memo(function DataGrid({
         tableName,
         copyDriver,
         copyNullLabel,
-        pkColumns,
+        copyKeyColumns,
         copyToClipboard,
         t,
     ]);
@@ -3840,6 +4011,7 @@ export const DataGrid = React.memo(function DataGrid({
                     // the database and never accept a value, and masked cells must be
                     // revealed before they take one.
                     if (generatedColumns?.has(colName.toLowerCase())) continue;
+                    if (joinEdit?.isCellLocked(rowIndex, colName)) continue;
                     if (isCellMasked(rowIndex, colIndex)) continue;
                     if (mergedRow.type === 'insertion') {
                         if (onPendingInsertionChange && mergedRow.tempId) {
@@ -3878,6 +4050,7 @@ export const DataGrid = React.memo(function DataGrid({
             columns,
             physicalColumnSet,
             generatedColumns,
+            joinEdit,
             isCellMasked,
             onPendingChange,
             onPendingInsertionChange,
@@ -4187,6 +4360,10 @@ export const DataGrid = React.memo(function DataGrid({
             pendingChanges,
         ],
     );
+
+    useLayoutEffect(() => {
+        editableCellValueRef.current = editableCellValue;
+    }, [editableCellValue]);
 
     // Find in results (#1298) searches the loaded rows as the grid shows them,
     // pending edits included; NULLs and masked cells never match.
@@ -4557,7 +4734,7 @@ export const DataGrid = React.memo(function DataGrid({
      */
     const typeEditBlocker = useCallback(
         (selection: EditSelection): string | null => {
-            if (!tableName) return 'dataGrid.editSelectionNoTable';
+            if (!canEditRows) return 'dataGrid.editSelectionNoTable';
             if (readonlyProp) return 'dataGrid.editSelectionReadOnly';
             // A selection that holds an existing row can only be written when
             // the grid can identify that row. A selection of pending
@@ -4570,7 +4747,7 @@ export const DataGrid = React.memo(function DataGrid({
             }
             return null;
         },
-        [tableName, readonlyProp, stagingCapability],
+        [canEditRows, readonlyProp, stagingCapability],
     );
 
     // A typed value never writes a primary key: it would change the row's
@@ -4600,7 +4777,7 @@ export const DataGrid = React.memo(function DataGrid({
      */
     const startTypeEdit = useCallback(
         (firstChar: string) => {
-            if (readonlyProp || !tableName) return;
+            if (readonlyProp || !canEditRows) return;
             // The anchor is the focused cell. A column header click clears it
             // but keeps the selection, and the selection then names the
             // anchor: the topmost row the grid shows.
@@ -4709,6 +4886,7 @@ export const DataGrid = React.memo(function DataGrid({
         [
             readonlyProp,
             tableName,
+            canEditRows,
             focusedCell,
             cellRange,
             selectedColIndices,
@@ -5406,6 +5584,7 @@ export const DataGrid = React.memo(function DataGrid({
             booleanTypeMap,
             changeBooleanCell,
             tableName,
+            joinEdit,
             generatedColumns,
             columns,
             autoIncrementColumns,
@@ -5461,6 +5640,7 @@ export const DataGrid = React.memo(function DataGrid({
             booleanTypeMap,
             changeBooleanCell,
             tableName,
+            joinEdit,
             generatedColumns,
             columns,
             autoIncrementColumns,
@@ -5524,9 +5704,20 @@ export const DataGrid = React.memo(function DataGrid({
         return tableColumns.map((_, colIndex) => {
             const header = headers[colIndex];
             if (!header) return null;
+            const lockReason = columnLocks?.get(columns[colIndex]);
             return (
                 <div className="flex items-center gap-1">
                     {flexRender(header.column.columnDef.header, header.getContext())}
+                    {lockReason && (
+                        <span
+                            role="img"
+                            title={lockReason}
+                            aria-label={lockReason}
+                            className="shrink-0 text-muted"
+                        >
+                            <Lock size={12} />
+                        </span>
+                    )}
                     {maskedColIndices.has(colIndex) && (
                         <button
                             type="button"
@@ -5552,7 +5743,16 @@ export const DataGrid = React.memo(function DataGrid({
                 </div>
             );
         });
-    }, [table, tableColumns, maskedColIndices, revealedColIndices, toggleRevealColumn, t]);
+    }, [
+        table,
+        tableColumns,
+        columns,
+        columnLocks,
+        maskedColIndices,
+        revealedColIndices,
+        toggleRevealColumn,
+        t,
+    ]);
 
     // Transposed layout (#561): per-record state for the record columns in the
     // horizontal virtual window, shared by every field row. getVirtualItems()
@@ -6312,7 +6512,11 @@ export const DataGrid = React.memo(function DataGrid({
                         const hasDefault = defaultValueColumns?.includes(colName);
                         const colDataType = columnTypeMap?.get(colName) ?? '';
                         const contextCellValue = contextMenu.row[contextMenu.colIndex];
-                        const isReadonlyGrid = Boolean(readonlyProp) || !tableName;
+                        const isReadonlyGrid = Boolean(readonlyProp) || !canEditRows;
+                        // A locked cell of a join result takes no value; the row
+                        // actions below still apply to the row.
+                        const isLockedCell =
+                            joinEdit?.isCellLocked(contextMenu.rowIndex, colName) ?? false;
 
                         // Match the editable cell path when exposing mutations to touch.
                         const canMutateCell =
@@ -6322,7 +6526,7 @@ export const DataGrid = React.memo(function DataGrid({
                                 (contextMenu.mergedRow && canEditRecord(contextMenu.mergedRow)));
                         const menuItems: ContextMenuItem[] = [];
 
-                        if (canMutateCell) {
+                        if (canMutateCell && !isLockedCell) {
                             // Cell value manipulation options (shown first for cell context)
                             // SET GENERATED only for insertion rows, not for existing rows
                             if (isAutoIncrement && isInsertion) {
@@ -6675,7 +6879,7 @@ export const DataGrid = React.memo(function DataGrid({
                         );
                         const updateBlocker = sqlUpdateBlocker(
                             updateTarget.columns,
-                            pkColumns,
+                            copyKeyColumns,
                             updateTarget.rows,
                         );
                         menuItems.push(
@@ -6811,7 +7015,7 @@ export const DataGrid = React.memo(function DataGrid({
                                 (col) => !hiddenColIndices.has(col),
                             ),
                         };
-                        const editSelectionBlocker = !tableName
+                        const editSelectionBlocker = !canEditRows
                             ? 'dataGrid.editSelectionNoTable'
                             : readonlyProp
                               ? 'dataGrid.editSelectionReadOnly'
@@ -6933,40 +7137,44 @@ export const DataGrid = React.memo(function DataGrid({
                         });
 
                         if (!isReadonlyGrid) {
-                            menuItems.push(
-                                {
-                                    label: t('contextMenu.openSidebar'),
-                                    icon: Edit,
-                                    action: contextMenu.compact
-                                        ? () =>
-                                              openTouchRecord(
-                                                  contextMenu.rowIndex,
-                                                  undefined,
-                                                  contextMenu.trigger,
-                                              )
-                                        : openSidebarEditor,
-                                },
-                                {
-                                    label: t('dataGrid.duplicateRow'),
-                                    icon: CopyPlus,
-                                    action: duplicateSelectedRow,
-                                },
-                                {
-                                    label:
-                                        deleteRowCount > 1
-                                            ? t('dataGrid.deleteRows', {count: deleteRowCount})
-                                            : t('dataGrid.deleteRow'),
-                                    icon: Trash2,
-                                    danger: true,
-                                    action: deleteSelectedRow,
-                                },
-                                {
-                                    label: t('dataGrid.revertSelected'),
-                                    icon: Undo,
-                                    action: revertSelectedRow,
-                                    disabled: !canRevert,
-                                },
-                            );
+                            // A join result is edited cell by cell: rows can't be
+                            // inserted, duplicated or deleted in several tables at once.
+                            if (!joinEdit) {
+                                menuItems.push(
+                                    {
+                                        label: t('contextMenu.openSidebar'),
+                                        icon: Edit,
+                                        action: contextMenu.compact
+                                            ? () =>
+                                                  openTouchRecord(
+                                                      contextMenu.rowIndex,
+                                                      undefined,
+                                                      contextMenu.trigger,
+                                                  )
+                                            : openSidebarEditor,
+                                    },
+                                    {
+                                        label: t('dataGrid.duplicateRow'),
+                                        icon: CopyPlus,
+                                        action: duplicateSelectedRow,
+                                    },
+                                    {
+                                        label:
+                                            deleteRowCount > 1
+                                                ? t('dataGrid.deleteRows', {count: deleteRowCount})
+                                                : t('dataGrid.deleteRow'),
+                                        icon: Trash2,
+                                        danger: true,
+                                        action: deleteSelectedRow,
+                                    },
+                                );
+                            }
+                            menuItems.push({
+                                label: t('dataGrid.revertSelected'),
+                                icon: Undo,
+                                action: revertSelectedRow,
+                                disabled: !canRevert,
+                            });
                         }
 
                         const contextMenuRowData = buildRowDataWithPending(
