@@ -125,6 +125,22 @@ describe('followableSources', () => {
         expect(followableSources(subquery, [orders], 'shop', mysql)).toBeUndefined();
     });
 
+    it.each(["# it's a note", '# 5" wide', '# a /* b', '# a ` b'])(
+        'keeps a link when a quote or comment mark in %j is matched later',
+        (comment) => {
+            const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+            const follow = (sql: string, source: ColumnSource) =>
+                followableSources(sql, [source], 'shop', mysql);
+            const rest = 'WHERE o.a = \'x\' AND o.b = "y" AND o.`c` = 1 /* z */';
+            const real = `${comment}\nSELECT o.user_id FROM orders o ${rest}`;
+            expect(follow(real, orders)).toEqual([orders]);
+            const noAlias = {...orders, table_alias: undefined};
+            expect(follow(real, noAlias)).toEqual([noAlias]);
+            const view = `${comment}\nSELECT o.user_id\n# FROM orders o\nFROM v_swap_d o ${rest}`;
+            expect(follow(view, orders)).toEqual([null]);
+        },
+    );
+
     it('drops a source without an alias that only a # comment lists', () => {
         const noAlias = {...orders, table_alias: undefined};
         const plugin = resolveSqlSyntax({sql_syntax: {hash_comments: true}});
@@ -132,6 +148,19 @@ describe('followableSources', () => {
         expect(follow('# FROM orders\nSELECT user_id FROM v_swap_d')).toEqual([null]);
         expect(follow('SELECT user_id FROM v_swap_d # , orders')).toEqual([null]);
         expect(follow('SELECT user_id FROM orders # note')).toEqual([noAlias]);
+    });
+
+    it('drops a source without an alias that only a string lists', () => {
+        const noAlias = {...orders, table_alias: undefined};
+        const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+        const follow = (sql: string) => followableSources(sql, [noAlias], 'shop', mysql);
+        const inString = 'SELECT user_id FROM v_swap_d WHERE "FROM orders" IS NOT NULL';
+        expect(follow(inString)).toEqual([null]);
+        expect(follow(`# note\n${inString}`)).toEqual([null]);
+        expect(follow('SELECT user_id FROM rpt.orders')).toEqual([null]);
+        expect(follow('SELECT o.user_id FROM orders o')).toEqual([noAlias]);
+        expect(follow('SELECT user_id FROM `orders`')).toEqual([noAlias]);
+        expect(follow('SELECT user_id FROM "orders"')).toEqual([noAlias]);
     });
 
     it('drops a source listed only by a comma outside the FROM list', () => {

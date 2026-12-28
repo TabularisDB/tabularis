@@ -1,11 +1,6 @@
 import type {ColumnSource} from '@/types/plugins';
 import type {ForeignKey} from '@/types/schema';
-import {
-    countTableReferences,
-    getSourceTableKey,
-    listsTableAs,
-    stripSqlNoise,
-} from './columnEditability';
+import {getSourceTableKey, listsTableAs, stripSqlNoise} from './columnEditability';
 import {pickPrimaryForeignKeyByColumn} from './foreignKeys';
 import {optionsFor, type DialectInput} from './sqlSplitter';
 import {maskSqlComments} from './sqlSplitter/comments';
@@ -30,13 +25,12 @@ export function followableSources(
     );
 }
 
-/**
- * One SELECT with no set operation, counted on the raw text so no comment hides
- * one. Only comments may come before it.
- */
+/** One SELECT with no set operation, checked on the raw text so no comment hides one. */
 function isPlainSelect(sql: string, dialect: DialectInput): boolean {
+    // The dialect's own comments, such as MySQL `#`, can come before SELECT.
+    const code = stripSqlNoise(maskSqlComments(sql, optionsFor(dialect)).text);
     return (
-        /^[\s(]*SELECT\b/i.test(stripSqlNoise(blankComments(sql, dialect))) &&
+        /^[\s(]*SELECT\b/i.test(code) &&
         (sql.match(/\bSELECT\b/gi) ?? []).length === 1 &&
         !/\b(?:UNION|INTERSECT|EXCEPT|TABLE)\b/i.test(sql)
     );
@@ -49,14 +43,7 @@ function isListedSource(
     dialect: DialectInput,
 ): boolean {
     const {table, table_alias: alias, schema} = source;
-    return alias
-        ? listsTableAs(sql, {table, alias, schema}, defaultSchema, dialect)
-        : [sql, blankComments(sql, dialect)].every((text) => countTableReferences(text, table) > 0);
-}
-
-/** The statement with the dialect's own comments (MySQL `#`) blanked. */
-function blankComments(sql: string, dialect: DialectInput): string {
-    return maskSqlComments(sql, optionsFor(dialect)).text;
+    return listsTableAs(sql, {table, alias, schema}, defaultSchema, dialect);
 }
 
 /**
