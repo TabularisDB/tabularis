@@ -260,6 +260,7 @@ export function SqlFormatStyleSection() {
             </SettingRow>
 
             <SettingRow
+                settingId="settings.formatter_keywordCase"
                 label={t('settings.formatter_keywordCase')}
                 description={t('settings.formatter_keywordCaseDesc')}
             >

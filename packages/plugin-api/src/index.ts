@@ -43,9 +43,11 @@ export type {
 } from './slots';
 
 export type {
+    ColumnDecorationSlotName,
     DecorationSlotName,
     DecorationContextMap,
     TableDecorationContext,
+    ColumnDecorationContext,
     DecorationResult,
     DecorationResolver,
     DecorationDefinition,
