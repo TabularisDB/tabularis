@@ -23,22 +23,35 @@ describe('dateInput utils', () => {
         it('should return "datetime" for DATETIME type', () => {
             expect(getDateInputMode('datetime')).toBe('datetime');
             expect(getDateInputMode('DATETIME')).toBe('datetime');
+            expect(getDateInputMode('datetime(3)')).toBe('datetime');
+            expect(getDateInputMode('DATETIME(6)')).toBe('datetime');
+            expect(getDateInputMode('datetime (3)')).toBe('datetime');
         });
 
         it('should return "datetime" for TIMESTAMP variants', () => {
             expect(getDateInputMode('timestamp')).toBe('datetime');
             expect(getDateInputMode('TIMESTAMP')).toBe('datetime');
+            expect(getDateInputMode('timestamp(6)')).toBe('datetime');
             expect(getDateInputMode('timestamptz')).toBe('datetime');
+            expect(getDateInputMode('timestamptz(6)')).toBe('datetime');
             expect(getDateInputMode('timestamp with time zone')).toBe('datetime');
+            expect(getDateInputMode('timestamp(6) with time zone')).toBe('datetime');
             expect(getDateInputMode('timestamp without time zone')).toBe('datetime');
+            expect(getDateInputMode('timestamp(6) without time zone')).toBe('datetime');
             expect(getDateInputMode('timestamp with local time zone')).toBe('datetime');
+            expect(getDateInputMode('timestamp(6) with local time zone')).toBe('datetime');
         });
 
         it('should return "time" for TIME types', () => {
             expect(getDateInputMode('time')).toBe('time');
             expect(getDateInputMode('TIME')).toBe('time');
+            expect(getDateInputMode('time(3)')).toBe('time');
             expect(getDateInputMode('timetz')).toBe('time');
+            expect(getDateInputMode('timetz(6)')).toBe('time');
             expect(getDateInputMode('time with time zone')).toBe('time');
+            expect(getDateInputMode('time(6) with time zone')).toBe('time');
+            expect(getDateInputMode('time without time zone')).toBe('time');
+            expect(getDateInputMode('time(3) without time zone')).toBe('time');
         });
 
         it('should return null for non-date types', () => {
@@ -48,6 +61,11 @@ describe('dateInput utils', () => {
             expect(getDateInputMode('text')).toBeNull();
             expect(getDateInputMode('')).toBeNull();
             expect(getDateInputMode('json')).toBeNull();
+            expect(getDateInputMode('date(3)')).toBeNull();
+            expect(getDateInputMode('datetime(foo)')).toBeNull();
+            expect(getDateInputMode('(3) time')).toBeNull();
+            expect(getDateInputMode('timestamp(6)[]')).toBeNull();
+            expect(getDateInputMode('timestamp(6) with time zone[]')).toBeNull();
         });
     });
 
