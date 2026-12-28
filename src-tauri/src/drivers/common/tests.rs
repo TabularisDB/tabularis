@@ -1766,6 +1766,16 @@ mod routine_builders {
     }
 
     #[test]
+    fn a_bracket_quote_closes_with_its_own_character() {
+        assert_eq!(quote_qualified("fn", Some("dbo"), "["), "[dbo].[fn]");
+        assert_eq!(quote_qualified("a[b]c", None, "["), "[a[b]]c]");
+        assert_eq!(
+            generic_drop_routine_sql("p", "PROCEDURE", Some("dbo"), "["),
+            "DROP PROCEDURE [dbo].[p]"
+        );
+    }
+
+    #[test]
     fn generic_call_and_drop() {
         let sql = generic_routine_call_sql("p", "PROCEDURE", &[arg(Some("x"), false)], None, "\"");
         assert_eq!(sql, "CALL \"p\"('x');");

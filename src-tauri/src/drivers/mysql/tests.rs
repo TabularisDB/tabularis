@@ -327,6 +327,42 @@ fn keeps_trigger_and_event_lookalikes_out_of_text_protocol_classifier() {
     }
 }
 
+mod script_sql_mode_tests {
+    use super::super::helpers::mysql_script_sql_mode;
+
+    #[test]
+    fn takes_out_the_modes_the_app_added() {
+        assert_eq!(
+            mysql_script_sql_mode(
+                "STRICT_TRANS_TABLES,PIPES_AS_CONCAT,IGNORE_SPACE,NO_ENGINE_SUBSTITUTION",
+                "STRICT_TRANS_TABLES"
+            )
+            .as_deref(),
+            Some("STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION")
+        );
+        assert_eq!(
+            mysql_script_sql_mode("PIPES_AS_CONCAT,IGNORE_SPACE", "").as_deref(),
+            Some("")
+        );
+    }
+
+    #[test]
+    fn keeps_the_modes_the_server_sets() {
+        assert_eq!(
+            mysql_script_sql_mode("PIPES_AS_CONCAT,IGNORE_SPACE", "PIPES_AS_CONCAT").as_deref(),
+            Some("PIPES_AS_CONCAT")
+        );
+        let ansi = "REAL_AS_FLOAT,PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,ANSI";
+        assert_eq!(mysql_script_sql_mode(ansi, ansi), None);
+    }
+
+    #[test]
+    fn leaves_a_session_without_them_alone() {
+        assert_eq!(mysql_script_sql_mode("ANSI_QUOTES", ""), None);
+        assert_eq!(mysql_script_sql_mode("", ""), None);
+    }
+}
+
 mod column_default_sql_tests {
     use super::super::helpers::{
         mysql_default_sql, mysql_is_invisible, mysql_on_update, mysql_reports_hex_binary_defaults,
