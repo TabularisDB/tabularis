@@ -14,8 +14,13 @@ export interface InferredColumn {
     confidence: 'high' | 'low';
 }
 
+type CsvSeparator = ',' | ';';
+type ClipboardDelimiter = '\t' | CsvSeparator;
+type DetectedFormat = {format: ClipboardFormat; csvSeparator?: CsvSeparator};
+
 export interface ParsedClipboardData {
     format: ClipboardFormat;
+    csvSeparator?: CsvSeparator;
     headers: string[];
     rows: string[][];
     inferredColumns: InferredColumn[];
@@ -24,24 +29,22 @@ export interface ParsedClipboardData {
     warnings: string[];
 }
 
-function detectFormat(text: string): ClipboardFormat {
+function detectFormat(text: string): DetectedFormat {
     const trimmed = text.trim();
     if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
         try {
             JSON.parse(trimmed);
-            return 'json-array';
+            return {format: 'json-array'};
         } catch {
             /* not JSON */
         }
     }
     const lines = trimmed.split('\n');
     if (lines.length >= 2 && lines[0].includes('|') && lines[1].match(/^\s*\|[\s\-:|]+\|\s*$/)) {
-        return 'markdown-table';
+        return {format: 'markdown-table'};
     }
     return detectDelimitedFormat(text);
 }
-
-type ClipboardDelimiter = '\t' | ',' | ';';
 
 /** Find a closing quote that actually ends a field for this candidate delimiter. */
 function quotedFieldEnd(
@@ -74,12 +77,13 @@ function scanDelimiterEvidence(text: string, delimiter: ClipboardDelimiter) {
     let count = 0;
     let score = 0;
     let hasContent = false;
+    let hasInvalidQuote = false;
     const finishRecord = () => {
-        if (hasContent || count > 0) firstCount ??= count;
-        if (count > 0) {
+        if (hasContent || count > 0) {
+            firstCount ??= count;
             const frequency = (frequencies.get(count) ?? 0) + 1;
             frequencies.set(count, frequency);
-            score = Math.max(score, frequency);
+            if (count > 0) score = Math.max(score, frequency);
         }
         count = 0;
         hasContent = false;
@@ -88,7 +92,9 @@ function scanDelimiterEvidence(text: string, delimiter: ClipboardDelimiter) {
     let atFieldStart = true;
     for (let i = 0; i < text.length; i++) {
         const ch = text[i];
-        const end = ch === '"' && atFieldStart ? quotedFieldEnd(text, i, delimiter) : null;
+        const opensQuote = ch === '"' && atFieldStart;
+        const end = opensQuote ? quotedFieldEnd(text, i, delimiter) : null;
+        if (opensQuote && end === null) hasInvalidQuote = true;
         if (end !== null) {
             i = end - 1;
             atFieldStart = false;
@@ -109,33 +115,41 @@ function scanDelimiterEvidence(text: string, delimiter: ClipboardDelimiter) {
         }
     }
     finishRecord();
-    return {firstCount: firstCount ?? 0, outsideTabs, score};
+    return {
+        firstCount: firstCount ?? 0,
+        outsideTabs,
+        score,
+        // Ignore blank lines, but a nonempty record with zero separators has one field.
+        consistent: !hasInvalidQuote && frequencies.size === 1 && score > 0,
+    };
 }
 
-function detectDelimitedFormat(text: string): ClipboardFormat {
-    const hasCsvSeparator = text.includes(',') || text.includes(';');
-    if (!text.includes('\t')) return hasCsvSeparator ? 'csv' : 'unknown';
-    if (!hasCsvSeparator) return 'tsv';
+function detectDelimitedFormat(text: string): DetectedFormat {
+    const hasComma = text.includes(',');
+    const hasSemicolon = text.includes(';');
+    const hasTabs = text.includes('\t');
+    if (!hasComma && !hasSemicolon) return {format: hasTabs ? 'tsv' : 'unknown'};
+    if (!hasTabs && !(hasComma && hasSemicolon)) return {format: 'csv'};
 
-    const comma = scanDelimiterEvidence(text, ',');
-    const semicolon = scanDelimiterEvidence(text, ';');
-    // Judge each candidate on its own evidence: a first-record tie must not
-    // discard the separator whose counts stay consistent across records (a
-    // comma inside the quoted header cell of a semicolon CSV inflates the
-    // comma count, because that quote does not open a comma field). A tab
-    // outside that candidate's quoted cells still vetoes it; `parseCsv`
-    // re-derives the separator from the first record on its own.
-    const isConsistentCsv = (candidate: typeof comma) =>
-        candidate.score > 0 && candidate.outsideTabs === 0;
-    if (isConsistentCsv(comma) || isConsistentCsv(semicolon)) return 'csv';
-    const csv = semicolon.firstCount > comma.firstCount ? semicolon : comma;
+    const comma = {...scanDelimiterEvidence(text, ','), separator: ',' as const};
+    const semicolon = {...scanDelimiterEvidence(text, ';'), separator: ';' as const};
+    const candidates =
+        semicolon.firstCount > comma.firstCount ? [semicolon, comma] : [comma, semicolon];
+
+    // Judge each candidate across records before accepting its separator.
+    const cleanCsv = candidates.find((candidate) => candidate.consistent && !candidate.outsideTabs);
+    if (cleanCsv) return {format: 'csv', csvSeparator: cleanCsv.separator};
+    if (!hasTabs) return {format: 'csv'};
 
     // A TSV header remains evidence even when later records omit trailing cells.
     const tsv = scanDelimiterEvidence(text, '\t');
-    if (tsv.firstCount > 0) return 'tsv';
-    if (csv.firstCount > 0 && csv.score > Math.max(1, tsv.score)) return 'csv';
+    if (tsv.firstCount > 0) return {format: 'tsv'};
+    const csv = candidates.find(
+        (candidate) => candidate.consistent && candidate.score > Math.max(1, tsv.score),
+    );
+    if (csv) return {format: 'csv', csvSeparator: csv.separator};
     // Preserve quoted single-column spreadsheet copies and literal unmatched quotes.
-    return 'tsv';
+    return {format: 'tsv'};
 }
 
 function readQuotedTsvField(input: string, start: number): {end: number; text: string} | null {
@@ -175,14 +189,8 @@ function parseTsv(text: string): string[][] {
     return rows;
 }
 
-// A quote opens a quoted CSV field only at the start of the field, after any
-// blanks, as spreadsheets read it. Elsewhere it is plain text (`55" screen`),
-// and treating it as an opening quote would swallow the separators and line
-// breaks that follow.
-function parseCsv(text: string): string[][] {
-    // A UTF-8 BOM (common in spreadsheet exports) would sit before the first
-    // field's opening quote and make it read as plain text.
-    const input = text.replace(/^\uFEFF/, '').trim();
+// Keep the first-record heuristic for explicit CSV hints and ambiguous pastes.
+function guessCsvSeparator(input: string): CsvSeparator {
     let commas = 0;
     let semicolons = 0;
     let quoted = false;
@@ -201,13 +209,20 @@ function parseCsv(text: string): string[][] {
             else if (ch !== ' ' && ch !== '\t') atFieldStart = false;
         }
     }
-    const separator = semicolons > commas ? ';' : ',';
+    return semicolons > commas ? ';' : ',';
+}
 
+function parseCsv(text: string, csvSeparator?: CsvSeparator): string[][] {
+    // A UTF-8 BOM (common in spreadsheet exports) would sit before the first
+    // field's opening quote and make it read as plain text.
+    const input = text.replace(/^\uFEFF/, '').trim();
+    const separator = csvSeparator ?? guessCsvSeparator(input);
     const rows: string[][] = [];
     let cells: string[] = [];
     let current = '';
     let inQuotes = false;
-    // Keep quote state across physical lines: a quoted newline is cell data.
+    // A quote opens a field only at its start, after any blanks. Keep quote
+    // state across physical lines so a quoted newline is cell data.
     for (let i = 0; i < input.length; i++) {
         const ch = input[i];
         if (ch === '"' && (inQuotes || current.trim() === '')) {
@@ -440,7 +455,8 @@ export function parseClipboardText(
     formatHint?: ClipboardFormat,
 ): ParsedClipboardData {
     const warnings: string[] = [];
-    const format = formatHint ?? detectFormat(text);
+    const detected = formatHint ? {format: formatHint} : detectFormat(text);
+    const {format, csvSeparator} = detected;
 
     let rawRows: string[][] = [];
     let hasHeaderRow = true;
@@ -449,7 +465,7 @@ export function parseClipboardText(
     if (format === 'tsv') {
         rawRows = parseTsv(text);
     } else if (format === 'csv') {
-        rawRows = parseCsv(text);
+        rawRows = parseCsv(text, csvSeparator);
     } else if (format === 'json-array') {
         const result = parseJsonArray(text);
         if (result) {
@@ -473,7 +489,7 @@ export function parseClipboardText(
 
     if (rawRows.length === 0) {
         return {
-            format,
+            ...detected,
             headers: [],
             rows: [],
             inferredColumns: [],
@@ -521,7 +537,7 @@ export function parseClipboardText(
     });
 
     return {
-        format,
+        ...detected,
         headers,
         rows: dataRows,
         inferredColumns,
@@ -541,7 +557,7 @@ export function reParseWithHeaderOption(
     let presetHeaders: string[] | null = null;
 
     if (format === 'tsv') rawRows = parseTsv(text);
-    else if (format === 'csv') rawRows = parseCsv(text);
+    else if (format === 'csv') rawRows = parseCsv(text, existingParsed.csvSeparator);
     else if (format === 'json-array') {
         const result = parseJsonArray(text);
         if (result) {

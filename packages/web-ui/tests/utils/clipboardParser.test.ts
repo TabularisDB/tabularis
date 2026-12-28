@@ -66,6 +66,14 @@ describe('detectFormat', () => {
         ]);
     });
 
+    it('keeps an unquoted comma in a single-column TSV with a quoted tab', () => {
+        const text = 'note\n"Smith\tJohn"\nDoe,Jane';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('tsv');
+        expect(result.headers).toEqual(['note']);
+        expect(result.rows).toEqual([['Smith\tJohn'], ['Doe,Jane']]);
+    });
+
     it('keeps ragged TSV records with more commas than matching tab counts', () => {
         const result = parseClipboardText('id\tnote\tcountry\n1\tx,a\n2\ty,b\n3\tz,c\tFR');
         expect(result.format).toBe('tsv');
@@ -103,6 +111,24 @@ describe('detectFormat', () => {
             ['3', '4', 'plain'],
         ]);
     });
+
+    it.each(['bay\tA', 'bay A'])(
+        'uses the consistent semicolon separator when the first record ties (%j)',
+        (note) => {
+            const text = `destination,city;notes\nRome;"${note}"\n\nParis;ready`;
+            const result = parseClipboardText(text);
+            expect(result.format).toBe('csv');
+            expect(result.headers).toEqual(['destination_city', 'notes']);
+            expect(result.rows).toEqual([
+                ['Rome', note],
+                ['Paris', 'ready'],
+            ]);
+            const noHeader = reParseWithHeaderOption(text, false, result);
+            expect(noHeader.rows).toEqual([['destination,city', 'notes'], ...result.rows]);
+            expect(reParseWithHeaderOption(text, true, noHeader).headers).toEqual(result.headers);
+            expect(reParseWithHeaderOption(text, true, noHeader).rows).toEqual(result.rows);
+        },
+    );
 
     it('prefers consistent record widths over a stray unquoted tab', () => {
         const result = parseClipboardText('id,note\n1,a\tb\n2,plain');
