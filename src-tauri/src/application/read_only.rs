@@ -97,7 +97,7 @@ pub async fn validate_query(
     )
 }
 
-/// Editor queries may change Trino properties scoped to their own query
+/// An opted-in read-only driver may change properties scoped to an editor
 /// session. Do not classify these as reads: the read-only execution,
 /// export, and MCP policies must not inherit this exception.
 pub(super) async fn validate_session_query(
@@ -106,11 +106,11 @@ pub(super) async fn validate_session_query(
     query: &str,
     has_session: bool,
 ) -> Result<(), String> {
-    let manifest = driver.manifest();
+    let capabilities = &driver.manifest().capabilities;
     if has_session
         && !params.read_only
-        && manifest.id == "trino"
-        && manifest.capabilities.readonly
+        && capabilities.readonly
+        && capabilities.readonly_session_properties
         && is_trino_session_statement(query)
     {
         return Ok(());

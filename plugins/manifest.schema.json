@@ -451,6 +451,11 @@
           "default": false,
           "description": "Implements execute_read_only_query with database-enforced write protection. Enables optional read-only mode per connection. Errors must never fall back to ordinary execution."
         },
+        "readonly_session_properties": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to literal SET SESSION and RESET SESSION in scoped editor runs on readonly drivers. execute_query must keep property changes local to session_id. The host preserves session_id for auto-commit batch fallback. Explicit read-only runs remain protected."
+        },
         "manual_commit": {
           "type": "boolean",
           "default": false,

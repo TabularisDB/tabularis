@@ -111,11 +111,20 @@ fn trino_session_statements_require_one_literal_or_one_reset_name() {
 }
 
 #[tokio::test]
-async fn only_trino_editor_sessions_can_change_trino_session_properties() {
+async fn only_opted_in_readonly_editor_sessions_can_change_session_properties() {
     let mut manifest = crate::plugins::driver::test_manifest();
-    manifest.id = "trino".into();
-    manifest.capabilities.readonly = true;
+    manifest.capabilities = serde_json::from_value(json!({
+        "readonly": true,
+        "readonly_session_properties": true,
+    }))
+    .unwrap();
     let driver = crate::plugins::driver::test_driver_with_manifest(manifest, |_| {
+        panic!("the policy check must not contact the plugin")
+    });
+    let mut legacy_manifest = crate::plugins::driver::test_manifest();
+    legacy_manifest.capabilities = serde_json::from_value(json!({"readonly": true})).unwrap();
+    assert!(!legacy_manifest.capabilities.readonly_session_properties);
+    let legacy_driver = crate::plugins::driver::test_driver_with_manifest(legacy_manifest, |_| {
         panic!("the policy check must not contact the plugin")
     });
     let params = ConnectionParams::default();
@@ -139,6 +148,9 @@ async fn only_trino_editor_sessions_can_change_trino_session_properties() {
                 .is_err()
         );
         assert!(validate_query(&driver, &params, sql).await.is_err());
+        assert!(validate_session_query(&legacy_driver, &params, sql, true)
+            .await
+            .is_err());
         assert!(
             validate_session_query(&sql_driver(), &explicit_read_only, sql, true)
                 .await

@@ -1627,10 +1627,12 @@ impl DatabaseDriver for RpcDriver {
                 if session.is_some_and(|s| s.manual_commit) {
                     return Err(MANUAL_COMMIT_NEEDS_BATCH.to_string());
                 }
-                // Trino supports session IDs on single queries but has no batch
-                // RPC. Preserve the ID so SET/RESET affects the current tab
-                // and the statements that follow it in the batch.
-                if let Some(session) = session.filter(|_| self.manifest.id == "trino") {
+                // Opted-in drivers scope properties to the session ID on
+                // individual calls, including the reads following SET/RESET.
+                let capabilities = &self.manifest.capabilities;
+                if let Some(session) = session
+                    .filter(|_| capabilities.readonly && capabilities.readonly_session_properties)
+                {
                     let mut results = Vec::with_capacity(queries.len());
                     for (index, query) in queries.iter().enumerate() {
                         let start = std::time::Instant::now();
@@ -3180,9 +3182,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn trino_batch_fallback_sends_every_statement_to_the_same_session() {
+    async fn opted_in_batch_fallback_sends_every_statement_to_the_same_session() {
         let mut driver = test_driver_detailed(|rpc| {
-            assert_eq!(rpc.params["session_id"], "trino-tab");
+            assert_eq!(rpc.params["session_id"], "property-tab");
             match rpc.method.as_str() {
                 "execute_query_batch" => {
                     Err(PluginCallError::Remote(crate::plugins::rpc::JsonRpcError {
@@ -3196,7 +3198,8 @@ mod tests {
                 unexpected => panic!("unexpected RPC: {unexpected}"),
             }
         });
-        driver.manifest.id = "trino".into();
+        driver.manifest.capabilities.readonly = true;
+        driver.manifest.capabilities.readonly_session_properties = true;
         let queries = ["SET SESSION x = 1".into(), "SHOW SESSION".into()];
         let (results, in_transaction) = driver
             .execute_batch_in_session(
@@ -3205,7 +3208,7 @@ mod tests {
                 None,
                 1,
                 None,
-                Some(QuerySession::auto_commit("trino-tab")),
+                Some(QuerySession::auto_commit("property-tab")),
                 None,
             )
             .await

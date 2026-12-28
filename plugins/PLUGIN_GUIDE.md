@@ -178,6 +178,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `manage_tables` | bool | `true` to enable table and column management UI (Create Table, Add/Modify/Drop Column, Drop Table). Does not control index or FK operations. Defaults to `true`. |
 | `readonly` | bool | When `true`, the driver is read-only: all data modification operations (INSERT, UPDATE, DELETE) are disabled in the UI. The add/delete row buttons, inline cell editing, and context menu edit actions are hidden. Table and column management is also hidden regardless of `manage_tables`. Defaults to `false`. |
 | `read_only_queries` | bool | Implements the optional database-enforced `execute_read_only_query` RPC, allowing users to enable read-only mode per connection. The row count and preview in the MCP approval dialog also need it, together with `sql_dialect: "postgres"`: they read the table before anyone has approved the write. Defaults to `false`. See [Optional protected read-only queries](#optional-protected-read-only-queries). |
+| `readonly_session_properties` | bool | Opts a `readonly` driver into literal `SET SESSION` and `RESET SESSION` in scoped editor runs. Defaults to `false`. See [Read-only driver session properties](#read-only-driver-session-properties). |
 | `manual_commit` | bool | Supports the editor's Manual commit mode: a tab's statements share one transaction until Commit or Rollback. Requires `commit_session`, `rollback_session` and `get_session_state`. Defaults to `false`: the editor stays in auto-commit. See [Manual Commit](#manual-commit-optional). |
 | `table_copy` | bool | Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so the host can copy a table row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to `false`. See [Table copy](#table-copy-optional). |
 | `table_export` | bool | Offers **Export table to SQL...** on table nodes. Defaults to `true`; set `false` for non-SQL plugins. See [Table Export and Import](#table-export-and-import). |
@@ -203,6 +204,22 @@ For URI passthrough drivers, an opaque placeholder (such as `jdbc:h2:mem:test`) 
   ]
 }
 ```
+
+### Read-only driver session properties
+
+A `readonly` plugin can declare `"readonly_session_properties": true` to allow
+`SET SESSION name = literal` and `RESET SESSION name` in editor runs with a
+`session_id`. The host accepts simple property names (optionally qualified),
+boolean or finite numeric literals, and single-quoted strings with doubled
+quotes. Only enable this for engines with those semantics: the plugin must keep
+properties local to the session ID and must not let them enable writes or change
+privileges. Unscoped and explicitly read-only runs, export, and MCP do not get
+this exception.
+
+If `execute_query_batch` is not implemented, the host passes the same session ID
+to each `execute_query` in the auto-commit fallback. The host does not allow two
+editor runs on that tab to overlap. Manual commit still requires
+`execute_query_batch`.
 
 ### Optional protected read-only queries
 
