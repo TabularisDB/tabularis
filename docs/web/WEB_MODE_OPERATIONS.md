@@ -29,7 +29,7 @@ The Web-specific options are:
 | `--connection-mode` | `standalone` (default) or `managed-only`. In `managed-only` mode every connection on the instance is supplied by an administrator and every authenticated user shares all of them; run a separate instance per group of users. Requires `--auth` and cannot be combined with `--allow-high-risk`. See [WEB_MANAGED_MODE.md](WEB_MANAGED_MODE.md). |
 | `--managed-allow-branding` | In `managed-only` mode, let users change connection appearance and icons. Denied by default. Requires `--connection-mode`. |
 | `--managed-allow-organization` | In `managed-only` mode, let users change connection groups and tags. Denied by default. Requires `--connection-mode`. |
-| `--access-scope` | `instance` (default) or `tenant`. Opt-in per-user and tenant-scoped database access enforced by administrator grants. Requires `--auth proxy`, `--connection-mode managed-only` (without branding or organization overrides), a provisioning token, and cannot be combined with `--allow-high-risk`. See [WEB_TENANT_ACCESS.md](WEB_TENANT_ACCESS.md). |
+| `--access-scope` | `instance` (default) or `tenant`. Opt-in per-user, group/team, and tenant-scoped database access enforced by administrator grants, with per-tenant metadata/connection caches and principal-partitioned workspace storage. Requires `--auth proxy`, `--connection-mode managed-only` (without branding or organization overrides), a provisioning token, and cannot be combined with `--allow-high-risk`. See [WEB_TENANT_ACCESS.md](WEB_TENANT_ACCESS.md). |
 | `--server-file-browser-root` | Allow the Web UI to browse one server directory. Repeat it to expose additional roots. Paths outside these roots remain inaccessible; remote sessions also require `--allow-high-risk`. |
 
 `--debug` enables additional logging, including SQLx query logging, in desktop and Web modes. Treat debug output as sensitive and disable it after diagnosis. Use `tabularis --help` for the complete process-mode CLI.
@@ -74,7 +74,7 @@ Tabularis does not terminate TLS. A remote deployment must place the plain-HTTP 
 Choose one authentication mode:
 
 - Password mode reads a password of at least 12 characters from `TABULARIS_WEB_PASSWORD`.
-- Trusted-proxy mode reads a shared secret of at least 32 characters from `TABULARIS_WEB_PROXY_SECRET`. After authenticating the user, the proxy must replace the `X-Tabularis-User` and `X-Tabularis-Proxy-Secret` headers.
+- Trusted-proxy mode reads a shared secret of at least 32 characters from `TABULARIS_WEB_PROXY_SECRET`. After authenticating the user, the proxy must replace the `X-Tabularis-User` and `X-Tabularis-Proxy-Secret` headers (and in `--access-scope tenant`, also replace `X-Tabularis-Tenant` and, when using group grants, `X-Tabularis-Groups`).
 
 Minimal password-mode service command:
 

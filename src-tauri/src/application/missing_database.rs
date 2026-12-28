@@ -16,28 +16,68 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-/// Reduced selection kept for the live session when pruning could not be
-/// written. Keyed by the connections file plus the connection id, so one
-/// process can hold several files. A later user selection, or disconnect,
-/// drops the entry and the saved record is used again.
-static LIVE_SELECTIONS: Lazy<Mutex<HashMap<String, DatabaseSelection>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+const MAX_TENANT_LIVE_SELECTIONS: usize = 256;
 
-fn live_selections() -> std::sync::MutexGuard<'static, HashMap<String, DatabaseSelection>> {
+struct LiveSelectionEntry {
+    selection: DatabaseSelection,
+    tenant_scoped: bool,
+    last_access: u64,
+}
+
+#[derive(Default)]
+struct LiveSelectionStore {
+    entries: HashMap<String, LiveSelectionEntry>,
+    next_access: u64,
+}
+
+impl LiveSelectionStore {
+    fn tick(&mut self) -> u64 {
+        self.next_access = self.next_access.wrapping_add(1).max(1);
+        self.next_access
+    }
+}
+
+/// Reduced selection kept for the live session when pruning could not be
+/// written (or in `--access-scope tenant`, where shared `connections.json` is
+/// admin-managed and per-tenant live prunes are kept isolated in memory).
+/// Keyed by connections file, optional tenant namespace, and connection id.
+static LIVE_SELECTIONS: Lazy<Mutex<LiveSelectionStore>> =
+    Lazy::new(|| Mutex::new(LiveSelectionStore::default()));
+
+fn live_selections() -> std::sync::MutexGuard<'static, LiveSelectionStore> {
     LIVE_SELECTIONS
         .lock()
         .unwrap_or_else(|error| error.into_inner())
 }
 
-fn live_selection_key(runtime: &RuntimeContext, connection_id: &str) -> String {
+fn live_selection_key_for_tenant(
+    runtime: &RuntimeContext,
+    tenant_id: Option<&str>,
+    connection_id: &str,
+) -> String {
     let mut key = runtime
         .paths
         .connections_file()
         .to_string_lossy()
         .into_owned();
     key.push('\n');
+    if let Some(tenant_id) = tenant_id {
+        key.push_str(&crate::application::access_control::tenant_cache_namespace(
+            tenant_id,
+        ));
+        key.push('\n');
+    }
     key.push_str(connection_id);
     key
+}
+
+fn live_selection_key(runtime: &RuntimeContext, connection_id: &str) -> (String, bool) {
+    let tenant = crate::application::access_control::current_tenant_cache_scope();
+    let scoped = tenant.is_some();
+    (
+        live_selection_key_for_tenant(runtime, tenant.as_deref(), connection_id),
+        scoped,
+    )
 }
 
 pub(crate) fn remember_live_selection(
@@ -45,18 +85,67 @@ pub(crate) fn remember_live_selection(
     connection_id: &str,
     selection: DatabaseSelection,
 ) {
-    live_selections().insert(live_selection_key(runtime, connection_id), selection);
+    let (key, tenant_scoped) = live_selection_key(runtime, connection_id);
+    let mut store = live_selections();
+    if tenant_scoped && !store.entries.contains_key(&key) {
+        let tenant_count = store.entries.values().filter(|e| e.tenant_scoped).count();
+        if tenant_count >= MAX_TENANT_LIVE_SELECTIONS {
+            if let Some(victim) = store
+                .entries
+                .iter()
+                .filter(|(_, e)| e.tenant_scoped)
+                .min_by_key(|(_, e)| e.last_access)
+                .map(|(k, _)| k.clone())
+            {
+                store.entries.remove(&victim);
+            }
+        }
+    }
+    let seq = store.tick();
+    store.entries.insert(
+        key,
+        LiveSelectionEntry {
+            selection,
+            tenant_scoped,
+            last_access: seq,
+        },
+    );
 }
 
 pub(crate) fn clear_live_selection(runtime: &RuntimeContext, connection_id: &str) {
-    live_selections().remove(&live_selection_key(runtime, connection_id));
+    let (key, _) = live_selection_key(runtime, connection_id);
+    live_selections().entries.remove(&key);
+}
+
+pub(crate) fn clear_live_selection_for_tenant(
+    runtime: &RuntimeContext,
+    tenant_id: &str,
+    connection_id: &str,
+) {
+    let key = live_selection_key_for_tenant(runtime, Some(tenant_id), connection_id);
+    live_selections().entries.remove(&key);
+}
+
+pub(crate) fn clear_all_live_selections_for_connection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+) {
+    let file_prefix = format!("{}\n", runtime.paths.connections_file().to_string_lossy());
+    let conn_suffix = format!("\n{connection_id}");
+    live_selections().entries.retain(|key, _| {
+        let Some(rest) = key.strip_prefix(&file_prefix) else {
+            return true;
+        };
+        rest != connection_id && !rest.ends_with(&conn_suffix)
+    });
 }
 
 pub(crate) fn take_live_selection(
     runtime: &RuntimeContext,
     connection_id: &str,
 ) -> Option<DatabaseSelection> {
-    live_selections().remove(&live_selection_key(runtime, connection_id))
+    let (key, _) = live_selection_key(runtime, connection_id);
+    live_selections().entries.remove(&key).map(|e| e.selection)
 }
 
 /// Put a selection back when the write that displaced it did not land, unless
@@ -66,20 +155,132 @@ pub(crate) fn restore_live_selection_if_absent(
     connection_id: &str,
     selection: DatabaseSelection,
 ) {
-    live_selections()
-        .entry(live_selection_key(runtime, connection_id))
-        .or_insert(selection);
+    let (key, tenant_scoped) = live_selection_key(runtime, connection_id);
+    let mut store = live_selections();
+    if !store.entries.contains_key(&key) {
+        let seq = store.tick();
+        store.entries.insert(
+            key,
+            LiveSelectionEntry {
+                selection,
+                tenant_scoped,
+                last_access: seq,
+            },
+        );
+    }
+}
+
+/// Replace `database` with the raw reduced selection from a prune (used by
+/// authorization admission so it sees the exact tenant live selection).
+pub(crate) fn apply_live_selection_raw(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    database: &mut DatabaseSelection,
+) {
+    let (key, _) = live_selection_key(runtime, connection_id);
+    let mut store = live_selections();
+    if store.entries.contains_key(&key) {
+        let seq = store.tick();
+        let entry = store.entries.get_mut(&key).expect("checked above");
+        entry.last_access = seq;
+        *database = entry.selection.clone();
+    }
 }
 
 /// Replace `database` with the reduced selection from a prune whose write
-/// failed. No entry means the saved record is what the session should use.
+/// failed (or tenant-scoped in-memory prune). Inside a tenant-scoped RPC,
+/// refuses to substitute a selection whose primary database is not authorized
+/// for the current principal, closing any TOCTOU window between admission and
+/// execution.
 pub(crate) fn apply_live_selection(
     runtime: &RuntimeContext,
     connection_id: &str,
     database: &mut DatabaseSelection,
 ) {
-    if let Some(selection) = live_selections().get(&live_selection_key(runtime, connection_id)) {
-        *database = selection.clone();
+    let (key, _) = live_selection_key(runtime, connection_id);
+    let candidate = {
+        let mut store = live_selections();
+        if store.entries.contains_key(&key) {
+            let seq = store.tick();
+            let entry = store.entries.get_mut(&key).expect("checked above");
+            entry.last_access = seq;
+            Some(entry.selection.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(candidate) = candidate {
+        if crate::application::access_control::is_current_tenant_database_authorized(
+            connection_id,
+            candidate.primary(),
+        ) {
+            *database = candidate;
+        }
+    }
+}
+
+/// Atomically prune `missing` from this tenant's in-memory live selection under
+/// the live-selections lock so concurrent prunes cannot lose updates.
+fn prune_tenant_live_selection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    saved_selection: &DatabaseSelection,
+    missing: &str,
+    is_schema_based: bool,
+) -> RemovedDatabase {
+    let missing = missing.trim();
+    if missing.is_empty() {
+        return RemovedDatabase::AlreadyAbsent;
+    }
+    let (key, tenant_scoped) = live_selection_key(runtime, connection_id);
+    let mut store = live_selections();
+    let current = store
+        .entries
+        .get(&key)
+        .map(|entry| entry.selection.clone())
+        .unwrap_or_else(|| saved_selection.clone());
+    let selected = current.as_vec();
+    if !selected.iter().any(|name| name == missing) {
+        return RemovedDatabase::AlreadyAbsent;
+    }
+    let removed_was_primary = current.primary() == missing;
+    let remaining: Vec<String> = selected
+        .into_iter()
+        .filter(|name| name != missing)
+        .collect();
+    if remaining.is_empty() {
+        store.entries.remove(&key);
+        return RemovedDatabase::Emptied;
+    }
+    let next_selection =
+        crate::application::connections::database_selection_from_names(remaining, is_schema_based);
+    let seq = store.tick();
+    if tenant_scoped && !store.entries.contains_key(&key) {
+        let tenant_count = store.entries.values().filter(|e| e.tenant_scoped).count();
+        if tenant_count >= MAX_TENANT_LIVE_SELECTIONS {
+            if let Some(victim) = store
+                .entries
+                .iter()
+                .filter(|(_, e)| e.tenant_scoped)
+                .min_by_key(|(_, e)| e.last_access)
+                .map(|(k, _)| k.clone())
+            {
+                store.entries.remove(&victim);
+            }
+        }
+    }
+    store.entries.insert(
+        key,
+        LiveSelectionEntry {
+            selection: next_selection,
+            tenant_scoped,
+            last_access: seq,
+        },
+    );
+    RemovedDatabase::Applied {
+        removed_was_primary,
+        persisted: false,
+        error: None,
     }
 }
 
@@ -263,46 +464,84 @@ pub async fn note_missing_database(
             params.connection_id = Some(connection_id.to_string());
             let had_pool = pool_open(&params, database).await;
             crate::pool_manager::close_database_pool(&params, database.trim()).await;
-            match remove_selected_database(runtime, state, connection_id, database).await {
-                Ok(RemovedDatabase::Applied {
-                    removed_was_primary,
-                    persisted: false,
-                    error,
-                }) => {
-                    let detail = error.unwrap_or_else(|| "unknown error".to_string());
-                    log::warn!(
-                        "Failed to persist pruned selection for {connection_id} after {database} disappeared: {detail}"
-                    );
-                    if removed_was_primary && had_pool {
-                        spawn_reopen(runtime, connection_id);
+            if crate::application::access_control::current_tenant_cache_scope().is_some() {
+                // In tenant mode `connections.json` is admin-managed and shared
+                // across tenants; atomically update this tenant's in-memory
+                // live selection under the store lock instead of mutating disk.
+                let is_schema_based =
+                    crate::application::connections::schema_based_driver(runtime, connection_id)
+                        .await
+                        .unwrap_or(false);
+                match prune_tenant_live_selection(
+                    runtime,
+                    connection_id,
+                    &saved.params.database,
+                    database,
+                    is_schema_based,
+                ) {
+                    RemovedDatabase::Applied {
+                        removed_was_primary,
+                        ..
+                    } => {
+                        if removed_was_primary && had_pool {
+                            spawn_reopen(runtime, connection_id);
+                        }
                     }
-                }
-                Ok(RemovedDatabase::Applied {
-                    removed_was_primary,
-                    persisted: true,
-                    ..
-                }) => {
-                    if removed_was_primary && had_pool {
-                        spawn_reopen(runtime, connection_id);
+                    RemovedDatabase::Emptied => {
+                        if let Err(error) =
+                            disconnect_connection(runtime, Some(state), session_id, connection_id)
+                                .await
+                        {
+                            log::warn!(
+                                "Failed to tear down session {connection_id} after {database} disappeared: {error}"
+                            );
+                        }
                     }
+                    RemovedDatabase::AlreadyAbsent => {}
                 }
-                Ok(RemovedDatabase::Emptied) => {
-                    // A concurrent prune already removed every other database.
-                    // The session's last name is gone; close it without
-                    // rewriting the saved connection.
-                    if let Err(error) =
-                        disconnect_connection(runtime, Some(state), session_id, connection_id).await
-                    {
+            } else {
+                match remove_selected_database(runtime, state, connection_id, database).await {
+                    Ok(RemovedDatabase::Applied {
+                        removed_was_primary,
+                        persisted: false,
+                        error,
+                    }) => {
+                        let detail = error.unwrap_or_else(|| "unknown error".to_string());
                         log::warn!(
-                            "Failed to tear down session {connection_id} after {database} disappeared: {error}"
+                            "Failed to persist pruned selection for {connection_id} after {database} disappeared: {detail}"
+                        );
+                        if removed_was_primary && had_pool {
+                            spawn_reopen(runtime, connection_id);
+                        }
+                    }
+                    Ok(RemovedDatabase::Applied {
+                        removed_was_primary,
+                        persisted: true,
+                        ..
+                    }) => {
+                        if removed_was_primary && had_pool {
+                            spawn_reopen(runtime, connection_id);
+                        }
+                    }
+                    Ok(RemovedDatabase::Emptied) => {
+                        // A concurrent prune already removed every other database.
+                        // The session's last name is gone; close it without
+                        // rewriting the saved connection.
+                        if let Err(error) =
+                            disconnect_connection(runtime, Some(state), session_id, connection_id)
+                                .await
+                        {
+                            log::warn!(
+                                "Failed to tear down session {connection_id} after {database} disappeared: {error}"
+                            );
+                        }
+                    }
+                    Ok(RemovedDatabase::AlreadyAbsent) => {}
+                    Err(error) => {
+                        log::warn!(
+                            "Failed to persist pruned selection for {connection_id} after {database} disappeared: {error}"
                         );
                     }
-                }
-                Ok(RemovedDatabase::AlreadyAbsent) => {}
-                Err(error) => {
-                    log::warn!(
-                        "Failed to persist pruned selection for {connection_id} after {database} disappeared: {error}"
-                    );
                 }
             }
         }
@@ -336,9 +575,13 @@ fn spawn_reopen(runtime: &RuntimeContext, connection_id: &str) {
     // including the reduced one kept in memory when that write failed.
     let runtime = runtime.clone();
     let connection_id = connection_id.to_string();
-    crate::async_rt::spawn(async move {
-        reopen_primary_pool(&runtime, &connection_id).await;
-    });
+    let tenant_scope = crate::application::access_control::current_tenant_cache_scope();
+    crate::async_rt::spawn(crate::application::access_control::scope_tenant_cache(
+        tenant_scope,
+        async move {
+            reopen_primary_pool(&runtime, &connection_id).await;
+        },
+    ));
 }
 
 async fn reopen_primary_pool(runtime: &RuntimeContext, connection_id: &str) {

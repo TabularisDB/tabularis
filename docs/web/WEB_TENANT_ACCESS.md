@@ -1,7 +1,7 @@
 # Per-user and tenant-scoped access (design)
 
 > [!NOTE]
-> **Status: Partially implemented for issue #1276 (Milestone 1 and Milestone 2 workspace partitioning).** Per-tenant metadata/connection caches and group grant subjects remain deferred to a follow-up milestone. See [ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md) for the binding architectural decisions and rejected alternatives. Default `--access-scope instance` continues to preserve standalone and `managed-only` behavior (see [WEB_MANAGED_MODE.md](WEB_MANAGED_MODE.md)).
+> **Status: Implemented for issue #1276 (Milestones 1, 2, and 3).** Includes per-user and tenant-scoped connection authorization, principal-partitioned workspace storage, per-tenant metadata and connection caches, and group/team-based grant subjects (`subject_type: "user" | "group"` with `x-tabularis-groups`). See [ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md) for the binding architectural decisions and rejected alternatives. Default `--access-scope instance` continues to preserve standalone and `managed-only` behavior (see [WEB_MANAGED_MODE.md](WEB_MANAGED_MODE.md)).
 
 This document specifies how an operator enables opt-in, server-enforced per-user and tenant-scoped database access in `tabularis web`, and traces one user end to end through sign-in, opening an assigned connection, and losing access after revocation.
 
@@ -39,31 +39,49 @@ On every browser HTTP request and WebSocket upgrade (`/api/v1/events`), the reve
 | `x-tabularis-proxy-secret` | Constant-time SHA-256 match against `TABULARIS_WEB_PROXY_SECRET` | Existing proxy auth gate |
 | `x-tabularis-user` | `1–256` bytes, no ASCII control chars (in `--access-scope tenant`, also trimmed non-empty) | External user identifier; `--access-scope instance` keeps existing `verify_proxy_request` validation unchanged |
 | `x-tabularis-tenant` | `1–256` bytes, trimmed non-empty, no ASCII control chars | Required only when `--access-scope tenant` |
+| `x-tabularis-groups` | Optional; at most `16 KiB` total, no ASCII control chars, comma-separated trimmed non-empty group IDs (`1–256` bytes each, no commas), up to `64` groups; single header only | Optional group/team membership list in `--access-scope tenant`. Canonicalized (sorted and deduplicated) and bound into `AuthenticatedPrincipal`. Missing or blank header resolves to `[]`; malformed or duplicate headers return `401 Unauthorized`. |
 
-The reverse proxy must strip any client-supplied copies of these headers at the edge before setting its own. Tabularis strips all three headers from the incoming `Request` before handler dispatch (`transport/web/server.rs`). Missing or invalid headers return `401 Unauthorized` before cookie authentication runs.
+The reverse proxy must strip any client-supplied copies of these headers at the edge before setting its own. Tabularis strips all four headers from the incoming `Request` before handler dispatch (`transport/web/server.rs`). Missing or invalid headers return `401 Unauthorized` before cookie authentication runs.
 
 ## Machine grant API
 
 Extends the machine-only provisioning router (`transport/web/provisioning.rs`), using the same `Authorization: Bearer <token>`, `Host`, no-`Origin`, `Cache-Control: no-store`, and 1 MiB body guards as `/api/v1/provisioning/connections`:
 
-- `PUT /api/v1/provisioning/grants`: create or replace one grant keyed by `(tenant_id, user_id, connection_id)`.
-- `GET /api/v1/provisioning/grants`: list grants, optionally filtered by query parameters `tenant_id`, `user_id`, and `connection_id`.
-- `DELETE /api/v1/provisioning/grants`: revoke one grant by `(tenant_id, user_id, connection_id)`. Idempotent: returns `204 No Content` even if already absent.
+- `PUT /api/v1/provisioning/grants`: create or replace one grant keyed by `(tenant_id, subject_type, subject_id, connection_id)`.
+- `GET /api/v1/provisioning/grants`: list grants, optionally filtered by query parameters `tenant_id`, `subject_type`, `subject_id`, `user_id` (filters `subject_type=user` with that ID), and `connection_id`.
+- `DELETE /api/v1/provisioning/grants`: revoke one grant by `(tenant_id, subject_type, subject_id, connection_id)`. Idempotent: returns `204 No Content` even if already absent.
 
 ### Upsert request
+
+User grant (canonical fields; omitting `subject_type` defaults to `"user"`, and legacy `"user_id"` is accepted as an alias for `"subject_id"`):
 
 ```json
 {
   "tenant_id": "tenant-a",
-  "user_id": "alice",
+  "subject_type": "user",
+  "subject_id": "alice",
   "connection_id": "provisioned-cust-a-pg",
   "allowed_databases": ["app_prod"]
 }
 ```
 
-- `tenant_id` and `user_id` follow the tenant-mode gateway header validation rules (`1–256` bytes, non-empty, no control characters or leading/trailing whitespace).
+Group/team grant:
+
+```json
+{
+  "tenant_id": "tenant-a",
+  "subject_type": "group",
+  "subject_id": "analytics",
+  "connection_id": "provisioned-cust-a-pg",
+  "allowed_databases": ["reporting"]
+}
+```
+
+- `tenant_id`, `subject_id` (or legacy `user_id`), and `connection_id` follow the tenant-mode gateway header validation rules (`1–256` bytes, non-empty, no control characters or leading/trailing whitespace). Group IDs (`subject_type: "group"`) additionally forbid commas because `x-tabularis-groups` is comma-delimited.
+- `subject_type` is optional and defaults to `"user"` when omitted in `PUT`/`DELETE` payloads or legacy `access_grants.json` files. Unknown fields are rejected (`400 invalid_grant`).
 - `connection_id` must match an existing saved connection; unknown IDs return `404` (`not_found`).
 - `allowed_databases` is optional (`null` or omitted means any database permitted by the connection's own configuration; a list must contain non-empty trimmed database names and restricts every effective database that the driver or plugin can target—including explicit database overrides, `schema`-based database routing on schema-less drivers such as built-in MySQL/MariaDB and schema-less plugins across both single- and multi-database connections, or the saved connection default resolved by `driver_and_params`—strictly to that set).
+- **Union across user and group grants:** A principal is authorized for a connection if **any** active user grant `(tenant_id, "user", user_id, connection_id)` **or** active group grant `(tenant_id, "group", group_id, connection_id)` for a group in `principal.groups` matches. If any matching grant has `allowed_databases: null`, the effective database scope is unrestricted (bounded only by the connection's own configuration); otherwise the effective `allowed_databases` is the union of all matching grants' lists. Grants never cross tenants or subject types (a group named `"alice"` does not match user `"alice"`, and a group `"analytics"` in `tenant-a` never authorizes `tenant-b`).
 - `PUT` returns `200` with the stored grant record. Errors use the existing `{"error":{"code":"..."}}` envelope: `400` (`invalid_grant`), `401` (`invalid_provisioning_token`), `403` (`machine_request_required`), `404` (`not_found`), `413` (body limit), `500` (`provisioning_failed`).
 
 ### Persistence and lifecycle
@@ -102,7 +120,7 @@ Content-Type: application/json
    `event=authentication ... session_id=<uuid> method=proxy tenant=tenant-a user=alice outcome=success`.
 5. `GET /api/v1/session` returns the CSRF token, managed connection capabilities, and `principal: { tenantId: "tenant-a", userId: "alice" }` (read-only display metadata; never accepted back from the browser as authorization).
 
-**Identity switch check:** If Alice's browser later sends the same cookie while the gateway now asserts `x-tabularis-user: bob` / `x-tabularis-tenant: tenant-b`, middleware detects `session.principal != request_principal`, calls `security.logout(&session)`, `events.remove_session(session_id)`, and `rpc.clear_session(session_id)`, and issues a fresh session bound to `(tenant-b, bob)`. Alice's old cookie cannot be reused across identities.
+**Identity and group change check:** If Alice's browser later sends the same cookie while the gateway asserts a different `x-tabularis-user`, `x-tabularis-tenant`, or canonical `x-tabularis-groups` set (group added or removed), middleware detects `session.principal != request_principal`, calls `security.logout(&session)`, `events.remove_session(session_id)`, `rpc.clear_session(session_id)`, and `transfers.cleanup_session(session_id)`, and issues a fresh session bound to the new principal. Reordering the same group names in `x-tabularis-groups` does not churn the session. Alice's old cookie can never be reused across identities or stale group memberships.
 
 ### Step 2: Listing and opening the assigned connection
 
@@ -137,10 +155,10 @@ Content-Type: application/json
 Under `ApplicationState::provisioning_lock`, Tabularis performs the following steps in order:
 
 1. **Persist revocation and bump epoch:** Atomically replaces `access_grants.json` without `(tenant-a, alice, provisioned-cust-a-pg)`, then acquires the in-memory `AccessGrantStore` write lock to commit the removal, increment the monotonic grant epoch, and mark matching registered task handles cancelled before releasing the lock.
-2. **Locate affected sessions:** Queries `LocalSessionSecurity::session_ids_for_principal("tenant-a", "alice")`.
-3. **Close event streams:** Calls `WebEventBus::remove_session(session_id)` for each affected session, immediately dropping all WebSocket senders so Alice stops receiving events for the revoked connection.
-4. **Clear connection-owned runtime state:** Aborts tracked query/export/dump tasks for `(session_id, provisioned-cust-a-pg)` admitted under an older grant epoch, awaits the acknowledgement of `driver.release_session` for each of those pinned tab/transaction sessions on that `(session_id, provisioned-cust-a-pg)` (matching `query_sessions::release_provisioned_connection`, not fire-and-forget `release_connection`), releases routine debuggers for that connection, and removes `provisioned-cust-a-pg` from `web_active_connections` and `web_approval_owners` for that session.
-5. **Audit log:** Records `event=grant_revoked tenant=tenant-a user=alice connection_id=provisioned-cust-a-pg`.
+2. **Locate affected sessions:** Queries `LocalSessionSecurity::sessions_for_subject` for the grant subject—matching all active sessions of `(tenant-a, alice)` for a user grant, or all active sessions in `tenant-a` whose `principal.groups` contains that group ID for a group grant.
+3. **Close event streams:** Calls `WebEventBus::remove_session(session_id)` for each affected session, immediately dropping all WebSocket senders so affected users stop receiving events for the revoked connection.
+4. **Clear connection-owned runtime state and tenant caches:** Aborts tracked query/export/dump tasks for affected sessions on `provisioned-cust-a-pg` admitted under an older grant epoch, awaits the acknowledgement of `driver.release_session` for each of those pinned tab/transaction sessions (matching `query_sessions::release_provisioned_connection`, not fire-and-forget `release_connection`), releases routine debuggers for that connection, invalidates tenant-partitioned plugin connection metadata, closes tenant-partitioned built-in SQLx pools, clears tenant-partitioned live database selections for `(tenant-a, provisioned-cust-a-pg)`, and—for each session that holds no remaining user or group grant for that connection—removes `provisioned-cust-a-pg` from `web_active_connections`, `web_approval_owners`, and the session's RDS IAM token cache.
+5. **Audit log:** Records `event=grant_revoked tenant=tenant-a subject_type=user user=alice connection_id=provisioned-cust-a-pg` (or `subject_type=group group=<group_id>` for group grants).
 6. **Bob (`tenant-b`) is unaffected:** Bob's sessions, WebSocket stream, and queries on `provisioned-cust-b-pg` continue uninterrupted.
 7. **Alice's next request:** Even though Alice's `tabularis_session` cookie is still valid for the gateway, her next RPC referencing `provisioned-cust-a-pg` immediately returns `403 tenant_access_denied`, and `get_connections` returns `[]`.
 
@@ -189,6 +207,15 @@ For `WebEventBus`: in `--access-scope tenant` mode, unscoped (`target_session: N
 - **Per-principal storage and retention:** In `--access-scope tenant` mode, saved queries, query history, schema notes, notebooks, and UI state are stored under `<config_dir>/tenants/<sha256(tenant_id)>/<sha256(user_id)>/`, while instance-wide settings such as `query_history_max_entries` continue to be read from the root `<config_dir>/config.json`. Deleting a connection or revoking a grant denies all further access immediately, but does not automatically purge historical per-principal workspace files on disk; operators who require hard deletion of a user's workspace data can remove that principal's partition directory directly.
 - **Switching from `instance` to `tenant` mode:** Moving an existing deployment from `--access-scope instance` to `--access-scope tenant` leaves the root workspace files (`saved_queries/`, `query_history/`, `schema_notes/`, `notebooks/`, `ui_state.db`) untouched on disk, but authenticated tenant sessions read and write exclusively inside their per-principal partition directories and will not see the pre-existing root workspace data.
 
+### Per-tenant metadata and connection caches
+
+In `--access-scope tenant`, every shared in-memory connection pool and metadata cache that two tenants could otherwise observe or reuse across the same Tabularis Web instance is partitioned by the active tenant scope (`tenant:<sha256(tenant_id)>`) and bounded against unbounded memory growth, while `--access-scope instance` and desktop behavior remain unchanged:
+
+- **Built-in SQLx connection pools (`pool_manager.rs`):** Built-in MySQL pools, MySQL pool session IDs, and SQLite pools are partitioned by tenant scope (propagated across async query, export, dump, transfer, import, and MySQL tab-session tasks). Tenant-scoped pools are capped per built-in driver with LRU eviction so idle pools cannot grow unboundedly. Disconnecting a connection or revoking/narrowing a grant closes only that tenant's pools for the affected connection without disturbing other tenants. (External driver plugin processes manage their own internal pools.)
+- **Plugin connection metadata cache (`plugins/connection_metadata.rs`):** `ConnectionMetadataCache` keys discovered capabilities, data types, and type mappings by `(tenant_scope, connection_id, params_fingerprint)` with per-tenant and global LRU eviction caps, preventing both cross-tenant metadata leakage and cross-tenant cache-thrashing eviction. Grant narrowing/revocation and tenant disconnect invalidate only that tenant's entries via `DatabaseDriver::invalidate_tenant_connection_metadata`.
+- **Live missing-database selections (`application/missing_database.rs`):** Per-connection live database selections are partitioned by tenant scope with bounded LRU eviction; missing-database prunes in tenant mode remain in-memory per tenant instead of rewriting shared admin-managed `connections.json`, and are cleared on tenant disconnect or grant teardown.
+- **Session-scoped runtime state:** Pinned query sessions (`query_sessions.rs`), routine debuggers (`routine_debug.rs`), RDS IAM session tokens (`rds_iam_auth`), and principal-partitioned UI state SQLite pools (`ui_state.rs`, capped at 64 pools with idle TTL) remain isolated per authenticated session/principal and are released or evicted on revocation and logout.
+
 ## Rollout plan
 
 1. **PR 1 (merged, #1792):** Architecture decision record ([ADR-0007](../architecture/decisions/ADR-0007-web-tenant-access.md)) and design specification (`WEB_TENANT_ACCESS.md`).
@@ -198,12 +225,12 @@ For `WebEventBus`: in `--access-scope tenant` mode, unscoped (`target_session: N
    - `AccessGrantStore` (`access_grants.json`), machine `/api/v1/provisioning/grants` routes, cascade on connection delete, and live revocation teardown.
    - Exhaustive `rpc_tenant_policy.rs`, catalogue filtering in `application/connections.rs`, event broadcast scoping in `events.rs`, and `tenant=`/`user=` audit logging.
    - Adversarial integration test suite covering two tenants, direct RPC bypass, database-override and schema-routing escape, two-endpoint table transfer escape, identity switch on an existing cookie, live revocation via `DELETE` (RPC denial + handle teardown + WebSocket close), live grant narrowing via `PUT` (two databases narrowed to one: active tasks and pinned sessions on the connection torn down, WebSocket closed, dropped database denied with `403 tenant_access_denied`, retained database immediately usable on the same cookie, and widening/no-op `PUT` non-disruptive), revocation between admission and the driver call (a test hook pauses one `execute_query` just before its admission check and another just after it; `DELETE` commits; both resume. The first returns `403 tenant_access_denied` and the fake driver records no call for it. The second is aborted by teardown, its pinned session is released, and its RPC returns `403 tenant_access_denied`), a result that arrives after revocation (a hook pauses `execute_query` after the fake driver returns and before the result check; `DELETE` commits; the RPC returns `403 tenant_access_denied` and the fake driver shows the call ran), a retained-database transaction opened after a narrowing commits that stays open through teardown, and standalone regression checks.
-3. **PR 3 (Milestone 2, #1969 + follow-up):**
+3. **PR 3 (Milestone 2, merged, #1969 + follow-up):**
    - Tenant-partitioned storage for saved queries, query history, schema notes, notebooks, and UI state (with same-principal `ui-state://changed` sync and root `config.json` history limit).
    - Web UI polish for revoked-connection handling (clear message instead of generic error toast when a previously open tab receives `tenant_access_denied`).
-4. **Milestone 3 (Deferred):**
-   - Per-tenant metadata and connection caches.
-   - Group/team-based grant subjects (`subject_type: "user" | "group"` with gateway `x-tabularis-groups`).
+4. **Milestone 3 (Implemented):**
+   - Per-tenant metadata and connection caches (partitioned SQLx pools, plugin connection metadata cache, and live missing-database selections with bounded LRU eviction and revocation/disconnect invalidation).
+   - Group/team-based grant subjects (`subject_type: "user" | "group"` with backward-compatible `"user"` default and legacy `user_id` alias, gateway `x-tabularis-groups` header validation and session binding, user+group `allowed_databases` union, and live group grant narrowing/revocation teardown).
 
 ## Open design questions for review
 

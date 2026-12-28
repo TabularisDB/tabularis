@@ -143,11 +143,16 @@ fn forget_session_state(session_id: Option<&str>) {
     }
 }
 
+const MAX_PLUGIN_SESSION_STATES: usize = 4096;
+
 fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
     if let Some(id) = session_id {
         let mut states = plugin_session_states()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        if states.len() >= MAX_PLUGIN_SESSION_STATES && !states.contains_key(id) {
+            states.clear();
+        }
         states.insert(id.to_string(), in_transaction);
     }
 }
@@ -913,6 +918,16 @@ impl DatabaseDriver for RpcDriver {
 
     async fn invalidate_connection_metadata(&self, connection_id: Option<&str>) {
         self.metadata_cache.invalidate(connection_id).await;
+    }
+
+    async fn invalidate_tenant_connection_metadata(
+        &self,
+        tenant_id: &str,
+        connection_id: Option<&str>,
+    ) {
+        self.metadata_cache
+            .invalidate_for_tenant(tenant_id, connection_id)
+            .await;
     }
 
     fn bind_connection_params(&self, params: &ConnectionParams) -> Option<Arc<dyn DatabaseDriver>> {

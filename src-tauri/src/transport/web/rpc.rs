@@ -1962,21 +1962,25 @@ impl RpcDispatcher {
             };
             match targets {
                 None => {
-                    let invocation = async {
-                        match caller {
-                            Some(caller) => {
-                                crate::application::read_only::scope(
-                                    caller,
-                                    self.invoke(command, context, &body, granted_authorization),
-                                )
-                                .await
-                            }
-                            None => {
-                                self.invoke(command, context, &body, granted_authorization)
+                    let invocation = crate::application::access_control::scope_tenant_request(
+                        principal.clone(),
+                        self.application.access_grants(),
+                        async {
+                            match caller {
+                                Some(caller) => {
+                                    crate::application::read_only::scope(
+                                        caller,
+                                        self.invoke(command, context, &body, granted_authorization),
+                                    )
                                     .await
+                                }
+                                None => {
+                                    self.invoke(command, context, &body, granted_authorization)
+                                        .await
+                                }
                             }
-                        }
-                    };
+                        },
+                    );
                     tokio::time::timeout(deadline, invocation).await
                 }
                 Some(targets) => {
@@ -2051,9 +2055,13 @@ impl RpcDispatcher {
                                 }
                             }
                         };
-                        let outcome = crate::application::query_sessions::scope_grant_epoch(
-                            Some(admitted_epoch),
-                            run,
+                        let outcome = crate::application::access_control::scope_tenant_request(
+                            principal_for_task.clone(),
+                            Some(grant_store_for_task.clone()),
+                            crate::application::query_sessions::scope_grant_epoch(
+                                Some(admitted_epoch),
+                                run,
+                            ),
                         )
                         .await;
                         #[cfg(test)]

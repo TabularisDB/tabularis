@@ -1,8 +1,8 @@
 use super::auth::{
     AuthenticatedSession, AuthenticationError, IssuedSession, LocalSessionSecurity,
     LocalSessionSecurityConfig, RemoteAuthentication, RemoteSessionSecurityConfig,
-    CSRF_HEADER_NAME, PROXY_SECRET_HEADER_NAME, PROXY_TENANT_HEADER_NAME, PROXY_USER_HEADER_NAME,
-    SESSION_COOKIE_NAME,
+    CSRF_HEADER_NAME, PROXY_GROUPS_HEADER_NAME, PROXY_SECRET_HEADER_NAME, PROXY_TENANT_HEADER_NAME,
+    PROXY_USER_HEADER_NAME, SESSION_COOKIE_NAME,
 };
 use super::contract::SessionNegotiation;
 use super::events::{ClientEventMessage, EventConnection, ServerEventMessage, WebEventBus};
@@ -1098,6 +1098,19 @@ fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
 }
 
+/// Extract an optional single-valued UTF-8 header. Rejects duplicate headers
+/// (header smuggling / proxy misconfiguration) and non-UTF-8 bytes.
+fn single_header_str<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, ()> {
+    let mut values = headers.get_all(name).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(());
+    }
+    first.to_str().map(Some).map_err(|_| ())
+}
+
 fn upload_error_response(error: UploadError) -> Response {
     let status = match error {
         UploadError::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
@@ -1520,24 +1533,20 @@ async fn security_gate(
     // request passed through the trusted gateway. Apply this before cookie
     // authentication, including the WebSocket upgrade path.
     let mut verified_tenant_principal = None;
+    let mut verified_groups_header: Option<String> = None;
     if state.security.proxy_authentication() {
-        let secret = request
-            .headers()
-            .get(PROXY_SECRET_HEADER_NAME)
-            .and_then(|v| v.to_str().ok());
-        let user = request
-            .headers()
-            .get(PROXY_USER_HEADER_NAME)
-            .and_then(|v| v.to_str().ok());
+        let secret = single_header_str(request.headers(), PROXY_SECRET_HEADER_NAME);
+        let user = single_header_str(request.headers(), PROXY_USER_HEADER_NAME);
         if state.access_scope.is_tenant() {
-            let tenant = request
-                .headers()
-                .get(PROXY_TENANT_HEADER_NAME)
-                .and_then(|v| v.to_str().ok());
-            let Some(principal) = (match (secret, user, tenant) {
-                (Some(secret), Some(user), Some(tenant)) => state
-                    .security
-                    .verify_proxy_request_with_tenant(secret, user, tenant),
+            let tenant = single_header_str(request.headers(), PROXY_TENANT_HEADER_NAME);
+            let groups = single_header_str(request.headers(), PROXY_GROUPS_HEADER_NAME);
+            let Some(principal) = (match (secret, user, tenant, groups) {
+                (Ok(Some(secret)), Ok(Some(user)), Ok(Some(tenant)), Ok(groups)) => {
+                    verified_groups_header = groups.map(str::to_owned);
+                    state
+                        .security
+                        .verify_proxy_request_with_tenant(secret, user, tenant, groups)
+                }
                 _ => None,
             }) else {
                 audit_event(
@@ -1549,8 +1558,11 @@ async fn security_gate(
                 return status_response(StatusCode::UNAUTHORIZED);
             };
             verified_tenant_principal = Some(principal);
-        } else if !matches!((secret, user), (Some(secret), Some(user)) if state.security.verify_proxy_request(secret, user))
-        {
+        } else if !matches!(
+            (secret, user),
+            (Ok(Some(secret)), Ok(Some(user)))
+                if state.security.verify_proxy_request(secret, user)
+        ) {
             audit_event(
                 "authentication",
                 request_id,
@@ -1613,10 +1625,12 @@ async fn security_gate(
                     );
                     return status_response(StatusCode::UNAUTHORIZED);
                 };
-                match state
-                    .security
-                    .authenticate_proxy_with_principal(secret, user, tenant)
-                {
+                match state.security.authenticate_proxy_with_principal(
+                    secret,
+                    user,
+                    tenant,
+                    verified_groups_header.as_deref(),
+                ) {
                     Ok((issued, principal)) => {
                         let session = state
                             .security
@@ -1701,6 +1715,7 @@ async fn security_gate(
     request.headers_mut().remove(PROXY_SECRET_HEADER_NAME);
     request.headers_mut().remove(PROXY_USER_HEADER_NAME);
     request.headers_mut().remove(PROXY_TENANT_HEADER_NAME);
+    request.headers_mut().remove(PROXY_GROUPS_HEADER_NAME);
     let expires_at = Instant::from_std(session.expires_at);
     request.extensions_mut().insert(session);
     // Include body extraction: a slow request must not recreate state after expiry cleanup.

@@ -1040,8 +1040,10 @@ mod sqlite_path_tests {
 mod bounded_close_tests {
     use crate::models::{ConnectionParams, DatabaseSelection};
     use crate::pool_manager::{
-        close_pools_for_connection_id_within, get_sqlite_pool_with_id, has_pool,
+        build_connection_key, close_pools_for_connection_id_within, connection_pool_prefix,
+        get_sqlite_pool_with_id, has_pool,
     };
+    use std::collections::HashMap;
     use std::time::Duration;
     use tempfile::NamedTempFile;
 
@@ -1148,5 +1150,118 @@ mod bounded_close_tests {
         assert!(
             close_pools_for_connection_id_within("sqlite", &kept_id, Duration::from_secs(5)).await
         );
+    }
+
+    #[tokio::test]
+    async fn tenant_scope_partitions_pool_keys_and_isolates_pool_teardown() {
+        use crate::application::access_control::scope_tenant_cache;
+        use crate::pool_manager::{
+            close_pools_for_connection_id, close_pools_for_tenant_connection,
+            get_sqlite_pool_with_id, has_pool, sqlite_pool_count_for_tenant_test,
+        };
+        use tempfile::NamedTempFile;
+
+        let db_file = NamedTempFile::new().expect("temp sqlite file");
+        let conn_id = format!("shared-tenant-sqlite-{}", ulid::Ulid::new());
+        let params = ConnectionParams {
+            driver: "sqlite".to_string(),
+            database: DatabaseSelection::Single(db_file.path().to_str().unwrap().to_string()),
+            connection_id: Some(conn_id.clone()),
+            ..Default::default()
+        };
+
+        // Instance mode key stays unprefixed.
+        let instance_key = build_connection_key(&params, Some(&conn_id));
+        assert!(!instance_key.starts_with("tenant:"));
+
+        // Two tenants get distinct pool keys and distinct sqlx pools for the same connection ID.
+        let key_a = scope_tenant_cache(Some("tenant-a".to_string()), async {
+            let key = build_connection_key(&params, Some(&conn_id));
+            get_sqlite_pool_with_id(&params, Some(&conn_id))
+                .await
+                .unwrap();
+            assert!(has_pool(&params, Some(&conn_id)).await);
+            key
+        })
+        .await;
+        let key_b = scope_tenant_cache(Some("tenant-b".to_string()), async {
+            let key = build_connection_key(&params, Some(&conn_id));
+            // Tenant B does not observe Tenant A's pool before opening its own.
+            assert!(!has_pool(&params, Some(&conn_id)).await);
+            get_sqlite_pool_with_id(&params, Some(&conn_id))
+                .await
+                .unwrap();
+            assert!(has_pool(&params, Some(&conn_id)).await);
+            key
+        })
+        .await;
+
+        assert_ne!(key_a, key_b);
+        assert_ne!(key_a, instance_key);
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-a", &conn_id).await,
+            1
+        );
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-b", &conn_id).await,
+            1
+        );
+
+        // Closing tenant-a's pool leaves tenant-b's pool open.
+        close_pools_for_tenant_connection("sqlite", "tenant-a", &conn_id).await;
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-a", &conn_id).await,
+            0
+        );
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-b", &conn_id).await,
+            1
+        );
+
+        // Admin connection close cleans up every tenant partition.
+        close_pools_for_connection_id("sqlite", &conn_id).await;
+        assert_eq!(
+            sqlite_pool_count_for_tenant_test("tenant-b", &conn_id).await,
+            0
+        );
+    }
+
+    #[test]
+    fn tenant_pool_key_and_lru_eviction_stay_bounded() {
+        use crate::pool_manager::strip_tenant_prefix;
+
+        let hash_a = crate::application::access_control::tenant_scope_hash("tenant-a");
+        let hash_b = crate::application::access_control::tenant_scope_hash("tenant-b");
+        let prefixed_a = format!("tenant:{hash_a}:mysql:conn:c1:db1");
+        let prefixed_b = format!("tenant:{hash_b}:read_only:mysql:conn:c1:db1");
+
+        assert_eq!(
+            strip_tenant_prefix(&prefixed_a),
+            (Some(hash_a.as_str()), "mysql:conn:c1:db1")
+        );
+        assert_eq!(
+            strip_tenant_prefix(&prefixed_b),
+            (Some(hash_b.as_str()), "read_only:mysql:conn:c1:db1")
+        );
+        assert_eq!(
+            strip_tenant_prefix("mysql:conn:c1:db1"),
+            (None, "mysql:conn:c1:db1")
+        );
+
+        // Prefix removal filtered to tenant-a leaves tenant-b and unscoped pools intact.
+        let mut map = HashMap::from([
+            (prefixed_a.clone(), 1),
+            (prefixed_b.clone(), 2),
+            ("mysql:conn:c1:db1".to_string(), 3),
+        ]);
+        let removed = crate::pool_manager::remove_pools_matching(
+            &mut map,
+            &connection_pool_prefix("mysql", "c1"),
+            Some(&hash_a),
+        );
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].0, prefixed_a);
+        assert!(map.contains_key(&prefixed_b));
+        assert!(map.contains_key("mysql:conn:c1:db1"));
     }
 }

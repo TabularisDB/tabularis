@@ -387,3 +387,58 @@ fn sqlite_unable_to_open_is_a_missing_database_only_when_the_session_file_is_gon
         Some(orders)
     );
 }
+
+#[tokio::test]
+async fn live_selections_are_partitioned_per_tenant_and_cleaned_independently() {
+    use crate::application::access_control::scope_tenant_cache;
+
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    let conn_id = "shared-live-conn";
+
+    scope_tenant_cache(Some("tenant-a".into()), async {
+        remember_live_selection(
+            &runtime,
+            conn_id,
+            DatabaseSelection::Single("db_only_for_a".into()),
+        );
+    })
+    .await;
+
+    // Tenant B and instance scope must not see Tenant A's live selection.
+    let mut b_sel = DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()]);
+    scope_tenant_cache(Some("tenant-b".into()), async {
+        apply_live_selection(&runtime, conn_id, &mut b_sel);
+    })
+    .await;
+    assert_eq!(
+        b_sel,
+        DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()])
+    );
+
+    let mut inst_sel = DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()]);
+    apply_live_selection(&runtime, conn_id, &mut inst_sel);
+    assert_eq!(
+        inst_sel,
+        DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()])
+    );
+
+    // Tenant A sees its own selection until cleared for tenant-a.
+    let mut a_sel = DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()]);
+    scope_tenant_cache(Some("tenant-a".into()), async {
+        apply_live_selection(&runtime, conn_id, &mut a_sel);
+    })
+    .await;
+    assert_eq!(a_sel, DatabaseSelection::Single("db_only_for_a".into()));
+
+    clear_live_selection_for_tenant(&runtime, "tenant-a", conn_id);
+    let mut a_after = DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()]);
+    scope_tenant_cache(Some("tenant-a".into()), async {
+        apply_live_selection(&runtime, conn_id, &mut a_after);
+    })
+    .await;
+    assert_eq!(
+        a_after,
+        DatabaseSelection::Multiple(vec!["db1".into(), "db2".into()])
+    );
+}

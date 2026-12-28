@@ -1,8 +1,9 @@
 use super::{
     auth::{
         LocalSessionSecurity, LocalSessionSecurityConfig, RemoteAuthentication,
-        RemoteSessionSecurityConfig, CSRF_HEADER_NAME, PROXY_SECRET_HEADER_NAME,
-        PROXY_TENANT_HEADER_NAME, PROXY_USER_HEADER_NAME, SESSION_COOKIE_NAME,
+        RemoteSessionSecurityConfig, CSRF_HEADER_NAME, PROXY_GROUPS_HEADER_NAME,
+        PROXY_SECRET_HEADER_NAME, PROXY_TENANT_HEADER_NAME, PROXY_USER_HEADER_NAME,
+        SESSION_COOKIE_NAME,
     },
     events::WebEventBus,
     provisioning::ProvisioningToken,
@@ -549,7 +550,58 @@ impl TenantTestHarness {
             .unwrap()
     }
 
+    async fn put_group_grant(
+        &self,
+        tenant: &str,
+        group: &str,
+        connection_id: &str,
+        allowed_databases: Option<Vec<&str>>,
+    ) -> reqwest::Response {
+        self.client
+            .put(format!("{}/api/v1/provisioning/grants", self.base_url))
+            .bearer_auth(PROVISIONING_TOKEN)
+            .json(&json!({
+                "tenant_id": tenant,
+                "subject_type": "group",
+                "subject_id": group,
+                "connection_id": connection_id,
+                "allowed_databases": allowed_databases
+            }))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn delete_group_grant(
+        &self,
+        tenant: &str,
+        group: &str,
+        connection_id: &str,
+    ) -> reqwest::Response {
+        self.client
+            .delete(format!("{}/api/v1/provisioning/grants", self.base_url))
+            .bearer_auth(PROVISIONING_TOKEN)
+            .json(&json!({
+                "tenant_id": tenant,
+                "subject_type": "group",
+                "subject_id": group,
+                "connection_id": connection_id
+            }))
+            .send()
+            .await
+            .unwrap()
+    }
+
     async fn sign_in(&self, tenant: Option<&str>, user: &str) -> (String, String, Value) {
+        self.sign_in_with_groups(tenant, user, None).await
+    }
+
+    async fn sign_in_with_groups(
+        &self,
+        tenant: Option<&str>,
+        user: &str,
+        groups: Option<&str>,
+    ) -> (String, String, Value) {
         let mut req = self
             .client
             .get(format!("{}/api/v1/session", self.base_url))
@@ -557,6 +609,9 @@ impl TenantTestHarness {
             .header(PROXY_USER_HEADER_NAME, user);
         if let Some(tenant) = tenant {
             req = req.header(PROXY_TENANT_HEADER_NAME, tenant);
+        }
+        if let Some(groups) = groups {
+            req = req.header(PROXY_GROUPS_HEADER_NAME, groups);
         }
         let resp = req.send().await.unwrap();
         assert_eq!(resp.status(), 200);
@@ -573,6 +628,37 @@ impl TenantTestHarness {
         let body: Value = resp.json().await.unwrap();
         let csrf = body["csrfToken"].as_str().unwrap().to_string();
         (cookie, csrf, body)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn rpc_with_groups(
+        &self,
+        cookie: &str,
+        csrf: &str,
+        tenant: Option<&str>,
+        user: &str,
+        groups: Option<&str>,
+        command: &str,
+        payload: Value,
+    ) -> (u16, Value) {
+        let mut req = self
+            .client
+            .post(format!("{}/api/v1/rpc/{command}", self.base_url))
+            .header("Cookie", cookie)
+            .header("Origin", &self.base_url)
+            .header(CSRF_HEADER_NAME, csrf)
+            .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+            .header(PROXY_USER_HEADER_NAME, user);
+        if let Some(tenant) = tenant {
+            req = req.header(PROXY_TENANT_HEADER_NAME, tenant);
+        }
+        if let Some(groups) = groups {
+            req = req.header(PROXY_GROUPS_HEADER_NAME, groups);
+        }
+        let resp = req.json(&payload).send().await.unwrap();
+        let status = resp.status().as_u16();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        (status, body)
     }
 
     async fn rpc(
@@ -626,6 +712,18 @@ impl TenantTestHarness {
         user: &str,
     ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>
     {
+        self.connect_ws_with_groups(cookie, tenant, user, None)
+            .await
+    }
+
+    async fn connect_ws_with_groups(
+        &self,
+        cookie: &str,
+        tenant: &str,
+        user: &str,
+        groups: Option<&str>,
+    ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>
+    {
         let mut req = self.ws_url.as_str().into_client_request().unwrap();
         req.headers_mut().insert("Cookie", cookie.parse().unwrap());
         req.headers_mut()
@@ -636,6 +734,10 @@ impl TenantTestHarness {
             .insert(PROXY_USER_HEADER_NAME, user.parse().unwrap());
         req.headers_mut()
             .insert(PROXY_TENANT_HEADER_NAME, tenant.parse().unwrap());
+        if let Some(groups) = groups {
+            req.headers_mut()
+                .insert(PROXY_GROUPS_HEADER_NAME, groups.parse().unwrap());
+        }
         let (ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
         ws
     }
@@ -1302,11 +1404,11 @@ async fn live_revocation_and_narrowing_teardown_and_non_disruptive_widening() {
         harness
             .state
             .access_grants
-            .current_epoch_for(&crate::application::AccessGrantKey {
-                tenant_id: "tenant-a".into(),
-                user_id: "alice".into(),
-                connection_id: conn_a.clone(),
-            });
+            .current_epoch_for(&crate::application::AccessGrantKey::user(
+                "tenant-a",
+                "alice",
+                conn_a.clone(),
+            ));
     let new_session_keys = driver.active_sessions();
     assert_eq!(new_session_keys.len(), 1);
     crate::application::query_sessions::release_tenant_connection_older_than(
@@ -2599,5 +2701,1180 @@ async fn instance_scope_writes_workspace_data_to_root_config_dir() {
     assert!(
         !harness._temp.path().join("tenants").exists(),
         "instance scope must not create a tenants/ directory"
+    );
+}
+
+#[derive(Clone)]
+struct FakeMetadataTenantDriver {
+    manifest: PluginManifest,
+    metadata_cache: Arc<crate::plugins::connection_metadata::ConnectionMetadataCache>,
+    discovery_calls: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl FakeMetadataTenantDriver {
+    fn new(id: &str) -> Self {
+        let mut manifest = crate::drivers::mysql::MysqlDriver::new().manifest().clone();
+        manifest.id = id.to_string();
+        manifest.name = id.to_string();
+        manifest.is_builtin = false;
+        manifest.capabilities.schemas = true;
+        Self {
+            manifest,
+            metadata_cache: Arc::new(
+                crate::plugins::connection_metadata::ConnectionMetadataCache::default(),
+            ),
+            discovery_calls: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn discovery_calls(&self) -> Vec<Option<String>> {
+        self.discovery_calls.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl DatabaseDriver for FakeMetadataTenantDriver {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+
+    fn has_connection_metadata(&self) -> bool {
+        true
+    }
+
+    async fn for_connection(
+        &self,
+        params: &ConnectionParams,
+    ) -> Result<Option<Arc<dyn DatabaseDriver>>, String> {
+        let cell = self.metadata_cache.entry(params).await?;
+        let discovery_calls = self.discovery_calls.clone();
+        let manifest = self.manifest.clone();
+        let metadata = cell
+            .get_or_try_init(|| async move {
+                let scope = crate::application::access_control::current_tenant_cache_scope();
+                discovery_calls.lock().unwrap().push(scope.clone());
+                let mut type_mappings = HashMap::new();
+                type_mappings.insert(
+                    "TENANT_TAG".to_string(),
+                    scope.unwrap_or_else(|| "instance".to_string()),
+                );
+                Ok::<_, String>(crate::plugins::connection_metadata::ConnectionMetadata {
+                    capabilities: manifest.capabilities.clone(),
+                    data_types: Vec::new(),
+                    type_mappings,
+                })
+            })
+            .await?;
+        let mut resolved_manifest = self.manifest.clone();
+        resolved_manifest.capabilities = metadata.capabilities.clone();
+        resolved_manifest.type_mappings = metadata.type_mappings.clone();
+        Ok(Some(Arc::new(Self {
+            manifest: resolved_manifest,
+            metadata_cache: self.metadata_cache.clone(),
+            discovery_calls: self.discovery_calls.clone(),
+        })))
+    }
+
+    async fn invalidate_connection_metadata(&self, connection_id: Option<&str>) {
+        self.metadata_cache.invalidate(connection_id).await;
+    }
+
+    async fn invalidate_tenant_connection_metadata(
+        &self,
+        tenant_id: &str,
+        connection_id: Option<&str>,
+    ) {
+        self.metadata_cache
+            .invalidate_for_tenant(tenant_id, connection_id)
+            .await;
+    }
+
+    fn get_data_types(&self) -> Vec<DataTypeInfo> {
+        Vec::new()
+    }
+
+    fn build_connection_url(&self, params: &ConnectionParams) -> Result<String, String> {
+        Ok(format!(
+            "{}://{}",
+            self.manifest.id,
+            params.database.primary()
+        ))
+    }
+
+    async fn ping(&self, _params: &ConnectionParams) -> Result<(), String> {
+        Ok(())
+    }
+    async fn test_connection(&self, _params: &ConnectionParams) -> Result<(), String> {
+        Ok(())
+    }
+    async fn get_databases(&self, _params: &ConnectionParams) -> Result<Vec<String>, String> {
+        Ok(vec!["app_prod".into()])
+    }
+    async fn get_schemas(&self, _params: &ConnectionParams) -> Result<Vec<String>, String> {
+        Ok(vec!["public".into()])
+    }
+    async fn get_tables(
+        &self,
+        _params: &ConnectionParams,
+        _schema: Option<&str>,
+    ) -> Result<Vec<TableInfo>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_columns(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _schema: Option<&str>,
+    ) -> Result<Vec<TableColumn>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_foreign_keys(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _schema: Option<&str>,
+    ) -> Result<Vec<ForeignKey>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_indexes(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _schema: Option<&str>,
+    ) -> Result<Vec<Index>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_views(
+        &self,
+        _params: &ConnectionParams,
+        _schema: Option<&str>,
+    ) -> Result<Vec<ViewInfo>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_view_definition(
+        &self,
+        _params: &ConnectionParams,
+        _view: &str,
+        _schema: Option<&str>,
+    ) -> Result<String, String> {
+        Ok(String::new())
+    }
+    async fn get_view_columns(
+        &self,
+        _params: &ConnectionParams,
+        _view: &str,
+        _schema: Option<&str>,
+    ) -> Result<Vec<TableColumn>, String> {
+        Ok(Vec::new())
+    }
+    async fn create_view(
+        &self,
+        _params: &ConnectionParams,
+        _name: &str,
+        _def: &str,
+        _schema: Option<&str>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    async fn alter_view(
+        &self,
+        _params: &ConnectionParams,
+        _name: &str,
+        _def: &str,
+        _schema: Option<&str>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    async fn drop_view(
+        &self,
+        _params: &ConnectionParams,
+        _name: &str,
+        _schema: Option<&str>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    async fn get_routines(
+        &self,
+        _params: &ConnectionParams,
+        _schema: Option<&str>,
+    ) -> Result<Vec<RoutineInfo>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_routine_parameters(
+        &self,
+        _params: &ConnectionParams,
+        _routine: &str,
+        _schema: Option<&str>,
+        _identity_args: Option<&str>,
+    ) -> Result<Vec<RoutineParameter>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_routine_definition(
+        &self,
+        _params: &ConnectionParams,
+        _routine: &str,
+        _routine_type: &str,
+        _schema: Option<&str>,
+        _identity_args: Option<&str>,
+    ) -> Result<String, String> {
+        Ok(String::new())
+    }
+    async fn execute_query(
+        &self,
+        params: &ConnectionParams,
+        query: &str,
+        _limit: Option<u32>,
+        _page: u32,
+        _schema: Option<&str>,
+    ) -> Result<QueryResult, String> {
+        // When the query encodes `POOL:<sqlite_path>`, open a real SQLite pool
+        // through `pool_manager` inside the active tenant task scope so tests
+        // can verify end-to-end pool partitioning and revocation teardown.
+        if let Some(path) = query.strip_prefix("POOL:") {
+            let sqlite_params = ConnectionParams {
+                driver: "sqlite".to_string(),
+                database: crate::models::DatabaseSelection::Single(path.to_string()),
+                connection_id: params.connection_id.clone(),
+                ..Default::default()
+            };
+            let _pool = crate::pool_manager::get_sqlite_pool_with_id(
+                &sqlite_params,
+                params.connection_id.as_deref(),
+            )
+            .await?;
+        }
+        Ok(QueryResult {
+            columns: vec!["ok".into()],
+            rows: vec![vec![json!(1)]],
+            affected_rows: 0,
+            truncated: false,
+            pagination: None,
+            additional_results: None,
+            column_sources: None,
+            server_time_ms: None,
+            fetch_time_ms: None,
+        })
+    }
+    async fn insert_record(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _data: HashMap<String, Value>,
+        _schema: Option<&str>,
+        _max_blob_size: u64,
+    ) -> Result<u64, String> {
+        Ok(0)
+    }
+    async fn update_record(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _pk_map: &HashMap<String, Value>,
+        _col: &str,
+        _val: Value,
+        _schema: Option<&str>,
+        _max_blob_size: u64,
+    ) -> Result<u64, String> {
+        Ok(0)
+    }
+    async fn delete_record(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _pk_map: &HashMap<String, Value>,
+        _schema: Option<&str>,
+    ) -> Result<u64, String> {
+        Ok(0)
+    }
+    async fn get_schema_snapshot(
+        &self,
+        _params: &ConnectionParams,
+        _schema: Option<&str>,
+    ) -> Result<Vec<TableSchema>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_all_columns_batch(
+        &self,
+        _params: &ConnectionParams,
+        _schema: Option<&str>,
+    ) -> Result<HashMap<String, Vec<TableColumn>>, String> {
+        Ok(HashMap::new())
+    }
+    async fn get_all_foreign_keys_batch(
+        &self,
+        _params: &ConnectionParams,
+        _schema: Option<&str>,
+    ) -> Result<HashMap<String, Vec<ForeignKey>>, String> {
+        Ok(HashMap::new())
+    }
+}
+
+#[tokio::test]
+async fn cross_tenant_metadata_and_sqlite_pool_caches_are_isolated_and_cleaned_on_revocation() {
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let meta_driver_id = "fake_tenant_metadata_cache_iso";
+    let meta_driver = FakeMetadataTenantDriver::new(meta_driver_id);
+    crate::drivers::registry::register_driver(meta_driver.clone()).await;
+
+    // 1. Plugin connection metadata cache isolation across two tenants sharing a connection ID
+    let shared_meta_conn = harness
+        .provision_connection("shared-meta", meta_driver_id, json!("app_prod"))
+        .await;
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &shared_meta_conn, None)
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        harness
+            .put_grant("tenant-b", "bob", &shared_meta_conn, None)
+            .await
+            .status(),
+        200
+    );
+
+    let (alice_cookie, alice_csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
+    let (bob_cookie, bob_csrf, _) = harness.sign_in(Some("tenant-b"), "bob").await;
+
+    // Alice discovers metadata tagged with tenant-a; second call hits tenant-a's cache.
+    let (status, body_a1) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_connection_metadata",
+            json!({ "connectionId": shared_meta_conn }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice metadata 1: {body_a1}");
+    assert_eq!(body_a1["data"]["type_mappings"]["TENANT_TAG"], "tenant-a");
+    let (status, body_a2) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_connection_metadata",
+            json!({ "connectionId": shared_meta_conn }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice metadata 2: {body_a2}");
+    assert_eq!(meta_driver.discovery_calls(), vec![Some("tenant-a".into())]);
+
+    // Bob MUST NOT receive tenant-a's cached metadata; Bob gets his own tenant-b discovery!
+    let (status, body_b1) = harness
+        .rpc(
+            &bob_cookie,
+            &bob_csrf,
+            Some("tenant-b"),
+            "bob",
+            "get_connection_metadata",
+            json!({ "connectionId": shared_meta_conn }),
+        )
+        .await;
+    assert_eq!(status, 200, "bob metadata 1: {body_b1}");
+    assert_eq!(body_b1["data"]["type_mappings"]["TENANT_TAG"], "tenant-b");
+    assert_eq!(
+        meta_driver.discovery_calls(),
+        vec![Some("tenant-a".into()), Some("tenant-b".into())]
+    );
+
+    // Revoking Alice's grant invalidates tenant-a's metadata cache without evicting tenant-b's!
+    assert_eq!(
+        harness
+            .delete_grant("tenant-a", "alice", &shared_meta_conn)
+            .await
+            .status(),
+        204
+    );
+    let (status, body_b2) = harness
+        .rpc(
+            &bob_cookie,
+            &bob_csrf,
+            Some("tenant-b"),
+            "bob",
+            "get_connection_metadata",
+            json!({ "connectionId": shared_meta_conn }),
+        )
+        .await;
+    assert_eq!(status, 200, "bob metadata still cached: {body_b2}");
+    assert_eq!(
+        meta_driver.discovery_calls().len(),
+        2,
+        "revoking tenant-a must not evict tenant-b's cached metadata"
+    );
+
+    // Re-granting Alice forces a fresh discovery for tenant-a (old entry was invalidated).
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &shared_meta_conn, None)
+            .await
+            .status(),
+        200
+    );
+    let (status, body_a3) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_connection_metadata",
+            json!({ "connectionId": shared_meta_conn }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice metadata after re-grant: {body_a3}");
+    assert_eq!(
+        meta_driver.discovery_calls(),
+        vec![
+            Some("tenant-a".into()),
+            Some("tenant-b".into()),
+            Some("tenant-a".into()),
+        ]
+    );
+
+    // 2. Built-in connection pool isolation end-to-end through tenant RPCs + revocation teardown.
+    let sqlite_file = harness._temp.path().join("shared_tenant.sqlite");
+    std::fs::File::create(&sqlite_file).unwrap();
+    let sqlite_path = sqlite_file.to_string_lossy().into_owned();
+    let pool_query = format!("POOL:{sqlite_path}");
+    let shared_pool_conn = harness
+        .provision_connection("shared-pool", meta_driver_id, json!("app_prod"))
+        .await;
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &shared_pool_conn, None)
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        harness
+            .put_grant("tenant-b", "bob", &shared_pool_conn, None)
+            .await
+            .status(),
+        200
+    );
+
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_query",
+            json!({ "connectionId": shared_pool_conn, "query": pool_query }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice pooled query: {body}");
+    assert_eq!(
+        crate::pool_manager::sqlite_pool_count_for_tenant_test("tenant-a", &shared_pool_conn).await,
+        1
+    );
+    assert_eq!(
+        crate::pool_manager::sqlite_pool_count_for_tenant_test("tenant-b", &shared_pool_conn).await,
+        0
+    );
+
+    let (status, body) = harness
+        .rpc(
+            &bob_cookie,
+            &bob_csrf,
+            Some("tenant-b"),
+            "bob",
+            "execute_query",
+            json!({ "connectionId": shared_pool_conn, "query": pool_query }),
+        )
+        .await;
+    assert_eq!(status, 200, "bob pooled query: {body}");
+    assert_eq!(
+        crate::pool_manager::sqlite_pool_count_for_tenant_test("tenant-b", &shared_pool_conn).await,
+        1
+    );
+
+    // Revoking Alice's grant closes tenant-a's pool while keeping tenant-b's pool open.
+    assert_eq!(
+        harness
+            .delete_grant("tenant-a", "alice", &shared_pool_conn)
+            .await
+            .status(),
+        204
+    );
+    assert_eq!(
+        crate::pool_manager::sqlite_pool_count_for_tenant_test("tenant-a", &shared_pool_conn).await,
+        0
+    );
+    assert_eq!(
+        crate::pool_manager::sqlite_pool_count_for_tenant_test("tenant-b", &shared_pool_conn).await,
+        1
+    );
+    let (status, body) = harness
+        .rpc(
+            &bob_cookie,
+            &bob_csrf,
+            Some("tenant-b"),
+            "bob",
+            "execute_query",
+            json!({ "connectionId": shared_pool_conn, "query": pool_query }),
+        )
+        .await;
+    assert_eq!(status, 200, "bob pooled query after alice revoke: {body}");
+    crate::pool_manager::close_pools_for_connection_id("sqlite", &shared_pool_conn).await;
+}
+
+#[tokio::test]
+async fn group_grants_union_live_narrowing_revocation_and_forged_groups_headers() {
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let driver_id = "fake_tenant_group_grants";
+    let driver = FakeTenantDriver::new(driver_id, true);
+    crate::drivers::registry::register_driver(driver.clone()).await;
+
+    let conn_eng = harness
+        .provision_connection(
+            "eng-pg",
+            driver_id,
+            json!(["app_prod", "staging", "reporting", "admin_db"]),
+        )
+        .await;
+    let conn_b = harness
+        .provision_connection("tenant-b-pg", driver_id, json!("billing"))
+        .await;
+
+    // Group grant for tenant-a/eng: ["app_prod", "staging"]
+    assert_eq!(
+        harness
+            .put_group_grant(
+                "tenant-a",
+                "eng",
+                &conn_eng,
+                Some(vec!["app_prod", "staging"])
+            )
+            .await
+            .status(),
+        200
+    );
+    // User grant for tenant-a/alice: ["reporting"] (unions with eng group!)
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &conn_eng, Some(vec!["reporting"]))
+            .await
+            .status(),
+        200
+    );
+    // Unrestricted group grant for tenant-a/superusers -> None
+    assert_eq!(
+        harness
+            .put_group_grant("tenant-a", "superusers", &conn_eng, None)
+            .await
+            .status(),
+        200
+    );
+    // Tenant B group grant for tenant-b/eng on conn_b
+    assert_eq!(
+        harness
+            .put_group_grant("tenant-b", "eng", &conn_b, None)
+            .await
+            .status(),
+        200
+    );
+
+    // Sign in Alice (tenant-a, groups: eng), Eve (tenant-a, groups: eng, no user grant),
+    // Dave (tenant-a, groups: eng,superusers + restricted user grant),
+    // Charlie (tenant-b, groups: eng), and user literally named "eng" (tenant-a, no groups).
+    let (alice_cookie, alice_csrf, alice_session) = harness
+        .sign_in_with_groups(Some("tenant-a"), "alice", Some("eng"))
+        .await;
+    assert_eq!(
+        alice_session["principal"],
+        json!({ "tenantId": "tenant-a", "userId": "alice", "groups": ["eng"] })
+    );
+    let (eve_cookie, eve_csrf, _) = harness
+        .sign_in_with_groups(Some("tenant-a"), "eve", Some(" eng "))
+        .await;
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "dave", &conn_eng, Some(vec!["app_prod"]))
+            .await
+            .status(),
+        200
+    );
+    let (dave_cookie, dave_csrf, dave_session) = harness
+        .sign_in_with_groups(Some("tenant-a"), "dave", Some("superusers, eng"))
+        .await;
+    assert_eq!(
+        dave_session["principal"]["groups"],
+        json!(["eng", "superusers"])
+    );
+    let (charlie_cookie, charlie_csrf, _) = harness
+        .sign_in_with_groups(Some("tenant-b"), "charlie", Some("eng"))
+        .await;
+    let (user_eng_cookie, user_eng_csrf, _) = harness.sign_in(Some("tenant-a"), "eng").await;
+
+    // 1. User + Group union: Alice sees ["reporting", "app_prod", "staging"], denied admin_db.
+    let (status, body) = harness
+        .rpc_with_groups(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "app_prod", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice via group eng: {body}");
+    let (status, body) = harness
+        .rpc_with_groups(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "reporting", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice via user grant: {body}");
+    let (status, body) = harness
+        .rpc_with_groups(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "admin_db", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 403, "alice denied admin_db: {body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // 2. Restricted user grant + unrestricted group grant => unrestricted for Dave.
+    let (status, body) = harness
+        .rpc_with_groups(
+            &dave_cookie,
+            &dave_csrf,
+            Some("tenant-a"),
+            "dave",
+            Some("eng,superusers"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "admin_db", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 200, "dave unrestricted union: {body}");
+    // Reordering groups in x-tabularis-groups ("eng,superusers" vs "superusers, eng")
+    // keeps Dave's existing session cookie valid (no spurious invalidation).
+    let (status, _) = harness
+        .rpc_with_groups(
+            &dave_cookie,
+            &dave_csrf,
+            Some("tenant-a"),
+            "dave",
+            Some("superusers,eng"),
+            "get_connections",
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    // 3. Cross-tenant group isolation & user-vs-group subject-type isolation.
+    let (status, body) = harness
+        .rpc_with_groups(
+            &charlie_cookie,
+            &charlie_csrf,
+            Some("tenant-b"),
+            "charlie",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "app_prod", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 403, "tenant-b eng denied tenant-a conn: {body}");
+    let (status, body) = harness
+        .rpc(
+            &user_eng_cookie,
+            &user_eng_csrf,
+            Some("tenant-a"),
+            "eng",
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "app_prod", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 403, "user named eng denied group eng grant: {body}");
+
+    // 4. Live group grant narrowing tears down ALL members of group "eng" in tenant-a
+    // while leaving tenant-b/charlie untouched.
+    let mut alice_ws = harness
+        .connect_ws_with_groups(&alice_cookie, "tenant-a", "alice", Some("eng"))
+        .await;
+    let mut eve_ws = harness
+        .connect_ws_with_groups(&eve_cookie, "tenant-a", "eve", Some("eng"))
+        .await;
+    let mut charlie_ws = harness
+        .connect_ws_with_groups(&charlie_cookie, "tenant-b", "charlie", Some("eng"))
+        .await;
+
+    // Open pinned transactions for Alice, Eve, and Charlie.
+    for (cookie, csrf, tenant, user, conn, db) in [
+        (
+            &alice_cookie,
+            &alice_csrf,
+            "tenant-a",
+            "alice",
+            &conn_eng,
+            "staging",
+        ),
+        (
+            &eve_cookie,
+            &eve_csrf,
+            "tenant-a",
+            "eve",
+            &conn_eng,
+            "staging",
+        ),
+        (
+            &charlie_cookie,
+            &charlie_csrf,
+            "tenant-b",
+            "charlie",
+            &conn_b,
+            "billing",
+        ),
+    ] {
+        let (status, body) = harness
+            .rpc_with_groups(
+                cookie,
+                csrf,
+                Some(tenant),
+                user,
+                Some("eng"),
+                "execute_query",
+                json!({
+                    "connectionId": conn,
+                    "database": db,
+                    "sessionId": format!("tab-{user}"),
+                    "manualCommit": true,
+                    "query": "BEGIN"
+                }),
+            )
+            .await;
+        assert_eq!(status, 200, "BEGIN for {user}: {body}");
+    }
+    assert_eq!(driver.active_sessions().len(), 3);
+
+    // Narrow group "eng" from ["app_prod", "staging"] -> ["app_prod"].
+    assert_eq!(
+        harness
+            .put_group_grant("tenant-a", "eng", &conn_eng, Some(vec!["app_prod"]))
+            .await
+            .status(),
+        200
+    );
+
+    // Both Alice's and Eve's WebSockets close immediately.
+    for (label, ws) in [("alice", &mut alice_ws), ("eve", &mut eve_ws)] {
+        let next = tokio::time::timeout(Duration::from_secs(2), ws.next())
+            .await
+            .unwrap_or_else(|_| panic!("{label} ws should close on group narrowing"));
+        assert!(
+            matches!(next, None | Some(Ok(Message::Close(_))) | Some(Err(_))),
+            "{label} expected closed WS, got {next:?}"
+        );
+    }
+    // Charlie's WS stays open and only Charlie's pinned session remains active!
+    assert_eq!(driver.active_sessions().len(), 1);
+    assert!(
+        driver
+            .active_sessions()
+            .iter()
+            .all(|key| key.contains("tab-charlie")),
+        "only charlie's session should survive: {:?}",
+        driver.active_sessions()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), charlie_ws.next())
+            .await
+            .is_err(),
+        "charlie WS must remain open"
+    );
+
+    // Eve can no longer query "staging", but can immediately query retained "app_prod".
+    let (status, _) = harness
+        .rpc_with_groups(
+            &eve_cookie,
+            &eve_csrf,
+            Some("tenant-a"),
+            "eve",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "staging", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 403);
+    let (status, body) = harness
+        .rpc_with_groups(
+            &eve_cookie,
+            &eve_csrf,
+            Some("tenant-a"),
+            "eve",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "app_prod", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 200, "eve retained app_prod: {body}");
+
+    // 5. Live group grant revocation (DELETE): Eve loses all access; Alice keeps her user grant ("reporting")!
+    let mut eve_ws_2 = harness
+        .connect_ws_with_groups(&eve_cookie, "tenant-a", "eve", Some("eng"))
+        .await;
+    assert_eq!(
+        harness
+            .delete_group_grant("tenant-a", "eng", &conn_eng)
+            .await
+            .status(),
+        204
+    );
+    let next = tokio::time::timeout(Duration::from_secs(2), eve_ws_2.next())
+        .await
+        .expect("eve ws closes on group revoke");
+    assert!(matches!(
+        next,
+        None | Some(Ok(Message::Close(_))) | Some(Err(_))
+    ));
+
+    // Eve is completely denied now.
+    let (status, body) = harness
+        .rpc_with_groups(
+            &eve_cookie,
+            &eve_csrf,
+            Some("tenant-a"),
+            "eve",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "app_prod", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 403, "eve denied after group revoke: {body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // Alice loses app_prod (came from group eng), but retains reporting (from her user grant).
+    let (status, _) = harness
+        .rpc_with_groups(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "app_prod", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 403);
+    let (status, body) = harness
+        .rpc_with_groups(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "reporting", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 200, "alice retains user grant reporting: {body}");
+
+    // 6. Changed x-tabularis-groups header on an existing cookie invalidates old session & closes WS.
+    let mut dave_ws = harness
+        .connect_ws_with_groups(&dave_cookie, "tenant-a", "dave", Some("eng,superusers"))
+        .await;
+    // Gateway drops "superusers" from Dave's groups while browser sends Dave's old cookie.
+    let resp = harness
+        .client
+        .get(format!("{}/api/v1/session", harness.base_url))
+        .header("Cookie", &dave_cookie)
+        .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+        .header(PROXY_USER_HEADER_NAME, "dave")
+        .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+        .header(PROXY_GROUPS_HEADER_NAME, "eng")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let new_dave_cookie = resp
+        .headers()
+        .get("set-cookie")
+        .expect("changed groups must rotate session cookie")
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    assert_ne!(new_dave_cookie, dave_cookie);
+    let new_dave_body: Value = resp.json().await.unwrap();
+    let new_dave_csrf = new_dave_body["csrfToken"].as_str().unwrap().to_string();
+    assert_eq!(new_dave_body["principal"]["groups"], json!(["eng"]));
+    // Dave's old WS closed on group change!
+    let next = tokio::time::timeout(Duration::from_secs(2), dave_ws.next())
+        .await
+        .expect("dave old WS closes on group header change");
+    assert!(matches!(
+        next,
+        None | Some(Ok(Message::Close(_))) | Some(Err(_))
+    ));
+    // Dave no longer has superusers group -> admin_db is immediately denied!
+    let (status, _) = harness
+        .rpc_with_groups(
+            &new_dave_cookie,
+            &new_dave_csrf,
+            Some("tenant-a"),
+            "dave",
+            Some("eng"),
+            "execute_query",
+            json!({ "connectionId": conn_eng, "database": "admin_db", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 403);
+
+    // 7. Forged / malformed / duplicate x-tabularis-groups headers are rejected with 401.
+    for bad_groups in [
+        ",",
+        "eng,,ops",
+        "eng,",
+        &"g".repeat(257),
+        &(0..65)
+            .map(|i| format!("g{i}"))
+            .collect::<Vec<_>>()
+            .join(","),
+    ] {
+        let resp = harness
+            .client
+            .get(format!("{}/api/v1/session", harness.base_url))
+            .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+            .header(PROXY_USER_HEADER_NAME, "alice")
+            .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+            .header(PROXY_GROUPS_HEADER_NAME, bad_groups)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            401,
+            "malformed x-tabularis-groups={bad_groups:?} must return 401"
+        );
+    }
+    // Duplicate x-tabularis-groups headers must fail closed with 401.
+    let dup_resp = harness
+        .client
+        .get(format!("{}/api/v1/session", harness.base_url))
+        .header(PROXY_SECRET_HEADER_NAME, PROXY_SECRET)
+        .header(PROXY_USER_HEADER_NAME, "alice")
+        .header(PROXY_TENANT_HEADER_NAME, "tenant-a")
+        .header(PROXY_GROUPS_HEADER_NAME, "eng")
+        .header(PROXY_GROUPS_HEADER_NAME, "superusers")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dup_resp.status(), 401);
+}
+
+#[tokio::test]
+async fn legacy_access_grants_json_and_instance_scope_groups_header_compatibility() {
+    // 1. Legacy access_grants.json (without subject_type, using user_id) loads and authorizes.
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let driver_id = "fake_tenant_legacy_grants";
+    crate::drivers::registry::register_driver(FakeTenantDriver::new(driver_id, true)).await;
+    let conn_id = harness
+        .provision_connection("legacy-pg", driver_id, json!("app_prod"))
+        .await;
+
+    let legacy_json = json!({
+        "version": 1,
+        "grants": [
+            {
+                "tenant_id": "tenant-legacy",
+                "user_id": "alice",
+                "connection_id": conn_id,
+                "allowed_databases": ["app_prod"]
+            }
+        ]
+    });
+    std::fs::write(
+        harness._temp.path().join("access_grants.json"),
+        serde_json::to_string_pretty(&legacy_json).unwrap(),
+    )
+    .unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(FixedRuntimePaths::new(
+            harness._temp.path().into(),
+            harness._temp.path().into(),
+        )),
+        Arc::new(NoopRuntimeEvents),
+        Arc::new(MemorySecrets::default()),
+    );
+    let api = RuntimeApplicationApi::new(runtime, harness.state.clone());
+    api.load_and_prune_access_grants().await.unwrap();
+
+    // GET /api/v1/provisioning/grants?user_id=alice returns the loaded legacy grant.
+    let list_resp = harness
+        .client
+        .get(format!(
+            "{}/api/v1/provisioning/grants?user_id=alice",
+            harness.base_url
+        ))
+        .bearer_auth(PROVISIONING_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(list_resp.status(), 200);
+    let grants: Value = list_resp.json().await.unwrap();
+    assert_eq!(grants.as_array().unwrap().len(), 1);
+    assert_eq!(grants[0]["subject_type"], "user");
+    assert_eq!(grants[0]["subject_id"], "alice");
+
+    let (cookie, csrf, _) = harness.sign_in(Some("tenant-legacy"), "alice").await;
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-legacy"),
+            "alice",
+            "execute_query",
+            json!({ "connectionId": conn_id, "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 200, "legacy grant should authorize: {body}");
+
+    // 2. Instance scope ignores x-tabularis-groups and keeps unprefixed pools working.
+    let inst_harness = TenantTestHarness::start(AccessScope::Instance).await;
+    let inst_conn = inst_harness
+        .provision_connection("inst-pg", driver_id, json!("main_db"))
+        .await;
+    let (inst_cookie, inst_csrf, inst_session) = inst_harness
+        .sign_in_with_groups(None, "alice", Some("eng,ops"))
+        .await;
+    assert!(inst_session.get("principal").is_none());
+    let (status, body) = inst_harness
+        .rpc_with_groups(
+            &inst_cookie,
+            &inst_csrf,
+            None,
+            "alice",
+            Some("eng,ops"),
+            "execute_query",
+            json!({ "connectionId": inst_conn, "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 200, "instance scope with groups header: {body}");
+}
+
+#[tokio::test]
+async fn tenant_live_selection_prune_cannot_escape_allowed_databases() {
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let driver_id = "fake_tenant_live_prune_escape_guard";
+    let driver = FakeTenantDriver::new(driver_id, true);
+    crate::drivers::registry::register_driver(driver.clone()).await;
+
+    let conn_id = harness
+        .provision_connection("multi-db-conn", driver_id, json!(["app_prod", "secret_db"]))
+        .await;
+    assert_eq!(
+        harness
+            .put_grant("tenant-a", "alice", &conn_id, Some(vec!["app_prod".into()]),)
+            .await
+            .status(),
+        200
+    );
+
+    let (cookie, csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
+
+    // Direct request to secret_db is denied.
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_query",
+            json!({ "connectionId": conn_id, "database": "secret_db", "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(status, 403, "direct secret_db must be denied: {body}");
+
+    // Simulate a tenant-scoped live-selection prune removing app_prod so the
+    // tenant's in-memory live selection shifts to secret_db.
+    let runtime = RuntimeContext::new(
+        Arc::new(FixedRuntimePaths::new(
+            harness._temp.path().into(),
+            harness._temp.path().into(),
+        )),
+        Arc::new(NoopRuntimeEvents),
+        Arc::new(MemorySecrets::default()),
+    );
+    crate::application::access_control::scope_tenant_cache(Some("tenant-a".to_string()), async {
+        crate::application::missing_database::note_missing_database(
+            &runtime,
+            &harness.state,
+            None,
+            &conn_id,
+            "app_prod",
+        )
+        .await;
+    })
+    .await;
+
+    // Subsequent execute_query omitting `database` MUST see the pruned live
+    // selection during admission and deny with 403 (never executing on secret_db).
+    let (status, body) = harness
+        .rpc(
+            &cookie,
+            &csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_query",
+            json!({ "connectionId": conn_id, "query": "SELECT 1" }),
+        )
+        .await;
+    assert_eq!(
+        status, 403,
+        "pruned live selection pointing to secret_db must be denied at admission: {body}"
+    );
+    assert_eq!(body["error"]["code"], "tenant_access_denied");
+    assert!(
+        !driver
+            .calls()
+            .iter()
+            .any(|call| call.database == "secret_db"),
+        "driver must never execute on unauthorized secret_db: {:?}",
+        driver.calls()
+    );
+
+    // Even if a prune happens after admission (TOCTOU window), execution-time
+    // apply_live_selection inside scope_tenant_request refuses to substitute an
+    // unauthorized primary database.
+    let principal = crate::application::AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+    let mut selection = crate::models::DatabaseSelection::Multiple(vec![
+        "app_prod".to_string(),
+        "secret_db".to_string(),
+    ]);
+    crate::application::access_control::scope_tenant_request(
+        principal,
+        Some(harness.state.access_grants.clone()),
+        async {
+            crate::application::missing_database::apply_live_selection(
+                &runtime,
+                &conn_id,
+                &mut selection,
+            );
+        },
+    )
+    .await;
+    assert_eq!(
+        selection.primary(),
+        "app_prod",
+        "execution-time live selection must never redirect to unauthorized secret_db"
     );
 }

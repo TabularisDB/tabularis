@@ -1,4 +1,7 @@
-use crate::application::{AuthenticatedPrincipal, AuthorizationLevel};
+use crate::application::{
+    access_control::parse_groups_header, AccessGrantSubject, AuthenticatedPrincipal,
+    AuthorizationLevel,
+};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -16,6 +19,7 @@ pub const CSRF_HEADER_NAME: &str = "x-tabularis-csrf";
 pub const PROXY_SECRET_HEADER_NAME: &str = "x-tabularis-proxy-secret";
 pub const PROXY_USER_HEADER_NAME: &str = "x-tabularis-user";
 pub const PROXY_TENANT_HEADER_NAME: &str = "x-tabularis-tenant";
+pub const PROXY_GROUPS_HEADER_NAME: &str = "x-tabularis-groups";
 pub(crate) const MAX_SESSIONS: usize = 1024;
 
 #[derive(Clone, Debug)]
@@ -375,11 +379,14 @@ impl LocalSessionSecurity {
         candidate: &str,
         user: &str,
         tenant: &str,
+        groups: Option<&str>,
     ) -> Result<(IssuedSession, AuthenticatedPrincipal), AuthenticationError> {
         if !self.proxy_authentication() {
             return Err(AuthenticationError::UnsupportedMode);
         }
-        let Some(principal) = self.verify_proxy_request_with_tenant(candidate, user, tenant) else {
+        let Some(principal) =
+            self.verify_proxy_request_with_tenant(candidate, user, tenant, groups)
+        else {
             return Err(AuthenticationError::InvalidCredentials);
         };
         let mut state = self.lock_state();
@@ -397,12 +404,13 @@ impl LocalSessionSecurity {
         valid_user && hash_token(candidate) == expected
     }
 
-    /// Authenticate the gateway and validate `(tenant_id, user_id)` in tenant scope mode.
+    /// Authenticate the gateway and validate `(tenant_id, user_id, groups)` in tenant scope mode.
     pub(crate) fn verify_proxy_request_with_tenant(
         &self,
         candidate: &str,
         user: &str,
         tenant: &str,
+        groups: Option<&str>,
     ) -> Option<AuthenticatedPrincipal> {
         let Authentication::Proxy(expected) = self.inner.authentication else {
             return None;
@@ -410,7 +418,11 @@ impl LocalSessionSecurity {
         if hash_token(candidate) != expected {
             return None;
         }
-        AuthenticatedPrincipal::new(tenant, user).ok()
+        let parsed_groups = match groups {
+            Some(raw) => parse_groups_header(raw).ok()?,
+            None => Vec::new(),
+        };
+        AuthenticatedPrincipal::with_groups(tenant, user, parsed_groups).ok()
     }
 
     pub fn session_ids_for_principal(&self, principal: &AuthenticatedPrincipal) -> Vec<Uuid> {
@@ -420,8 +432,42 @@ impl LocalSessionSecurity {
             .sessions
             .iter()
             .filter_map(|(hash, session)| {
-                (session.expires_at > now && session.principal.as_ref() == Some(principal))
-                    .then_some(session_id(*hash))
+                (session.expires_at > now
+                    && session
+                        .principal
+                        .as_ref()
+                        .is_some_and(|p| p.same_user(principal)))
+                .then_some(session_id(*hash))
+            })
+            .collect()
+    }
+
+    /// Active sessions matching a user or group grant subject.
+    pub fn session_ids_for_subject(&self, subject: &AccessGrantSubject) -> Vec<Uuid> {
+        self.sessions_for_subject(subject)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Active `(session_id, principal)` pairs matching a user or group grant subject.
+    pub fn sessions_for_subject(
+        &self,
+        subject: &AccessGrantSubject,
+    ) -> Vec<(Uuid, AuthenticatedPrincipal)> {
+        let now = Instant::now();
+        let state = self.lock_state();
+        state
+            .sessions
+            .iter()
+            .filter_map(|(hash, session)| {
+                if session.expires_at <= now {
+                    return None;
+                }
+                let principal = session.principal.as_ref()?;
+                subject
+                    .matches_principal(principal)
+                    .then(|| (session_id(*hash), principal.clone()))
             })
             .collect()
     }

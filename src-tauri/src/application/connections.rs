@@ -2388,6 +2388,13 @@ pub async fn register_active_connection(
     connection_id: String,
 ) {
     if let (Some(state), Some(session_id)) = (state, session_id) {
+        if let Some(tenant_id) = crate::application::access_control::current_tenant_cache_scope() {
+            state
+                .web_session_tenants
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(session_id, tenant_id);
+        }
         state
             .web_active_connections
             .lock()
@@ -2429,25 +2436,71 @@ pub async fn disconnect_connection(
     crate::rds_iam_auth::global_cache().remove(session_id, connection_id);
     super::query_sessions::release_connection(runtime, session_id, connection_id).await;
     super::routine_debug::release(session_id, Some(connection_id)).await;
-    let still_owned = if let (Some(state), Some(session_id)) = (state, session_id) {
-        let mut sessions = state
-            .web_active_connections
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(connections) = sessions.get_mut(&session_id) {
-            connections.remove(connection_id);
-            if connections.is_empty() {
-                sessions.remove(&session_id);
+    let tenant_scope = crate::application::access_control::current_tenant_cache_scope();
+    let (still_owned_anywhere, still_owned_in_tenant) =
+        if let (Some(state), Some(session_id)) = (state, session_id) {
+            let mut sessions = state
+                .web_active_connections
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if let Some(connections) = sessions.get_mut(&session_id) {
+                connections.remove(connection_id);
+                if connections.is_empty() {
+                    sessions.remove(&session_id);
+                }
+            }
+            let anywhere = sessions
+                .iter()
+                .any(|(_, connections)| connections.contains(connection_id));
+            let in_tenant = if let Some(ref tenant_id) = tenant_scope {
+                let session_tenants = state
+                    .web_session_tenants
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                sessions.iter().any(|(other_sid, connections)| {
+                    connections.contains(connection_id)
+                        && session_tenants.get(other_sid).map(String::as_str)
+                            == Some(tenant_id.as_str())
+                })
+            } else {
+                anywhere
+            };
+            (anywhere, in_tenant)
+        } else {
+            (false, false)
+        };
+
+    if let Some(tenant_id) = tenant_scope {
+        // In `--access-scope tenant`, disconnect only tears down this tenant's
+        // partitioned caches and pools so another tenant using the same
+        // connection is never disrupted.
+        if !still_owned_in_tenant {
+            super::missing_database::clear_live_selection_for_tenant(
+                runtime,
+                &tenant_id,
+                connection_id,
+            );
+            if let Ok(saved) = find_connection(&load_file(runtime)?, connection_id) {
+                if let Some(driver) =
+                    crate::drivers::registry::get_driver(&saved.params.driver).await
+                {
+                    driver
+                        .invalidate_tenant_connection_metadata(&tenant_id, Some(connection_id))
+                        .await;
+                }
+                crate::pool_manager::close_pools_for_tenant_connection(
+                    &saved.params.driver,
+                    &tenant_id,
+                    connection_id,
+                )
+                .await;
             }
         }
-        sessions
-            .iter()
-            .any(|(_, connections)| connections.contains(connection_id))
-    } else {
-        false
-    };
-
-    if !still_owned {
+        if !still_owned_anywhere {
+            crate::health_check::unregister_connection(connection_id).await;
+            crate::docker_relay::release_relays(connection_id);
+        }
+    } else if !still_owned_anywhere {
         super::missing_database::clear_live_selection(runtime, connection_id);
         crate::health_check::unregister_connection(connection_id).await;
         if let Ok(saved) = find_connection(&load_file(runtime)?, connection_id) {
@@ -2898,9 +2951,15 @@ async fn test_connection_inner(
             }
         }
     }
-    driver
-        .invalidate_connection_metadata(resolved.connection_id.as_deref())
-        .await;
+    if let Some(tenant_id) = crate::application::access_control::current_tenant_cache_scope() {
+        driver
+            .invalidate_tenant_connection_metadata(&tenant_id, resolved.connection_id.as_deref())
+            .await;
+    } else {
+        driver
+            .invalidate_connection_metadata(resolved.connection_id.as_deref())
+            .await;
+    }
     emit_test_progress(
         runtime,
         session_id,
@@ -3091,7 +3150,7 @@ pub(crate) mod connections_file_read_hooks {
 #[path = "connections_tests.rs"]
 mod tests;
 
-fn database_selection_from_names(
+pub(super) fn database_selection_from_names(
     mut databases: Vec<String>,
     is_schema_based: bool,
 ) -> DatabaseSelection {
@@ -3102,7 +3161,7 @@ fn database_selection_from_names(
     }
 }
 
-async fn schema_based_driver(
+pub(super) async fn schema_based_driver(
     runtime: &RuntimeContext,
     connection_id: &str,
 ) -> Result<bool, String> {
