@@ -268,3 +268,98 @@ async fn events_never_carry_a_short_stored_password() {
         assert_eq!(event.payload["items"][0]["why"], "[redacted]", "{secret}");
     }
 }
+
+#[tokio::test]
+async fn emit_to_principal_reaches_only_sessions_of_that_principal() {
+    use crate::application::access_control::AuthenticatedPrincipal;
+
+    let mut config = test_config();
+    config.max_sessions = 8;
+    let bus = WebEventBus::new(config);
+    let alice = AuthenticatedPrincipal {
+        user_id: "alice".to_string(),
+        tenant_id: "acme".to_string(),
+    };
+    let bob = AuthenticatedPrincipal {
+        user_id: "bob".to_string(),
+        tenant_id: "acme".to_string(),
+    };
+    let alice_other_tenant = AuthenticatedPrincipal {
+        user_id: "alice".to_string(),
+        tenant_id: "other".to_string(),
+    };
+
+    let mut alice_a = bus
+        .connect_for_principal(
+            Uuid::new_v4(),
+            AuthorizationLevel::Session,
+            Some(alice.clone()),
+        )
+        .unwrap();
+    let mut alice_b = bus
+        .connect_for_principal(
+            Uuid::new_v4(),
+            AuthorizationLevel::Session,
+            Some(alice.clone()),
+        )
+        .unwrap();
+    let mut bob_conn = bus
+        .connect_for_principal(Uuid::new_v4(), AuthorizationLevel::Session, Some(bob))
+        .unwrap();
+    let mut other_tenant_conn = bus
+        .connect_for_principal(
+            Uuid::new_v4(),
+            AuthorizationLevel::Session,
+            Some(alice_other_tenant),
+        )
+        .unwrap();
+    let mut anon_conn = bus
+        .connect_for_principal(Uuid::new_v4(), AuthorizationLevel::Session, None)
+        .unwrap();
+
+    for conn in [
+        &mut alice_a,
+        &mut alice_b,
+        &mut bob_conn,
+        &mut other_tenant_conn,
+        &mut anon_conn,
+    ] {
+        conn.subscribe(&["ui-state://changed".to_string()], None)
+            .unwrap();
+    }
+
+    RuntimeEvents::emit_to_principal(
+        &bus,
+        &alice,
+        "ui-state://changed",
+        json!({"keys": ["sidebar_width"]}),
+    )
+    .unwrap();
+
+    assert_eq!(
+        alice_a.recv().await.unwrap().payload,
+        json!({"keys": ["sidebar_width"]})
+    );
+    assert_eq!(
+        alice_b.recv().await.unwrap().payload,
+        json!({"keys": ["sidebar_width"]})
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), bob_conn.recv())
+            .await
+            .is_err(),
+        "different user in same tenant must not receive ui-state://changed"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), other_tenant_conn.recv())
+            .await
+            .is_err(),
+        "same user in different tenant must not receive ui-state://changed"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), anon_conn.recv())
+            .await
+            .is_err(),
+        "session without a principal must not receive ui-state://changed"
+    );
+}

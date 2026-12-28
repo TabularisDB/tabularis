@@ -590,6 +590,9 @@
       "formatDescription": "Digunakan saat panggilan tool MCP tidak menentukan output_format. JSON menjaga kompatibilitas; TOON dapat mengurangi penggunaan token."
     },
     "safety": {
+      "accessTitle": "Akses MCP",
+      "accessEnabled": "Aktifkan akses MCP",
+      "accessEnabledDesc": "Matikan untuk menjeda semua klien MCP. Pengaturan klien, daftar koneksi, dan aturan persetujuan tetap tersimpan dan berlaku lagi saat dinyalakan kembali. Ini bukan mode persetujuan, yang hanya menentukan kapan Tabularis bertanya dulu, dan bukan pengaturan default di bawah, yang hanya berlaku untuk koneksi tanpa aturan sendiri. Pernyataan yang sudah dikirim ke database tidak dibatalkan.",
       "connectionAccessTitle": "Akses koneksi",
       "connectionAccessDefault": "Nonaktifkan semua koneksi untuk MCP secara default",
       "connectionAccessDefaultDesc": "Sembunyikan dan blokir semua koneksi tersimpan dari alat dan sumber daya MCP kecuali diaktifkan secara eksplisit di bawah.",
@@ -797,6 +800,7 @@
     }
   },
   "settings": {
+    "searchSettings": "Cari pengaturan",
     "title": "Pengaturan",
     "general": "Umum",
     "snippets": {
@@ -1472,6 +1476,7 @@
       "editorZoomOut": "Editor: perkecil ukuran font",
       "editorZoomReset": "Editor: atur ulang ukuran font",
       "formatSql": "Format SQL",
+      "renameAlias": "Ganti nama alias",
       "refreshTable": "Muat ulang tabel",
       "extendCellRange": "Perluas rentang sel",
       "jumpToEdge": "Lompat ke tepi grid",
@@ -2556,6 +2561,13 @@
       "fixAddWhere": "Tambahkan klausa WHERE"
     },
     "sqlActions": "Aksi SQL lainnya",
+    "qualifyObjectNames": "Kualifikasi nama objek",
+    "qualifyObjectNamesNothing": "Tidak ada nama kolom yang dapat dikualifikasi dengan kolom yang diketahui",
+    "renameAlias": "Ganti nama alias",
+    "renameAliasNotAlias": "Letakkan kursor pada alias tabel, alias kolom, atau nama CTE.",
+    "renameAliasUnsafe": "Mengganti nama ini di sini dapat mengubah arti kueri.",
+    "renameAliasNameTaken": "Kueri ini sudah memakai nama tersebut.",
+    "renameAliasInvalidName": "Masukkan nama yang valid.",
     "selectCurrentStatement": "Pilih pernyataan saat ini",
     "statementOutline": {
       "title": "Pernyataan",

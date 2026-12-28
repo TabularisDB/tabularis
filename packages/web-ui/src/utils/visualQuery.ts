@@ -247,67 +247,50 @@ export function generateFromClause(
         return '\nFROM\n  ' + tableList.join(',\n  ');
     }
 
-    const firstNode = nodes[0];
-    const firstData = firstNode.data;
-    const processedNodes = new Set<string>([firstNode.id]);
+    const processedNodes = new Set<string>();
+    const fromItems: string[] = [];
+    let remainingEdges = [...edges];
+    const joinsNewTable = (edge: QueryEdge) =>
+        processedNodes.has(edge.source) !== processedNodes.has(edge.target);
 
-    let sql = `\nFROM\n  ${formatNodeTableRef(firstData, driver)} ${aliases[firstNode.id]}`;
+    // Each group of connected tables is one FROM item, starting at its first table.
+    nodes.forEach((firstNode, index) => {
+        if (processedNodes.has(firstNode.id)) return;
+        processedNodes.add(firstNode.id);
+        let item = tableList[index];
+        let joinEdge: QueryEdge | undefined;
 
-    const edgesToProcess = [...edges];
-    let madeProgress = true;
-
-    while (edgesToProcess.length > 0 && madeProgress) {
-        madeProgress = false;
-
-        for (let i = 0; i < edgesToProcess.length; i++) {
-            const edge = edgesToProcess[i];
-            const isSourceProcessed = processedNodes.has(edge.source);
-            const isTargetProcessed = processedNodes.has(edge.target);
-
-            if (isSourceProcessed && !isTargetProcessed) {
-                const targetNode = nodes.find((n) => n.id === edge.target);
-                if (targetNode) {
-                    const targetData = targetNode.data;
-                    const targetAlias = aliases[edge.target];
-                    const sourceAlias = aliases[edge.source];
-                    const edgeData = edge.data;
-                    const joinType = edgeData?.joinType || 'INNER';
-                    sql += `\n${joinType} JOIN ${formatNodeTableRef(targetData, driver)} ${targetAlias} ON ${formatColumnRef(sourceAlias, edge.sourceHandle ?? '', driver)} = ${formatColumnRef(targetAlias, edge.targetHandle ?? '', driver)}`;
-                    processedNodes.add(edge.target);
-                    edgesToProcess.splice(i, 1);
-                    madeProgress = true;
-                    break;
-                }
-            } else if (!isSourceProcessed && isTargetProcessed) {
-                const sourceNode = nodes.find((n) => n.id === edge.source);
-                if (sourceNode) {
-                    const sourceData = sourceNode.data;
-                    const sourceAlias = aliases[edge.source];
-                    const targetAlias = aliases[edge.target];
-                    const edgeData = edge.data;
-                    const joinType = edgeData?.joinType || 'INNER';
-                    sql += `\n${joinType} JOIN ${formatNodeTableRef(sourceData, driver)} ${sourceAlias} ON ${formatColumnRef(sourceAlias, edge.sourceHandle ?? '', driver)} = ${formatColumnRef(targetAlias, edge.targetHandle ?? '', driver)}`;
-                    processedNodes.add(edge.source);
-                    edgesToProcess.splice(i, 1);
-                    madeProgress = true;
-                    break;
-                }
-            } else if (isSourceProcessed && isTargetProcessed) {
-                edgesToProcess.splice(i, 1);
-                i--;
+        while ((joinEdge = remainingEdges.find(joinsNewTable))) {
+            const newId = processedNodes.has(joinEdge.source) ? joinEdge.target : joinEdge.source;
+            const newIndex = nodes.findIndex((node) => node.id === newId);
+            if (newIndex === -1) {
+                remainingEdges = remainingEdges.filter((edge) => edge !== joinEdge);
+                continue;
             }
-        }
-    }
 
-    // Add remaining unconnected tables as cross joins
-    nodes.forEach((node) => {
-        if (!processedNodes.has(node.id)) {
-            const data = node.data;
-            sql += `,\n  ${formatNodeTableRef(data, driver)} ${aliases[node.id]}`;
+            // Two tables can be connected more than once (a composite key), and tables can be
+            // connected in a circle: every connection to a table already joined is a condition.
+            const newEdges = remainingEdges.filter(
+                (edge) => joinsNewTable(edge) && (edge.source === newId || edge.target === newId),
+            );
+            // A CROSS join takes no ON clause, so its connection is not a condition.
+            const conditionEdges = newEdges.filter((edge) => edge.data?.joinType !== 'CROSS');
+            const conditions = conditionEdges.map(
+                (edge) =>
+                    `${formatColumnRef(aliases[edge.source], edge.sourceHandle ?? '', driver)} = ${formatColumnRef(aliases[edge.target], edge.targetHandle ?? '', driver)}`,
+            );
+            item +=
+                conditions.length === 0
+                    ? `\nCROSS JOIN ${tableList[newIndex]}`
+                    : `\n${conditionEdges[0].data?.joinType || 'INNER'} JOIN ${tableList[newIndex]} ON ${conditions.join(' AND ')}`;
+            processedNodes.add(newId);
+            remainingEdges = remainingEdges.filter((edge) => !newEdges.includes(edge));
         }
+
+        fromItems.push(item);
     });
 
-    return sql;
+    return '\nFROM\n  ' + fromItems.join(',\n  ');
 }
 
 /**

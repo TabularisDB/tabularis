@@ -1,8 +1,15 @@
 import {describe, expect, it, vi} from 'vitest';
 import type {RelationResolver} from '@/utils/sqlDiagnostics';
-import {loadTableColumns} from '@/utils/sqlActions/tableColumns';
+import {loadTableColumns, tableColumnsKey} from '@/utils/sqlActions/tableColumns';
 
 describe('tableColumns', () => {
+    describe('tableColumnsKey', () => {
+        it('prefixes the schema when there is one', () => {
+            expect(tableColumnsKey({name: 'users'})).toBe('users');
+            expect(tableColumnsKey({name: 'users', schema: 'public'})).toBe('public.users');
+        });
+    });
+
     describe('loadTableColumns', () => {
         it('keys found columns by table and schema.table', async () => {
             const resolve: RelationResolver = vi.fn(async ({name}) =>

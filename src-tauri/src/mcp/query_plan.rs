@@ -96,9 +96,10 @@ pub(super) async fn tool_explain_query(
             audit.query = Some(query.clone());
             ensure_one_read(driver.as_ref(), &params, &query, audit).await?;
         }
-        // The rules may have changed while the prompt was waiting. Checked last,
-        // because classifying an edited query can wait for a plugin.
-        let reloaded_config = config::load_trusted_config_from_disk().map_err(failed)?;
+        // The rules, or MCP access itself, may have changed while the prompt was
+        // waiting. Checked last, because classifying an edited query can wait for
+        // a plugin.
+        let reloaded_config = connection_access::load_enabled_config()?;
         connection_access::ensure_connection_enabled(&conn, &reloaded_config, conn_id)?;
         // By id only: another connection may have this id as its name.
         let saved = load_saved_connections()?

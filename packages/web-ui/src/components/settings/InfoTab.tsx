@@ -204,6 +204,7 @@ export function InfoTab() {
                                     <button
                                         type="button"
                                         onClick={() => checkForUpdates(true)}
+                                        data-setting={t('settings.checkNow')}
                                         disabled={isChecking || isDownloading}
                                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-default bg-base text-xs text-secondary hover:text-primary hover:border-strong disabled:opacity-50 transition-colors"
                                     >
@@ -219,6 +220,7 @@ export function InfoTab() {
                                         <button
                                             type="button"
                                             onClick={() => downloadAndInstall()}
+                                            data-setting={t('update.downloadAndInstall')}
                                             disabled={isDownloading}
                                             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent-primary text-inverse text-xs font-semibold shadow-sm hover:bg-accent-primary/90 disabled:opacity-60 transition-colors"
                                         >

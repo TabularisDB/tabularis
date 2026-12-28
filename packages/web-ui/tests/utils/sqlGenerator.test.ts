@@ -452,6 +452,33 @@ describe('sqlGenerator utils', () => {
     });
 
     describe('generateForeignKeyConstraints', () => {
+        it('should keep the ON DELETE and ON UPDATE rules once per constraint', () => {
+            const rules = {on_delete: 'CASCADE', on_update: 'SET NULL'};
+            const foreignKeys: ForeignKey[] = [
+                {name: 'fk', column_name: 'a', ref_table: 'p', ref_column: 'x', ...rules},
+                {name: 'fk', column_name: 'b', ref_table: 'p', ref_column: 'y', ...rules},
+            ];
+            expect(generateForeignKeyConstraints(foreignKeys, '`')).toEqual([
+                '  CONSTRAINT `fk` FOREIGN KEY (`a`, `b`) REFERENCES `p` (`x`, `y`)' +
+                    ' ON DELETE CASCADE ON UPDATE SET NULL',
+            ]);
+        });
+
+        it.each([
+            ['RESTRICT', ' ON DELETE RESTRICT'],
+            ['set default', ' ON DELETE SET DEFAULT'],
+            ['NO ACTION', ''],
+            [null, ''],
+            ['something else', ''],
+        ])('should write the ON DELETE rule %s as "%s"', (on_delete, clause) => {
+            const foreignKeys: ForeignKey[] = [
+                {name: 'fk', column_name: 'a', ref_table: 'p', ref_column: 'x', on_delete},
+            ];
+            expect(generateForeignKeyConstraints(foreignKeys, '"')).toEqual([
+                `  CONSTRAINT "fk" FOREIGN KEY ("a") REFERENCES "p" ("x")${clause}`,
+            ]);
+        });
+
         it('should return empty array for no foreign keys', () => {
             expect(generateForeignKeyConstraints([], '`')).toEqual([]);
         });

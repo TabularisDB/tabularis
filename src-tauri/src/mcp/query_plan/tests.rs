@@ -397,6 +397,17 @@ async fn approvals(client: &mut Client, request: &Value) {
         .assert_refused(request.clone(), "Connection not found: plans")
         .await;
     user.await.unwrap();
+
+    // MCP access was turned off while the request was waiting.
+    save_settings(json!({}));
+    let user = decide_after("approve", None, |_| {
+        save_settings(json!({ "mcpEnabled": false }));
+    });
+    client
+        .assert_refused(request.clone(), "MCP access is disabled")
+        .await;
+    user.await.unwrap();
+    save_settings(json!({}));
     client.config.mcp_approval_mode = None;
 }
 

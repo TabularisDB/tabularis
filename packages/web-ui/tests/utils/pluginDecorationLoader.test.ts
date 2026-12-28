@@ -5,16 +5,21 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {
     disposePluginDecorations,
+    EMPTY_DECORATIONS,
     EMPTY_TABLE_DECORATIONS,
     getDecorationRegistryRevision,
+    hasColumnDecorationProviders,
     loadPluginDecorations,
+    resolveColumnDecorations,
     resolveTableDecorations,
     sanitizeDecorationResult,
 } from '@/utils/pluginDecorationLoader';
 import type {PluginManifest, UIExtensionManifestEntry} from '@/types/plugins';
-import type {TableDecorationContext} from '@/types/pluginDecorations';
+import type {ColumnDecorationContext, TableDecorationContext} from '@/types/pluginDecorations';
 
-type ResolverFn = (contexts: TableDecorationContext[]) => unknown[] | Promise<unknown[]>;
+type ResolverFn = (
+    contexts: Array<TableDecorationContext | ColumnDecorationContext>,
+) => unknown[] | Promise<unknown[]>;
 
 const guestDescriptors = vi.hoisted(() => new Map<string, unknown[] | Error>());
 const guestResolvers = vi.hoisted(() => new Map<string, ResolverFn>());
@@ -501,5 +506,104 @@ describe('pluginDecorationLoader', () => {
         expect(
             document.querySelector('iframe[title="Decoration provider dispose-plugin"]'),
         ).toBeNull();
+    });
+
+    it('batches, caches, and isolates explorer.column.decoration and data-grid.column-header.decoration', async () => {
+        expect(hasColumnDecorationProviders('explorer.column.decoration', 'mysql')).toBe(false);
+        expect(
+            await resolveColumnDecorations(
+                'explorer.column.decoration',
+                {connectionId: 'c1', driver: 'mysql', schema: 'shop', tableName: 'orders'},
+                [{name: 'status', data_type: 'tinyint', is_pk: false, is_nullable: false}],
+            ),
+        ).toBe(EMPTY_DECORATIONS);
+
+        guestDescriptors.set('dist/col.js', [{slot: 'explorer.column.decoration'}]);
+        guestDescriptors.set('dist/grid.js', [{slot: 'data-grid.column-header.decoration'}]);
+
+        guestResolvers.set('dist/col.js', (contexts) =>
+            (contexts as ColumnDecorationContext[]).map(({column}) =>
+                column.comment
+                    ? {secondaryText: column.comment, badge: column.is_pk ? 'PK' : undefined}
+                    : null,
+            ),
+        );
+        guestResolvers.set('dist/grid.js', (contexts) =>
+            (contexts as ColumnDecorationContext[]).map(({column}) =>
+                column.comment
+                    ? {secondaryText: `HDR:${column.comment}`, badge: 'DOC', tooltip: 'extra tip'}
+                    : null,
+            ),
+        );
+
+        const ids = await loadPluginDecorations(
+            createManifest('col-decorator', [
+                {
+                    slot: 'explorer.column.decoration',
+                    module: 'dist/col.js',
+                    driver: 'mysql',
+                    api_version: '0.4.4',
+                },
+                {
+                    slot: 'data-grid.column-header.decoration',
+                    module: 'dist/grid.js',
+                    driver: 'mysql',
+                    api_version: '0.4.4',
+                },
+            ]),
+        );
+        expect(ids).toHaveLength(2);
+        expect(hasColumnDecorationProviders('explorer.column.decoration', 'mysql')).toBe(true);
+        expect(hasColumnDecorationProviders('explorer.column.decoration', 'postgres')).toBe(false);
+        expect(hasColumnDecorationProviders('data-grid.column-header.decoration', 'mysql')).toBe(
+            true,
+        );
+
+        const scope = {
+            connectionId: 'c1',
+            driver: 'mysql',
+            schema: 'shop',
+            database: null,
+            tableName: 'orders',
+        };
+        const cols = [
+            {
+                name: 'id',
+                data_type: 'bigint',
+                is_pk: true,
+                is_nullable: false,
+                comment: 'Order ID',
+            },
+            {
+                name: 'notes',
+                data_type: 'text',
+                is_pk: false,
+                is_nullable: true,
+                comment: null,
+            },
+        ];
+
+        const colMap = await resolveColumnDecorations('explorer.column.decoration', scope, cols);
+        expect(colMap.get('id')).toEqual({secondaryText: 'Order ID', badge: 'PK'});
+        expect(colMap.has('notes')).toBe(false);
+
+        const gridMap = await resolveColumnDecorations(
+            'data-grid.column-header.decoration',
+            scope,
+            cols,
+        );
+        expect(gridMap.get('id')).toEqual({
+            secondaryText: 'HDR:Order ID',
+            badge: 'DOC',
+            tooltip: 'extra tip',
+        });
+
+        // Second call hits cache with no extra RPC calls.
+        const callsBefore = rpcCalls.filter((c) => c.method === 'decoration.resolve').length;
+        const cached = await resolveColumnDecorations('explorer.column.decoration', scope, cols);
+        expect(cached.get('id')).toEqual({secondaryText: 'Order ID', badge: 'PK'});
+        expect(rpcCalls.filter((c) => c.method === 'decoration.resolve').length).toBe(callsBefore);
+
+        disposePluginDecorations(ids);
     });
 });

@@ -92,6 +92,7 @@ export function ShortcutList({
                                 return (
                                     <div
                                         key={s.id}
+                                        data-setting={s.id}
                                         className="flex items-center px-5 py-3.5 gap-4 hover:bg-surface-secondary/20 transition-colors"
                                     >
                                         <div className="shrink-0">

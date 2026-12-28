@@ -22,7 +22,7 @@ interface SettingSectionProps {
 
 export function SettingSection({title, icon, description, action, children}: SettingSectionProps) {
     return (
-        <div className="mb-8">
+        <div className="mb-8" data-setting={title}>
             <div className="flex items-center gap-2 mb-1">
                 {icon}
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
@@ -43,12 +43,13 @@ const SettingRowContext = createContext<{labelId: string; descriptionId?: string
 
 interface SettingRowProps {
     label: string;
+    settingId?: string;
     description?: ReactNode;
     children: ReactNode;
     vertical?: boolean;
 }
 
-export function SettingRow({label, description, children, vertical}: SettingRowProps) {
+export function SettingRow({label, settingId, description, children, vertical}: SettingRowProps) {
     const labelId = useId();
     const descriptionId = useId();
     const context = {labelId, descriptionId: description ? descriptionId : undefined};
@@ -66,14 +67,17 @@ export function SettingRow({label, description, children, vertical}: SettingRowP
     );
     if (vertical) {
         return (
-            <div className="py-3">
+            <div className="py-3" data-setting={settingId ?? label}>
                 <div className="mb-2">{text}</div>
                 <SettingRowContext.Provider value={context}>{children}</SettingRowContext.Provider>
             </div>
         );
     }
     return (
-        <div className="flex items-center justify-between py-3 gap-8">
+        <div
+            className="flex items-center justify-between py-3 gap-8"
+            data-setting={settingId ?? label}
+        >
             <div className="min-w-0">{text}</div>
             <div className="shrink-0">
                 <SettingRowContext.Provider value={context}>{children}</SettingRowContext.Provider>
