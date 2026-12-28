@@ -136,6 +136,35 @@ describe('useQueryGuards', () => {
         });
     });
 
+    it('reads PostgreSQL dollar-quoted strings from driver capabilities under a custom plugin ID', async () => {
+        guardState.connections = [
+            {
+                id: 'postgres-plugin',
+                environment: 'development',
+                params: {driver: 'custom-postgres-plugin'},
+            },
+        ];
+        guardState.connectionDataMap = {
+            'postgres-plugin': {capabilities: {sql_dialect: 'postgres'}},
+        };
+        const {result} = renderHook(() => useQueryGuards('postgres-plugin'));
+
+        let confirmation!: Promise<boolean>;
+        await act(async () => {
+            confirmation = result.current.guardQuery(
+                'UPDATE notes SET body = $$see where it went$$',
+            );
+            await Promise.resolve();
+        });
+
+        expect(result.current.pending).toMatchObject({kind: 'no-where', count: 1});
+
+        await act(async () => {
+            result.current.resolve(false);
+            await confirmation;
+        });
+    });
+
     it('keeps the conservative fallback when driver capabilities omit sql_dialect', async () => {
         guardState.connections = [
             {id: 'opaque-plugin', environment: 'development', params: {driver: 'opaque-plugin'}},
